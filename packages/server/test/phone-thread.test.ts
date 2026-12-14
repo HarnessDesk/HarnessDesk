@@ -342,7 +342,10 @@ test('a stopped turn reaches the phone with the desk\'s Stopped line after its c
   assert.deepEqual(lines(stoppedThread({ status: 'interrupted' })), ['Rivers carve valleys and ri', 'Stopped. Send a message to continue.'])
   assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'interrupted', message: 'Stopped when the app quit.' } })).at(-1), 'Stopped when the app quit.')
   assert.deepEqual(lines(stoppedThread({ status: 'completed' })), ['Rivers carve valleys and ri'])
-  assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'network', message: 'Offline.' } })), ['Rivers carve valleys and ri'])
+  assert.deepEqual(lines(stoppedThread({ status: 'failed', error: { code: 'network', message: 'Offline.' } })), ['Rivers carve valleys and ri', 'Something went wrong: Offline.'])
+  const blocked = lines(stoppedThread({ status: 'failed', error: { code: 'network', message: 'Every provider serving this model trains on request data. {"service":"session","status":400}' } }))
+  assert.match(blocked.at(-1)!, /privacy settings block it/)
+  assert.doesNotMatch(blocked.at(-1)!, /service|400/)
 })
 
 test('a stopped turn\'s fold says it stopped, never "Worked" twice (blind test round 17, P7)', () => {
@@ -542,6 +545,7 @@ test('a running turn\'s fold is timed by the turn so far and says it is running,
     running: status === 'inProgress', project: 'project', pending: [], decided: [],
   }, { home: null, seat: 'Agent' }).turns.filter(t => t.type === 'work') as { seconds: number; running?: true }[]
   // One fold, the answer already being written: the turn's 20 seconds so far, not the 8 its finished step took.
+  assert.equal(folds('completed', [said])[0]?.seconds, 20)
   const [going] = folds('inProgress', [ran, said])
   assert.ok(going!.seconds >= 19 && going!.seconds <= 21, `timed by the turn so far, got ${going!.seconds}`)
   assert.equal(going!.running, true)
@@ -587,4 +591,34 @@ test('the warning mark is narrower than the one-tap rule: it names what to look 
   assert.deepEqual([write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).highRisk, write([{ path: `${cwd}/a.txt`, kind: { type: 'add' }, diff: 'x\n' }]).caution], [false, false])
   assert.equal(write([{ path: `${cwd}/a.txt`, kind: { type: 'delete' }, diff: 'x\n' }]).caution, true)
   assert.equal(write([{ path: '/etc/hosts', kind: { type: 'update' }, diff: '-a\n+b\n' }]).caution, true)
+})
+
+test('a search with no matches is distinct from a failed search or pipeline', () => {
+  const search = (command: string, output = '', exitCode = 1) => work(thread([{
+    ...run(output), type: 'command', command, exitCode, actions: [{ type: 'search', command }],
+  } as AgentItem])).steps[0]!
+  assert.equal(search('rg missing').failed, false)
+  assert.equal(search('grep missing sample.txt').detail, 'No matches')
+  assert.equal(search('rg missing', 'unreadable', 2).failed, true)
+  assert.equal(search('rg missing | another').failed, true)
+})
+
+test('a successful listing overrides a stale failure flag and failed listings keep the diagnostic', () => {
+  const list = (exitCode: number) => work(thread([{ ...run(exitCode ? 'permission denied' : 'ok'), type: 'command', command: 'ls',
+    actions: [{ type: 'listFiles', command: 'ls' }], exitCode } as AgentItem])).steps[0]!
+  assert.equal(list(0).failed, false)
+  assert.equal(list(2).failed, true)
+  assert.deepEqual(list(2).output, ['permission denied'])
+})
+
+test('overlapping approval waits are excluded once from worked time', () => {
+  const decision = (key: string, requestedAt: number, decidedAt: number) => ({ turnId: 't', turn: { type: 'approval', id: key,
+    title: 'Read', who: 'Agent', command: 'ls', why: '', highRisk: false, state: 'allowed', requestedAt, decidedAt } as const })
+  const result = buildThread({ id, running: false, project: null, pending: [],
+    decided: [decision('a', 2000, 7000), decision('b', 4000, 9000)],
+    session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('t'), status: 'completed', startedAt: 1000, completedAt: 11000,
+        items: [{ id: itemId('a'), type: 'assistantMessage', text: 'Done' }] }] } as Session,
+  }, { home: null, seat: 'Agent' })
+  assert.equal(result.turns.find(row => row.type === 'work')?.seconds, 3)
 })

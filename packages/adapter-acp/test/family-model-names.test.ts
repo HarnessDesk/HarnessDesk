@@ -24,6 +24,7 @@ test('a model family keeps the full name its agent gives it, with no hint line',
   assert.deepEqual(choices.map(choice => choice.label), ['Gemini 4 Carbon', 'Gemini 4 Neon', 'Gemini 4 Hydrogen', 'Gemini 4 Argon'])
   assert.ok(choices.every(choice => choice.description === undefined), 'a family entry carries no hint line')
   const catalogue = await runtime.listModels()
-  assert.ok(catalogue.some(entry => entry.displayName === 'Gemini 4 Neon (High)'))
+  assert.deepEqual(catalogue.map(entry => entry.id), choices.map(choice => choice.value))
+  assert.ok(catalogue.every(entry => entry.reasoningLevels.some(level => level.id === 'medium')))
   assert.ok(catalogue.every(entry => entry.displayName.startsWith('Gemini 4 ')))
 })

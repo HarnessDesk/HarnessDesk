@@ -134,6 +134,28 @@ test('rechecking an old source does not cause unbounded reads or change its obse
   assert.equal(reads, 2)
 })
 
+test('billing-only reads never start a runtime or ask for an interactive account', async t => {
+  let calls = 0
+  const forbidden = async (): Promise<never> => { calls++; throw new Error('unexpected runtime access') }
+  const agent = { ...runtime(METERED), info: { ...runtime(METERED).info, capabilities: { metered: true } },
+    getRateLimits: forbidden, getAccountActivity: forbidden, getAccountForPolling: forbidden, getAccount: forbidden } as unknown as AgentRuntime
+  let key = 'fixture'
+  const local = localUsageFor({ id: METERED, name: 'Fixture', command: 'agy' }, undefined, () => key)
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, local!.meter!]]),
+    wakeRuntime: forbidden, withRuntimeRead: forbidden, onReport: () => {} })
+  t.after(() => usage.dispose())
+  assert.deepEqual((await usage.reports())[0]?.billing?.kinds, ['metered'])
+  assert.deepEqual((await usage.refresh(METERED, { byPerson: true }))[0]?.lanes, [])
+  assert.equal(await usage.limitsFor(agent), null)
+  key = ''
+  await usage.refreshLocalBilling(METERED)
+  assert.equal(usage.cached(METERED), null)
+  key = 'changed'
+  await usage.refreshLocalBilling(METERED)
+  assert.deepEqual(usage.cached(METERED)?.billing?.kinds, ['metered'])
+  assert.equal(calls, 0)
+})
+
 test('automatic reads back off on failure and explicit refresh may retry', async t => {
   let now = 1_000_000
   let reads = 0
@@ -144,13 +166,17 @@ test('automatic reads back off on failure and explicit refresh may retry', async
   await usage.reports()
   await usage.reports()
   assert.equal(reads, 1, 'a failed first reading also has a retry budget')
-  now += 66_000
+  now += 14 * 60_000
+  await usage.reports()
+  await usage.refresh(METERED)
+  assert.equal(reads, 1, 'internal requests respect the failure floor')
+  now += 3 * 60_000
   await usage.reports()
   assert.equal(reads, 2)
-  now += 66_000
+  now += 29 * 60_000
   await usage.reports()
   assert.equal(reads, 2, 'the second failure lengthens the cooldown')
-  await usage.refresh(METERED)
+  await usage.refresh(METERED, { byPerson: true })
   assert.equal(reads, 3)
 })
 
@@ -165,7 +191,7 @@ test('changed credentials recover a sign-in failure within the floor rather than
     },
   }]]), now: () => now, onReport: () => {} })
   t.after(() => usage.dispose())
-  for (let index = 0; index < 5; index++) await usage.refresh()
+  for (let index = 0; index < 5; index++) await usage.refresh(undefined, { byPerson: true })
   assert.equal(reads, 5)
   signedIn = true
   now += 10_000
@@ -176,7 +202,7 @@ test('changed credentials recover a sign-in failure within the floor rather than
   now += 50_000
   t.mock.timers.tick(50_000)
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(reads, 6, 'a new login need not wait for the fifteen-minute failure cap')
+  assert.equal(reads, 6, 'a new login need not wait for the hourly failure cap')
   assert.equal(usage.cached(METERED)?.error, null)
 })
 
@@ -490,7 +516,7 @@ test('a meter going silent removes its cached account and tells clients once', a
     assert.equal(failed?.error?.message, 'the quota service is down')
     assert.deepEqual(removed, [], 'an outage retains its reading')
 
-    assert.deepEqual(await usage.refresh(METERED), [])
+    assert.deepEqual(await usage.refresh(METERED, { byPerson: true }), [])
     assert.equal(usage.cached(METERED), null)
     assert.deepEqual(removed, [{ runtime: METERED, account: 'dev@example.com' }])
     await usage.refresh(METERED)
@@ -558,7 +584,7 @@ test('silence replaces a named quota report with ledger spend, removing its old 
     await usage.refresh()
     await usage.refresh()
     events.length = 0
-    const [ledger] = await usage.refresh()
+    const [ledger] = await usage.refresh(undefined, { byPerson: true })
     assert.equal(ledger?.source.kind, 'ledger')
     assert.equal(ledger?.account, null)
     assert.deepEqual(ledger?.lanes, [])
@@ -937,7 +963,7 @@ test('a read that throws after the meter said to sign in keeps needsSignIn, so a
   try {
     assert.equal((await usage.refresh(METERED))[0]?.error?.needsSignIn, true)
     ledger = false
-    const [after] = await usage.refresh(METERED)
+    const [after] = await usage.refresh(METERED, { byPerson: true })
     assert.equal(after?.error?.message, 'ledger unreadable')
     assert.equal(after?.error?.needsSignIn, true, 'the failure keeps the sign-in fact it cannot speak to')
     assert.equal(usage.cached(METERED)?.error?.needsSignIn, true)
@@ -956,11 +982,11 @@ test('a plain meter failure after one that said to sign in keeps needsSignIn bes
   try {
     await usage.refresh(METERED)
     assert.equal((await usage.refresh(METERED))[0]?.error?.needsSignIn, true)
-    const [down] = await usage.refresh(METERED)
+    const [down] = await usage.refresh(METERED, { byPerson: true })
     assert.equal(down?.lanes[0]?.usedPercent, 30, 'the last good reading stands')
     assert.equal(down?.error?.message, 'the quota service is down')
     assert.equal(down?.error?.needsSignIn, true, 'an outage says nothing about sign-in')
-    const [read] = await usage.refresh(METERED)
+    const [read] = await usage.refresh(METERED, { byPerson: true })
     assert.equal(read?.lanes[0]?.usedPercent, 40)
     assert.equal(read?.error, null, 'a reading is what clears the mark')
   } finally { usage.dispose() }
@@ -976,7 +1002,7 @@ test('a plain meter failure after a sign-in card with no reading keeps the card 
   })
   try {
     assert.equal((await usage.refresh(METERED))[0]?.error?.needsSignIn, true)
-    const [down] = await usage.refresh(METERED)
+    const [down] = await usage.refresh(METERED, { byPerson: true })
     assert.ok(down, 'still a card')
     assert.equal(down?.error?.message, 'the quota service is down')
     assert.equal(down?.error?.needsSignIn, true)
@@ -1362,6 +1388,20 @@ const restingAgent = (clock: { now: number }, options: { live?: () => number | n
   }
   return { agent, file, wakeRuntime, seen }
 }
+
+test('a headless source refreshes on cold start and respects the resting wake floor', async t => {
+  const clock = { now: 10_000_000 }
+  const { agent, file, wakeRuntime, seen } = restingAgent(clock, { live: () => 38 })
+  const usage = new UsageService({ runtimes: () => [agent], now: () => clock.now, onReport: () => {},
+    meters: new Map([[METERED, { ...file(), headlessRefresh: true }]]), wakeRuntime })
+  t.after(() => usage.dispose())
+  assert.equal((await usage.reports())[0]?.lanes[0]?.usedPercent, 38)
+  assert.deepEqual(seen.asked, [true])
+  seen.state = 'idle'
+  clock.now += 3 * 60_000
+  await usage.reports()
+  assert.equal(seen.woken.length, 1)
+})
 
 test('an out-of-date reading wakes a resting agent once to ask again, at most once in 15 minutes (owner, 2026-12-09)', async t => {
   const HOUR = 3_600_000

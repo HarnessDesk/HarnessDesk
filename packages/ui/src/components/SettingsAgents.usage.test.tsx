@@ -464,7 +464,7 @@ describe('the agent page in Settings › Runtimes', () => {
     vi.spyOn(Date, 'now').mockReturnValue(hostNow + offset * 60_000)
     await mount([reading], null, {}, true, { lowerMs: hostNow, upperMs: hostNow + 1 })
     const usage = container.querySelector('[aria-label="Usage by account"]')
-    expect(usage?.textContent).toContain('Short')
+    expect(usage?.textContent).toContain('May run out early')
     expect(usage?.textContent).toContain('Runs out')
     expect(usage?.textContent).not.toContain('Unverified')
   })

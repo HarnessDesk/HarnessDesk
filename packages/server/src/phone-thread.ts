@@ -1,4 +1,4 @@
-import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
+import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -29,6 +29,20 @@ const phoneRowId = (parts: readonly (string | number)[]): string =>
   `hd1:${createHash('sha256').update(Buffer.from(JSON.stringify(parts), 'utf16le')).digest('base64url')}`
 
 /** Phone IDs are aliases only: the host matches them against its own pending approvals. */
+// Bind a reply to the precise pending request, including choice order. Raw option ids stay on the desk.
+export const questionCard = (ask: Approval): import('@harnessdesk/protocol').PhoneQuestionCard | null => {
+  if (ask.type !== 'userInput' || !ask.questions.length || ask.questions.length > 16 ||
+      new Set(ask.questions.map(q => q.id)).size !== ask.questions.length) return null
+  const questions = ask.questions.map(q => ({
+    prompt: scrubText(q.question, 1000), multiple: q.multiSelect, typed: !!q.text,
+    options: q.options.map(o => scrubText([o.label, o.description].filter(Boolean).join(' — '), 400)),
+  }))
+  if (questions.some((q, i) => !q.prompt || (!q.options.length && !q.typed) || q.options.length > 32 ||
+      q.options.some(o => !o) || new Set(q.options).size !== q.options.length ||
+      new Set(ask.questions[i]!.options.map(o => o.id)).size !== q.options.length)) return null
+  return { id: phoneRowId(['question', String(ask.id), ask.requestedAt, JSON.stringify(ask.questions)]), questions }
+}
+
 export const phoneApprovalId = (raw: string, occurrence = 0): string => phoneRowId(['approval', raw, occurrence])
 
 /** The most turns of a conversation the phone is sent; the earlier ones stay on the desk. */
@@ -596,13 +610,18 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void):
   // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
   if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   const action = item.actions[0]
-  const failed = item.status === 'failed' || (typeof item.exitCode === 'number' && item.exitCode !== 0)
+  const failed = typeof item.exitCode === 'number' ? item.exitCode !== 0 : item.status === 'failed'
   const common: Partial<PhoneWorkStep> = {
+    ...(failed && action && ['read', 'listFiles', 'search'].includes(action.type) ? { detail: commandTitle(item.command), output: outputTail(item.output ?? '', cwd, noteTruncated) } : {}),
     failed, ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}), ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
   }
   if (action?.type === 'read') return step(String(item.id), 'read', `Read ${scrub(action.name, 60) || 'a file'}`, { ...common, files: [projectPath(action.path, cwd)] })
   if (action?.type === 'listFiles') return step(String(item.id), 'read', 'Listed files', common)
-  if (action?.type === 'search') return step(String(item.id), 'search', 'Searched the code', common)
+  if (action?.type === 'search') {
+    // A standalone search with exit 1 and no diagnostics found no matches. Pipelines may fail for other reasons.
+    const empty = item.exitCode === 1 && !item.output?.trim() && /^(?:rg|grep|git grep)\s+[^;&|\x60$<>\n]+$/.test((unwrapPhoneCommand(item.command, true) ?? item.command).trim())
+    return step(String(item.id), 'search', 'Searched the code', empty ? { ...common, failed: false, detail: 'No matches' } : common)
+  }
   return step(String(item.id), 'run', commandTitle(item.command), { ...common, output: outputTail(item.output ?? '', cwd, noteTruncated) })
 }
 
@@ -633,15 +652,20 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
       })
     }
-    case 'toolCall': return step(id, 'run', item.source.kind === 'mcp' ? `Used ${scrub(item.source.server, 40) || 'a tool'}` : 'Used a tool', {
-      failed: item.status === 'failed' || !!item.error, ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
+    case 'toolCall': return waiting.has(id) ? null : step(id, 'run', item.source.kind === 'mcp' ? `Used ${scrub(item.source.server, 40) || 'a tool'}` : 'Used a tool', {
+      ...(item.error ? { detail: scrub(item.error, 300) } : {}),
+      failed: effectiveItemStatus(item) === 'failed' || !!item.error, ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
     })
     case 'subagent': {
       const title = { spawn: 'Started a helper agent', send: 'Messaged a helper agent', wait: 'Waited for a helper agent', cancel: 'Stopped a helper agent' }[item.action] ?? 'Worked with a helper agent'
       return step(id, 'agent', title, { failed: item.status === 'failed' })
     }
     case 'webSearch': return step(id, 'search', 'Searched the web', { detail: scrub(item.query, 100), failed: item.status === 'failed' })
-    case 'plan': return step(id, 'todo', 'Wrote a plan', { detail: scrubText(item.text, 600) })
+    case 'plan': {
+      const detail = scrubText(item.text, 8000)
+      if (detail !== scrubText(item.text, Infinity)) noteTruncated()
+      return step(id, 'todo', 'Wrote a plan', { detail })
+    }
     case 'image': return step(id, 'read', item.generated ? 'Made an image' : 'Looked at an image')
     case 'reasoning': return step(id, 'thought', scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) || 'Thinking')
     case 'assistantMessage': return item.phase === 'commentary' ? step(id, 'thought', scrub(item.text, TEXT_STEP_TITLE) || 'Thinking') : null
@@ -765,7 +789,15 @@ const resetTime = (at: number): string => {
 
 interface Timed { readonly id: string; readonly startedAt?: number; readonly completedAt?: number; readonly durationMs?: number }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string> = new Set()): PhoneWorkTurn[] => {
+function phoneError(message: string): string {
+  if (/authentication required|not logged in/i.test(message)) return 'Authentication required. Sign in on the computer or choose another agent.'
+  if (/trains on request data|allow paid endpoints that train/i.test(message)) {
+    return 'This model requires sharing request data for training. Your privacy settings block it. Choose a different model.'
+  }
+  return scrub(message.replace(/\s*\{\s*"service"\s*:[\s\S]*$/u, ''), 300) || 'The request failed. Check the session on the computer.'
+}
+
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[]): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -802,7 +834,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown })
       continue
     }
-    if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${scrub(item.message, 300)}` }); continue }
+    if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${phoneError(item.message)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
     const one = stepOf(item, cwd, noteTruncated, waiting, turn)
@@ -818,8 +850,25 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   // "Worked for 8s" beside Stop and jumped to the turn's 20s at the end. The fold a running turn is still adding to
   // (its only one, or the one nothing follows yet) says it is running, so a reader words it as work under way.
   const working = turn.status === 'inProgress'
-  const took = folded.length !== 1 ? null : turnElapsedMs(turn, Date.now())
+  const elapsed = turnElapsedMs(turn, Date.now())
+  const span = turn.startedAt && turn.completedAt ? turn.completedAt - turn.startedAt : 0
+  // Decisions arrive in request order. Count overlapping waits just once and clip to this turn.
+  let paused = 0
+  let cursor = turn.startedAt ?? 0
+  for (const ask of decisions) {
+    if (ask.type !== 'approval' || ask.requestedAt == null || ask.decidedAt == null) continue
+    const start = Math.max(cursor, ask.requestedAt)
+    const end = Math.min(turn.completedAt ?? Date.now(), ask.decidedAt)
+    if (end > start) { paused += end - start; cursor = end }
+  }
+  const duration = span >= 1000 ? Math.max(span, elapsed ?? 0) : elapsed
+  const took = folded.length !== 1 || duration == null ? null : Math.max(0, duration - paused)
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
+  if (!working && turn.status === 'completed' && folded.length === 0 && (elapsed ?? span) > 0) {
+    const reply = turns.findIndex(row => row.type === 'agent')
+    if (reply >= 0) turns.splice(reply, 0, { type: 'work', id: rowId('work', 0),
+      seconds: Math.max(1, Math.round((Math.max(span, elapsed ?? 0) - paused) / 1000)), summary: NOTHING_COUNTED, steps: [] })
+  }
   const open = !working ? undefined : folded.length === 1 ? folded[0] : turns.at(-1)?.type === 'work' ? turns.length - 1 : undefined
   if (open !== undefined) turns[open] = { ...turns[open] as Extract<PhoneWorkTurn, { type: 'work' }>, running: true }
   // What the turn changed, once, at its end: the files by their project path and the size of each change.
@@ -841,6 +890,12 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   }
   if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
   // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread. Only the latest says how to carry on.
+  if (turn.status === 'failed' && !turn.items.some(item => item.type === 'error')) {
+    const reason = turn.error?.code === 'auth' || /authentication required|not logged in/i.test(turn.error?.message ?? '')
+      ? 'Authentication required. Sign in on the computer or choose another agent.'
+      : turn.error?.message ? phoneError(turn.error.message) : 'The agent stopped without a reply. Check the session on the computer.'
+    turns.push({ type: 'agent', id: rowId('failure', 0), markdown: 'Something went wrong: ' + reason })
+  }
   const stopped = stoppedTurnLine(turn, latest)
   if (stopped) turns.push({ type: 'agent', id: rowId('stopped', 0), markdown: scrub(stopped, 300) })
   return turns
@@ -950,13 +1005,27 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? []))
     // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
     turns.push(...answered.at.get(index) ?? [])
+  }
+  if (session.status.type === 'error' && session.turns.at(-1)?.status !== 'failed' &&
+      !session.turns.at(-1)?.items.some(item => item.type === 'error')) {
+    const message = session.status.message ?? ''
+    const reason = /authentication required|not logged in/i.test(message)
+      ? 'Authentication required. Sign in on the computer or choose another agent.'
+      : message ? phoneError(message) : 'The session failed. Check the computer for details.'
+    turns.push({ type: 'agent', id: phoneRowId(['session-error']), markdown: 'Something went wrong: ' + reason })
+  }
+  const last = session.turns.at(-1)
+  if (!input.running && !input.pending.length && session.status.type !== 'error' && last?.status === 'completed' &&
+      last.items.length && last.items.every(item => item.type === 'userMessage') && !last.plan && !last.diff) {
+    turns.push({ type: 'agent', id: phoneRowId(['missing-reply']), markdown: 'No reply was saved. No further details are available for this request.' })
   }
   // The sessions list's own project, so a row and its conversation never name two.
   const { project } = input
   const asks: PhoneWorkTurn[] = []
+  const cards: NonNullable<ReturnType<typeof questionCard>>[] = []
   let question = false
   const pendingCounts = new Map<string, number>()
   for (const approval of input.pending) {
@@ -965,9 +1034,15 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     pendingCounts.set(raw, occurrence + 1)
     const assessed = assessApproval(approval, session.cwd, context)
     if (assessed) asks.push({ ...assessed.turn, id: phoneApprovalId(raw, occurrence) })
-    else question = true
+    else {
+      const card = questionCard(approval)
+      if (card && cards.length < 4 && jsonBytes([...cards, card]) <= 32_000) cards.push(card)
+      else question = true
+    }
   }
   const result: PhoneWorkThread = {
+    ...(cards.length ? { questions: cards } : {}),
+    ...(session.usage?.total.totalTokens ? { usedTokens: session.usage.total.totalTokens } : {}),
     ...(session.historyPending ? { historyPending: true } : {}),
     ...(input.leadControl ? { leadChatHolder: input.leadControl.holder } : {}),
     id: input.id,
@@ -978,7 +1053,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     turns: [
       ...turns,
       ...answered.rest,
-      // A structured question cannot be answered from here; say so rather than leave an unexplained "asks you".
+      // Unsupported or oversized requests stay on the computer.
       ...(question ? [{ type: 'agent', id: phoneRowId(['question']), markdown: 'The agent asked a question. Answer it on the desk.' } as const] : []),
       ...asks,
     ],

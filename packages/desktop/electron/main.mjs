@@ -771,7 +771,11 @@ const start = async () => {
   const bootstrap = createDefaultHost({
     leadEnabled: leadEnabled(process.env),
     mobileEnabled: process.env['HARNESSDESK_PHONE_LINK'] === '1',
-    phoneLink: { port: Number(process.env['HARNESSDESK_PHONE_PORT'] ?? 0), includeLoopback: process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1' },
+    phoneLink: {
+      port: Number(process.env['HARNESSDESK_PHONE_PORT'] ?? 0),
+      includeLoopback: process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1',
+      ...(!app.isPackaged && process.env['HARNESSDESK_SIMULATOR_ONLY'] === '1' ? { host: '127.0.0.1', includeLoopback: true } : {}),
+    },
     // This app's runtime first, then the bundled or fetched Node; the Lead probes each candidate.
     leadRuntimes: leadRuntimes({ execPath: process.execPath, versions: process.versions, resourcesPath: process.resourcesPath, packaged: app.isPackaged, arch: process.arch }),
     stateDir,

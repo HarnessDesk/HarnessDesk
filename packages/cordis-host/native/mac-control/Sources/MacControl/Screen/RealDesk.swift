@@ -408,6 +408,7 @@ import MacControlCore
     }
     /// Another copy of the streamed app opened or closed a window: the capture leaves the new ones out too.
     func tidyCapture() async {
+        inputDevice.samplePointer()
         guard let capture, let captureTarget else { return }
         let now = otherCopies(of: captureTarget)
         guard !now.isSubset(of: captureOthers) else { return }
@@ -508,17 +509,56 @@ import MacControlCore
     /// another app's window (`ScreenCover.step`). Only a press raises the app; a hover or a scroll never does.
     private func clear(_ point: ScreenPoint, start: PointerStart, target: CaptureTarget, lookThrough: Set<UInt32>) async throws {
         let pid = target.window.pid
+        var blocker: Int32?
         func verdict(fresh: Bool) -> ScreenCoverVerdict {
             let windows = layers(fresh: fresh)
             // A number the host named is honoured only for a floating window of the desk app's own.
             let named = Set(windows.filter { lookThrough.contains($0.id) && hostPids.contains($0.pid) && $0.layer != 0 }.map(\.id))
-            return ScreenCover.verdict(at: point, pid: pid, lookThrough: named, windows: windows)
+            // Both system surfaces can coexist over the same display. Only look through
+            // exact display-sized backdrops after an independent hit on the window below.
+            var transparent = named
+            let stack = windows.filter { $0.alpha > 0 && $0.frame.holds(point.x, point.y) && !named.contains($0.id) }
+            let backdrops = stack.prefix { window in
+                guard window.layer != 0 else { return false }
+                let bundle = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
+                guard (bundle == "com.apple.dock" && window.layer == Int(CGWindowLevelForKey(.dockWindow))) ||
+                      (bundle == "com.apple.screencaptureui" && window.layer == Int(CGWindowLevelForKey(.mainMenuWindow))) else { return false }
+                return NSScreen.screens.contains {
+                    let display = ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+                    return CGDisplayBounds(display) == CGRect(x: window.frame.x, y: window.frame.y, width: window.frame.width, height: window.frame.height)
+                }
+            }
+            if !backdrops.isEmpty {
+                var hit: AXUIElement?, owner: pid_t = 0
+                let system = AXUIElementCreateSystemWide()
+                AXUIElementSetMessagingTimeout(system, watchTimeout)
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                      let hit, AXUIElementGetPid(hit, &owner) == .success, owner > 0 else {
+                    blocker = nil
+                    return .coveredBySystem
+                }
+                blocker = owner
+                guard let surface = stack.dropFirst(backdrops.count).first, surface.pid == owner else { return .coveredBySystem }
+                if owner != pid { return surface.layer == 0 ? .coveredByApp : .coveredBySystem }
+                transparent.formUnion(backdrops.map(\.id))
+            }
+            if let first = stack.dropFirst(backdrops.count).first, first.pid == pid,
+               first.layer == 0, first.id != target.window.id {
+                blocker = pid
+                return .coveredByApp
+            }
+            blocker = windows.first { $0.alpha > 0 && $0.frame.holds(point.x, point.y) && !transparent.contains($0.id) }?.pid
+            return ScreenCover.verdict(at: point, pid: pid, lookThrough: transparent, windows: windows)
         }
         var raised = false
         while true {
             switch ScreenCover.step(verdict(fresh: start == .press), front: isFront(pid), start: start, raised: raised) {
             case .post: return
-            case .refuse: throw ControlFailure(ScreenCode.covered, "Something else is in front of that point.")
+            case .refuse:
+                if let blocker, blocker != pid, let bundle = NSRunningApplication(processIdentifier: blocker)?.bundleIdentifier {
+                    throw ControlFailure(ScreenCode.covered, "coveredApp:\(bundle)")
+                }
+                throw ControlFailure(ScreenCode.covered, "A window or alert is blocking this point.")
             case .raise:
                 raised = true
                 raise(target.window)

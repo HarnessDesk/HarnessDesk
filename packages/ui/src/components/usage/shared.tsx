@@ -226,6 +226,7 @@ export const HistoricalReading = ({ history, now }: { history: NonNullable<Usage
 }
 
 export const Card = ({
+  accountState,
   report,
   info,
   preference,
@@ -239,6 +240,7 @@ export const Card = ({
   allWindows = false,
 }: {
   report: UsageReport
+  accountState?: { accounts: readonly unknown[]; refusal?: unknown; unchecked?: boolean } | undefined
   contentInset?: 'row'
   onDetails?: () => void
   allWindows?: boolean
@@ -280,6 +282,7 @@ export const Card = ({
   // figures are drawn, never judged as this agent's.
   // A tracked agent nothing has read stands as not reporting, the word the Plans table and the phone use for it.
   const silent = isSilentUsage(report)
+  const signedIn = silent && !report.error && accountState?.accounts.length && !accountState.refusal && !accountState.unchecked
   const ownStanding = silent ? { ...standing, status: 'unknown' as const } : standing
   const own = borrowed ? usageStandingOf(drawn, now) : ownStanding
   const upperOwn = hostTime ? usageStandingOf(drawn, hostTime.upperMs) : own
@@ -349,7 +352,7 @@ export const Card = ({
   // A silent agent's chip already says Not reporting: its one line says why, and is true whether it never reports
   // or usually does and did not this time.
   const note = silent
-    ? { text: 'Nothing came back when it was last asked.' }
+    ? { text: signedIn ? (info?.capabilities.metered ? 'Waiting for plan usage' : 'No quota provided by this runtime') : 'Nothing came back when it was last asked.' }
     : resetSince
       ? {
           text: report.error ? `${resetSinceReadLine(report.fetchedAt, now)}. Couldn't read usage: ${report.error.message}` : resetSinceReadLine(report.fetchedAt, now),
@@ -378,8 +381,8 @@ export const Card = ({
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
         name={agent} agent={account ?? undefined}
-        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding || resetSince ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_LABEL : silent ? NOT_REPORTING_LABEL : uncertainStanding || resetSince ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
-          title={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_TITLE : silent ? NOT_REPORTING_TITLE : uncertainStanding || resetSince ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
+        states={<>{shapeChip}{plan && <Chip tone="neutral" label={plan} title={report.plan ?? undefined} />}<Chip tone={uncertainStanding || resetSince ? 'warning' : STANDING_TONE[ownStanding.status]} label={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_LABEL : signedIn ? 'Signed in' : silent ? NOT_REPORTING_LABEL : uncertainStanding || resetSince ? NOT_CURRENT_LABEL : STANDING_LABEL[ownStanding.status]}
+          title={onDetails && unread && report.error?.needsSignIn ? UNAVAILABLE_TITLE : signedIn ? 'Signed in' : silent ? NOT_REPORTING_TITLE : uncertainStanding || resetSince ? NOT_CURRENT_TITLE : STANDING_TITLE[ownStanding.status]} stale={kept} /></>} />
 
       {moneyRow}
 
@@ -747,9 +750,9 @@ export const noteOf = (
       return { text: hasSpend ? 'Plan windows not reported yet. What it cost is below.' : 'Plan windows not reported yet.' }
     }
     return {
-      text: hasSpend
-        ? 'Pay as you go — nothing to run out of. What it cost is below.'
-        : 'This runtime reports no plan usage here.',
+      text: report.billing?.kinds.includes('metered') && !report.billing.budget
+        ? 'Pay as you go · No plan allowance'
+        : hasSpend ? 'No plan quota reported. Cost is shown below.' : 'This runtime reports no plan usage here.',
     }
   }
   return null

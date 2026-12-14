@@ -9,7 +9,7 @@ import { runtimeId, sessionId, burn, type GoalView, type LedgerQuery, type Ledge
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { phoneLinkOff, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
-import { PhoneWorkspace, scrub, type PhoneLiveSession, type PhoneTeamInput } from '../src/phone-workspace.js'
+import { PhoneWorkspace, phoneSubject, scrub, type PhoneLiveSession, type PhoneTeamInput } from '../src/phone-workspace.js'
 import { PhoneWork } from '../src/phone-work.js'
 import { UsageService } from '../src/usage/service.js'
 import { SessionIndex } from '../src/session-index.js'
@@ -35,6 +35,7 @@ const usageJson = (amount: number, currency = 'USD'): string =>
   JSON.stringify({ total: { total: 10 }, last: { total: 1 }, cost: { amount, currency } })
 
 interface Fixture {
+  signedIn?: boolean
   readonly workspace: PhoneWorkspace
   readonly index: SessionIndex
   readonly db: DatabaseSync
@@ -59,6 +60,7 @@ const fixture = async (): Promise<Fixture> => {
     workspace: undefined as never, done: async () => { db.close(); index.close(); await rm(root, { recursive: true, force: true }) },
   }
   const workspace = new PhoneWorkspace({
+    accountState: () => state.signedIn === undefined ? {} : { signedIn: state.signedIn },
     now: () => NOW,
     sessions: {
       page: options => index.phoneList(options),
@@ -263,6 +265,18 @@ const team = (id: string, over: { sentence?: string; state?: 'open' | 'wrapping'
   } as unknown as GoalView,
   execution: over.run === undefined && over.role === undefined ? null : { state: over.run ?? 'running', role: over.role ?? null },
   costs: over.costs ?? [1.25, 0.5],
+})
+
+test('a parked team with idle seats has no action in the summary, dashboard or task details', async () => {
+  const f = await fixture()
+  try {
+    const parked = team('parked', { activity: 'needs-you', cards: [] })
+    f.teams = [{ ...parked, members: [{ seat: '1', session: { runtime: agent, id: sessionId('seat') },
+      title: 'Seat', role: null, model: null, holding: true, activity: 'idle', cost: null }] }]
+    assert.equal((await f.workspace.deskSummary({})).totals.teams.needsYou, 0)
+    assert.equal((await f.workspace.workItems())[0]?.line, 'Idle')
+    assert.equal((await f.workspace.dashboardRead({})).counts.needsYou, 0)
+  } finally { await f.done() }
 })
 
 test('a Team item carries its room id, so a Lead ref of kind team resolves to the item listed by goal id', async () => {
@@ -626,7 +640,7 @@ test('a stopped session still says Stopped after a desk restart, when the host n
   } finally { await f.done() }
 })
 
-test('queued, failed and paused live sessions keep legacy words while stage names the actual wait', async () => {
+test('failed sessions carry the failure line while stages preserve the actual wait', async () => {
   const f = await fixture()
   try {
     for (const id of ['queued', 'failed', 'paused']) f.index.upsert(summary(id))
@@ -634,7 +648,7 @@ test('queued, failed and paused live sessions keep legacy words while stage name
       queued: id !== 'failed', failed: id === 'failed', queuePaused: id === 'paused' }))
     const items = f.workspace.workSessions({}).items
     assert.deepEqual(Object.fromEntries(items.map(item => [item.id.split(':')[1], item.stage])), { queued: 'queued', failed: 'you-blocked', paused: 'you-blocked' })
-    assert.ok(items.every(item => item.phase === 'done' && item.line === 'Done'))
+    assert.ok(items.every(item => item.phase === 'done' && item.line === (item.stageReason === 'failed' ? 'Failed' : 'Done')))
     assert.equal(f.workspace.sessionsList({}).counts.needsYou, 2)
     const input = team('reserved', { run: 'stopped' })
     f.teams = [{ ...input, view: { ...input.view, stage: 'queued', stageReason: 'start-queued' } }]
@@ -657,6 +671,28 @@ test('a session the person stopped says Stopped with its own stage reason, and i
     assert.equal(items.finished!.line, 'Done')
     const board = await f.workspace.dashboardRead({ range: '7d' })
     assert.equal(board.counts.doneToday, 1, 'only the finished one is done today')
+  } finally { await f.done() }
+})
+
+test('a scan replaces the cached spend even when an older read finishes after invalidation', async () => {
+  const f = await fixture()
+  try {
+    assert.equal(await f.workspace.workUsage(), undefined)
+    let price = 2
+    f.ledger = () => ledgerOf([], price, [{ day: NOW, cost: price }])
+    const first = f.workspace.workUsage()
+    f.workspace.invalidateUsage()
+    price = 7
+    assert.equal((await first)!.spentToday.micros, 2_000_000)
+    const next = (await f.workspace.workUsage())!
+    assert.deepEqual([next.spentToday, next.week.spent, next.month.spent].map(x => x.micros), [7_000_000, 7_000_000, 7_000_000])
+    price = 8
+    assert.equal(await f.workspace.workUsage(), next)
+    const fresh = await f.workspace.workUsage(true)
+    assert.equal(fresh!.spentToday.micros, 8_000_000)
+    assert.equal(await f.workspace.workUsage(), fresh)
+    f.workspace.invalidateUsage()
+    assert.equal((await f.workspace.workUsage())!.spentToday.micros, 8_000_000)
   } finally { await f.done() }
 })
 
@@ -690,7 +726,7 @@ test('ready Teams, stopped Teams and failed sessions now count as needing you', 
     assert.equal((await f.workspace.dashboardRead({})).counts.needsYou, 3)
     assert.equal(f.workspace.sessionsList({}).counts.needsYou, 1)
     assert.equal(items.find(item => item.kind === 'session')!.phase, 'done')
-    assert.equal(items.find(item => item.kind === 'session')!.line, 'Done')
+    assert.equal(items.find(item => item.kind === 'session')!.line, 'Failed')
     assert.ok(items.filter(item => item.kind === 'team').every(item => item.phase === 'needsYou'))
   } finally { await f.done() }
 })
@@ -1270,14 +1306,32 @@ test('the Lead reads another sign-in’s figures where the Dashboard draws them,
   } finally { await f.done() }
 })
 
-test('an account that answered with nothing to show reads Not reporting to the Lead and the phone, as on the Plans table (#2150)', async () => {
+test('the phone separates verified sign-in and key billing without disclosing account details', async () => {
+  const f = await fixture()
+  try {
+    f.ledger = () => ledgerOf([], 0)
+    f.signedIn = true
+    f.reports = [report('dev@example.com', { lanes: [], plan: null, billing: { kinds: ['metered'] } })]
+    const [row] = (await f.workspace.workUsage())!.runtimes
+    assert.equal(row!.signedIn, true)
+    assert.equal(row!.status, 'Pay as you go')
+    assert.equal(row!.left, undefined)
+    assert.equal(row!.resetsAt, undefined)
+    assert.ok(!JSON.stringify(row).includes('@'))
+    f.signedIn = false
+    f.workspace.invalidateUsage()
+    assert.equal((await f.workspace.workUsage())!.runtimes[0]?.signedIn, false)
+  } finally { await f.done() }
+})
+
+test('a ready account without a plan meter is distinguished from a silent account', async () => {
   const f = await fixture()
   try {
     f.ledger = () => ledgerOf([], 0)
     // Spend alone, no window, balance or billing shape: the desktop Plans row says "plan usage unavailable · Not reporting".
     f.reports = [report('dev@example.com', { plan: null, lanes: [], spend: { currency: 'USD', todayCost: 1, windowCost: 4, windowDays: 30, provenance: 'ledger' } } as never)]
     const [row] = (await f.workspace.workUsage())!.runtimes
-    assert.deepEqual([row!.status, row!.standing, row!.notReporting], ['Not reporting', 'unknown', true])
+    assert.deepEqual([row!.status, row!.standing, row!.notReporting], ['Ready, not metered', 'ready', undefined])
     const [account] = (await f.workspace.usageSummary(f.reports)).accounts
     assert.equal(account!.notReporting, true)
     assert.equal(account!.spend?.today, 1, 'what it spent is still said')
@@ -1398,4 +1452,35 @@ test('an agent that is ready on its plan names the deciding window, and an empty
   // A window with nothing to explain carries no note, and a cap that is the whole allowance none either.
   assert.deepEqual(Object.keys((await read([weekly])).lanes![0]!).sort(), ['deciding', 'label', 'left', 'resetsAt'])
   assert.equal((await read([credits])).lanes![0]!.note, undefined)
+})
+
+test('a team without a run, seats or cards stays idle', async () => {
+  const f = await fixture()
+  try {
+    f.teams = [team('draft', { cards: [], seats: [] })]
+    assert.equal((await f.workspace.workItems())[0]?.stage, 'idle')
+    assert.equal((await f.workspace.dashboardRead({})).counts.running, 0)
+  } finally { await f.done() }
+})
+
+test('finished counts follow each time window and exclude cold failures', async () => {
+  const f = await fixture()
+  try {
+    for (const age of [0, 3, 10, 33]) f.index.upsert(summary(String(age), { updatedAt: NOW - age * 24 * HOUR }))
+    f.index.upsert(summary('rejected', { updatedAt: NOW }))
+    f.db.prepare("INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,?,?,'synthetic')").run(agent, 'rejected', 't1', 1, JSON.stringify({ turn: { status: 'failed' } }))
+    assert.equal(f.index.lastTurnIssue(agent, sessionId('rejected')), 'failed')
+    f.ledger = () => ledgerOf([], 0)
+    const report = (await f.workspace.workUsage())!
+    assert.equal((await f.workspace.dashboardRead({})).counts.doneToday, 1)
+    assert.equal(report.week.finished, 2)
+    assert.equal(report.month.finished, 3)
+  } finally { await f.done() }
+})
+
+test('only unsupported automatic classifications fall back to a phone request', () => {
+  const row = summary('subject', { fromPhone: true, title: 'Policy violation', preview: 'Greet the team' })
+  assert.equal(phoneSubject(row, false).title, 'Greet the team')
+  assert.equal(phoneSubject(row, true), row)
+  assert.equal(phoneSubject({ ...row, preview: 'Review a policy violation' }, false).title, row.title)
 })

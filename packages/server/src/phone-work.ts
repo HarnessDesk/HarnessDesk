@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, phonePermissionValues } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
@@ -6,7 +7,7 @@ import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, phoneApprovalId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { assessApproval, buildThread, questionCard, phoneApprovalId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
@@ -46,6 +47,11 @@ export const deskPhoneProjectRoots = (state: StateStore, platform: NodeJS.Platfo
   phoneProjectRoots(state.state.workspaces.filter(workspace => !isManagedChatFolder(state, workspace.path)), platform)
 
 export interface PhoneWorkPorts {
+  readonly markPhone?: (runtime: RuntimeId, id: SessionId) => void
+  readonly startTeam?: (root: string, goal: string) => Promise<string>
+  readonly checkAccount?: (id: RuntimeId) => Promise<void>
+  readonly imageInput?: (id: RuntimeId) => boolean
+  readonly agentProblem?: (id: RuntimeId) => string | undefined
   /** Cancel a host-owned recovery wait; no native interrupt capability is needed. */
   readonly cancelRecovery?: (id: string) => Promise<boolean>
   /** Host-only provenance, never supplied by the phone. */
@@ -68,6 +74,7 @@ export interface PhoneWorkPorts {
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Index membership; archives are readable only when explicitly requested. */
+  readonly isSeat?: (runtime: RuntimeId, id: SessionId) => boolean
   readonly isOwn: (runtime: RuntimeId, id: SessionId, includeArchived?: boolean) => boolean
   readonly summary: (runtime: RuntimeId, id: SessionId) => SessionSummary | null
   /** Scoped callers validate the same raw transcript's cwd before display-path normalization. */
@@ -259,7 +266,9 @@ const effortId = (levels: readonly { readonly id: string }[], effort: NonNullabl
   return levels.filter((level, index) => (high >= 0 && index > high && !/^(none|minimal|low|medium|high)$/.test(level.id)) || /^(xhigh|max|ultra|extra)$/.test(level.id)).at(-1)?.id
 }
 
-const modelChoices = (models: readonly ModelInfo[]): PhoneModelChoice[] => models.filter(model => !model.hidden).map(model => ({
+const modelChoices = (models: readonly ModelInfo[]): PhoneModelChoice[] => models.filter(model => !model.hidden)
+  // The phone starts on the first choice. Provider catalogues may be alphabetical.
+  .sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true)).map(model => ({
   id: model.id, name: scrub(model.displayName, 60), hint: scrub(model.description ?? '', 200),
   efforts: (['low', 'medium', 'high', 'extra'] as const).filter(effort => effortId(model.reasoningLevels, effort) !== undefined),
   fast: model.supportsFast === true,
@@ -477,7 +486,7 @@ export class PhoneWork {
   }
 
   /** The exact workspace-start roster, shared by host recovery candidate reads. */
-  startableAgents(): readonly RuntimeId[] { return this.#agents(this.#ports.defaultRuntime()) }
+  startableAgents(): readonly RuntimeId[] { return this.#agents(this.#ports.defaultRuntime()).filter(id => !this.#ports.agentProblem?.(id)) }
 
   /** Another agent's models as the desk holds them, never by starting it, given up on after a short wait. */
   async #knownModels(one: RuntimeId): Promise<readonly ModelInfo[]> {
@@ -539,13 +548,13 @@ export class PhoneWork {
     finally { clearTimeout(timer) }
   }
 
-  async snapshot(): Promise<PhoneWorkSnapshot> {
+  async snapshot(refreshUsage = false): Promise<PhoneWorkSnapshot> {
     const runtime = this.#ports.defaultRuntime()
     const ids = this.#agents(runtime)
     const reads = [...new Set(runtime ? [runtime, ...ids] : ids)]
     // Only the default agent is started for its models; a snapshot never starts any other agent.
     const read = (one: RuntimeId) => one === runtime ? this.#ports.models(one) : this.#knownModels(one)
-    const [items, usage, catalogues, work, autonomy, memory, inbox, teams, startDefaults] = await Promise.all([this.#ports.workspace.workItems(), this.#ports.workspace.workUsage(),
+    const [items, usage, catalogues, work, autonomy, memory, inbox, teams, startDefaults] = await Promise.all([this.#ports.workspace.workItems(), this.#ports.workspace.workUsage(refreshUsage),
       Promise.all(reads.map(one => read(one).then(modelChoices).catch((): PhoneModelChoice[] => []))),
       this.#ports.leadWork?.().catch(() => null) ?? null, this.#ports.leadAutonomy?.().catch(() => null) ?? null,
       this.#ports.leadMemory?.().catch(() => null) ?? null, this.#ports.leadInbox?.().catch(() => null) ?? null,
@@ -555,7 +564,7 @@ export class PhoneWork {
     const choices = new Map(reads.map((one, index) => [one, catalogues[index]!]))
     const models = runtime ? choices.get(runtime)! : []
     const agents: PhoneAgentChoice[] = ids.map(id => ({ id: String(id), name: scrub(this.#ports.seatName(id) ?? '', 60) || 'Agent', ...brandKeyField(this.#ports.seatBrand?.(id)),
-      models: choices.get(id)!, ...(id === runtime ? { default: true as const } : {}) }))
+      models: choices.get(id)!, ...(this.#ports.agentProblem?.(id) ? { unavailable: this.#ports.agentProblem(id)! } : {}), ...(id === runtime ? { default: true as const } : {}) }))
     let projects: string[] = []
     try { projects = [...this.#projectNames()].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50) } catch { /* Unreadable admission metadata is not a project choice. */ }
     return {
@@ -566,9 +575,9 @@ export class PhoneWork {
       ...(autonomy ? { autonomy: phoneAutonomy(autonomy) } : {}),
       ...(memory ? { memory: phoneMemory(memory) } : {}),
       ...(waiting.length ? { workWaiting: waiting.map(entry => ({ ...entry, title: scrub(entry.title, 120) || 'Untitled' })) } : {}),
-      models, agents, flows: [], commands: [],
+      models, agents, flows: this.#ports.startTeam && projects.length > 0 ? [{ id: 'plan', name: 'Plan on desktop', seats: [] }] : [], commands: [],
       ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
-      capabilities: { ...CAPABILITIES, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: models.length > 0, chooseAgent: agents.length > 1 },
+      capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0) || models.length > 0, chooseAgent: agents.length > 1 },
       threads: [],
     }
   }
@@ -578,11 +587,11 @@ export class PhoneWork {
   }
 
   /** "<agent>:<session>" to a conversation of the person's own that this desk can show. */
-  #target(id: string, includeArchived = false): { runtime: RuntimeId; session: SessionId; key: string } {
+  #target(id: string, includeArchived = false, allowSeat = false): { runtime: RuntimeId; session: SessionId; key: string } {
     const at = id.indexOf(':')
     if (at <= 0 || at === id.length - 1 || id.length > 300) return refuse('That is not a session this desk can show.')
     const runtime = runtimeId(id.slice(0, at)), session = makeSessionId(id.slice(at + 1))
-    if (this.#ports.seatName(runtime) === null || !this.#ports.isOwn(runtime, session, includeArchived)) return refuse('That is not a session this desk can show.')
+    if (this.#ports.seatName(runtime) === null || (!this.#ports.isOwn(runtime, session, includeArchived) && !(allowSeat && this.#ports.isSeat?.(runtime, session)))) return refuse('That is not a session this desk can show.')
     return { runtime, session, key: `${runtime}:${session}` }
   }
 
@@ -612,10 +621,10 @@ export class PhoneWork {
   }
 
   async threadRead(params: { id: string }, admit?: DispatchAdmission<string>): Promise<PhoneWorkThread> {
-    const { runtime, session, key } = this.#target(params.id, true)
+    const { runtime, session, key } = this.#target(params.id, true, true)
     const read = await guarded(() => this.#ports.read(runtime, session, admit))
     await admit?.(read.cwd)
-    this.#target(params.id, true)
+    this.#target(params.id, true, true)
     const live = this.#ports.live(runtime, session)
     const summary = this.#ports.summary(runtime, session)
     const now = this.#ports.now()
@@ -625,20 +634,21 @@ export class PhoneWork {
       .filter(one => !live.pending.some(approval => String(approval.id) === one.turn.id))
       .map(one => ({ turn: one.turn, ...(one.turnId !== undefined ? { turnId: one.turnId } : {}) }))
     const control = await this.#ports.chatControl?.(key, read.cwd)
-    this.#target(params.id, true)
+    this.#target(params.id, true, true)
     // Only what the desk already holds: reading a conversation never opens it, and an archived one is not offered.
-    const options = this.#ports.setOption && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
+    const options = !this.#ports.isSeat?.(runtime, session) && this.#ports.setOption && !summary?.archived && !this.#ports.leadHolds?.(runtime, session) ? this.#ports.options?.(runtime, session) ?? read.options ?? null : null
     const permissions = options ? phoneSessionPermissions(options) : []
     // The model the session runs on, as its own list names it: a fact for the conversation's header. A phone cannot
     // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
     const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
-    return buildThread({
+    const thread = buildThread({
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
-      project: summary?.repo ? folderName(summary.repo.root) : null, title: summary?.title, opening: summary?.preview, decided,
+      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided,
     }, this.#context(runtime))
+    return this.#ports.isSeat?.(runtime, session) ? { ...thread, teamSeat: true } : thread
   }
 
   sessionsList(params: HostParams<'workspace/sessions/list'>): HostResult<'workspace/sessions/list'> {
@@ -646,6 +656,13 @@ export class PhoneWork {
   }
 
   /** Scrub before comparing, so every advertised name round-trips and redaction cannot hide an ambiguity. */
+  #openedProject(cwd: string): string | null {
+    try {
+      for (const [name, roots] of this.#projectNames()) if (roots.length === 1 && roots[0] === cwd) return name
+    } catch { /* An unreadable folder list conveys no project. */ }
+    return null
+  }
+
   #projectNames(): Map<string, string[]> {
     const names = new Map<string, string[]>()
     for (const root of new Set(this.#ports.projectRoots())) {
@@ -655,7 +672,29 @@ export class PhoneWork {
       roots.push(root)
       names.set(name, roots)
     }
+    // Keep the bare name ambiguous. A qualified choice must still match a currently admitted root.
+    for (const [name, roots] of [...names]) {
+      if (roots.length < 2 || name.includes('…')) continue
+      for (const root of roots) {
+        const suffix = createHash('sha256').update(root).digest('hex').slice(0, 8)
+        const key = `${name} · ${suffix}`
+        names.set(key, [...(names.get(key) ?? []), root])
+      }
+    }
     return names
+  }
+
+  async teamStart(params: HostParams<'workspace/team/start'>): Promise<HostResult<'workspace/team/start'>> {
+    const roots = this.#projectNames().get(params.project)
+    if (!this.#ports.startTeam || params.flow !== 'plan' || roots?.length !== 1 || !params.goal.trim())
+      return refuse('Choose a current project and enter a team goal.')
+    return guarded(async () => ({ id: await this.#ports.startTeam!(roots[0]!, params.goal.trim()) }))
+  }
+
+  #content(params: { text: string; images?: readonly string[] }): UserContent[] {
+    return [{ type: 'text', text: params.text }, ...(params.images ?? []).map((data, i) => ({
+      type: 'image' as const, name: 'Photo ' + (i + 1), url: 'data:image/jpeg;base64,' + data,
+    }))]
   }
 
   async sessionStart(params: HostParams<'workspace/session/start'>): Promise<HostResult<'workspace/session/start'>> {
@@ -669,7 +708,13 @@ export class PhoneWork {
     // A phone start is always cautious: nothing that widens what the agent may do rides in on a saved default or the
     // agent's own recommendation; the person chooses that at the desk. What the person picks on the phone, from the
     // choices the desk offers a phone (never a high-risk one), is their own and stands.
-    return this.startInProject({ ...params, cautious: true }, cwd)
+    if (params.images?.length) {
+      const selected = params.agent === undefined ? this.#ports.defaultRuntime() : this.#agents(this.#ports.defaultRuntime()).find(one => String(one) === params.agent)
+      if (!selected || !this.#ports.imageInput?.(selected)) return { id: '', problem: 'This agent does not accept photos.' }
+    }
+    return this.startInProject({ ...params, cautious: true }, cwd, async (id, runtime) => {
+      if (id) this.#ports.markPhone?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
+    }, undefined, undefined, this.#content(params))
   }
 
   /** Host-owned exact project root. `input` is a host-only envelope override, never phone params. Without `agent` it starts on the default runtime. */
@@ -678,6 +723,12 @@ export class PhoneWork {
     const runtime = params.agent === undefined ? preferred : this.#agents(preferred).find(one => String(one) === params.agent) ?? null
     if (runtime === null && params.agent !== undefined) return { id: '', problem: 'That agent is not available on this desk. Refresh and try again.' }
     if (runtime === null) return refuse('No agent is available to start a session.')
+    if (params.cautious && this.#ports.checkAccount) {
+      try { await this.#ports.checkAccount(runtime) }
+      catch { return { id: '', problem: 'Could not verify sign-in. Check this agent on the computer.' } }
+    }
+    const problem = this.#ports.agentProblem?.(runtime)
+    if (problem) return { id: '', problem }
     // Permission picks are offered for the default agent only (`startDefaults`); another agent's controls are its own.
     if (params.permissions !== undefined && Object.keys(params.permissions).length && runtime !== preferred) {
       return { id: '', problem: 'Permission choices are only for the default agent. Start on it, or choose on the desk.' }
@@ -704,7 +755,9 @@ export class PhoneWork {
         await admit?.(id, runtime)
         await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, () => { started = true; firstMessageStarted?.() })
       }
-      catch {
+      catch (error) {
+        if (error instanceof Error && /authentication required|not logged in/i.test(error.message))
+          return { id, problem: 'Authentication required. Sign in on the computer or choose another agent.' }
         if (!started) return { id, problem: 'The session was created, but its first message did not start. The original work has not moved.' }
         // The runtime may have accepted the prompt before losing its reply.
         // Keep its identity and history; the phone opens it with the draft.
@@ -716,7 +769,10 @@ export class PhoneWork {
 
   async sessionSend(params: HostParams<'workspace/session/send'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[]): Promise<HostResult<'workspace/session/send'>> {
     const { runtime, session } = this.#target(params.id)
-    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? [{ type: 'text', text: params.text }] }, admit, effectStarted, admitCwd))
+    const problem = this.#ports.agentProblem?.(runtime)
+    if (problem && !input) return refuse(problem)
+    if (params.images?.length && !this.#ports.imageInput?.(runtime)) return refuse('This agent does not accept photos.')
+    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? this.#content(params) }, admit, effectStarted, admitCwd))
     return result.sent ? {} : { queued: true }
   }
 
@@ -788,8 +844,35 @@ export class PhoneWork {
    * the request that push was about, and an allow only once and only while the request still reads low risk; anything
    * else is refused with `NOTICE_REFUSAL`, so the person answers in the app. A desk restarted since the push knows none.
    */
+  async questionAnswer(params: HostParams<'workspace/question/answer'>): Promise<Record<string, never>> {
+    const { runtime, session } = this.#target(params.session, false, true)
+    const pending = this.#ports.live(runtime, session).pending
+    const ask = pending.find(a => questionCard(a)?.id === params.id)
+    if (!ask || ask.type !== 'userInput' || pending.filter(a => a.id === ask.id).length !== 1 ||
+        params.answers.length !== ask.questions.length) return refuse('That question changed. Refresh the conversation.')
+    const answers: Record<string, string[]> = Object.create(null)
+    const text: Record<string, string> = Object.create(null)
+    for (const [i, q] of ask.questions.entries()) {
+      const reply = params.answers[i]!
+      const typed = reply.text?.trim()
+      const count = reply.choices.length + (typed ? 1 : 0)
+      if (!count || (!q.multiSelect && count !== 1) || (typed && !q.text) || new Set(reply.choices).size !== reply.choices.length)
+        return refuse('Check the answers and try again.')
+      answers[q.id] = reply.choices.map(index => {
+        const option = q.options[Number(index)]
+        if (!option || String(Number(index)) !== index) return refuse('Choose an offered answer.')
+        return option.id
+      })
+      if (typed) text[q.id] = typed
+    }
+    await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: ask.id,
+      decision: { type: 'answers', answers, ...(Object.keys(text).length ? { text } : {}) } }))
+    return {}
+  }
+
   async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session'; notice?: string }): Promise<Record<string, never>> {
-    const { runtime, session, key } = this.#target(params.session)
+    const { runtime, session, key } = this.#target(params.session, false, true)
+    if (params.scope === 'session' && this.#ports.isSeat?.(runtime, session)) return refuse('A Team request can be allowed only once.')
     const held = this.#ports.live(runtime, session)
     const counts = new Map<string, number>()
     const candidates = held.pending.filter(one => {

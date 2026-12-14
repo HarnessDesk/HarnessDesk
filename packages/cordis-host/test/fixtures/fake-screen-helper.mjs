@@ -263,7 +263,7 @@ const handle = async command => {
       lookThrough = command.lookThrough ?? null
       for (const event of command.events) {
         // Nothing after a refused event is sent, and the refusal names no text.
-        if (typeof event.x === 'number' && event.x >= 0.8 && event.y <= 0.2) return refuse(id, 'covered', 'Something else is in front of that point.')
+        if (typeof event.x === 'number' && event.x >= 0.8 && event.y <= 0.2) return refuse(id, 'covered', event.x === 0.88 ? 'coveredApp:com.apple.Safari' : 'Something else is in front of that point.')
         inputs.push(event)
       }
       return reply(id, {})

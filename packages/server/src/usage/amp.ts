@@ -99,7 +99,7 @@ export class AmpMeter implements UsageMeter {
   constructor(options: AmpMeterOptions = {}) {
     this.#command = options.command
     this.#env = options.env ?? process.env
-    this.#run = options.run ?? ((command, args) => runForOutput(command, args, { timeoutMs: TIMEOUT_MS, env: definedEnv(this.#env) }))
+    this.#run = options.run ?? ((command, args) => runForOutput(command, args, { timeoutMs: TIMEOUT_MS, env: { ...definedEnv(this.#env), CI: '1', BROWSER: process.platform === 'win32' ? 'false' : '/usr/bin/false' } }))
     this.#now = options.now ?? Date.now
   }
 

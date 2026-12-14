@@ -212,6 +212,7 @@ export class PhoneLinkService {
 
   /** The addresses a phone on the same network can reach this desk at. */
   lanAddresses(): { host: string; port: number }[] {
+    if (this.options.host === '127.0.0.1') return [{ host: this.options.host, port: this.port }]
     const hosts: string[] = []
     for (const list of Object.values(networkInterfaces())) {
       for (const entry of list ?? []) if (entry.family === 'IPv4' && !entry.internal) hosts.push(entry.address)

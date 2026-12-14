@@ -1324,7 +1324,11 @@ export class AcpRuntime implements AgentRuntime {
             .map((secret) => [secret.env, config.resolveSecret?.(secret.env)])
             .filter((pair): pair is [string, string] => typeof pair[1] === 'string'),
         )
-        if (!worker) this.#handedKeys = new Set(Object.keys(keys))
+        if (!worker) {
+          this.#handedKeys = new Set(Object.keys(keys))
+          // A fresh process may start in a different auth mode after a desktop restart.
+          if (this.#secrets.some(secret => secret.acpMethod && this.#handedKeys.has(secret.env))) this.#keyAuthPending = true
+        }
         return {
           ...this.#programEnvironment(this.#launch, keys),
           ...(!this.isUnifiedGrok && config.executable ? executableEnvironment(config.executable, this.#executable) : undefined),
@@ -2430,7 +2434,13 @@ export class AcpRuntime implements AgentRuntime {
       ...(option.description ? { description: option.description } : {}),
       ...(option._meta ? { _meta: option._meta as AcpModel['_meta'] } : {}),
     }))
-    const models = this.isUnifiedGrok && choices ? choices : result.models?.availableModels ?? choices ?? []
+    // Some agents list effort variants as legacy models, but accept only a
+    // family and a separate effort in the session's actual selector.
+    const legacy = result.models?.availableModels ?? []
+    const families = choices?.some(choice =>
+      legacy.some(model => model.modelId.startsWith(choice.modelId + '-')) &&
+      !legacy.some(model => model.modelId === choice.modelId))
+    const models = (this.isUnifiedGrok || families) && choices ? choices : result.models?.availableModels ?? choices ?? []
     if (models.length === 0) return
     const shared = levelsOfOptions(configOptions)
     // The declared config control is authoritative, as it is in options()
@@ -2885,21 +2895,11 @@ export class AcpRuntime implements AgentRuntime {
 
   async getRateLimits(options?: { readonly refresh?: boolean }): Promise<RateLimits | null> {
     if (!this.info.capabilities.metered || this.#health.state !== 'ready') return null
-    const ask = async () => usageLimits(await this.#connection.request(ACP_USAGE_READ, {}, 10_000))
-    let limits: RateLimits | null
+    // Usage must never create a draft. Only the agent can provide a noninteractive read.
     try {
-      limits = await ask()
+      return usageLimits(await this.#connection.request(ACP_USAGE_READ, { refresh: options?.refresh === true }, 12_000))
     } catch {
       throw new Error('Could not refresh usage from the running agent.')
-    }
-    // An agent that answers usage only from an open conversation says nothing while none is open, and the desk's
-    // last reading then never moves (the owner's Claude reading stood at Dec 2 for a week). Asked to refresh, the
-    // silent draft is that open conversation: it is opened, asked, and reaped like any catalogue read.
-    if (limits !== null || options?.refresh !== true) return limits
-    try {
-      return await this.#useProbe(undefined, ask)
-    } catch {
-      throw new Error('Could not open the agent to read its usage.')
     }
   }
 

@@ -210,7 +210,14 @@ is matched against the target session’s pending requests on the desk, and an
 ambiguous alias or legacy ID is refused.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
-turn. These actions reuse the desk's host methods. With Run it can also set
+turn. Session starts and replies may include up to four JPEGs for an agent
+that accepts images. The phone redraws them without original metadata and
+sends at most 560,000 base64 characters in total. The work thread returns
+attachment names and may include the session token count. Answer permits
+a reply to a pending question through `workspace/question/answer`. The
+phone sends the session id, a card digest, selected indices and any requested
+free text. The host verifies the card and resolves indices to option ids
+before passing the reply to the agent. These actions reuse the desk's host methods. With Run it can also set
 one permission control of an active ordinary session (`workspace/session/option`:
 the session id, the control's id and a listed value), through the desk's own
 option change, and only toward more careful: to the current value or one its

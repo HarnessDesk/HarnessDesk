@@ -56,6 +56,13 @@ final class StreamInput: @unchecked Sendable {
 
     /// At the end of the session: the pointer goes back to where it was before the phone first moved it, unless
     /// the person has moved it since. Thread-safe; the signal watchdog calls it.
+    // Sample during the stream, so a move that ended a minute ago does not
+    // start a new quiet period on the person's next tap.
+    func samplePointer() {
+        guard let pointer = Self.pointerNow else { return }
+        locked { watch.observe(pointer: pointer, now: Self.now) }
+    }
+
     func restorePointer() {
         lock.lock(); defer { lock.unlock() }
         guard let pointer = Self.pointerNow, let home = watch.restore(pointer: pointer, now: Self.now) else { return }
@@ -89,9 +96,11 @@ final class StreamInput: @unchecked Sendable {
                 case .text(let text):
                     try unlocked()
                     try await front()
-                    for chunk in textChunks(text) {
+                    for chunk in screenTypingChunks(text) {
                         if cancelled() { return }
-                        try key(0, flags: [], unicode: chunk, pid: pid)
+                        let value = String(decoding: chunk, as: UTF16.self)
+                        let code = value == "+" ? 24 : (screenKey(value)?.code ?? 0)
+                        try key(CGKeyCode(code), flags: value == "+" ? .maskShift : [], unicode: chunk, pid: pid)
                         try await pause(4)
                     }
                 case .key(let name, let modifiers):
@@ -107,7 +116,8 @@ final class StreamInput: @unchecked Sendable {
                         case .shift: flags.insert(.maskShift)
                         }
                     }
-                    try key(CGKeyCode(pressed.code), flags: flags, unicode: pressed.character.map { Array($0.utf16) }, pid: pid)
+                    let character = pressed.code == 36 && flags.isEmpty ? "\r" : pressed.character
+                    try key(CGKeyCode(pressed.code), flags: flags, unicode: character.map { Array($0.utf16) }, pid: pid)
                 }
                 try await pause(1)
             }

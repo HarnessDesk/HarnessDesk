@@ -110,6 +110,7 @@ export type PhoneSessionState = 'running' | 'needs-you' | 'done' | 'archived'
 export type PhoneStartedBy = 'you' | 'lead' | 'team'
 
 export interface PhoneSessionRow {
+  readonly fromPhone?: true
   readonly unread?: boolean
   /** This agent moves deleted conversations to the Trash. */
   readonly canDelete: boolean
@@ -354,10 +355,13 @@ export interface PhoneAgentLabel {
 export type PhoneWorkPhase = 'running' | 'needsYou' | 'watching' | 'done'
 
 export interface PhoneWorkWorker {
+  readonly session?: string
+  readonly intervals?: readonly { start: number; end: number }[]
   readonly id: string
   readonly title: string
   readonly seat: PhoneAgentLabel
   readonly status: 'running' | 'done' | 'waiting' | 'failed'
+  readonly idle?: true
   readonly cost: PhoneMoney
 }
 
@@ -380,6 +384,8 @@ export interface PhoneWorkTeam {
 }
 
 export interface PhoneWorkItem {
+  readonly intervals?: PhoneWorkWorker['intervals']
+  readonly fromPhone?: true
   /** Shared desk unread state for a session; absent on older desks and Teams. */
   readonly unread?: boolean
   /** Present for sessions; Teams cannot be deleted here. */
@@ -452,6 +458,8 @@ export interface PhoneWorkLane {
 }
 
 export interface PhoneWorkAllowance {
+  /** Confirmed sign-in is independent of whether the service exposes a meter. Omitted when unverified. */
+  readonly signedIn?: boolean
   /** Unique per row: an agent signed in twice sends two ids. */
   readonly id: string
   readonly name: string
@@ -662,6 +670,7 @@ export interface PhoneStartDefaults {
 
 /** An agent a new session can start on: its opaque runtime id (the prefix of a work item's id), the adapter's own name, and its own models. */
 export interface PhoneAgentChoice {
+  readonly unavailable?: string
   readonly id: string
   readonly name: string
   /**
@@ -688,7 +697,7 @@ export interface PhoneWorkSnapshot {
   readonly agents?: readonly PhoneAgentChoice[]
   /** What a start on the default agent uses when the phone picks nothing. Left out by a desk that could not read it. */
   readonly startDefaults?: PhoneStartDefaults
-  readonly flows: readonly never[]
+  readonly flows: readonly { readonly id: string; readonly name: string; readonly seats: readonly string[] }[]
   readonly commands: readonly never[]
   readonly capabilities: PhoneWorkCapabilities
   readonly threads: readonly never[]
@@ -841,7 +850,15 @@ export type PhoneWorkTurn =
       readonly decidedAt?: number
     }
 
+export interface PhoneQuestionCard {
+  readonly id: string
+  readonly questions: readonly { prompt: string; options: readonly string[]; multiple: boolean; typed: boolean }[]
+}
+
 export interface PhoneWorkThread {
+  readonly teamSeat?: true
+  readonly questions?: readonly PhoneQuestionCard[]
+  readonly usedTokens?: number
   /** Recent activity is retained by the host but is not yet safely saved. */
   readonly historyPending?: boolean
   /** Present only for chats the host records as Lead-managed. */

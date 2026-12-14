@@ -182,6 +182,7 @@ public struct DeskPointerWatch {
     /// any place the phone put it this recently.
     public static let settle = 0.3
     private var puts: [(point: ScreenPoint, time: Double)] = []
+    private var pendingOrigin: (point: ScreenPoint, time: Double)?
     private var seen: ScreenPoint?
     private var quietFrom = -Double.infinity
     /// Where the pointer was before the phone first moved it: it goes back there at the end.
@@ -195,21 +196,35 @@ public struct DeskPointerWatch {
         return puts.contains { now - $0.time <= Self.settle && pointer.distance(to: $0.point) <= Self.slop }
     }
 
+    public mutating func observe(pointer: ScreenPoint, now: Double) {
+        guard !puts.isEmpty || seen != nil else { return }
+        _ = personHasIt(pointer: pointer, now: now)
+    }
+
     /// Before a pointer event is posted, with where the pointer is now: true while the person has the mouse.
     public mutating func personHasIt(pointer: ScreenPoint, now: Double) -> Bool {
         if home == nil { home = pointer }
         if !puts.isEmpty {
-            if isPhones(pointer, now: now) { return false }
+            if isPhones(pointer, now: now) {
+                pendingOrigin = (pointer, now)
+                return false
+            }
+            // A burst of wheel events can arrive before the system has applied the first move.
+            // Accept only the unchanged starting position for two frames, without extending the deadline.
+            if let origin = pendingOrigin, now >= origin.time, now - origin.time < 0.034,
+               origin.point == pointer { return false }
+            pendingOrigin = nil
             puts = []
             seen = pointer
             quietFrom = now
             return true
         }
-        guard let seen else { return false }
+        guard let seen else { pendingOrigin = (pointer, now); return false }
         if pointer.distance(to: seen) > Self.slop { self.seen = pointer; quietFrom = now }
         if now - quietFrom < Self.pause, now >= quietFrom { return true }
         // Still again: the phone takes the pointer from where the person left it, and that is where it goes back to.
         self.seen = nil
+        pendingOrigin = (pointer, now)
         home = pointer
         return false
     }

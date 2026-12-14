@@ -766,6 +766,9 @@ test('input where another app is in front is refused as covered, in the host’s
     r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.5), tap(0.9, 0.1), { k: 'text', text: 'never sent' }] }),
     (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'Something else is in front of that on this computer.',
   )
+  await r.screen.windows({ device: ref() })
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.88, 0.1)] }),
+    (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'Blocked by Safari. Switch apps or move it on the Mac.')
   // What came before the refused point went in; nothing after it did.
   assert.deepEqual(((await r.helper().request('inspect')).inputs as { k: string; x?: number }[]).map(e => [e.k, e.x]), [['click', 0.5]])
   assert.equal(r.link.ended().length, 0)

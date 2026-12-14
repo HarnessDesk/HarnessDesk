@@ -125,6 +125,9 @@ test('phone starts on the preferred runtime and sends and interrupts through the
   preferred.onSend = (live, text) => { messages.push(text); live.finish() }
   const created = await phoneCall(host, 'workspace/session/start', { text: '  Start the importer\n' })
   assert.match(created.id, /^preferred:/)
+  assert.equal((await host.call('session/index', {})).data.find(item => item.runtime === preferred.info.id)?.fromPhone, true)
+  assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === created.id)?.fromPhone, true)
+  assert.equal((await host.call('workspace/sessions/list', {})).items.find(item => item.id === created.id)?.fromPhone, true)
   assert.deepEqual(messages, ['  Start the importer\n'])
   assert.equal(runtime.lastCreateOptions, null)
   assert.ok(preferred.lastCreateOptions?.cwd.startsWith(join(root, 'chats')))
@@ -280,7 +283,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true })
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true })
   assert.deepEqual(snapshot.models.map(model => model.id), runtime.models.map(model => model.id))
   // The desk starts its default agent in the background; once it answers it is listed with its own models.
   const ready = await host.call('workspace/read', {})
@@ -853,4 +856,39 @@ test('a message handed to the agent counts as running and names its conversation
   const after = await read()
   assert.equal(after.row?.state, 'done')
   assert.equal(after.row?.title, 'sleep 30 && echo done', 'the name does not change when the agent echoes the words')
+})
+
+test('a signed-out preferred agent is explained, never silently substituted on an explicit start', async t => {
+  const { host, runtime, state } = await desk(t)
+  const other = new FakeRuntime({ id: runtimeId('offline'), capabilities: { account: true } })
+  other.signInDriveable = true
+  other.loggedOut = true
+  host.register(other)
+  await state.setPreferences({ activeRuntime: other.info.id })
+  await host.call('runtime/account', { runtime: other.info.id })
+  const snapshot = await host.call('workspace/read', {})
+  assert.equal(snapshot.agents?.find(a => a.default)?.id, runtime.info.id)
+  assert.match(snapshot.agents?.find(a => a.id === other.info.id)?.unavailable ?? '', /sign in/i)
+  const refused = await host.call('workspace/session/start', { agent: other.info.id, text: 'Test' })
+  assert.equal(refused.id, '')
+  assert.match(refused.problem ?? '', /sign in/i)
+  assert.equal(other.lastCreateOptions, null)
+  assert.equal(runtime.lastCreateOptions, null)
+})
+
+test('a phone team is a plan in an admitted folder, never a direct worker launch', async t => {
+  const { host, root, runtime } = await desk(t)
+  const path = join(root, 'notes')
+  await mkdir(path)
+  await host.call('workspace/open', { path })
+  const params = { project: 'notes', goal: 'Review the docs', flow: 'plan' as const }
+  const snapshot = await host.call('workspace/read', {})
+  assert.equal(snapshot.capabilities.startTeam, true)
+  await assert.rejects(host.call('workspace/team/start', { ...params, project: path }), /current project/)
+  const { id } = await host.call('workspace/team/start', params)
+  const team = (await host.call('workspace/read', {})).items.find(item => item.id === id)
+  assert.equal(team?.kind, 'team')
+  assert.equal(team?.project, 'notes')
+  assert.match(team?.title ?? '', /^Phone · Review the docs/)
+  assert.equal(runtime.lastCreateOptions, null)
 })

@@ -544,6 +544,12 @@ final class ScreenInputTests: XCTestCase {
         XCTAssertNil(screenKey("hyper"))
     }
 
+    func testKeypadInputUsesOneEventPerKey() {
+        XCTAssertEqual(screenTypingChunks("7+8"), [[55], [43], [56]])
+        XCTAssertEqual(screenKey("return")?.code, 36)
+        XCTAssertEqual(screenTypingChunks("hello"), [Array("hello".utf16)])
+    }
+
     func testTextChunksKeepWholeCharacters() {
         XCTAssertEqual(textChunks("hello"), [Array("hello".utf16)])
         let long = String(repeating: "a", count: 45)
@@ -991,6 +997,27 @@ final class ScreenCoverTests: XCTestCase {
 /// The person at the desk wins the pointer.
 final class DeskPointerWatchTests: XCTestCase {
     private let a = ScreenPoint(x: 100, y: 100), b = ScreenPoint(x: 300, y: 200), mouse = ScreenPoint(x: 900, y: 500)
+
+    func testWheelBurstBeforeThePointerMoveLands() {
+        var watch = DeskPointerWatch()
+        XCTAssertFalse(watch.personHasIt(pointer: mouse, now: 1))
+        watch.phonePut(a, now: 1)
+        XCTAssertFalse(watch.personHasIt(pointer: mouse, now: 1.005))
+        watch.phonePut(a, now: 1.006)
+        var delayed = watch
+        XCTAssertTrue(delayed.personHasIt(pointer: mouse, now: 1.035))
+        XCTAssertTrue(watch.personHasIt(pointer: b, now: 1.008))
+    }
+
+    func testQuietPeriodBeginsWhenMovementIsObservedBetweenTaps() {
+        var watch = DeskPointerWatch()
+        watch.phonePut(a, now: 1)
+        watch.observe(pointer: mouse, now: 2)
+        XCTAssertTrue(watch.personHasIt(pointer: mouse, now: 2.2))
+        watch.observe(pointer: b, now: 2.5)
+        XCTAssertTrue(watch.personHasIt(pointer: b, now: 3.6))
+        XCTAssertFalse(watch.personHasIt(pointer: b, now: 4.1))
+    }
 
     func testThePhoneHasThePointerUntilThePersonMovesIt() {
         var watch = DeskPointerWatch()

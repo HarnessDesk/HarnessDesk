@@ -61,6 +61,7 @@ it('asks about a waiting phone once, in the dialog, and answers it', async () =>
   await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
   const dialog = document.querySelector('[role="alertdialog"]')!
   expect(dialog.textContent).toContain('Jane Doe’s tablet showed this desk')
+  expect(dialog.textContent).toContain('Match on both screens d2')
   expect(dialog.textContent).toContain(PHONE_ALLOW_WORDS)
   await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
   expect(allow).toHaveBeenCalledWith('p1')

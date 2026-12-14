@@ -21,6 +21,6 @@ test('desktop startup source guard complements bootstrap-lead-feature.test.ts fl
 test('desktop passes Mobile defaults and listener options to the single host owner', async () => {
   const source = await readFile(new URL('./main.mjs', import.meta.url), 'utf8')
   assert.match(source, /mobileEnabled: process\.env\['HARNESSDESK_PHONE_LINK'\] === '1'/)
-  assert.match(source, /phoneLink: \{ port: Number\(process\.env\['HARNESSDESK_PHONE_PORT'\]/)
+  assert.match(source, /phoneLink: \{\s+port: Number\(process\.env\['HARNESSDESK_PHONE_PORT'\]/)
   assert.doesNotMatch(source, /startPhoneLink|closingPhone|let phoneLink/)
 })

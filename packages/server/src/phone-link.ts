@@ -68,6 +68,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'phone/dashboard/read': 'read',
     'workspace/read': 'read',
     'workspace/sessions/list': 'read',
+    'workspace/team/start': 'run',
     'workspace/session/start': 'run',
     'workspace/session/send': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
@@ -81,6 +82,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/thread/read': 'read',
     'workspace/session/opened': 'read',
     'workspace/approval/decide': 'answer',
+    'workspace/question/answer': 'answer',
     // Only a Team whose Lead result the person accepted, and only when nothing on it needs a choice. Run, as stop is:
     // wrapping closes seats, archives the Team's conversations and removes its clean worktrees.
     'workspace/team/wrap': 'run',
@@ -205,6 +207,11 @@ const WORKSPACE_EVENTS = new Set([
  */
 const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff'])
 const THREAD_INTERVAL_MS = 1000
+export const changesPhoneUsage = (event: WireNotification): boolean =>
+  event.method === 'usage/updated' || event.method === 'usage/removed' ||
+  (event.method === 'event' && event.params.event.type === 'account/changed') ||
+  (event.method === 'usage/scanProgress' && !event.params.progress.running && event.params.progress.finishedAt !== null)
+
 const WORKSPACE_METHODS = new Set(['goal/changed', 'team/changed', 'session/removed', 'seat/activity', 'lead/work/changed', 'lead/memory/changed', 'lead/autonomy/changed'])
 /** What may change what waits on the person, so the push sender reads the Inbox again: the workspace's own, and the Lead's. */
 const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presence/changed', 'session/indexChanged', 'lead/chats/controlChanged'])
@@ -383,7 +390,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       const key = JSON.stringify([enabled, available, reason ?? null, permissions.screenRecording, permissions.accessibility])
       if (key !== screenKey) { screenKey = key; service.publish('screenState', { v: 1 }) }
     }
-    else if (WORKSPACE_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) feed.poke()
+    else if (changesPhoneUsage(notification) || WORKSPACE_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) feed.poke()
   })
   const listeners = new Set<() => void>()
   const changed = () => {

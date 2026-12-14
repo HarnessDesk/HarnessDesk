@@ -608,7 +608,7 @@ export { usageStandingOf, type UsageStanding, type UsageStandingStatus }
 export const STANDING_LABEL: Readonly<Record<UsageStandingStatus, string>> = {
   ready: 'Ready',
   low: 'Low',
-  short: 'Short',
+  short: 'May run out early',
   out: 'Out',
   overdrawn: 'Overdrawn',
   // A read that answered without figures it could use, or failed: it reported, so it is not "Not reporting".

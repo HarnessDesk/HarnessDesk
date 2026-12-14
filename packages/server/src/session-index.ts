@@ -22,6 +22,7 @@ export interface SessionIndexSeedOptions {
 }
 
 interface Row {
+  from_phone?: number
   runtime: RuntimeId
   id: SessionId
   origin: 'desk' | 'imported'
@@ -76,7 +77,15 @@ const worktreeRoot = `CASE WHEN w.root IS NOT NULL AND (${cwdKey}=${worktreeKey}
   substr(${cwdKey},1,length(${worktreeKey})+1)=${worktreeKey}||'/') THEN w.root END`
 const listingRoot = `COALESCE(r.repo_root,${worktreeRoot},CASE WHEN f.path IS NULL AND raw.cwd IS NULL THEN s.repo_root END)`
 // Bound conversations use their own physical measurement. Several conversations can share a former alias.
-const SELECT = `SELECT s.*, r.repo_root AS cached_root, r.worktree, r.origin_url,
+// A prompt without any other item, plan or diff has no recorded answer.
+const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
+  WHEN json_extract(t.payload,'$.turn.status')='completed' AND json_extract(t.payload,'$.turn.plan') IS NULL
+    AND json_extract(t.payload,'$.turn.diff') IS NULL AND
+    (SELECT MAX(CASE WHEN i.kind='userMessage' THEN 0 ELSE 1 END) FROM items i
+     WHERE i.runtime=t.runtime AND i.id=t.id AND i.turn_id=t.turn_id)=0 THEN 'no-reply'
+  ELSE json_extract(t.payload,'$.turn.status') END END`
+
+const SELECT = `SELECT s.*, EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
   CASE WHEN f.path IS NULL THEN raw."exists"
     WHEN measured."exists"=0 THEN 0
     WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END AS "exists",
@@ -100,6 +109,7 @@ const storedDollars = (usage: string | null): number | null => {
 }
 const eligible = (row: Row): boolean => row.origin === 'desk' && row.removed_at === null && row.team_id === null
 const summaryOf = (row: Row): SessionSummary => ({
+  ...(row.from_phone ? { fromPhone: true as const } : {}),
   runtime: row.runtime, id: row.id, title: row.title, preview: row.preview, cwd: row.cwd,
   createdAt: row.created_at, updatedAt: row.updated_at, status: JSON.parse(row.status) as SessionSummary['status'],
   ...(row.git ? { git: JSON.parse(row.git) as SessionSummary['git'] } : {}),
@@ -136,6 +146,9 @@ export class SessionIndex {
   constructor(file: string, onChange?: (change: SessionIndexChange) => void) {
     this.#onChange = onChange
     this.#db = openSessionDatabase(file)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
+      runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
+      FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
@@ -168,6 +181,11 @@ export class SessionIndex {
 
   #clearFacts(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(pendingKey(runtime, id))
+  }
+
+  markPhone(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare('INSERT OR IGNORE INTO phone_sessions(runtime,id) VALUES (?,?)').run(runtime, id)
+    this.#notify(runtime, id, false)
   }
 
   #notify(runtime: RuntimeId, id: SessionId, resolveRepos = true): void {
@@ -414,18 +432,37 @@ export class SessionIndex {
       AND updated_at >= ?`).get(since) as unknown as { n: number }).n
   }
 
-  /** Cold own conversations touched in the window whose latest retained turn was interrupted. */
+  /** Read only the terminal state for a cold conversation, without loading its transcript. */
+  lastTurnIssue(runtime: RuntimeId, id: SessionId): 'failed' | 'no-reply' | undefined {
+    const row = this.#db.prepare(`SELECT ${LAST_OUTCOME} AS status
+      FROM turns t WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1`).get(runtime, id)
+    return row?.status === 'failed' || row?.status === 'no-reply' ? row.status : undefined
+  }
+
+  /** Cold own conversations that stopped or failed in the window. */
   coldStoppedSince(since: number, live: readonly { readonly runtime: RuntimeId; readonly id: SessionId }[]): number {
     const excluded = JSON.stringify(live.map(one => [one.runtime, one.id]))
     const row = this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s
       WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0 AND s.updated_at >= ?
       AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE json_extract(x.value,'$[0]')=s.runtime AND json_extract(x.value,'$[1]')=s.id)
-      AND (SELECT CASE WHEN json_valid(t.payload) THEN json_extract(t.payload,'$.turn.status') END
-        FROM turns t WHERE t.runtime=s.runtime AND t.id=s.id ORDER BY t.seq DESC LIMIT 1)='interrupted'`).get(since, excluded) as unknown as { n: number }
+      AND (SELECT ${LAST_OUTCOME} FROM turns t WHERE t.runtime=s.runtime AND t.id=s.id ORDER BY t.seq DESC LIMIT 1) IN ('interrupted','failed','no-reply')`).get(since, excluded) as unknown as { n: number }
     return row.n
   }
 
   /** Whether this is one of the person's own conversations; archives are admitted only for explicit reads. */
+  /** Read only timing fields. A dashboard refresh should not hydrate conversation bodies. */
+  recentTurnTimes(runtime: RuntimeId, id: SessionId) {
+    try {
+      return this.#db.prepare("SELECT json_extract(payload,'$.turn.startedAt') AS startedAt, json_extract(payload,'$.turn.completedAt') AS completedAt, json_extract(payload,'$.turn.durationMs') AS durationMs, json_extract(payload,'$.turn.status') AS status FROM turns WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 64")
+        .all(runtime, id) as unknown as { startedAt: number | null; completedAt: number | null; durationMs: number | null; status: string }[]
+    } catch { return [] }
+  }
+
+  activeSeat(runtime: RuntimeId, id: SessionId): string | null {
+    const row = this.#row(runtime, id)
+    return row && row.origin === 'desk' && row.removed_at === null && !row.archived ? row.team_id : null
+  }
+
   isOwn(runtime: RuntimeId, id: SessionId, includeArchived = false): boolean {
     return this.#db.prepare(`SELECT 1 AS own FROM sessions WHERE runtime=? AND id=? AND origin='desk' AND removed_at IS NULL AND team_id IS NULL
       AND (archived=0 OR (?=1 AND archived=1))`).get(runtime, id, includeArchived ? 1 : 0) !== undefined

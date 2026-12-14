@@ -14,6 +14,7 @@ export async function buildMacControl({ platform = process.platform, arch = proc
   const nativeArch = arch === 'x64' ? 'x86_64' : arch
   const source = resolve(root, 'packages/cordis-host/native/mac-control')
   const output = resolve(root, `packages/cordis-host/dist/native/darwin-${arch}/hd-mac-control`)
+  const staged = output + '.' + process.pid + '.tmp'
   const resource = resolve(dirname(output), 'MacControl_MacControlCore.bundle')
   try {
     const args = ['build', '--package-path', source, '-c', 'release', '--arch', nativeArch]
@@ -26,12 +27,15 @@ export async function buildMacControl({ platform = process.platform, arch = proc
     const architecture = await run('lipo', ['-archs', binary])
     if (architecture.stdout.trim() !== nativeArch) throw Error('Native computer helper has the wrong architecture.')
     io.mkdirSync(dirname(output), { recursive: true })
-    io.copyFileSync(binary, output)
+    // In-place writes can leave the kernel using the previous signature of a running helper.
+    io.copyFileSync(binary, staged)
     io.rmSync(resource, { force: true, recursive: true })
     io.cpSync(policy, resource, { recursive: true })
-    io.chmodSync(output, 0o755)
+    io.chmodSync(staged, 0o755)
+    io.renameSync(staged, output)
     return output
   } catch (error) {
+    io.rmSync(staged, { force: true })
     io.rmSync(output, { force: true })
     io.rmSync(resource, { force: true, recursive: true })
     if (required) throw error

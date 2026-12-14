@@ -47,6 +47,10 @@ export interface MeterReading {
 export class MeterAuthError extends Error {}
 
 export interface UsageMeter {
+  /** No runtime calls, including account lookups, even on manual refresh. */
+  readonly localBillingOnly?: boolean
+  /** The runtime can refresh an empty cache without creating a conversation. */
+  readonly headlessRefresh?: boolean
   /** Stable id, referenced from the agent registry. */
   readonly id: string
   /** Named in the card footer, in words: "from its own cache". */

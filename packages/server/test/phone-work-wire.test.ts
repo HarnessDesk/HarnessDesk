@@ -72,11 +72,11 @@ const leaks = (value: unknown): string[] => {
  */
 const door = async (chooseModel = false, canDelete = false) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-wire-'))
-  const state = { title: 'Fix the importer', pending: [asked()], builds: 0, running: false, responded: [] as any[], actions: [] as any[],
+  const state = { title: 'Fix the importer', pending: [asked()], builds: 0, freshReads: 0, running: false, responded: [] as any[], actions: [] as any[],
     values: {} as Record<string, string>, own: true, setRefusal: null as string | null, leadHolds: false, visibleAsked: 0 }
   const items = (): PhoneWorkItem[] => [{ id: KEY, kind: 'session', title: state.title, stage: 'working', stageReason: 'running', phase: 'running', line: 'Working', updatedAt: 1 }]
   const work = new PhoneWork({
-    workspace: { workItems: async () => { state.builds++; return items() }, workUsage: async () => undefined, workSessions: () => ({ items: items(), nextCursor: null }) },
+    workspace: { workItems: async () => { state.builds++; return items() }, workUsage: async fresh => { if (fresh) state.freshReads++; return undefined }, workSessions: () => ({ items: items(), nextCursor: null }) },
     deskName: () => 'Studio Mac',
     home: '/home/dev',
     seatName: runtime => runtime === RT ? 'Agent A' : null,
@@ -252,7 +252,7 @@ test('session paging needs Read and session start, send and stop each need Run',
   try {
     const reader = await d.pair(['read'])
     for (const [method, params] of [
-      ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: KEY, text: 'Hello' }], ['workspace/stop', { id: KEY }],
+      ['workspace/team/start', { goal: 'Check notes', project: 'acme-api', flow: 'plan' }], ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: KEY, text: 'Hello' }], ['workspace/stop', { id: KEY }],
     ] as const) assert.equal((await reader.request(method, params)).error.code, 'tierNotGranted', method)
     reader.close()
     const runner = await d.pair(['run'])
@@ -287,9 +287,10 @@ test('the phone surface carries workspace controls at the tiers a phone needs, a
   assert.equal(PHONE_POLICY.methods['workspace/read'], 'read')
   assert.equal(PHONE_POLICY.methods['workspace/thread/read'], 'read')
   assert.equal(PHONE_POLICY.methods['workspace/approval/decide'], 'answer')
+  assert.equal(PHONE_POLICY.methods['workspace/team/start'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/wrap', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/start', 'workspace/team/wrap', 'workspace/thread/read'])
 })
 
 test('a phone that may read gets the snapshot and a conversation, and both scrub machine paths, addresses and output tokens', async () => {
@@ -299,6 +300,9 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     const snapshot = await phone.request('workspace/read', {})
     assert.equal(snapshot.ok, true, JSON.stringify(snapshot))
     assert.equal(snapshot.result.deskName, 'Studio Mac')
+    assert.equal(d.state.freshReads, 0)
+    assert.equal((await phone.request('workspace/read', { refreshUsage: true })).ok, true)
+    assert.equal(d.state.freshReads, 1)
     assert.deepEqual(snapshot.result.items.map((item: any) => item.id), [KEY])
     assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true })
     const thread = await phone.request('workspace/thread/read', { id: KEY })
@@ -340,7 +344,7 @@ test('the window’s other workspace methods, and the actions a phone cannot tak
   try {
     const phone = await d.pair()
     for (const method of ['workspace/recent', 'workspace/open', 'workspace/pick', 'workspace/forget', 'workspace/reveal', 'workspace/files', 'workspace/browse', 'workspace/readFile', 'workspace/stat',
-      'workspace/team/start', 'workspace/delete', 'workspace/undo', 'phone/sessions/list-all']) {
+      'workspace/delete', 'workspace/undo', 'phone/sessions/list-all']) {
       const reply = await phone.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', method)
     }
@@ -353,7 +357,7 @@ test('bad params are refused before any work, and a conversation that is not the
   try {
     const phone = await d.pair()
     for (const [method, params] of [
-      ['workspace/read', { id: 'x' }], ['workspace/thread/read', {}], ['workspace/thread/read', { id: 7 }],
+      ['workspace/read', { id: 'x' }], ['workspace/read', { refreshUsage: 'yes' }], ['workspace/thread/read', {}], ['workspace/thread/read', { id: 7 }],
       ['workspace/approval/decide', { id: 'ap-1', session: KEY }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: 'yes' }],
       ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, scope: 'forever' }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, notice: '' }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, notice: 'x'.repeat(65) }], ['workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, notice: 7 }], ['workspace/approval/decide', { id: 1, session: KEY, allow: true }],
     ] as const) {

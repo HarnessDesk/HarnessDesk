@@ -75,6 +75,7 @@ export const OverviewView = ({
               key={`${report.runtime}:${report.account ?? ''}`}
               onDetails={() => onGoToPlans(report)}
               report={report}
+              accountState={snapshot.accountsByRuntime[report.runtime]}
               info={byId.get(report.runtime) ?? null}
               preference={prefsForUsage(report.runtime, report.account, snapshot.accountsByRuntime, snapshot.accountPrefs)}
               now={now}

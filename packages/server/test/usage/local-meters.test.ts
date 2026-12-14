@@ -86,23 +86,24 @@ test("a bridge row still answers from its own fields, and the knowledge cannot d
   assert.ok(localUsageFor(cursor)?.meter)
 })
 
-test('Antigravity is metered by the agy CLI beside its ACP server', () => {
+test('background usage never starts a companion CLI that may open interactive sign-in', async () => {
   // The registry download names the server by its file, `agy_acp_server.par`;
   // the knowledge table names it by the command, and that is what binds.
   const antigravity = row({
     id: 'antigravity-acp',
     command: '/home/dev/.harnessdesk/acp-agents/antigravity-acp/1.1.1/agy_acp_server.par',
   })
-  // Unrecognised without the knowledge table, this row has no corpus of its
-  // own — but the desk's own transcript still counts its turns, and it still
-  // gains OpenRouter's dormant meter (bound to every row with none stronger;
-  // see the OpenRouter tests below), which asks for nothing and answers null
-  // since this row carries no OpenRouter key of its own.
-  const unrecognised = localUsageFor(antigravity)
-  assert.equal(unrecognised?.deskTurns, true)
-  assert.equal(unrecognised?.corpus, undefined)
-  assert.equal(unrecognised?.meter?.id, 'openrouter-key')
-  assert.equal(localUsageFor(antigravity, knowledge('antigravity-acp'))?.meter?.id, 'antigravity-account')
+  for (const command of [antigravity.command, 'antigravity', 'agy', 'agy_acp_server']) {
+    let key = ''
+    const local = localUsageFor({ ...antigravity, command, env: { GEMINI_API_KEY: '' } }, undefined,
+      (id, name) => id === antigravity.id && name === 'GEMINI_API_KEY' ? key : undefined)
+    assert.equal(local?.deskTurns, true)
+    assert.equal(local?.meter?.localBillingOnly, true)
+    assert.equal(await local?.meter?.read(), null)
+    key = 'fixture'
+    assert.deepEqual((await local?.meter?.read())?.billing?.kinds, ['metered'])
+  }
+  assert.equal(localUsageFor(antigravity, knowledge('antigravity-acp'))?.meter?.localBillingOnly, true)
   // No transcripts of its own for the ledger: its turns are counted from its store.
   assert.equal(localUsageFor(antigravity, knowledge('antigravity-acp'))?.corpus, undefined)
   assert.equal(localUsageFor(antigravity, knowledge('antigravity-acp'))?.deskTurns, true)

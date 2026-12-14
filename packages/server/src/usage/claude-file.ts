@@ -142,6 +142,7 @@ export const claudeAccountFile = (configDir: string): string => join(configDir, 
 
 export class ClaudeFileMeter implements UsageMeter {
   readonly id = 'claude-code'
+  readonly headlessRefresh = true
   readonly source = { kind: 'file', label: 'from its own cache' } as const
 
   readonly #path: string

@@ -224,7 +224,10 @@ export class UsageService {
    * reach them through here without any of those learning a new shape.
    */
   async limitsFor(runtime: AgentRuntime): Promise<RateLimits | null> {
-    const own = await runtime.getRateLimits().catch(() => null)
+    const id = runtime.info.id
+    if (this.#options.meters.get(id)?.localBillingOnly) return null
+    const coolingDown = (this.#failures.get(id) ?? 0) > 0 && this.#now() < this.#permittedRead(id)
+    const own = coolingDown ? null : await runtime.getRateLimits().catch(() => null)
     if (own?.planLimitsUnavailable) return own
     const cached = this.cached(runtime.info.id)
     const newer = own?.fetchedAt !== undefined && cached && own.account !== undefined &&
@@ -375,6 +378,13 @@ export class UsageService {
     this.#credentialChanges.clear()
   }
 
+  /** A local billing change has no remote retry cost and must retire the previous mode immediately. */
+  async refreshLocalBilling(id: RuntimeId): Promise<void> {
+    if (!this.#options.meters.get(id)?.localBillingOnly) return
+    await this.#inFlight.get(id)?.report.catch(() => null)
+    if (!this.#disposed) await this.refresh(id, { byPerson: true })
+  }
+
   /** Activity invalidates one source; bursts share a trailing read within its retry budget. */
   invalidate(id: RuntimeId, source: 'activity' | 'file' = 'activity'): void {
     if (this.#disposed) return
@@ -431,7 +441,8 @@ export class UsageService {
       }
       return running.report
     }
-    if (!force && !fileOnly && this.#now() < this.#permittedRead(id)) return cached ?? this.#historicalShell.get(id) ?? null
+    const coolingDown = !byPerson && (this.#failures.get(id) ?? 0) > 0
+    if ((!force || coolingDown) && !fileOnly && this.#now() < this.#permittedRead(id)) return cached ?? this.#historicalShell.get(id) ?? null
     if (!force && !invalidated && cached && !cached.error && usageIsFresh(cached, this.#now())) return cached
     this.#dirty.delete(id)
     if (!fileOnly) this.#credentialChanges.delete(id)
@@ -443,10 +454,15 @@ export class UsageService {
     const outOfDate = cached !== undefined && !usageIsFresh(cached, now) &&
       (resetSinceRead(cached, now) || cached.fetchedAt <= 0 || cached.fetchedAt > now || now - cached.fetchedAt >= RECHECK_MS)
     const signedOut = cached?.error?.needsSignIn === true
-    const automatic = reason !== 'ledger' && !signedOut && (outOfDate || (reason === 'recheck' && cached === undefined)) &&
-      now - (this.#lastWake.get(id) ?? Number.NEGATIVE_INFINITY) >= WAKE_FLOOR_MS
-    const refresh = !fileOnly && runtime.info.capabilities.metered && (byPerson || automatic)
+    const meter = this.#options.meters.get(id)
     const state = runtime.health().state
+    const headless = meter?.headlessRefresh && (!cached || !usageIsFresh(cached, now) || (!cached.lanes.length && !cached.credits))
+    const wakeAllowed = now - (this.#lastWake.get(id) ?? Number.NEGATIVE_INFINITY) >= WAKE_FLOOR_MS
+    const automatic = reason !== 'ledger' && !signedOut && (
+      (headless && (state === 'ready' || wakeAllowed)) ||
+      (wakeAllowed && (outOfDate || (reason === 'recheck' && cached === undefined))))
+    const localOnly = meter?.localBillingOnly
+    const refresh = !localOnly && !fileOnly && runtime.info.capabilities.metered && (byPerson || automatic)
     const waking = refresh && this.#options.wakeRuntime !== undefined && (state === 'idle' || state === 'ready')
     // The floor counts wakes, so only a wake starts it.
     if (waking) this.#lastWake.set(id, now)
@@ -466,7 +482,7 @@ export class UsageService {
     const build = () => this.#history && this.#options.historyAllowed?.(id) !== false
       ? this.#history.begin(id, historyAllowed).then(token => { historyToken = token; return historyAllowed() ? this.#build(runtime, fileOnly, explicit, refresh, reachable) : null })
       : this.#build(runtime, fileOnly, explicit, refresh, reachable)
-    const needsRuntime = !fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)
+    const needsRuntime = !localOnly && !fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)
     const building = needsRuntime && waking ? this.#options.wakeRuntime!(runtime, build)
       : needsRuntime && this.#options.withRuntimeRead ? this.#options.withRuntimeRead(runtime, build) : build()
     const work = building
@@ -493,8 +509,10 @@ export class UsageService {
           const failed = Boolean(report?.error) || this.#readFailed.has(id)
           const failures = failed ? (this.#failures.get(id) ?? 0) + 1 : 0
           this.#failures.set(id, failures)
-          const cooldown = Math.min(15 * 60_000, 60_000 * 2 ** Math.min(Math.max(0, failures - 1), 4))
-          this.#nextRead.set(id, this.#now() + Math.min(15 * 60_000, cooldown * (failed ? 1 + Math.random() * 0.1 : 1)))
+          const cooldown = failed
+            ? Math.min(60 * 60_000, 15 * 60_000 * 2 ** Math.min(failures - 1, 2) * (1 + Math.random() * 0.1))
+            : 60_000
+          this.#nextRead.set(id, this.#now() + cooldown)
         }
         this.#asked.add(id)
         const visible = report ?? (this.#historical.has(id) ? { runtime: id, account: null, plan: null, lanes: [], credits: null, spend: null,
@@ -521,7 +539,7 @@ export class UsageService {
     const previous = this.#rechecks.get(id)
     if (previous) clearTimeout(previous)
     this.#rechecks.delete(id)
-    if (this.#disposed || !this.#options.wakeRuntime) return
+    if (this.#disposed || this.#options.meters.get(id)?.localBillingOnly || !this.#options.wakeRuntime) return
     if (!this.#options.runtimes().find(entry => entry.info.id === id)?.info.capabilities.metered) return
     const now = this.#now()
     const refills = (report?.lanes ?? []).flatMap(lane =>
@@ -596,7 +614,7 @@ export class UsageService {
     let liveError: UsageReport['error'] = null
 
     // The runtime first: it is the only source that can be live.
-    if (!fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)) {
+    if (!meter?.localBillingOnly && !fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)) {
       const [limitsResult, activityResult] = await Promise.all([
         runtime.info.capabilities.metered
           ? Promise.resolve().then(() => refresh ? runtime.getRateLimits({ refresh: true }) : runtime.getRateLimits())
@@ -752,7 +770,7 @@ export class UsageService {
       return this.#finish(id, lastGood, fileOnly)
     }
 
-    if (lanes.length === 0 && !credits && !spend && !error && !unverified && !accountActivity) {
+    if (lanes.length === 0 && !credits && !spend && !error && !unverified && !accountActivity && !billing?.kinds.length) {
       // Nothing to say about this agent. A card with no content is worse than
       // no card, and the screen names the roster from the runtimes anyway. A
       // balance counts as something: pay-as-you-go has no window to run out
@@ -762,7 +780,7 @@ export class UsageService {
       return null
     }
 
-    if (account === null) {
+    if (account === null && !meter?.localBillingOnly) {
       account = await this.#accountLabel(runtime, !explicit)
     }
     // The ledger's own label only when the ledger is genuinely all we have.
