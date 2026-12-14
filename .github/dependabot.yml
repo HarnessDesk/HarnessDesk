@@ -5,6 +5,9 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: /
+    # Work lands on development; main only takes release merges from it.
+    # Security updates ignore this and still open against main.
+    target-branch: development
     schedule:
       interval: weekly
       day: monday
@@ -20,6 +23,9 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    # Work lands on development; main only takes release merges from it.
+    # Security updates ignore this and still open against main.
+    target-branch: development
     schedule:
       interval: weekly
       day: monday
