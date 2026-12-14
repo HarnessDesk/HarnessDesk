@@ -369,13 +369,23 @@ it('terminal tabs name duplicate shells by folder and each has its own close act
   ))
   render(store)
 
-  expect(tabs()).toEqual(['storefront', 'storefront 2'])
-  const closeFirst = container.querySelector<HTMLButtonElement>('[aria-label="Close storefront"]')
+  expect(tabs()).toEqual(['storefront 1', 'storefront 2'])
+  const closeFirst = container.querySelector<HTMLButtonElement>('[aria-label="Close storefront 1"]')
   const closeSecond = container.querySelector<HTMLButtonElement>('[aria-label="Close storefront 2"]')
   expect(closeFirst).not.toBeNull()
   expect(closeSecond).not.toBeNull()
   act(() => closeSecond!.click())
   expect(actions.closeTerminal).toHaveBeenCalledWith('t2')
+})
+
+it('names shells in a conversation worktree Terminal, or by their command, never by the session folder (#2462)', () => {
+  const cwd = '/work/storefront/.harnessdesk/worktrees/session-0f4c2b9e-1d2a-4c55-9a77-3b1f0e6d8c21'
+  const { store } = rig(start => dock(dock(dock(start,
+    'bottom', { kind: 'terminal', terminalId: 't1', runtime: 'codex' as never, cwd }),
+    'bottom', { kind: 'terminal', terminalId: 't2', runtime: 'codex' as never, cwd }),
+    'bottom', { kind: 'terminal', terminalId: 't3', runtime: 'codex' as never, cwd, command: ['/usr/bin/npm', 'run', 'dev'] }))
+  render(store)
+  expect([...container.querySelectorAll('[data-terminal-shell-tabs] [role="tab"]')].map(tab => tab.textContent)).toEqual(['Terminal 1', 'Terminal 2', 'npm'])
 })
 
 it('terminal path titles replace home and keep both ends when shortened', () => {

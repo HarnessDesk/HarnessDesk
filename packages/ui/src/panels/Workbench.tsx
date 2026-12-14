@@ -484,6 +484,9 @@ const BottomPanel = ({ drawn }: { drawn: boolean }) => {
   const owned = entries.filter(entry => !workbench.toolOwners[entry.id] || workbench.toolOwners[entry.id] === subject)
   const active = activeTerminalMount(workbench)
   const activeTerminal = active?.view.kind === 'terminal' ? active.view : undefined
+  // Equal names are all numbered, the first too: "Terminal 1", "Terminal 2".
+  const totals = new Map<string, number>()
+  for (const entry of owned) totals.set(terminalName(entry.view), (totals.get(terminalName(entry.view)) ?? 0) + 1)
   const occurrences = new Map<string, number>()
   const terminalTabs = owned.map(entry => {
     const name = terminalName(entry.view)
@@ -491,7 +494,7 @@ const BottomPanel = ({ drawn }: { drawn: boolean }) => {
     occurrences.set(name, occurrence)
     return {
       id: entry.id,
-      label: terminalName(entry.view, occurrence),
+      label: terminalName(entry.view, occurrence, (totals.get(name) ?? 0) > 1),
       title: terminalPathTitle(entry.view.cwd, snapshot.home),
       onClose: () => store.closeTerminal(entry.view.terminalId),
     }
