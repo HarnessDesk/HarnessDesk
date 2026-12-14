@@ -287,6 +287,27 @@ describe('which agents a usage read has finished for (#2111 review rounds 3 and 
     expect(store.getSnapshot().usageAsked).toEqual([runtimeId('codex'), runtimeId('codex-2')])
   })
 
+  it('drops the previous registration’s usage and asks again after a remove and re-add', async () => {
+    const runtime = runtimeId('other')
+    const add = () => push({ method: 'runtime/added', params: { info: {
+      id: runtime, name: 'Other', capabilities: {}, presentation: { name: 'Other' },
+    } } } as unknown as WireNotification)
+    answers['usage/reports'] = [report('first', 42, runtime)]
+    add()
+    await vi.waitFor(() => expect(store.getSnapshot().usageAsked).toContain(runtime))
+    let resolve!: (reports: UsageReport[]) => void
+    vi.spyOn(store.transport, 'request').mockImplementationOnce((() => new Promise(done => { resolve = done })) as never)
+    const pending = store.loadUsage()
+    push({ method: 'runtime/removed', params: { runtime } })
+    resolve([report('first', 50, runtime)])
+    await pending
+    expect(store.getSnapshot().usageAsked).not.toContain(runtime)
+    expect(store.getSnapshot().usage).toHaveLength(0)
+    answers['usage/reports'] = [report('second', 70, runtime)]
+    add()
+    await vi.waitFor(() => expect(store.getSnapshot().usage.map(item => item.account)).toEqual(['second']))
+  })
+
   it('asks an agent added after the first read, and counts it asked only once its own read is back', async () => {
     answers['usage/reports'] = []
     await store.loadUsage()

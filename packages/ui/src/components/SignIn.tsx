@@ -248,6 +248,7 @@ export const SignIn = ({
   // leaves the list the moment its runtime row arrives.
   const registryRows = useMemo(() => {
     const known = new Set<string>(rows.map((entry) => entry.info.id))
+    for (const { info } of rows) if (info.registration) known.add(info.registration.alternativeId)
     return registryOrder(
       (registry?.agents ?? []).filter((agent) => !agent.registered && !known.has(agent.id)),
     )

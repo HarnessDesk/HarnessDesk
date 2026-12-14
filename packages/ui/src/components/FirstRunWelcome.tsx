@@ -7,6 +7,7 @@ import { addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../l
 import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
+import { defaultRuntimeOf } from '../state/snapshot'
 import {
   Button, Chip, ConversationEmptySection, ConversationEmptyState, IconTile, InlineParts, Row, Rows, Text,
 } from '../design'
@@ -86,6 +87,7 @@ export const FirstRunWelcome = ({
   // the first send, as it does from the plain pane. A desk with no runtime at
   // all has only the fallback the draft reads, which can take nothing.
   const draftState = states.get(draftRuntime.id)
+  const defaultId = defaultRuntimeOf(snapshot)
   const ready = draftState !== undefined && !isBlocking(draftState)
   const outOfQuota = snapshot.runtimes.filter(info => states.get(info.id) === 'limit')
 
@@ -93,7 +95,9 @@ export const FirstRunWelcome = ({
     if (info.id === draftRuntime.id && !isBlocking(state)) {
       return outOfQuota.length > 0
         ? `Runs your tasks while ${outOfQuota.map(one => one.presentation.name).join(' and ')} ${outOfQuota.length > 1 ? 'are' : 'is'} out of quota.`
-        : 'Runs your tasks.'
+        : defaultId && info.id !== defaultId
+          ? 'Selected for this chat.'
+          : 'Runs your tasks.'
     }
     if (state === 'broken') {
       const health = snapshot.healthByRuntime[info.id]
@@ -108,7 +112,7 @@ export const FirstRunWelcome = ({
       // As the composer's runtime chooser would: one not yet asked about its account can still take the draft.
       : !isBlocking(state) && info.id !== draftRuntime.id
         ? <Button type="button" size="sm" variant="secondary" aria-label={`Use ${info.presentation.name}`}
-          onClick={() => void store.selectRuntime(info.id)}>Use</Button>
+          title="Use for this chat and new sessions" onClick={() => void store.selectRuntime(info.id)}>Use</Button>
         : null
 
   // The composer's own folder choice, so a carried draft survives it.
@@ -123,7 +127,12 @@ export const FirstRunWelcome = ({
   const rows: Map<string, { readonly key: string; readonly kind: 'runtime'; readonly info: RuntimeInfo } | { readonly key: string; readonly kind: 'offer'; readonly offer: InstalledOffer }> = new Map()
   for (const info of snapshot.runtimes) rows.set(info.id, { key: info.id, kind: 'runtime', info })
   for (const offer of installed.offers) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer })
-  for (const key of rows.keys()) if (!slots.current.includes(key)) slots.current.push(key)
+  for (const row of rows.values()) {
+    if (!slots.current.includes(row.key)) slots.current.push(row.key)
+    // Reserve the same position for a registration made from the account menu.
+    const alternative = row.kind === 'offer' && row.offer.registryAlternative
+    if (alternative && !slots.current.includes(alternative)) slots.current.push(alternative)
+  }
   const orderedRows = slots.current.flatMap(key => rows.get(key) ?? [])
   // A desk that cannot take the task yet needs every offer in view, since one
   // of them is how it gets ready. A ready one shows a few and folds the rest.
@@ -164,7 +173,8 @@ export const FirstRunWelcome = ({
                 <Row key={`runtime:${row.key}`} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
                   titleChip={<>
                     {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
-                    <Chip state={state} size="sm" />
+                    <Chip state={state} size="sm" label={state === 'unknown' && snapshot.accountsByRuntime[info.id]?.accounts.length
+                      ? 'Usage not current' : undefined} />
                   </>} desc={descOf(info, state)} control={controlOf(info, state)} />
               )
             })() : (() => {

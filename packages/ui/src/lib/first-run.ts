@@ -7,6 +7,7 @@ import { isBlocking, readinessOfRuntime } from './readiness'
 /** One offer on the strip: where it came from decides how it is added. */
 export interface InstalledOffer {
   readonly key: string
+  readonly registryAlternative?: string
   readonly name: string
   readonly brand?: string
   readonly alias?: string
@@ -14,6 +15,7 @@ export interface InstalledOffer {
 }
 
 interface Scan {
+  roster: ReadonlySet<string>
   templates?: Promise<readonly AgentTemplateInfo[] | null>
   registry?: Promise<readonly AcpRegistryAgentInfo[] | null>
   readonly added: Set<string>
@@ -30,18 +32,20 @@ const within = <T,>(ask: () => Promise<T>): Promise<T | null> =>
   })
 
 /**
- * One background scan per window store, including StrictMode and pane
- * remounts. Only a real answer is kept: a timeout or an unreadable registry
+ * One background scan per window store until a removal changes what is
+ * installed or available to add. A timeout or an unreadable registry
  * leaves the slot empty, so the next draft asks again instead of staying
  * blind until the window reloads.
  */
 const scans = new WeakMap<AppStore, Scan>()
 const scan = (store: AppStore) => {
+  const roster = new Set<string>(store.getSnapshot().runtimes.map(runtime => runtime.id))
   let entry = scans.get(store)
-  if (!entry) {
-    entry = { added: new Set() }
+  if (!entry || [...entry.roster].some(id => !roster.has(id))) {
+    entry = { roster, added: new Set() }
     scans.set(store, entry)
   }
+  entry.roster = roster
   const held = entry
   if (!held.templates) {
     const asked = within(() => store.agentCatalog())
@@ -83,27 +87,39 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const [busy, setBusy] = useState<string | null>(null)
   const pending = useRef(false)
   const mounted = useRef(false)
+  const rosterKey = JSON.stringify(runtimes.map(runtime => runtime.id).sort())
   useEffect(() => {
     mounted.current = true
     let cancelled = false
     const entry = scan(store)
     void entry.templates.then(loaded => {
-      if (!cancelled && loaded && loaded.length > 0) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+      if (!cancelled) setTemplates((loaded ?? []).filter(template => !entry.added.has(template.key)))
     })
     void entry.registry.then(loaded => {
-      if (!cancelled && loaded && loaded.length > 0) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
+      if (!cancelled) setRegistry((loaded ?? []).filter(agent => !entry.added.has(agent.id)))
     })
     return () => { cancelled = true; mounted.current = false }
-  }, [store])
+  }, [store, rosterKey])
 
+  // The scan is cached. A registration from another surface arrives through the live roster.
+  const live = new Set<string>(runtimes.map(runtime => runtime.id))
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
-    && !runtimes.some(runtime => runtime.id === template.key))
+    && !live.has(template.key) && !(template.registryAlternative && live.has(template.registryAlternative)))
   const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
+  for (const runtime of runtimes) if (runtime.registration) aliases.add(runtime.registration.alternativeId)
+  for (const template of templates) {
+    if (template.registryAlternative && (live.has(template.key) || fromTemplates.includes(template))) {
+      aliases.add(template.registryAlternative)
+    }
+  }
   const offers: readonly InstalledOffer[] = [
-    ...fromTemplates.map(template => ({ key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template' as const })),
+    ...fromTemplates.map(({ key, name, alias, brand, registryAlternative }) => ({
+      key, name, ...(alias ? { alias } : {}), ...(brand ? { brand } : {}),
+      ...(registryAlternative ? { registryAlternative } : {}), source: 'template' as const,
+    })),
     ...registry
       .filter(agent => agent.installed && !agent.registered && !aliases.has(agent.id)
-        && !runtimes.some(runtime => runtime.id === agent.id)
+        && !live.has(agent.id)
         && !fromTemplates.some(template => template.key === agent.id))
       .map(agent => ({ key: agent.id, name: agent.name, ...(agent.alias ? { alias: agent.alias } : {}), ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
   ]
@@ -115,6 +131,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
     setBusy(key)
     try {
       const source = offers.find(offer => offer.key === key)?.source
+      const originalScan = scans.get(store)
       const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
         // The draft's runtime cannot run (out of its window, signed out, broken), or the desk had none at all:
@@ -124,9 +141,11 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
         if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
-        const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
-        const scan = scans.get(store)
-        for (const id of ids) scan?.added.add(id)
+        const template = templates.find(template => template.key === key)
+        const ids = new Set([key, ...(template?.catalogAliases ?? [])])
+        if (template?.registryAlternative) ids.add(template.registryAlternative)
+        if (originalScan !== scans.get(store)) return added
+        for (const id of ids) originalScan?.added.add(id)
         if (mounted.current) {
           setTemplates(current => current.filter(template => !ids.has(template.key)))
           setRegistry(current => current.filter(agent => !ids.has(agent.id)))

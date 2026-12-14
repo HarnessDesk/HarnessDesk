@@ -166,6 +166,7 @@ const signedInReadiness = (
     .map((entry): Readiness | null => {
       const health = view.healthByRuntime[entry.id] ?? null
       if (health?.state === 'unavailable') return 'broken'
+      if (health?.state === 'starting') return 'starting'
       if (entry.slot?.gateway) return 'ready'
       const status = view.accountsByRuntime[entry.id] ?? null
       if ((status?.accounts.length ?? 0) === 0) return null
@@ -634,6 +635,9 @@ const AgentRow = ({
       title={
         <InlineParts title={info.presentation.tagline}>
           <span data-slot="runtime-name">{info.presentation.name}</span>
+          {info.registration && <Chip tone="neutral" size="sm">
+            {info.registration.source === 'template' ? 'Built-in bridge' : 'ACP registry'}
+          </Chip>}
           {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
           {build && <Text role="muted" ink="muted" numeric data-runtime-version="">{build}</Text>}
           {siblings.some((entry) => entry.id === defaultRuntimeOf(snapshot)) && <Chip tone="neutral" size="sm">Default</Chip>}
@@ -1368,6 +1372,10 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
   const capture=useActiveLifetime(destinationActive)
 
   const store = useStore()
+  const { runtimes } = useSnapshot()
+  const active = new Set<string>(runtimes.map(entry => entry.id))
+  const alternativeOf = new Map(runtimes.flatMap(entry => entry.registration
+    ? [[entry.registration.alternativeId, entry.presentation.name] as const] : []))
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[] | null>(null)
   const [registry, setRegistry] = useState<AcpRegistryCatalogInfo | null>(null)
   const [registryQuery, setRegistryQuery] = useState('')
@@ -1422,13 +1430,16 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
   }
 
   const aliases = new Set(templates?.flatMap(template => template.catalogAliases ?? []))
+  for (const template of templates ?? []) {
+    if (template.available || template.registered || active.has(template.key)) aliases.add(template.key)
+  }
   const matchingTemplates = (templates ?? []).filter(template =>
     registryMatches({ id: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), description: template.tagline ?? '', catalogAliases: template.catalogAliases ?? [] }, registryQuery),
   )
   const registryListed = registryOrder(registry?.agents ?? []).filter(agent =>
     !aliases.has(agent.id) && registryMatches(agent, registryQuery),
   )
-  const searchVisible = aliases.size > 0 || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
+  const searchVisible = templates?.some(template => template.catalogAliases?.length) || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
   useEffect(() => { if (!destinationActive) { setCustomOpen(false) } }, [destinationActive])
 
   return (
@@ -1462,10 +1473,11 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
             title={template.name}
             titleChip={template.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${template.alias}`}>{template.alias}</Chip> : undefined}
             desc={
-              template.registered ? (
+              template.registered || active.has(template.key) ? (
                 template.tagline
               ) : template.available ? (
                 <>
+                  {alternativeOf.has(template.key) && <>{alternativeOf.get(template.key)} is already added. This adds a separate runtime.{' '}</>}
                   {template.tagline}
                   {template.requires?.found && template.requires.version && (
                     <>
@@ -1497,7 +1509,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
               )
             }
             control={
-              template.registered ? (
+              template.registered || active.has(template.key) ? (
                 <RowValue>Added</RowValue>
               ) : (
                 <Button
@@ -1531,10 +1543,14 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
         <Rows>
           {registryListed.map(agent => <Row key={agent.id} kind="record"
             mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
-            title={agent.name} desc={registrySentence(agent)}
+            title={agent.name} desc={<>
+              {!agent.registered && !active.has(agent.id) && alternativeOf.has(agent.id) &&
+                <>{alternativeOf.get(agent.id)} is already added. This adds a separate runtime.{' '}</>}
+              {registrySentence(agent)}
+            </>}
             titleChip={agent.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${agent.alias}`}>{agent.alias}</Chip> : agent.run==='binary' && agent.integrity==='none' && !agent.installed
               ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}
-            control={agent.registered?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}
+            control={agent.registered || active.has(agent.id)?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}
               onClick={()=>void addFromRegistry(agent.id)}><PlusIcon size={13}/>{registryAddLabel(agent,busy===agent.id)}</Button>:undefined}/>) }
         </Rows>
       )}
@@ -1648,7 +1664,7 @@ const AccountDetail = ({
       <Toolbar>
         <SettingsBack onClick={onBack}>Back to {info.presentation.name}</SettingsBack>
         <RuntimeMark runtime={info} size={16} />
-        <Chip state={state} />
+        <Chip state={state} label={state === 'unknown' && report ? 'Usage not current' : undefined} />
       </Toolbar>
 {!snapshot.hideAccountAddresses && <PageExplanation>{accountIdentity(account)}</PageExplanation>}
 
@@ -2394,6 +2410,8 @@ export const RuntimesSection = ({
   const store = useStore()
   const snapshot = useSnapshot()
   const setView=onView
+  const [refreshingUsage, setRefreshingUsage] = useState(false)
+  const [lastRefresh, setLastRefresh] = useState<readonly RuntimeId[]>([])
   const [query, setQuery] = useState('')
   const [now, setNow] = useState(() => Date.now())
   const clockActive = destinationActive && (view.kind === 'list' || view.kind === 'agent')
@@ -2429,35 +2447,41 @@ export const RuntimesSection = ({
   const listed = useMemo(
     () =>
       groups
-        .map((group) => ({ ...group, state: agentReadiness(group.siblings, snapshot, hostTime, now) }))
+        .map(group => {
+          const state = agentReadiness(group.siblings, snapshot, hostTime, now)
+          const stale = state === 'unknown' ? group.siblings.filter(entry => {
+            if (!snapshot.accountsByRuntime[entry.id]?.accounts.length) return false
+            const report = workingAccount(snapshot.usage.filter(item => item.runtime === entry.id))
+            return report && describeHostReport(report, hostTime).stale
+          }) : []
+          return { ...group, state, stale }
+        })
         .filter((group) => agentMatches(group.siblings, snapshot, needle)),
     // `now`: a limit a failed turn stated clears at its reset, on this page's own clock.
     [groups, snapshot, needle, hostTime?.lowerMs, hostTime?.upperMs, now],
   )
-  /* Split by what each agent needs from you. The reason anyone opens this
-     page is usually one agent of many that will not take a turn, and sorting
-     by that answer makes it the first line rather than the search. The groups
-     are the status, so the page needs no status filter beside its search.
-     "Needs you" is `isBlocking`, the same test the Runtimes nav dot
-     uses (`Settings.tsx`) — not "not literally ready" — because an agent
-     that has not answered `runtime/account` yet has not asked anyone for
-     anything: it may turn out to need a sign-in, or not, but it does not
-     belong beside a dead agent and a spent plan window before it says
-     which. Nor does it belong under a heading that says "Ready": `unknown`
-     promises never to assert that (`readiness.ts`'s own `worstReadiness`
-     comment), so it gets a heading of its own, named the same word every
-     other surface uses for it — never folded into either claim. */
+  const staleUsage = listed.flatMap(group => group.stale)
+  const refreshStale = async () => {
+    setRefreshingUsage(true)
+    setLastRefresh([])
+    try {
+      await Promise.all(staleUsage.map(entry => store.refreshUsage(entry.id)))
+      setLastRefresh(staleUsage.map(entry => entry.id))
+    } finally {
+      setRefreshingUsage(false)
+    }
+  }
   const sections = [
-    // The three partition every state, so no agent can fall off this page
-    // for want of a heading. `isBlocking` answers per state by an exhaustive
-    // table, so the compiler makes a state added later say whether it blocks,
-    // here and on the nav dot alike; one that does not lands under "Ready",
-    // so a new quiet state needs a heading of its own decided here.
-    // `agentReadiness` never answers `available`.
     { name: 'Needs you', agents: listed.filter(({ state }) => isBlocking(state)) },
-    { name: READINESS_LABEL.unknown, agents: listed.filter(({ state }) => state === 'unknown') },
-    { name: 'Ready', agents: listed.filter(({ state }) => !isBlocking(state) && state !== 'unknown') },
-  ].filter((section) => section.agents.length > 0)
+    { name: READINESS_LABEL.starting, agents: listed.filter(({ state }) => state === 'starting') },
+    { name: READINESS_LABEL.unknown, agents: listed.filter(({ state, stale }) => state === 'unknown' && !stale.length) },
+    {
+      name: 'Usage not current', agents: listed.filter(({ stale }) => stale.length > 0),
+      description: staleUsage.some(entry => lastRefresh.includes(entry.id)) ? 'Fresh usage is still unavailable.' : undefined,
+      refreshable: true,
+    },
+    { name: READINESS_LABEL.ready, agents: listed.filter(({ state }) => state === 'ready') },
+  ].filter(section => section.agents.length > 0)
 
   if (view.kind === 'add') {
     return <AddAgents onBack={back} onDone={back} />
@@ -2548,6 +2572,12 @@ export const RuntimesSection = ({
           <div key={section.name} data-group={section.name}>
             <SectionHead level="label"
               name={withCount(section.name, section.agents.length)}
+              description={section.description}
+              action={section.refreshable ? (
+                <Button variant="outline" size="sm" disabled={refreshingUsage} onClick={() => void refreshStale()}>
+                  {refreshingUsage ? 'Refreshing…' : 'Refresh usage'}
+                </Button>
+              ) : undefined}
             />
             <Rows>
               {section.agents.map(({ info, siblings, state }) => (

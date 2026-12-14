@@ -16,7 +16,7 @@ import { attachQuitSignals } from './quit-signals.mjs'
 import { attachQuitConfirmation } from './quit-confirm.mjs'
 import { createFinisher, createQuitController, finishingMenuTemplate, finishingSummary, keepsAgentsRunning, quitPlan, windowsToClose } from './keep-running.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
-import { repairMissingInterface } from './installation-repair.mjs'
+import { repairMissingInterface, startupErrorDetail } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
 import { createPromptLinkInbox } from './prompt-link.mjs'
 import { MENU_LABEL, createCommandLineTool, targetOf } from './cli-install.mjs'
@@ -1035,7 +1035,7 @@ ipcMain.on('harnessdesk:tray-summary', (_event, summary) => {
 })
 
 if (primaryInstance) app.whenReady().then(start).catch((error) => {
-  dialog.showErrorBox('HarnessDesk could not start', String(error?.stack ?? error))
+  dialog.showErrorBox('HarnessDesk could not start', startupErrorDetail(error))
   app.quit()
 })
 

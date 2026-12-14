@@ -2108,8 +2108,12 @@ export class AppStore {
           delete accountsByRuntime[runtime]
           const healthByRuntime = { ...this.#snapshot.healthByRuntime }
           delete healthByRuntime[runtime]
+          // Ignore reads started before the removal. A new registration may use a different account.
+          this.#usageEvents.set(runtime, (this.#usageEvents.get(runtime) ?? 0) + 1)
           this.#patch({
             runtimes,
+            usage: this.#snapshot.usage.filter(report => report.runtime !== runtime),
+            usageAsked: this.#snapshot.usageAsked?.filter(id => id !== runtime),
             historyLoading: searchQuery ? restartSearch : this.#historyPageChanges !== null,
             accountsByRuntime,
             healthByRuntime,
@@ -4054,9 +4058,10 @@ export class AppStore {
     try {
       const reports = await this.transport.request('usage/reports', {})
       const unchanged = (runtime: RuntimeId): boolean => this.#usageEvents.get(runtime) === events.get(runtime)
-      this.#patch({ usageAsked: this.#askedAlso(asking, reports), usage: [
+      const accepted = reports.filter(report => unchanged(report.runtime))
+      this.#patch({ usageAsked: this.#askedAlso(asking.filter(unchanged), accepted), usage: [
         ...this.#snapshot.usage.filter((report) => !unchanged(report.runtime)),
-        ...reports.filter((report) => unchanged(report.runtime)),
+        ...accepted,
       ] })
       this.#syncUsageLimits()
       // A reading that arrives here, and not as a push, can retire a notice as well as one a refresh brings.
@@ -4185,7 +4190,8 @@ export class AppStore {
       )
       // A newer push owns that runtime, even if this older batch still has
       // its former account. Unrelated runtimes in the reply still land.
-      const reports = reply.filter((report) => this.#usageEvents.get(report.runtime) === events.get(report.runtime))
+      const unchanged = (id: RuntimeId): boolean => this.#usageEvents.get(id) === events.get(id)
+      const reports = reply.filter(report => unchanged(report.runtime))
       /* One account however it is spelled, as in `usage/updated` (review of
          #216). The account is quoted, for the reason `laneKey` quotes it: a
          `:` in a name would otherwise let one account's key read as another's
@@ -4198,7 +4204,7 @@ export class AppStore {
       const usage = [...kept, ...reports]
       // The agents this refresh covered are asked, as a first read's are: without it, a start whose first
       // `usage/reports` failed would hide each silent agent's card for as long as the window is open.
-      this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply) })
+      this.#patch({ usage, usageAsked: this.#askedAlso(asking.filter(unchanged), reports) })
       this.#syncUsageLimits()
       this.#announceUsage(before, usage)
       this.#followPool(usage)

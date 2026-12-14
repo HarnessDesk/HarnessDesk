@@ -226,6 +226,20 @@ const directoryWith = (
     which,
   })
 
+test('registration source follows the saved entry, never a custom command with the same id', async t => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const directory = directoryWith(store)
+  store.add({ id: 'claude-code', template: 'claude-code' })
+  store.add({ id: 'claude-acp', command: 'custom' })
+  assert.deepEqual(directory.registration('claude-code'), { source: 'template', alternativeId: 'claude-acp' })
+  assert.equal(directory.registration('claude-acp'), undefined)
+  store.remove('claude-acp')
+  store.add({ id: 'claude-acp', command: 'agent', registry: { id: 'claude-acp', version: '1' } })
+  assert.deepEqual(directory.registration('claude-acp'), { source: 'registry', alternativeId: 'claude-code' })
+})
+
 test('the catalogue reports availability from this machine, not from hope', async (t) => {
   const dir = await tempDir()
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -235,6 +249,7 @@ test('the catalogue reports availability from this machine, not from hope', asyn
 
   const claude = templates.find((entry) => entry.key === 'claude-code')
   assert.ok(claude)
+  assert.equal(claude.registryAlternative, 'claude-acp')
   // The bridge embeds its own copy, so a machine without the CLI still works.
   assert.equal(claude.available, true)
   assert.equal(claude.requires?.found, false)
@@ -456,6 +471,18 @@ test('a custom agent registers under a slug of its name', async (t) => {
   })
   assert.equal(result.runtime, 'my-local-agent')
   assert.ok(store.has('my-local-agent'))
+})
+
+test('removing and re-adding a runtime cannot resurrect its previous default selection', async t => {
+  const { host } = await hostWith(t)
+  const { runtime } = await host.call('acp/register', { template: 'gemini' })
+  await host.call('app/state/set', { patch: { activeRuntime: runtime } })
+  await host.call('acp/remove', { runtime })
+  await host.call('acp/register', { template: 'gemini' })
+  assert.equal((await host.call('app/state/get', {}))['activeRuntime'], null)
+  await host.call('app/state/set', { patch: { activeRuntime: 'another' } })
+  await host.call('acp/remove', { runtime })
+  assert.equal((await host.call('app/state/get', {}))['activeRuntime'], 'another')
 })
 
 test('acp/remove unregisters the runtime and the row, and refuses what it does not own', async (t) => {

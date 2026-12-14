@@ -815,6 +815,8 @@ export interface WorkspaceEntry {
  * code, which is the same bargain `RuntimePresentation` makes.
  */
 export interface AgentTemplateInfo {
+  /** A registry runtime that also satisfies this program's quick-add offer. */
+  readonly registryAlternative?: string
   /** Names for the same installed program. The add page searches these and folds matching registry rows. */
   readonly catalogAliases?: readonly string[]
   /** The name a person knows this program by when it differs from `name` (see `RuntimePresentation.alias`). */

@@ -1472,6 +1472,26 @@ it('keeps a refused add available for retry', async () => {
   expect(store.addAgent).toHaveBeenCalledTimes(1)
 })
 
+it('offers an installed runtime again after it leaves the roster', async () => {
+  const runtimes = [harness.runtime('alpha', 'Alpha')]
+  const { store } = rig(null, new Map(), { runtimes, activeRuntime: runtimeId('alpha') })
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('beta', 'Beta')] })
+  vi.mocked(store.addAgent).mockResolvedValue(runtimeId('beta'))
+  const offer = () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')
+  render(store, null)
+  await act(async () => {})
+  await act(async () => offer()!.click())
+  runtimes.push(harness.runtime('beta', 'Beta'))
+  render(store, null)
+  await act(async () => {})
+  expect(offer()).toBeNull()
+  runtimes.pop()
+  render(store, null)
+  await act(async () => {})
+  expect(offer()).not.toBeNull()
+  expect(store.acpRegistry).toHaveBeenCalledTimes(2)
+})
+
 it('keeps a successful add hidden after the empty pane remounts without rescanning', async () => {
   const { store } = rig(null)
   vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
@@ -1492,6 +1512,35 @@ it('does not offer a registered runtime even when the scan has a stale unregiste
   render(store, null)
   await act(async () => {})
   expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+})
+
+it('hides the matching quick add after reopening, without hiding other programs with the same brand', async () => {
+  const { store } = rig(null, new Map(), { runtimes: [harness.runtime('beta-agent', 'Beta Agent')] })
+  vi.mocked(store.agentCatalog).mockResolvedValue([
+    { ...installedTemplate('beta', 'Beta'), brand: 'beta', registryAlternative: 'beta-agent' },
+    { ...installedTemplate('other', 'Other'), brand: 'beta' },
+  ])
+  render(store, null)
+  await act(async () => {})
+  const strip = container.querySelector('[aria-label="Installed on this Mac"]')!
+  expect(strip.querySelector('[aria-label="Add Beta"]')).toBeNull()
+  expect(strip.querySelector('[aria-label="Add Other"]')).not.toBeNull()
+})
+
+it('keeps both configured runtimes and offers neither again', async () => {
+  const { store } = rig(null, new Map(), {
+    historyLoaded: true, deskWorked: false,
+    runtimes: [harness.runtime('beta', 'Beta'), harness.runtime('beta-agent', 'Beta Agent')],
+  })
+  vi.mocked(store.agentCatalog).mockResolvedValue([{ ...installedTemplate('beta', 'Beta'), registryAlternative: 'beta-agent' }])
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1, agents: [registryAgent('beta-agent', 'Beta Agent')] })
+  render(store, null)
+  await act(async () => {})
+  const rows = container.querySelectorAll('[aria-label="Runtimes"] [data-slot="row"]')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]?.textContent).toContain('Beta')
+  expect(rows[1]?.textContent).toContain('Beta Agent')
+  expect(container.querySelector('[aria-label="Runtimes"] [aria-label^="Add "]')).toBeNull()
 })
 
 it('offers installed alternatives even while the selected runtime needs sign-in', async () => {
@@ -1882,6 +1931,23 @@ describe('the first-run welcome (#2346)', () => {
     await act(async () => rows.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
     expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
     expect(welcome()?.textContent).toContain('Working in repo')
+  })
+
+  it('distinguishes a chat pick from the default and stale usage from a missing account', async () => {
+    const alpha = harness.runtime('alpha', 'Alpha')
+    const beta = harness.runtime('beta', 'Beta')
+    const { store } = rig(null, new Map(), {
+      historyLoaded: true, deskWorked: false, runtimes: [alpha, beta],
+      activeRuntime: alpha.id, defaultRuntime: beta.id,
+      accountsByRuntime: { [alpha.id]: { accounts: [{ kind: 'apiKey', label: 'API key' }], signInMethods: [] } },
+      usage: [{ runtime: alpha.id, lanes: [], reached: null, credits: null, fetchedAt: 0, staleAfterMs: 120000 }] as never,
+    })
+    render(store, null)
+    await act(async () => {})
+    const row = welcome()?.querySelector('[aria-label="Runtimes"] [data-slot="row"]')
+    expect(row?.textContent).toContain('Usage not current')
+    expect(row?.textContent).toContain('Selected for this chat.')
+    expect(row?.textContent).not.toContain('Not checked yet')
   })
 
   it('uses the installed template’s brand on a first-run offer', async () => {

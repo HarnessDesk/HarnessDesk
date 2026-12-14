@@ -104,7 +104,7 @@ test('a newer schema committed while migration waits is rejected without modific
     }
     return exec.call(this, sql)
   })
-  assert.throws(() => { openSessionDatabase(file).close() }, /newer schema/)
+  assert.throws(() => { openSessionDatabase(file).close() }, { code: 'SESSION_INDEX_TOO_NEW', message: /newer schema/ })
   const after = new DatabaseSync(file, { readOnly: true })
   try {
     assert.equal(after.prepare('PRAGMA user_version').get()?.['user_version'], 17)
@@ -126,7 +126,7 @@ test('database opening still rejects corrupted files and a newer schema', async 
   const newer = new DatabaseSync(file)
   newer.exec('PRAGMA user_version = 17')
   newer.close()
-  assert.throws(() => openSessionDatabase(file), /newer schema/)
+  assert.throws(() => openSessionDatabase(file), { code: 'SESSION_INDEX_TOO_NEW', message: /newer schema/ })
   await writeFile(file, 'not a SQLite database')
   assert.throws(() => openSessionDatabase(file), /not a database/)
 })

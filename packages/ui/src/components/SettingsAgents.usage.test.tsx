@@ -173,7 +173,7 @@ describe('an account row in Settings', () => {
     const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('work@acme.dev'))
     await act(async () => row?.click())
     expect(container.querySelector('[data-slot="toolbar"] [data-state="limit"]')).toBeNull()
-    expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Not checked yet')
+    expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Usage not current')
   })
 
   it('does not claim a current runtime limit from an unverified reading', async () => {
@@ -228,12 +228,12 @@ describe('an account row in Settings', () => {
       expect(row?.textContent).toContain('Unverified')
     })
 
-    it('keeps the detail of an unrelated account unchecked after a runtime turn (#2490)', async () => {
+    it('keeps the usage of an unrelated account unverified after a runtime turn (#2490)', async () => {
       const reading = report('work@acme.dev', [lane({ id: 'weekly', usedPercent: 10 })])
       await mount([reading], null, ranATurn(), true, null)
       const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('work@acme.dev'))
       await act(async () => row?.click())
-      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Not checked yet')
+      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Usage not current')
     })
 
     it('does not prove an account when usage exposes a second simultaneous identity (#2490)', async () => {
@@ -259,7 +259,7 @@ describe('an account row in Settings', () => {
       expect(row?.textContent).toContain('Unverified')
       expect(row?.textContent).not.toContain('Usage not current')
       await act(async () => row?.click())
-      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Not checked yet')
+      expect(container.querySelector('[data-slot="toolbar"]')?.textContent).toContain('Usage not current')
     })
 
     it('still withholds a limit it cannot currently confirm', async () => {
