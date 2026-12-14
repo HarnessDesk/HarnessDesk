@@ -3,7 +3,33 @@ import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Client, start, stop } from './fixtures/harness.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { UsageHistory } from '../src/usage/history.js'
+
+test('replacing a runtime drops its cached account and ignores an outstanding usage read', async t => {
+  const agent = new FakeRuntime({ capabilities: { metered: true } })
+  agent.getRateLimits = async () => ({ account: 'first', windows: [{ label: 'Day', usedPercent: 25, windowMinutes: 1440, resetsAt: null }] })
+  const desk = await start({}, undefined, agent)
+  let notify!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { notify = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.after(async () => { release(); await stop(desk) })
+  const reports = () => desk.host.call('usage/reports', {})
+  assert.equal((await reports())[0]?.account, 'first')
+  const first = agent.getRateLimits
+  agent.getRateLimits = async () => { notify(); await gate; return first() }
+  const pending = desk.host.call('usage/refresh', { runtime: agent.info.id })
+  await entered
+  await desk.host.unregister(agent.info.id)
+  const replacement = new FakeRuntime({ id: agent.info.id, capabilities: { metered: true } })
+  replacement.getRateLimits = async () => ({ ...await first(), account: 'second' })
+  desk.host.register(replacement)
+  const fresh = reports()
+  release()
+  assert.deepEqual(await pending, [])
+  assert.equal((await fresh)[0]?.account, 'second')
+  assert.equal((await reports())[0]?.account, 'second')
+})
 
 test('unregister starts disposal before waiting for history cleanup', async t => {
   const desk = await start()

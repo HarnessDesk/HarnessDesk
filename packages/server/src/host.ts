@@ -3405,7 +3405,7 @@ export class Host {
     this.#runtimeSubscriptions.delete(id)
     this.#catalogs.forget(id)
     this.#runtimes.delete(id)
-    const forgottenHistory = this.#usageService.forgetHistory(id)
+    const forgottenHistory = this.#usageService.unregister(runtime)
     this.#runtimeSources.delete(String(id))
     this.#discoveringRuntimes.delete(String(id))
     this.#discoveryOnlyRuntimes.delete(String(id))
