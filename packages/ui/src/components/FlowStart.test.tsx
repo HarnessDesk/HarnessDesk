@@ -331,6 +331,12 @@ it('keeps a seat\'s effort across a model change when the new model offers it, a
   await pick('Model', 'Flat')
   expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: 'flat', effort: undefined }] })
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain('Low is not offered by Flat')
+  // Default model runs what the agent starts with, unread here: an effort is not carried to it.
+  await pick('Model', 'Two')
+  await pick('Effort', 'Low')
+  await pick('Model', 'Default model')
+  expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: undefined, effort: undefined }] })
+  expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain('The default model may not offer Low')
 })
 
 const openConfiguration = async (label: string): Promise<void> => {

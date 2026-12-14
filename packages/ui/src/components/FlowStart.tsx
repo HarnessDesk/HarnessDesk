@@ -942,9 +942,15 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
   const [effortDropped, setEffortDropped] = useState<string | null>(null)
   const changeModel = (value: string) => {
     const effort = effectiveSeat?.effort
-    const next = value ? models.find(one => one.id === value) : startModel ? models.find(one => one.id === startModel) : models.find(one => one.isDefault)
+    // "Default model" runs what the agent starts with, which a seat that named
+    // its model never read and the catalogue's default need not be: an effort
+    // is kept only for a model known to offer it.
+    const next = value ? models.find(one => one.id === value) : undefined
     const keeps = !!effort && !!next?.reasoningLevels.some(one => one.id === effort)
-    setEffortDropped(effort && !keeps ? `${model?.reasoningLevels.find(one => one.id === effort)?.label ?? effort} is not offered by ${next?.displayName ?? 'this model'}, so the effort went back to its default.` : null)
+    const was = model?.reasoningLevels.find(one => one.id === effort)?.label ?? effort
+    setEffortDropped(effort && !keeps ? next
+      ? `${was} is not offered by ${next.displayName}, so the effort went back to its default.`
+      : `The default model may not offer ${was}, so the effort went back to its default.` : null)
     onChange({ ...effectiveSeat!, model: value || undefined, effort: keeps ? effort : undefined })
   }
   // The independence question's No finds this step's agent by its role (IndependentAnswers).
