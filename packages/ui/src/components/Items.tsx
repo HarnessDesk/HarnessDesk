@@ -922,6 +922,7 @@ const FileChange = ({ item, root }: { item: FileChangeItem; root?: string }) => 
         waiting || item.status === 'declined' ? undefined : <ChangeStats added={totals.added} removed={totals.removed} />
       }
       status={waiting ? undefined : item.status}
+      stopped={useStopped(item.id)}
       defaultOpen={item.changes.length === 1}
       bareBody
     >
@@ -1428,6 +1429,7 @@ const Subagent = ({ item }: { item: SubagentItem }) => {
           .join(' · ') || undefined
       }
       status={item.status}
+      stopped={useStopped(item.id)}
       defaultOpen={item.status === 'inProgress'}
     >
       {item.prompt && <CodeBlock output={sanitizeText(item.prompt)} />}
