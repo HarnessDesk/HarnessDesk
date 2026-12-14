@@ -1132,6 +1132,21 @@ test('a method a key stands for is the key field, and one that needs setup is a 
   }
 })
 
+test('a fresh host restores the saved key method before opening the first session', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hd-key-start-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const log = join(dir, 'auth.log')
+  for (let i = 0; i < 2; i++) {
+    const runtime = keyed(() => 'fixture', { FAKE_ACP_AUTH_LOG: log })
+    try {
+      await runtime.start()
+      await runtime.createSession({ cwd: dir })
+      assert.equal((await runtime.getAccount()).accounts.some(a => a.kind === 'apiKey'), true)
+    } finally { await runtime.dispose() }
+  }
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['api-key', 'api-key'])
+})
+
 test('a key stored for an agent that must be told to use it is used after the restart that hands it over', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'hd-acp-keyauth-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

@@ -248,7 +248,8 @@ const SessionRow = memo(({
      live titles fill in only before the index has one. */
   /* A Seat without a person's first message is named by its job and Team. */
   const named = indexedSessionLabel(summary, { title: liveTitle, preview: livePreview }, seatLabel ?? undefined)
-  const label = repeat ? `${named} (${repeat})` : named
+  const display = summary.fromPhone ? `Phone · ${named}` : named
+  const label = repeat ? `${display} (${repeat})` : display
   const traceShown = trace !== null && (ACTIVE_STATES.has(trace) || trace === 'waiting' || trace === 'failed')
   const worktree = isWorktreeSession(summary)
   const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)

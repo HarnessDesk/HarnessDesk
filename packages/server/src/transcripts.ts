@@ -1138,6 +1138,20 @@ export class TranscriptStore {
     // Restore it before turn pairing, without copying the old segmentation.
     const recordedTurns = withDeskContext(session.turns, stored.turns)
     if (recordedTurns !== session.turns) session = { ...session, turns: recordedTurns }
+    // A replay may label a rejected request completed and return just the prompt.
+    // Preserve the observed failure only for the same request, never a reply or a retry.
+    if (stored.turns.some(turn => turn.status === 'failed') && session.turns.length === stored.turns.length) {
+      const turns = session.turns.map((turn, index) => {
+        const kept = stored.turns[index]!
+        if (turn.status !== 'completed' || kept.status !== 'failed' || isCutOff(kept) ||
+          !turn.items.length || !turn.items.every(item => item.type === 'userMessage') || turn.plan || turn.diff) return turn
+        const requests = (source: Turn) => source.items.flatMap(item => item.type === 'userMessage' ? [item.content] : [])
+        if (!isDeepStrictEqual(requests(kept), requests(turn))) return turn
+        if (kept.id !== turn.id && session.turns.length > 1) return turn
+        return { ...turn, status: kept.status, ...(kept.error ? { error: kept.error } : {}) }
+      })
+      if (turns.some((turn, i) => turn !== session.turns[i])) session = { ...session, turns }
+    }
     const prose = reconcileProseReplay(session, stored)
     if (prose.kind === 'reconciled') {
       const usage = prose.advanced ? null : restorableUsage(session, stored, pairTurns(session.turns, stored.turns))

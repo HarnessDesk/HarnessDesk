@@ -946,3 +946,17 @@ test('recording an ACP replay before a cold read cannot overwrite stored context
     assert.deepEqual(splitContextContent(user.content), { injections: [], text: raw })
   })
 })
+
+test('prompt-only replay retains a failure but a real reply supersedes it', async () => {
+  await withStore(async store => {
+    const prompt: AgentItem = { id: item('u','userMessage').id, type: 'userMessage', content: [{ type: 'text', text: 'Hello' }] }
+    const failed = session([turn('t', [prompt], { status: 'failed', error: { message: 'Unavailable' } })])
+    store.record(failed, { now: true })
+    await store.flush()
+    const restored = await store.enrich(session([turn('t', [prompt])]))
+    assert.equal(restored.turns[0]?.status, 'failed')
+    assert.equal(restored.turns[0]?.error?.message, 'Unavailable')
+    const reply = await store.enrich(session([turn('t', [prompt, item('a', 'assistantMessage')])]))
+    assert.equal(reply.turns[0]?.status, 'completed')
+  })
+})

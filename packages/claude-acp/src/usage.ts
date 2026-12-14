@@ -1,4 +1,5 @@
 import type { RateLimits, UsageLane } from '@harnessdesk/protocol'
+import { query as openControl } from '@anthropic-ai/claude-agent-sdk'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -170,8 +171,35 @@ export class UsageReader {
     try { return await Promise.race([pending, deadline]) } finally { clearTimeout(timer) }
   }
 
-  async read(queries: readonly UsageQuery[]): Promise<RateLimits | null> {
-    if (!queries.length) return null
+  #control: Promise<RateLimits | null> | null = null
+
+  /** Empty input stream, no model messages, tools, hooks, workspace settings or saved session. */
+  async #readControl(): Promise<RateLimits | null> {
+    const file = await this.#file()
+    if (!text(object(file['oauthAccount'])['emailAddress'])) return null
+    let finish!: () => void
+    const closed = new Promise<void>(resolve => { finish = resolve })
+    async function* empty(): AsyncGenerator<never> { await closed }
+    const executable = process.env['CLAUDE_CODE_EXECUTABLE']
+    const control = openControl({ prompt: empty(), options: {
+      ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
+      cwd: homedir(), tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
+      env: { ...process.env, CI: '1', BROWSER: process.platform === 'win32' ? 'false' : '/usr/bin/false' },
+    } })
+    try {
+      return await this.read([control])
+    } finally {
+      finish()
+      control.close()
+    }
+  }
+
+  async read(queries: readonly UsageQuery[], refresh = false): Promise<RateLimits | null> {
+    if (!queries.length) {
+      if (!refresh) return null
+      this.#control ??= this.#readControl().finally(() => { this.#control = null })
+      return this.#control
+    }
     const before = await this.#file()
     const diskEmail = object(before['oauthAccount'])['emailAddress']
     const candidates = await Promise.all(queries.map(async query => ({ query, info: await this.#info(query) })))
@@ -243,7 +271,7 @@ export class UsageReader {
       // Do not forward provider errors, which can contain account/transport details.
       this.#error = new Error('Could not refresh usage from the running agent.')
       this.#failures++
-      this.#nextRead = this.now() + Math.min(15 * MINUTE, MINUTE * 2 ** Math.min(this.#failures - 1, 4) * (1 + this.random() * 0.1))
+      this.#nextRead = this.now() + Math.min(60 * MINUTE, 15 * MINUTE * 2 ** Math.min(this.#failures - 1, 2) * (1 + this.random() * 0.1))
       throw this.#error
     }).finally(() => { clearTimeout(timer); this.#inFlight = null })
     return this.#inFlight

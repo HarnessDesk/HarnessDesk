@@ -1032,6 +1032,14 @@ export const localUsageFor = (
   const records = (corpus: CorpusKind) => ({ corpus, root: corpusRoot(corpus, env, home) })
   const base = ((): { meter?: UsageMeter; corpus?: CorpusKind; root?: string; remote?: RemoteEventsSource; deskTurns?: boolean } => {
   switch (named ? commandName(named) : null) {
+    case 'agy_acp_server':
+    case 'agy_acp_server.par':
+    case 'antigravity':
+    case 'agy':
+      return {
+        meter: new AgyMeter(() => Boolean((resolveSecret?.(agent.id, 'GEMINI_API_KEY') ?? env['GEMINI_API_KEY'])?.trim())),
+        deskTurns: true,
+      }
     case 'claude':
       return { meter: new ClaudeFileMeter(claudeAccountFile(env['CLAUDE_CONFIG_DIR']?.trim() || home)), ...records('claude') }
     case 'cursor-agent': {
@@ -1051,12 +1059,6 @@ export const localUsageFor = (
     case 'copilot':
       // No corpus reads Copilot's own history; its turns are the desk's own transcript.
       return { meter: new CopilotMeter(), deskTurns: true }
-    // The ACP server reports no quota, but the `agy` CLI beside it does. It is
-    // the CLI's own sign-in, so its figures are shown and never gate the
-    // agent — see `usage/agy.ts`. Its own turns are unreadable the same way;
-    // the desk's transcript stands in.
-    case 'agy_acp_server':
-      return { meter: new AgyMeter(), deskTurns: true }
     case 'cline': {
       // `--data-dir` moves Cline's folder; there is no environment variable
       // for it, so a row that runs `cline --data-dir <dir> --acp` is read
@@ -1093,8 +1095,7 @@ export const localUsageFor = (
     // sign-in (`agent-registry.ts`'s `dsh` entry); its prepaid balance is
     // DeepSeek's own API, kept a separate meter from any local records
     // because none exist here yet for it. Bound by runtime, not by a base
-    // URL check — DSH is DeepSeek's harness by definition, the same way
-    // `agy_acp_server` above is bound to Antigravity's CLI outright.
+    // URL check.
     case 'dsh':
       return {
         meter: new DeepSeekMeter({

@@ -47,9 +47,9 @@ import type { LeadContextStore } from './lead/context-store.js'
 import { LeadMemoryStore } from './lead/memory.js'
 import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './lead/memory-search.js'
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
-import { phoneLinkOff } from './phone-link.js'
-import { PhoneWorkspace } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
+import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
+import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
@@ -271,7 +271,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
-import { canonicalPath, pathWithin, withCanonicalPaths } from './path-identity.js'
+import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
 import { dropFlowBase, fetchFlowBase } from './flow-base.js'
 import { samePath, shellCheckoutIdentity, Worktrees, createDetached, hasRegisteredCheckout, managedWorktreePath, worktreeHomePath, openRepositoryRoot, remove as removeWorktree, removeCheckoutsLeftBehind, repositoryOf } from './worktree.js'
@@ -991,6 +991,8 @@ export class Host {
   /** Native metadata before registry rows are added, with the same lifecycle guard. */
   readonly #runtimeHistoryReaders = new WeakMap<AgentRuntime, (query?: ListSessionsQuery, startIfNeeded?: boolean) => Promise<Page<SessionSummary> | null>>()
   readonly #accountReads = new Map<string, AccountReads>()
+  // Idle agents can answer without starting. Retain only the current sign-in verdict, never an account identity.
+  readonly #signInRequired = new Map<string, boolean>()
   readonly #discoveringRuntimes = new Map<string, Promise<void>>()
   /** Only discovered, never started: a PATH re-ask must keep them idle. */
   readonly #discoveryOnlyRuntimes = new Set<string>()
@@ -2589,7 +2591,7 @@ export class Host {
           agent: previous?.agent ?? null,
           briefDigest: previous?.briefDigest ?? null,
           ...(previous?.runtimeServers !== undefined ? { runtimeServers: previous.runtimeServers } : {}),
-          seat: previous?.seat ?? { runtime: session.runtime },
+          seat: previous?.seat ?? { runtime: session.runtime, ...(sessionModel(known) ? { model: sessionModel(known)! } : {}) },
           seatLabel: previous?.seatLabel ?? session.runtime,
           passedOver: previous?.passedOver ?? [],
           standing: previous?.standing ?? { kind: 'unknown' },
@@ -3241,6 +3243,13 @@ export class Host {
           if (!isAccount) return read
           return async () => {
             const answer = await accountReads.read(() => read() as ReturnType<AgentRuntime['getAccount']>, key === 'getAccountForPolling')
+            if (this.#accountReads.get(id) === accountReads && !answer.unchecked) {
+              const required = !answer.accounts.length && !!(answer.signInMethods.length || answer.refusal)
+              if (this.#signInRequired.get(id) !== required || this.#runtimeCache.get(id).account?.accounts.length !== answer.accounts.length) {
+                this.#phoneWorkspace?.invalidateUsage()
+              }
+              this.#signInRequired.set(id, required)
+            }
             // Only the answer delivered after a handoff belongs in the next startup's cache.
             if (target.health().state === 'ready') this.#rememberObservation(target, 'getAccount', answer, [])
             return answer
@@ -3406,6 +3415,7 @@ export class Host {
     this.#directRuntimeStarts.delete(String(id))
     this.#accountReads.get(id)?.dispose()
     this.#accountReads.delete(id)
+    this.#signInRequired.delete(id)
     this.#idleSince.delete(String(id))
     this.#updates.delete(id)
     this.#meters.delete(id)
@@ -4690,7 +4700,7 @@ export class Host {
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
-            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true),
+            threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtimeId(runtime), makeSessionId(id)),
             approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval) })
         this.#harnessDeskAccount.watchPhones(true)
       // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
@@ -14572,6 +14582,7 @@ export class Host {
       held.session = { ...held.session, ...(replaceReplayTurns ? { turns: event.session.turns } : {}), ...(clearReplayUsage ? { usage: null } : {}) }
     }
     if (event.type === 'account/changed') {
+      this.#signInRequired.delete(runtime)
       if (!event.pendingReadsCurrent) this.#accountReads.get(runtime)?.invalidate()
       // The first observation can be a runtime's startup state, not a change of account.
       if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
@@ -14866,6 +14877,11 @@ export class Host {
         this.#pendingCauses.delete(key)
       }
     }
+    if (event.type === 'session/status' && event.status.type === 'error' && /authentication required|not logged in/i.test(event.status.message ?? ''))
+      this.#signInRequired.set(runtime, true)
+    if (event.type === 'turn/completed' && event.turn.status === 'failed' &&
+        (event.turn.error?.code === 'auth' || /authentication required|not logged in/i.test(event.turn.error?.message ?? '')))
+      this.#signInRequired.set(runtime, true)
     if (event.type === 'turn/completed') this.#retiredPersonTurns.delete(this.#turnKey(String(runtime), String(event.sessionId), String(event.turn.id)))
     // What the person allowed for a turn, and a browser handed to them, end with it.
     if (event.type === 'turn/completed') this.#browserSites.endTurn({ runtime: String(runtime), sessionId: String(event.sessionId) })
@@ -16423,28 +16439,78 @@ export class Host {
 
   /** The LAN phone link starts after the host does; the window learns of every change through `phone/changed`. */
   /** What a paired phone reads of the desk's work, built on first use from the planes it projects. */
+  #phoneSeat(runtime: RuntimeId, id: SessionId): boolean {
+    const team = this.#sessionIndex.activeSeat(runtime, id)
+    if (!team) return false
+    const seat = this.#evidence.seats.latestKeptOf(runtime, id)
+    return seat?.board === team && seat.closed === null && !seat.restored
+  }
+
+  readonly #turnTimes = new Map<string, { revision: number; intervals: { start: number; end: number }[] }>()
+
+  #phoneTurnTimes(runtime: RuntimeId, id: SessionId, record: SessionRecord | undefined, running: boolean) {
+    const key = runtime + ':' + id
+    const revision = this.#sessionIndex.get(runtime, id)?.updatedAt
+    const cached = this.#turnTimes.get(key)
+    if (!record?.session.itemsLoaded && cached && cached.revision === revision) return cached.intervals
+    const turns = record?.session.itemsLoaded ? record.session.turns : this.#sessionIndex.recentTurnTimes(runtime, id)
+    const intervals = (turns ?? []).slice(-64).flatMap(turn => {
+      if (!turn.startedAt || !Number.isFinite(turn.startedAt)) return []
+      const end = turn.completedAt ?? (turn.durationMs ? turn.startedAt + turn.durationMs :
+        turn.status === 'inProgress' && running ? Date.now() : null)
+      return end && Number.isFinite(end) && end > turn.startedAt ? [{ start: turn.startedAt, end }] : []
+    })
+    if (turns.length && !running && revision !== undefined) {
+      if (this.#turnTimes.size >= 256) this.#turnTimes.clear()
+      this.#turnTimes.set(key, { revision, intervals })
+    }
+    return intervals
+  }
+
+  #phoneSummary(row: SessionSummary): SessionSummary {
+    return phoneSubject(row, this.#runtimes.get(row.runtime)?.info.capabilities.nameHistory === true ||
+      this.#names.nameOf(row.runtime, row.id) !== null)
+  }
+
   #phoneWorkspaceView(): PhoneWorkspace {
     return this.#phoneWorkspace ??= new PhoneWorkspace({
+      intervals: (runtime, id, running) => this.#phoneTurnTimes(runtime, id, this.registry.get(runtime, id), running),
+      openedFolder: cwd => deskPhoneProjectRoots(this.#state).includes(cwd),
+      accountState: id => {
+        const required = this.#signInRequired.get(id)
+        if (required === true) return { signedIn: false }
+        const account = this.#runtimeCache.get(id).account
+        if (required !== false || account?.unchecked || !account?.accounts.length) return {}
+        const tier = account.accounts.length === 1 ? account.accounts[0]?.planType : undefined
+        // A provider may put account details in its plan string. Send only recognized tier names.
+        const plan = ['Free', 'Plus', 'Pro', 'Max', 'Team', 'Business', 'Enterprise'].find(name => name.toLowerCase() === tier?.toLowerCase())
+        return { signedIn: true, ...(plan ? { plan } : {}) }
+      },
       now: () => Date.now(),
       sessions: {
         page: (options) => {
           const page = this.#sessionIndex.phoneList(options)
           this.#measureSessionFolders(page.rows.map(row => row.summary), true)
-          return page
+          return { ...page, rows: page.rows.map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })) }
         },
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
         counts: () => this.#sessionIndex.phoneCounts(),
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
-        costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit),
+        costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit)
+          .map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })),
         lastRanAt: (runtime, id) => this.#sessionIndex.lastRanAt(runtime, id),
       },
+      lastIssue: (runtime, id) => this.registry.get(runtime, id) ? undefined : this.#sessionIndex.lastTurnIssue(runtime, id),
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
       live: () => this.registry.all().flatMap((record) => {
         const id = record.session.id
         if (!this.#sessionIndex.isOwn(record.runtime, id)) return []
         const cost = record.session.usage?.cost
-        return [{ runtime: record.runtime, id, failed: record.session.status.type === 'error', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: record.queue.messages.length > 0,
+        const last = record.session.turns.at(-1)
+        const unanswered = last?.status === 'completed' && !last.plan && !last.diff && last.items.length > 0 &&
+          last.items.every(item => item.type === 'userMessage')
+        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || last?.status === 'failed', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: record.queue.messages.length > 0,
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
@@ -16496,6 +16562,28 @@ export class Host {
         return {
           view,
           execution: latest ? { state: latest.state, role: latest.role } : null,
+          members: view.members.map(seat => {
+            const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
+            const record = this.registry.get(runtime, id)
+            const claim = view.board.intents.find(card => card.claim?.runtime === runtime && card.claim.sessionId === id && card.state === 'claimed')
+            const live = record?.session.usage?.cost
+            const saved = this.#lastPicks.of(runtime, id)
+            const choice = Object.keys(saved?.picks ?? {}).find(k => k === 'model' || saved?.categories?.[k] === 'model')
+            const model = phoneSessionModel(record?.live?.options() ?? record?.session.options ?? null) ?? (choice ? saved?.labels?.[choice] ?? saved?.picks[choice] : undefined)
+              ?? seat.seat.model ?? (record ? sessionModel(record.session) : null)
+            const readable = this.#phoneSeat(runtime, id) && seat.board === view.goal.id
+            const activity = record?.approvals.size ? 'waiting' as const :
+              record && (record.running.size || this.#sendingNow.has(recordKey(record))) ? 'running' as const :
+              record?.session.status.type === 'error' || record?.session.turns.at(-1)?.status === 'failed' ? 'failed' as const :
+              claim ? 'idle' as const : 'done' as const
+            return {
+              seat: seat.id, session: { runtime, id }, title: claim?.title ?? seat.role ?? seat.agent?.name ?? 'Seat',
+              readable,
+              intervals: readable ? this.#phoneTurnTimes(runtime, id, record, activity === 'running') : [],
+              role: seat.role, model, holding: !!claim, activity,
+              cost: live?.currency === 'USD' ? live.amount : this.#sessionIndex.storedCost(runtime, id),
+            }
+          }),
           costs: [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
             const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
             const live = this.registry.get(runtime, id)?.session.usage?.cost
@@ -16715,7 +16803,25 @@ export class Host {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
     // must join the current Lead owner before touching it and stay until done.
     const readLead = async <T>(read: () => Promise<T>): Promise<T | null> => await this.#leadLifetime?.run(read) ?? null
+    const agentProblem = (id: RuntimeId) => {
+      const account = this.#runtimeCache.get(String(id)).account
+      const requiresLogin = this.#signInRequired.get(id) ?? (account && !account.unchecked && !account.accounts.length &&
+        !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))
+      if (requiresLogin || (this.#signInRequired.get(id) !== false && this.#usageService.cached(id)?.error?.needsSignIn)) return 'Sign in on the computer.'
+      const health = this.#runtimes.get(id)?.health()
+      if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
+      return undefined
+    }
     return this.#phoneWork ??= new PhoneWork({
+      agentProblem,
+      checkAccount: async runtime => {
+        const target = this.#runtimes.get(runtime)
+        if (!target?.info.capabilities.account || !target.getAccountForPolling) return
+        await this.call('runtime/account', { runtime, background: true })
+      },
+      imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
+      markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
+      startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
       workspace: this.#phoneWorkspaceView(),
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
@@ -16756,8 +16862,12 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
       },
+      isSeat: (runtime, id) => this.#phoneSeat(runtime, id),
       isOwn: (runtime, id, includeArchived) => this.#sessionIndex.isOwn(runtime, id, includeArchived),
-      summary: (runtime, id) => this.#sessionIndex.get(runtime, id),
+      summary: (runtime, id) => {
+        const row = this.#sessionIndex.get(runtime, id)
+        return row && this.#phoneSummary(row)
+      },
       // Phone reads never admit a removed conversation or restore an archive, even if the desk changes it during I/O.
       read: async (runtime, id, admitCwd) => {
         const held = this.registry.get(runtime, id)
@@ -16768,7 +16878,7 @@ export class Host {
           ? held.transcriptIncomplete || this.#recoveredTranscriptBases.has(held.bodyGeneration) || this.#transcripts.hasProtectedChanges(runtime, id)
             ? await this.#pendingTranscriptView(held) : held.session
           : await this.#readTranscript(this.#runtime({ runtime }), id, false, admitCwd)
-        if (!this.#sessionIndex.isOwn(runtime, id, true)) throw new Error('That is not a session this desk can show.')
+        if (!this.#sessionIndex.isOwn(runtime, id, true) && !this.#phoneSeat(runtime, id)) throw new Error('That is not a session this desk can show.')
         this.#backfillOpening(session)
         const protectedBase = this.#protectedReadBases.get(session)
         if (protectedBase) return this.#holdProtectedRead(session, protectedBase)
@@ -16792,10 +16902,25 @@ export class Host {
       setOption: async params => { await this.call('session/options/set', params) },
       defaultRuntime: () => {
         const preferred = this.#state.state.preferences['activeRuntime']
-        return ((typeof preferred === 'string' ? this.#runtimes.get(preferred) : undefined) ?? this.#runtimes.values().next().value)?.info.id ?? null
+        const selected = typeof preferred === 'string' ? this.#runtimes.get(preferred)?.info.id : undefined
+        if (selected && !agentProblem(selected)) return selected
+        return this.#readyRuntimes().find(id => !agentProblem(id)) ??
+          [...this.#runtimes.values()].map(one => one.info.id).find(id => !agentProblem(id)) ?? null
       },
-      readyRuntimes: () => this.#readyRuntimes(),
-      projectRoots: () => deskPhoneProjectRoots(this.#state),
+      readyRuntimes: () => {
+        const ready = this.#readyRuntimes()
+        const preferred = this.#state.state.preferences['activeRuntime']
+        const selected = typeof preferred === 'string' ? this.#runtimes.get(preferred)?.info.id : undefined
+        return selected && !ready.includes(selected) ? [...ready, selected] : ready
+      },
+      projectRoots: () => {
+        const roots = deskPhoneProjectRoots(this.#state)
+        const opened = new Set(roots.map(root => worktreePathKey(root)))
+        return roots.filter(root => {
+          const repo = this.#sessionIndex.repo(root)?.repo
+          return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
+        })
+      },
       projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
       canInterrupt: runtime => this.#runtimes.get(runtime)?.info.capabilities.interrupt === true,
@@ -16887,6 +17012,7 @@ export class Host {
   }
 
   #push(notification: WireNotification, goalApprovalChecked = false): void {
+    if (changesPhoneUsage(notification)) this.#phoneWorkspace?.invalidateUsage()
     if (notification.method === 'session/removed') {
       this.#clearPersonTurnMarkers(String(notification.params.runtime), String(notification.params.sessionId))
       // A removal (with its Undo window), a deletion and a Seat deleted on its way out all say so here, so what the desk held of

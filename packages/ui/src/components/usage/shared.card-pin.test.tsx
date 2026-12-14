@@ -54,7 +54,7 @@ describe('Card with a pinned lane', () => {
       ]),
       'weekly',
     )
-    expect(text).toContain('Short')
+    expect(text).toContain('May run out early')
     expect(text).toMatch(/Session runs out ~/)
     expect(text).not.toMatch(/Weekly · Runs out/)
   })
@@ -66,11 +66,11 @@ describe('Card with a pinned lane', () => {
     ]
     // Pinned, the Weekly is the headline and its own sentence says the time.
     const pinned = textOf(report(lanes), 'weekly')
-    expect(pinned).toContain('Short')
+    expect(pinned).toContain('May run out early')
     expect(pinned).toMatch(/Runs out ~/)
     // Not pinned, the Session leads and the sentence names the Weekly.
     const unpinned = textOf(report(lanes), 'session')
-    expect(unpinned).toContain('Short')
+    expect(unpinned).toContain('May run out early')
     expect(unpinned).toMatch(/Weekly runs out ~/)
   })
 

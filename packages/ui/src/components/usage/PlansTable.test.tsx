@@ -92,7 +92,7 @@ describe('ShapeFilters', () => {
     expect(text).toContain('Balances · 1')
     expect(text).not.toContain('Keys')
     expect(text).not.toContain('Free')
-    expect(text).toContain('Not reporting · 2')
+    expect(text).toContain('No quota data · 2')
   })
 
   it('reports the picked filter on change', () => {
@@ -574,6 +574,20 @@ describe('PlansTable', () => {
   // never Free/Key's "No limit," which means "no limit by design" rather
   // than "nothing came back" — and every other cell it cannot fill reads
   // "—", agreeing with the shape filter's own "Not reporting" count.
+  it('distinguishes a connected runtime with no quota source from a missing login', () => {
+    const agent = info('connected', 'Connected agent')
+    const snapshot = { accountsByRuntime: { [agent.id]: {
+      accounts: [{ kind: 'cli', label: 'Signed in' } as Account], signInMethods: [],
+    } }, accountPrefs: {} }
+    mount(<PlansTable rows={rowsFor([report({ runtime: agent.id, notReporting: true })])}
+      byId={byIdOf(agent)} now={NOW} filter="all" snapshot={snapshot}
+      preferenceFor={() => ({})} onRefreshAccount={() => {}} onStopTracking={() => {}}
+      onOpenPlanSettings={() => {}} />)
+    expect(host.textContent).toContain('Signed in')
+    expect(host.textContent).toContain('No quota provided')
+    expect(host.textContent).not.toContain('Not reporting')
+  })
+
   it('reads "Not reporting," never "No limit," for a shape-less row', () => {
     const silent = info('silent-agent', 'Silent Agent')
     const reports = [report({ runtime: silent.id, account: 'nothing@example.com' })]

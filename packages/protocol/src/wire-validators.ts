@@ -99,6 +99,14 @@ const nonNegativeSafeInteger: Validator<number> = (value, path = '') => {
   return number
 }
 
+const phoneImages: Validator<string[]> = (value, path = '') => {
+  const images = arrayOf(isString)(value, path)
+  if (!images.length || images.length > 4 || images.reduce((n, data) => n + data.length, 0) > 560_000 ||
+      images.some(data => data.length % 4 !== 0 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(data)))
+    throw new ValidationError(path, 'expected up to four small JPEG images')
+  return [...images]
+}
+
 const phoneText = (max: number): Validator<string> => (value, path = '') => {
   const text = isString(value, path)
   if (!text.trim() || text.length > max) throw new ValidationError(path, `expected non-empty text up to ${max} characters`)
@@ -1314,10 +1322,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
-  'workspace/read': parseLeadEmpty,
+  'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
-  'workspace/session/start': phoneShape({ text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
-  'workspace/session/send': phoneShape({ id: phoneText(300), text: phoneText(32_000) }),
+  'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),
+  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
+  'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),
@@ -1328,6 +1337,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
   'workspace/team/wrap': phoneShape({ team: phoneText(300) }),
   // `notice`: a push's own id, 1 to 64 characters as `PushPlaintext.id` is.
+  'workspace/question/answer': phoneShape({
+    id: phoneText(120), session: phoneText(300),
+    answers: arrayOf(phoneShape({ choices: arrayOf(phoneText(4)), text: optional(phoneText(10_000)) })),
+  }),
   'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {

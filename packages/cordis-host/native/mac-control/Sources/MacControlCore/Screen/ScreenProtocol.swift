@@ -476,6 +476,12 @@ public func screenKey(_ name: String) -> ScreenKey? {
     guard let code = namedKeys[normalized] else { return nil }
     return ScreenKey(code: code, character: nil)
 }
+/// A keypad expression needs discrete events. Preserve larger pastes and composed text.
+public func screenTypingChunks(_ text: String) -> [[UInt16]] {
+    let keypad = text.utf8.count <= 64 && text.allSatisfy { "0123456789+-*/=.".contains($0) }
+    return textChunks(text, units: keypad ? 1 : 20)
+}
+
 /// Text split for keyboard events: whole characters, at most 20 UTF-16 units each
 /// (a lone longer character is sent alone).
 public func textChunks(_ text: String, units: Int = 20) -> [[UInt16]] {

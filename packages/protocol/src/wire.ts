@@ -1047,7 +1047,7 @@ export interface HostMethods {
    * Everything a paired phone's Sessions, Teams and Dashboard tabs draw, in the shapes the phone decodes. Pushed whole
    * on the `workspace` topic when it changes. Not the window's `workspace/*` file methods: those are folders and files.
    */
-  'workspace/read': { params: Record<string, never>; result: PhoneWorkSnapshot }
+  'workspace/read': { params: { refreshUsage?: boolean }; result: PhoneWorkSnapshot }
   /** Every ordinary desk session, in stable index pages, with active and archived cursors kept separate. */
   'workspace/sessions/list': {
     params: { readonly archived?: boolean; readonly cursor?: string; readonly limit?: number }
@@ -1058,9 +1058,10 @@ export interface HostMethods {
    * one or more of the permission controls the snapshot's `startDefaults.permissions` lists (option id to a listed
    * choice's value), for a start on the default agent only. A high-risk choice is never accepted from a phone.
    */
-  'workspace/session/start': { params: { readonly text: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
+  'workspace/team/start': { params: { readonly goal: string; readonly project: string; readonly flow: 'plan' }; result: { readonly id: string; readonly problem?: string } }
+  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
-  'workspace/session/send': { params: { readonly id: string; readonly text: string }; result: { readonly queued?: boolean } }
+  'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[] }; result: { readonly queued?: boolean } }
   /**
    * Sets one of a session's permission controls, the ones its thread lists in `permissions` (option id to one listed
    * choice's value). Run tier. Only an option of the desk composer's Permissions slot, and never a choice marked
@@ -1082,6 +1083,10 @@ export interface HostMethods {
    * the person answered on: the desk then takes the answer only for the request that push was about, and an allow only
    * once and only while the request reads low risk. Answers `{}`; the new state arrives on the `workspace` topic.
    */
+  'workspace/question/answer': {
+    params: { readonly session: string; readonly id: string; readonly answers: readonly { choices: readonly string[]; text?: string }[] }
+    result: Record<string, never>
+  }
   'workspace/approval/decide': {
     params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string }
     result: Record<string, never>

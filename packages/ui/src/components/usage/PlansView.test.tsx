@@ -13,7 +13,7 @@ it('counts a signed-out runtime with ledger history once and keeps sign-in in it
  const container=document.createElement('div');document.body.append(container);const root=createRoot(container);const signIn=vi.fn()
  act(()=>root.render(<PlansView reports={[report]} byId={new Map([[info.id,info]])} snapshot={emptySnapshot()} now={1} summary={{} as never} scoped={null} silent={[{info,reason:'Sign in to read plan usage.'}]} untracked={[]} onSignIn={signIn} onRefreshAccount={()=>{}} onStopTracking={()=>{}} onTrack={()=>{}} onOpenPlanSettings={()=>{}} />))
  expect(container.textContent).toContain('All · 1')
- expect(container.textContent).toContain('Not reporting · 1')
+ expect(container.textContent).toContain('No quota data · 1')
  expect(container.textContent).not.toContain('has nothing to report')
  act(()=>container.querySelector<HTMLButtonElement>('button[aria-label="Details for Alpha"]')!.click())
  expect(container.querySelector('button[aria-label="Details for Alpha"]')?.getAttribute('aria-expanded')).toBe('true')

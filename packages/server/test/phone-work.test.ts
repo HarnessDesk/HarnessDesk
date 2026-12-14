@@ -56,6 +56,29 @@ const rig = (over: Partial<PhoneWorkPorts> = {}): Rig => {
 
 const key = `${RT}:${SID}`
 
+test('an active seat permits a read and one decision, never a chat send or standing grant', async () => {
+  let active = true
+  const r = rig({ isOwn: () => false, isSeat: (runtime, id) => active && runtime === RT && id === SID })
+  r.setPending([command('pnpm test')])
+  const thread = await r.work.threadRead({ id: key })
+  assert.equal(thread.teamSeat, true)
+  assert.equal(thread.permissions, undefined)
+  const ask = thread.turns.find(row => row.type === 'approval')!
+  await assert.rejects(r.work.sessionSend({ id: key, text: 'No' }), /not a session/)
+  await assert.rejects(r.work.approvalDecide({ id: ask.id, session: key, scope: 'session', allow: true }), /only once/)
+  assert.equal(r.responded.length, 0)
+  await r.work.approvalDecide({ id: ask.id, session: key, scope: 'once', allow: false })
+  assert.equal(r.responded.length, 1)
+  active = false
+  await assert.rejects(r.work.threadRead({ id: key }), /not a session/)
+})
+
+test('a seat removed during a read cannot return its body', async () => {
+  let active = true
+  const r = rig({ isOwn: () => false, isSeat: () => active, read: async () => { active = false; return session([]) } })
+  await assert.rejects(r.work.threadRead({ id: key }), /not a session/)
+})
+
 test('phone approval aliases route only an unambiguous pending request and preserve legacy ids', async () => {
   const r = rig()
   r.setPending([command('pnpm test')])
@@ -405,7 +428,11 @@ test('the phone lists admitted projects with no sessions, omits ambiguous names 
   const { work } = rig({ projectRoots: () => roots, create: async params => { started.push(params.options.cwd!); return session([]) } })
   const snapshot = await work.snapshot()
   assert.deepEqual(snapshot.items, [])
-  assert.deepEqual(snapshot.projects, ['alpha', 'zeta'])
+  assert.deepEqual(snapshot.projects.filter(name => !name.startsWith('shared · ')), ['alpha', 'zeta'])
+  const qualified = snapshot.projects.filter(name => name.startsWith('shared · '))
+  assert.equal(qualified.length, 2)
+  for (const project of qualified) await work.sessionStart({ text: 'Hello', project })
+  assert.deepEqual(started.splice(0).sort(), roots.slice(-2))
   assert.ok(!JSON.stringify(snapshot).includes('/Users/'))
   for (const project of ['alpha', 'zeta']) await work.sessionStart({ text: 'Hello', project })
   assert.deepEqual(started, ['/Users/jane/alpha', '/Users/jane/zeta'])
@@ -431,7 +458,7 @@ test('a session worktree is not offered beside its open project, so the project 
   const { work } = rig({ projectRoots: () => roots, projectName: root => root === worktree || root === project ? 'lantern-drift' : null })
   assert.ok((await work.snapshot()).projects.includes('lantern-drift'))
   const both = rig({ projectRoots: () => [worktree, project], projectName: () => 'lantern-drift' })
-  assert.deepEqual((await both.work.snapshot()).projects, [], 'the shape the phone was sent before')
+  assert.equal((await both.work.snapshot()).projects.filter(name => name.startsWith('lantern-drift · ')).length, 2)
 })
 
 test('on macOS a worktree is left out when its project is open under another case', () => {
@@ -1148,6 +1175,11 @@ const agentsRig = (over: Partial<PhoneWorkPorts> = {}) => {
   return { ...r, created, choices }
 }
 
+test('a phone starts on the advertised model and preserves catalogue order for other models', async () => {
+  const snapshot = await agentsRig({ knownModels: async () => [model('alpha'), { ...model('main'), isDefault: true }, model('beta')] }).work.snapshot()
+  assert.deepEqual(snapshot.agents?.find(row => row.id === RT2)?.models.map(m => m.id), ['main', 'alpha', 'beta'])
+})
+
 test('each agent a phone can start on carries its mark\'s key, as the desktop draws it, and only a key of the wire\'s shape (#2150)', async () => {
   const brands = { [String(RT)]: 'codex', [String(RT2)]: 'Not A Key' } as Record<string, string>
   const snapshot = await agentsRig({ seatBrand: runtime => brands[String(runtime)] ?? null }).work.snapshot()
@@ -1602,4 +1634,41 @@ test('a project\'s own checks are answered from a notification as on the card', 
   d.setPending([command('rm -rf build')])
   await assert.rejects(d.work.approvalDecide({ id: 'ap-1', session: key, allow: true, notice: 'push-2' }), { message: 'Open HarnessDesk to answer this request.' })
   assert.equal(d.responded.length, 0)
+})
+
+test('a phone answer is bound to the pending question, session and options', async () => {
+  const r = rig()
+  const ask = { id: approvalId('question'), sessionId: SID, requestedAt: 2, type: 'userInput' as const,
+    tool: 'Ask', questions: [{ id: 'q', question: 'Which color?', multiSelect: false, options: [{ id: 'blue', label: 'Blue' }] }] }
+  r.setPending([ask])
+  const card = (await r.work.threadRead({ id: key })).questions![0]!
+  const answer = { session: key, id: card.id, answers: [{ choices: ['0'] }] }
+  await assert.rejects(r.work.questionAnswer({ ...answer, answers: [{ choices: ['1'] }] }))
+  await assert.rejects(r.work.questionAnswer({ ...answer, answers: [{ choices: [], text: 'purple' }] }))
+  r.setPending([{ ...ask, requestedAt: 3 }])
+  await assert.rejects(r.work.questionAnswer(answer))
+  r.setPending([ask])
+  await r.work.questionAnswer(answer)
+  assert.deepEqual(r.responded[0].decision.answers.q, ['blue'])
+  await assert.rejects(r.work.questionAnswer(answer))
+  assert.equal(r.responded.length, 1)
+})
+
+test('a failed turn and an error without a turn both explain a sign-in failure', async () => {
+  const r = rig()
+  for (const failed of [session([], { status: { type: 'error', message: 'Authentication required' } }),
+    session([{ id: turnId('t'), items: [], status: 'failed', error: { code: 'auth', message: 'Sign in' } }])]) {
+    r.setSession(failed)
+    const thread = await r.work.threadRead({ id: key })
+    assert.match(JSON.stringify(thread.turns), /Authentication required.*Sign in on the computer/)
+  }
+})
+
+test('a failed account check prevents allocation and a stale photo selection is refused', async () => {
+  let created = false
+  const { work } = rig({ checkAccount: async () => { throw new Error('offline') },
+    create: async () => { created = true; return session([]) } })
+  assert.match((await work.sessionStart({ text: 'Hello' })).problem!, /verify sign-in/)
+  assert.match((await work.sessionStart({ text: 'Hello', images: ['test'] })).problem!, /does not accept photos/)
+  assert.equal(created, false)
 })

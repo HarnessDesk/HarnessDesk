@@ -57,7 +57,7 @@ test('reads current subscription usage through the existing process without a pr
   assert.equal(calls().length, 1, 'repeated menu/turn reads respect the cooldown')
 })
 
-test('a refresh with no conversation open reads usage through the silent draft, without a prompt (owner, 2026-12-09)', async t => {
+test('a refresh with no conversation open reads usage through an empty control stream without a prompt', async t => {
   const { runtime, calls, log } = make(response)
   t.after(() => runtime.dispose())
   await runtime.start()

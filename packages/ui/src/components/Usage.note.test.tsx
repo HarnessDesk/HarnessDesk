@@ -71,8 +71,8 @@ describe('noteOf, for an account that cannot run', () => {
     expect(spendOf(report({ plan: 'max' }))?.text).toBe('Plan windows not reported yet. What it cost is below.')
     expect(spendOf(report({ plan: 'max', planLabel: 'Max' }))?.text).not.toContain('Pay as you go')
     expect(note(report({ plan: 'max' }))?.text).toBe('Plan windows not reported yet.')
-    // No plan named: an account billed by use has nothing to run out of.
-    expect(spendOf(report({}))?.text).toBe('Pay as you go — nothing to run out of. What it cost is below.')
+    expect(spendOf(report({}))?.text).toBe('No plan quota reported. Cost is shown below.')
+    expect(spendOf(report({ billing: { kinds: ['metered'] } }))?.text).toBe('Pay as you go · No plan allowance')
   })
 
   it('keeps the reset sentence for a spent window', () => {

@@ -107,7 +107,7 @@ test('a replacement query can recover after a timed-out closed query without los
     assert.equal(replacements, 1)
     finishOld(payload())
     await oldRequest
-    now += 20 * 60_000
+    now += 31 * 60_000
     await assert.rejects(reader.read([replacement]), /still pending/)
     assert.equal(replacements, 1, 'the old request finishing does not clear the replacement guard')
   } finally { finishOld(payload()); finishNew(payload()); await Promise.all([oldRequest, newRequest]) }

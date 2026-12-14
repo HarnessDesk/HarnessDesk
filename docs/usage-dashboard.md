@@ -121,7 +121,7 @@ it; `check-layering.mjs` only forbids it above.
 | 1 | Runtime adapter queries | Codex; Claude Code's existing query through the negotiated `accountUsage` ACP control, with `skipBehaviors` | no model request or new process; quota reads are budgeted |
 | 2 | A declared local file the agent already writes | Claude Code: `~/.claude.json → cachedUsageUtilization` — session, weekly, model-scoped lanes, plan, identity, `severity` | free, and watched on disk |
 | 3 | A declared credential plus one HTTP call | Cursor (`state.vscdb` → `cursor.com/api/usage-summary`, plus `api/auth/me` and the legacy `api/usage` on a request-based plan only), Gemini (`~/.gemini/oauth_creds.json` → Cloud Code quota API), Copilot (device token in `~/.config/github-copilot/` → `copilot_internal/user`), Cline (`~/.cline/data/settings/providers.json` → `api.cline.bot` balance), DeepSeek Harness (`DEEPSEEK_API_KEY`, in the row's own environment or `${DSH_HOME:-~/.dsh}/.credentials.yaml` → `api.deepseek.com/user/balance`), OpenRouter (`OPENROUTER_API_KEY` in any agent's own environment → `openrouter.ai/api/v1/key` and `/credits`) | one request, cached (two more for a request-based Cursor plan; two for OpenRouter's pair of endpoints) |
-| 3′ | The agent vendor's own CLI, asked for its own report | Antigravity (`agy --print /usage --output-format json` → Google's `retrieveUserQuotaSummary`, a weekly limit per group of models), Amp (`amp usage` → the credit balance) | one process start and one request, at most once a minute (Amp: every five) |
+| 3′ | Noninteractive balance command | Amp (`amp usage`) | at most once every five minutes |
 | 4 | The local ledger — the agent's own records | tokens and cost per day, model and project: `~/.codex/sessions/**.jsonl`, `~/.claude/projects/**.jsonl`, Gemini CLI's `~/.gemini/tmp/*/chats/*.jsonl`, Qwen Code's `~/.qwen/projects/*/chats/*.jsonl` (list price); OpenCode's `opencode.db` and Cline's `sessions.db` (the cost the agent recorded) | one incremental scan |
 
 Tier 2 is a fallback observation, not a refresh mechanism. Claude Code can leave
@@ -187,57 +187,12 @@ this meter either way; it simply has no lanes to report until a road that
 writes that file has been used. Nothing here will prompt for keychain access
 to close the gap.
 
-**Antigravity, measured 2026-09-17.** The ACP server the desk runs (1.1.1,
-Google's, proprietary) puts no quota on the wire, and keeps its Google token
-in a keychain item (`gemini` / `antigravity-acp`) whose access list names only
-its own binary — reading it would prompt, so it is not read. The `agy` CLI
-beside it answers the question itself: `/usage` is one of the commands its
-print mode runs without a model turn, and with `--output-format json` it
-prints the structured payload it draws (`command.data.groups[].buckets[]`:
-`window`, `remaining_fraction`, `reset_time`). The meter runs exactly that,
-with two guards, because every other run of agy has side effects: it installs
-its own updates in place — the first probe of `/usage` moved this machine from
-1.2.5 to 1.2.6 — which `AGY_CLI_DISABLE_AUTO_UPDATE=true` turns off (the word:
-agy ignores `1` and spawns its updater anyway), and it writes
-a ~20 KB log into `~/.gemini/antigravity-cli/log/` per run, which `--log-file`
-sends to the null device. A read younger than a minute is answered again
-rather than starting agy after every turn of a busy flow.
-
-Signed out is only what agy says it is. Measured with its ADC route forced
-and no credentials, the JSON said "authentication failed or timed out" (which
-a timeout also says) and stderr said `Error: authentication required. Run
-'agy' to log in.`, the sentence Google's headless docs promise. That sentence
-and two others of agy's own ("stored credentials are expired or revoked",
-"You are not logged into Antigravity") are the whole match; anything else, a
-503 from the sign-in service included, is an error.
-
-**A meter that fails keeps what it had.** Until #769 a meter that threw was
-dropped as silence however recently it had answered, so one 503 took a card
-back to "no source available". It now keeps its last good reading, dated when
-it was read, with the failure beside it — the rule a runtime's own figures
-already had. With no earlier reading, a failure is still logged and no card.
-
-The figures are **the agy CLI's sign-in**, not the ACP server's: the two sign
-in separately (see the known-agents note), and neither says which Google
-account it is, so the desk cannot tell whether they are the agent's. So they
-are never treated as the agent's. The meter marks its reading `unverified`,
-and the service files it under `UsageReport.unverified` rather than in
-`lanes`. The Dashboard card draws it under its own name ("agy CLI sign-in",
-"from the agy CLI"), with the chip still read from the report itself.
-Readiness, the chip, the alerts, the header strip, the tray and Setup Desk all
-reduce over `lanes`, which are empty, so a spent `agy` account can never mark
-Antigravity out of quota or hide "Use this agent", and an Antigravity whose
-own account is spent is not shown as ready on `agy`'s numbers either (review
-of #769). The same goes for the two places a second round of that review
-found. The Dashboard's rail row names the agent and nothing else, so it
-answers from the agent's own lanes ("—" here), never from `unverified`. And
-when `agy` fails, the failure is `unverified.error`, drawn in the card's note
-beside its last good figures; `report.error` is the agent's own, and would
-have turned the chip "Unavailable" over a source the agent does not depend
-on. A bucket that is untouched reports a reset of
-"now plus a week" that moves on every read, so a full bucket's reset is drawn
-as no date at all. Every lane is scoped to a group of models — see the
-headline rule below for what that does to the card.
+**Key billing.** When a key supplies access and there is no plan allowance,
+the host reports metered billing without a balance or reset. It reads the
+configured billing method locally. A companion application’s login cannot
+verify the agent account. No interactive authorization runs for a usage read.
+Automatic failures wait at least 15 minutes, then 30, then an hour. A person
+can request a refresh and a changed credential can recover an auth failure.
 
 **The rest of the roster, measured 2026-09-18.** Six agents read "not
 metered" on the development machine: Antigravity (above), Amp, Cline, Gemini
@@ -308,7 +263,7 @@ key) rather than a new one:
 
 - **DeepSeek Harness** authenticates with a provider key, never a browser
   sign-in (`agent-registry.ts`'s `dsh` entry), so it is bound by runtime —
-  the same way `agy_acp_server` is bound to Antigravity's CLI, above — never
+  never
   by a base URL check. `GET api.deepseek.com/user/balance`
   (https://api-docs.deepseek.com/api/get-user-balance) answers `{
   is_available, balance_infos: [{ currency, total_balance, … }] }`; a
@@ -578,11 +533,8 @@ shape as Cursor's on-demand, not a prepaid balance. Cursor is `allowance` —
 true of its dollar-cents plan and of its legacy request quota alike — plus
 `metered` when on-demand spend is enabled; Copilot is `allowance`; Amp and
 Cline, which report only a prepaid balance and no window at all, are
-`balance`; a Gemini Code Assist sign-in is `windows`. Antigravity's
-own quota is never in this shape at all — it arrives through `agy`, filed
-under `UnverifiedUsage` rather than `lanes` because the sign-in cannot be tied
-to the agent's own account (see `UnverifiedUsage`), so it has no `billing` to
-fill — and OpenCode's Go tier has no reader yet (`bootstrap.ts`'s
+`balance`; a Gemini Code Assist sign-in is `windows`. A key without a plan allowance is `metered`,
+and OpenCode's Go tier has no reader yet (`bootstrap.ts`'s
 `localUsageFor`). See the field comments in `usage.ts` for exactly what each kind may never be
 collapsed with.
 

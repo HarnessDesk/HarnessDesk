@@ -17,13 +17,15 @@ test('required computer helper build removes stale output when architecture or p
   }
 })
 test('successful computer helper build copies binary and its single policy resource together', async () => {
-  const copied = [], calls = []
+  const copied = [], calls = [], renamed = []
   const result = await buildMacControl({ platform: 'darwin', arch: 'x64', required: true,
     run: async (bin, args) => { calls.push([bin, args]); return { stdout: bin === 'lipo' ? 'x86_64' : '/tmp/synthetic-mac-build' } },
-    io: { existsSync: () => true, mkdirSync: () => {}, rmSync: () => {}, copyFileSync: (...args) => copied.push(args), cpSync: (...args) => copied.push(args), chmodSync: () => {} },
+    io: { existsSync: () => true, mkdirSync: () => {}, rmSync: () => {}, copyFileSync: (...args) => copied.push(args), cpSync: (...args) => copied.push(args), chmodSync: () => {}, renameSync: (...args) => renamed.push(args) },
   })
   assert.match(result, /darwin-x64\/hd-mac-control$/)
   assert.equal(copied.length, 2)
+  assert.notEqual(copied[0][1], result)
+  assert.deepEqual(renamed, [[copied[0][1], result]])
   assert.ok(copied[1][0].endsWith('MacControl_MacControlCore.bundle'))
   assert.ok(calls.some(([bin, args]) => bin === 'swift' && args.includes('x86_64')))
 })

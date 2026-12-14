@@ -142,6 +142,8 @@ export const PlansTable = ({
           {shown.map((row) => {
             const info = byId.get(row.report.runtime) ?? null
             const account = accountForUsage(row.report.runtime, row.report.account, snapshot.accountsByRuntime)
+            const status = snapshot.accountsByRuntime[row.report.runtime]
+            const signedIn = Boolean(status?.accounts.length && !status.refusal && !status.unchecked)
             const badge = info && account ? runtimeAccountBadge(info, [...byId.values()], snapshot.accountsByRuntime, snapshot.accountPrefs, account) : undefined
             const isOpen = expanded === row.key
             const bodyId = `plans-row-body-${row.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`
@@ -154,9 +156,11 @@ export const PlansTable = ({
                 row={row}
                 info={info}
                 name={name}
-                account={shown}
+                account={shown?.trim().toLowerCase() === 'signed in' ? null : shown}
                 badge={badge}
-                onSignIn={onSignIn && !row.raw.account && signInRuntimes?.has(row.raw.runtime) ? () => onSignIn(row.report.runtime) : undefined}
+                signedIn={signedIn}
+                needsLogin={Boolean(status?.refusal || (!signedIn && !row.raw.account && signInRuntimes?.has(row.raw.runtime)))}
+                onSignIn={onSignIn && !signedIn && !row.raw.account && signInRuntimes?.has(row.raw.runtime) ? () => onSignIn(row.report.runtime) : undefined}
                 bodyId={bodyId}
                 isOpen={isOpen}
                 onToggle={toggle}
@@ -180,7 +184,7 @@ export const PlansTable = ({
 
 const shapeWords = (row: PlanRow): string => ({
   windows: `${row.view.hero?.title.toLowerCase() ?? 'plan'} window`,
-  allowance: 'plan allowance', balance: 'prepaid balance', metered: 'metered key', free: 'free tier', none: 'plan usage unavailable',
+  allowance: 'plan allowance', balance: 'prepaid balance', metered: 'Pay as you go', free: 'free tier', none: 'plan usage unavailable',
 })[row.shape]
 
 const LeftCell = ({ row, name }: { row: PlanRow; name: string }) => {
@@ -200,6 +204,8 @@ const TableRowGroup = ({
   name,
   account,
   badge,
+  signedIn,
+  needsLogin,
   onSignIn,
   bodyId,
   isOpen,
@@ -218,6 +224,8 @@ const TableRowGroup = ({
   /** The account as rows write it (`shownAccountLabel`), or null for a reading with none. */
   account: string | null
   badge?: string
+  signedIn: boolean
+  needsLogin: boolean
   onSignIn?: () => void
   bodyId: string
   isOpen: boolean
@@ -230,7 +238,15 @@ const TableRowGroup = ({
   onStopTracking: () => void
   onOpenPlanSettings: () => void
 }) => {
-  const description = [account && name, row.report === row.raw && (row.raw.planLabel ?? row.raw.plan), shapeWords(row)].filter(Boolean).join(' · ')
+  const noQuota = row.shape === 'none' && !row.raw.error && signedIn && row.status === 'notReporting'
+  const note = noQuota
+    ? info?.capabilities.metered ? 'Waiting for plan usage' : 'No quota provided by this runtime'
+    : row.shape === 'metered' && !row.report.billing?.budget ? 'Pay as you go · No plan allowance' : shapeWords(row)
+  const label = needsLogin ? 'Sign in required'
+    : row.raw.error?.needsSignIn ? UNAVAILABLE_LABEL
+    : row.status === 'unknown' && row.raw.error ? 'Refresh failed'
+    : noQuota ? 'Signed in' : statusPresentation(row.status).label
+  const description = [account && name, row.report === row.raw && (row.raw.planLabel ?? row.raw.plan), note].filter(Boolean).join(' · ')
   return (
     <>
       <TableRow data-state={isOpen ? 'selected' : undefined}>
@@ -238,8 +254,8 @@ const TableRowGroup = ({
           <DashboardPlanName name={account ?? name} meta={description} />
         </TableCell>
         <TableCell>
-          <Chip tone={statusPresentation(row.status).tone} label={row.status === 'unknown' && row.raw.error?.needsSignIn ? UNAVAILABLE_LABEL : statusPresentation(row.status).label}
-            title={row.status === 'unknown' && row.raw.error?.needsSignIn ? UNAVAILABLE_TITLE : statusPresentation(row.status).title} stale={keptReading(row.raw)} />
+          <Chip tone={needsLogin || row.raw.error ? 'warning' : statusPresentation(row.status).tone} label={label}
+            title={noQuota ? note : needsLogin || row.raw.error?.needsSignIn ? UNAVAILABLE_TITLE : row.raw.error?.message ?? statusPresentation(row.status).title} stale={keptReading(row.raw)} />
         </TableCell>
         <TableCell numeric>
           <LeftCell row={row} name={account ?? name} />
@@ -272,6 +288,7 @@ const TableRowGroup = ({
             <ExpandedBody
               row={row}
               info={info}
+              noQuota={noQuota}
               onSignIn={onSignIn}
               preference={preference}
               now={now}
@@ -287,6 +304,7 @@ const TableRowGroup = ({
 }
 
 const ExpandedBody = ({
+  noQuota,
   onSignIn,
   row,
   info,
@@ -296,6 +314,7 @@ const ExpandedBody = ({
   onStopTracking,
   onOpenPlanSettings,
 }: {
+  noQuota: boolean
   onSignIn?: () => void
   row: PlanRow
   info: RuntimeInfo | null
@@ -333,6 +352,9 @@ const ExpandedBody = ({
       case 'free':
         return <FreeBody row={row} info={info} now={now} />
       case 'none':
+        if (noQuota) return <Text role="muted">{info?.capabilities.metered
+          ? 'Signed in. Refresh to check for available plan windows.'
+          : 'Signed in. This connection does not provide remaining allowance or reset times.'}</Text>
         return info ? (
           <NotReportingList entries={entriesFromReports([row.report], new Map([[row.report.runtime, info]]), onRefresh, label).map(entry => onSignIn ? { ...entry, reason: row.raw.error?.message || 'Sign in to read plan usage.', fix: { label: `Sign in to ${info.presentation.name}`, onClick: onSignIn } } : entry)} />
         ) : null

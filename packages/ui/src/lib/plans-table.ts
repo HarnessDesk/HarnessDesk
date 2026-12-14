@@ -36,7 +36,7 @@ export const SHAPE_CHIP_LABEL: Readonly<Record<RowShape, string>> = {
   balance: 'Balances',
   metered: 'Keys',
   free: 'Free',
-  none: 'Not reporting',
+  none: 'No quota data',
 }
 
 /**
@@ -162,7 +162,7 @@ export type RowStatus = 'ready' | 'low' | 'short' | 'out' | 'overdrawn' | 'overa
 export const STATUS_LABEL: Readonly<Record<RowStatus, string>> = {
   ready: 'Ready',
   low: 'Low',
-  short: 'Short',
+  short: 'May run out early',
   out: 'Out',
   overdrawn: 'Overdrawn',
   overage: 'On overage',

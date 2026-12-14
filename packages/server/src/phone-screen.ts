@@ -272,6 +272,13 @@ interface Live {
 }
 
 export class PhoneScreen {
+  // Name only apps that the phone can already see. Never forward helper text or a window title.
+  readonly #visibleApps = new Map<string, string>()
+  #rememberApp(bundle: string, name: string): void {
+    if (this.#visibleApps.size >= SCREEN_LIMITS.apps) this.#visibleApps.clear()
+    if (/^[\p{L}\p{N} .()_-]{1,32}$/u.test(name)) this.#visibleApps.set(bundle, name)
+  }
+
   readonly #settings: PhoneScreenSettings
   readonly #fits: PhoneScreenFits
   readonly #now: () => number
@@ -388,6 +395,7 @@ export class PhoneScreen {
     const reply = await this.#windowsRead(params.icons === true)
     const windows = (Array.isArray(reply.windows) ? reply.windows : []).map(windowOf)
       .filter((w): w is ScreenWindow => w !== null && computerNeverAllowed(w.bundleId) === null).slice(0, SCREEN_LIMITS.apps)
+    for (const w of windows) this.#rememberApp(w.bundleId, w.app)
     const icons: Record<string, string> = {}
     const given = record(reply.icons)
     if (params.icons && given) for (const w of windows) {
@@ -407,6 +415,7 @@ export class PhoneScreen {
       if (computerNeverAllowed(v.bundleId) !== null) return []
       return [{ bundleId: v.bundleId, name: text(v.name, 200) ?? v.bundleId, running: v.running }]
     })
+    for (const app of apps) if (app.running) this.#rememberApp(app.bundleId, app.name)
     // Running apps first, each group in the helper's order.
     return { apps: [...apps.filter(a => a.running), ...apps.filter(a => !a.running)].slice(0, SCREEN_LIMITS.apps) }
   }
@@ -500,6 +509,11 @@ export class PhoneScreen {
       // A refusal lets go of whatever the call held, in the helper.
       if (error instanceof ScreenHelperError && live.helper.running) live.held = null
       else live.held = heldAfter(live.held, params.events)
+      if (error instanceof ScreenHelperError && error.code === 'covered' && error.message.startsWith('coveredApp:')) {
+        const bundle = error.message.slice('coveredApp:'.length)
+        const name = bundle === 'com.apple.dock' ? 'Dock' : bundle === 'com.apple.screencaptureui' ? 'Screenshot' : this.#visibleApps.get(bundle)
+        if (name) throw screenError('covered', `Blocked by ${name}. Switch apps or move it on the Mac.`)
+      }
       throw fromHelper(error)
     }
     live.held = heldAfter(live.held, params.events)

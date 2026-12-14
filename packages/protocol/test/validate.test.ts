@@ -231,3 +231,13 @@ test('cached notice writes validate the prior Inbox and policy snapshots', () =>
     assert.throws(() => parseClientMessage({ id: 1, method: 'app/state/set', params: { ...params, noticeBase } }), ValidationError)
   }
 })
+
+test('phone photos accept bounded JPEG data only and questions do not carry approval grants', () => {
+  const request = (images: string[]) => ({ id: 1, method: 'workspace/session/start', params: { text: 'Describe', images } })
+  assert.doesNotThrow(() => parseClientMessage(request(['/9j/AA=='])))
+  for (const input of [[], ['file:///tmp/example'], ['https://example.com/test'], Array(5).fill('/9j/AA=='), ['/9j/' + 'a'.repeat(560_000)]])
+    assert.throws(() => parseClientMessage(request(input)))
+  const params = { id: 'ask', session: 'agent:session', answers: [{ choices: ['1'] }] }
+  assert.doesNotThrow(() => parseClientMessage({ id: 2, method: 'workspace/question/answer', params }))
+  assert.throws(() => parseClientMessage({ id: 2, method: 'workspace/question/answer', params: { ...params, allow: true } }))
+})
