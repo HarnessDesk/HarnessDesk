@@ -251,6 +251,7 @@ export class UsageService {
       (!Number.isFinite(own.fetchedAt) || own.fetchedAt < cached.fetchedAt) ? cached : null
     if (!newer && own && (own.lanes?.length || own.windows?.length)) return own
     const read = newer ?? await this.#reportFor(runtime)
+    if (this.#retired.has(runtime)) return null
     const report = read && markResetSinceRead(read, this.#now())
     if (!report || report.lanes.length === 0) return own
     return {
