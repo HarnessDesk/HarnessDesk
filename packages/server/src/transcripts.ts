@@ -1258,7 +1258,18 @@ export class TranscriptStore {
       const ended = !moved && turn.status === 'completed' ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id))
         : !moved && turn.status === 'interrupted' && kept.status === 'interrupted' && kept.interruptedItems?.length && !turn.interruptedItems?.length
           ? { interruptedItems: kept.interruptedItems } : null
-      const final = ended ? { ...enriched, ...ended } : enriched
+      const overlaid = ended ? { ...enriched, ...ended } : enriched
+      // A step the Stop cut kept no output when it ran (#2370); a replay
+      // rebuilds the agent's model-facing cancellation note as one, and that
+      // note is not put back.
+      const stopped = overlaid.status === 'interrupted' && kept.status === 'interrupted' ? new Set(kept.interruptedItems ?? []) : null
+      const final = stopped?.size && overlaid.items.some(item => stopped.has(String(item.id)) && item.type === 'toolCall' && item.result !== undefined)
+        ? { ...overlaid, items: overlaid.items.map(item => {
+            if (!stopped.has(String(item.id)) || item.type !== 'toolCall' || item.result === undefined) return item
+            const { result: _dropped, ...rest } = item
+            return rest as AgentItem
+          }) }
+        : overlaid
       if (isDeepStrictEqual(final, turn)) return turn
       changed = true
       return final

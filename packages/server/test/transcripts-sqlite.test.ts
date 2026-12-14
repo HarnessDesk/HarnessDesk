@@ -1370,10 +1370,14 @@ test('a replay keeps which steps the Stop cut (#2370)', async t => {
   const cut = { id: 'cut', type: 'toolCall', tool: 'run_page_script', source: { kind: 'builtin' }, args: null, status: 'failed' } as unknown as AgentItem
   const original = session([{ ...turn('t1', [cut]), status: 'interrupted', interruptedItems: ['cut'] }])
   for (const status of ['completed', 'interrupted'] as const) {
-    const read = session([{ ...turn('t1', [cut]), status }])
+    // The replay rebuilds the agent's model-facing cancellation note as output.
+    const replayed = { ...cut, result: [{ type: 'text', text: "The user doesn't want to proceed with this tool use." }] } as unknown as AgentItem
+    const read = session([{ ...turn('t1', [replayed]), status }])
     const enriched = store.enrichReplay(read, original).turns[0]!
     assert.equal(enriched.status, 'interrupted')
     assert.deepEqual(enriched.interruptedItems, ['cut'], status)
+    const step = enriched.items[0]!
+    assert.ok(step.type === 'toolCall' && step.result === undefined, JSON.stringify(step))
   }
 })
 
