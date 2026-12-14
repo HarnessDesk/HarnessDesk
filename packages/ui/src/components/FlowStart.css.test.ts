@@ -10,9 +10,9 @@ const body = (selector: string): string => {
 }
 
 describe('New Team seat controls', () => {
-  it('ellipsizes the runtime and model summary while its configuration control carries the full title', () => {
-    expect(source).toContain('<Popover fullWidth aria-label={`Configure ${label}`} title={summary}')
-    expect(source).toContain('<Text role="row" truncate>{summary}</Text>')
+  it('ellipsizes the runtime, model and effort summary while its configuration control carries the full title', () => {
+    expect(source).toContain('<Popover fullWidth aria-label={`Configure ${label}`} title={chip}')
+    expect(source).toContain('<Text role="row" truncate>{chip}</Text>')
     // A bounded control can shrink with its Row; shared Text owns the ellipsis.
     expect(body('.roleControls')).toMatch(/min-width:\s*0/)
     expect(body('.roleControls')).toMatch(/max-width:\s*100%/)
