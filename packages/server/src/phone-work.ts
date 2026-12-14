@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DispatchAdmission } from './dispatch-admission.js'
-import { brandKeyField, phonePermissionValues } from '@harnessdesk/protocol'
+import { brandKeyField, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
@@ -620,7 +620,27 @@ export class PhoneWork {
     return guarded(() => handler({ runtime, sessionId: session }))
   }
 
+  async threadPhotos(params: HostParams<'workspace/thread/photos'>): Promise<HostResult<'workspace/thread/photos'>> {
+    const images: string[] = []
+    const prefix = 'data:image/jpeg;base64,'
+    const thread = await this.#projectThread(params, undefined, (row, content) => {
+      if (row !== params.row) return
+      for (const part of content) {
+        if (part.type !== 'image' && part.type !== 'localImage') continue
+        if (part.type !== 'image' || part.name !== 'Photo ' + (images.length + 1) || !part.url.startsWith(prefix)) break
+        images.push(part.url.slice(prefix.length))
+      }
+    })
+    const message = thread.turns.find(turn => turn.id === params.row)
+    if (message?.type !== 'you' || images.length !== message.attachments.length || !validPhonePhotos(images)) return { images: [] }
+    return { images }
+  }
+
   async threadRead(params: { id: string }, admit?: DispatchAdmission<string>): Promise<PhoneWorkThread> {
+    return this.#projectThread(params, admit)
+  }
+
+  async #projectThread(params: { id: string }, admit?: DispatchAdmission<string>, onMessage?: (row: string, content: readonly UserContent[]) => void): Promise<PhoneWorkThread> {
     const { runtime, session, key } = this.#target(params.id, true, true)
     const read = await guarded(() => this.#ports.read(runtime, session, admit))
     await admit?.(read.cwd)
@@ -642,6 +662,7 @@ export class PhoneWork {
     // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
     const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
     const thread = buildThread({
+      ...(onMessage ? { onMessage } : {}),
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),

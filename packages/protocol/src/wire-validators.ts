@@ -1,3 +1,4 @@
+import { validPhonePhotos } from './phone.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
 import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
@@ -101,8 +102,7 @@ const nonNegativeSafeInteger: Validator<number> = (value, path = '') => {
 
 const phoneImages: Validator<string[]> = (value, path = '') => {
   const images = arrayOf(isString)(value, path)
-  if (!images.length || images.length > 4 || images.reduce((n, data) => n + data.length, 0) > 560_000 ||
-      images.some(data => data.length % 4 !== 0 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(data)))
+  if (!validPhonePhotos(images))
     throw new ValidationError(path, 'expected up to four small JPEG images')
   return [...images]
 }
@@ -1333,6 +1333,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
+  'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
   'workspace/team/wrap': phoneShape({ team: phoneText(300) }),

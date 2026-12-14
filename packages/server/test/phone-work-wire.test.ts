@@ -70,7 +70,7 @@ const leaks = (value: unknown): string[] => {
  * The real link and the real wire methods over a desk whose work is one session, asked the way a phone asks.
  * What the desk would have to say is scripted through the ports of `PhoneWork`; everything between is the product.
  */
-const door = async (chooseModel = false, canDelete = false) => {
+const door = async (chooseModel = false, canDelete = false, session = conversation) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-wire-'))
   const state = { title: 'Fix the importer', pending: [asked()], builds: 0, freshReads: 0, running: false, responded: [] as any[], actions: [] as any[],
     values: {} as Record<string, string>, own: true, setRefusal: null as string | null, leadHolds: false, visibleAsked: 0 }
@@ -82,7 +82,7 @@ const door = async (chooseModel = false, canDelete = false) => {
     seatName: runtime => runtime === RT ? 'Agent A' : null,
     isOwn: (runtime, id) => state.own && runtime === RT && id === SID,
     summary: () => null,
-    read: async () => conversation,
+    read: async () => session,
     live: () => ({ running: state.running, pending: state.pending, cwd: CWD }),
     defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => [CWD], canInterrupt: () => true,
     canDelete: () => canDelete,
@@ -286,11 +286,37 @@ test('session controls reject invalid text, hidden defaults, unbounded pages and
 test('the phone surface carries workspace controls at the tiers a phone needs, and the topic at read', () => {
   assert.equal(PHONE_POLICY.methods['workspace/read'], 'read')
   assert.equal(PHONE_POLICY.methods['workspace/thread/read'], 'read')
+  assert.equal(PHONE_POLICY.methods['workspace/thread/photos'], 'read')
   assert.equal(PHONE_POLICY.methods['workspace/approval/decide'], 'answer')
   assert.equal(PHONE_POLICY.methods['workspace/team/start'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/start', 'workspace/team/wrap', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/start', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
+})
+
+test('sent photos require a readable session and a visible message, never a URL or a file', async () => {
+  const jpeg = '/9j/AA=='
+  const d = await door(false, false, { ...conversation, turns: [{ ...conversation.turns[0]!, items: [
+    { id: itemId('first'), type: 'userMessage', content: [{ type: 'image', name: 'Photo 1', url: 'data:image/jpeg;base64,' + jpeg }] },
+    { id: itemId('second'), type: 'userMessage', content: [{ type: 'image', name: 'Photo 1', url: 'https://example.com/file' }] },
+    { id: itemId('third'), type: 'userMessage', content: [{ type: 'localImage', path: '/tmp/Photo 1' }] },
+    { id: itemId('fourth'), type: 'userMessage', content: [{ type: 'image', name: 'Photo 1', url: 'data:image/jpeg;base64,/9j/' + 'A'.repeat(560_000) }] },
+  ] }] })
+  try {
+    const phone = await d.pair(['read'])
+    const thread = await phone.request('workspace/thread/read', { id: KEY })
+    assert.ok(!JSON.stringify(thread.result).includes(jpeg))
+    const photos = (row: string) => phone.request('workspace/thread/photos', { id: KEY, row })
+    const [one, two, three, four] = thread.result.turns
+    for (const row of ['', 'a'.repeat(101), 3]) {
+      assert.equal((await phone.request('workspace/thread/photos', { id: KEY, row })).error.code, 'badRequest')
+    }
+    assert.deepEqual((await photos(one.id)).result, { images: [jpeg] })
+    for (const row of [two.id, three.id, four.id, 'other']) assert.deepEqual((await photos(row)).result, { images: [] })
+    d.state.own = false
+    assert.equal((await photos(one.id)).ok, false)
+    phone.close()
+  } finally { await d.done() }
 })
 
 test('a phone that may read gets the snapshot and a conversation, and both scrub machine paths, addresses and output tokens', async () => {
@@ -322,7 +348,7 @@ test('a phone without the read tier cannot read, and one without the answer tier
   const d = await door()
   try {
     const runOnly = await d.pair(['run'])
-    for (const [method, params] of [['workspace/read', {}], ['workspace/thread/read', { id: KEY }]] as const) {
+    for (const [method, params] of [['workspace/read', {}], ['workspace/thread/read', { id: KEY }], ['workspace/thread/photos', { id: KEY, row: 'hidden' }]] as const) {
       const reply = await runOnly.request(method, params)
       assert.equal(reply.error.code, 'tierNotGranted', method)
     }
