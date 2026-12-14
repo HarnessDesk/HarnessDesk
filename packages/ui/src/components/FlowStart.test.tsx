@@ -302,6 +302,37 @@ it('keeps a saved effort available to clear after a model stops offering effort 
 })
 
 
+it('keeps a seat\'s effort across a model change when the new model offers it, and says so when it does not (#2437)', async () => {
+  const base = TEAM_START_POLICIES['fix-and-review']
+  const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'fixer' && role.kind === 'agent'
+    ? { ...role, seats: [{ runtime: 'gamma', model: 'one', effort: 'low' }] } : role) }
+  const onPolicy = vi.fn()
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  const levels = [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }]
+  vi.mocked(theStore.modelsFor).mockResolvedValue([
+    { id: 'one', displayName: 'One', isDefault: true, hidden: false, reasoningLevels: levels, supportsImages: false },
+    { id: 'two', displayName: 'Two', hidden: false, reasoningLevels: levels, supportsImages: false },
+    { id: 'flat', displayName: 'Flat', hidden: false, reasoningLevels: [{ id: 'high', label: 'High' }], supportsImages: false },
+  ])
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
+    preview: { ...emptyPreview(), seats: [seat('fixer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+  }} /></StoreProvider>))
+  // The chip carries the effort, not only the runtime and model.
+  expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · One · Low')
+  await openConfiguration('Writes')
+  const pick = async (control: string, label: string) => {
+    await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${control} for Writes"]`)!.click())
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!.click())
+  }
+  const fixer = () => onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'fixer')
+  await pick('Model', 'Two')
+  expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: 'two', effort: 'low' }] })
+  await pick('Model', 'Flat')
+  expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: 'flat', effort: undefined }] })
+  expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain('Low is not offered by Flat')
+})
+
 const openConfiguration = async (label: string): Promise<void> => {
   if (document.querySelector(`[aria-label="${label} configuration"]`)) return
   await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="Configure ${label}"]`)!.click())

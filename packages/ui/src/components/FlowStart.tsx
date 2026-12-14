@@ -934,27 +934,40 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
     ? models.find(one => one.id === effectiveSeat.model)?.displayName ?? effectiveSeat.model
     : startModel ? model?.displayName ?? startModel : model?.displayName
   const summary = [runtimeName, modelName].filter(Boolean).join(' · ')
+  // The chip carries a chosen effort too, so a reset is never invisible (#2437).
+  const effortName = effectiveSeat?.effort ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effectiveSeat.effort : null
+  const chip = [summary, effortName].filter(Boolean).join(' · ')
+  // A model change keeps the effort the new model also offers; one it does
+  // not offer is dropped, and the Effort row says so until the next change.
+  const [effortDropped, setEffortDropped] = useState<string | null>(null)
+  const changeModel = (value: string) => {
+    const effort = effectiveSeat?.effort
+    const next = value ? models.find(one => one.id === value) : startModel ? models.find(one => one.id === startModel) : models.find(one => one.isDefault)
+    const keeps = !!effort && !!next?.reasoningLevels.some(one => one.id === effort)
+    setEffortDropped(effort && !keeps ? `${model?.reasoningLevels.find(one => one.id === effort)?.label ?? effort} is not offered by ${next?.displayName ?? 'this model'}, so the effort went back to its default.` : null)
+    onChange({ ...effectiveSeat!, model: value || undefined, effort: keeps ? effort : undefined })
+  }
   // The independence question's No finds this step's agent by its role (IndependentAnswers).
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
   if (display) return <Text role="meta" truncate title={summary}>{summary}</Text>
-  return <Popover fullWidth aria-label={`Configure ${label}`} title={summary} disabled={disabled} focusableWhenDisabled align="left" panelWidth="wide" triggerRef={tagRole}
+  return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="left" panelWidth="wide" triggerRef={tagRole}
     triggerVariant={{ variant: 'outline', size: 'sm' }}
-    label={<><Text role="row" truncate>{summary}</Text><CaretIcon size={13} /></>}>
+    label={<><Text role="row" truncate>{chip}</Text><CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>
       <Rows>
         <Row title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices}
-          onChange={value => onChange(value ? { runtime: value } : undefined)} />} />
+          onChange={value => { setEffortDropped(null); onChange(value ? { runtime: value } : undefined) }} />} />
         {effectiveSeat && <>
           <Row title="Model" desc={!effectiveSeat.model && started?.note ? started.note : undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
             choices={[{ value: '', label: 'Default model' },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...models.filter(one => !one.hidden).map(one => ({ value: one.id, label: one.displayName }))]}
-            onChange={value => onChange({ ...effectiveSeat, model: value || undefined, effort: undefined })} />} />
-          {(!!model?.reasoningLevels.length || effectiveSeat.effort) && <Row title="Effort" control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={effectiveSeat.effort ?? ''}
+            onChange={changeModel} />} />
+          {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={effectiveSeat.effort ?? ''}
             choices={[{ value: '', label: 'Default effort' },
               ...(effectiveSeat.effort && !model?.reasoningLevels.some(one => one.id === effectiveSeat.effort) ? [{ value: effectiveSeat.effort, label: effectiveSeat.effort }] : []),
               ...(model?.reasoningLevels.map(one => ({ value: one.id, label: one.label })) ?? [])]}
-            onChange={value => onChange({ ...effectiveSeat, effort: value || undefined })} />} />}
+            onChange={value => { setEffortDropped(null); onChange({ ...effectiveSeat, effort: value || undefined }) }} />} />}
         </>}
         {instructions && <Row title="Instructions" control={instructions} />}
       </Rows>
