@@ -108,7 +108,8 @@ const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Parti
       ...(savedAt !== null ? { completedAt: cut.completedAt } : {}), ...(cut.durationMs != null ? { durationMs: cut.durationMs } : {}) }
   }
   if (kept.status === 'interrupted') {
-    return { status: 'interrupted', ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
+    // The steps the Stop cut (#2370): a replay cannot say which they were.
+    return { status: 'interrupted', ...(kept.interruptedItems?.length ? { interruptedItems: kept.interruptedItems } : {}), ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
   }
   return null
 }
@@ -1254,8 +1255,29 @@ export class TranscriptStore {
       // follows it, and says it completed. The host watched it end — or
       // watched it start and never end, which a crash leaves — and that
       // account of how it ended stands, with the time the host measured.
-      const ended = !moved && turn.status === 'completed' ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id)) : null
-      const final = ended ? { ...enriched, ...ended } : enriched
+      const ended = !moved && turn.status === 'completed' ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id))
+        : !moved && turn.status === 'interrupted' && kept.status === 'interrupted' && kept.interruptedItems?.length && !turn.interruptedItems?.length
+          ? { interruptedItems: kept.interruptedItems } : null
+      const overlaid = ended ? { ...enriched, ...ended } : enriched
+      // A step the Stop cut keeps the output the host recorded, which never
+      // holds the agent's model-facing cancellation note (#2370); a replay
+      // rebuilds that note as output, so the recorded result stands over it.
+      const stopped = overlaid.status === 'interrupted' && kept.status === 'interrupted' ? new Set(kept.interruptedItems ?? []) : null
+      const recordedResult = (id: string): AgentItem | undefined => kept.items.find(one => String(one.id) === id)
+      const final = stopped?.size
+        ? { ...overlaid, items: overlaid.items.map(item => {
+            // A call is kept as a tool call (`result`) or, once projected, as
+            // a command (`output`): either way the recorded output stands.
+            const field = item.type === 'toolCall' ? 'result' : item.type === 'command' ? 'output' : null
+            if (!field || !stopped.has(String(item.id))) return item
+            const saved = recordedResult(String(item.id)) as Record<string, unknown> | undefined
+            const recorded = saved?.['type'] === item.type ? saved[field] : undefined
+            const replayed = (item as unknown as Record<string, unknown>)[field]
+            if (recorded === replayed) return item
+            const { [field]: _replayed, ...rest } = item as unknown as Record<string, unknown>
+            return (recorded !== undefined ? { ...rest, [field]: recorded } : rest) as unknown as AgentItem
+          }) }
+        : overlaid
       if (isDeepStrictEqual(final, turn)) return turn
       changed = true
       return final

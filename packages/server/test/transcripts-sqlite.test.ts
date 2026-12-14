@@ -1365,6 +1365,36 @@ for (const { name, saved, replay } of thinReplayItems) test(`replay enrichment k
   assert.deepEqual(store.enrichReplay(read, original).turns[0]!.items, [saved])
 })
 
+test('a replay keeps which steps the Stop cut (#2370)', async t => {
+  const { store } = await fixture(t)
+  const cut = { id: 'cut', type: 'toolCall', tool: 'run_page_script', source: { kind: 'builtin' }, args: null, status: 'failed' } as unknown as AgentItem
+  const original = session([{ ...turn('t1', [cut]), status: 'interrupted', interruptedItems: ['cut'] }])
+  for (const status of ['completed', 'interrupted'] as const) {
+    // The replay rebuilds the agent's model-facing cancellation note as output.
+    const replayed = { ...cut, result: [{ type: 'text', text: "The user doesn't want to proceed with this tool use." }] } as unknown as AgentItem
+    const read = session([{ ...turn('t1', [replayed]), status }])
+    const enriched = store.enrichReplay(read, original).turns[0]!
+    assert.equal(enriched.status, 'interrupted')
+    assert.deepEqual(enriched.interruptedItems, ['cut'], status)
+    const step = enriched.items[0]!
+    assert.ok(step.type === 'toolCall' && step.result === undefined, JSON.stringify(step))
+  }
+  // Output the step streamed before the Stop is the host's record, and stays.
+  const streamed = { ...cut, result: [{ type: 'text', text: 'loaded 3 pages' }] } as unknown as AgentItem
+  const withOutput = session([{ ...turn('t1', [streamed]), status: 'interrupted', interruptedItems: ['cut'] }])
+  const same = store.enrichReplay(withOutput, withOutput).turns[0]!.items[0]!
+  assert.ok(same.type === 'toolCall' && JSON.stringify(same.result) === JSON.stringify([{ type: 'text', text: 'loaded 3 pages' }]), JSON.stringify(same))
+  const noted = session([{ ...turn('t1', [{ ...cut, result: [{ type: 'text', text: "The user doesn't want to proceed." }] } as unknown as AgentItem]), status: 'completed' }])
+  const back = store.enrichReplay(noted, withOutput).turns[0]!.items[0]!
+  assert.ok(back.type === 'toolCall' && JSON.stringify(back.result) === JSON.stringify([{ type: 'text', text: 'loaded 3 pages' }]), JSON.stringify(back))
+  // A call projected to a command keeps its output in `output`.
+  const command = { id: 'cut', type: 'command', command: 'npm run dev', cwd: '/w', origin: 'agent', actions: [], status: 'failed' } as unknown as AgentItem
+  const savedCommand = session([{ ...turn('t1', [command]), status: 'interrupted', interruptedItems: ['cut'] }])
+  const replayedCommand = session([{ ...turn('t1', [{ ...command, output: "The user doesn't want to proceed." } as unknown as AgentItem]), status: 'completed' }])
+  const commandBack = store.enrichReplay(replayedCommand, savedCommand).turns[0]!.items[0]!
+  assert.ok(commandBack.type === 'command' && commandBack.output === undefined, JSON.stringify(commandBack))
+})
+
 test('a conversation whose latest turn was stopped still reads stopped from a new store, as after a desk restart', async t => {
   const { home, store } = await fixture(t)
   const stopped = session([turn('t1', [message('a', 'first')]), { ...turn('t2', [message('b', 'half')]), status: 'interrupted' }])

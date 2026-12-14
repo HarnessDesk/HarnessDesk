@@ -1,10 +1,18 @@
 import type { TerminalView } from '../state/layout'
 import { shortPath } from './paths'
 
-/** A shell tab is named for its folder, with a stable ordinal for duplicates. */
-export const terminalName = (view: TerminalView, occurrence = 1): string => {
-  const folder = view.cwd.split('/').filter(Boolean).at(-1) ?? 'Terminal'
-  return occurrence > 1 ? `${folder} ${occurrence}` : folder
+/**
+ * A shell tab is named for what it runs, else its folder, with an ordinal
+ * when names repeat (`numbered`). A conversation worktree's folder is a
+ * `session-<uuid>` name nobody chose, the same on every shell in it, so such a
+ * shell is a plain "Terminal" and the folder stays on the tab's hover (#2462).
+ */
+export const terminalName = (view: TerminalView, occurrence = 1, numbered = occurrence > 1): string => {
+  const command = typeof view.command === 'string' ? view.command.trim().split(/\s+/)[0] : view.command?.[0]
+  const folder = view.cwd.split('/').filter(Boolean).at(-1)
+  const name = command?.split('/').filter(Boolean).at(-1)
+    || (!folder || /^session-[0-9a-f-]{8,}$/i.test(folder) ? 'Terminal' : folder)
+  return numbered ? `${name} ${occurrence}` : name
 }
 
 /** Home-shortened path text for a tab or action tooltip, clipped from its middle. */

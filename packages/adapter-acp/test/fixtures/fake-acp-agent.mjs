@@ -811,6 +811,20 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  // A step running when Stop is pressed, failed the way Claude Code's agent
+  // fails it on a cancel: with its model-facing note that the user declined.
+  if (text.includes('run a step until stopped')) {
+    update(state.id, { sessionUpdate: 'tool_call', toolCallId: 'tc-cut', title: 'run_page_script', kind: 'other', status: 'in_progress', rawInput: { script: 'reload()' } })
+    while (!cancelled.has(state.id)) await new Promise((resolve) => setTimeout(resolve, 10))
+    cancelled.delete(state.id)
+    update(state.id, {
+      sessionUpdate: 'tool_call_update', toolCallId: 'tc-cut', status: 'failed',
+      content: [{ type: 'content', content: { type: 'text', text: "The user doesn't want to proceed with this tool use. The tool use was rejected." } }],
+      rawOutput: "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+    })
+    return reply(id, { stopReason: 'cancelled' })
+  }
+
   if (text.includes('use the tool')) {
     update(state.id, {
       sessionUpdate: 'tool_call',

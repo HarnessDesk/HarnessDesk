@@ -273,6 +273,22 @@ describe('picking the agent already picked', () => {
     expect(calls.some(call => call.method === 'runtime/sessionDefaults' || call.method === 'runtime/skills')).toBe(false)
   })
 
+  it('keeps a pushed ready over the starting health a slower catalog read sampled first (#2439)', async () => {
+    await seat()
+    let finish!: (models: never[]) => void
+    answers['runtime/health'] = { state: 'starting' }
+    answers['runtime/models'] = new Promise(resolve => { finish = resolve })
+    const selection = store.selectRuntime(CLAUDE)
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: 'runtime/models', params: { runtime: CLAUDE } }))
+    answers['runtime/health'] = { state: 'ready' }
+    answers['runtime/models'] = []
+    push({ method: 'runtime/healthChanged', params: { runtime: CLAUDE, health: { state: 'ready' } } })
+    finish([])
+    await selection
+    await vi.waitFor(() => expect(store.getSnapshot().health).toEqual({ state: 'ready' }))
+    expect(store.getSnapshot().healthByRuntime[CLAUDE]).toEqual({ state: 'ready' })
+  })
+
   it('keeps a pushed failure and lets the person reselect after a slower catalog read completes', async () => {
     await seat()
     let finish!: (models: never[]) => void

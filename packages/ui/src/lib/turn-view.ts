@@ -639,7 +639,8 @@ export const describeTurnWork = (
         ? `Worked for ${took}`
         : 'Worked'
 
-  const interrupted = new Set(cutOff ? turn.interruptedItems : [])
+  // So is a step the person's Stop cut (#2370).
+  const interrupted = new Set(cutOff || turn.status === 'interrupted' ? turn.interruptedItems : [])
   const hurt = troubles(work.filter((item) => !interrupted.has(item.id)))
   const trouble = !running && turn.status !== 'completed' && (hurt.failed > 0 || hurt.declined > 0 || (!cutOff && turn.status === 'failed'))
   const said = work.map(describedTitle).filter((title): title is string => title !== null)

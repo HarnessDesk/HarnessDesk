@@ -7050,6 +7050,14 @@ class AcpSession implements AgentSession {
         const status =
           update.status === undefined ? previous.status :
             update.status === 'completed' ? 'completed' : update.status === 'failed' ? 'failed' : 'inProgress'
+        // A call that fails once the person has pressed Stop was cut by the
+        // stop, not refused or broken: its "failure" is the agent's own note
+        // that the call was cancelled, written for the model ("the user
+        // doesn't want to proceed…"). The step is recorded as stopped
+        // (`interruptedItems` on the turn) and that note is not kept as its
+        // output (#2370).
+        const cutByStop = update.status === 'failed' && turn.interruptRequested === true && !this.#replaying
+        if (cutByStop) (turn.stoppedSteps ??= new Set()).add(previous.id)
         // An agent that reports output only as text blocks in `content` —
         // DeepSeek Harness's own server sends no rawOutput at all — has that
         // text kept as the result, and a picture among those blocks — a
@@ -7079,7 +7087,7 @@ class AcpSession implements AgentSession {
           ...(update.rawInput !== undefined && emptyArgs(previous.args)
             ? { args: update.rawInput }
             : {}),
-          ...(update.rawOutput !== undefined || images.length > 0 || texts.length > 0
+          ...(!cutByStop && (update.rawOutput !== undefined || images.length > 0 || texts.length > 0)
             ? {
                 result: [
                   ...texts,
@@ -7776,6 +7784,8 @@ class AcpSession implements AgentSession {
       ...(status === 'failed'
         ? { error: { message: `The agent stopped: ${reason.replace(/_/g, ' ')}.` } }
         : {}),
+      // The steps the person's Stop cut: stopped, not failed (#2370).
+      ...(status === 'interrupted' && turn.stoppedSteps?.size ? { interruptedItems: [...turn.stoppedSteps] } : {}),
       startedAt: turn.startedAt,
       completedAt,
       // Never actually null here -- `#finishTurn` only ever closes a live
@@ -7857,6 +7867,8 @@ interface MutableTurn {
   /** What each permission request said about its call (`rememberPermissionInput`); never a transcript row. */
   permissionInputs?: Map<string, PermissionInput>
   interruptRequested?: boolean
+  /** Steps that failed after Stop was pressed: cut by it (`interruptedItems`). */
+  stoppedSteps?: Set<string>
   goalControlled?: boolean
   controls?: Set<Promise<unknown>>
   items: AgentItem[]

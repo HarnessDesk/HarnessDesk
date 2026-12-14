@@ -82,6 +82,31 @@ it('keeps a failed turn and its failed step closed until each is opened', () => 
   expect(container.textContent).toContain('one suite failed')
 })
 
+it('draws a step the person\'s Stop cut as Stopped, never failed (#2370)', () => {
+  const cut = {
+    id: 'tool-cut', type: 'toolCall', tool: 'run_page_script', source: { kind: 'builtin' }, args: null, status: 'failed', completedAt: 1,
+  } as unknown as AgentItem
+  const edit = {
+    id: 'edit-cut', type: 'fileChange', changes: [{ path: '/work/a.ts', kind: { type: 'update' }, diff: '' }], status: 'failed', completedAt: 1,
+  } as unknown as AgentItem
+  const turn: Turn = { id: turnId('turn-stop'), items: [cut, edit], status: 'interrupted', interruptedItems: ['tool-cut', 'edit-cut'], durationMs: 46_000, diff: null }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => {
+    root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[cut, edit]} root="/work" /></StoreProvider>)
+  })
+  const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')
+  expect(fold?.textContent).toContain('Stopped after 46s')
+  expect(fold?.textContent).not.toContain('failed')
+  act(() => fold?.click())
+  const body = container.querySelector('[data-testid="turn-work"]')
+  expect(body?.textContent).not.toContain('failed')
+  // The step's own mark, beside its row, says Stopped.
+  const steps = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="turn-work"] button')].filter(one => one !== fold && one.textContent?.includes('Stopped'))
+  // The tool call and the edit both read Stopped.
+  expect(steps.length).toBeGreaterThanOrEqual(2)
+})
+
 it('keeps an expanded step surface-free in the light work register', () => {
   const command = {
     id: 'command-1',
