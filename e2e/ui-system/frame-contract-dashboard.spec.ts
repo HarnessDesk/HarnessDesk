@@ -132,15 +132,18 @@ test('FIX3 complete period qualifier sits beside its figure', async ({ page }) =
 
 test('FIX3 Plans status chips fit their words in the Status column', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=plans', 'light', 1440)
-  const status = page.locator('[data-dashboard-table="plans"] [data-slot="chip"]').filter({ hasText: 'Not reporting' }).first()
-  await expect(status).toBeVisible()
-  const fits = await status.evaluate(node => {
+  const statuses = page.locator('[data-dashboard-table="plans"] tbody td:nth-child(2) [data-slot="chip"]')
+  await expect(statuses.filter({ hasText: 'Signed in' }).first()).toBeVisible()
+  await expect(statuses.filter({ hasText: 'May run out early' }).first()).toBeVisible()
+  const measurements = await statuses.evaluateAll(nodes => nodes.map(node => {
     const text = node.querySelector('[data-slot="text"]') ?? node
     return { label: text.textContent?.trim(), client: text.clientWidth, scroll: text.scrollWidth, column: node.closest('td')?.getBoundingClientRect().width ?? 0 }
-  })
-  expect(fits.label).toBe('Not reporting')
-  expect(fits.scroll).toBeLessThanOrEqual(fits.client + 1)
-  expect(fits.column, 'the Status column leaves room for the whole chip').toBeGreaterThanOrEqual(152)
+  }))
+  for (const fits of measurements) {
+    expect(fits.client, fits.label).toBeGreaterThan(0)
+    expect(fits.scroll, fits.label).toBeLessThanOrEqual(fits.client + 1)
+    expect(fits.column, 'the Status column leaves room for the whole chip').toBeGreaterThanOrEqual(152)
+  }
 })
 
 test('FIX3 Projects warning spans the usage table', async ({ page }) => {
