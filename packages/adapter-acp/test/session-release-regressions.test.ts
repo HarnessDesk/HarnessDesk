@@ -114,6 +114,41 @@ test('a failed initial pick retains its error even when cleanup close is refused
   assert.equal(await runtime.stopForIdle(), true, 'a failed open leaves no live handle')
 })
 
+for (const gone of ['gemini', 'spec'] as const) {
+  test(`a close the agent answers as already gone (${gone}) is a close, not a refusal`, async (t) => {
+    // Gemini CLI shares one process across conversations and, from 0.73.0,
+    // declares `session/close`; it answers a second close of the same session
+    // with -32602 "Session not found". ACP counts that as closed.
+    const warnings: string[] = []
+    const runtime = new AcpRuntime({ id: 'gone-close', name: 'Gone close', command: process.execPath, args: [FAKE],
+      sharedSessionProcess: true, env: { FAKE_ACP_CLOSE_GONE: gone },
+      logger: { warn: (message) => { warnings.push(message) } } })
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    const control = runtime.resourceProcessIds()[0]!
+    const first = await runtime.createSession({ cwd: '/tmp' })
+    assert.equal(runtime.connectionFor(first.id).processId, control, 'a peer that declares close keeps conversations on its one process')
+    // The agent says it no longer has the conversation, as on a repeat close.
+    await first.close()
+    assert.deepEqual(warnings.filter(message => message === 'the agent refused to close a session'), [])
+    assert.deepEqual(runtime.resourceProcessIds(), [control], 'the shared process stays for other conversations')
+    assert.equal(await runtime.stopForIdle(), true, 'no handle is left behind')
+  })
+}
+
+test('a close the agent refuses for another reason is still reported', async (t) => {
+  const warnings: string[] = []
+  const runtime = new AcpRuntime({ id: 'refused-close', name: 'Refused close', command: process.execPath, args: [FAKE],
+    sharedSessionProcess: true, env: { FAKE_ACP_CLOSE_FAIL: '1' },
+    logger: { warn: (message) => { warnings.push(message) } } })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: '/tmp' })
+  await session.close()
+  assert.ok(warnings.includes('the agent refused to close a session'))
+  assert.equal(await runtime.stopForIdle(), true)
+})
+
 test('a silent native close times out and releases all lifecycle guards', async (t) => {
   const runtime = new AcpRuntime({ id: 'silent-close', name: 'Silent close', command: process.execPath, args: [FAKE],
     env: { FAKE_ACP_CLOSE_SILENT: '1' } })

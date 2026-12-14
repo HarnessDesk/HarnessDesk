@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
-import { classifyAcpError, isAuthRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
 
 const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   // Structured signals first.
@@ -91,4 +91,20 @@ test('limitRefusalWords says a spent window in the host’s words, and keeps a b
   assert.equal(limitRefusalWords('Alpha', 'credits', new Error('You are out of credits: {"plan":"free"}')), 'Alpha was refused for billing: You are out of credits.')
   // Nothing readable left after the record is cut: the host's own sentence, never the JSON.
   assert.equal(limitRefusalWords('Alpha', 'credits', new AcpError('Internal error', -32603, '{"code":"billing"}')), 'Alpha was refused for its account’s billing or credit balance.')
+})
+
+test('isAlreadyClosed takes an agent saying the session is gone as a close, and nothing else', () => {
+  // ACP's unknown-session code, which a client should take as a successful close.
+  assert.equal(isAlreadyClosed(new AcpError('Resource not found', -32002)), true)
+  // Gemini CLI 0.73.0's answer to a second close of the same session.
+  assert.equal(isAlreadyClosed(new AcpError('Session not found: 65d65830-b88b-4628-87c5-64e31d6c4c38', -32602)), true)
+  assert.equal(isAlreadyClosed(new AcpError('Invalid params', -32602, 'Unknown session sess_1')), true)
+  // -32602 is every other invalid-params refusal too: the words decide.
+  assert.equal(isAlreadyClosed(new AcpError('Session ID is required', -32602)), false)
+  assert.equal(isAlreadyClosed(new AcpError('Invalid params', -32602)), false)
+  // Another code with the same words, and the words outside an agent's answer, are not a close.
+  assert.equal(isAlreadyClosed(new AcpError('Session not found: s1', -32603)), false)
+  assert.equal(isAlreadyClosed(new AcpError('Method not found', -32601)), false)
+  assert.equal(isAlreadyClosed(new Error('Session not found: s1')), false)
+  assert.equal(isAlreadyClosed('Session not found'), false)
 })

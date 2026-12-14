@@ -1584,6 +1584,15 @@ const handlers = {
     if (process.env.FAKE_ACP_NO_CLOSE) return fail(id, 'close is unsupported')
     if (process.env.FAKE_ACP_CLOSE_SILENT) return
     if (process.env.FAKE_ACP_CLOSE_FAIL) return fail(id, 'close refused')
+    // FAKE_ACP_CLOSE_GONE answers every close as an agent answers one for a
+    // session it no longer has: `gemini` as Gemini CLI 0.73.0 does (-32602
+    // with its words), `spec` with ACP's unknown-session code.
+    if (process.env.FAKE_ACP_CLOSE_GONE) {
+      const gone = process.env.FAKE_ACP_CLOSE_GONE === 'spec'
+        ? { code: -32002, message: 'Resource not found', data: { sessionId: params.sessionId } }
+        : { code: -32602, message: `Session not found: ${params.sessionId}` }
+      return send({ jsonrpc: '2.0', id, error: gone })
+    }
     // Closing is what ends a subagent the cancel left running.
     const subagent = sessions.get(params.sessionId)?.subagent
     if (subagent) {
