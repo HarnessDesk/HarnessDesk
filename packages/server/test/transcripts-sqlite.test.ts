@@ -1365,6 +1365,18 @@ for (const { name, saved, replay } of thinReplayItems) test(`replay enrichment k
   assert.deepEqual(store.enrichReplay(read, original).turns[0]!.items, [saved])
 })
 
+test('a replay keeps which steps the Stop cut (#2370)', async t => {
+  const { store } = await fixture(t)
+  const cut = { id: 'cut', type: 'toolCall', tool: 'run_page_script', source: { kind: 'builtin' }, args: null, status: 'failed' } as unknown as AgentItem
+  const original = session([{ ...turn('t1', [cut]), status: 'interrupted', interruptedItems: ['cut'] }])
+  for (const status of ['completed', 'interrupted'] as const) {
+    const read = session([{ ...turn('t1', [cut]), status }])
+    const enriched = store.enrichReplay(read, original).turns[0]!
+    assert.equal(enriched.status, 'interrupted')
+    assert.deepEqual(enriched.interruptedItems, ['cut'], status)
+  }
+})
+
 test('a conversation whose latest turn was stopped still reads stopped from a new store, as after a desk restart', async t => {
   const { home, store } = await fixture(t)
   const stopped = session([turn('t1', [message('a', 'first')]), { ...turn('t2', [message('b', 'half')]), status: 'interrupted' }])

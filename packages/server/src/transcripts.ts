@@ -108,7 +108,8 @@ const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Parti
       ...(savedAt !== null ? { completedAt: cut.completedAt } : {}), ...(cut.durationMs != null ? { durationMs: cut.durationMs } : {}) }
   }
   if (kept.status === 'interrupted') {
-    return { status: 'interrupted', ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
+    // The steps the Stop cut (#2370): a replay cannot say which they were.
+    return { status: 'interrupted', ...(kept.interruptedItems?.length ? { interruptedItems: kept.interruptedItems } : {}), ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
   }
   return null
 }
@@ -1254,7 +1255,9 @@ export class TranscriptStore {
       // follows it, and says it completed. The host watched it end — or
       // watched it start and never end, which a crash leaves — and that
       // account of how it ended stands, with the time the host measured.
-      const ended = !moved && turn.status === 'completed' ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id)) : null
+      const ended = !moved && turn.status === 'completed' ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id))
+        : !moved && turn.status === 'interrupted' && kept.status === 'interrupted' && kept.interruptedItems?.length && !turn.interruptedItems?.length
+          ? { interruptedItems: kept.interruptedItems } : null
       const final = ended ? { ...enriched, ...ended } : enriched
       if (isDeepStrictEqual(final, turn)) return turn
       changed = true
