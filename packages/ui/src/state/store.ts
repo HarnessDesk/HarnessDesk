@@ -4048,18 +4048,25 @@ export class AppStore {
 
   // -------------------------------------------------------------------- usage
 
+  /** A push supersedes figures, but the completed read still counts for the same registration. */
+  #usageRead() {
+    const owners = new Map(this.#accountOwners)
+    const events = new Map(this.#usageEvents)
+    const sameRegistration = (id: RuntimeId) => this.#accountOwners.get(id) === owners.get(id)
+    return { sameRegistration, unchanged: (id: RuntimeId) => sameRegistration(id) && this.#usageEvents.get(id) === events.get(id) }
+  }
+
   /**
    * Every metered account's standing. Cheap and cached host-side, so the
    * screen can ask on open without thinking about it.
    */
   async loadUsage(): Promise<void> {
-    const events = new Map(this.#usageEvents)
+    const { sameRegistration, unchanged } = this.#usageRead()
     const asking = this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reports = await this.transport.request('usage/reports', {})
-      const unchanged = (runtime: RuntimeId): boolean => this.#usageEvents.get(runtime) === events.get(runtime)
       const accepted = reports.filter(report => unchanged(report.runtime))
-      this.#patch({ usageAsked: this.#askedAlso(asking.filter(unchanged), accepted), usage: [
+      this.#patch({ usageAsked: this.#askedAlso(asking.filter(sameRegistration), accepted), usage: [
         ...this.#snapshot.usage.filter((report) => !unchanged(report.runtime)),
         ...accepted,
       ] })
@@ -4181,7 +4188,7 @@ export class AppStore {
 
   /** Asks the sources again — one agent, or all of them. */
   async refreshUsage(runtime?: RuntimeId): Promise<void> {
-    const events = new Map(this.#usageEvents)
+    const { sameRegistration, unchanged } = this.#usageRead()
     const asking = runtime ? [runtime] : this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reply = await this.transport.request(
@@ -4190,7 +4197,6 @@ export class AppStore {
       )
       // A newer push owns that runtime, even if this older batch still has
       // its former account. Unrelated runtimes in the reply still land.
-      const unchanged = (id: RuntimeId): boolean => this.#usageEvents.get(id) === events.get(id)
       const reports = reply.filter(report => unchanged(report.runtime))
       /* One account however it is spelled, as in `usage/updated` (review of
          #216). The account is quoted, for the reason `laneKey` quotes it: a
@@ -4204,7 +4210,7 @@ export class AppStore {
       const usage = [...kept, ...reports]
       // The agents this refresh covered are asked, as a first read's are: without it, a start whose first
       // `usage/reports` failed would hide each silent agent's card for as long as the window is open.
-      this.#patch({ usage, usageAsked: this.#askedAlso(asking.filter(unchanged), reports) })
+      this.#patch({ usage, usageAsked: this.#askedAlso(asking.filter(sameRegistration), reports) })
       this.#syncUsageLimits()
       this.#announceUsage(before, usage)
       this.#followPool(usage)
