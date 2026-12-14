@@ -1259,15 +1259,19 @@ export class TranscriptStore {
         : !moved && turn.status === 'interrupted' && kept.status === 'interrupted' && kept.interruptedItems?.length && !turn.interruptedItems?.length
           ? { interruptedItems: kept.interruptedItems } : null
       const overlaid = ended ? { ...enriched, ...ended } : enriched
-      // A step the Stop cut kept no output when it ran (#2370); a replay
-      // rebuilds the agent's model-facing cancellation note as one, and that
-      // note is not put back.
+      // A step the Stop cut keeps the output the host recorded, which never
+      // holds the agent's model-facing cancellation note (#2370); a replay
+      // rebuilds that note as output, so the recorded result stands over it.
       const stopped = overlaid.status === 'interrupted' && kept.status === 'interrupted' ? new Set(kept.interruptedItems ?? []) : null
-      const final = stopped?.size && overlaid.items.some(item => stopped.has(String(item.id)) && item.type === 'toolCall' && item.result !== undefined)
+      const recordedResult = (id: string): AgentItem | undefined => kept.items.find(one => String(one.id) === id)
+      const final = stopped?.size
         ? { ...overlaid, items: overlaid.items.map(item => {
-            if (!stopped.has(String(item.id)) || item.type !== 'toolCall' || item.result === undefined) return item
-            const { result: _dropped, ...rest } = item
-            return rest as AgentItem
+            if (!stopped.has(String(item.id)) || item.type !== 'toolCall') return item
+            const saved = recordedResult(String(item.id))
+            const result = saved?.type === 'toolCall' ? saved.result : undefined
+            if (result === item.result) return item
+            const { result: _replayed, ...rest } = item
+            return (result !== undefined ? { ...rest, result } : rest) as AgentItem
           }) }
         : overlaid
       if (isDeepStrictEqual(final, turn)) return turn

@@ -1379,6 +1379,14 @@ test('a replay keeps which steps the Stop cut (#2370)', async t => {
     const step = enriched.items[0]!
     assert.ok(step.type === 'toolCall' && step.result === undefined, JSON.stringify(step))
   }
+  // Output the step streamed before the Stop is the host's record, and stays.
+  const streamed = { ...cut, result: [{ type: 'text', text: 'loaded 3 pages' }] } as unknown as AgentItem
+  const withOutput = session([{ ...turn('t1', [streamed]), status: 'interrupted', interruptedItems: ['cut'] }])
+  const same = store.enrichReplay(withOutput, withOutput).turns[0]!.items[0]!
+  assert.ok(same.type === 'toolCall' && JSON.stringify(same.result) === JSON.stringify([{ type: 'text', text: 'loaded 3 pages' }]), JSON.stringify(same))
+  const noted = session([{ ...turn('t1', [{ ...cut, result: [{ type: 'text', text: "The user doesn't want to proceed." }] } as unknown as AgentItem]), status: 'completed' }])
+  const back = store.enrichReplay(noted, withOutput).turns[0]!.items[0]!
+  assert.ok(back.type === 'toolCall' && JSON.stringify(back.result) === JSON.stringify([{ type: 'text', text: 'loaded 3 pages' }]), JSON.stringify(back))
 })
 
 test('a conversation whose latest turn was stopped still reads stopped from a new store, as after a desk restart', async t => {
