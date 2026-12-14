@@ -482,7 +482,7 @@ export const FileView = (props: FileViewProps) => {
     }
   }}>
     <div className={styles.bar} data-slot="file-bar">
-      <span className={styles.path} title={sanitizeText(path)}>{sanitizeText(path)}</span>
+      <span className={styles.path} title={sanitizeText(path)} data-slot="file-path"><bdi dir="ltr">{sanitizeText(path)}</bdi></span>
       {dirty(state) && <Button size="sm" disabled={!canSave || state.saving} onClick={() => void save()}>{state.saving ? 'Saving…' : 'Unsaved · Save ⌘S'}</Button>}
       {(state.base || native || deleted) && <Segmented<FileViewMode> label="File view" value={actualMode} onChange={view => { update(one => ({ ...one, comparing: false })); changeView(view) }} options={[
         ...((markdown || csv || html || pdf) && !deleted ? [{ value: 'preview' as const, label: 'Preview' }] : []),
