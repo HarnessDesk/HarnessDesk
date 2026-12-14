@@ -213,7 +213,10 @@ send text to an active ordinary session, and interrupt a supported running
 turn. Session starts and replies may include up to four JPEGs for an agent
 that accepts images. The phone redraws them without original metadata and
 sends at most 560,000 base64 characters in total. The work thread returns
-attachment names and may include the session token count. Answer permits
+attachment names and may include the session token count. A phone with Read
+can request a visible message’s inline photos through `workspace/thread/photos`
+using the session and row IDs. The same JPEG count and size limits apply.
+The host never opens local files or fetches URLs for this request. Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
 free text. The host verifies the card and resolves indices to option ids

@@ -79,6 +79,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/session/pin': 'run',
     // There is no destructive lane: run is the same tier as wrapping a Team and its worktrees.
     'workspace/session/delete': 'run',
+    'workspace/thread/photos': 'read',
     'workspace/thread/read': 'read',
     'workspace/session/opened': 'read',
     'workspace/approval/decide': 'answer',

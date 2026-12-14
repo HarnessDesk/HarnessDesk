@@ -1076,6 +1076,7 @@ export interface HostMethods {
   'workspace/session/delete': { params: { readonly id: string }; result: HostMethods['session/delete']['result'] }
   'workspace/stop': { params: { readonly id: string }; result: { readonly queued?: boolean } }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
+  'workspace/thread/photos': { params: { readonly id: string; readonly row: string }; result: { readonly images: readonly string[] } }
   'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
   /**
    * Answers one approval a session is waiting on. `scope: "session"` picks that approval's own session-scoped choice and

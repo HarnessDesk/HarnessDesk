@@ -1044,3 +1044,8 @@ export const phonePermissionValues = (options: readonly ConfigOption[], option: 
     return !!choice && !choice.disabled && !choice.risk
   })
 }
+
+/** The same bounded JPEG envelope applies in both directions. */
+export const validPhonePhotos = (images: readonly string[]): boolean =>
+  images.length > 0 && images.length <= 4 && images.reduce((n, data) => n + data.length, 0) <= 560_000 &&
+  images.every(data => data.length % 4 === 0 && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(data))

@@ -92,6 +92,8 @@ const UNREACHED = {
     'likewise — a paired phone requests the desktop deletion path here; the desktop uses session/delete',
   'workspace/stop':
     'likewise — the native phone stops a turn here; the window uses turn/interrupt directly',
+  'workspace/thread/photos':
+    'the paired iOS app reads attached photos from DexLive.swift outside the scanned directories',
   'workspace/thread/read':
     'likewise — the paired phone reads one conversation through this redacted projection; the window opens the session itself',
   'workspace/approval/decide':

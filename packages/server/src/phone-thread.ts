@@ -797,7 +797,7 @@ function phoneError(message: string): string {
   return scrub(message.replace(/\s*\{\s*"service"\s*:[\s\S]*$/u, ''), 300) || 'The request failed. Check the session on the computer.'
 }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[]): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[], onMessage: ThreadInput['onMessage']): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -826,7 +826,16 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   }
   const stoppedTurn = turnWasStopped(turn)
   for (const [position, item] of turn.items.entries()) {
-    if (item.type === 'userMessage') { close(); const you = youOf(item, noteTruncated, sent, chatId); if (you) turns.push({ ...you, id: rowId('you', position) }); continue }
+    if (item.type === 'userMessage') {
+      close()
+      const you = youOf(item, noteTruncated, sent, chatId)
+      if (you) {
+        const id = rowId('you', position)
+        turns.push({ ...you, id })
+        onMessage?.(id, item.content)
+      }
+      continue
+    }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
       close()
       const markdown = scrubText(item.text)
@@ -943,6 +952,7 @@ const boundThread = (thread: PhoneWorkThread, noteTruncated: () => void): PhoneW
 }
 
 export interface ThreadInput {
+  readonly onMessage?: (row: string, content: readonly UserContent[]) => void
   readonly leadControl?: LeadChatControl
   /** The session's permission controls (`phoneSessionPermissions`), already projected. */
   readonly permissions?: readonly PhoneSessionPermission[]
@@ -1005,7 +1015,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? []))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? [], input.onMessage))
     // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
     turns.push(...answered.at.get(index) ?? [])
   }
