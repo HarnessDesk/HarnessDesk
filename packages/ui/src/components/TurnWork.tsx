@@ -19,7 +19,7 @@ import { useFindReveal } from '../lib/transcript-find'
 import { useWriting } from '../lib/use-writing'
 import { elapsedSince } from '../lib/clock'
 import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince } from '../lib/turn-view'
-import { ItemView, PlanSteps, StepNameScope } from './Items'
+import { ItemView, PlanSteps, StepNameScope, StoppedStepsScope } from './Items'
 import { StepGroup } from './StepGroup'
 import { BrowserStretch } from './BrowserStretch'
 import { SubagentCard } from './SubagentFlow'
@@ -205,6 +205,7 @@ export const TurnWork = ({
       {open && (
         <TurnWorkBody reveal={choice === true} className={styles.body} data-register="light">
           {inlinePlan && <PlanSteps todos={inlinePlan} />}
+          <StoppedStepsScope turn={turn}>
           <StepNameScope items={shown} root={root}>
             {groupItems(shown).map((node) =>
               node.kind === 'group' ? (
@@ -227,6 +228,7 @@ export const TurnWork = ({
                 a status rather than a record — faint, and moving. */}
             {running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
           </StepNameScope>
+          </StoppedStepsScope>
         </TurnWorkBody>
       )}
       {!open && running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}

@@ -295,6 +295,16 @@ describe('describeTurnWork', () => {
     expect(describeTurnWork(failed, work, started).failed).toBe(1)
   })
 
+  test('a step the person\'s Stop cut reads as stopped, not as a failure (#2370)', () => {
+    const work = [
+      item('toolCall', 'earlier', { status: 'failed', error: 'Request failed' }),
+      item('toolCall', 'cut', { status: 'failed' }),
+    ]
+    const stopped = done(work, { status: 'interrupted', interruptedItems: ['cut'] })
+    expect(describeTurnWork(stopped, work, started)).toMatchObject({ head: 'Stopped after 25s', failed: 1 })
+    expect(describeTurnWork(done(work.slice(1), { status: 'interrupted', interruptedItems: ['cut'] }), work.slice(1), started)).toMatchObject({ failed: 0, trouble: false })
+  })
+
   test('a cut-off retry preserves earlier failures and declines (#2486)', () => {
     const work = [
       item('command', 'failed', { status: 'failed', exitCode: 1 }),

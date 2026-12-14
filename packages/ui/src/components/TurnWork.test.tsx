@@ -82,6 +82,27 @@ it('keeps a failed turn and its failed step closed until each is opened', () => 
   expect(container.textContent).toContain('one suite failed')
 })
 
+it('draws a step the person\'s Stop cut as Stopped, never failed (#2370)', () => {
+  const cut = {
+    id: 'tool-cut', type: 'toolCall', tool: 'run_page_script', source: { kind: 'builtin' }, args: null, status: 'failed', completedAt: 1,
+  } as unknown as AgentItem
+  const turn: Turn = { id: turnId('turn-stop'), items: [cut], status: 'interrupted', interruptedItems: ['tool-cut'], durationMs: 46_000, diff: null }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => {
+    root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[cut]} root="/work" /></StoreProvider>)
+  })
+  const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')
+  expect(fold?.textContent).toContain('Stopped after 46s')
+  expect(fold?.textContent).not.toContain('failed')
+  act(() => fold?.click())
+  const body = container.querySelector('[data-testid="turn-work"]')
+  expect(body?.textContent).not.toContain('failed')
+  // The step's own mark, beside its row, says Stopped.
+  const step = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="turn-work"] button')].find(one => one !== fold && one.textContent?.includes('Stopped'))
+  expect(step).toBeDefined()
+})
+
 it('keeps an expanded step surface-free in the light work register', () => {
   const command = {
     id: 'command-1',

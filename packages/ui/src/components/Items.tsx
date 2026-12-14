@@ -33,6 +33,7 @@ import type {
   SubagentItem,
   ToolCallItem,
   ToolResultContent,
+  Turn,
   UserMessageItem,
   WebSearchItem,
 } from '@harnessdesk/protocol'
@@ -257,7 +258,22 @@ const formatDuration = (ms: number | undefined): string | null => {
   return `${Math.round(ms / 60_000)}m`
 }
 
-const StatusMark = ({ status }: { status: ItemStatus }) => {
+/**
+ * The steps of the turn being drawn that the person's Stop cut
+ * (`Turn.interruptedItems` on a stopped turn). Such a step reads Stopped, the
+ * turn's own word, never failed (#2370).
+ */
+const StoppedSteps = createContext<ReadonlySet<string>>(new Set())
+export const StoppedStepsScope = ({ turn, children }: { turn: Turn; children: ReactNode }) => {
+  const stopped = turn.status === 'interrupted' || (turn.status === 'failed' && turn.error?.code === 'interrupted')
+  const ids = turn.interruptedItems
+  const value = useMemo(() => new Set(stopped ? ids ?? [] : []), [stopped, ids])
+  return <StoppedSteps.Provider value={value}>{children}</StoppedSteps.Provider>
+}
+const useStopped = (id: string): boolean => useContext(StoppedSteps).has(id)
+
+const StatusMark = ({ status, stopped = false }: { status: ItemStatus; stopped?: boolean }) => {
+  if (stopped && status !== 'completed') return <Chip tone="neutral" size="sm">Stopped</Chip>
   if (status === 'inProgress') return <Spinner size="sm" tone="brand" />
   if (status === 'completed') return null
   if (status === 'failed') return <Text role="meta" tone="danger">failed</Text>
@@ -289,6 +305,7 @@ const Row = ({
   hoverTitle,
   meta,
   status,
+  stopped = false,
   defaultOpen = false,
   bareBody = false,
   children,
@@ -298,6 +315,8 @@ const Row = ({
   hoverTitle?: string
   meta?: ReactNode
   status?: ItemStatus
+  /** The person's Stop cut this step: it reads Stopped, not failed. */
+  stopped?: boolean
   defaultOpen?: boolean
   /** The child draws its own plate, so the body only spaces it vertically. */
   bareBody?: boolean
@@ -323,7 +342,7 @@ const Row = ({
         <Text role="prose" className={styles.rowTitle}>{title}</Text>
         <Text as="span" role="meta" numeric className={styles.rowMeta}>
           {meta}
-          {status && <StatusMark status={status} />}
+          {status && <StatusMark status={status} stopped={stopped} />}
         </Text>
         {collapsible && <DisclosureChevron open={open} size="lg" />}
       </Button>
@@ -853,6 +872,7 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
         </>
       }
       status={waiting ? undefined : effectiveItemStatus(item)}
+      stopped={useStopped(item.id)}
       defaultOpen={item.status === 'inProgress'}
       bareBody
     >
@@ -1158,6 +1178,7 @@ const AskAgentCall = ({ item }: { item: ToolCallItem }) => {
       title={waiting ? `Waiting for approval · ${said}` : said}
       meta={formatDuration(item.durationMs)}
       status={waiting ? undefined : effectiveItemStatus(item)}
+      stopped={useStopped(item.id)}
       defaultOpen={item.status === 'inProgress'}
     >
       {pairs.length === 0 ? null : (
@@ -1319,6 +1340,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
         )
       }
       status={waiting ? undefined : effectiveItemStatus(item)}
+      stopped={useStopped(item.id)}
       defaultOpen={Boolean(change) || item.status === 'inProgress'}
       bareBody={Boolean(change) || Boolean(command) || recordsCommand}
     >

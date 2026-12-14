@@ -104,3 +104,29 @@ test('a permission request asked between turns is not closed by the next turn’
   while (!lines().includes('permission yes') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
   assert.ok(lines().includes('permission yes'), lines().join('\n'))
 })
+
+test('a step the Stop cuts is recorded as stopped, without the agent\'s model-facing refusal as its output (#2370)', async (t) => {
+  const { runtime, until } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'run a step until stopped' }])
+  await until((event) => event.type === 'item/started' && event.item.type === 'toolCall')
+  await session.interrupt()
+  const completed = await until((event) => event.type === 'turn/completed')
+  const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+  assert.equal(turn.status, 'interrupted')
+  const tool = turn.items.find((item) => item.type === 'toolCall')
+  assert.ok(tool && tool.type === 'toolCall', JSON.stringify(turn.items))
+  assert.deepEqual(turn.interruptedItems, [tool.id])
+  assert.equal(tool.result, undefined, 'the refusal written for the model is not the step\'s output')
+})
+
+test('a step that fails before Stop is pressed stays failed', async (t) => {
+  const { runtime, until } = await rig(t)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'use the tool' }])
+  const approval = requested(await until((event) => event.type === 'approval/requested'))
+  await session.respondToApproval(approval.id, { type: 'option', optionId: 'no' })
+  const completed = await until((event) => event.type === 'turn/completed')
+  const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
+  assert.equal(turn.interruptedItems, undefined)
+})
