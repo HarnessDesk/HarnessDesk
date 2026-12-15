@@ -1608,6 +1608,15 @@ in [extending.md](extending.md).
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A command or permission approval that offers a refusal also offers **Deny with
+  a reason…** beside Deny (no number key). It opens one field in the card: Enter
+  with words answers with the same refusal Deny gives, then adds **I declined
+  that: <reason>** as the person's next message, on the conversation's queue
+  when a turn is running, so it stays visible and editable there. Enter on an
+  empty field is plain Deny; Escape closes the field and answers nothing; keys
+  typed in the field are text. If the refusal does not go through, no message is
+  sent; if the message cannot be queued it waits to be restored from the
+  composer. Cards on the phone and in Lead are unchanged.
 - The composer floats over the transcript with a gradient scrim; the first and
   last lines stay readable at either end of the scroll.
 - **A conversation that cannot be read returns its pane to a fresh draft.**

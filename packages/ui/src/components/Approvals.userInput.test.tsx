@@ -136,14 +136,15 @@ it('gives only the plain Allow action primary weight and numbers its shortcuts i
   } as unknown as Approval
   mount(request)
 
-  expect(labelsOf()).toEqual(['Deny', 'Allow for this session', 'Allow'])
+  expect(labelsOf()).toEqual(['Deny', 'Deny with a reason…', 'Allow for this session', 'Allow'])
   expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual([
-    'destructive', 'quiet', 'default',
+    'destructive', 'secondary', 'quiet', 'default',
   ])
+  // The reason action has no number key; the choices keep theirs.
   expect(buttonsOf().map((button) => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual([
-    '1', '2', '3',
+    '1', undefined, '2', '3',
   ])
-  expect(buttonsOf().every((button) => button.querySelector('[data-slot="keycap"]')?.getAttribute('aria-hidden') === 'true')).toBe(true)
+  expect(buttonsOf().every((button) => (button.querySelector('[data-slot="keycap"]')?.getAttribute('aria-hidden') ?? 'true') === 'true')).toBe(true)
 })
 
 it('shows complete permission details for every file and keeps the command verbatim', () => {

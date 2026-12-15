@@ -352,10 +352,20 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     return () => node.removeEventListener('pointerdown', deliberate)
   }, [docked, approval?.id])
 
+  /* Deny with a reason: the field that is open, and what is typed in it. */
+  const [reasoning, setReasoning] = useState(false)
+  const [reason, setReason] = useState('')
+  const reasonField = useRef<HTMLInputElement>(null)
+  const reasonSent = useRef<string | null>(null)
+
   useEffect(() => {
     setAnswers({})
     setTyped({})
+    setReasoning(false)
+    setReason('')
   }, [approval?.id])
+
+  useEffect(() => { if (reasoning) reasonField.current?.focus() }, [reasoning])
 
   const options: readonly ApprovalOption[] = useMemo(
     () =>
@@ -424,6 +434,35 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     const ordered = approvalChoiceOrder(options)
     return [...ordered.filter(option => placementOf(option) === 'safe'), ...ordered.filter(option => placementOf(option) === 'proceed')]
   }, [options, placementOf])
+  /* A refusal can carry words where the approval offers one: the same deny
+     the Escape key gives, then the reason as the person's next message. */
+  const denyOption = approval && (approval.type === 'command' || approval.type === 'permission')
+    ? options.find(option => option.intent === 'deny')
+    : undefined
+
+  const submitReason = useCallback(async () => {
+    if (!approval || !key || !denyOption) return
+    const text = reason.trim()
+    setReasoning(false)
+    setReason('')
+    if (text === '') { choose(denyOption); return }
+    // Once per approval, and only if it is still there to refuse.
+    if (reasonSent.current === approval.id) return
+    if (!store.getSnapshot().approvals.some(entry => entry.key === key && entry.approval.id === approval.id)) return
+    reasonSent.current = approval.id
+    const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: denyOption.id })
+    if (result?.ok !== true) return
+    const content = [{ type: 'text' as const, text: `I declined that: ${text}` }]
+    const delivered = await store.queue(content, key)
+    // A message that went nowhere is not lost: it waits to be restored.
+    if (!delivered) store.addRecoverableDraft(key, {
+      text: content[0]!.text,
+      attachments: [],
+      detail: 'Restore the reason you gave for declining to the composer; your current draft stays available.',
+      reason: 'refused',
+    })
+  }, [approval, key, denyOption, reason, choose, store])
+
   const keyActions = useMemo(
     () => actionOptions.map((option, index) => ({ shortcut: index + 1, onSelect: () => choose(option) })),
     [actionOptions, choose],
@@ -434,7 +473,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
 
   if (!approval) return null
 
-  const actions: ApprovalDialogAction[] = actionOptions.map((option) => ({
+  const actions: ApprovalDialogAction[] = actionOptions.flatMap((option): ApprovalDialogAction[] => [{
     id: option.id,
     label: explainBoardTool
       ? boardToolLabel(option, options, {
@@ -448,7 +487,13 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     placement: placementOf(option),
     tone: option.intent === 'deny' ? 'destructive' : 'default',
     onSelect: () => choose(option),
-  }))
+  }, ...(option === denyOption && !reasoning ? [{
+    id: 'deny-with-reason',
+    label: 'Deny with a reason…',
+    description: 'Deny, and tell the agent why in your next message',
+    placement: 'safe' as const,
+    onSelect: () => setReasoning(true),
+  }] : [])])
 
   return (
     <ApprovalDialog
@@ -468,6 +513,31 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               approval={approval}
               home={home ?? null}
               project={(key && sessions.get(key)?.cwd) || workspace?.path || null}
+            />
+          )}
+          {reasoning && (
+            <Input
+              ref={reasonField}
+              data-slot="approval-deny-reason"
+              aria-label="Why you are denying this"
+              placeholder="Why not? Enter sends it, Escape cancels"
+              maxLength={TYPED_ANSWER_MAX}
+              spellCheck
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') {
+                  // Back to the buttons, and nothing is answered: the card's own Escape is a deny.
+                  event.preventDefault()
+                  setReasoning(false)
+                  setReason('')
+                  scope.current?.closest<HTMLElement>('[data-slot="approval-card"]')?.focus()
+                } else if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void submitReason()
+                }
+              }}
             />
           )}
           {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
