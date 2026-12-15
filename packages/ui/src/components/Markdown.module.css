@@ -336,6 +336,18 @@
   background: var(--hd-scrollbar-fill);
 }
 
+/* A table's plate carries the block gap, and a header row for the copy control
+   that sits at its right edge, as a code block's does. */
+.tableBlock {
+  margin: 0 0 var(--prose-gap, 16px);
+}
+
+.tableHeader {
+  display: flex;
+  align-items: center;
+  min-height: var(--hd-icon-target);
+}
+
 /* --- tables --------------------------------------------------------------
  *
  * Horizontal rules only. A box around every cell is the heaviest table CSS
@@ -347,7 +359,7 @@
  */
 .markdown table {
   width: 100%;
-  margin: 0 0 var(--prose-gap, 16px); /* desk: 12 → 16, the block gap; see the rhythm note at the head of this file */
+  margin: 0;
   border-collapse: collapse;
   font-size: var(--hd-text-sm);
   display: block;
