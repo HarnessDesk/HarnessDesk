@@ -13,6 +13,7 @@ import {
   type AgentEvent,
   type Approval,
   type AgentRuntime,
+  type Session,
   wrapContext,
   deskContextContent,
   recordDeskInput,
@@ -3855,6 +3856,62 @@ test('an agent that can resume but not load is reopened with session/resume, too
     )
     await resumed.send([{ type: 'text', text: 'and again' }])
     await tapeB.until((event) => event.type === 'turn/completed')
+  } finally {
+    await second.dispose()
+  }
+})
+
+test('a load that replays nothing numbers its next turn apart from the first, and reads as beginning at the reopen once it does', async (t) => {
+  // An agent whose transcript cannot be read back declares `loadSession` and
+  // opens the conversation empty. The follow-up was numbered `turn-1` again,
+  // the id of the turn the desk already held, so the reply ran under the
+  // earlier prompt and replaced the earlier answer.
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const dir = await mkdtemp(join(tmpdir(), 'acp-load-empty-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = join(dir, 'store.json')
+  const withStore = (): AcpRuntime =>
+    new AcpRuntime({
+      id: 'load-empty',
+      name: 'Load Empty',
+      command: process.execPath,
+      args: [FAKE],
+      env: { FAKE_ACP_STORE: store, FAKE_ACP_LOAD_REPLAYS_NOTHING: '1' },
+    })
+
+  const first = withStore()
+  await first.start()
+  const tapeA = record(first)
+  let savedId: string
+  let firstTurn: string
+  try {
+    const session = await first.createSession({ cwd: dir })
+    savedId = String(session.id)
+    firstTurn = String(await session.send([{ type: 'text', text: 'first words' }]))
+    await tapeA.until((event) => event.type === 'turn/completed')
+  } finally {
+    await first.dispose()
+  }
+
+  const second = withStore()
+  await second.start()
+  const tapeB = record(second)
+  try {
+    const resumed = await second.resumeSession(sessionId(savedId))
+    const opened = tapeB.events.find((event) => event.type === 'session/started' && String(event.session.id) === savedId)
+    assert.ok(opened?.type === 'session/started')
+    const read = opened.session
+    assert.equal(read.turns.length, 0, 'nothing was replayed')
+    assert.equal(read.partialHistory, undefined, 'an empty read, which the desk fills from what it holds')
+    const next = String(await resumed.send([{ type: 'text', text: 'second words' }]))
+    await tapeB.until((event) => event.type === 'turn/completed')
+    assert.notEqual(next, firstTurn, 'the follow-up is a turn of its own')
+    const after = (resumed as unknown as { snapshot(): Session }).snapshot()
+    assert.equal(after.partialHistory, true, 'from its first turn the read begins at the reopen, silent about the turns before it')
+    const started = tapeB.events.find((event) => event.type === 'turn/started')
+    assert.ok(started?.type === 'turn/started')
+    assert.ok(started.turn.items.every((item) => !String(item.id).startsWith(`${firstTurn}-`)), 'no item reuses the first turn\'s ids')
   } finally {
     await second.dispose()
   }
