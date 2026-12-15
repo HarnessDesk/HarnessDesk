@@ -666,7 +666,8 @@ a separator and shows the reason when unavailable.
 host stores it as an earlier open time, so it survives a restart and the phone's
 list shows it too. Opening the conversation clears it as it always does. Marking
 the conversation you are looking at does not close it: the mark shows once it is
-no longer on screen, and opening it again clears it. It never changes the
+no longer on screen, and opening it again clears it. A window holds the mark only for itself: another window showing the same
+conversation opens it, and that clears the mark. It never changes the
 conversation or the Inbox, whose read state is its own.
 
 **The footer holds the docks, notices and seat: you, and the runtime you will pick up next.** The seat row

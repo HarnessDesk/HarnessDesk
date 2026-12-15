@@ -2137,6 +2137,7 @@ export class AppStore {
           if (pins) this.#sessionPinsRevision++
           const pinsChanged = pins && (pins.length !== this.#snapshot.listPrefs.pinnedSessions.length || pins.some((key, index) => key !== this.#snapshot.listPrefs.pinnedSessions[index]))
           this.#patch({ historyRevision: this.#snapshot.historyRevision + 1, ...(pinsChanged ? { listPrefs: { ...this.#snapshot.listPrefs, pinnedSessions: pins } } : {}) })
+          for (const row of notification.params.upserted) if ((row.lastCompletedAt ?? 0) <= (row.lastOpenedAt ?? 0)) this.#markedUnread.delete(String(sessionKey(row.runtime, row.id)))
           for (const row of notification.params.upserted) if ((row.lastCompletedAt ?? 0) > (row.lastOpenedAt ?? 0) && sessionVisible(this.#snapshot, sessionKey(row.runtime, row.id))) {
             if (this.#markedUnread.has(String(sessionKey(row.runtime, row.id)))) continue
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
@@ -3422,12 +3423,16 @@ export class AppStore {
 
   /**
    * Keeps a conversation's "New" mark until it is opened again. One on screen is not closed: the mark shows once it
-   * is no longer visible, and opening it again clears it.
+   * is no longer visible, and opening it again clears it. A linked conversation's row shows its newest segment's
+   * times, so that segment is the one marked. Only a conversation on screen needs holding: any other is simply unread.
+   * The hold is this window's; another window that shows the conversation opens it, which clears the mark.
    */
   markSessionUnread(key: string): void {
-    this.#markedUnread.add(key)
-    void this.transport.request('session/markUnread', address(key as SessionKey))
-      .catch(error => { this.#markedUnread.delete(key); this.resultNotice('error', describe(error)) })
+    const target = activeSegmentKey(this.#snapshot.conversationLineages, key as SessionKey)
+    const held = sessionVisible(this.#snapshot, target)
+    if (held) this.#markedUnread.add(target)
+    void this.transport.request('session/markUnread', address(target))
+      .catch(error => { this.#markedUnread.delete(target); this.resultNotice('error', describe(error)) })
   }
 
   /** Pins a session to the top of its group, or unpins it. */

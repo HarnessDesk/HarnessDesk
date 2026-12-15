@@ -726,18 +726,51 @@ it('a failed archived-work check is asked again rather than leaving the welcome 
   }
 })
 
-it('keeps a mark-as-unread on the conversation in view, leaves the Inbox alone, and clears on open', async () => {
+const opens = () => request.mock.calls.filter(([method]: [string, ...unknown[]]) => method === 'session/opened')
+const viewing = (key: string) => Object.assign(store.getSnapshot(), { adjacentSession: { key, subject: store.workSubject(), loading: false, error: null } })
+
+it('keeps a mark-as-unread on the conversation in view, leaves the Inbox alone, and lets an open clear it', () => {
   change([row('one')])
-  const key = String(sessionKey(runtime, 'one'))
-  Object.assign(store.getSnapshot(), { activeSessionKey: key, inbox: [{ id: 'm1', read: false }] })
+  const key = String(sessionKey(runtime, 'one')), one = key
+  viewing(key)
+  Object.assign(store.getSnapshot(), { inbox: [{ id: 'm1', read: false }] })
   const inboxBefore = JSON.stringify(store.getSnapshot().inbox)
   request.mockClear()
   store.markSessionUnread(key)
   expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'one' })
-  request.mockClear()
-  // The host publishes the mark while the conversation is still on screen: it is not opened again at once.
-  handlers().onNotification({ method: 'session/indexChanged', params: { upserted: [row('one', { lastCompletedAt: 5, lastOpenedAt: 4 })], removed: [] } } as WireNotification)
-  expect(request.mock.calls.some(([method]: [string, ...unknown[]]) => method === 'session/opened')).toBe(false)
+  viewing(one); change([row('one', { lastCompletedAt: 5, lastOpenedAt: 4 })])
+  expect(opens()).toHaveLength(0)
   expect(JSON.stringify(store.getSnapshot().inbox)).toBe(inboxBefore)
   expect(request.mock.calls.some(([method]: [string, ...unknown[]]) => String(method).startsWith('inbox/'))).toBe(false)
+  // Another open (here, a window's) shows it read: the hold ends, so a later finished turn is cleared as usual.
+  viewing(one); change([row('one', { lastCompletedAt: 5, lastOpenedAt: 6 })])
+  viewing(one); change([row('one', { lastCompletedAt: 9, lastOpenedAt: 6 })])
+  expect(opens()).toHaveLength(1)
+})
+
+it('does not hold a mark the host refused, or one on a conversation that is not on screen', async () => {
+  change([row('one'), row('two')])
+  const one = String(sessionKey(runtime, 'one')), two = String(sessionKey(runtime, 'two'))
+  viewing(one)
+  request.mockImplementationOnce((async () => { throw new Error('nope') }) as never)
+  request.mockClear()
+  store.markSessionUnread(one)
+  await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)?.message).toContain('nope'))
+  viewing(one); change([row('one', { lastCompletedAt: 5, lastOpenedAt: 4 })])
+  expect(opens()).toHaveLength(1)
+  request.mockClear()
+  store.markSessionUnread(two)
+  viewing(two); change([row('two', { lastCompletedAt: 5, lastOpenedAt: 4 })])
+  expect(opens()).toHaveLength(1)
+})
+
+it('marks the newest segment of a linked conversation, the one its row shows', () => {
+  change([row('root'), row('tip')])
+  const rootKey = sessionKey(runtime, 'root')
+  Object.assign(store.getSnapshot(), { conversationLineages: new Map([[rootKey, { conversationId: 'c1', segments: [{ runtime, sessionId: sessionId('root') }, { runtime, sessionId: sessionId('tip') }] }]]) })
+  viewing(String(rootKey))
+  request.mockClear()
+  store.markSessionUnread(String(rootKey))
+  expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'tip' })
+  expect(request).not.toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'root' })
 })

@@ -892,3 +892,16 @@ test('a phone team is a plan in an admitted folder, never a direct worker launch
   assert.match(team?.title ?? '', /^Phone · Review the docs/)
   assert.equal(runtime.lastCreateOptions, null)
 })
+
+test('a conversation marked unread shows unread on the phone, and opening it clears that', async t => {
+  const { host, runtime, root } = await desk(t)
+  const id = `${runtime.info.id}:free`
+  runtime.minted.set('free', join(root, 'acme-api'))
+  const unread = async () => (await phoneCall(host, 'workspace/sessions/list', {})).items.find((item: any) => item.id === id).unread
+  await phoneCall(host, 'workspace/session/opened', { id })
+  assert.equal(await unread(), false)
+  await host.call('session/markUnread', { runtime: runtime.info.id, sessionId: sessionId('free') })
+  assert.equal(await unread(), true)
+  await phoneCall(host, 'workspace/session/opened', { id })
+  assert.equal(await unread(), false)
+})

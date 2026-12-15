@@ -558,6 +558,8 @@ test('marking a conversation unread stores an open time below its last finished 
     assert.throws(() => index.markUnread(runtime, idOf('fresh')), /no finished turn/i)
     assert.throws(() => index.markUnread(runtime, idOf('missing')), /not found|unknown/i)
     assert.equal(index.get(runtime, idOf('missing')), null, 'nothing is written for an unknown conversation')
+    index.upsert(row('gone', 10)); index.completed(runtime, idOf('gone'), 20, 't'); index.remove(runtime, idOf('gone'))
+    assert.throws(() => index.markUnread(runtime, idOf('gone')), /not found/i)
   } finally { index.close() }
 })
 
