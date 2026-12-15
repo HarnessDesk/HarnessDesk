@@ -75,12 +75,12 @@ const rig = () => {
   } as unknown as AppStore
 }
 
-const render = (store: AppStore, keyboardHere: boolean | null = true, key = KEY): void => {
+const render = (store: AppStore, keyboardHere: boolean | null = true, key = KEY, paneId = 'p1'): void => {
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <TopBarProvider><PaneProvider scope={{ paneId: 'p1', view: { kind: 'conversation', session: key as never }, sessionKey: key as never }}>
-          <TopBarOutlet owner="p1" fallback={{ place: 'New session', more: () => null }} /><WorkDetailsOutlet owner="p1" />
+        <TopBarProvider><PaneProvider scope={{ paneId, view: { kind: 'conversation', session: key as never }, sessionKey: key as never }}>
+          <TopBarOutlet owner={paneId} fallback={{ place: 'New session', more: () => null }} /><WorkDetailsOutlet owner={paneId} />
           <KeyboardHereContext.Provider value={keyboardHere}><Conversation
             onChooseProject={() => undefined} onSignIn={() => undefined} onOpenUsage={() => undefined} onOpenRuntimes={() => undefined}
           /></KeyboardHereContext.Provider>
@@ -129,16 +129,40 @@ it('quotes your own earlier message too', () => {
   expect(action()).toBeTruthy()
 })
 
-it('shows nothing for a collapsed selection or one reaching outside the messages', () => {
+it('shows nothing for a collapsed selection, one across messages, or one reaching outside them', () => {
   render(rig())
   const text = answer().querySelector('p')!.firstChild!
   pick(text, 2, 2)
   expect(action()).toBeUndefined()
+  // A prompt-to-answer pick would carry the command's output between them.
   const first = document.createTreeWalker(container.querySelector('[data-part="prompt"]')!, NodeFilter.SHOW_TEXT).nextNode()!
   pick(first, 0, 3, text)
-  expect(action()).toBeTruthy()
+  expect(action()).toBeUndefined()
   pick(text, 0, document.body.childNodes.length, document.body)
   expect(action()).toBeUndefined()
+})
+
+it('quotes into the conversation the selection belongs to, and focuses its pane', async () => {
+  const store = rig()
+  render(store, true, OTHER, 'p2:member')
+  pick(answer().querySelector('p')!.firstChild!, 0, 5)
+  await act(async () => { action()!.click() })
+  expect(store.focusPane).toHaveBeenCalledWith('p2')
+  expect(handOverToComposer).toHaveBeenCalledWith({ paneId: 'p2:member', sessionKey: OTHER, text: '> First\n\n', block: true })
+})
+
+it('ignores the shortcut while focus is in a field outside the transcript, and stops listening on unmount', () => {
+  render(rig())
+  pick(answer().querySelector('p')!.firstChild!, 0, 5)
+  const field = document.createElement('input')
+  document.body.appendChild(field)
+  field.focus()
+  expect(requestAskInChat()).toBe(false)
+  field.remove()
+  act(() => root.unmount())
+  expect(action()).toBeUndefined()
+  expect(requestAskInChat()).toBe(false)
+  root = createRoot(container)
 })
 
 it('answers the window shortcut only while a selection is there, and Escape dismisses the action', () => {

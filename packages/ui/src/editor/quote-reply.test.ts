@@ -13,3 +13,6 @@ it('refuses an empty pick and never truncates a long one', () => {
   const long = 'x'.repeat(50_000)
   expect(quoteReply(long)).toBe(`> ${long}\n\n`)
 })
+it('turns line separators into newlines and drops bidi and tag characters', () => {
+  expect(quoteReply('a\u2028b\u061cc\u{e0041}')).toBe('> a\n> bc\n\n')
+})

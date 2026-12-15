@@ -62,3 +62,7 @@ export const handOverToComposer = async (
   }
   return received
 }
+
+/** A block (a quote) after a draft: a blank line between them, however the draft ends. */
+export const joinBlock = (draft: string, block: string): string =>
+  draft.length === 0 ? block : `${draft}${draft.endsWith('\n\n') ? '' : draft.endsWith('\n') ? '\n' : '\n\n'}${block}`

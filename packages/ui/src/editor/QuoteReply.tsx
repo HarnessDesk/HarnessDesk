@@ -8,10 +8,11 @@ import { useStore } from '../state/context'
 /** The parts of a turn that are messages: what was asked and what was answered. */
 const MESSAGE = '[data-part="prompt"], [data-part="answer"]'
 
-const insideMessage = (transcript: Element, node: Node | null): boolean => {
+/** The one message block a node sits in, when it is in one of this transcript's. */
+const messageOf = (transcript: Element, node: Node | null): Element | null => {
   const element = node instanceof Element ? node : node?.parentElement
-  const part = element?.closest(MESSAGE)
-  return Boolean(part && transcript.contains(part))
+  const part = element?.closest(MESSAGE) ?? null
+  return part && transcript.contains(part) ? part : null
 }
 
 /**
@@ -49,7 +50,9 @@ export const QuoteReply = ({ transcript, paneId, sessionKey }: {
       const host = transcript.current
       const selection = document.getSelection()
       const start = selection?.anchorNode ?? null, end = selection?.focusNode ?? null
-      if (!host || !selection || selection.isCollapsed || selection.rangeCount === 0 || !insideMessage(host, start) || !insideMessage(host, end)) {
+      // Both ends in the same block: a pick across blocks would carry the work between them.
+      const block = host ? messageOf(host, start) : null
+      if (!host || !selection || selection.isCollapsed || selection.rangeCount === 0 || !block || block !== messageOf(host, end)) {
         setPicked(one => one ? null : one)
         return
       }
@@ -57,6 +60,7 @@ export const QuoteReply = ({ transcript, paneId, sessionKey }: {
       if (!quoteReply(text)) { setPicked(null); return }
       setPicked({ text, rect: selection.getRangeAt(0).getBoundingClientRect() })
     }
+    const host = transcript.current
     const request = (event: Event): void => {
       const detail = (event as CustomEvent<{ handled: boolean }>).detail
       const host = transcript.current
@@ -67,9 +71,13 @@ export const QuoteReply = ({ transcript, paneId, sessionKey }: {
       detail.handled = quoteNow.current()
     }
     document.addEventListener('selectionchange', read)
+    // The action floats at the words; once the transcript moves it would float away from them.
+    const moved = (): void => setPicked(null)
+    transcript.current?.addEventListener('scroll', moved)
     window.addEventListener('harnessdesk:ask-in-chat', request)
     return () => {
       document.removeEventListener('selectionchange', read)
+      host?.removeEventListener('scroll', moved)
       window.removeEventListener('harnessdesk:ask-in-chat', request)
     }
   }, [transcript, id])

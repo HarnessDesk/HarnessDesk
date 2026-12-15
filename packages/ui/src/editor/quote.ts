@@ -74,8 +74,8 @@ export const quoteChangedLines = (
  */
 export const quoteReply = (picked: string): string | null => {
   const plain = picked
-    .replace(/\r\n?/g, '\n')
-    .replace(/[​-‏‪-‮⁠-⁤⁦-⁩﻿­]/g, '')
+    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(/[\u061c\u180e\ufff9-\ufffb\u{e0000}-\u{e007f}\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad]/gu, '')
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
     .replace(/^\n+|\s+$/g, '')
   return plain.trim() === '' ? null : `${plain.split('\n').map(line => `> ${line}`).join('\n')}\n\n`

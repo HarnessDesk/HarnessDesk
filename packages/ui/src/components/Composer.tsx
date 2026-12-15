@@ -1,3 +1,4 @@
+import { joinBlock } from '../lib/compose'
 import { isRecordConversation, RECORD_REASON } from '../lib/team-record'
 import { PromptLinkMarker } from './PromptLinkMarker'
 import {
@@ -1226,12 +1227,15 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       if (detail.text.length > 0) {
         recalled.current = null
         setText((current) =>
-          detail.replace || current.length === 0 ? detail.text
-            : `${current}${detail.block ? `${current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n'}` : '\n'}${detail.text}`,
+          detail.replace ? detail.text : detail.block ? joinBlock(current, detail.text)
+            : current.length === 0 ? detail.text : `${current}\n${detail.text}`,
         )
+        // Only reachable from a selection in the transcript, so the box is not mid-composition.
         if (detail.block) requestAnimationFrame(() => {
           const field = textarea.current
-          if (field) field.setSelectionRange(field.value.length, field.value.length)
+          if (!field) return
+          field.setSelectionRange(field.value.length, field.value.length)
+          field.scrollTop = field.scrollHeight
         })
       }
       // A message taken back out of the queue brings its chips with it;
