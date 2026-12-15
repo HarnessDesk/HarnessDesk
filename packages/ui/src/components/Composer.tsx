@@ -603,7 +603,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     return () => observer.disconnect()
   }, [text])
 
-  const files = useWorkspaceFiles(root, trigger.kind === 'file' ? trigger.query : null, activeRuntime) ?? NO_FILES
+  const files = useWorkspaceFiles(root, trigger.kind === 'file' ? trigger.query : null, activeRuntime, true)?.files ?? NO_FILES
 
   const commands = useComposerCommands(snapshot)
 

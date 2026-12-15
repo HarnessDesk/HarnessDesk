@@ -354,19 +354,23 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const [answerDraft, pendingAnswer] = useAnswerDraft(request)
   const { answers, typed, attachments, reading, submitting } = pendingAnswer
   const isQuestion = approval?.type === 'userInput'
+  const allowsAttachments = isQuestion && approval.questions.some(question => question.text)
   const questionRuntime = isQuestion && key && runtime.id === splitSessionKey(key).runtime ? runtime : null
-  const imageInput = questionRuntime?.capabilities.imageInput === true
+  const imageInput = allowsAttachments && questionRuntime?.capabilities.imageInput === true
   const steerAnswer = questionRuntime?.capabilities.steer === true
-  const fileRoot = isQuestion && key ? sessions.get(key)?.cwd : null
+  const fileRoot = allowsAttachments && key ? sessions.get(key)?.cwd : null
   const [attachmentView, setAttachmentView] = useState<{
     draft: typeof answerDraft
     view: 'files' | number
   } | null>(null)
   const attachmentModal = attachmentView?.draft === answerDraft ? attachmentView.view : null
+  const updateAnswerAttachments = useCallback<typeof answerDraft.updateAttachments>(change => {
+    if (request && store.getSnapshot().approvals.includes(request)) answerDraft.updateAttachments(change)
+  }, [answerDraft, request, store])
   const imageAttachments = useImageAttachments({
     acceptsImages: imageInput,
     agentName: runtime.presentation.name,
-    update: answerDraft.updateAttachments,
+    update: updateAnswerAttachments,
     onReading: answerDraft.changeReading,
     emptyDropMessage: fileRoot ? 'Only images can be dropped here. Use Attach to find a workspace file.' : 'Only images can be dropped here.',
   })
@@ -471,7 +475,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   }, [options, placementOf])
   /* A refusal can carry words where the approval offers one: the same deny
      the Escape key gives, then the reason as the person's next message. */
-  const denyOption = approval && (approval.type === 'command' || approval.type === 'permission')
+  const denyOption = approval && (approval.type === 'command' || approval.type === 'fileChange' || approval.type === 'permission')
     ? options.find(option => option.intent === 'deny')
     : undefined
 
@@ -542,6 +546,31 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       focusKey={approval.id}
       actions={actions}
       placement={placement}
+      beforeActions={reasoning && (
+        <Input
+          ref={reasonField}
+          data-slot="approval-deny-reason"
+          aria-label="Why you are denying this"
+          placeholder="Why not?"
+          maxLength={TYPED_ANSWER_MAX}
+          spellCheck
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape') {
+              // Back to the buttons, and nothing is answered: the card's own Escape is a deny.
+              event.preventDefault()
+              setReasoning(false)
+              setReason('')
+              scope.current?.closest<HTMLElement>('[data-slot="approval-card"]')?.focus()
+            } else if (event.key === 'Enter') {
+              event.preventDefault()
+              void submitReason()
+            }
+          }}
+        />
+      )}
       surfaceEvents={imageInput ? { ...imageAttachments.dragHandlers, onPaste: imageAttachments.onPaste } : undefined}
       /* A grant of browser access has no default answer: every answer is drawn alike (blind test K13). */
       emphasis={approval.type === 'permission' && approval.browser && approval.browser.kind !== 'handoff' ? 'even' : 'primary'}
@@ -553,31 +582,6 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               approval={approval}
               home={home ?? null}
               project={folder}
-            />
-          )}
-          {reasoning && (
-            <Input
-              ref={reasonField}
-              data-slot="approval-deny-reason"
-              aria-label="Why you are denying this"
-              placeholder="Why not?"
-              maxLength={TYPED_ANSWER_MAX}
-              spellCheck
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return
-                if (event.key === 'Escape') {
-                  // Back to the buttons, and nothing is answered: the card's own Escape is a deny.
-                  event.preventDefault()
-                  setReasoning(false)
-                  setReason('')
-                  scope.current?.closest<HTMLElement>('[data-slot="approval-card"]')?.focus()
-                } else if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void submitReason()
-                }
-              }}
             />
           )}
           {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
@@ -629,7 +633,13 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
                 <PaperclipIcon size={14} />Attach
               </Button>
             )}
-            {imageInput && <ImageAttachmentPicker picker={imageAttachments.picker} attach={imageAttachments.attach} />}
+            {imageInput && <ImageAttachmentPicker
+              key={answerDraft.pickerKey}
+              picker={imageAttachments.picker}
+              attach={async (picked, source) => {
+                if (store.getSnapshot().approvals.includes(request)) await imageAttachments.attach(picked, source)
+              }}
+            />}
             {imageInput && imageAttachments.dragging && <ImageAttachmentDropHint inline acceptsImages agentName={runtime.presentation.name} />}
             <ImageAttachmentTiles
               images={images}
@@ -640,12 +650,15 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
             />
             {files.length > 0 && (
               <ComposerChips>
-                {files.map(file => (
-                  <ComposerChip key={file.id} title={file.path} removeLabel={`Remove ${file.name}`}
-                    onRemove={() => answerDraft.updateAttachments(current => current.filter(entry => entry.id !== file.id))}>
-                    <FileIcon size={14} /><span className="min-w-0 truncate">{file.name}</span>
-                  </ComposerChip>
-                ))}
+                {files.map(file => {
+                  const name = sanitizeText(file.name)
+                  return (
+                    <ComposerChip key={file.id} title={sanitizeText(file.path)} removeLabel={`Remove ${name}`}
+                      onRemove={() => answerDraft.updateAttachments(current => current.filter(entry => entry.id !== file.id))}>
+                      <FileIcon size={14} /><span className="min-w-0 truncate">{name}</span>
+                    </ComposerChip>
+                  )
+                })}
               </ComposerChips>
             )}
             {reading > 0 && <Text role="meta" as="div" aria-live="polite">Reading images…</Text>}

@@ -114,6 +114,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   focused: boolean
   focusKey: string
   actions: readonly ApprovalDialogAction[]
+  beforeActions?: ReactNode
   /** Highlight an inspection action when reviewing a result. */
   dockPrimaryAction?: string
   review?: { disclosure: string; actionId: string; expanded: boolean; toggle: () => void }
@@ -129,6 +130,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   focused,
   focusKey,
   actions,
+  beforeActions,
   placement = 'overlay',
   emphasis = 'primary',
   dockPrimaryAction,
@@ -175,6 +177,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
         mark={icon && <span className={styles.icon}>{icon}</span>}
         aside={queue && <span className={styles.queue}>{queue}</span>}
         choicesSlot="approval-choices"
+        beforeActions={beforeActions}
         actions={visibleActions.map(action => (
           <Action key={action.id} action={action} size="sm"
             variant={action.id === act ? 'default' : even || action.placement === 'proceed' ? 'outline' : 'quiet'} />
@@ -228,6 +231,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
               <DecisionCardContent titleAs={DialogTitle} heading={title}
                 mark={icon && <span className={styles.icon}>{icon}</span>}
                 aside={queue && <span className={styles.queue}>{queue}</span>}
+                beforeActions={beforeActions}
                 actions={<>
                   {safe.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : undefined} />)}
                   {proceed.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : action.id === primaryProceed ? 'default' : 'quiet'} />)}

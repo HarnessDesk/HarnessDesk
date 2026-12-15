@@ -42,14 +42,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const mount = ({ steer = true, imageInput = true, cwd, approval = question, placement = 'docked' }: {
-  steer?: boolean; imageInput?: boolean; cwd?: string; approval?: typeof question; placement?: 'docked' | 'overlay'
+const mount = ({ steer = true, imageInput = true, cwd, status, approval = question, placement = 'docked' }: {
+  steer?: boolean; imageInput?: boolean; cwd?: string; status?: Session['status']; approval?: typeof question; placement?: 'docked' | 'overlay'
 } = {}) => {
   const store = new AppStore('ws://localhost:0/')
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   const feed = (event: Parameters<TransportEvents['onEvent']>[1]) => act(() => handlers.onEvent(RUNTIME, event))
   const runtime = { id: RUNTIME, capabilities: { steer, imageInput }, presentation: { name: 'Agent A' } } as RuntimeInfo
-  const sessions = cwd ? new Map([[KEY, { cwd } as Session]]) : new Map<SessionKey, Session>()
+  const sessions = cwd || status
+    ? new Map([[KEY, { cwd, status: status ?? { type: 'idle' }, turns: [] } as unknown as Session]])
+    : new Map<SessionKey, Session>()
   const getSnapshot = store.getSnapshot
   let snapshot = getSnapshot()
   let view = { ...snapshot, runtimes: [runtime], sessions }
@@ -165,16 +167,19 @@ it('retains a picked image through a failed answer and can retry by clicking Sen
   expect(sent()).toHaveLength(1)
 })
 
-it.each([true, false])('recovers a failed follow-up in its original composer (steer capability %s)', async steer => {
+it.each([true, false])('recovers a failed queue delivery in its original composer (steer capability %s)', async steer => {
   const { store, request, render } = mount({ steer })
   let refuse!: (error: Error) => void
-  request.mockImplementation(method => method === 'turn/steer' || method === 'turn/queue'
-    ? new Promise((_, reject) => { refuse = reject })
-    : Promise.resolve(null))
+  request.mockImplementation(method => {
+    if (method === 'turn/steer') return Promise.reject(Object.assign(new Error('No running turn'), { code: 'internal' }))
+    if (method === 'turn/queue') return new Promise((_, reject) => { refuse = reject })
+    return Promise.resolve(null)
+  })
   await readImage(() => transfer('paste', [imageFile()]))
   act(() => button('Wide').click())
   await act(async () => button('Send').click())
   render(OTHER)
+  expect(refuse).toBeTypeOf('function')
   await act(async () => refuse(new Error('Follow-up refused')))
   const [draft] = store.getSnapshot().recoverableDrafts.get(KEY) ?? []
   expect(draft).toMatchObject({ text: ANSWER_CONTEXT.text, attachments: [{ kind: 'image', name: IMAGE.name, path: IMAGE.url }] })
@@ -182,6 +187,65 @@ it.each([true, false])('recovers a failed follow-up in its original composer (st
   expect(store.getSnapshot().notices.some(notice => /attachments.*draft/i.test(notice.message))).toBe(true)
   const restored = store.restoreRecoverableDraft(KEY, draft!.id)
   expect(restored?.attachments[0]?.path).toBe(IMAGE.url)
+})
+
+it('queues once when steering is refused and needs no Restore draft when the queue accepts', async () => {
+  const { store, request, sent } = mount()
+  request.mockImplementation(method => method === 'turn/steer'
+    ? Promise.reject(Object.assign(new Error('No running turn'), { code: 'internal' }))
+    : Promise.resolve(null))
+  await readImage(() => transfer('paste', [imageFile()]))
+  act(() => button('Wide').click())
+  await act(async () => button('Send').click())
+  expect(sent()).toEqual(['turn/steer', 'turn/queue'].map(method => [
+    method, { runtime: RUNTIME, sessionId: SESSION, input: FOLLOW_UP },
+  ]))
+  expect(store.getSnapshot().recoverableDrafts.has(KEY)).toBe(false)
+})
+
+it('queues directly when the conversation is already idle', async () => {
+  const { sent } = mount({ status: { type: 'idle' } })
+  await readImage(() => transfer('paste', [imageFile()]))
+  act(() => button('Wide').click())
+  await act(async () => button('Send').click())
+  expect(sent().map(([method]) => method)).toEqual(['turn/queue'])
+})
+
+it('does not retry a steer with an unconfirmed outcome', async () => {
+  const { store, request, sent } = mount()
+  request.mockImplementation(method => method === 'turn/steer'
+    ? Promise.reject(new Error('The connection to HarnessDesk was lost.'))
+    : Promise.resolve(null))
+  await readImage(() => transfer('paste', [imageFile()]))
+  act(() => button('Wide').click())
+  await act(async () => button('Send').click())
+  expect(sent().map(([method]) => method)).toEqual(['turn/steer'])
+  expect(store.getSnapshot().recoverableDrafts.get(KEY)?.[0]?.detail).toContain('Check whether')
+})
+
+it('drops a picker result after its question is resolved and keeps the next picker usable', async () => {
+  const { feed, render } = mount()
+  const next = { ...question, id: approvalId('ask-2') }
+  const opened = container.querySelector<HTMLInputElement>('input[type="file"]')!
+  act(() => button('Attach').click())
+  feed({ type: 'approval/requested', approval: next })
+  feed({ type: 'approval/resolved', sessionId: SESSION, approvalId: question.id, resolution: { outcome: 'timedOut' } })
+  render()
+  const current = container.querySelector<HTMLInputElement>('input[type="file"]')!
+  expect(current).not.toBe(opened)
+
+  const chooseImage = (picker: HTMLInputElement, name: string) => {
+    Object.defineProperty(picker, 'files', { configurable: true, value: [imageFile(name)] })
+    picker.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const read = vi.spyOn(FileReader.prototype, 'readAsDataURL')
+  act(() => chooseImage(opened, 'late.png'))
+  expect(read).not.toHaveBeenCalled()
+  read.mockRestore()
+  expect(container.querySelector('img[alt="late.png"]')).toBeNull()
+
+  act(() => button('Attach').click())
+  await readImage(() => chooseImage(current, 'layout.png'))
 })
 
 it('keeps images on their own question through pane switches and clears them for the next request', async () => {
@@ -260,10 +324,21 @@ it('hides the control without supported content and leaves an image paste alone'
   })
 })
 
+it('offers no attachment or image paste on a card whose questions only accept choices', () => {
+  mount({ cwd: '/work', approval: { ...question, questions: question.questions.map(({ text: _, ...item }) => item) } })
+  expect(button('Wide')).toBeDefined()
+  expect(button('Attach')).toBeUndefined()
+  expect(container.querySelector('input[type="file"]')).toBeNull()
+  act(() => expect(transfer('paste', [imageFile()]).defaultPrevented).toBe(false))
+  act(() => expect(transfer('drop', [imageFile()]).defaultPrevented).toBe(false))
+})
+
 it('attaches a workspace file by reference when the runtime has no image input', async () => {
   const { request, sent } = mount({ cwd: '/work', imageInput: false, steer: false })
+  const name = '\x1b[31mlayout.pdf\x1b[0m'
+  const path = `/work/${name}`
   request.mockImplementation(method => Promise.resolve(method === 'workspace/files'
-    ? [{ path: '/work/layout.pdf', relativePath: 'layout.pdf', score: 1 }]
+    ? [{ path, relativePath: name, score: 1 }]
     : null) as ReturnType<typeof request>)
   act(() => button('Attach').click())
   expect(container.querySelector('input[type="file"]')).toBeNull()
@@ -272,10 +347,26 @@ it('attaches a workspace file by reference when the runtime has no image input',
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 110)) })
   const file = [...document.querySelectorAll('button')].find(node => node.textContent === 'layout.pdf')!
   act(() => file.click())
+  const chip = container.querySelector('[data-slot="composer-chip"]')
+  expect(chip?.textContent).toBe('layout.pdf')
+  expect(chip?.getAttribute('title')).toBe('/work/layout.pdf')
   expect(container.querySelector('button[aria-label="Remove layout.pdf"]')).toBeTruthy()
   act(() => button('Wide').click())
   await act(async () => button('Send').click())
   expect(sent()).toEqual([['turn/queue', { runtime: RUNTIME, sessionId: SESSION, input: [
-    ANSWER_CONTEXT, { type: 'mention', name: 'layout.pdf', path: '/work/layout.pdf' },
+    ANSWER_CONTEXT, { type: 'mention', name, path },
   ] }]])
+})
+
+it('announces a failed workspace search separately from an empty search', async () => {
+  const { request } = mount({ cwd: '/work' })
+  request.mockImplementationOnce(() => Promise.reject(new Error('Search refused')))
+  act(() => button('Attach').click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 110)) })
+  expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe('File search failed.')
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a workspace file"]')!
+  request.mockImplementationOnce(() => Promise.resolve([]) as ReturnType<typeof request>)
+  type(search, 'missing')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 110)) })
+  expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe('No matching files.')
 })

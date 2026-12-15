@@ -77,7 +77,7 @@ describe('the queue in the store', () => {
         text: 'keep this', attachments: [{ name: 'spec.md', path: '/w/spec.md', kind: 'file' }], detail: message,
       }))
       await expect(store.steer([{ type: 'text', text: 'keep this' }], KEY, onFailure)).resolves.toBe(false)
-      expect(onFailure).toHaveBeenCalledExactlyOnceWith(reason)
+      expect(onFailure).toHaveBeenCalledExactlyOnceWith(reason, false)
       expect(store.getSnapshot().notices).toHaveLength(0)
       window.dispatchEvent(new Event('pagehide'))
       const reopened = new AppStore('ws://localhost:0/')

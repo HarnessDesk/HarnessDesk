@@ -116,6 +116,25 @@ it('offers the action only where the approval has a deny option', () => {
   expect(reasonButton()).toBeUndefined()
 })
 
+it.each([
+  ['command', command, 'rm -rf build && npm run build'],
+  ['file change', { ...command, type: 'fileChange', changes: [], reason: 'Write the report' }, 'Write the report'],
+  ['permission', { ...command, type: 'permission', summary: 'Run the build', reason: 'Check the generated report' }, 'Check the generated report'],
+] as const)('places the focused reason after the %s request and just above its buttons', (_kind, approval, detail) => {
+  mount(approval as Approval)
+  reveal()
+
+  const input = field()!
+  const evidence = container.querySelector('[data-part="decision-evidence"]')!
+  const actions = container.querySelector('[data-part="decision-actions"]')!
+  const bodyText = [...evidence.querySelectorAll('p, pre')].find(node => node.textContent === detail)!
+  expect(evidence.textContent).toContain(detail)
+  expect(bodyText.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(evidence.contains(input)).toBe(false)
+  expect(input.nextElementSibling).toBe(actions)
+  expect(document.activeElement).toBe(input)
+})
+
 it('denies, then queues the reason as the person\'s own words, once, only after the deny resolves', async () => {
   let resolve!: (value: { ok: boolean }) => void
   const store = mount(command, () => new Promise(done => { resolve = done }))

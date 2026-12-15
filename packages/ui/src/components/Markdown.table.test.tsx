@@ -75,6 +75,16 @@ describe('tables in prose', () => {
     expect(copyButton()).toBeNull()
   })
 
+  it('keeps the copy control outside the table’s horizontal scroll area', () => {
+    render(TABLE)
+    const plate = container.querySelector('[data-table-block]')!
+    const scroll = plate.querySelector('[data-table-scroll]')!
+    expect(scroll).toBeTruthy()
+    expect(scroll.firstElementChild).toBe(plate.querySelector('table'))
+    expect(scroll.contains(copyButton())).toBe(false)
+    expect(copyButton()?.parentElement?.nextElementSibling).toBe(scroll)
+  })
+
   it('copies tab-separated text and the table markup together', async () => {
     render(TABLE)
     await click()

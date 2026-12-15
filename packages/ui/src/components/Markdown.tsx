@@ -124,7 +124,6 @@ const renderTables = (html: string): string => {
         title="Copy table"
         aria-label="Copy this table"
         data-copy-table=""
-        className={styles.codeCopy}
       >
         <CopyIcon size={13} />
       </Button>,
@@ -132,8 +131,12 @@ const renderTables = (html: string): string => {
     const copy = copyMarkup.content.firstElementChild
     if (!(copy instanceof HTMLButtonElement)) continue
     header.append(copy)
+    const scroll = document.createElement('div')
+    scroll.className = styles.tableScroll!
+    scroll.dataset.tableScroll = ''
     table.replaceWith(plate)
-    plate.append(header, table)
+    scroll.append(table)
+    plate.append(header, scroll)
   }
   return template.innerHTML
 }

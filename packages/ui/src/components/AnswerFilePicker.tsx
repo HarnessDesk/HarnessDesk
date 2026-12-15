@@ -13,7 +13,8 @@ export const AnswerFilePicker = ({ root, runtime, onFile, onImages, onClose }: {
   onClose: () => void
 }) => {
   const [query, setQuery] = useState('')
-  const files = useWorkspaceFiles(root, query, runtime)?.filter(file => file.kind !== 'directory')
+  const result = useWorkspaceFiles(root, query, runtime)
+  const files = result?.files?.filter(file => file.kind !== 'directory')
   return (
     <Dialog
       title="Attach to your answer"
@@ -40,6 +41,7 @@ export const AnswerFilePicker = ({ root, runtime, onFile, onImages, onClose }: {
             />
           ))}
         </Rows>
+        {result?.files === null && <Text role="meta" aria-live="polite">File search failed.</Text>}
         {files?.length === 0 && <Text role="meta" aria-live="polite">No matching files.</Text>}
       </FormStack>
     </Dialog>

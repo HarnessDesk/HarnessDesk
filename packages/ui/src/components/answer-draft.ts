@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { type Approval, type SessionKey } from '@harnessdesk/protocol'
+import { currentTurn, isBusy, type Approval, type SessionKey } from '@harnessdesk/protocol'
 import { sanitizeText } from '../lib/sanitize'
 import type { DraftAttachment } from '../state/drafts'
 import type { PendingApproval } from '../state/snapshot'
@@ -16,7 +16,11 @@ type QuestionDraft = {
   submitting: boolean
 }
 
+let nextPickerKey = 0
+
 class AnswerDraft {
+  // A replacement request must get a different native input, even if its approval ID is reused.
+  readonly pickerKey = ++nextPickerKey
   #value: QuestionDraft = { answers: {}, typed: {}, attachments: [], reading: 0, submitting: false }
   #listeners = new Set<() => void>()
 
@@ -86,7 +90,10 @@ export const submitQuestionAnswer = async (
 ): Promise<void> => {
   const pending = draft.getSnapshot()
   if (pending.submitting || (!cancel && answerSendBlocked(approval, pending, imageInput))) return
-  if (!store.getSnapshot().approvals.includes(request)) return
+  const snapshot = store.getSnapshot()
+  if (!snapshot.approvals.includes(request)) return
+  const askingSession = snapshot.sessions.get(key)
+  const askingTurn = askingSession && currentTurn(askingSession)?.id
   draft.update({ submitting: true })
   const { answers, typed, attachments } = pending
   const text = typedToSend(approval, typed)
@@ -100,12 +107,20 @@ export const submitQuestionAnswer = async (
   if (cancel || attachments.length === 0) return
   const followUp = followUpText(approval)
   const input = [{ type: 'text' as const, text: followUp }, ...attachments.map(fileOrImageContent)]
-  if (steer ? await store.steer(input, key) : await store.queue(input, key)) return
+  const session = store.getSnapshot().sessions.get(key)
+  let canQueue = true
+  if (steer && (!session || (isBusy(session) && currentTurn(session)?.id === askingTurn))) {
+    if (await store.steer(input, key, (_message, refused) => { canQueue = refused })) return
+  }
+  if (canQueue && await store.queue(input, key)) return
   store.addRecoverableDraft(key, {
     text: followUp,
     attachments,
-    detail: 'Restore the attachments from your answer to the composer.',
+    detail: canQueue ? 'Restore the attachments from your answer to the composer.'
+      : 'Check whether your attachments arrived before sending them again.',
     reason: 'refused',
   })
-  store.notice('warning', 'Your answer was sent. Its attachments are available in the composer’s recoverable drafts.')
+  store.notice('warning', canQueue
+    ? 'Your answer was sent. Its attachments are available in the composer’s recoverable drafts.'
+    : 'Your answer was sent. Check whether its attachments arrived before restoring them from the composer.')
 }

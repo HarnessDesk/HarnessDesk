@@ -6187,9 +6187,11 @@ class AcpSession implements AgentSession {
   #turnPrefix = 'turn-'
 
   finishReplay(loaded: AcpNewSessionResult, replayed = true): void {
-    if (!replayed) {
-      this.#partialHistory = true
-      this.#turnPrefix = `turn-r${Date.now().toString(36)}-`
+    if (!replayed) this.#partialHistory = true
+    // A load with no turns has no numbering to continue. Give new turns
+    // their own IDs so they cannot replace ones the desk already holds.
+    if (!replayed || (!this.#currentTurn && this.#turns.length === 0)) {
+      this.#turnPrefix = `turn-r${randomUUID()}-`
     }
     // Close the trailing history turn, then adopt whatever the load declared.
     const open = this.#currentTurn

@@ -10577,14 +10577,16 @@ export class AppStore {
   async steer(
     input: readonly UserContent[],
     key = this.#snapshot.activeSessionKey,
-    onFailure?: (message: string) => void,
+    onFailure?: (message: string, refused: boolean) => void,
   ): Promise<boolean> {
     if (!key) return false
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/steer', { ...address(key), input }))
       return true
     } catch (error) {
-      if (onFailure) onFailure(describe(error))
+      // Only a reply from the host confirms a refusal. A dropped connection
+      // may have taken a successful reply with it.
+      if (onFailure) onFailure(describe(error), typeof (error as { code?: unknown } | null)?.code === 'string')
       else this.resultNotice('error', describe(error))
       return false
     }

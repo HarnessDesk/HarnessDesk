@@ -1102,7 +1102,8 @@ descriptions call the process a runtime, whether or not a saved Agent role was s
 Customize batch-install previews count runtime targets for both skills and MCP servers.
 
 A table in a reply carries the same small copy button a code block has, titled
-**Copy table**, at the right of a quiet row above it. It puts the table on the
+**Copy table**, aligned with the table’s right edge. The button stays in view
+when a wide table scrolls sideways. It puts the table on the
 clipboard as tab-separated text, header first, so a spreadsheet gets cells, and
 as the table's own sanitized HTML, so a rich editor gets a table; where only
 plain text can be written it is the tab-separated text alone. The icon turns to
@@ -1381,7 +1382,8 @@ summary says where it got, for the reader who did not watch.
 record, and backups keep it restorable. Reopening a conversation shows what
 happened even when the backend forgot: Cursor keeps nothing readable, and ACP
 replay is lossy. A prompt with several content blocks replays as one message,
-not one turn per block. When the agent can name its source file, an unchanged
+not one turn per block. Reopening without a replay keeps the transcript already
+on the desk and adds new turns after it. When the agent can name its source file, an unchanged
 record opens from the local copy; a changed record is read again and folded
 into it. If that record is gone or cannot be read by the agent, the transcript
 says **HarnessDesk’s copy** in one quiet line at the top.
@@ -1402,14 +1404,17 @@ the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
 
-**Attach** on the question card lets you choose an image or find a workspace
-file where the conversation supports it. You can also paste or drop images
-onto the card, preview them and remove them before sending. Choose or type an
-answer first. The attachments follow in one message naming the question,
-added to the running turn where possible and queued otherwise. If the answer
-fails, the attachments stay on the card. If the follow-up fails, use
-**Restore** in that conversation’s composer to get the message and its
-attachments back.
+**Attach** is available on cards that accept a typed answer. Choose an image
+or find a workspace file where the conversation supports it. You can also
+paste or drop images onto the card, preview them and remove them before
+sending. An image picked after its question closes is discarded. The file
+picker reports a failed search separately from an empty result. Choose or
+type an answer first. The attachments follow in one message naming the
+question. It goes to the running turn when accepted there and through the
+queue when the turn has ended or refuses it. If the answer fails, the
+attachments stay on the card. If queueing fails, use **Restore** in that
+conversation’s composer to get the follow-up back. If steering was
+unconfirmed, check whether the attachments arrived before restoring them.
 
 ### The browser's questions
 
@@ -1525,6 +1530,9 @@ checks and reviews continue, and nothing outside is attributed. **Take the
 branch back** uses the existing reclaim decision, bound to the observed head.
 
 ## The composer
+
+Type `@` to find a workspace file. While a refined search is pending, the
+previous results stay available and Enter still selects the highlighted file.
 
 **Agent names a role; Runtime names the program that runs a conversation.**
 The composer chooses a Runtime. A conversation seated as an Agent keeps the
@@ -1721,9 +1729,10 @@ in [extending.md](extending.md).
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
-- A command or permission approval that offers a refusal also offers **Deny with
-  a reason…** beside Deny (no number key). It opens one field in the card: Enter
-  with words answers with the same refusal Deny gives, then adds **I declined
+- A command, file change or permission approval that offers a refusal also
+  offers **Deny with a reason…** beside Deny (no number key). The field opens
+  below the request and above the buttons. Enter with words answers with the
+  same refusal Deny gives, then adds **I declined
   that: <reason>** as the person's next message, on the conversation's queue
   when a turn is running, so it stays visible and editable there. Enter on an
   empty field is plain Deny; Escape closes the field and answers nothing; keys
