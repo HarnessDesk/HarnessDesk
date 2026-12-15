@@ -50,7 +50,7 @@ import { HoldingMessagesChip, RoomMessagesHeld } from './RoomMessaging'
 import { ComposerNoticeStack } from '../design'
 import { mainNoticeHost } from '../state/workbench'
 import { draftIdOf } from '../state/snapshot'
-import { availableCommands, matchCommands, type CommandDefinition } from '../state/commands'
+import { availableCommands, matchCommands, typedCommand, type CommandDefinition } from '../state/commands'
 import { contributionsHere, scopeHere } from '../lib/contributions'
 import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-history'
 import { answerEscape } from '../lib/overlays'
@@ -803,12 +803,11 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // happens to start with a slash — and that holds however the draft is
     // submitted. The send button must not deliver to the agent what the
     // Enter key would have run locally.
-    const inline = /^\/(\S+)\s+(.*)$/s.exec(text.trim())
-    const inlineCommand = inline ? commands.find((entry) => entry.name === inline[1]) : undefined
-    if (inline && inlineCommand && inlineCommand.kind.type === 'action') {
+    const inline = typedCommand(text, commands)
+    if (inline) {
       setText('')
       setTrigger({ kind: 'none' })
-      void inlineCommand.kind.run(store, inline[2] ?? '')
+      void inline.run(store, inline.argument)
       return
     }
 

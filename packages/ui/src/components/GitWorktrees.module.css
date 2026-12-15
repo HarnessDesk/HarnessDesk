@@ -72,11 +72,6 @@
   flex-wrap: wrap;
 }
 
-.askWhat {
-  flex: 1 1 200px;
-  min-width: 0;
-}
-
 .ask input {
   flex: 1 1 200px;
   min-width: 0;

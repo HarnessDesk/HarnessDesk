@@ -12777,16 +12777,22 @@ export class AppStore {
       return destinationOf(view.kind === 'conversation' || view.kind === 'room' ? view : { kind: 'conversation', session: null })
     }, next.leadAvailable)
     if (navigation !== next.workbench.navigation) next.workbench = { ...next.workbench, navigation }
-    // A first message is pending only until its conversation shows a turn —
-    // or can no longer show one: the conversation was closed or removed, it
-    // failed, or it ran and went quiet again with nothing to show. Each of
-    // those has its own word in the pane; "Starting the session…" never
-    // outlasts them.
+    // A first message is pending only until its conversation shows it — a
+    // turn holding the message, or one that has finished — or can no longer
+    // show one: the conversation was closed or removed, it failed, or it ran
+    // and went quiet again with nothing to show. Each of those has its own
+    // word in the pane; "Starting the session…" never outlasts them.
+    //
+    // A turn the agent has only opened is not enough: it arrives before its
+    // message does, and with nothing in it the pane fell back to the empty
+    // welcome, so the message sent vanished while the turn ran and came back
+    // only with the transcript (mara-47).
     if (patch.sessions && next.firstSends.size > 0) {
       const arrived = [...next.firstSends.keys()].filter(key => {
         const session = next.sessions.get(key)
         if (!session || session.status.type === 'error') return true
-        if (session.turns.some(turn => !isNoticeTurn(turn))) return true
+        if (session.turns.some(turn => !isNoticeTurn(turn)
+          && (turn.status !== 'inProgress' || turn.items.some(item => item.type === 'userMessage')))) return true
         return session.status.type === 'idle' && this.#snapshot.sessions.get(key)?.status.type === 'active'
       })
       if (arrived.length > 0) {

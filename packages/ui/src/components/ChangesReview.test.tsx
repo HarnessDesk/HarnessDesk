@@ -147,6 +147,37 @@ describe('the review workspace', () => {
     } finally { request.mockImplementation(answer) }
   })
 
+  it('says it is reading until Git answers, never that the folder is no repository (mara-46, kenji-48)', async () => {
+    let answerStatus: (value: unknown) => void = () => {}
+    request.mockImplementation((method: string) => method === 'git/status'
+      ? new Promise(resolve => { answerStatus = resolve })
+      : Promise.resolve({ diff: TREE_DIFF }))
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.querySelector('[role="status"]')?.textContent).toContain('Reading the working tree…')
+      expect(container.textContent).not.toContain('not a git repository')
+      expect(container.textContent).not.toContain('0 files')
+      await act(async () => { answerStatus(STATUS) })
+      await flush()
+      expect(container.textContent).not.toContain('Reading the working tree')
+      expect(container.textContent).toContain('2 files')
+    } finally { request.mockImplementation(answer) }
+  })
+
+  it('still says a folder that is no repository is none, once Git has said so', async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') throw new Error('not a git repository')
+      return { diff: '' }
+    })
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.textContent).toContain('This folder is not a git repository')
+      expect(container.textContent).not.toContain('Reading the working tree')
+    } finally { request.mockImplementation(answer) }
+  })
+
   it('shows what the conversation committed on its branch when the tree is clean', async () => {
     // Blind test round 3, G4: the agent committed its edit and the review page said "No changes yet".
     const base = 'a'.repeat(40)
@@ -168,6 +199,8 @@ describe('the review workspace', () => {
       expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/w', from: base, to: head })
       // A clean tree under committed work offers the way back too, at the page's head (M8).
       expect(container.textContent).toContain('No uncommitted changes.')
+      // The count is the list's: one committed file, not "0 files" beside it (kenji-47).
+      expect(container.querySelector('[data-slot="summary-list"]')?.textContent).toContain('1 file · 1 committed, 0 uncommitted')
       const back = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(button => button.textContent === 'Back to the conversation')
       expect(back).toBeTruthy()
       act(() => back!.click())
@@ -808,4 +841,35 @@ describe('a review over a conversation waiting on the person', () => {
     await flush()
     expect(container.textContent).not.toContain('waiting for your answer')
   })
+})
+
+/* A clean tree while the agent works said only "No changes yet", and the word
+   that the agent was working came only once an edit row existed (mara-41, round 3). */
+it('says the agent is working over a clean tree while a turn runs', async () => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
+  const session = { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: '/w', status: { type: 'active' }, turns: [{ id: 't1', status: 'inProgress', items: [] }] } as unknown as Session
+  const snapshot: AppSnapshot = { ...emptySnapshot(), workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'], activeSessionKey: key, sessions: new Map([[key, session]]) }
+  const ask = vi.fn(async (method: string) => {
+    if (method === 'git/status') return { ...STATUS, headSha: 'b'.repeat(40), files: [] }
+    if (method === 'session/reviewBase') return { sha: 'b'.repeat(40), source: 'recorded' }
+    if (method === 'git/isAncestor') return { ancestor: true }
+    return { diff: '' }
+  })
+  const store = {
+    subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: ask }, openFile: vi.fn(), notice: vi.fn(), selectWork: () => true, focusView: vi.fn(),
+  } as unknown as AppStore
+  await act(async () => {
+    root.render(
+      <StoreProvider store={store}>
+        <TopBarProvider>
+          <DestinationPageScope owner="destination:changes-review" active>
+            <ChangesReview root="/w" returnTo={{ kind: 'conversation', session: key }} />
+          </DestinationPageScope>
+        </TopBarProvider>
+      </StoreProvider>,
+    )
+  })
+  await flush(); await flush()
+  expect(container.textContent).toContain('No changes yet')
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('The agent is working. Each edit it makes shows here as it lands.')
 })

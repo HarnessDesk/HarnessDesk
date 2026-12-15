@@ -13,6 +13,23 @@ export const indexedSessionLabel = (
   fallback?: string,
 ): string => sessionLabel(indexed.title ?? live?.title, live?.preview ?? indexed.preview, fallback)
 
+/** Where the agents and the host cut a conversation's first ask for its preview. */
+export const OPENING_CAP = 120
+
+/**
+ * A label cut at the preview's cap ends mid-word with nothing to say so
+ * ("…starting fr"): a list that draws it on one line hides that behind its
+ * own ellipsis, but a heading that wraps it whole shows the cut as if it were
+ * the end (kenji-45). This ends such a label at its last whole word, with an
+ * ellipsis; a shorter one is left as it is.
+ */
+export const markOpeningCut = (label: string): string => {
+  if (label.length < OPENING_CAP) return label
+  const space = label.lastIndexOf(' ')
+  const kept = space > OPENING_CAP / 2 ? label.slice(0, space) : label
+  return `${kept.replace(/[\s,.;:–—-]+$/u, '')}…`
+}
+
 /**
  * Numbers for conversations in one list whose label repeats an earlier one's.
  *

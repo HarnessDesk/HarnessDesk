@@ -32,7 +32,7 @@ export const TerminalShellTabs = ({
       onValueChange={(next) => onValueChange(String(next))}
       className="min-w-0 flex-1 gap-0"
     >
-      <TabsList aria-label="Terminal shells" variant="line" className="max-w-full overflow-x-auto">
+      <TabsList aria-label="Terminal shells" variant="line" scrollable>
         {tabs.map((tab) => (
           <DockPanelTab
             key={tab.id}

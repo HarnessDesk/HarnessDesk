@@ -58,6 +58,9 @@ export const DiffFilesView = ({ files, wrap, preferences, locationForPath }: { f
           <Button variant="ghost" size="sm" className={`${styles.path} ${locationForPath ? styles.constrained : ''}`} onClick={() => toggle(file.path)} aria-expanded={open} title={file.path}>
             <ChevronIcon size={12} style={{ transform: open ? 'rotate(90deg)' : undefined }} /><span className={styles.pathText}>{file.path || 'Patch'}</span>
           </Button>
+          {/* The file's own header says what happened to it too: with one file there is no list
+              above, and an edited file read as a bare name beside its counts (V1/K4, round 3). */}
+          <Chip className={styles.location} tone="neutral" size="sm">{fileDiffState(file.diff)}</Chip>
           {locationChip(file.path)}<ToolbarGap /><span className={styles.counts}><span className={styles.add}>+{count.added}</span> <span className={styles.remove}>−{count.removed}</span></span>
         </PatchHeader>
         {open && <DiffView diff={file.diff} preferences={prefs} options={false} />}

@@ -125,6 +125,9 @@ const LANE_CAP = 10
 
 const OVERSCAN = 12
 
+/** Ref pills a history row shows before it counts the rest. */
+const ROW_CHIPS = 2
+
 /** Padding between the last lane and the description. */
 const GUTTER_PAD = 10
 
@@ -1929,6 +1932,11 @@ const CommitRow = ({
   onMenu: (event: ReactMouseEvent) => void
 }) => {
   const chips = refChips(commit.refs, remotes)
+  // The row's width belongs to its subject. A commit several branches share
+  // filled a narrow row with pills, the last one clipped and no subject left
+  // (mara-49): two pills, and the rest counted, their names on hover.
+  const shown = chips.slice(0, ROW_CHIPS)
+  const rest = chips.slice(ROW_CHIPS)
   const merge = commit.parents.length > 1
   return (
     <div
@@ -1949,7 +1957,12 @@ const CommitRow = ({
         {row && gutter > 0 && <GitGraph row={row} lanes={lanes} rowHeight={ROW} laneWidth={LANE_W} className={styles.graph} />}
       </span>}
       <span role="gridcell" className={styles.subject}>
-        {chips.map((chip) => <RefChip key={`${chip.kind}-${chip.name}`} chip={chip} short />)}
+        {shown.map((chip) => <RefChip key={`${chip.kind}-${chip.name}`} chip={chip} short />)}
+        {rest.length > 0 && (
+          <Chip size="sm" tone="neutral" className={styles.chip} title={rest.map((chip) => chip.name).join('\n')}>
+            +{rest.length}
+          </Chip>
+        )}
         {/* desk: tertiary/medium → secondary/normal, restore merge subjects as sentences */}
         <Text role="row" ink={merge ? 'secondary' : undefined} weight={merge ? 'normal' : undefined} className={styles.subjectText} title={commit.subject}>
           {commit.subject}
@@ -2353,7 +2366,9 @@ const CommitDetail = ({
           dragging.current = false
         }}
       />
-      <ToolPaneBar variant="tools" className={styles.detailHead}>
+      {/* One line: the bar's own wrap put Close under the title, on the left
+          (kenji-66). The title gives way, never the button. */}
+      <ToolPaneBar variant="tools" className={cn(styles.detailHead, 'flex-nowrap')}>
         <CommitIcon size={13} />
         <Text role="meta"><CodeText as="code">{shortSha(sha)}</CodeText></Text>
         <Text role="row" className={styles.detailTitle}>{subject}</Text>
