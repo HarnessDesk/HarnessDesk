@@ -27,7 +27,7 @@ for (const theme of WALL_THEMES) {
         // The composer's New worktree, said the same way here: never the project's own branch.
         const facts = body.getByLabel('Workspace facts', { exact: true })
         await expect(facts.locator('[data-slot="chip"]').first()).toHaveText('new worktree')
-        await expect(facts).toContainText('New branch from main')
+        await expect(facts).toContainText('New branch')
       } else {
         await expect(body.getByRole('region', { name: 'Sub-agents', exact: true })).toContainText(state === 'active' ? '1 working · 2 done' : '3 done')
         const plan = body.locator('[data-slot="checklist-item"]')

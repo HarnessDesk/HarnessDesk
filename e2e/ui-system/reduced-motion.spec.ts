@@ -158,7 +158,7 @@ test('a scripted transcript jump lands in the same task with motion reduced', as
   expect(read.top).toBeLessThan(before)
 })
 
-test('a focused row yields its fixed priority slot immediately before the next frame', async ({ page }) => {
+test('a focused row makes room for its action at once, before the next frame', async ({ page }) => {
   await page.goto('/preview.html')
   const row = page.locator('[data-frame-id="sidebar-column"] [data-region="session-row"] [data-left-row]').filter({
     has: page.locator(`button[aria-label="Actions for ${label}"]`),
@@ -197,12 +197,12 @@ test('a focused row yields its fixed priority slot immediately before the next f
       laterVisibility: { mark: getComputedStyle(mark).visibility, action: getComputedStyle(action).visibility },
       title: node.querySelector<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')!.title, started }
   })
-  // The mark yields at once, without moving its slot or losing the checkout fact.
+  // The mark steps beside the action at once, with no slide, and the row keeps the checkout fact.
   expect(read.restingVisibility).toEqual({ mark: 'visible', action: 'hidden' })
-  expect(read.firstVisibility).toEqual({ mark: 'hidden', action: 'visible' })
+  expect(read.firstVisibility).toEqual({ mark: 'visible', action: 'visible' })
   expect(read.laterVisibility).toEqual(read.firstVisibility)
   expect(read.first).toEqual(read.later)
-  expect(read.later).toEqual(read.resting)
+  expect(read.later).toEqual({ ...read.resting, left: read.resting.left - 24, right: read.resting.right - 24 })
   expect(read.title).toContain('Worktree')
   expect(read.title).toContain('chore/settings-audit')
   expect(read.title).toContain('This folder no longer exists.')

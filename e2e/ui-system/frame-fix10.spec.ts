@@ -1,5 +1,6 @@
 import { selectFrameTab } from './frame-actions'
 import { expect, test, type Page } from '@playwright/test'
+import { choosePage } from './page-choice'
 import { installFramePreviewFixture, setFrameLook } from './frame-preview-fixture'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
@@ -15,13 +16,13 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
   for (const [item0, theme] of (['light', 'dark'] as const).entries()) test(`FIX10 partly read spend agrees across ranges and keeps rowless days unknown [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix10-ledger=partial', theme)
-    await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
+    await choosePage(page, 'Measure', 'Cost')
     await page.getByRole('button', { name: 'Usage details', exact: true }).click()
     const cost = page.getByRole('region', { name: 'Usage by day', exact: true })
     await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Last 7 days' })).toContainText('$23.09')
     await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Last 7 days' })).toContainText('3 of 7 days with history')
     await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Today' })).toContainText('No record yet')
-    await page.getByRole('combobox', { name: 'How far back', exact: true }).selectOption('7')
+    await choosePage(page, 'How far back', '7d')
     await expect(cost.locator('[data-slot="chart-title"]').first()).toHaveText('$23.09')
     await expect(cost).toContainText('3 of 7 days with usage')
     await expect(cost.locator('[data-slot="stat"]').filter({ hasText: 'Today' })).toContainText('No record yet')
@@ -63,7 +64,7 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
     await openFrame(page, 'frame-wall=dashboard&frame-view=activity&frame-empty-usage=1', theme)
     const activity = page.getByRole('region', { name: 'When it ran', exact: true })
     await expect(activity.locator('[data-slot="stat-label"]')).toHaveText(['Tokens', 'Days with records'])
-    await page.getByRole('combobox', { name: 'Show by', exact: true }).selectOption('hour')
+    await choosePage(page, 'Show by', 'By hour')
     await expect(activity.locator('[data-slot="stat-label"]')).toHaveText(['Tokens, last 12 months', 'Days with records'])
 
 

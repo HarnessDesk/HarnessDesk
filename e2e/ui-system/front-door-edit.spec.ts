@@ -47,16 +47,16 @@ test('New Team starts an edit-only writer automatically and asks the person to p
       }
     }
     await photograph('after')
-    // An explicit incompatible choice stays selectable and explains its fix
-    // next to the row, rather than silently substituting the automatic winner.
+    // A runtime that cannot hold this access is listed with the reason, and cannot be chosen.
     await configureWriter.click()
     await writer.click()
-    await page.getByRole('menuitemradio', { name: 'Scripted reviewer', exact: true }).click()
-    await expect(dialog).toContainText('Scripted reviewer cannot enforce editing and local commits without publishing. Choose another runtime that supports this access.')
-    await expect(dialog.locator('#team-start-reason')).toContainText('Scripted reviewer cannot enforce editing')
-    await expect(dialog.getByRole('button', { name: 'Start Team', exact: true })).toBeDisabled()
-    if (await configureWriter.getAttribute('aria-expanded') === 'true') await configureWriter.click()
+    const refused = page.getByRole('menuitemradio', { name: /^Scripted reviewer/ })
+    await expect(refused).toContainText('Cannot enforce editing and local commits without publishing')
+    await expect(refused).toHaveAttribute('aria-disabled', 'true')
     await photograph('refused-edit')
+    await page.keyboard.press('Escape')
+    await expect(refused).toHaveCount(0)
+    await configureWriter.click()
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.getByRole('button', { name: 'More ways to start', exact: true }).click()
     await page.getByRole('menuitem', { name: /^New Team/ }).click()

@@ -75,8 +75,8 @@ try {
         const openedDetails = !(await branch.isVisible())
         if (openedDetails) await details.click()
         await expect(branch).toBeVisible()
-        // A branch is said whole and wraps; nothing in the middle is cut out.
-        await expect(branch).toHaveText(TEMPLATE_PUBLISH_BRANCH)
+        // A draft goes to a worktree of its own, so its branch is the one still to be cut, never the open project's.
+        await expect(branch).toHaveText('New branch')
         await expect(row.locator('[data-slot="middle-truncate"]')).toHaveCount(0)
         expect(await branch.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
         if (openedDetails) await details.click()
@@ -347,7 +347,7 @@ try {
         assert.deepEqual(rendererErrors, [], 'the contest renderer had no uncaught errors')
         continue
       }
-      await observe(cards => cards.filter(one => one.role === (template === 'comparison' ? 'competitor' : 'fixer') && one.state === 'claimed').length === (template === 'comparison' ? 2 : 1), 'writers seated')
+      await observe(cards => cards.filter(one => one.role === (template === 'comparison' ? 'competitor' : 'writer') && one.state === 'claimed').length === (template === 'comparison' ? 2 : 1), 'writers seated')
       await tab('Overview')
       await expect(page.getByText('Working', { exact: true }).first()).toBeVisible()
       await photograph('04-writing-overview')
@@ -478,7 +478,7 @@ try {
         await expect(attempt).toContainText(published.headRefOid.slice(0, 7))
         await attempt.click()
         await expect(reviewDialog.getByRole('button', { name: 'Review again', exact: true }), 'the published head is already reviewed').toHaveCount(0)
-        await reviewDialog.getByRole('radio', { name: 'merged', exact: true }).click()
+        await reviewDialog.getByRole('radio', { name: /^Approve and merge/ }).click()
         const confirmMerged = reviewDialog.getByRole('button', { name: 'I merged it', exact: true })
         await expect(confirmMerged).toBeEnabled()
         await confirmMerged.click()
@@ -491,7 +491,7 @@ try {
       await observe((cards, execution) => execution.state === 'settled' && cards.every(one => one.state === 'done'), 'template completed')
       await tab('Overview')
       await completedSeats()
-      await expect(page.locator('[data-slot="run-ending"]')).toContainText('Nothing waits.')
+      await expect(page.locator('[data-slot="run-ending"]')).toContainText('Every step finished.')
       await expect(page.getByText('Needs you', { exact: true })).toHaveCount(0)
       await expect(page.getByText('Not confirmed', { exact: true })).toHaveCount(0)
       if (template === 'fix-and-review') {

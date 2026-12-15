@@ -362,20 +362,24 @@ it('labels Project usage’s range, restores it and resets it on a project switc
   const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot, loadUsage: vi.fn(async () => {}), refreshUsage: vi.fn(async () => {}), ledger: vi.fn(async () => null), readUsageInsight, openGoal: vi.fn() } as unknown as AppStore
   await act(async () => { root.render(<StoreProvider store={store}><Usage view="projects" /></StoreProvider>); await Promise.resolve() })
   const span = () => { const query = readUsageInsight.mock.calls.at(-1)![0] as unknown as { from: number; to: number }; return query.to - query.from }
-  const click = async (text: string) => { await act(async () => { const select=container.querySelector<HTMLSelectElement>('select[aria-label="Project usage range"]')!; const option=[...select.options].find(option=>option.textContent === text)!; select.value=option.value; select.dispatchEvent(new Event('change',{bubbles:true})); await Promise.resolve() }) }
-  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Project usage range"]')?.value).toBe('30')
+  const range = () => container.querySelector<HTMLButtonElement>('button[title="Project usage range"]')!
+  const click = async (text: string) => {
+    await act(async () => range().click())
+    const row = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(each => each.textContent?.trim() === text)!
+    await act(async () => { row.click(); await Promise.resolve() })
+  }
+  expect(range().textContent).toContain('Last 30 days')
   expect(span()).toBe(30 * 86400000)
   await click('Last 24 hours')
   expect(span()).toBe(86400000)
-  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Project usage range"]')?.value).toBe('1')
-  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Last 24 hours')).toBe(false)
+  expect(range().textContent).toContain('Last 24 hours')
   await click('Last 30 days')
   expect(span()).toBe(30 * 86400000)
   await click('Last 24 hours')
   await act(async () => { snapshot = { ...snapshot, workspace: { path: '/other', name: 'other', lastOpenedAt: 0, repo: { root: '/other' } } }; listeners.forEach(listener => listener()); await Promise.resolve() })
   expect(span()).toBe(30 * 86400000)
   expect(readUsageInsight).toHaveBeenLastCalledWith(expect.objectContaining({ root: '/other' }))
-  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Project usage range"]')?.value).toBe('30')
+  expect(range().textContent).toContain('Last 30 days')
 })
 
 
