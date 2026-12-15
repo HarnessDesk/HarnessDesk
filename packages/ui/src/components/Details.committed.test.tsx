@@ -134,7 +134,7 @@ it('opens the committed file on Review, and takes a line note there', async () =
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Use a hyphen')
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await act(async () => button('Add note')!.click())
+  await act(async () => button('Add to notes')!.click())
   expect(lineNotes.of(String(KEY)).map(note => note.note)).toEqual(['Use a hyphen'])
   expect(lineNotes.of(String(KEY))[0]!.quoted).toContain('README.md:1')
   expect(host.textContent).toContain('Send note to agent')

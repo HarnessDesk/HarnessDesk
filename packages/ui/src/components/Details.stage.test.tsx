@@ -68,7 +68,7 @@ describe('Changes stage, unstage and discard', () => {
 
   it('unstages one file in the staged view, which offers no discard', async () => {
     const view = await open([{ ...modified, staged: true }])
-    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Staged"]')!.click())
+    await act(async () => [...view.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Staged')!.click())
     await view.select('a.ts')
     expect(view.button('Discard changes…')).toBeUndefined()
     await view.click('Unstage')

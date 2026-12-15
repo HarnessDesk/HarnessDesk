@@ -17,6 +17,7 @@
   width: 100%;
   border-collapse: collapse;
   white-space: pre;
+  tab-size: 4; /* the hanging indent below counts a tab as four columns */
 }
 
 /* See `DiffViewProps.wrap`. `anywhere` rather than `break-word`, because the
@@ -35,6 +36,15 @@
 
 .table[data-wrap] .gutter {
   width: calc(4ch + 16px);
+}
+
+/* A wrapped line hangs: its first row starts where an unwrapped one does,
+   and every continuation starts after the +/− mark and the line's own
+   indentation (`--diff-hang`, set per line), so wrapped code keeps its shape.
+   The mark is 10px; the cell's own start padding is 10px. */
+.table[data-wrap] .code {
+  padding-left: calc(20px + var(--diff-hang, 0ch));
+  text-indent: calc(-10px - var(--diff-hang, 0ch));
 }
 
 .row :where(td) {
@@ -60,7 +70,6 @@
 }
 
 .code {
-  position: relative; /* the line-note button sits over its start */
   padding: 0 10px; /* desk: the cell class owns its spacing (#954) */
   width: 100%;
 }
@@ -97,6 +106,7 @@
 .marker {
   display: inline-block;
   width: 10px;
+  text-indent: 0; /* an inline block inherits the wrapped line's hang; the mark itself never shifts */
   color: var(--hd-muted-foreground);
 }
 
@@ -138,9 +148,25 @@
 }
 
 /* The note editor: the note takes the whole row and its three buttons the
-   row below, so a narrow panel never squeezes the words to a sliver. */
+   row below, so a narrow panel never squeezes the words to a sliver. The
+   buttons end the row, primary last, and the form is set in the interface's
+   face: it is a form about the code, not code. */
+.nav[data-note-editor] {
+  justify-content: flex-end;
+  font-family: var(--hd-font-family);
+}
+
 .nav[data-note-editor] > span {
   flex-basis: 100%;
+}
+
+/* The note being written, as a row of its own under the lines it is on. It
+   is a form, not code: it does not keep the table's preformatted spacing. */
+.noteRow > td {
+  padding: 0;
+  white-space: normal;
+  background: var(--hd-code-fill);
+  border-top: 1px solid var(--hd-border);
 }
 
 /* The tip and the picked lines' actions share one row, as tall as the taller,
@@ -167,11 +193,20 @@
   box-shadow: inset 2px 0 0 var(--hd-accent);
 }
 
+/* The diff's one tool strip: the file's actions start it, the options menu
+   ends it. It is set in the interface's face, like every other control row. */
 .options {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   padding: var(--hd-space-1) var(--hd-space-2);
   border-bottom: 1px solid var(--hd-border);
+  font-family: var(--hd-font-family);
+}
+
+.actions {
+  display: flex;
+  margin-right: auto;
 }
 
 .add .word { background: var(--hd-code-add-word-fill); }
@@ -185,16 +220,21 @@
   box-shadow: inset 0 0 0 var(--hd-border-width) var(--hd-warning);
 }
 
-/* The visible way in to a line note, as code-review tools draw it: a small
-   filled "+" over the start of the line, shown while the row is hovered or the
-   button has the keyboard. It sits over the marker column, so it moves no text. */
+/* The visible way in to a line note: a quiet "+" in a column of its own
+   between the line numbers and the code, shown while the row is hovered or
+   the button has the keyboard. It never stands over the line's +/− mark. */
+.noteCell {
+  width: 1%;
+  text-align: center;
+}
+
+.table[data-wrap] .noteCell {
+  width: calc(2ch + var(--hd-space-1));
+}
+
 /* The slot carries the reveal; the Button inside keeps its own look. */
 .noteHere {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--hd-space-1-5);
-  display: flex;
+  display: inline-flex;
   opacity: 0;
 }
 
@@ -204,18 +244,7 @@
   opacity: 1;
 }
 
-/* The button stands where the line's own +/− mark is; the mark steps aside. */
-.row:hover .noteHere + .marker,
-.row[data-note-hint] .noteHere + .marker,
-.noteHere:focus-within + .marker {
-  visibility: hidden;
-}
-
 /* One "+" at a time: while another line shows its own, the drawn one steps back. */
 .table:has(.row:hover .noteHere, .noteHere:focus-within) .row[data-note-hint]:not(:hover) .noteHere:not(:focus-within) {
   opacity: 0;
-}
-
-.table:has(.row:hover .noteHere, .noteHere:focus-within) .row[data-note-hint]:not(:hover) .noteHere:not(:focus-within) + .marker {
-  visibility: visible;
 }

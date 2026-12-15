@@ -36,16 +36,16 @@ it('collects notes from picked lines and sends them as one message to the conver
 
   click(container.querySelector('button[aria-label="Quote line 2"]')!)
   click(named('Add note…'))
-  expect(named('Add note').disabled).toBe(true)
+  expect(named('Add to notes').disabled).toBe(true)
   typeInto(container.querySelector('textarea[aria-label="Note for the agent"]')!, 'Why 3?')
-  click(named('Add note'))
+  click(named('Add to notes'))
   expect(container.textContent).toContain('1 note on this diff')
 
   click(container.querySelector('button[aria-label="Quote line 1"]')!)
   click(container.querySelector('button[aria-label="Quote line 3"]')!)
   click(named('Add note…'))
   typeInto(container.querySelector('textarea[aria-label="Note for the agent"]')!, 'Keep the guard.')
-  click(named('Add note'))
+  click(named('Add to notes'))
   expect(container.textContent).toContain('2 notes on this diff')
 
   await act(async () => click(named('Send 2 notes to agent')))
@@ -87,7 +87,7 @@ it('keeps a half-written note when the diff is read again', () => {
   typeInto(container.querySelector('textarea[aria-label="Note for the agent"]')!, 'Half a thought')
   draw(`${diff}\n+const d = 5`)
   expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note for the agent"]')?.value).toBe('Half a thought')
-  click(named('Add note'))
+  click(named('Add to notes'))
   expect(quote.addNote).toHaveBeenCalledWith(expect.stringContaining('src/cart.js:2'), 'Half a thought')
 })
 

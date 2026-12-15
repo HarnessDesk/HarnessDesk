@@ -17,7 +17,7 @@ import type { WorktreeMergeBack, WorktreeMergeState } from '@harnessdesk/protoco
 export type MergeBackChoiceId = 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done'
 
 export interface MergeBackView {
-  readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged'
+  readonly kind: 'uncommitted' | 'ready' | 'conflicts' | 'merged' | 'pending'
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
@@ -100,6 +100,32 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
     ],
   }
 }
+
+/**
+ * What a conversation's merge-back notice last showed: the worktree it read,
+ * that read, a merge it reported and the reason the last step failed. Kept by
+ * the store so the notice comes back as it was when the person returns to the
+ * conversation, rather than blank until the next read lands.
+ */
+export interface MergeBackSeen {
+  readonly path: string
+  readonly state: WorktreeMergeState
+  readonly merged: Extract<WorktreeMergeBack, { kind: 'merged' }> | null
+  readonly error: string | null
+}
+
+/**
+ * The one thing the notice says while an answer it handed the agent is under
+ * way — the commit, or the conflicts — and the merge armed behind it. The read
+ * from before that turn is out of date by then, so its offer is not shown
+ * again beside a commit already made (M21).
+ */
+export const mergeBackPendingView = (base: string): MergeBackView => ({
+  kind: 'pending',
+  tone: 'neutral',
+  message: `Merging into ${base} when this turn ends.`,
+  choices: [],
+})
 
 /** The state a dismissal is held against: new work shows the notice again. */
 export const mergeBackMark = (state: WorktreeMergeState): string =>

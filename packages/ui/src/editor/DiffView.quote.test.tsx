@@ -117,6 +117,17 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     expect(pick('Add a note on line 2').tagName).toBe('BUTTON')
   })
 
+  it("puts the note button in its own column, never over the line's +/− mark or its code (V3)", () => {
+    drawNotes()
+    const button = pick('Add a note on line 2')
+    const cell = button.closest('td')!
+    const row = cell.closest('tr')!
+    const code = row.lastElementChild!
+    expect(cell).not.toBe(code)
+    expect(code.querySelector('button')).toBeNull()
+    expect(code.textContent?.startsWith('+')).toBe(true)
+  })
+
   it('keeps the way in drawn, without a hover, on the first added line of the hunk in view (round 17)', () => {
     drawNotes()
     const hinted = [...container.querySelectorAll<HTMLElement>('tr[data-note-hint]')]
@@ -132,8 +143,30 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     press(pick('Add a note on line 2'))
     expect(pick('Quote line 2').getAttribute('aria-pressed')).toBe('true')
     type('Use a constant')
-    press(named('Add note')!)
+    press(named('Add to notes')!)
     expect(addNote).toHaveBeenCalledWith('src/cart.js:2\n```diff\n+const b = 3\n```\n', 'Use a constant')
+  })
+
+  it('opens the note under the line it is on, not at the head of the diff (M18)', () => {
+    drawNotes()
+    press(pick('Add a note on line 2'))
+    const editorRow = container.querySelector('tr[data-note-row]')!
+    expect(editorRow.querySelector('textarea[aria-label="Note for the agent"]')).not.toBeNull()
+    expect(editorRow.previousElementSibling?.querySelector('button[aria-label="Quote line 2"]')).not.toBeNull()
+  })
+
+  it('keeps the note beside its line while the diff grows above it (M18)', () => {
+    const addNote = vi.fn()
+    const render = (text: string) => act(() => root.render(<DiffView diff={text} quote={{ path: 'src/cart.js', send: vi.fn(), addNote }} />))
+    render(diff)
+    press(pick('Add a note on line 2'))
+    type('Use a constant')
+    // The agent writes two lines above while the note is being written.
+    render(['--- a/src/cart.js', '+++ b/src/cart.js', '@@ -1,3 +1,5 @@', '+// totals', '+', ' const a = 1', '-const b = 2', '+const b = 3', ' const c = 4'].join('\n'))
+    const editorRow = container.querySelector('tr[data-note-row]')!
+    expect(editorRow.previousElementSibling?.textContent).toContain('const b = 3')
+    expect(container.querySelector('[data-picked]')?.textContent).toContain('const b = 3')
+    expect(editorRow.querySelector('textarea')!.value).toBe('Use a constant')
   })
 
   it('notes the whole pick when pressed on a picked line', () => {
@@ -142,7 +175,7 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     press(pick('Quote line 3'), { shiftKey: true })
     press(pick('Add a note on removed line 2'))
     type('Simplify')
-    press(named('Add note')!)
+    press(named('Add to notes')!)
     expect(addNote).toHaveBeenCalledWith('src/cart.js:1–3\n```diff\n const a = 1\n-const b = 2\n+const b = 3\n const c = 4\n```\n', 'Simplify')
   })
 
@@ -153,7 +186,10 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     type('Use a constant')
     const send = named('Send note to agent')!
     expect(send.getAttribute('data-variant')).toBe('default')
-    expect(named('Add note')!.getAttribute('data-variant')).toBe('outline')
+    expect(named('Add to notes')!.getAttribute('data-variant')).toBe('outline')
+    // One primary, last; each label names where the note goes (K6).
+    const editor = container.querySelector('[data-note-editor]')!
+    expect([...editor.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Cancel', 'Add to notes', 'Send note to agent'])
     press(send)
     expect(sendNote).toHaveBeenCalledWith('src/cart.js:2\n```diff\n+const b = 3\n```\n', 'Use a constant')
     expect(addNote).not.toHaveBeenCalled()
@@ -259,7 +295,7 @@ describe('the line-note tip (blind test round 4, G4)', () => {
     drawIn(store)
     press(pick('Add a note on line 2'))
     type('Use a constant')
-    press(named('Add note')!)
+    press(named('Add to notes')!)
     expect(isSilenced(policy(), tipIdentity)).toBe(true)
     expect(tip()).toBeNull()
   })

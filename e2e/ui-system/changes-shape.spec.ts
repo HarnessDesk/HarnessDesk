@@ -13,13 +13,13 @@ for (const theme of ['light', 'dark'] as const) {
     await pane.getByRole('button', { name: /review\.ts/ }).first().click()
     await pane.getByRole('button', { name: 'Stage', exact: true }).click()
     await expect(pane.getByText('Not committed · 1')).toBeVisible()
-    await pane.getByRole('switch', { name: 'Staged' }).click()
+    await pane.getByRole('tab', { name: 'Staged' }).click()
     await expect(pane.getByText('Staged · 2')).toBeVisible()
     // The row stays open across the switch.
     await expect(pane.getByRole('button', { name: 'Discard changes…' })).toHaveCount(0)
     await pane.getByRole('button', { name: 'Unstage', exact: true }).click()
     await expect(pane.getByText('Staged · 1')).toBeVisible()
-    await pane.getByRole('switch', { name: 'Staged' }).click()
+    await pane.getByRole('tab', { name: 'All' }).click()
     await expect(pane.getByText('Not committed · 2')).toBeVisible()
 
     // Discard asks first, names the file, and Keep leaves everything as it was.

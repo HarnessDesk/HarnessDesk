@@ -122,7 +122,7 @@ it('a note on removed lines quotes them as the Changes panel does: marked remove
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep this')
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => find('Add note')!.click())
+    await act(async () => find('Add to notes')!.click())
     expect(lineNotes.of(session)).toEqual([expect.objectContaining({ quoted: 'auth.ts:1 (before the change)\n```diff\n-before\n```\n', note: 'Keep this' })])
   } finally { lineNotes.clear(session) }
 })

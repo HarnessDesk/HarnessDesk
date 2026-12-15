@@ -621,7 +621,7 @@ it('a pending close keeps the just-hidden transcript protected', async () => {
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'session/close' ? close : method === 'session/cache-snapshot' ? { session: body, watermark, identity } : body) as never)
   expect(await store.openSession(id, { runtime })).toBe(true)
   store.closePane(store.getSnapshot().layout.focused)
-  await vi.waitFor(() => expect(store.transport.request).toHaveBeenCalledWith('session/close', { runtime, sessionId: id }))
+  await vi.waitFor(() => expect(store.transport.request).toHaveBeenCalledWith('session/close', { runtime, sessionId: id, keepWorking: true }))
   expect(await store.verifyTranscriptCache(runtime, id)).toBe(false)
   finish()
 })

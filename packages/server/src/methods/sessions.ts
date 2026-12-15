@@ -145,6 +145,17 @@ const closeSession = async (ctx: HostContext, params: { runtime: RuntimeId; sess
   return null
 }
 
+/**
+ * A window let go of a conversation. Asked with `keepWorking` — the person closed its pane — a turn in flight keeps
+ * running, because a pane going away is never a stop, and the host lets go of the conversation once its work ends.
+ * Without it, and for remove, delete and the rest, the conversation closes at once.
+ */
+const closePane = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; keepWorking?: boolean }): Promise<null> => {
+  const address = { runtime: params.runtime, sessionId: params.sessionId }
+  if (params.keepWorking === true && ctx.sessions.closePaneWhenQuiet(address)) return null
+  return closeSession(ctx, address)
+}
+
 /** Archive authority and worktree cleanup are shared by the row and Team wrap. */
 export const archiveConversation = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; archived: boolean }, check: () => void = () => {}) => {
   check()
@@ -549,7 +560,7 @@ export const sessionMethods = {
     }
   },
 
-  'session/close': closeSession,
+  'session/close': closePane,
 
   'session/setTitle': async (ctx, params) => {
     const root = ctx.conversations.read(params)?.segments[0]

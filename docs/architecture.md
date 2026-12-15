@@ -528,6 +528,11 @@ sample.
   Routine history and catalogue reads do not restart a Seat's quiet interval,
   and ACP releases temporary read handles while retaining the accepted no-list
   session folder.
+  The person closing a conversation's pane (`session/close` with
+  `keepWorking`) never stops its turn: while a turn, approval, task or queued
+  send is in flight the host keeps the handle, and lets go of it when that work
+  ends, unless the conversation is opened again first. Remove, delete and a
+  folder that went away still close at once.
   Release follows `session/close`:
   `live` becomes null and `detached` stays false. Only a runtime reporting
   `capabilities.resume` and implementing `stopForIdle` participates (currently

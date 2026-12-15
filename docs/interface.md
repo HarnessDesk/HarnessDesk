@@ -99,11 +99,14 @@ cut with an ellipsis rather than flooding the box. A diff that is only read —
 a turn's card, a history view — has no line buttons.
 
 For a conversation's own changes the bar also offers **Add note…**: a field
-opens under it for what should change on the picked lines, and **Add note**
-keeps it. So the note can be found without knowing the line number is a
-button, each code line shows a small filled **+** at its start while the
-pointer is over the row or the button has the keyboard (Tab reaches it after
-the line's number): it picks that line, or keeps a pick that already covers
+opens under the last picked line, for what should change there, and stays
+beside those lines while the agent is still writing the file. **Add to
+notes** keeps it with the others (**Send note to agent**, the one primary
+button, sends it now). So the note can be found without knowing the line
+number is a button, each code line shows a quiet **+** in a narrow column of
+its own between the line numbers and the code while the pointer is over the
+row or the button has the keyboard (Tab reaches it after the line's number);
+it never covers the line's own +/− mark. It picks that line, or keeps a pick that already covers
 it, and opens the same note field. Neither was found unaided in a usability
 sitting, so until the first note is added, or **Got it** puts it away for good
 (a `once` notice the host remembers, which Settings › Notifications can turn
@@ -187,7 +190,10 @@ one in view, reads nothing, and an unchanged read redraws nothing.
 
 Diffs wrap by default in the side pane and at full width. Modified lines keep
 their red/green ground and emphasize changed words with a stronger band on
-both sides. Line numbers, file paths and `+N −N` counts remain visible.
+both sides. Line numbers, file paths and `+N −N` counts remain visible. A
+wrapped line's continuation hangs under the line's own indentation, so wrapped
+code keeps its shape, and a new or deleted file draws only the one line-number
+column it has, leaving the rest of a narrow pane to the code.
 The diff header's **View options** (⋮) menu saves **Word wrap** (on),
 **Highlight changed words** (on), and **Hide whitespace changes** (off) as
 personal preferences. Whitespace hiding omits paired lines that differ only

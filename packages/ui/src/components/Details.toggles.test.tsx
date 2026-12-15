@@ -9,7 +9,7 @@ import { emptySnapshot, type AppStore } from '../state/store'
 import { AgentsView, ChangesView, TrajectoryCard, TrajectoryView } from './Details'
 
 /**
- * Staged preserves its boolean filter; Timed preserves its All/Timed choice.
+ * All/Staged preserves its boolean filter; Timed preserves its All/Timed choice.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -42,14 +42,14 @@ const toggle = (title: string): HTMLButtonElement => {
   return button
 }
 
-it('Staged is a switch that changes the same diff filter', () => {
+it('All and Staged name both views of the same diff filter (K4)', () => {
   act(() => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
-  const switchOf = () => container.querySelector<HTMLButtonElement>('[role="switch"]')!
-  expect(switchOf().getAttribute('aria-checked')).toBe('false')
-  act(() => switchOf().click())
-  expect(switchOf().getAttribute('aria-checked')).toBe('true')
-  act(() => switchOf().click())
-  expect(switchOf().getAttribute('aria-checked')).toBe('false')
+  const choice = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(one => one.textContent === label)!
+  expect(choice('All').getAttribute('aria-selected')).toBe('true')
+  act(() => choice('Staged').click())
+  expect(choice('Staged').getAttribute('aria-selected')).toBe('true')
+  act(() => choice('All').click())
+  expect(choice('All').getAttribute('aria-selected')).toBe('true')
 })
 it('replaces Changes controls with one empty state for a clean working tree', async () => {
   const cleanSnapshot = { ...snapshot, workspace: { path: '/work/storefront', name: 'storefront' } }
@@ -65,7 +65,7 @@ it('replaces Changes controls with one empty state for a clean working tree', as
 
   expect(container.textContent).toContain('No changes yet')
   expect(container.querySelector('[aria-label="Filter files"]')).toBeNull()
-  expect(container.querySelector('[role="switch"]')).toBeNull()
+  expect(container.querySelector('[role="tab"]')).toBeNull()
   expect(container.querySelector('[aria-label="Open review"]')).toBeNull()
   expect(container.querySelector('[aria-label="Export this session as Markdown"]')).toBeNull()
 })

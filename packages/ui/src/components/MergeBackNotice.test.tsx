@@ -60,6 +60,7 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
   // one shows up as merging rather than as never armed.
   let isArmed: string | true | null = armed ? 'main' : null
   const dismissed = new Map<string, string>()
+  const seen = new Map<string, unknown>()
   const store = {
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -80,6 +81,7 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
     armMergeBack: vi.fn((_key: string, base?: string) => {
       isArmed = base ?? true
     }),
+    mergeBackArmedFor: () => (isArmed === true ? 'main' : isArmed),
     takeMergeBack: vi.fn(() => {
       const was = isArmed
       isArmed = null
@@ -87,6 +89,8 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
     }),
     dismissMergeBack: vi.fn((key: string, at: string) => dismissed.set(key, at)),
     mergeBackDismissed: vi.fn((key: string, at: string) => dismissed.get(key) === at),
+    mergeBackSeen: (key: string) => seen.get(key) ?? null,
+    rememberMergeBack: (key: string, value: unknown) => { if (value) seen.set(key, value); else seen.delete(key) },
     openDetailsTab: vi.fn(),
     resultNotice: vi.fn(),
   } as unknown as AppStore
@@ -106,7 +110,29 @@ const rig = async ({ state = STATE, cwd = TREE.path, busy = false, armed = false
   const byHand = (next: Partial<WorktreeMergeState>) => {
     current = { ...current, ...next }
   }
-  return { store, settle, byHand }
+  /**
+   * The person goes to another page and comes back: the notice mounts afresh, the worktree list is being read
+   * again, and the merge state has not answered yet.
+   */
+  const leaveAndReturn = async ({ lateConversation = false }: { lateConversation?: boolean } = {}) => {
+    act(() => root.unmount())
+    const sessions = snapshot.sessions
+    snapshot = { ...snapshot, worktrees: [MAIN], ...(lateConversation ? { sessions: new Map() } : {}) } as unknown as AppSnapshot
+    ;(store.mergeState as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise(() => {}))
+    root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <StoreProvider store={store}>
+          <MergeBackNotice sessionKey={KEY as never} />
+        </StoreProvider>,
+      )
+    })
+    if (!lateConversation) return
+    // The conversation arrives after the notice has mounted.
+    snapshot = { ...snapshot, sessions } as unknown as AppSnapshot
+    await act(async () => listeners.forEach((listener) => listener()))
+  }
+  return { store, settle, byHand, leaveAndReturn }
 }
 
 const button = (text: string): HTMLButtonElement | undefined =>
@@ -132,6 +158,36 @@ it('says committed work is not in main yet, merges it on the button, then offers
   expect(store.resultNotice).toHaveBeenCalledWith('info', 'Pushed main.')
 })
 
+it('keeps the notice and the reason a merge failed when the person looks away and comes back (U12)', async () => {
+  const { store, leaveAndReturn } = await rig()
+  ;(store.mergeWorktreeBack as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Git refused: untracked files would be overwritten by the merge.'))
+  await act(async () => button('Merge into main')!.click())
+  expect(text()).toContain('untracked files would be overwritten')
+
+  await leaveAndReturn()
+  expect(text()).toContain('1 commit is not in main yet.')
+  expect(text()).toContain('untracked files would be overwritten')
+  expect(button('Merge into main')).toBeDefined()
+})
+
+it('keeps the notice when the conversation itself loads after the notice does (U12)', async () => {
+  const { store, leaveAndReturn } = await rig()
+  ;(store.mergeWorktreeBack as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Git refused: untracked files would be overwritten by the merge.'))
+  await act(async () => button('Merge into main')!.click())
+
+  await leaveAndReturn({ lateConversation: true })
+  expect(text()).toContain('1 commit is not in main yet.')
+  expect(text()).toContain('untracked files would be overwritten')
+})
+
+it('stays dismissed when the person comes back to a notice they closed', async () => {
+  const { leaveAndReturn } = await rig()
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')?.click() ?? button('Not now')?.click())
+  expect(text()).toBe('')
+  await leaveAndReturn()
+  expect(text()).toBe('')
+})
+
 it('lets a merge it reported go once a later turn leaves new work', async () => {
   const { settle } = await rig()
   await act(async () => button('Merge into main')!.click())
@@ -155,10 +211,29 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
   expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: commitPrompt('main') }], KEY)
   expect(store.armMergeBack).toHaveBeenCalledWith(KEY, 'main')
 
+  // From the answer to the merge, one progress line: never the offer to commit again beside the agent's commit (M21).
+  expect(text()).toContain('Merging into main when this turn ends.')
+  expect(button('Commit and merge into main')).toBeUndefined()
   await settle({}, true)
-  expect(text()).toBe('')
+  expect(text()).toContain('Merging into main when this turn ends.')
+  expect(button('Commit and merge into main')).toBeUndefined()
   // The agent committed: the turn ends with one commit and nothing loose.
   await settle({ ahead: 1, uncommitted: [] }, false)
+  expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
+  expect(text()).toContain('Merged into main.')
+})
+
+it('does not offer the commit again while the read after the agent’s commit is on its way (M21)', async () => {
+  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['a.ts', 'b.ts', 'c.ts', 'd.ts'] } })
+  await act(async () => button('Commit and merge into main')!.click())
+  await settle({}, true)
+  let answer!: (state: WorktreeMergeState) => void
+  ;(store.mergeState as ReturnType<typeof vi.fn>).mockImplementationOnce(() => new Promise<WorktreeMergeState>((resolve) => { answer = resolve }))
+  await settle({}, false)
+  expect(text()).not.toContain('4 files not committed')
+  expect(button('Commit and merge into main')).toBeUndefined()
+  expect(text()).toContain('Merging into main when this turn ends.')
+  await act(async () => answer({ ...STATE, ahead: 1 }))
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
   expect(text()).toContain('Merged into main.')
 })
@@ -168,13 +243,19 @@ it('offers the agent, the person or an abort for a conflict in the worktree', as
   expect(text()).toContain('The merge into main stopped: 3 files conflict.')
   expect(text()).toContain('parser.ts, lexer.ts and 1 more')
 
-  await act(async () => button('Let the agent resolve it')!.click())
-  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: resolvePrompt('main', ['src/parser.ts', 'src/lexer.ts', 'README.md']) }], KEY)
-  expect(store.armMergeBack).toHaveBeenCalledWith(KEY, 'main')
-
   await act(async () => button('Resolve myself')!.click())
   expect(store.openDetailsTab).toHaveBeenCalledWith('changes')
 
+  await act(async () => button('Let the agent resolve it')!.click())
+  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: resolvePrompt('main', ['src/parser.ts', 'src/lexer.ts', 'README.md']) }], KEY)
+  expect(store.armMergeBack).toHaveBeenCalledWith(KEY, 'main')
+  // Handed to the agent: the notice says what happens next instead of asking again.
+  expect(text()).toContain('Merging into main when this turn ends.')
+  expect(button('Abort merge')).toBeUndefined()
+})
+
+it('aborts the conflicted merge it read', async () => {
+  const { store } = await rig({ state: { ...STATE, merging: true, mergeHead: 'f00dfeed12', mergeAttempt: 'attempt-1', conflicts: ['src/parser.ts', 'src/lexer.ts', 'README.md'] } })
   await act(async () => button('Abort merge')!.click())
   // Bound to the merge the notice read, so a stale button cannot abort a newer
   // one — not even the same commit merged into the same branch again (#2558).

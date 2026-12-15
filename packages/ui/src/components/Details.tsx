@@ -20,7 +20,7 @@ import { ConflictView } from './ConflictView'
 import { Agents, hasSessionAgents } from './Agents'
 import { SeatRecordBlock } from './SeatRecordBlock'
 import { FileIcon, ReviewIcon } from './Icons'
-import { Button, Chip, ConfirmDialog, Dialog, DisclosureChevron, InlineParts, ListRowDetail, Note, Row, Rows, Text, Textarea, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Switch, Tabs, TabsList, TabsTrigger } from '../design'
+import { Button, Chip, ConfirmDialog, Dialog, DisclosureChevron, InlineParts, ListRowDetail, Note, Row, Rows, Text, Textarea, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Tabs, TabsList, TabsTrigger } from '../design'
 import {
   Counts,
   GroupLine,
@@ -71,31 +71,32 @@ const dirname = (path: string): string => {
   return cut > 0 ? path.slice(0, cut) : ''
 }
 
-/** Where the file is and what happened to it, on the row's one quiet line. */
-const where = (path: string, word: string): string => {
-  const dir = dirname(path)
-  return dir === '' ? word : `${dir} · ${word}`
-}
-
 const STATUS_WORD: Record<string, string> = {
   modified: 'modified',
   added: 'added',
   deleted: 'deleted',
   renamed: 'renamed',
-  untracked: 'new file, not tracked yet',
+  untracked: 'new',
   conflicted: 'conflicted',
 }
 
 /**
- * A row's word for what happened to its file. A file renamed in the index
- * names where it came from in both views: unstaged, its entry is the edit made
- * after the move, and "modified" alone read as a file that had always been
- * there (#2455).
+ * A file row's face, on one line: its folder in secondary ink before the
+ * name, and what happened to it as a chip beside the name (rule 9: a state
+ * that fits in a word belongs on the label's line). A second line is earned
+ * only by a rename's origin, the one fact that varies per file: unstaged, a
+ * renamed file's entry is the edit made after the move, and "modified" alone
+ * read as a file that had always been there (#2455).
  */
-const statusWord = (file: GitFileStatus): string => {
-  const word = STATUS_WORD[file.status] ?? file.status
-  if (!file.origin) return word
-  return file.status === 'renamed' ? `renamed from ${file.origin}` : `renamed from ${file.origin}, then ${word}`
+const fileFace = (path: string, status: string, origin?: string): { title: string; prefix?: string; chip: ReactNode; sub?: string } => {
+  const dir = dirname(path)
+  const word = STATUS_WORD[status] ?? status
+  return {
+    title: basename(path),
+    ...(dir !== '' ? { prefix: `${dir}/` } : {}),
+    chip: <Chip size="sm" tone={status === 'conflicted' ? 'danger' : 'neutral'} title={status === 'untracked' ? 'A new file git does not track yet' : undefined}>{word}</Chip>,
+    ...(origin ? { sub: `renamed from ${origin}` } : {}),
+  }
 }
 
 /** The row's hover: the whole path, and for a rename both of its ends. */
@@ -248,7 +249,11 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
       showControls={members.length > 0 || !empty}
       tools={
         <>
-          <label className="inline-flex items-center gap-2"><Switch aria-label="Staged" checked={staged} onCheckedChange={setStaged} title="Show what is staged instead of what is not" />Staged</label>
+          {/* Both views are named: a switch called Staged left the other one — everything not committed — without a word (K4). */}
+          <Tabs value={staged ? 'staged' : 'all'} onValueChange={value => setStaged(value === 'staged')}><TabsList aria-label="Which changes">
+            <TabsTrigger value="all" title="Everything not committed, staged or not">All</TabsTrigger>
+            <TabsTrigger value="staged" title="Only what is staged for the next commit">Staged</TabsTrigger>
+          </TabsList></Tabs>
           {/* Not the panel's expand glyph, which sits directly above this one
               in the panel's own strip. That one gives this panel the room; this
               one leaves the layout entirely for the review workspace. Two ⤢ an
@@ -728,9 +733,7 @@ const Changes = ({
               <div key={file.path} ref={rowRef(`committed:${file.path}`)} onKeyDown={backToComposer}>
                 <PanelRow
                   mark={<FileIcon size={13} />}
-                  title={basename(file.path)}
-                  sub={where(file.path, STATUS_WORD[status] ?? status)}
-                  subPath={dirname(file.path) !== ''}
+                  {...fileFace(file.path, status)}
                   tooltip={file.path}
                   selected={committedOpen === file.path}
                   onClick={() => setCommittedOpen(committedOpen === file.path ? null : file.path)}
@@ -738,7 +741,7 @@ const Changes = ({
                 />
                 {committedOpen === file.path && (
                   <ListRowDetail>
-                    <div className={styles.fileActions}>
+                    <DiffView diff={file.diff} quote={{ path: file.path, send: toComposer, ...noteTo }} actions={<>
                       {status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
                       <Button
                         type="button"
@@ -748,8 +751,7 @@ const Changes = ({
                       >
                         Revise…
                       </Button>
-                    </div>
-                    <DiffView diff={file.diff} quote={{ path: file.path, send: toComposer, ...noteTo }} />
+                    </>} />
                   </ListRowDetail>
                 )}
               </div>
@@ -798,65 +800,67 @@ const Changes = ({
             <div key={file.path} ref={rowRef(`tree:${file.path}`)} onKeyDown={backToComposer}>
               <PanelRow
                 mark={<FileIcon size={13} />}
-                title={basename(file.path)}
-                sub={where(file.path, statusWord(file))}
-                subPath={dirname(file.path) !== ''}
+                {...fileFace(file.path, file.status, file.origin)}
                 tooltip={pathTitle(file)}
                 selected={selected === file.path}
                 onClick={() => setSelected(selected === file.path ? null : file.path)}
                 {...countTrail(count, file.status)}
               />
-              {selected === file.path && (
-                <ListRowDetail>
-                  <div className={styles.fileActions}>
-                    <Button
-                      type="button"
-                      variant="ghost" size="sm"
-                      onClick={() => store.openFile(absolute(file.path))}
-                    >
-                      Open
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost" size="sm"
-                      onClick={() => revise(file.path)}
-                      title="Start a message asking the agent to change this whole file. For particular lines, click their line numbers in the diff below to quote them or add a note."
-                    >
-                      Revise…
-                    </Button>
-                    {file.status !== 'conflicted' && (staged ? (
-                      <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>
-                    ) : (
-                      <>
-                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file in the next commit" onClick={() => void stage([file.path])}>Stage</Button>
-                        {discardable(file) && <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>}
-                      </>
-                    ))}
-                  </div>
-                  {file.status === 'conflicted' ? (
-                    <ConflictView
-                      path={fromTop(file.path)}
-                      repository={{ root: root ?? git?.root ?? '', path: file.path }}
-                      // Another checkout's files are the host's, never a conversation runtime's view.
-                      {...(session?.runtime && ownTurn ? { runtime: session.runtime } : {})}
-                      branch={git?.branch ?? null}
-                      mergeMessage={mergeMessage}
-                      revision={treeDiff}
-                      busy={working}
-                      onResolved={() => void stage([file.path])}
-                      onWritten={() => setMoved((count) => count + 1)}
-                    />
-                  ) : fileDiff ? (
-                    <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} />
-                  ) : (
-                    <PanelEmpty>
-                      {file.status === 'untracked'
-                        ? 'New file — open it to read it.'
-                        : 'No diff to show.'}
-                    </PanelEmpty>
-                  )}
-                </ListRowDetail>
-              )}
+              {selected === file.path && (() => {
+                  // With a diff, the file's actions share the diff's one tool strip (V2); a conflict or a file with no diff keeps them as their own row.
+                  const actions = <>
+                      <Button
+                        type="button"
+                        variant="ghost" size="sm"
+                        onClick={() => store.openFile(absolute(file.path))}
+                      >
+                        Open
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost" size="sm"
+                        onClick={() => revise(file.path)}
+                        title="Start a message asking the agent to change this whole file. For particular lines, click their line numbers in the diff below to quote them or add a note."
+                      >
+                        Revise…
+                      </Button>
+                      {file.status !== 'conflicted' && (staged ? (
+                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>
+                      ) : (
+                        <>
+                          <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file in the next commit" onClick={() => void stage([file.path])}>Stage</Button>
+                          {discardable(file) && <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>}
+                        </>
+                      ))}
+                  </>
+                  return (
+                    <ListRowDetail>
+                      {(file.status === 'conflicted' || !fileDiff) && <div className={styles.fileActions}>{actions}</div>}
+                      {file.status === 'conflicted' ? (
+                        <ConflictView
+                          path={fromTop(file.path)}
+                          repository={{ root: root ?? git?.root ?? '', path: file.path }}
+                          // Another checkout's files are the host's, never a conversation runtime's view.
+                          {...(session?.runtime && ownTurn ? { runtime: session.runtime } : {})}
+                          branch={git?.branch ?? null}
+                          mergeMessage={mergeMessage}
+                          revision={treeDiff}
+                          busy={working}
+                          onResolved={() => void stage([file.path])}
+                          onWritten={() => setMoved((count) => count + 1)}
+                        />
+                      ) : fileDiff ? (
+                        <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} actions={actions} />
+                      ) : (
+                        <PanelEmpty>
+                          {file.status === 'untracked'
+                            ? 'New file — open it to read it.'
+                            : 'No diff to show.'}
+                        </PanelEmpty>
+                      )}
+                    </ListRowDetail>
+                  )
+                })()}
             </div>
           )
         })
@@ -868,21 +872,23 @@ const Changes = ({
             <div key={file.path} ref={rowRef(`merged:${file.path}`)} onKeyDown={backToComposer}>
               <PanelRow
                 mark={<FileIcon size={13} />}
-                title={basename(file.path)}
-                sub={where(file.path, statusWord(file))}
-                subPath={dirname(file.path) !== ''}
+                {...fileFace(file.path, file.status, file.origin)}
                 tooltip={pathTitle(file)}
                 selected={selected === file.path}
                 onClick={() => setSelected(selected === file.path ? null : file.path)}
               />
               {selected === file.path && (
                 <ListRowDetail>
-                  <div className={styles.fileActions}>
-                    {file.status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
-                    {/* A merge's staged files are the merge's to conclude; any other staged file can be taken back out here. */}
-                    {!merging && <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>}
-                  </div>
-                  {fileDiff ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} /> : <PanelEmpty>No diff to show.</PanelEmpty>}
+                  {(() => {
+                    const actions = <>
+                      {file.status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
+                      {/* A merge's staged files are the merge's to conclude; any other staged file can be taken back out here. */}
+                      {!merging && <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>}
+                    </>
+                    return fileDiff
+                      ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} actions={actions} />
+                      : <><div className={styles.fileActions}>{actions}</div><PanelEmpty>No diff to show.</PanelEmpty></>
+                  })()}
                 </ListRowDetail>
               )}
             </div>

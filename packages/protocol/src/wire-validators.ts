@@ -1590,7 +1590,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/archive': shape({ runtime: isString, sessionId: isString, archived: isBoolean }),
   'session/remove': shape({ runtime: isString, sessionId: isString, removed: isBoolean }),
   'session/delete': shape({ runtime: isString, sessionId: isString }),
-  'session/close': shape({ runtime: isString, sessionId: isString }),
+  'session/close': shape({ runtime: isString, sessionId: isString, keepWorking: optional(isBoolean) }),
   'session/setTitle': shape({ runtime: isString, sessionId: isString, title: isString }),
   'session/settings': shape({ runtime: isString, sessionId: isString, patch: isObject }),
   'session/options/set': shape({

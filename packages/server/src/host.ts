@@ -1006,6 +1006,8 @@ export class Host {
   readonly #sessionActivity = new Map<string, number>()
   readonly #idleSince = new Map<string, number>()
   readonly #conversationQuietSince = new Map<string, { since: number; changedAt: number }>()
+  /** Conversations whose pane closed while a turn ran: released once the work ends, never cut off (`#closePaneWhenQuiet`). */
+  readonly #closeWhenQuiet = new Set<string>()
   readonly #seatQuietSince = new Map<string, { since: number; changedAt: number }>()
   readonly #restingSessions = new Map<string, Promise<void>>()
   readonly #restingHandles = new Map<string, AgentSession>()
@@ -4334,6 +4336,43 @@ export class Host {
   }
 
   /**
+   * Work is in flight in this conversation: a turn running, an approval
+   * waiting, a task, a send on its way or a queue being delivered.
+   */
+  #conversationWorking(record: SessionRecord): boolean {
+    const key = recordKey(record)
+    return record.running.size > 0 || record.approvals.size > 0 || record.tasks.some(task => task.state === 'running') ||
+      this.#queueBusy(record) || this.#draining.has(key) || (this.#sessionActivity.get(key) ?? 0) > 0
+  }
+
+  /**
+   * The person closed the pane. A conversation with work in flight keeps it:
+   * closing a pane is "out of my way", never "stop" — that is the stop
+   * button's job. Its handle is let go once the work ends (`#closeDeferredPane`),
+   * or never, if the person opens it again first. Answers whether the close
+   * was put off.
+   */
+  #closePaneWhenQuiet(record: SessionRecord): boolean {
+    const key = recordKey(record)
+    if (!record.live || !this.#conversationWorking(record)) {
+      this.#closeWhenQuiet.delete(key)
+      return false
+    }
+    this.#closeWhenQuiet.add(key)
+    return true
+  }
+
+  /** A pane closed while its conversation worked: release the handle now that the work has ended. */
+  async #closeDeferredPane(record: SessionRecord): Promise<void> {
+    const key = recordKey(record)
+    if (!this.#closeWhenQuiet.has(key) || this.#conversationWorking(record)) return
+    this.#closeWhenQuiet.delete(key)
+    this.options.computer?.engine.stop(JSON.stringify([String(record.runtime), String(record.session.id)]))
+    try { await this.#closePane(record) }
+    catch (error) { this.#logger.warn('a closed pane could not release its conversation after its turn ended', { runtime: record.runtime, error: String(error) }) }
+  }
+
+  /**
    * Keeps the picks made in a handle that is about to go, for the reopen to put
    * back. A quiet release and a pane the person closes both hold them here, so
    * what "the picks" means is written once.
@@ -4380,6 +4419,9 @@ export class Host {
   }
 
   async #reapIdleRuntime(runtime: AgentRuntime, delay: number): Promise<void> {
+    for (const record of this.registry.all()) {
+      if (record.runtime === runtime.info.id && this.#closeWhenQuiet.has(recordKey(record))) await this.#closeDeferredPane(record)
+    }
     await this.#restSeats(runtime)
     await this.#restPersonalConversations(runtime)
     const id = String(runtime.info.id)
@@ -5990,6 +6032,8 @@ export class Host {
     if (method === 'session/resume' && typeof address?.runtime === 'string' && typeof address.sessionId === 'string') {
       const record = this.registry.get(runtimeId(address.runtime), makeSessionId(address.sessionId))
       if (record) record.cacheClosed = false
+      // Opened again before its work ended: the pane it left is back, so its handle stays.
+      if (record) this.#closeWhenQuiet.delete(recordKey(record))
     }
     // The person's own message wins over any carry-on incident: it is the continuation they chose. Only the window's
     // and the phone's doors come through here; carry-on's own sends take the host's path and never count.
@@ -8009,7 +8053,14 @@ export class Host {
         },
         closePane: async (params) => {
           const record = this.registry.get(params.runtime, params.sessionId)
-          if (record) await this.#closePane(record)
+          if (record) {
+            this.#closeWhenQuiet.delete(recordKey(record))
+            await this.#closePane(record)
+          }
+        },
+        closePaneWhenQuiet: (params) => {
+          const record = this.registry.get(params.runtime, params.sessionId)
+          return record ? this.#closePaneWhenQuiet(record) : false
         },
       },
       seats: {
@@ -15278,6 +15329,12 @@ export class Host {
         this.registry.pauseQueue(record, pauseReason(event.turn))
         this.#pushQueue(record)
       }
+    }
+    // A pane closed while this turn ran: the conversation goes once nothing is left in flight. Put off a turn, so a
+    // queued message the drain above is starting counts as work first.
+    if (record && (event.type === 'turn/completed' || (event.type === 'session/status' && event.status.type === 'idle')) &&
+      this.#closeWhenQuiet.has(recordKey(record))) {
+      setTimeout(() => { void this.#closeDeferredPane(record) }, 0)
     }
     // Cancellation cleanup may still have seen the completed turn's active
     // status. Its trailing idle notification resumes the surviving queue, but

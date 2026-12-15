@@ -49,7 +49,7 @@ export const SelectionAction = ({ id, rect, onAsk, onNote, onSend, noting = fals
       />
       <div className={styles.actions}>
         <Button variant="ghost" size="sm" onClick={() => setNote(null)}>Cancel</Button>
-        <Button variant={onSend ? 'outline' : 'default'} size="sm" disabled={!note.trim()} title="Keeps this note with the others until you send them to the agent" onClick={() => save()}>Add note</Button>
+        <Button variant={onSend ? 'outline' : 'default'} size="sm" disabled={!note.trim()} title="Keeps this note with the others until you send them to the agent" onClick={() => save()}>Add to notes</Button>
         {/* Sending is the act the note is for, so it is the filled button, beside the words. */}
         {onSend && <Button variant="default" size="sm" disabled={!note.trim()} title="Sends this note, with any others on this diff, to the agent now" onClick={() => save(true)}>Send note to agent</Button>}
       </div>

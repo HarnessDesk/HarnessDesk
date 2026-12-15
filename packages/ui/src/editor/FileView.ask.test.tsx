@@ -100,7 +100,7 @@ it('takes a note on a change and keeps it on the conversation list the Changes p
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Say one, not uno')
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => find('Add note').click())
+    await act(async () => find('Add to notes').click())
     expect(lineNotes.of(session)).toEqual([expect.objectContaining({ quoted: 'auth.ts:1\n```diff\n+one\n```\n', note: 'Say one, not uno' })])
     expect(find('Send note to agent')).toBeTruthy()
     expect(find('Add note…')).toBeUndefined()
@@ -121,7 +121,7 @@ it('opens the note field straight from the gutter "+" on a change, with the same
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Say one')
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await act(async () => find('Add note').click())
+    await act(async () => find('Add to notes').click())
     expect(lineNotes.of(session)).toEqual([expect.objectContaining({ quoted: 'auth.ts:1\n```diff\n+one\n```\n', note: 'Say one' })])
   } finally { lineNotes.clear(session) }
 })

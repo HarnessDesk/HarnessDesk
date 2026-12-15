@@ -1962,7 +1962,11 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: SessionDeletion
   }
-  'session/close': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
+  'session/close': {
+    /** `keepWorking`: the person closed the pane; a turn in flight runs on and the conversation is let go once it ends. */
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly keepWorking?: boolean }
+    result: null
+  }
   'session/setTitle': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly title: string }
     result: null

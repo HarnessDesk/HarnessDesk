@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 
 import { Button, Textarea } from '../design'
 import { asAdditions, asRemovals, drawnWhole, parseDiff, presentDiffLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
@@ -69,6 +69,20 @@ const useLineNoteTip = (takesNotes: boolean): { readonly shown: boolean; readonl
   return { shown: wanted && holds, dismiss }
 }
 
+/**
+ * A wrapped code line's continuation starts under its own indentation, not
+ * at the cell's edge: a wrapped call's arguments read as part of the call,
+ * and the next line's indentation stays the only thing at the left (M14).
+ * A tab counts as the four columns the cell draws it with.
+ */
+const MAX_HANG = 24
+const hangingIndent = (line: PresentedDiffLine): { style?: CSSProperties } => {
+  if (line.kind !== 'add' && line.kind !== 'remove' && line.kind !== 'context') return {}
+  const lead = /^[\t ]*/.exec(line.text)![0]
+  const columns = Math.min(MAX_HANG, [...lead].reduce((sum, char) => sum + (char === '\t' ? 4 : 1), 0))
+  return columns === 0 ? {} : { style: { '--diff-hang': `${columns}ch` } as CSSProperties }
+}
+
 /** Lines shown before "Show all"; the review page folds a whole file by the same count. */
 export const COLLAPSE_AFTER = 400
 
@@ -94,6 +108,12 @@ export interface DiffViewProps {
    */
   readonly unfolded?: boolean
   readonly preferences?: DiffPrefs
+  /**
+   * The file's own actions (Open, Revise…), set on the diff's one tool strip
+   * beside its options menu: the strip never stands empty around a lone "⋮",
+   * and the actions never float above the diff as bare words (V2).
+   */
+  readonly actions?: ReactNode
   /**
    * Lets a person pick lines (the line number is the control; Shift extends a
    * pick) and hand them, with the file and line numbers, to `send`. Left out
@@ -139,7 +159,7 @@ const withoutIntroductions = (lines: readonly PresentedDiffLine[]): PresentedDif
   return shown
 }
 
-const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, preferences, quote }: DiffViewProps) => {
+const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, preferences, actions, quote }: DiffViewProps) => {
   const { prefs: saved, set } = useDiffPreferences()
   const prefs = preferences ?? saved
   const shouldWrap = wrap ?? prefs.wrap
@@ -180,8 +200,38 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     [displayLines],
   )
 
-  // A pick is a pair of display rows, so it ends when the rows change under it: a new diff, or a filter that hides or reorders lines.
-  useEffect(() => { setPicked(null) }, [displayLines])
+  /*
+   * A pick is a pair of display rows. A filter that hides or reorders lines
+   * ends it. A diff that grows while it is read — the agent still writing the
+   * file — keeps it on the same lines, found again by their text, so the
+   * note being written stays beside them rather than jumping to the top of
+   * the diff (M18).
+   */
+  const shown = useRef({ diff, lines: displayLines })
+  useEffect(() => {
+    const before = shown.current
+    shown.current = { diff, lines: displayLines }
+    if (before.lines === displayLines) return
+    const grew = before.diff !== diff
+    setPicked((current) => {
+      if (!current || !grew) return null
+      const again = (index: number): number => {
+        const line = before.lines[index]
+        if (!line) return -1
+        const number = line.newNumber ?? line.oldNumber ?? 0
+        let found = -1
+        displayLines.forEach((one, at) => {
+          if (one.kind !== line.kind || one.text !== line.text) return
+          const distance = (candidate: number) => Math.abs((displayLines[candidate]!.newNumber ?? displayLines[candidate]!.oldNumber ?? 0) - number)
+          if (found === -1 || distance(at) < distance(found)) found = at
+        })
+        return found
+      }
+      const anchor = again(current.anchor)
+      const head = again(current.head)
+      return anchor === -1 || head === -1 ? null : { anchor, head }
+    })
+  }, [diff, displayLines])
 
   useEffect(() => {
     setHunk((current) => (hunkRows.length === 0 ? 0 : Math.min(current, hunkRows.length - 1)))
@@ -253,8 +303,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     )
   }
 
-  // The way in to a line note, shown without a hover: the "+" button stays
-  // drawn on the first added line of the hunk in view (the first removed one
+  // The way in to a line note, shown without a hover: the "+" in the note
+  // column stays drawn on the first added line of the hunk in view (the first removed one
   // when it adds nothing), so a person sees that a line takes a note before
   // finding the hover (blind test round 17, G4). Every other line still shows
   // its button on hover or focus.
@@ -265,6 +315,19 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     const changed = displayLines.slice(start + 1, end).map((line, offset) => ({ kind: line.kind, index: start + 1 + offset }))
     return (changed.find((one) => one.kind === 'add') ?? changed.find((one) => one.kind === 'remove'))?.index ?? -1
   })()
+
+  /*
+   * The side a file has only one of. A new file has no old line numbers and a
+   * deleted one no new ones; that column would stand blank on every row and
+   * take the width a wrapped line needs (M14), so it is not drawn.
+   */
+  const oneSide = useMemo((): 'old' | 'new' | null => {
+    const numbered = displayLines.filter((line) => line.oldNumber !== null || line.newNumber !== null)
+    if (numbered.length === 0) return null
+    if (numbered.every((line) => line.oldNumber === null)) return 'new'
+    if (numbered.every((line) => line.newNumber === null)) return 'old'
+    return null
+  }, [displayLines])
 
   const visible = expanded ? displayLines : displayLines.slice(0, COLLAPSE_AFTER)
   const hidden = displayLines.length - visible.length
@@ -283,8 +346,42 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     [hunkRows],
   )
 
+  /*
+   * The note being written, drawn under the last picked line so it opens
+   * where the person was reading (M18); at the head of the diff only when its
+   * lines are not drawn — folded away, or gone from a diff that changed.
+   */
+  const noteEditor = quote?.addNote && noting !== null ? (
+    <div className={styles.nav} data-note-editor="">
+      <span>
+        <Textarea
+          aria-label="Note for the agent"
+          rows={2}
+          autoFocus
+          placeholder="What should change here?"
+          value={noting.text}
+          onChange={(event) => setNoting({ quoted: noting.quoted, text: event.target.value })}
+        />
+      </span>
+      {/* One primary, last: sending is the act the note is for. Each label names where the note goes — the agent now, or the notes kept above the diff (K6). */}
+      <Button variant="ghost" size="xs" onClick={() => setNoting(null)}>Cancel</Button>
+      <Button variant={quote.sendNote ? 'outline' : 'default'} size="xs" disabled={!noting.text.trim()} title={KEEP_NOTE_TITLE} onClick={() => saveNote()}>Add to notes</Button>
+      {quote.sendNote && <Button variant="default" size="xs" disabled={!noting.text.trim()} title={SEND_NOTE_TITLE} onClick={() => saveNote(true)}>Send note to agent</Button>}
+    </div>
+  ) : null
+  const pickEnd = picked === null ? -1 : Math.max(picked.anchor, picked.head)
+  const editorAfter = noteEditor !== null && pickEnd < visible.length ? pickEnd : -1
+  const columns = inline ? 2 : (oneSide === null ? 2 : 1) + (quote?.addNote ? 1 : 0) + 1
+
   return (
     <div className={styles.diff}>
+      {/* The file's head: its actions and the view's options, before anything about its lines. */}
+      {(actions != null || (!inline && options)) && (
+        <div className={styles.options} data-diff-strip="">
+          {actions != null && <span className={styles.actions}>{actions}</span>}
+          {!inline && options && <DiffOptions prefs={{ ...prefs, wrap: shouldWrap }} set={set} />}
+        </div>
+      )}
       {!inline && hunkRows.length > 1 && (
         <div className={styles.nav}>
           <span>
@@ -339,25 +436,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
           </div>
         )
       })()}
-      {quote?.addNote && noting !== null && (
-        <div className={styles.nav} data-note-editor="">
-          <span>
-            <Textarea
-              aria-label="Note for the agent"
-              rows={2}
-              autoFocus
-              placeholder="What should change here?"
-              value={noting.text}
-              onChange={(event) => setNoting({ quoted: noting.quoted, text: event.target.value })}
-            />
-          </span>
-          {/* Sending is the act the note is for, so it is the filled button here, beside the words, not only on the list of notes above the diff. */}
-          {quote.sendNote && <Button variant="default" size="xs" disabled={!noting.text.trim()} title={SEND_NOTE_TITLE} onClick={() => saveNote(true)}>Send note to agent</Button>}
-          <Button variant={quote.sendNote ? 'outline' : 'default'} size="xs" disabled={!noting.text.trim()} title={KEEP_NOTE_TITLE} onClick={() => saveNote()}>Add note</Button>
-          <Button variant="ghost" size="xs" onClick={() => setNoting(null)}>Cancel</Button>
-        </div>
-      )}
-      {!inline && options && <div className={styles.options}><DiffOptions prefs={{ ...prefs, wrap: shouldWrap }} set={set} /></div>}
+      {noteEditor !== null && editorAfter === -1 && noteEditor}
       <div className={styles.scroll}>
         <table
           className={styles.table}
@@ -366,8 +445,8 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
         >
           <tbody>
             {visible.map((line, index) => (
+              <Fragment key={index}>
               <tr
-                key={index}
                 ref={(element) => {
                   if (element) rows.current.set(index, element)
                   else rows.current.delete(index)
@@ -389,24 +468,29 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                   <td className={styles.gutter}>{line.newNumber ?? line.oldNumber ?? ''}</td>
                 ) : (
                   <>
-                    <td className={styles.gutter}>{quote && quotable(line) && line.newNumber === null ? control(line, index) : line.oldNumber ?? ''}</td>
-                    <td className={styles.gutter}>{quote && quotable(line) && line.newNumber !== null ? control(line, index) : line.newNumber ?? ''}</td>
+                    {oneSide !== 'new' && <td className={styles.gutter}>{quote && quotable(line) && line.newNumber === null ? control(line, index) : line.oldNumber ?? ''}</td>}
+                    {oneSide !== 'old' && <td className={styles.gutter}>{quote && quotable(line) && line.newNumber !== null ? control(line, index) : line.newNumber ?? ''}</td>}
                   </>
                 )}
-                <td className={styles.code}>
-                  {!inline && quote?.addNote && quotable(line) && (
-                    <span className={styles.noteHere}>
-                      <Button
-                        variant="default"
-                        size="content"
-                        aria-label={line.newNumber === null ? `Add a note on removed line ${line.oldNumber}` : `Add a note on line ${line.newNumber}`}
-                        title="Add a note on this line for the agent"
-                        onClick={() => noteHere(index)}
-                      >
-                        <PlusIcon size={11} />
-                      </Button>
-                    </span>
-                  )}
+                {/* The way in to a note has a column of its own beside the line numbers, so it never covers a line's +/− mark or touches its code (V3). */}
+                {!inline && quote?.addNote && (
+                  <td className={styles.noteCell}>
+                    {quotable(line) && (
+                      <span className={styles.noteHere}>
+                        <Button
+                          variant="ghost"
+                          size="content"
+                          aria-label={line.newNumber === null ? `Add a note on removed line ${line.oldNumber}` : `Add a note on line ${line.newNumber}`}
+                          title="Add a note on this line for the agent"
+                          onClick={() => noteHere(index)}
+                        >
+                          <PlusIcon size={11} />
+                        </Button>
+                      </span>
+                    )}
+                  </td>
+                )}
+                <td className={styles.code} {...(shouldWrap ? hangingIndent(line) : {})}>
                   <span className={styles.marker}>
                     {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
                   </span>
@@ -415,6 +499,12 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                     : <Marked key={index} text={part.text} />) : <Marked text={line.text} />}
                 </td>
               </tr>
+              {index === editorAfter && (
+                <tr className={styles.noteRow} data-note-row="">
+                  <td colSpan={columns}>{noteEditor}</td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

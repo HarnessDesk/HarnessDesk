@@ -49,3 +49,29 @@ describe('DiffView wrapping', () => {
 it('keeps patch rows horizontally contained by their own scroll box', () => {
   expect(diffCss).toMatch(/\.scroll\s*\{[^}]*overflow-x:\s*auto/s)
 })
+
+describe('DiffView in a narrow pane (M14)', () => {
+  const added = ['@@ -0,0 +1,3 @@', '+def run():', '+    return subprocess.run(', '+\t\tcwd=tmp_path)'].join('\n')
+
+  it("draws no blank column for the side a new file does not have", () => {
+    const markup = renderToStaticMarkup(<DiffView diff={added} options={false} />)
+    const cells = [...markup.matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].at(-1)![1]!.match(/<td/g)!
+    // One line-number column and the code.
+    expect(cells).toHaveLength(2)
+  })
+
+  it('keeps both columns when a hunk has both sides', () => {
+    const markup = renderToStaticMarkup(<DiffView diff={'@@ -1 +1 @@\n-was\n+is'} options={false} />)
+    expect([...markup.matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].at(-1)![1]!.match(/<td/g)!).toHaveLength(3)
+  })
+
+  it("hangs a wrapped line's continuation under its own indentation", () => {
+    const markup = renderToStaticMarkup(<DiffView diff={added} options={false} wrap />)
+    expect(markup).toContain('--diff-hang:4ch')
+    expect(markup).toContain('--diff-hang:8ch')
+    // Unwrapped, nothing hangs.
+    expect(renderToStaticMarkup(<DiffView diff={added} options={false} wrap={false} />)).not.toContain('--diff-hang')
+    expect(diffCss).toMatch(/\.table\[data-wrap\] \.code\s*\{[^}]*text-indent/s)
+  })
+})
+

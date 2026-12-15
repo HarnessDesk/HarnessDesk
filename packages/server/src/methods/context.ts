@@ -502,6 +502,11 @@ export interface HostContext {
     releaseQuiet(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     /** Closes a pane's current handle and lets later opens wait for its release. */
     closePane(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
+    /**
+     * A pane closed while its conversation is working: true when the close is put off until the work ends, so the
+     * turn is never cut off by a pane going away; false when there is nothing in flight and the caller closes now.
+     */
+    closePaneWhenQuiet(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): boolean
     /** Persist and unload a closed conversation's body, keeping its metadata and reopen state. */
     releaseBody(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
   }

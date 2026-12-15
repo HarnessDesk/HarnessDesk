@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { ActionError, ComposerNotice, DecisionNotice } from '../design'
-import { commitPrompt, mergeBackMark, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
+import { commitPrompt, mergeBackMark, mergeBackPendingView, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
 import { useTreeRefresh } from '../lib/tree-refresh'
 import { useSnapshot, useStore } from '../state/context'
 import { MergeIcon } from './Icons'
@@ -42,14 +42,38 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   const session = snapshot.sessions.get(key)
   const worktree = session ? snapshot.worktrees.find((entry) => entry.managed && !entry.isMain && entry.path === session.cwd) : undefined
   const busy = session ? isBusy(session) : false
-  const path = worktree?.path ?? null
+  // Coming back to the conversation shows what the notice last said — and why
+  // the last step failed — at once, while the worktree list and the read
+  // catch up, rather than nothing until they do (U12).
+  // Looked up on every render: the conversation itself may arrive after the
+  // notice mounts, and its memory must still be found then.
+  // Asked on every render of every composer, so a partial store (a test's,
+  // a preview's) that keeps no such memory simply has none.
+  const seen = session?.cwd ? store.mergeBackSeen?.(key) ?? null : null
+  const remembered = seen && session?.cwd === seen.path ? seen : null
+  const path = worktree?.path ?? remembered?.path ?? null
 
-  const [state, setState] = useState<WorktreeMergeState | null>(null)
-  const [merged, setMerged] = useState<Merged | null>(null)
+  const [state, setState] = useState<WorktreeMergeState | null>(remembered?.state ?? null)
+  const [merged, setMerged] = useState<Merged | null>(remembered?.merged ?? null)
   const [working, setWorking] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(remembered?.error ?? null)
   const [removing, setRemoving] = useState(false)
-  const [dismissed, setDismissed] = useState(false)
+  const [dismissed, setDismissed] = useState(() => remembered ? store.mergeBackDismissed(key, mergeBackMark(remembered.state)) : false)
+
+  // A memory that turns up after mount (the conversation loaded late) still
+  // fills the notice in until the first read answers.
+  useEffect(() => {
+    if (state !== null || remembered === null) return
+    setState(remembered.state)
+    setMerged(remembered.merged)
+    setError(remembered.error)
+    setDismissed(store.mergeBackDismissed(key, mergeBackMark(remembered.state)))
+  }, [store, key, state, remembered])
+  // Only a known state is remembered: a mount that has not read yet must not
+  // wipe what the last one knew.
+  useEffect(() => {
+    if (path && state) store.rememberMergeBack(key, { path, state, merged, error })
+  }, [store, key, path, state, merged, error])
   const reads = useRef(0)
   /** The read a turn's end is waiting on, which a refresh must not supersede: it carries the armed merge. */
   const turnRead = useRef<number | null>(null)
@@ -141,7 +165,13 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     }
   }, [store, key, path, busy, act, merge])
 
-  if (!path || !worktree || busy || !state) return null
+  if (!path || !state) return null
+  // An answer handed to the agent is under way, with a merge armed behind it:
+  // one progress line, through the turn and until its end has been read —
+  // never the offer from before the turn beside the commit it already made.
+  const armed = store.mergeBackArmedFor(key)
+  if (armed !== null && !merged) return <MergeBackCard view={mergeBackPendingView(armed)} busy onChoose={() => {}} />
+  if (busy) return null
   const view = mergeBackView(state, merged)
   if (!view || (dismissed && !merged)) return null
 
@@ -200,6 +230,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
       case 'done':
         store.dismissMergeBack(key, mergeBackMark(state))
         setMerged(null)
+        setError(null)
         setDismissed(true)
         return
     }
@@ -208,7 +239,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   return (
     <>
       <MergeBackCard view={view} busy={working} error={error} onChoose={choose} />
-      {removing && <RemoveWorktree worktree={worktree} onClose={() => setRemoving(false)} />}
+      {removing && worktree && <RemoveWorktree worktree={worktree} onClose={() => setRemoving(false)} />}
     </>
   )
 }
@@ -232,7 +263,7 @@ export const MergeBackCard = ({
   busy?: boolean
   error?: string | null
   onChoose: (id: MergeBackChoiceId) => void
-}) => view.kind === 'ready' ? (
+}) => view.kind === 'ready' || view.kind === 'pending' ? (
   <>
     <ReadyLine view={view} busy={busy} onChoose={onChoose} />
     {error ? <ActionError>{error}</ActionError> : null}

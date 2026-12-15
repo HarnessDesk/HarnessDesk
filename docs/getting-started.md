@@ -199,7 +199,7 @@ desktop app) and passes them to the agent environment at startup.
 | `⌘,` | Settings |
 | `⌘U` | Dashboard |
 | `⌘K` | Command palette |
-| `⌘W` | Close the focused pane |
+| `⌘W` | Close the focused pane, or the right panel's open tab when you are in it. A running turn keeps going |
 | `⌘[` | Back, to what the middle showed before |
 | `⌘]` | Forward, after going back |
 | `Enter` | Send — while a turn runs, queue for when it ends |

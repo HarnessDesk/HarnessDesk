@@ -54,6 +54,17 @@ describe('Changes rows', () => {
     expect(row.textContent).not.toContain('+0')
   })
 
+  it('keeps a file row to one line: the folder before the name, the status a chip beside it (V1)', async () => {
+    const diff = ['diff --git a/src/flight.js b/src/flight.js', '--- a/src/flight.js', '+++ b/src/flight.js', '@@ -1 +1 @@', '-old', '+new', ''].join('\n')
+    const view = await open([{ path: 'src/flight.js', status: 'modified', staged: false }], diff)
+    const row = view.row('flight.js')
+    expect(row.querySelector('[data-slot="inspector-row-name"]')?.textContent).toBe('src/flight.js')
+    expect(row.querySelector('[data-slot="inspector-row-chip"]')?.textContent).toBe('modified')
+    // No second line under the name: the row is one line, like its neighbours.
+    const column = row.querySelector('[data-slot="inspector-row-name"]')!.parentElement!.parentElement!
+    expect(column.children).toHaveLength(1)
+  })
+
   it('says a renamed and edited file was renamed, and from where, in the default view (#2455)', async () => {
     const diff = ['diff --git a/src/shop-data.js b/src/shop-data.js', '--- a/src/shop-data.js', '+++ b/src/shop-data.js', '@@ -1 +1 @@', '-old', '+new', ''].join('\n')
     const view = await open([
@@ -61,9 +72,22 @@ describe('Changes rows', () => {
       { path: 'src/shop-data.js', status: 'modified', staged: false, origin: 'src/data.js' },
     ], diff)
     const row = view.row('shop-data.js')
-    expect(row.textContent).toContain('renamed from src/data.js, then modified')
+    // What happened is the chip on the name's line; where it came from is the one earned second line.
+    expect(row.querySelector('[data-slot="inspector-row-chip"]')?.textContent).toBe('modified')
+    expect(row.textContent).toContain('renamed from src/data.js')
     expect(row.textContent).toContain('+1')
     expect(view.host.querySelector('[title="src/data.js → src/shop-data.js"]')).not.toBeNull()
+  })
+
+  it("sets an open file's actions on the diff's one tool strip, beside its options (V2)", async () => {
+    const diff = ['diff --git a/src/flight.js b/src/flight.js', '--- a/src/flight.js', '+++ b/src/flight.js', '@@ -1 +1 @@', '-old', '+new', ''].join('\n')
+    const view = await open([{ path: 'src/flight.js', status: 'modified', staged: false }], diff)
+    await act(async () => view.row('flight.js').click())
+    await act(async () => { await Promise.resolve() })
+    const strips = view.host.querySelectorAll('[data-diff-strip]')
+    expect(strips).toHaveLength(1)
+    const labels = [...strips[0]!.querySelectorAll('button')].map(button => button.getAttribute('aria-label') ?? button.textContent)
+    expect(labels).toEqual(['Open', 'Revise…', 'Stage', 'Discard changes…', 'Diff view options'])
   })
 
   it('gives a pure rename no +0 −0 (#2455)', async () => {
@@ -73,7 +97,7 @@ describe('Changes rows', () => {
     expect(view.host.textContent).toContain('Staged · 1')
     expect(view.host.textContent).toContain('renamed from src/data.js')
     // Staged view: the rename's row, counted from its staged patch.
-    const toggle = view.host.querySelector<HTMLElement>('[aria-label="Staged"]')!
+    const toggle = [...view.host.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === 'Staged')!
     await act(async () => toggle.click())
     expect(view.host.textContent).toContain('Staged · 1')
     expect(view.row('shop-data.js').textContent).toContain('renamed from src/data.js')

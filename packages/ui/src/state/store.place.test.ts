@@ -609,6 +609,8 @@ describe('where a draft starts', () => {
 
     // Closing it leaves a draft in the pane: a new one, not the one that was sent.
     store.closePane(pane)
+    // Closing a pane is never a stop: the host is asked to let a turn in flight run on (M10).
+    expect(calls('session/close')).toContainEqual({ runtime: AGENT, sessionId: sessionId('hello'), keepWorking: true })
     const fresh = store.getSnapshot().draftIds.get(store.getSnapshot().layout.focused)
     expect(fresh).toBeDefined()
     expect(fresh).not.toBe(sent)
@@ -1013,6 +1015,8 @@ describe('a conversation docked from a worktree', () => {
 
     expect(stillDocked()).toBe(false)
     expect(JSON.stringify(calls('session/close'))).toContain('s-2')
+    // A folder that went away ends the conversation outright; only the person's own close lets a turn run on.
+    expect(JSON.stringify(calls('session/close'))).not.toContain('keepWorking')
   })
 
   it('closes it when git could not put its worktree back', async () => {

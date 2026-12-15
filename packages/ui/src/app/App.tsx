@@ -41,6 +41,7 @@ import { SeatSheet } from '../components/SeatSheet'
 import { RaceStart } from '../components/RaceStart'
 import { projectRootOf } from '../lib/projects'
 import { routeFor } from './seat-fixes'
+import { closeFocused } from './close-focused'
 import { Sidebar } from '../components/Sidebar'
 import { SignIn } from '../components/SignIn'
 import type { DashboardView } from '../components/Usage'
@@ -259,7 +260,7 @@ export const App = () => {
           return
         case 'close-pane':
           if(workbench.navigation.current.kind!=='work')store.returnToWork()
-          else store.closePane(layout.focused)
+          else closeFocused(store, document.activeElement)
           return
         case 'go-to-file': {
           // Editor mode's sidebar tree claims it first; otherwise a Files pane on screen answers, as its button says.

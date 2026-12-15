@@ -238,6 +238,7 @@ import { isPathInside } from '../lib/paths'
 import { buildHandoff, type Carry } from '../lib/handoff'
 import { livePlanEdits, withPlanEdit, type PlanEdit } from '../lib/plan-edits'
 import type { Todo } from '../lib/todos'
+import type { MergeBackSeen } from '../lib/merge-back'
 import { crossings, toastName, usageAccount } from '../lib/usage-alerts'
 import { explainedBySignIn } from '../lib/sign-in-refusal'
 import { BrowserTileRegistry, browserProfileKey, type BrowserTileMount } from '../lib/browser-tiles'
@@ -6173,9 +6174,9 @@ export class AppStore {
    * transcript stays on disk and in the sidebar; a terminal's process is
    * killed, because nothing else would ever see its output again.
    */
-  closePane(paneId: PaneId): void {
+  closePane(paneId: PaneId, options: { readonly endWork?: boolean } = {}): void {
     const pane = findPane(this.#snapshot.layout, paneId)
-    if (pane) this.#release(pane.view)
+    if (pane) this.#release(pane.view, options)
     this.#setLayout(closePaneIn(this.#snapshot.layout, paneId))
     // Closing the last conversation leaves a fresh draft in its place, which
     // is a new session like any other: it starts on the default (#2421).
@@ -6200,11 +6201,17 @@ export class AppStore {
     }
   }
 
-  #release(view: PaneView): void {
+  /**
+   * Lets go of what a view held open. A conversation's turn in flight runs on:
+   * closing its pane is "out of the way", never a stop, so the host lets the
+   * conversation go once its work ends. `endWork` is for the desk's own closes
+   * that mean the conversation is over, such as its folder going away.
+   */
+  #release(view: PaneView, options: { readonly endWork?: boolean } = {}): void {
     if (view.kind === 'conversation' && view.session) {
       const { runtime, id } = splitSessionKey(view.session)
       const releaseTranscript = this.retainTranscript(runtime, id)
-      void this.transport.request('session/close', address(view.session))
+      void this.transport.request('session/close', { ...address(view.session), ...(options.endWork ? {} : { keepWorking: true }) })
         .then(() => { releaseTranscript(); this.#scheduleTranscriptPressure() }, () => { releaseTranscript() })
     }
     if (view.kind === 'terminal') {
@@ -7996,13 +8003,13 @@ export class AppStore {
     for (const pane of panes(this.#snapshot.layout.root)) {
       const key = sessionOf(pane)
       const session = key ? this.#snapshot.sessions.get(key) : undefined
-      if (session && gone(session.cwd)) this.closePane(pane.id)
+      if (session && gone(session.cwd)) this.closePane(pane.id, { endWork: true })
     }
     for (const entry of mountedViewsIn(this.#snapshot.workbench)) {
       const view = entry.mounted.view
       const session = view.kind === 'conversation' && view.session ? this.#snapshot.sessions.get(view.session) : undefined
       if (session && gone(session.cwd)) {
-        this.#release(view)
+        this.#release(view, { endWork: true })
         this.#setWorkbench(undockIn(this.#snapshot.workbench, entry.mounted.id))
       }
     }
@@ -9619,10 +9626,28 @@ export class AppStore {
   #mergeBackArmed = new Map<SessionKey, string>()
   /** The state each conversation's merge-back notice was dismissed at; new work shows it again. */
   #mergeBackDismissed = new Map<SessionKey, string>()
+  /** What each conversation's merge-back notice last showed, so looking away and back never blanks it. */
+  #mergeBackSeen = new Map<SessionKey, MergeBackSeen>()
+
+  /** What the merge-back notice of `key` last showed, if anything. */
+  mergeBackSeen(key: SessionKey): MergeBackSeen | null {
+    return this.#mergeBackSeen.get(key) ?? null
+  }
+
+  /** Keeps what the merge-back notice of `key` shows now; null forgets it. */
+  rememberMergeBack(key: SessionKey, seen: MergeBackSeen | null): void {
+    if (seen) this.#mergeBackSeen.set(key, seen)
+    else this.#mergeBackSeen.delete(key)
+  }
 
   /** Arms a merge back into `base`, the branch the person was offered. */
   armMergeBack(key: SessionKey, base: string): void {
     this.#mergeBackArmed.set(key, base)
+  }
+
+  /** The branch a merge back is armed into for `key`, or null, leaving it armed. */
+  mergeBackArmedFor(key: SessionKey): string | null {
+    return this.#mergeBackArmed.get(key) ?? null
   }
 
   /** The branch a merge back was armed into for `key`, or null; disarms it. */

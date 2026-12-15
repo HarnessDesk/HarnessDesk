@@ -5,7 +5,7 @@ import type { WorktreeMergeState } from '@harnessdesk/protocol'
 import { MergeBackCard } from '../components/MergeBackNotice'
 import { BranchIcon, DiffIcon } from '../components/Icons'
 import { Button, ChangeStats, Chip, CodeText, ComposerNoticeStack, ComposerShell, Text } from '../design'
-import { mergeBackView } from '../lib/merge-back'
+import { mergeBackPendingView, mergeBackView } from '../lib/merge-back'
 import { useTheme } from '../state/theme'
 
 /**
@@ -77,6 +77,7 @@ export const MERGE_BACK_FRAMES = [
   ['ready', 'Committed, and main has moved', () => <Card state={{ ...STATE, behind: 1 }} />],
   ['conflict', 'The merge stopped in the worktree', () => <Card state={{ ...STATE, merging: true, conflicts: ['src/api/checkout.ts'] }} />],
   ['resolved', 'Conflicts resolved, not committed', () => <Card state={{ ...STATE, merging: true, uncommitted: ['src/api/checkout.ts'] }} />],
+  ['pending', 'Handed to the agent: commit, then merge', () => <Conversation notice={<MergeBackCard view={mergeBackPendingView(BASE)} busy onChoose={NOOP} />} />],
   ['merged', 'Merged into main', () => <Card state={{ ...STATE, ahead: 0 }} merged={{ kind: 'merged', base: BASE, commit: 'd4e5f6a7b8', root: '/code/storefront', upToDate: false, summary: '' }} />],
 ] as const
 

@@ -75,6 +75,8 @@ const PanelRow = ({
   lead,
   mark,
   title,
+  prefix,
+  chip,
   sub,
   ask,
   askLines = 2,
@@ -96,6 +98,17 @@ const PanelRow = ({
   lead?: ReactNode
   mark?: ReactNode
   title: ReactNode
+  /**
+   * Where the title lives — a file's folder — set before it on the same line
+   * in secondary ink. It gives way before the title does, so a row stays one
+   * line and the name stays whole.
+   */
+  prefix?: string
+  /**
+   * A state that fits in a word — a file's "modified" — as a chip on the
+   * title's own line, rather than a second line under it (rule 9).
+   */
+  chip?: ReactNode
   sub?: ReactNode
   ask?: ReactNode
   /** Prompts stay at two lines; a refusal must be readable in full. */
@@ -139,7 +152,15 @@ const PanelRow = ({
         </span>
       ) : null}
       <span className="flex min-w-0 flex-1 flex-col">
-        <Text role="row" truncate={!wrapTitle} className={cn('flex min-w-0 gap-2', wrapTitle ? 'items-start' : 'items-center')}>{typeof title === 'string' && !wrapTitle ? <MiddleTruncate>{title}</MiddleTruncate> : title}</Text>
+        <Text role="row" truncate={!wrapTitle} className={cn('flex min-w-0 gap-2', wrapTitle ? 'items-start' : 'items-center')}>
+          {prefix ? (
+            <span data-slot="inspector-row-name" className="flex min-w-0">
+              <Text role="row" ink="secondary" truncate className="min-w-0 shrink">{prefix}</Text>
+              <span className="min-w-0 max-w-full shrink-0 truncate">{title}</span>
+            </span>
+          ) : typeof title === 'string' && !wrapTitle ? <MiddleTruncate>{title}</MiddleTruncate> : title}
+          {chip != null ? <span data-slot="inspector-row-chip" className="inline-flex shrink-0">{chip}</span> : null}
+        </Text>
         {sub ? (
           <Text
             role="meta"
