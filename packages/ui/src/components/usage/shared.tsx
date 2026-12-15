@@ -855,9 +855,9 @@ export const Spend = ({
   const hasTotal = ledger !== null && !turnsPartial && !reading
     && (metric !== 'cost' || ledger.totalCost !== null)
     && (metric !== 'tokens' || (ledger.totalTokens !== null && !noRecordedUsage))
-  // A sum of the transcripts read so far is not the window's total: it
-  // counts, and the figure shows once the read behind it has finished.
-  const headline = counting ? 'Counting…' : hasTotal && measure.total !== null ? format(measure.total) : '—'
+  // A sum of the transcripts read so far is not the window's total, so it
+  // says so: "$168 so far", growing as the read goes on, never bare.
+  const headline = hasTotal && measure.total !== null ? counting ? `${format(measure.total)} so far` : format(measure.total) : counting ? 'Counting…' : '—'
 
   const showComparison = compare && (!detailFacts || completeCurrent)
   const ghost = useMemo(
@@ -919,7 +919,7 @@ export const Spend = ({
 
   const periodFigures = <DashboardStats facts={periods.map(period => {
     const metricUnavailable = series.days.slice(-period.days).some(day => day.unknownReason === 'metric-unavailable')
-    if (counting) return { id: String(period.days), label: period.label, value: '—', caption: 'Still counting' }
+    if (counting) return { id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost), qualifier: period.unknown ? undefined : 'so far', caption: 'Still counting' }
     return {
       id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost),
       caption: period.unknown
@@ -942,7 +942,7 @@ export const Spend = ({
     </ChartFoot>}
     {onMetricChange && showDaily && !noRecordedUsage && buckets.length > 0 && <ChartCard>
       <Table density="compact" aria-label="Daily values">
-        <TableHeader><TableRow><TableHead>Date</TableHead><TableHead numeric>{metric === 'cost' ? 'Known cost' : words.noun}</TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead>Date</TableHead><TableHead numeric>{`${metric === 'cost' ? 'Known cost' : words.noun}${counting ? ' so far' : ''}`}</TableHead></TableRow></TableHeader>
         <TableBody>{buckets.map(day => <TableRow key={day.label}>
           <TableCell>{day.label}</TableCell>
           <TableCell numeric>{day.unknown ? day.unknownLabel ?? 'No record yet' : metric === 'cost' ? money(day.total) : day.total.toLocaleString()}</TableCell>
@@ -1093,11 +1093,14 @@ export const Ranked = ({
   compact,
   metric,
   reading = false,
+  counting = false,
 }: {
   ledger: LedgerReport | null
   wideLedger: LedgerReport | null
   /** A first read in progress: an empty window is not read yet, not quiet. */
   reading?: boolean
+  /** A first read that has counted some transcripts: the amounts are sums so far, and the table says so. */
+  counting?: boolean
   pivot: Pivot
   range: number
   now: number
@@ -1169,7 +1172,7 @@ export const Ranked = ({
           <TableHead numeric>{shareTitle}</TableHead>
           {!compact && <><TableHead numeric>Tokens</TableHead>
             {showCount && <TableHead numeric>{metric === 'turns' ? 'Turns' : 'Requests'}</TableHead>}
-            {showCost && <TableHead numeric>{metric ? 'Known cost' : 'Cost'}</TableHead>}</>}
+            {showCost && <TableHead numeric>{`${metric ? 'Known cost' : 'Cost'}${counting ? ' so far' : ''}`}</TableHead>}</>}
         </TableRow></TableHeader>
         <TableBody>{rows.map((row, index) => {
           const info = (row.runtime ? byId.get(row.runtime) : null) ?? byId.get(row.key as RuntimeId) ?? fallbackInfo(row.key)
@@ -1192,6 +1195,7 @@ export const Ranked = ({
           </TableRow>
         })}</TableBody>
       </DashboardTable>
+      {counting && <Text as="div" role="meta">Still counting: these grow until every transcript is read.</Text>}
       {(!metric || unpriced > 0) && <Text as="div" role="meta">
         {metric ? showCost ? 'Known cost excludes requests with unavailable pricing.' : 'No known cost for these groups.' : pricedNote(unpriced, ledger.provenance)}
       </Text>}

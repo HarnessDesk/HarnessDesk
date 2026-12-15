@@ -4,10 +4,9 @@ import { DEFAULT_FLOW_BUDGET } from '@harnessdesk/protocol'
 import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, Text, Textarea } from '../design'
-import { pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, shapeSummary, supportsAttemptCheck, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from '../lib/team-start'
+import { firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, shapeSummary } from '../lib/team-start'
 import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
-import { raceRoleId } from '../lib/flows'
 import { shortSha } from '../lib/evidence'
 import { boundInputValues } from '../lib/shapes'
 import { workspaceFolderAt } from '../lib/chats'
@@ -55,6 +54,9 @@ export interface FrontDoorProps {
 type Chosen = { readonly kind: 'saved' | 'draft'; readonly id: string; readonly origin: FlowEntry['origin']; readonly name: string }
 type PlainAgentChoice = { readonly name: string; readonly project: string; readonly expected: AgentEntrySelection; readonly changed?: true }
 const EMPTY_ROSTER: ReadonlyMap<string, AgentEntry> = new Map()
+/* Each project's check command as the host's first dry run last reported it, so a plan drawn before this
+   open's dry run answers can already show the check step the form will hold. */
+const knownCheckCommands = new Map<string, string | null>()
 
 const choiceKey = (entry: Chosen): string => JSON.stringify([entry.kind, entry.origin, entry.id])
 
@@ -120,6 +122,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const [scopedRoster, setScopedRoster] = useState<{ project: string; entries: ReadonlyMap<string, AgentEntry> | null } | null>(null)
   const roster = scopedRoster?.project === root ? scopedRoster.entries ?? EMPTY_ROSTER : EMPTY_ROSTER
   const rosterRead = useRef(0)
+  // Read when a shape is first set up, without making every roster read a new `choose`.
+  const rosterNow = useRef(roster)
+  rosterNow.current = roster
   const [query, setQuery] = useState('')
   const [pickerOpen, setPickerOpen] = useState(!conversationReview && (!initialPlain || initialSource !== undefined))
   const [press, setPress] = useState<{ pointerId: number; root: string; entries: readonly FlowEntry[] | null; problem: string | null } | null>(null)
@@ -312,18 +317,14 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         if (entry.kind === 'draft' && policy) setChosen({ ...entry, name: policy.name })
         // The suggestion is a first-use default. A saved check or a draft
         // the person cleared remains theirs, including an empty command.
-        let defaultsPolicy = policy
-        if (firstUse && policy && supportsComparisonJudge(policy)) defaultsPolicy = withComparisonJudge(policy, policy, null)
-        const attemptRole = policy && raceRoleId(policy)
-        if (firstUse && defaultsPolicy && attemptRole) {
-          const current = store.getSnapshot()
-          const signedIn = current.runtimes.filter(one => current.accountsByRuntime[one.id]?.accounts.length)
-          if (signedIn.length) defaultsPolicy = { ...defaultsPolicy, roles: defaultsPolicy.roles.map(role =>
-            role.id === attemptRole && role.kind === 'agent' && role.seats.length === 0
-              ? { ...role, count: 2, seats: [signedIn[0]!, signedIn[1] ?? signedIn[0]!].map(one => ({ runtime: one.id })) }
-              : role) }
-        }
-        if (firstUse && defaultsPolicy && learn.projectCheckCommand && supportsAttemptCheck(defaultsPolicy) && !defaultsPolicy.roles.some(role => role.kind === 'check')) defaultsPolicy = withAttemptCheck(defaultsPolicy, policy!, learn.projectCheckCommand)
+        if (learn.projectCheckCommand !== undefined) knownCheckCommands.set(root, learn.projectCheckCommand ?? null)
+        const current = store.getSnapshot()
+        let defaultsPolicy = firstUse && policy ? firstUseDefaults(policy, {
+          runtimes: current.runtimes,
+          signedIn: id => !!current.accountsByRuntime[id]?.accounts.length,
+          roster: rosterNow.current,
+          checkCommand: learn.projectCheckCommand ?? null,
+        }) : policy
         const inputs = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow.inputs : []
         const primary = inputs.find(input => input.id !== 'brief' && (!policy || !boundInputValues(policy).has(input.id)))
         if (!primary && context.kind === 'project' && taskRef.current && defaultsPolicy && defaultsPolicy.seed.title !== taskRef.current) {
@@ -443,7 +444,16 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
      replaces it when it answers (blind test, round 10: seconds of "Reading Flow…"). */
   const catalogPolicy = chosen?.kind === 'saved' ? entries?.find(one => one.id === chosen.id && one.origin === chosen.origin)?.policy ?? null : null
   // A known plan, still being checked: its drawing holds the place the checked form takes.
-  const pendingPlan = !plainTeam && chosen && !flow && !problem ? catalogPolicy : null
+  const pendingPlan = !plainTeam && chosen && !flow && !problem && catalogPolicy
+    // Drawn from the defaults the form will start with, not the catalogue's raw steps, so the plan does not redraw
+    // into a different graph when the check finishes. A Flow reopened from a draft keeps the person's own choices.
+    ? drafts.current.has(choiceKey(chosen)) ? catalogPolicy : firstUseDefaults(catalogPolicy, {
+      runtimes: snapshot.runtimes,
+      signedIn: id => !!snapshot.accountsByRuntime[id]?.accounts.length,
+      roster,
+      checkCommand: knownCheckCommands.get(root) ?? null,
+    })
+    : null
   const sharedBriefChecked = !conversationReview || (!initializingChoice && preview?.vars['focus'] === task)
   const startable = sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')

@@ -241,6 +241,14 @@ it('a notice names the member, the cause in its tone, and the runtime’s own wo
   expect(container.querySelector('[data-channel="notice"] [data-slot="chip"]')?.getAttribute('data-tone')).toBe('neutral')
 })
 
+it('keeps the person’s no to a member’s request as a line in the record (UX round 12-15)', () => {
+  render(<ChannelNotice about="Implementer" cause="declined" text="asked to run npm test" at="12:20 AM" />)
+  const notice = container.querySelector('[data-channel="notice"]') as HTMLElement
+  expect(notice.querySelector('[data-slot="chip"]')?.textContent).toBe('you declined')
+  expect(notice.querySelector('[data-slot="chip"]')?.getAttribute('data-tone')).toBe('neutral')
+  expect(notice.textContent).toBe('you declinedImplementer asked to run npm test12:20 AM')
+})
+
 it('draws a face of the caller’s own in the face’s place, on no tint', () => {
   // The control first: a person without one gets initials on the sender tint.
   render(<ChannelMessage from="You" at="10:02" text="ship it" state="delivered" />)

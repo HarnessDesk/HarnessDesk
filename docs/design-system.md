@@ -1916,6 +1916,16 @@ Fixed shell regions retain native guest/grid geometry while out of the row.
 
 The retained frame's containing block, shared by standing and floating modes.
 
+### `FixedPanelBody`
+
+`packages/ui/src/design/patterns/DockPanel.tsx`
+
+`subject` names what the body shows, under the panel's bar: a row on the
+bar's own inset, closed by the app's hairline so a scrolled body below is
+cut at a rule rather than under the words. A bare line here started against
+the divider and read as part of the transcript (2026-12-15). Its parts
+wrap as words do; a status or an alert in it takes a line of its own.
+
 ### `FixedToolLayer`
 
 `packages/ui/src/design/patterns/DockPanel.tsx`
@@ -2478,7 +2488,10 @@ Content blocks share a page's stack; fact cards and captions use the smaller nam
 
 `packages/ui/src/design/patterns/Page.tsx`
 
-A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.
+A detail's reading body and its fact column (`--hd-page-aside`) become one column when the page itself is
+narrower than 56rem — measured on the page, not the window, so a sidebar and a docked terminal that leave the
+page narrow in a wide window fold it too, instead of leaving the body a sliver beside the aside (a review once
+read its code in a 185px column).
 `stuck` is for an aside the reader navigates by — a file list beside a long diff: it stays in view while the
 body scrolls (taller than the scrolling box under the bar, it scrolls on its own), and when the columns fold it leads rather than trails.
 Its height also gives back the toast clearance the scroll owner loses while a result toast shows (#2561).
@@ -3261,7 +3274,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1976 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1975 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

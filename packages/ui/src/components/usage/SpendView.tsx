@@ -1,6 +1,6 @@
 import type { LedgerReport, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
 
-import { ledgerStillReading, type ChartMetric } from '../../lib/ledger'
+import { countingProgress, ledgerCountedSoFar, ledgerStillReading, type ChartMetric } from '../../lib/ledger'
 import { formatMoney } from '../../lib/usage'
 import { formatTokens } from '../../lib/context-usage'
 import { DashboardStats, PageOptions, Section } from '../../design'
@@ -48,6 +48,11 @@ export const SpendView = ({
 }) => {
   const coverage = ledger?.coverage
   const requests = coverage ? coverage.priced + coverage.unpriced : null
+  // A first read that has counted some transcripts: every figure here is a sum so far, and says so (UX round 12-15:
+  // "Known cost" read as final while fewer than a fifth of the files were read).
+  const counting = ledgerCountedSoFar(ledger, scan)
+  const soFar = counting ? 'so far' : undefined
+  const progress = counting ? countingProgress(scan) ?? 'Still counting' : null
   return <>
     <Spend
       ledger={ledger}
@@ -66,10 +71,13 @@ export const SpendView = ({
       onRangeChange={onRangeChange}
       detailFacts={<DashboardStats facts={[
         { id: 'cost', label: COST_LABEL[ledger?.provenance ?? 'unknown'] ?? 'Usage cost', value: ledger?.totalCost == null ? '—' : formatMoney(ledger.totalCost, ledger.currency),
-          caption: ledger && (ledger.totalCost === null ? 'No known cost' : coverage?.unpriced ? 'Known subtotal' : ledger.currency) },
+          ...(ledger?.totalCost == null ? {} : { qualifier: soFar }),
+          caption: progress ?? (ledger && (ledger.totalCost === null ? 'No known cost' : coverage?.unpriced ? 'Known subtotal' : ledger.currency)) },
         { id: 'priced', label: ledger?.provenance === 'vendorMetered' ? 'Requests with reported cost' : 'Requests with known cost',
-          value: coverage && requests !== null ? `${coverage.priced.toLocaleString()} / ${requests.toLocaleString()}` : '—' },
-        { id: 'tokens', label: 'Recorded tokens', value: ledger?.totalTokens != null ? formatTokens(ledger.totalTokens) : '—' },
+          value: coverage && requests !== null ? `${coverage.priced.toLocaleString()} / ${requests.toLocaleString()}` : '—',
+          ...(coverage && requests !== null ? { qualifier: soFar } : {}) },
+        { id: 'tokens', label: 'Recorded tokens', value: ledger?.totalTokens != null ? formatTokens(ledger.totalTokens) : '—',
+          ...(ledger?.totalTokens != null ? { qualifier: soFar } : {}) },
       ]} />}
     />
 
@@ -86,6 +94,7 @@ export const SpendView = ({
         byId={byId}
         tintOf={agentTints}
         reading={ledgerStillReading(ledger, scan)}
+        counting={counting}
       />
     </Section>
   </>

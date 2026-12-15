@@ -1,9 +1,9 @@
 import { EDIT_TEAM_START_POLICY } from '../preview/front-door-edit-fixture'
 import { expect, it } from 'vitest'
-import type { FlowEntry, FlowPolicy } from '@harnessdesk/protocol'
+import { runtimeId, type FlowEntry, type FlowPolicy, type RuntimeInfo } from '@harnessdesk/protocol'
 import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
 import { CONTEST_START_POLICY } from './contest-start-fixture'
-import { withReviewHandoff, pickerSections, quickFlowChoices, shapeSummary, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from './team-start'
+import { defaultAttemptSeats, firstUseDefaults, teamPlanCardHeight, withReviewHandoff, pickerSections, quickFlowChoices, shapeSummary, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from './team-start'
 
 const entry = (id: string, over: Partial<FlowEntry> = {}): FlowEntry => ({
   id, name: id, origin: 'builtin', path: `${id}.yml`, description: 'First sentence. More details.',
@@ -174,4 +174,40 @@ it('finds a reviewing shape by what the person wants, not by its name (blind tes
   // A word nothing says keeps every shape out.
   expect(found('have another agent paint the work')).toEqual([])
   expect(found('write and review')).toEqual(['fix-and-review'])
+})
+
+const runtime = (id: string, holds: readonly string[]): RuntimeInfo => ({
+  id: runtimeId(id), name: id, capabilities: {} as RuntimeInfo['capabilities'], presentation: { name: id } as RuntimeInfo['presentation'],
+  ceilings: Object.fromEntries(holds.map(level => [level, { settings: [], how: '' }])),
+})
+
+it('defaults each attempt to a signed-in runtime that can hold the step, distinct while there are enough', () => {
+  const alpha = runtime('runtime-alpha', ['read', 'edit'])
+  const beta = runtime('runtime-beta', ['read'])
+  const gamma = runtime('runtime-gamma', ['read', 'edit'])
+  const all = () => true
+  // Beta cannot hold edit, so the second attempt goes to Gamma rather than to a runtime the start would refuse.
+  expect(defaultAttemptSeats([alpha, beta, gamma], all, 'edit')).toEqual([{ runtime: 'runtime-alpha' }, { runtime: 'runtime-gamma' }])
+  // Only one runtime can hold it: both attempts take it rather than one taking a runtime that cannot.
+  expect(defaultAttemptSeats([beta, alpha], all, 'edit')).toEqual([{ runtime: 'runtime-alpha' }, { runtime: 'runtime-alpha' }])
+  // None can: the signed-in runtimes are still offered, so the dry run says why.
+  expect(defaultAttemptSeats([beta], all, 'edit')).toEqual([{ runtime: 'runtime-beta' }, { runtime: 'runtime-beta' }])
+  expect(defaultAttemptSeats([alpha, gamma], id => id === 'runtime-gamma', 'edit')).toEqual([{ runtime: 'runtime-gamma' }, { runtime: 'runtime-gamma' }])
+  expect(defaultAttemptSeats([alpha], () => false, 'edit')).toBeNull()
+})
+
+it('draws the pending plan and the form from the same first-use defaults', () => {
+  const base = TEAM_START_POLICIES.comparison
+  const inputs = { runtimes: [runtime('runtime-alpha', ['edit']), runtime('runtime-beta', ['read']), runtime('runtime-gamma', ['edit'])], signedIn: () => true, roster: new Map() }
+  const pending = firstUseDefaults(base, inputs)
+  expect(pending.roles.map(role => role.id)).not.toContain('judge')
+  const attempts = pending.roles.find(role => role.id === 'competitor')
+  expect(attempts?.kind === 'agent' && attempts.seats).toEqual([{ runtime: 'runtime-alpha' }, { runtime: 'runtime-gamma' }])
+  expect(pending.roles.some(role => role.kind === 'check')).toBe(false)
+  const checked = firstUseDefaults(base, { ...inputs, checkCommand: 'npm test' })
+  expect(checked.roles.find(role => role.id === 'verify')).toMatchObject({ kind: 'check', check: { run: 'npm test' } })
+  // The roles the two share are the same, so only the check step is added once the host reports it.
+  expect(checked.roles.filter(role => role.id !== 'verify')).toEqual(pending.roles)
+  expect(teamPlanCardHeight(1)).toBe(132)
+  expect(teamPlanCardHeight(2)).toBe(184)
 })

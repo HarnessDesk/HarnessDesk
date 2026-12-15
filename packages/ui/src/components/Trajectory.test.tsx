@@ -6,7 +6,7 @@ import { turnId, wrapContext, type AgentItem, type Session, type Turn } from '@h
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
-import { Trajectory, trajectoryElapsed, trajectorySummary } from './Trajectory'
+import { Trajectory, trajectoryElapsed, trajectorySpend, trajectorySummary } from './Trajectory'
 import styles from './Trajectory.module.css'
 import sheet from './Trajectory.module.css?raw'
 
@@ -217,7 +217,7 @@ it('draws no time bar when an ACP turn measured none of its steps, leaving its w
   } as unknown as Turn
   await render([acpTurn])
   expect(container.querySelector('[aria-label="Where the time went"]')).toBeNull()
-  expect(container.querySelector('[data-slot="inspector-group"]')?.textContent).toContain('10m')
+  expect(container.querySelector('[data-slot="inspector-group"][data-sticky]')?.textContent).toContain('10m')
 })
 
 it('reads a user step without its Markdown markers', async () => {
@@ -383,4 +383,20 @@ it('strips terminal controls from a carry-on label', async () => {
   expect(title).toContain('Continued in a new conversation with Claude Code · Opus')
   expect(title).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/)
   expect(container.textContent).not.toContain('[31m')
+})
+
+// UX round 12-15: three attempts at one prompt compared on 9.5s, 13.8s and
+// 18.9s, with no spend beside any of them and no word on why.
+it('says what the conversation spent beside its time, or that the runtime did not report it', async () => {
+  const done = { ...TURN, status: 'completed', durationMs: 9_500, items: [item('u', { type: 'userMessage', content: [{ type: 'text', text: 'Read it' }] })] } as unknown as Turn
+  const usage = (extra: Record<string, unknown> = {}) => ({ total: { totalTokens: 42_300, inputTokens: 40_000, cachedInputTokens: 0, outputTokens: 2_300, reasoningOutputTokens: 0 }, ...extra })
+  expect(trajectorySpend({ turns: [done], usage: usage({ cost: { amount: 0.1234, currency: 'USD' } }) } as never))
+    .toEqual({ short: '$0.123', words: '42.3K tokens · $0.123' })
+  expect(trajectorySpend({ turns: [done], usage: usage() } as never)).toEqual({ short: null, words: '42.3K tokens · cost not reported' })
+  expect(trajectorySpend({ turns: [done], usage: null } as never).words).toBe('tokens not reported · cost not reported')
+  expect(trajectorySpend({ turns: [{ ...done, status: 'inProgress' }], usage: usage({ cost: { amount: 2, currency: 'USD' } }) } as never).short).toBe('$2.00 so far')
+
+  await render([done])
+  const spent = [...container.querySelectorAll('[data-slot="inspector-group"]')].find(group => group.textContent?.startsWith('Spent'))
+  expect(spent?.textContent).toBe('Spenttokens not reported · cost not reported')
 })

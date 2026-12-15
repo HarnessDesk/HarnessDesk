@@ -7,6 +7,18 @@ the rule is the last line of its section.
 
 ---
 
+## A usage figure says what kind of figure it is — 2026-12-15
+
+A desk tester on a long first read saw **Counting…** in every figure for minutes, while Spend's **Known cost** column showed an exact-looking sum of the fifth of the files read so far; Activity gave a day as **43.237812 USD**; and Tokens read **0% input · 0% output · 100% cache** beside **100% cached** for 43.8B tokens. Each was arithmetic that was right and a sentence that was not.
+
+- **A partial sum shows, marked.** While a first read has counted something, the Overview figures, the Usage-by-day headline and periods, and Spend's facts show the sum so far with **so far** beside it (the `qualifier` of `DashboardOverviewStats` and `DashboardStats`) and how many files are read; Spend's columns say **Known cost so far** with one line that they grow until the read ends. Changes against an earlier window still wait for the finished read. This revises the round-24 rule that hid the sum behind "Counting…": the sum that jumped from $168 to $6,669 was wrong only because it was bare.
+- **Money is money.** A day's line uses `formatMoney`, like every other amount, followed by its basis from the ledger's provenance (`costBasisWords`: **list-price equivalent**, **as the agents recorded**, **recorded or list-price**).
+- **A share never rounds a part away.** `percentWords` says **<1%** for a part that is there but under half a percent and **>99%** for a share that rounds up to the whole while something else is left; exactly none and exactly all stay **0%** and **100%**. The Tokens figure's hover gives the counts the shares are of.
+
+Rule: a figure that is not final, not exact or not money-shaped says so beside it, never only in a hover.
+
+---
+
 ## A project folder that moved is said to be gone, not blamed on Git — 2026-12-12
 
 *Tester's desk, after a move to a new macOS account.* The home folder changed, the desk still knew every project by its old absolute path, and each surface hit a dead end: project settings said "Git could not confirm which repository this folder belongs to. Try again." as plain text, Settings › Workspaces listed the project twice with nothing saying which row was real, the sidebar drew two identical groups, and the New Team sheet's **Open** did nothing visible. The Git sentence was not Git's: the old home belongs to another account, its folders cannot be searched, and `repositoryPath` wrapped that `EACCES` in its retry message.

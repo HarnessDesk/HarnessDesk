@@ -156,3 +156,22 @@ it('includes known turns in the folded share while leaving its incomplete count 
   expect(host.textContent).toContain('Vendor-reported cost')
   expect(host.textContent).toContain('Requests with reported cost')
 })
+
+// UX round 12-15: "Known cost" read as final while fewer than a fifth of the transcripts were read.
+it('marks every Spend figure as a sum so far while a first read is still counting', () => {
+  const infos = roster.slice(0, 1)
+  const ledger: LedgerReport = {
+    days: 7, currency: 'USD', totalCost: 12.5, totalTokens: 1_000, provenance: 'listPrice',
+    coverage: { priced: 3, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 1, daysRequested: 7, earliestDay: day, coveredDays: [day] },
+    rows: infos.map(info => ({ key: info.id, label: info.presentation.name, runtime: info.id, tokens: 1_000, cost: 12.5, hasUnpriced: false })),
+    daily: infos.map(info => ({ day, runtime: info.id, cost: 12.5, tokens: 1_000 })), scannedAt: null,
+  }
+  act(() => root.render(<SpendView ledger={ledger} wideLedger={null} byId={new Map(infos.map(info => [info.id, info]))}
+    agentTints={tintsForRoster(infos)} scan={{ running: true, filesDone: 120, filesTotal: 900 }} now={now} range={7} onRangeChange={() => {}}
+    metric="cost" onMetricChange={() => {}} mode="bars" onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
+  const text = host.textContent ?? ''
+  expect(text).toContain('$12.50 so far')
+  expect(text).toContain('120 of 900 files read')
+  expect([...host.querySelectorAll('th')].map(cell => cell.textContent)).toContain('Known cost so far')
+  expect(text).toContain('Still counting: these grow until every transcript is read.')
+})

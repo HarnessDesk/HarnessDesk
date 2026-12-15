@@ -208,7 +208,9 @@ describe('OverviewStrip during a first read of the transcripts', () => {
     expect(text).not.toContain('for the first time')
   })
 
-  it('never shows a sum of the files read so far as the total, and says how far the read has got', () => {
+  // UX round 12-15: "Counting…" in every figure for minutes on a long first read. A partial sum now shows, always
+  // marked "so far", so it is never read as the total.
+  it('shows a sum of the files read so far marked as one, never as the total, and says how far the read has got', () => {
     // The scan commits each transcript as it reads it: 760 files in, a sum of them is not the total.
     const partial = { ...ledger('listPrice'), totalCost: 4.5, totalTokens: 12_000 }
     act(() =>
@@ -228,9 +230,10 @@ describe('OverviewStrip during a first read of the transcripts', () => {
       ),
     )
     const text = host.textContent ?? ''
-    expect(text).not.toContain('$4.50')
-    expect(text).not.toContain('12K')
-    expect(text).toContain('Counting…')
+    expect(text).toContain('$4.50so far')
+    expect(text).toContain('12Kso far')
+    expect(text.match(/\$4\.50/g)).toHaveLength(1)
+    expect(text).not.toContain('Counting…')
     expect(text).toContain('760 of 7,115 files read')
     expect(text).not.toContain('Reading transcripts…')
     expect(host.querySelector('button[aria-pressed="true"]')?.getAttribute('title')).toContain('still reading')

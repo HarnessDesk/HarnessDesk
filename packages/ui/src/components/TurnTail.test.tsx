@@ -272,6 +272,37 @@ describe('the remedy beside a failed turn', () => {
     expect(button).toBeNull()
   })
 
+  it('says it is trying again until the conversation takes the try, and cannot be pressed twice', async () => {
+    const { store, button } = await renderFailed(failedTurn('unknown'))
+    let taken!: (value: boolean) => void
+    store.queue.mockImplementation(() => new Promise<boolean>(resolve => { taken = resolve }))
+    act(() => button!.click())
+    const pressed = container.querySelector<HTMLButtonElement>('[data-slot="alert"] button')!
+    expect(pressed.textContent).toBe('Trying again…')
+    expect(pressed.disabled).toBe(true)
+    await act(async () => { taken(true) })
+    expect(container.querySelector('[data-slot="alert"] button')?.textContent).toBe('Try again')
+  })
+
+  it('says when a try failed the same way as the try before it', async () => {
+    const before = failedTurn('unknown', { id: turnId('t-before') })
+    const again = failedTurn('unknown')
+    const { alert } = await renderFailed(again, info(), [before, again])
+    expect(alert?.querySelector('[data-slot="alert-content"]')?.textContent).toBe('The turn failed. The same failure as the try before.')
+    const other = failedTurn('unknown', { error: { message: 'Another reason.', code: 'unknown' } } as Partial<Turn>)
+    const { alert: different } = await renderFailed(other, info(), [before, other])
+    expect(different?.querySelector('[data-slot="alert-content"]')?.textContent).toBe('Another reason.')
+  })
+
+  it('says a path under the person’s home from ~/', async () => {
+    const turn = failedTurn('unknown', { error: { message: "mkdir '/home/jane/.state/chats/a1'", code: 'unknown' } } as Partial<Turn>)
+    const snapshot = { ...emptySnapshot(), home: '/home/jane', runtimes: [info()] } as unknown as AppSnapshot
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn() }
+    const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: [turn], usage: null } as unknown as Session
+    await act(async () => root.render(<StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} /></StoreProvider>))
+    expect(container.querySelector('[data-slot="alert-content"]')?.textContent).toBe("mkdir '~/.state/chats/a1'")
+  })
+
   it('gates each door on what the runtime can do, never on which it is', async () => {
     expect((await renderFailed(failedTurn('auth'), info({ account: false }))).button).toBeNull()
     expect((await renderFailed(failedTurn('credits'), info({ metered: false }))).button).toBeNull()

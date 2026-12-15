@@ -9,6 +9,14 @@
 export { shortPath } from '@harnessdesk/protocol'
 
 /**
+ * Every path under the person's home in a sentence, said from `~/`. A home
+ * path is a private location and never useful spelling: an error that quotes
+ * one reads shorter this way, and a frame of it carries no account name.
+ */
+export const homeRelativeText = (text: string, home: string | null | undefined): string =>
+  home ? text.split(`${home.replace(/\/+$/, '')}/`).join('~/') : text
+
+/**
  * Whether `child` is identical to or within `parent`.
  *
  * Normalises separators and handles Windows drive letters and case insensitivity.

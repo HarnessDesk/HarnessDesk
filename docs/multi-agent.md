@@ -622,6 +622,10 @@ to the channel with a status chip:
 - **`signed out`** (rose): sign-in credentials lapsed mid-turn.
 - **`stopped`** (muted): turn interrupted or halted without output.
 - **`left the room`** (muted): conversation detached or disowned and pruned from roster.
+- **`you declined`** (muted): the person said no to a member's request (a
+  command, a file change, wider access). The card that asked leaves once it is
+  answered; this row is what keeps the refusal in the Team's record. The
+  request is named in the host's words, a command by its program only.
 
 A seat's `usage limit` notice is the record of the stop, never its question.
 While the desk asks, the Team's Work page opens with a card naming the seat

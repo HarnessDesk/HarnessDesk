@@ -68,12 +68,24 @@ export const tokenSplitCaption = (
   const cache = (totals.cacheRead ?? 0) + (totals.cacheWrite ?? 0)
   const whole = totals.input + totals.output + cache
   if (whole <= 0) return null
-  const inputPct = Math.round((totals.input / whole) * 100)
-  const outputPct = Math.round((totals.output / whole) * 100)
-  const cachePct = 100 - inputPct - outputPct
+  const share = (part: number): string => percentWords((part / whole) * 100)
   return cache > 0
-    ? `${inputPct}% input · ${outputPct}% output · ${cachePct}% cache`
-    : `${inputPct}% input · ${100 - inputPct}% output`
+    ? `${share(totals.input)} input · ${share(totals.output)} output · ${share(cache)} cache`
+    : `${share(totals.input)} input · ${share(totals.output)} output`
+}
+
+/**
+ * A share, `0..100`, as a person can trust it: a part that is there but rounds to nothing says `<1%`, and a share
+ * that rounds up to the whole while something else is left says `>99%`. Rounded plainly, 43.8B tokens read "0% input
+ * · 0% output · 100% cache" and "100% cached", which no session's own answers could be reconciled with (UX round
+ * 12-15). Exactly none is `0%` and exactly all is `100%`.
+ */
+export const percentWords = (value: number): string => {
+  if (!Number.isFinite(value) || value <= 0) return '0%'
+  if (value >= 100) return '100%'
+  if (value < 0.5) return '<1%'
+  if (value >= 99.5) return '>99%'
+  return `${Math.round(value)}%`
 }
 
 export interface AgentCoverage {

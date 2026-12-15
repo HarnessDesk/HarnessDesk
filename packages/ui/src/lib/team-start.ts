@@ -1,4 +1,5 @@
-import type { FlowEntry, FlowPolicy, FlowSeat } from '@harnessdesk/protocol'
+import { narrower, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowSeat, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
+import { raceRoleId } from './flows'
 import { hasEveryWord, meaningfulWords } from './search-words'
 
 export const supportsComparisonJudge = (flow: FlowPolicy): boolean =>
@@ -70,6 +71,59 @@ export const withAttemptCheck = (flow: FlowPolicy, template: FlowPolicy, command
     ...rules,
   ] }
 }
+
+/**
+ * The ceiling a role's seats must hold: the role's grant, narrowed by its Agent's own ceiling when the roster has read
+ * it. The same `ceilingWithin` the host's dry run weighs each candidate against.
+ */
+export const roleCeiling = (role: FlowAgentRole, roster: ReadonlyMap<string, AgentEntry>): CeilingLevel => {
+  const own = role.uses.map(id => roster.get(id)?.definition?.ceiling).find(level => level !== undefined)
+  return own ? narrower(own, role.grant) : role.grant
+}
+
+/**
+ * The runtimes a race's attempts start on when the person has chosen none. Each is signed in and able to hold the
+ * ceiling the step needs — a front-door start refuses one that cannot, so preselecting it only to show "cannot
+ * enforce" and offer the other attempt's runtime was a default nobody could start (UX round 12-15). Attempts take
+ * different runtimes while there are enough, and share one only when one is all that can hold. With nothing able to
+ * hold, the signed-in runtimes are still offered, so the dry run says why.
+ */
+export const defaultAttemptSeats = (runtimes: readonly RuntimeInfo[], signedIn: (id: RuntimeId) => boolean, level: CeilingLevel, count = 2): FlowSeat[] | null => {
+  const ready = runtimes.filter(one => signedIn(one.id))
+  if (!ready.length) return null
+  const holding = ready.filter(one => one.ceilings?.[level])
+  const pool = holding.length ? holding : ready
+  return Array.from({ length: count }, (_, index) => ({ runtime: pool[index % pool.length]!.id }))
+}
+
+/**
+ * A shape's first-use defaults, in one place for both of its drawings: the plan drawn while the agents are still
+ * being checked and the form that replaces it. The two once drew different graphs — the catalogue's two cards and
+ * a judge, then one card holding both attempts with a check — and the dialog jumped between them (UX round 12-15).
+ * The project's check command comes from the host's first dry run; until it answers, pass none.
+ */
+export const firstUseDefaults = (policy: FlowPolicy, inputs: {
+  readonly runtimes: readonly RuntimeInfo[]
+  readonly signedIn: (id: RuntimeId) => boolean
+  readonly roster: ReadonlyMap<string, AgentEntry>
+  readonly checkCommand?: string | null
+}): FlowPolicy => {
+  let next = supportsComparisonJudge(policy) ? withComparisonJudge(policy, policy, null) : policy
+  const attemptRole = raceRoleId(policy)
+  if (attemptRole) {
+    const roles = next.roles.map(role => {
+      if (role.id !== attemptRole || role.kind !== 'agent' || role.seats.length > 0) return role
+      const seats = defaultAttemptSeats(inputs.runtimes, inputs.signedIn, roleCeiling(role, inputs.roster))
+      return seats ? { ...role, count: seats.length, seats } : role
+    })
+    if (roles.some((role, index) => role !== next.roles[index])) next = { ...next, roles }
+  }
+  if (inputs.checkCommand && supportsAttemptCheck(next) && !next.roles.some(role => role.kind === 'check')) next = withAttemptCheck(next, policy, inputs.checkCommand)
+  return next
+}
+
+/** A Team plan's card height: one shared measure keeps parallel steps aligned and leaves each seat editable. */
+export const teamPlanCardHeight = (mostSeats: number): number => Math.max(132, 32 + Math.max(1, mostSeats) * 76)
 
 const FRESH = ['fix-and-review', 'comparison', 'independent-review', 'investigation']
 const USAGE = 'hd-team-shape-starts'

@@ -2052,6 +2052,24 @@ it('holds the plan’s drawing in place while its agents are checked', async () 
   expect(document.querySelector('section[aria-label="Who does what"][aria-busy="true"]')).toBeNull()
 })
 
+// UX round 12-15: Side by side's pending plan drew the catalogue's two cards and a judge at a fixed height, then
+// redrew as one card holding both attempts, no judge, at the form's own height.
+it('draws a Side by side plan from the defaults the form will start with while its agents are checked', async () => {
+  const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
+  const store = new AppStore('ws://localhost:0/')
+  requestSpy(store, { 'flow/catalog': () => [ENTRY('comparison', 'Side by side', { policy: TEAM_START_POLICIES.comparison })], 'agent/list': () => [],
+    'flow/source': () => new Promise<string>(() => {}),
+  })
+  render(store)
+  await settle()
+  act(() => rowFor('Side by side').click())
+  await settle()
+  const plan = document.querySelector('section[aria-label="Who does what"][aria-busy="true"]')!
+  expect(plan.querySelector('[data-step="competitor"]')).not.toBeNull()
+  // The judge is optional and starts off, so the drawing does not show one only to take it away.
+  expect(plan.querySelector('[data-step="judge"]')).toBeNull()
+})
+
 it('keeps placeholder rows visible until the chosen form has loaded and explains disabled Start', async () => {
   const store = new AppStore('ws://localhost:0/')
   let release!: (source: string) => void

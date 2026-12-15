@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 import {
+  type Approval,
+  type ApprovalDecision,
   AGENT_MESSAGE_NOTICE,
   agentMessageCeilingNotice,
   agentMessageSource,
@@ -50,6 +52,7 @@ import { errnoOf, NOTHING_YET } from './errno.js'
 import { MemberWaits, type MemberStatus } from './goals/member-waits.js'
 import { memberNames } from './goals/members.js'
 import { canonicalPath, folderGoneAt, sameCanonicalPath, withCanonicalPaths } from './path-identity.js'
+import { commandTitle, scrub } from './phone-redact.js'
 
 /**
  * The team plane: one board and one channel per workspace, host-owned.
@@ -907,6 +910,21 @@ export const cardsForWire = (intents: readonly Intent[]): readonly Intent[] =>
     const { dirtyPaths: _dirtyPaths, cwd: _cwd, checkoutMark: _checkoutMark, ...claim } = intent.claim
     return { ...publicIntent, claim }
   })
+
+/**
+ * What a member asked, when the person's answer to it was no: the words a
+ * Team's record keeps (`Team.recordDeclined`). Null for anything that is not
+ * a refusal — an approval, a question answered, a turn cancelled — which
+ * leaves its own trace elsewhere. A command is named by its program and job
+ * only, never its arguments, where a secret would be.
+ */
+export const declinedRequest = (approval: Approval | undefined, decision: ApprovalDecision): string | null => {
+  if (!approval || decision.type !== 'option' || !('options' in approval)) return null
+  if (approval.options.find((option) => option.id === decision.optionId)?.intent !== 'deny') return null
+  if (approval.type === 'command') return approval.kind === 'stdin' ? 'to type into a running command' : `to run ${commandTitle(approval.command)}`
+  if (approval.type === 'fileChange') return `to change ${approval.changes.length === 1 ? '1 file' : `${approval.changes.length} files`}`
+  return scrub(approval.summary, 200) || null
+}
 
 export class Team {
   #userActor(): Extract<TeamActor, { kind: 'user' }> {
@@ -4051,6 +4069,36 @@ export class Team {
     this.#dropCrossRoom(key)
     // A fresh stay deserves fresh tries; see `TeamPort.membershipChanged`.
     this.#port.membershipChanged(runtime, sessionId)
+  }
+
+  /**
+   * The person said no to something a member asked, written into every room
+   * the member is in. The card that asked leaves once it is answered, and the
+   * Team went from "Needs you" back to "Running" with nothing in its record
+   * to say a request had been turned down. `request` is what was asked, in
+   * the host's words. A room that refuses changes (a wrap's barrier) keeps
+   * its record as it is: the answer still reached the agent.
+   */
+  recordDeclined(runtime: RuntimeId, sessionId: string, request: string): void {
+    const key = keyOf(runtime, sessionId)
+    for (const board of this.#boards.values()) {
+      if (!board.members.includes(key)) continue
+      try { this.#assertMutable(board) } catch { continue }
+      const remembered = board.roster[String(key)]
+      const peer = this.#port.peers().find((one) => one.runtime === runtime && one.sessionId === sessionId)
+      this.#notice(board, {
+        about: peer ? this.#actorOf(board, peer) : {
+          kind: 'agent',
+          runtime,
+          sessionId,
+          title: remembered?.title ?? '',
+          ...(board.nicknames[String(key)] ? { nickname: board.nicknames[String(key)]! } : {}),
+        },
+        cause: 'declined',
+        text: request.startsWith('to ') ? `asked ${request}` : `asked “${request}”`,
+      })
+      this.#commit(board)
+    }
   }
 
   /**

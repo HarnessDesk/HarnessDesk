@@ -39,20 +39,34 @@ const FileState = ({ state, className }: { state: FileStateValue; className?: st
   )
 }
 
-/** One app-wide reading of additions and removals. */
+/**
+ * One app-wide reading of additions and removals.
+ *
+ * Two readings of the same file can both be right and still differ — what one
+ * turn did, what the folder holds against its last commit — so a reading
+ * shown where another scope is one click away names its own: `scope` is the
+ * word after the counts ("this turn"), `title` the hover that says how it was
+ * counted and why another reading may differ.
+ */
 const ChangeStats = ({
   added,
   removed,
   binary,
+  scope,
+  title,
   className,
 }: {
   added?: number
   removed?: number
   binary?: boolean
+  scope?: string
+  title?: string
   className?: string
 }) => (
   <span
     data-slot="change-stats"
+    {...(scope ? { 'data-scope': scope } : {})}
+    {...(title ? { title } : {})}
     className={cn('inline-flex shrink-0 items-center gap-1.5 tabular-nums', className)}
   >
     {binary ? (
@@ -63,6 +77,7 @@ const ChangeStats = ({
         <Text role="meta" tone="danger" numeric>−{removed ?? 0}</Text>
       </>
     )}
+    {scope && <Text role="meta">{scope}</Text>}
   </span>
 )
 

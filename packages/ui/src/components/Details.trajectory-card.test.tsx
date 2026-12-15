@@ -29,3 +29,15 @@ it('retains untimed recorded steps and failed turns instead of mistaking them fo
   const failed = await render({ turns: [{ id: turnId('failed'), status: 'failed', items: [] }] })
   expect(failed.querySelector('[aria-label="Trajectory"]')).not.toBeNull()
 })
+
+it('reads the cost beside the time in its head, and tokens or the missing figures on hover', async () => {
+  const turns = [{ id: turnId('timed'), status: 'completed' as const, durationMs: 13_800, items: [{ id: itemId('response'), type: 'assistantMessage' as const, text: 'Done' }] }]
+  const total = { totalTokens: 42_300, inputTokens: 40_000, cachedInputTokens: 0, outputTokens: 2_300, reasoningOutputTokens: 0 }
+  const priced = await render({ turns, usage: { total, last: total, cost: { amount: 0.42, currency: 'USD' } } } as never)
+  const head = priced.querySelector('[aria-label="Trajectory"]')
+  expect(head?.textContent).toContain('13.8s · $0.42')
+  expect(priced.querySelector('[title*="42.3K tokens · $0.42"]')).not.toBeNull()
+  const unpriced = await render({ turns, usage: { total, last: total } } as never)
+  expect(unpriced.querySelector('[aria-label="Trajectory"]')?.textContent).not.toContain('$')
+  expect(unpriced.querySelector('[title*="42.3K tokens · cost not reported"]')).not.toBeNull()
+})

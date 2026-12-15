@@ -129,6 +129,12 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
     store.reviewTurnChanges(key, files.map((file) => relativeTo(file.path, repository)))
   }
   const one = files.length === 1 ? files[0] : undefined
+  // Review counts the folder against its last commit, so its figure for the
+  // same file differs whenever anything else touched it: the card says whose
+  // figure this is, and the hover says why the other one differs.
+  const scopeTitle = `What this turn changed, counted from ${hasTurnDiff ? 'the turn’s own diff' : 'the agent’s edits, less the lines a later edit in the turn took back'}. ` +
+    'Review counts each file against its last commit instead, so its figure differs when another turn, you or a commit also changed the file.'
+
   const shown = one ? [] : expanded ? files : files.slice(0, 3)
   const remaining = one ? 0 : files.length - shown.length
   const verb = files.every((file) => file.kind === 'add')
@@ -173,7 +179,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
         <span className={styles.title}>
           <Text role="subject" className={styles.titleLine}>
             {one ? <MiddleTruncate>{`${verb} ${basename(one.path)}`}</MiddleTruncate> : `${verb} ${files.length} files`}{' '}
-            <ChangeStats added={added} removed={removed} />
+            <ChangeStats added={added} removed={removed} scope="this turn" title={scopeTitle} />
             {one ? locationChip(one.path) : outsideCount > 0 && <Chip tone="neutral" size="sm" title="Reported path is outside the known open workspace and conversation roots.">{outsideCount} outside</Chip>}
             {committed && <Chip tone="neutral" size="sm">Committed {committed.slice(0, 7)}</Chip>}
             {reverted && <Chip tone="neutral" size="sm">put back</Chip>}
@@ -268,7 +274,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
                     {file.kind === 'add' && <Text role="meta" className={styles.kind}>new</Text>}
                   </CodeText>
                   {locationChip(file.path)}
-                  {file.binary ? <Text role="meta">binary</Text> : <ChangeStats added={file.added} removed={file.removed} />}
+                  {file.binary ? <Text role="meta">binary</Text> : <ChangeStats added={file.added} removed={file.removed} title={scopeTitle} />}
                 </Button>
               </li>
             )

@@ -1353,6 +1353,34 @@ it('explains an edit refusal next to Writes and offers a compatible runtime', as
 })
 
 
+it('offers a refused attempt a runtime the other attempt is not already on', async () => {
+  const flow = TEAM_START_POLICIES.comparison
+  const competitor = flow.roles.find(role => role.id === 'competitor')!
+  const raced = { ...flow, roles: flow.roles.map(role => role === competitor && role.kind === 'agent' ? { ...role, seats: [{ runtime: 'first' }, { runtime: 'unheld' }] } : role) }
+  const taken = { ...seat('competitor', false), index: 0, plan: { ...seat('competitor', false).plan, candidates: [candidate({
+    seat: { runtime: 'first' }, label: 'First agent', runtimeName: 'First agent', state: 'taken', reason: null, fix: null,
+  })] } } as FlowPreviewSeat
+  const refused = { ...seat('competitor', false), index: 1, plan: { ...seat('competitor', false).plan, winner: null, ceiling: null, candidates: [candidate({
+    seat: { runtime: 'unheld' }, runtimeName: 'Runtime Alpha', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: { kind: 'seats' },
+  })] } } as FlowPreviewSeat
+  const edit = { edit: { settings: [], how: 'Workspace guard' } }
+  const offers = async (runtimes: readonly unknown[]) => {
+    await renderTeam(raced, [taken, refused], runtimes as never)
+    return [...container.querySelectorAll('button')].map(button => button.textContent).filter(text => text?.startsWith('Use '))
+  }
+  // Attempt A's runtime is listed first; the second one that can hold is offered instead.
+  expect(await offers([
+    { id: 'unheld', presentation: { name: 'Runtime Alpha' } },
+    { id: 'first', presentation: { name: 'First agent' }, ceilings: edit },
+    { id: 'second', presentation: { name: 'Second agent' }, ceilings: edit },
+  ])).toEqual(['Use Second agent'])
+  // When it is the only one that can, it is still the fix.
+  expect(await offers([
+    { id: 'unheld', presentation: { name: 'Runtime Alpha' } },
+    { id: 'first', presentation: { name: 'First agent' }, ceilings: edit },
+  ])).toEqual(['Use First agent'])
+})
+
 it('loads the automatic runtime models and offers menu choices before an agent is picked', async () => {
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })

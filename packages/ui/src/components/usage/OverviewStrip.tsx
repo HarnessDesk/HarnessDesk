@@ -10,6 +10,7 @@ import {
   paidRatio,
   paidRatioCaption,
   paidScopeMatchesLedger,
+  percentWords,
   perDay,
   tokenCoverage,
   tokenSplitCaption,
@@ -164,9 +165,11 @@ export const OverviewStrip = ({
   }
 
   // Some transcripts are read already, but a sum of some of them is not the
-  // total: shown as a figure it read as one, and jumped from $168 to $6,669
-  // while the read went on. Each figure says it is counting, with how far the
-  // read has got, until the scan behind it finishes.
+  // total: shown bare it read as one, and jumped from $168 to $6,669 while the
+  // read went on. Hidden behind "Counting…" instead, a first read on a long
+  // history showed nothing for minutes (UX round 12-15). Each figure now shows
+  // what is counted, marked "so far", with how far the read has got, and no
+  // change against an earlier window, until the scan behind it finishes.
   const counting = reading && ledgerCountedSoFar(ledger, { running: true })
   if (reading && !counting) {
     // A desk that has never finished a read is on its first, the long one: it
@@ -196,15 +199,23 @@ export const OverviewStrip = ({
       title:'Turns — switch the chart below to turns per day',selected:metric === 'turns',run:()=>onMetricChange('turns')}] : []),
     {id:'tokens',label:'Tokens',value:currentTokens !== null ? formatTokens(currentTokens) : '—',
       caption:tokensCoverage.partial ? `known for ${tokensCoverage.known} of ${tokensCoverage.total} runtimes` : tokenSplitCaption(ledger?.totals) ?? '',
-      trend:<>{cacheHit !== null && <Chip size="sm" tone="neutral">{Math.round(cacheHit)}% cached</Chip>}{tokensChange !== null && <Delta value={Math.round(tokensChange)} better="down" tone="neutral" />}</>,
-      title:'Tokens — switch the chart below to tokens per day',selected:metric === 'tokens',run:()=>onMetricChange('tokens')},
+      trend:<>{cacheHit !== null && <Chip size="sm" tone="neutral">{percentWords(cacheHit)} cached</Chip>}{tokensChange !== null && <Delta value={Math.round(tokensChange)} better="down" tone="neutral" />}</>,
+      title:`Tokens${tokenCountsWords(ledger?.totals)} — switch the chart below to tokens per day`,selected:metric === 'tokens',run:()=>onMetricChange('tokens')},
   ]
   return <DashboardOverviewStats paid={{
     value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
     caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
-  }} measures={counting ? measures.map(measure => ({ ...measure, value: 'Counting…', trend: undefined,
-    caption: countingProgress(progress) ? <Text role="meta">{countingProgress(progress)}</Text> : '',
-    title: `${measure.label} — still reading the transcripts; the total shows once the last ${range} days are read, newest first` })) : measures} />
+  }} measures={counting ? measures.map(measure => ({ ...measure, trend: undefined,
+    ...(measure.value === '—' ? {} : { qualifier: 'so far' }),
+    caption: <Text role="meta">{countingProgress(progress) ?? 'Still counting'}</Text>,
+    title: `${measure.label} so far — still reading the transcripts, newest first; the figure grows until the last ${range} days are read` })) : measures} />
+}
+
+/** The counts a split caption's shares are of, for its hover: a rounded share never stands without them. */
+const tokenCountsWords = (totals: LedgerReport['totals']): string => {
+  if (!totals) return ''
+  const cache = (totals.cacheRead ?? 0) + (totals.cacheWrite ?? 0)
+  return `: ${formatTokens(totals.input)} input, ${formatTokens(totals.output)} output${cache > 0 ? `, ${formatTokens(cache)} from or into the cache` : ''}`
 }
 
 /** A caption's own actionable half — plain text everywhere else, an inline link only where it does something. */

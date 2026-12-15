@@ -360,8 +360,14 @@ export interface TeamSignal {
  * room. It earns a cause of its own because it is the only one that *changes
  * the roster*, and a room that quietly loses a member owes the channel a line
  * saying so.
+ *
+ * `declined` is the person's answer, not the member's failure: the member
+ * asked for something (a command, a file change, wider access) and the
+ * person said no. The card that asked leaves when it is answered, so without
+ * this row a refusal left the Team's record with no trace of it. Its `text`
+ * is the request in the host's words, never what the person typed.
  */
-export type TeamNoticeCause = 'limit' | 'auth' | 'stopped' | 'gone'
+export type TeamNoticeCause = 'limit' | 'auth' | 'stopped' | 'gone' | 'declined'
 
 /**
  * Something that happened *to* a member, which the room has to be told.

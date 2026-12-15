@@ -16,7 +16,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { errnoOf } from '../src/errno.js'
-import { Team, type TeamFlows, type TeamPeer, type TeamPort, type TeamSender, roomCap } from '../src/team.js'
+import { declinedRequest, Team, type TeamFlows, type TeamPeer, type TeamPort, type TeamSender, roomCap } from '../src/team.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 
 /**
@@ -2367,6 +2367,42 @@ test('a member that is merely not open keeps its name; the next one gets a numbe
     [false, true],
     'and the roster says which of the two the desk actually has open',
   )
+})
+
+/**
+ * UX round 12-15: a person said no to a member's request for wider access,
+ * the card that asked left, and the Team went back to Running with nothing in
+ * its record to say a request had been turned down.
+ */
+test('a request the person declined is kept in the room as a line about the member who asked', async (t) => {
+  const { team, port, room } = await rig(t)
+  const asker = peer({ sessionId: 'a', title: 'Implementer', runtime: 'fake' as RuntimeId, agent: 'Fake Agent', model: 'model-a' })
+  port.peers = [asker]
+  await joinAll(team, room, port)
+  const named = (await team.peersFor(room))[0]?.nickname
+
+  team.recordDeclined('fake' as RuntimeId, 'a', "Allow Implementer full developer access to this conversation's browser?")
+  const notice = team.stateFor(room).channel.filter((entry): entry is TeamNotice => entry.kind === 'notice').at(-1)
+  assert.equal(notice?.cause, 'declined')
+  assert.equal(notice?.about.kind === 'agent' ? notice.about.nickname : null, named)
+  assert.equal(notice?.text, "asked “Allow Implementer full developer access to this conversation's browser?”")
+
+  // A conversation in no room leaves no row anywhere.
+  const before = team.stateFor(room).channel.length
+  team.recordDeclined('fake' as RuntimeId, 'elsewhere', 'to run npm test')
+  assert.equal(team.stateFor(room).channel.length, before)
+})
+
+test('only a refusal of a request is put in words for the record, and a command never with its arguments', () => {
+  const base = { id: 'q1', sessionId: 's', requestedAt: 1 } as const
+  const options = [{ id: 'yes', label: 'Allow once', intent: 'approve' }, { id: 'no', label: "Don't allow", intent: 'deny' }] as const
+  const command = { ...base, type: 'command', command: 'curl -H "Authorization: Bearer secret" https://example.com', cwd: '/work', actions: [], options } as never
+  assert.equal(declinedRequest(command, { type: 'option', optionId: 'no' }), 'to run curl')
+  assert.equal(declinedRequest(command, { type: 'option', optionId: 'yes' }), null)
+  assert.equal(declinedRequest(command, { type: 'cancel' }), null)
+  assert.equal(declinedRequest({ ...base, type: 'fileChange', changes: [{}, {}], options } as never, { type: 'option', optionId: 'no' }), 'to change 2 files')
+  assert.equal(declinedRequest({ ...base, type: 'permission', summary: 'Allow wider network access?', options } as never, { type: 'option', optionId: 'no' }), 'Allow wider network access?')
+  assert.equal(declinedRequest(undefined, { type: 'option', optionId: 'no' }), null)
 })
 
 /**

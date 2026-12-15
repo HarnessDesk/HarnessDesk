@@ -5261,8 +5261,14 @@ export class AppStore {
       const sayStarted = (): void => {
         const named = session.title?.trim() || options.draft!.text.trim().split('\n')[0]!
         const label = named.length > 48 ? `${named.slice(0, 47)}…` : named
+        // A conversation that already failed did not start in any sense the
+        // person cares about: say that instead, and keep the words for a
+        // failure that arrives after this toast (`#sayStartFailed`).
+        const failed = this.#snapshot.sessions.get(key)?.status.type === 'error'
+        this.#announcedStarts.set(key, label)
+        if (failed) { this.#sayStartFailed(key); return }
         this.resultNotice('info', label ? `“${label}” started` : 'Your conversation started',
-          { label: 'Open', run: () => void this.openSession(session.id, { runtime }) })
+          { label: 'Open', run: () => void this.openSession(session.id, { runtime }) }, undefined, `started:${key}`)
       }
       const wanted = options.reveal !== false
       let said = false
@@ -5683,6 +5689,23 @@ export class AppStore {
         this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, { text: mine.text }) } : {}) })
       }
     }
+  }
+
+  /**
+   * Conversations whose start was announced by a "started" toast because the
+   * person had moved on, by the label that toast used. A failure before the
+   * first answer replaces that toast rather than leaving it to say "started"
+   * beside a red error; the entry goes at the first answer or failure.
+   */
+  readonly #announcedStarts = new Map<SessionKey, string>()
+
+  #sayStartFailed(key: SessionKey): void {
+    const label = this.#announcedStarts.get(key)
+    if (label === undefined) return
+    this.#announcedStarts.delete(key)
+    const { runtime, id } = splitSessionKey(key)
+    this.resultNotice('error', label ? `“${label}” stopped before answering` : 'Your conversation stopped before answering',
+      { label: 'Open', run: () => void this.openSession(id, { runtime }) }, undefined, `started:${key}`)
   }
 
   /** The first message did not get to the agent: the conversation is empty again. */
@@ -12583,6 +12606,11 @@ export class AppStore {
     if (!target) return
     // A conversation that closed or failed before its first turn shows that, not "Starting the session…".
     if (event.type === 'session/closed' || event.type === 'error') this.#dropFirstSend(sessionKey(runtime, target))
+    if (this.#announcedStarts.size > 0) {
+      const key = sessionKey(runtime, target)
+      if ((event.type === 'error' && !event.error.retrying) || (event.type === 'turn/completed' && event.turn.status === 'failed')) this.#sayStartFailed(key)
+      else if (event.type === 'turn/completed' || event.type === 'session/closed') this.#announcedStarts.delete(key)
+    }
     const existing = this.#snapshot.sessions.get(sessionKey(runtime, target))
     if (!existing) {
       if (event.type === 'session/closed') this.#pendingConversationNotices.delete(runtime, target)

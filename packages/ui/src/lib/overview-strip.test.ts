@@ -15,6 +15,7 @@ import {
   percentChange,
   perDay,
   tokenCoverage,
+  percentWords,
   tokenSplitCaption,
 } from './overview-strip'
 
@@ -208,5 +209,21 @@ describe('paidRatioCaption', () => {
     expect(paidRatioCaption(9.4)).toBe('9.4× paid')
     expect(paidRatioCaption(10.4)).toBe('10× paid')
     expect(paidRatioCaption(0.55)).toBe('0.6× paid')
+  })
+})
+
+// UX round 12-15: 43.8B tokens read "0% input · 0% output · 100% cache" beside "100% cached".
+describe('percentWords', () => {
+  it('never rounds a part that is there to nothing, or a share that is not all of it to all', () => {
+    expect(percentWords(0)).toBe('0%')
+    expect(percentWords(0.2)).toBe('<1%')
+    expect(percentWords(42.4)).toBe('42%')
+    expect(percentWords(99.7)).toBe('>99%')
+    expect(percentWords(100)).toBe('100%')
+  })
+
+  it('splits a cache-heavy window without claiming none of it was input or output', () => {
+    expect(tokenSplitCaption({ input: 40_000_000, output: 60_000_000, cacheRead: 43_000_000_000, cacheWrite: 700_000_000 }))
+      .toBe('<1% input · <1% output · >99% cache')
   })
 })

@@ -1024,6 +1024,24 @@ export const pricedNote = (
 /** What an agent's "$… today" counts, said where the figure stands. */
 export const todaySpendTitle = todaySpendSaid
 
+/**
+ * What a cost figure is, said right after it on a line of its own: "$43.24 list-price equivalent". A day's line
+ * gave a bare amount, and nothing said whether it was billed or priced from the tokens (UX round 12-15). Null when
+ * the basis is unknown, which the figure's own unpriced words already say.
+ */
+export const costBasisWords = (provenance: SpendSummary['provenance']): string | null => {
+  switch (provenance) {
+    case 'listPrice':
+      return 'list-price equivalent'
+    case 'vendorMetered':
+      return 'as the agents recorded'
+    case 'mixed':
+      return 'recorded or list-price'
+    default:
+      return null
+  }
+}
+
 export const provenanceLabel = (spend: Pick<SpendSummary, 'provenance'>): string => {
   switch (spend.provenance) {
     case 'listPrice':

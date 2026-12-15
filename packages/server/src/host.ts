@@ -351,7 +351,7 @@ import { documentOf, GoalStore, restoredLane, type GoalDocument } from './goals/
 import type { GoalOperation } from './goals/operations.js'
 import { acquireDeskWriter } from './goals/writer-lease.js'
 import { carryCardWork } from './card-claims.js'
-import { Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
+import { declinedRequest, Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
 import { conflictsWithRunningPrompt, reconcileProseReplay } from './reconcile-prose.js'
 import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
@@ -6061,8 +6061,19 @@ export class Host {
     const answering = method === 'approval/respond' && this.#phoneWork
       ? this.registry.get((params as HostParams<'approval/respond'>).runtime, (params as HostParams<'approval/respond'>).sessionId)
         ?.approvals.get(String((params as HostParams<'approval/respond'>).approvalId)) : undefined
+    // A no to a Team member's request is kept in the Team's record: the card that asked leaves once answered.
+    // Read before the answer goes, while the approval is still held; written only once it went.
+    const declining = method === 'approval/respond' ? (() => {
+      const answered = params as HostParams<'approval/respond'>
+      const request = declinedRequest(this.registry.get(answered.runtime, answered.sessionId)?.approvals.get(String(answered.approvalId)), answered.decision)
+      return request ? { runtime: answered.runtime, sessionId: answered.sessionId, request } : null
+    })() : null
     try {
       const result = await dispatch(context, method, params)
+      if (declining) {
+        try { this.#team.recordDeclined(declining.runtime, declining.sessionId, declining.request) }
+        catch (error) { this.#logger.warn('a Team could not record a declined request', { error: error instanceof Error ? error.name : 'error' }) }
+      }
       if (answering) {
         const answered = params as HostParams<'approval/respond'>
         // Bookkeeping for the phone after the answer went: a failure here never fails an answer that was given.

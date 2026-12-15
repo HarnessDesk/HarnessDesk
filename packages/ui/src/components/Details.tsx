@@ -31,7 +31,7 @@ import {
   PanelFrame,
   PanelRow,
 } from './Panel'
-import { Trajectory, trajectoryElapsed, trajectorySummary } from './Trajectory'
+import { Trajectory, trajectoryElapsed, trajectorySpend, trajectorySummary } from './Trajectory'
 import { useProjectRepositories } from './useProjectRepositories'
 import styles from './Details.module.css'
 
@@ -308,8 +308,11 @@ export const TrajectoryView = ({ initialFilter = 'all', embedded = false }: { in
 export const TrajectoryCard = ({ hideEmpty = false, embedded = false }: { hideEmpty?: boolean; embedded?: boolean }) => {
   const session = useActiveSession()
   if (hideEmpty && session?.itemsLoaded && !session.turns.some(turn => turn.items.length > 0 || turn.durationMs != null || turn.status !== 'completed')) return null
-  const turns = session?.turns ?? [], elapsed = trajectoryElapsed(turns)
-  return <ToolSection label="Trajectory" value={elapsed || undefined} valueTitle={elapsed ? trajectorySummary(turns) : undefined} fold defaultOpen={false}>
+  const turns = session?.turns ?? [], elapsed = trajectoryElapsed(turns), spend = trajectorySpend(session)
+  // Time and what it cost, side by side: the cost fits the narrow head; tokens,
+  // or the words that say neither was reported, ride on the hover.
+  return <ToolSection label="Trajectory" value={elapsed ? (spend.short ? `${elapsed} · ${spend.short}` : elapsed) : undefined}
+    valueTitle={elapsed ? `${trajectorySummary(turns)} · ${spend.words}` : undefined} fold defaultOpen={false}>
     <ToolBodySections><ToolFooterSuppressed><TrajectoryView embedded={embedded} /></ToolFooterSuppressed></ToolBodySections>
   </ToolSection>
 }

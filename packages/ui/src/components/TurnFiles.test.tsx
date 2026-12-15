@@ -170,7 +170,10 @@ it('shows three file rows and expands the rest from an N more row', async () => 
   // The counts are the app's one reading of additions and removals, and the
   // card is the system's plate card rather than a drawing of its own.
   const head = container.querySelector('[data-slot="card"] [data-slot="change-stats"]')
-  expect(head?.textContent).toBe('+5−5')
+  // Its own scope, said: Review counts the same files against their last commit (UX round 12-15).
+  expect(head?.textContent).toBe('+5−5this turn')
+  expect(head?.getAttribute('title')).toMatch(/^What this turn changed, counted from the agent’s edits.*Review counts each file against its last commit/)
+  expect(fileRows()[0]?.querySelector('[data-slot="change-stats"]')?.getAttribute('title')).toBe(head?.getAttribute('title'))
   expect(container.querySelector('[data-slot="card"]')?.getAttribute('data-variant')).toBe('plate')
   expect(fileRows()).toHaveLength(3)
   expect(fileRows()[0]?.querySelector('[data-slot="change-stats"]')?.textContent).toBe('+1−1')
@@ -400,7 +403,7 @@ it('labels both endpoints of a rename without changing file or line totals', asy
   ])
   expect(container.textContent).toContain('Edited 3 files')
   expect(container.textContent).toContain('2 outside')
-  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+3−3')
+  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+3−3this turn')
   expect(container.querySelector('button[title="Open src/a.ts"]')?.textContent).toContain('Outside')
   expect(container.querySelector('button[title="Open /tmp/b.ts"]')?.textContent).toContain('Outside')
   expect(container.querySelector('button[title="Open src/c.ts"]')?.textContent).not.toContain('Outside')
@@ -434,7 +437,7 @@ const SHELL_TURN: Turn = {
 
 it('shows the net change of a file edited three times, not the sum (#2297)', async () => {
   await rig([], THREE_EDITS)
-  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+1−1')
+  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+1−1this turn')
 })
 
 it('says so when a shell command changed files the card does not list, and what Undo covers (#2298)', async () => {
@@ -480,7 +483,7 @@ it('names a file a shell command wrote from the repository root when the convers
   gitStatus = { root: '/work', resolvedRoot: '/work/storefront', ahead: 0, behind: 0, files: [] }
   const diff = 'diff --git a/storefront/gen.ts b/storefront/gen.ts\nnew file mode 100644\n--- /dev/null\n+++ b/storefront/gen.ts\n@@ -0,0 +1,2 @@\n+a\n+b\n'
   const { store } = await rig([], [], { ...SHELL_TURN, diff })
-  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+2−0')
+  expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+2−0this turn')
   const review = vi.fn()
   ;(store as unknown as { reviewTurnChanges: typeof review }).reviewTurnChanges = review
   await act(async () => button('Review')!.click())

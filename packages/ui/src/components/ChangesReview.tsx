@@ -77,8 +77,8 @@ const groupByFolder = (files: readonly GitFileStatus[]): FolderGroup[] => {
 }
 
 /** A file's `+N −M`; "binary" for a binary file, whose zero counts read as no change (#2453). */
-const Counts = ({ added, removed, binary }: { added: number; removed: number; binary?: boolean }) =>
-  binary ? <ChangeStats binary /> : added + removed > 0 ? <ChangeStats added={added} removed={removed} /> : null
+const Counts = ({ added, removed, binary, title }: { added: number; removed: number; binary?: boolean; title?: string }) =>
+  binary ? <ChangeStats binary /> : added + removed > 0 ? <ChangeStats added={added} removed={removed} {...(title ? { title } : {})} /> : null
 
 /** The index's numbers for one file: its counts, and whether it is binary. */
 const indexCount = (diff: string): { added: number; removed: number; binary?: true } =>
@@ -205,6 +205,12 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     { added: 0, removed: 0 },
   )
 
+  // The same file can read differently on a turn's card, which counts only
+  // that turn's edits: these counts say their own scope (UX round 12-15).
+  const countTitle = staged
+    ? 'What is staged for the next commit, whichever turn or person wrote it.'
+    : 'Each file against its last commit: everything it holds now, whichever turn or person wrote it. A turn’s card counts only that turn’s edits, so its figure for the same file can differ.'
+
   /** Puts text into the composer for the work that opened this review, and hands the window back. */
   const toComposer = (text: string): void => {
     if (!store.selectWork(returnTo)) return
@@ -296,7 +302,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             </Text>
             {/* A rename names where the file came from, not only where it is (#2455). */}
             {origin && <Text role="meta" truncate title={origin}>from {origin}</Text>}
-            <Counts added={count.added} removed={count.removed} binary={binary} />
+            <Counts added={count.added} removed={count.removed} binary={binary} {...(id.startsWith(COMMITTED) ? {} : { title: countTitle })} />
             <ToolbarGap />
             <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(path))}>
               Open
@@ -368,13 +374,15 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
           <PageColumns stuck aside={<>
             <ReviewFilter query={query} change={setQuery} />
             <SummaryList><SummaryItem label={git?.branch ? <>on <MiddleTruncate>{git.branch}</MiddleTruncate></> : null}>
-              {files.length} file{files.length === 1 ? '' : 's'}
-              {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed}` : ''}
+              <span title={countTitle}>
+                {files.length} file{files.length === 1 ? '' : 's'}
+                {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed} ${staged ? 'staged' : 'since the last commit'}` : ''}
+              </span>
             </SummaryItem></SummaryList>
             <ReviewIndex jump={jumpTo} groups={[...(committed.length > 0 ? [{
               folder: COMMITTED_TITLE, files: committed.map(file => ({ path: `${COMMITTED}${file.path}`, name: basename(file.path), ...indexCount(file.diff) })),
             }] : []), ...groups.map(group => ({
-              folder: group.folder, files: group.files.map(file => ({ path: file.path, name: basename(file.path),
+              folder: group.folder, countTitle, files: group.files.map(file => ({ path: file.path, name: basename(file.path),
                 ...indexCount(diffs.get(file.path) ?? '') })),
             }))]} />
           </>}>

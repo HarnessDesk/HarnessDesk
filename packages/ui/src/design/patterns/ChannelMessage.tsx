@@ -474,6 +474,9 @@ const CAUSE = {
      agent's history any more, so there is nothing left to address. Neutral,
      because the row is a fact about the roster rather than something to fix. */
   gone: { word: 'left the room', tone: 'neutral' },
+  /* The person's own answer to a member's request, kept in the record after
+     the card that asked has gone. Neutral: a no is a decision, not a fault. */
+  declined: { word: 'you declined', tone: 'neutral' },
 } as const satisfies Record<string, { word: string; tone: Tone }>
 
 /**
@@ -496,8 +499,8 @@ export const ChannelNotice = ({
   at,
 }: {
   readonly about: string
-  readonly cause: 'limit' | 'auth' | 'stopped' | 'gone'
-  /** The runtime's own words. */
+  readonly cause: 'limit' | 'auth' | 'stopped' | 'gone' | 'declined'
+  /** The runtime's own words; for `declined`, the request in the host's words. */
   readonly text: string
   readonly at: string
 }) => {

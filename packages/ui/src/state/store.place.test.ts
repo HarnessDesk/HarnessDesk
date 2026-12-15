@@ -548,6 +548,33 @@ describe('where a draft starts', () => {
     ])
   })
 
+  it('turns the “started” toast of a conversation that failed before answering into one that says so', async () => {
+    // UX round 12-15: an agent failed its first turn after the person moved
+    // on, and a “started” toast sat beside the red error in its conversation.
+    let started!: () => void
+    const gate = new Promise<void>(resolve => { started = resolve })
+    answers['session/create'] = async () => { await gate; return conversation('hello', REPO.path) }
+    store.newDraft()
+    store.startDraftIn(null)
+    const first = store.queue([{ type: 'text', text: 'Say hello' }])
+    await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
+    store.newDraft()
+    started()
+    expect(await first).toBe(true)
+    const said = store.getSnapshot().notices.at(-1)
+    expect(said).toMatchObject({ level: 'info', message: '“Say hello” started', subject: `started:${sessionKey(AGENT, sessionId('hello'))}` })
+
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    handlers.onEvent(AGENT, { type: 'error', sessionId: sessionId('hello'), error: { message: 'The agent exited.' } } as never)
+    // The same toast, replaced: it never says “started” beside the failure.
+    expect(store.getSnapshot().notices.at(-1)).toMatchObject({ level: 'error', message: '“Say hello” stopped before answering',
+      subject: said!.subject, action: { label: 'Open' } })
+    // Once: the turn's own end does not say it a second time.
+    const count = store.getSnapshot().notices.length
+    handlers.onEvent(AGENT, { type: 'turn/completed', sessionId: sessionId('hello'), turn: { id: 't1', status: 'failed', items: [], error: { message: 'The agent exited.' } } } as never)
+    expect(store.getSnapshot().notices).toHaveLength(count)
+  })
+
   it('keeps a new draft opened while the last one moves the window to its worktree', async () => {
     // Round 8: the conversation existed and the window was still moving to
     // its worktree when New session was pressed; the move then put the

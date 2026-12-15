@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 
 import { continueStoppedTurnContent, sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
 
@@ -7,6 +7,7 @@ import { instant } from '../lib/clock'
 import { formatTokens } from '../lib/context-usage'
 import { delegatedIn } from '../lib/turn-summary'
 import { promptOf, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
+import { homeRelativeText } from '../lib/paths'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isRecordConversation } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
@@ -108,6 +109,9 @@ export const TurnTail = ({
   // turn, which is the one a second try would follow, and only where the
   // conversation can still take a message (the answer row's retry refuses
   // the same two cases).
+  // Another try says it is under way until the conversation has taken it:
+  // the click is answered at once, and a second click cannot queue it twice.
+  const [retrying, setRetrying] = useState(false)
   const remedy = useMemo(() => {
     if (!failure || stopped) return null
     const key = sessionKey(session.runtime, session.id)
@@ -118,13 +122,25 @@ export const TurnTail = ({
     const runtime = snapshot.runtimes.find((entry) => entry.id === session.runtime)
     const action = turnErrorAction(failure, runtime, canRetry)
     if (!action) return null
+    if (action.kind === 'fix') return { label: action.label, onSelect: () => store.askSeatFix(action.fix) }
     return {
-      label: action.label,
-      onSelect: action.kind === 'fix'
-        ? () => store.askSeatFix(action.fix)
-        : () => void store.queue(prompt, key),
+      label: retrying ? 'Trying again…' : action.label,
+      disabled: retrying,
+      onSelect: () => {
+        setRetrying(true)
+        void Promise.resolve(store.queue(prompt, key)).finally(() => setRetrying(false))
+      },
     }
-  }, [failure, stopped, turn, session, snapshot, store])
+  }, [failure, stopped, turn, session, snapshot, store, retrying])
+  // A try that failed the same way as the try before it says so, rather than
+  // drawing a second identical alert that reads like the first one again.
+  const sameAsBefore = useMemo(() => {
+    if (!failure || stopped) return false
+    const index = session.turns.findIndex(one => one.id === turn.id)
+    const before = index > 0 ? session.turns[index - 1] : undefined
+    return before?.status === 'failed' && before.error?.message === failure.message &&
+      JSON.stringify(promptOf(before)) === JSON.stringify(promptOf(turn))
+  }, [failure, stopped, session.turns, turn])
 
   // A stopped turn offers the way on it already names: the conversation sent
   // on, as the next message would. Only the last turn has a way on, and only
@@ -172,7 +188,8 @@ export const TurnTail = ({
       )}
       {failure && !stopped && (
         <ActionError className={styles.turnError} {...(remedy ? { action: remedy } : {})}>
-          {failure.message}
+          {homeRelativeText(failure.message, snapshot.home)}
+          {sameAsBefore ? ' The same failure as the try before.' : ''}
           {resetLine ? ` ${resetLine}` : ''}
           {failure.retrying ? ' Retrying…' : ''}
         </ActionError>

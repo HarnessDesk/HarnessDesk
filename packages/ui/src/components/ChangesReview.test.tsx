@@ -258,7 +258,11 @@ describe('the review workspace', () => {
     expect(container.textContent).not.toContain(['Back', 'to', 'app'].join(' '))
     expect(container.querySelector('[data-slot="section-head"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-review-file]')).toHaveLength(2)
-    expect(container.querySelector('[data-slot="summary-list"]')?.textContent).toContain('2 files · +3 −1')
+    expect(container.querySelector('[data-slot="summary-list"]')?.textContent).toContain('2 files · +3 −1 since the last commit')
+    // The scope, and why a turn's card can read the same file differently, on hover (UX round 12-15).
+    const scope = container.querySelector('[data-slot="summary-list"] span[title]')?.getAttribute('title')
+    expect(scope).toMatch(/^Each file against its last commit.*A turn’s card counts only that turn’s edits/)
+    expect(container.querySelector('[data-slot="change-stats"]')?.getAttribute('title')).toBe(scope)
   })
 
   it('reports a missing composer receipt after selecting work without sending a turn', async () => {

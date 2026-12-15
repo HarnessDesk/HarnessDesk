@@ -28,7 +28,7 @@ import {
   type NoticeMessage,
   type NoticeTone,
 } from '../design'
-import { shortPath } from '../lib/paths'
+import { homeRelativeText, shortPath } from '../lib/paths'
 import { describeLimits, hostLimits } from '../lib/limits'
 import { composerPaceVisible } from '../lib/composer-usage'
 import { teamInboxAction } from '../lib/team-inbox'
@@ -928,4 +928,4 @@ export const useInboxMessages = (): InboxMessage[] => {
 }
 
 /** A home path is a private location, never useful spelling in a message. */
-const shortenNoticeText = (text: string, home: string): string => home ? text.split(`${home}/`).join('~/') : text
+const shortenNoticeText = homeRelativeText

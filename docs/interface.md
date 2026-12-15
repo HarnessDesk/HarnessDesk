@@ -746,8 +746,11 @@ A first scan reads the newest transcripts first, so the recent days fill in
 within seconds and older history follows. The Dashboard asks again as soon as
 anything is counted, then at most every five seconds while the scan goes on
 (one shared tick, however many Dashboard panes are open),
-and shows what has been counted so far, each figure captioned **Still counting
-· N of M files**; trends wait for the finished scan. Before anything is counted
+and shows what has been counted so far, each figure marked **so far** with how
+many files are read (Spend's tables say **Known cost so far**); trends wait for
+the finished scan. A share that is there but rounds to nothing reads **<1%**,
+and one that rounds up to the whole reads **>99%**; a day's cost on Activity is
+money in cents with its basis (**$43.24 list-price equivalent**). Before anything is counted
 the figures read **Reading transcripts for the first time…** with the count of
 files read, which moves from the first file. Dashboard tabs change selection with
 no fade.

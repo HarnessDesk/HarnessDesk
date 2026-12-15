@@ -247,9 +247,9 @@ describe('the Dashboard first body row lists views', () => {
     const asked = vi.mocked(store.ledger).mock.calls.length
     await progress(20, true)
     expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(asked)
-    // A sum of twenty files is not the total: the headline counts.
-    expect(host.textContent).not.toContain('$210')
-    expect(host.textContent).toContain('Counting…')
+    // A sum of twenty files is not the total. It shows, and every place it shows it is marked as one (UX round 12-15).
+    expect(host.textContent).toContain('$210so far')
+    expect(host.textContent).not.toMatch(/\$210(?!so far| so far)/)
     expect(host.textContent).toContain('20 of 7,115 files read')
     // Said once: the headline counts, the line under it is only the progress (blind test round 24).
     expect(host.textContent).not.toContain('Still counting ·')
@@ -268,9 +268,10 @@ describe('the Dashboard first body row lists views', () => {
     expect(host.textContent).toContain('40 of 7,115 files read')
     await progress(60, true)
     expect(vi.mocked(store.ledger).mock.calls.length).toBeGreaterThan(before)
-    expect(host.textContent).toContain('Counting…')
+    expect(host.textContent).toContain('$210so far')
     await act(async () => { waiting.forEach(land => land(later)); await Promise.resolve() })
-    expect(host.textContent).not.toContain('$480')
+    expect(host.textContent).toContain('$480so far')
+    expect(host.textContent).not.toMatch(/\$480(?!so far| so far)/)
     expect(host.textContent).toContain('60 of 7,115 files read')
 
     // The read finishes: now the sum is the total, and it shows.
@@ -282,6 +283,7 @@ describe('the Dashboard first body row lists views', () => {
     await act(async () => { await Promise.resolve() })
     await vi.waitFor(() => expect(host.textContent).toContain('$480'))
     expect(host.textContent).not.toContain('Counting…')
+    expect(host.textContent).not.toContain('$480so far')
   })
 
   it('shows an unverified read when the Host has no clock capability', async () => {

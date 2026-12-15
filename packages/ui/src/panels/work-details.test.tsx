@@ -35,10 +35,10 @@ it('keeps conversation facts, plan and its background work beside a folded time 
   const trajectory = container.querySelector('[aria-label="Trajectory"]')!
   expect(trajectory.querySelector('[data-slot="tool-section-fold"]')?.getAttribute('aria-expanded')).toBe('false')
   expect(trajectory.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('6m')
-  expect(trajectory.querySelector('[data-slot="tool-section-value"]')?.getAttribute('title')).toBe('6m · 1m in commands')
+  expect(trajectory.querySelector('[data-slot="tool-section-value"]')?.getAttribute('title')).toBe('6m · 1m in commands · 84K tokens · cost not reported')
   // The fold is described by the phrase in full, not by its short form.
   const described = trajectory.querySelector('[data-slot="tool-section-fold"]')?.getAttribute('aria-describedby')
-  expect(described && trajectory.ownerDocument.getElementById(described)?.textContent).toBe('6m · 1m in commands')
+  expect(described && trajectory.ownerDocument.getElementById(described)?.textContent).toBe('6m · 1m in commands · 84K tokens · cost not reported')
   const plan = container.querySelector('[aria-label="Plan"]')!
   expect(plan.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('0 of 1 done')
   const summary = plan.querySelector('button')!

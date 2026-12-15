@@ -6,7 +6,7 @@ import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, 
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatTaken } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
-import { supportsAttemptCheck, supportsComparisonJudge, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
+import { supportsAttemptCheck, supportsComparisonJudge, teamPlanCardHeight, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords } from '../lib/flows'
 import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
 import { useSnapshot, useStore } from '../state/context'
@@ -58,8 +58,8 @@ export interface FlowStartProps {
 
 /**
  * The Team form's "Who does what" while its agents are still being checked:
- * the same drawing, at the height the finished form gives it, with each step
- * saying it is choosing. Before this the dialog showed two short "…" rows and
+ * the same drawing, from the same defaults and at the card height the finished
+ * form gives it, with each step saying it is choosing. Before this the dialog showed two short "…" rows and
  * then grew into the drawing once the check finished, so the whole dialog
  * jumped under the pointer (blind test round 16).
  */
@@ -68,7 +68,7 @@ export const TeamPlanPending = ({ policy }: { readonly policy: FlowPolicy }) => 
   const pending = new Map(model.steps.filter(step => step.kind === 'agent').map(step => [step.id,
     <Text key={step.id} role="meta">Choosing an agent…</Text>]))
   return <section aria-label="Who does what" aria-busy="true" className={styles.flow}>
-    <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={pending} cardHeight={180} listPlacement="summary" showControls title="Who does what" inert />
+    <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={pending} cardHeight={teamPlanCardHeight(Math.max(...model.steps.map(step => step.count)))} listPlacement="summary" showControls title="Who does what" inert />
   </section>
 }
 
@@ -791,10 +791,17 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       return runtime ? [runtime] : []
     }))
     const theirProviders = new Set(snapshot.runtimes.filter(one => theirRuntimes.has(one.id)).flatMap(one => one.provider ? [one.provider] : []))
-    return snapshot.runtimes.find(one => one.ceilings?.[refusal.level]
+    const fits = snapshot.runtimes.filter(one => one.ceilings?.[refusal.level]
       && !seat.plan.candidates.some(candidate => candidate.seat.runtime === one.id)
       && !theirRuntimes.has(one.id)
       && !(one.provider && theirProviders.has(one.provider)))
+    // Another slot of the same step (a race's other attempt) already on a runtime is the last choice, not the first:
+    // offering Attempt B the runtime Attempt A runs on read as no alternative at all (UX round 12-15).
+    const siblings = new Set(preview.seats.filter(one => one.role === seat.role && one.index !== seat.index).flatMap(one => {
+      const runtime = (role?.kind === 'agent' ? role.seats[one.index] : undefined)?.runtime ?? seatTaken(one.plan)?.seat.runtime
+      return runtime ? [runtime] : []
+    }))
+    return fits.find(one => !siblings.has(one.id)) ?? fits[0]
   }
   const chooseSeat = (seat: FlowPreviewSeat, next: FlowSeat): void => {
     const role = flow.roles.find(one => one.id === seat.role)
@@ -872,8 +879,8 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     }] : [])} />,
   ]))
   const mostSeats = Math.max(1, ...model.steps.map(step => preview.seats.filter(seat => seat.role === step.id).length))
-  // A shared measured height keeps parallel roles aligned and leaves each seat editable.
-  const cardHeight = Math.max(132, 32 + mostSeats * 76)
+  // The same measure the pending plan is drawn at, so the drawing keeps its height when the form replaces it.
+  const cardHeight = teamPlanCardHeight(mostSeats)
   return <div className={styles.flow}>
     <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
     <section aria-label="Who does what" className={styles.flow}>

@@ -437,10 +437,12 @@ export const dayLabelLong = (day: number): string =>
  * needs its own check ahead of it or it reads as a free day (review #990,
  * item 6).
  */
-const dailyReading = (cell: HeatCell, currency: string): string => {
+const dailyReading = (cell: HeatCell, currency: string, basis?: string): string => {
   if (!cell.scanned) return 'No record yet'
   const gap = hasPriceGap(cell)
-  const amount = `${cell.cost.toLocaleString(undefined, { maximumFractionDigits: 12 })} ${currency}`
+  // Money as money, in cents, with what it is: it read "43.237812 USD", six decimals and no basis (UX round 12-15).
+  const money = formatMoney(cell.cost, currency) ?? `${cell.cost.toFixed(2)} ${currency}`
+  const amount = basis ? `${money} ${basis}` : money
   const cost = gap && cell.cost <= 0 ? priceGapLabel(cell) : gap ? `${amount} · some prices unknown` : amount
   return `${cell.tokens.toLocaleString(undefined, { maximumFractionDigits: 0 })} tokens · ${cost}`
 }
@@ -463,6 +465,8 @@ export interface ToGridCellOptions {
    * and gets a cell with no tooltip at all, exactly as it always did.
    */
   readonly nameOf?: (id: RuntimeId) => string
+  /** What a cost is, said after it: "list-price equivalent", "as the plan metered it". */
+  readonly basis?: string
 }
 
 /**
@@ -484,7 +488,7 @@ export const toGridCell = (
   const unpriced = hasPriceGap(cell) && cell.cost <= 0
   const notScanned = !cell.scanned || (metric === 'cost' && unpriced)
   const title = [options.rowName, dayLabelLong(cell.day)].filter(Boolean).join(' · ')
-  const reading = dailyReading(cell, currency)
+  const reading = dailyReading(cell, currency, options.basis)
   const label = `${title}: ${reading}`
 
   let tooltip: HeatGridTooltip | undefined

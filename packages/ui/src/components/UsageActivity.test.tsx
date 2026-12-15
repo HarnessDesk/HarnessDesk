@@ -412,12 +412,23 @@ it('lets a person inspect missing, unpriced and measured days with a native pick
   expect(container.querySelector('output')?.textContent).toMatch(/^0 tokens/)
 })
 
+// UX round 12-15: a selected day read "154,863,905 tokens · 43.237812 USD", six decimals and no basis.
+it('says a day’s cost in cents and names what it is', async () => {
+  const day = new Date(NOW).setHours(0, 0, 0, 0)
+  const report = { ...ledgerReport(), daily: [{ day, runtime: CODEX, tokens: 154_863_905, cost: 43.237812 }] }
+  await renderSuppliedReport(report)
+  await act(async () => choose('Cost'))
+  expect(container.querySelector('output')?.textContent).toBe('154,863,905 tokens · $43.24 list-price equivalent')
+  await renderSuppliedReport({ ...report, provenance: 'vendorMetered' })
+  expect(container.querySelector('output')?.textContent).toBe('154,863,905 tokens · $43.24 as the agents recorded')
+})
+
 it('shows a priced zero and keeps the same zero ambiguous when the report has mixed pricing', async () => {
   const day = new Date(NOW).setHours(0, 0, 0, 0)
   const report = { ...ledgerReport(), daily: [{ day, runtime: CODEX, tokens: 15, cost: 0 }] }
   await renderSuppliedReport(report)
   await act(async () => choose('Cost'))
-  expect(container.querySelector('output')?.textContent).toBe('15 tokens · 0 USD')
+  expect(container.querySelector('output')?.textContent).toBe('15 tokens · $0 list-price equivalent')
   await renderSuppliedReport({ ...report, coverage: { ...report.coverage, unpriced: 1 } })
   expect(container.querySelector('output')?.textContent).toBe('15 tokens · price unknown')
 })

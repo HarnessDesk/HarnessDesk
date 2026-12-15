@@ -21,7 +21,7 @@ import {
   type HeatMetric,
   type HourMetric,
 } from '../lib/heat'
-import { formatMoney } from '../lib/usage'
+import { costBasisWords, formatMoney } from '../lib/usage'
 import { formatTokens } from '../lib/context-usage'
 import { agentCoverage } from '../lib/overview-strip'
 import { useDestinationActive } from '../panels/destination-page'
@@ -137,6 +137,7 @@ export const UsageActivity = ({
   const ledger = owned ? ownLedger : suppliedReport ?? null
 
   const currency = ledger?.currency ?? 'USD'
+  const basis = ledger ? costBasisWords(ledger.provenance) : null
   const format = (value: number): string => (dayMetric === 'tokens' ? formatTokens(value) : (formatMoney(value, currency) ?? '—'))
   const nameOf = (id: RuntimeId): string => byId.get(id)?.presentation.name ?? String(id)
   // Skip the mark rather than draw one for a runtime `byId` has never heard
@@ -217,7 +218,7 @@ export const UsageActivity = ({
           header: [0, 2, 4].includes(weekday) ? <Text role="meta">{name.slice(0, 3)}</Text> : undefined,
           cells: calendar.weeks.map((week) => {
             const cell = week[weekday]
-            return cell ? toGridCell(cell, dayMetric, levelOf, { currency, today: todayKey, nameOf }) : null
+            return cell ? toGridCell(cell, dayMetric, levelOf, { currency, today: todayKey, nameOf, ...(basis ? { basis } : {}) }) : null
           }),
         }))
       : agentRows.map((row) => {
@@ -228,7 +229,7 @@ export const UsageActivity = ({
               <DashboardAgentReading mark={mark ? <RuntimeMark runtime={mark} size={13} /> : undefined} name={nameOf(row.runtime)} value={dayMetric === 'cost' && row.total === 0 && row.cells.some(hasPriceGap) ? unavailableCost : format(row.total)} />
             ),
             cells: row.cells.map((cell) =>
-              toGridCell(cell, dayMetric, levelOf, { currency, today: todayKey, rowKey: String(row.runtime), rowName: nameOf(row.runtime), nameOf }),
+              toGridCell(cell, dayMetric, levelOf, { currency, today: todayKey, rowKey: String(row.runtime), rowName: nameOf(row.runtime), nameOf, ...(basis ? { basis } : {}) }),
             ),
           }
         })
