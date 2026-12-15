@@ -774,3 +774,14 @@ it('marks the newest segment of a linked conversation, the one its row shows', (
   expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'tip' })
   expect(request).not.toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'root' })
 })
+
+it('keeps the hold when an unrelated update still shows the row read before the host marks it', () => {
+  change([row('one', { lastCompletedAt: 5, lastOpenedAt: 6 }), row('two')])
+  const one = String(sessionKey(runtime, 'one'))
+  viewing(one)
+  request.mockClear()
+  store.markSessionUnread(one)
+  viewing(one); change([row('one', { lastCompletedAt: 5, lastOpenedAt: 6 })])
+  viewing(one); change([row('one', { lastCompletedAt: 5, lastOpenedAt: 4 })])
+  expect(opens()).toHaveLength(0)
+})

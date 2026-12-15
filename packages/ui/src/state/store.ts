@@ -2137,7 +2137,13 @@ export class AppStore {
           if (pins) this.#sessionPinsRevision++
           const pinsChanged = pins && (pins.length !== this.#snapshot.listPrefs.pinnedSessions.length || pins.some((key, index) => key !== this.#snapshot.listPrefs.pinnedSessions[index]))
           this.#patch({ historyRevision: this.#snapshot.historyRevision + 1, ...(pinsChanged ? { listPrefs: { ...this.#snapshot.listPrefs, pinnedSessions: pins } } : {}) })
-          for (const row of notification.params.upserted) if ((row.lastCompletedAt ?? 0) <= (row.lastOpenedAt ?? 0)) this.#markedUnread.delete(String(sessionKey(row.runtime, row.id)))
+          // A hold is pending until the host's own update shows the row unread; only then does a read row mean it was opened elsewhere.
+          for (const row of notification.params.upserted) {
+            const held = String(sessionKey(row.runtime, row.id))
+            if (!this.#markedUnread.has(held)) continue
+            if ((row.lastCompletedAt ?? 0) > (row.lastOpenedAt ?? 0)) this.#markedUnread.set(held, 'seen')
+            else if (this.#markedUnread.get(held) === 'seen') this.#markedUnread.delete(held)
+          }
           for (const row of notification.params.upserted) if ((row.lastCompletedAt ?? 0) > (row.lastOpenedAt ?? 0) && sessionVisible(this.#snapshot, sessionKey(row.runtime, row.id))) {
             if (this.#markedUnread.has(String(sessionKey(row.runtime, row.id)))) continue
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
@@ -3419,7 +3425,7 @@ export class AppStore {
   }
 
   /** Conversations marked unread while on screen: the visible-open rule must not clear the mark at once. */
-  #markedUnread = new Set<string>()
+  #markedUnread = new Map<string, 'pending' | 'seen'>()
 
   /**
    * Keeps a conversation's "New" mark until it is opened again. One on screen is not closed: the mark shows once it
@@ -3430,7 +3436,7 @@ export class AppStore {
   markSessionUnread(key: string): void {
     const target = activeSegmentKey(this.#snapshot.conversationLineages, key as SessionKey)
     const held = sessionVisible(this.#snapshot, target)
-    if (held) this.#markedUnread.add(target)
+    if (held) this.#markedUnread.set(target, 'pending')
     void this.transport.request('session/markUnread', address(target))
       .catch(error => { this.#markedUnread.delete(target); this.resultNotice('error', describe(error)) })
   }
