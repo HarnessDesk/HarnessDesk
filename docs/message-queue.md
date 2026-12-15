@@ -65,7 +65,7 @@ that is exactly what it is.
 
 | You do | What happens |
 | --- | --- |
-| **Send later** › *In 1 hour*, *Tomorrow at 9:00* or *At a time…* | Queued with its time (`sendAt`), even on an idle conversation. The row says *Sends at 2:00 AM* (*Sends tomorrow, 9:00 AM*, *Sends Fri, 9:00 AM*) |
+| **Send later** › *In 1 hour*, *Tomorrow at 9:00* or *At a time…* | Queued with its time (`sendAt`), even on an idle conversation. The row says *Sends at 2:00 AM* (*Sends tomorrow, 9:00 AM*, *Sends Fri, 9:00 AM*, *Sends Dec 22, 9:00 AM* from six days out) and is redrawn each minute |
 | A time in the past (beyond 5 s of slack), more than 7 days out, or not a number | Refused by the wire validator; the dialog says why before it is sent |
 | Its time comes, nothing running | Sent at once, as its own turn |
 | Its time comes mid-turn | Waits for the turn to end, like any queued message |
@@ -73,7 +73,10 @@ that is exactly what it is.
 | An untimed message behind a timed one while a turn runs | Goes at the turn's end, past the timed one |
 | Two timed messages | Each goes at its own time; at the same moment, in queue order |
 | The turn fails or is stopped | Holds what was due; a message timed for later stays timed and goes at its time |
-| **Send now** on a timed row | Its time is dropped and it goes as Send now always does |
+| **Send now** on a timed row | Its time is dropped and it goes as Send now always does; the call returns once it is on its way |
+| The conversation is closed | Its timed messages stay; at their time the conversation is reopened and they are sent |
+| The computer sleeps through the time | Sent within a minute of waking: the alarm looks at the wall clock at least once a minute |
+| A send of a timed message fails | Put back where it was, behind any timed messages it had overtaken, and the queue is held |
 | Edit, move or remove a timed row | As any row; an edit keeps the time |
 | The conversation is deleted, or the host stops | Its timed messages go with it. The queue is in memory, so the composer's menu says *Sent only while HarnessDesk is running.* |
 
@@ -86,10 +89,20 @@ and removing the last due message from a held queue releases it.
 **One alarm.** The host keeps a single timer (`SendLaterAlarm`) for the
 earliest future `sendAt` across every conversation, set again whenever any
 queue changes (every change passes through the host's queue push) and when a
-conversation is deleted; it is cleared on shutdown. When it rings, each idle,
-unheld conversation with a due timed message is drained. A message whose time
-has come while its conversation is busy is sent by the turn's end, not by the
-alarm.
+conversation is deleted; it is cleared on shutdown. Its timer never waits more
+than a minute (`SEND_LATER_CHECK_MS`): a timer's clock stands still while the
+computer sleeps, so the alarm rings to compare the wall clock with the earliest
+time and arms itself again. When it rings, each idle, unheld conversation with
+a due timed message is drained. A message whose time has come while its
+conversation is busy is sent by the turn's end, not by the alarm. A queue
+change only re-arms the alarm and never starts a drain itself, so a flush or a
+Send now returns once its own drain has handed the message over.
+
+**Not yet work.** A message timed for later is not counted as work until its
+time comes: it does not keep an agent's runtime or a conversation's handle from
+resting, it does not count in `workInProgress()` (a quit with *Keep agents
+running* does not wait days for it), and status and attention views do not
+read it as queued. The drain reopens a rested conversation at its time.
 
 ## Why it is built this way
 

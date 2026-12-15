@@ -228,6 +228,12 @@ const useComposerScope = (snapshot: ReturnType<typeof useSnapshot>, key: ReturnT
 const useComposerCommands = (snapshot: ReturnType<typeof useSnapshot>) =>
   useMemo(() => availableCommands(snapshot), [snapshot])
 
+/** `/open src/a.ts`: a command named with an argument, and what follows its name. */
+const inlineCommandOf = (text: string, commands: ReturnType<typeof availableCommands>) => {
+  const inline = /^\/(\S+)\s+(.*)$/s.exec(text.trim())
+  return inline ? { command: commands.find((entry) => entry.name === inline[1]), argument: inline[2] ?? '' } : null
+}
+
 const useComposerItems = (
   snapshot: ReturnType<typeof useSnapshot>, trigger: Trigger,
   commands: readonly CommandDefinition[], files: readonly FileMatch[],
@@ -804,12 +810,12 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // happens to start with a slash — and that holds however the draft is
     // submitted. The send button must not deliver to the agent what the
     // Enter key would have run locally.
-    const inline = /^\/(\S+)\s+(.*)$/s.exec(text.trim())
-    const inlineCommand = inline ? commands.find((entry) => entry.name === inline[1]) : undefined
+    const inline = inlineCommandOf(text, commands)
+    const inlineCommand = inline?.command
     if (inline && inlineCommand && inlineCommand.kind.type === 'action') {
       setText('')
       setTrigger({ kind: 'none' })
-      void inlineCommand.kind.run(store, inline[2] ?? '')
+      void inlineCommand.kind.run(store, inline.argument)
       return
     }
 
@@ -1571,7 +1577,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           {/* Send later times the message rather than sending it: the host
               holds it in this conversation's queue until then. Offered for a
               conversation that exists, with something to send. */}
-          {key && canSend && !record && !steering && (
+          {/* A draft that is a local command with an argument runs here and
+              now, so there is nothing to time. */}
+          {key && canSend && !record && !steering && inlineCommandOf(text, commands)?.command?.kind.type !== 'action' && (
             <SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} />
           )}
           {(!stoppable || canSend) && (

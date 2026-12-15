@@ -941,6 +941,14 @@ describe('the composer when nothing is running', () => {
     expect(textarea().value).toBe('')
   })
 
+  it('offers no Send later for a local command with an argument, which runs now', () => {
+    mount({ busy: false })
+    type('/run ls -la')
+    expect(container.querySelector('[aria-label="Send later"]')).toBeNull()
+    type('list the files')
+    expect(container.querySelector('[aria-label="Send later"]')).not.toBeNull()
+  })
+
   it('goes straight out past a message timed for later, and says nothing about joining a line', () => {
     vi.setSystemTime(new Date(2026, 11, 15, 23, 10))
     mount({

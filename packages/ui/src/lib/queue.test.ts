@@ -88,12 +88,15 @@ describe('send later', () => {
     expect(sendLaterTimes(at(16, 0, 5)).tomorrowAtNine).toBe(at(17, 9))
   })
 
-  it('says when a timed row goes: today by its time, tomorrow by name, later by its weekday', () => {
+  it('says when a timed row goes: today by its time, tomorrow by name, this week by its weekday, then by date', () => {
     const now = at(15, 23)
     expect(plain(sendAtLabel(at(15, 23, 30), now))).toBe('Sends at 11:30 PM')
     expect(plain(sendAtLabel(at(16, 2), now))).toBe('Sends tomorrow, 2:00 AM')
     expect(plain(sendAtLabel(at(16, 9), now))).toBe('Sends tomorrow, 9:00 AM')
     expect(plain(sendAtLabel(at(18, 9), now))).toBe('Sends Fri, 9:00 AM')
+    expect(plain(sendAtLabel(at(20, 9), now))).toBe('Sends Sun, 9:00 AM')
+    // A week out on a Tuesday is not "Tue": from six days out the row names the date.
+    expect(plain(sendAtLabel(at(22, 9), now))).toBe('Sends Dec 22, 9:00 AM')
     expect(sendAtLabel(at(15, 22), now)).toBe('Due now')
   })
 

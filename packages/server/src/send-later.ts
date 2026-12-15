@@ -10,7 +10,14 @@
  * Times already reached are not armed. A message whose time has come waits
  * like any queued message for its conversation to be free, and the turn's
  * end, not this alarm, is what sends it then.
+ *
+ * The timer never waits longer than `SEND_LATER_CHECK_MS`. A timer's clock
+ * stops while the computer sleeps, so one armed for the whole wait would ring
+ * hours late on a laptop that slept through the time; a short one rings soon
+ * after waking, and the host compares the wall clock with each time then.
  */
+export const SEND_LATER_CHECK_MS = 60_000
+
 export class SendLaterAlarm {
   readonly #ring: () => void
   #timer: ReturnType<typeof setTimeout> | null = null
@@ -20,7 +27,7 @@ export class SendLaterAlarm {
     this.#ring = ring
   }
 
-  /** When it will ring next, or null while nothing is timed. */
+  /** The earliest time it is armed for, or null while nothing is timed. It may ring sooner, to look at the clock. */
   get at(): number | null {
     return this.#at
   }
@@ -38,7 +45,7 @@ export class SendLaterAlarm {
       this.#timer = null
       this.#at = null
       this.#ring()
-    }, at - now)
+    }, Math.min(at - now, SEND_LATER_CHECK_MS))
     // The window or the server keeps the host alive; a timed message is not a
     // reason on its own for a process that is otherwise done to stay up.
     this.#timer.unref?.()

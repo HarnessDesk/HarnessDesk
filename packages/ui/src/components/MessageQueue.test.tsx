@@ -715,6 +715,16 @@ describe('a message timed to send later', () => {
     expect(plain(rows()[1]?.textContent)).toContain('Sends at 11:40 PM')
   })
 
+  it('reads the clock again each minute, so a row does not go stale at its time', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
+    mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 2 * 60_000)] })
+    expect(plain(rows()[0]?.textContent)).toContain('Sends at 11:12 PM')
+    expect(container.textContent).toContain('1 message scheduled')
+    act(() => { vi.advanceTimersByTime(3 * 60_000) })
+    expect(rows()[0]?.textContent).toContain('Due now')
+    expect(container.textContent).not.toContain('scheduled')
+  })
+
   it('can be sent now, edited and removed like any waiting message', () => {
     mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 60 * 60_000)] })
     click(button('Send now'))

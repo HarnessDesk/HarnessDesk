@@ -1,5 +1,5 @@
 import { isRecordConversation, RECORD_REASON } from '../lib/team-record'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isBusy, type UserContent } from '@harnessdesk/protocol'
 
 import { useActiveSession, useQueue, useRuntime, useSessionKey, useStore, useSnapshot } from '../state/context'
@@ -36,6 +36,20 @@ import styles from './MessageQueue.module.css'
  * and the rows redraw from the `session/queue` event that answers it. That is
  * what keeps two windows on the same conversation from disagreeing.
  */
+/**
+ * Draws again once a minute while a row is timed: "Sends at 2:00 AM",
+ * "tomorrow" and the header's "scheduled" are read from the clock, and no
+ * queue event arrives as midnight or a message's time passes.
+ */
+const useMinuteTick = (timed: boolean): void => {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!timed) return
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 60_000)
+    return () => window.clearInterval(timer)
+  }, [timed])
+}
+
 export const MessageQueue = () => {
   const store = useStore()
   const key = useSessionKey()
@@ -43,6 +57,7 @@ export const MessageQueue = () => {
   const record = isRecordConversation(snapshot.goals.values(), key)
   const queue = useQueue()
   const messages = queue?.messages ?? []
+  useMinuteTick(messages.some((message) => message.sendAt !== undefined))
   const session = useActiveSession()
   const runtime = useRuntime()
   const busy = session ? isBusy(session) : false

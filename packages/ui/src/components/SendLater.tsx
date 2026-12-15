@@ -76,7 +76,7 @@ const PickTime = ({ onCancel, onPick }: { onCancel(): void; onPick(sendAt: numbe
         </>
       }
     >
-      <Field label="Send at" error={problem ?? undefined} hint="Sent only while HarnessDesk is running.">
+      <Field label="Send at" error={problem ?? undefined}>
         {(control) => (
           <Input
             {...control}

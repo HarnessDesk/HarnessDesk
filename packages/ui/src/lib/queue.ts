@@ -82,7 +82,8 @@ export const sendLaterTimes = (now: number): { readonly inAnHour: number; readon
 
 /**
  * When a timed row goes, in the fewest words: "Sends at 2:00 AM" today,
- * "Sends tomorrow, 9:00 AM", "Sends Fri, 9:00 AM" later in the week. Days are
+ * "Sends tomorrow, 9:00 AM", "Sends Fri, 9:00 AM" later in the week, and
+ * "Sends Dec 22, 9:00 AM" from six days out. Days are
  * counted on the calendar, as `shortWhen` does. A time already reached is a
  * message waiting for the turn to end, so it says that instead.
  */
@@ -93,7 +94,9 @@ export const sendAtLabel = (sendAt: number, now: number): string => {
   const time = clockFormat('time', date)
   if (sendAt < midnight(1)) return `Sends at ${time}`
   if (sendAt < midnight(2)) return `Sends tomorrow, ${time}`
-  return `Sends ${clockFormat('weekday', date)}, ${time}`
+  // A weekday names one day only within the week: six days out, today's own name would read as today.
+  if (sendAt < midnight(6)) return `Sends ${clockFormat('weekday', date)}, ${time}`
+  return `Sends ${clockFormat('day', date)}, ${time}`
 }
 
 /** A `datetime-local` value read as local time, checked by the same rule the host applies. */

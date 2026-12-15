@@ -65,6 +65,9 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   admitLive?.assertDispatch?.()
   const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt)
   ctx.queue.push(record)
+  // A time already reached (the validator allows a few seconds' slack) has no
+  // alarm to wait for: it goes as any due message does, now if nothing runs.
+  if (params.sendAt !== undefined && isDueQueued(message, Date.now()) && !ctx.queue.busy(record)) void ctx.queue.drain(record)
   return { queuedId: message.id, sent: false }
 }
 

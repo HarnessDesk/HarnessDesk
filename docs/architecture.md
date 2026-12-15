@@ -440,7 +440,9 @@ sample.
   `turn/completed` for all of them. A turn that ended badly holds the queue
   rather than firing it. A message may carry `sendAt` (Send later): it is not
   due before then and holds only itself, and one host timer rings for the
-  earliest such time. Like the queue, it lives in memory. Like approvals, it sits beside the session rather than
+  earliest such time, looking at the wall clock at least once a minute so a
+  sleeping computer sends it on waking. Until it is due it is not work: it
+  keeps no runtime or handle open. Like the queue, it lives in memory. Like approvals, it sits beside the session rather than
   inside it, so an adapter re-emitting a whole `Session` cannot erase it.
 - **Folder identity reads** (`path-identity.ts`) — Goal and room lists,
   subscription filters, session-history merging, lane scans and event folding
