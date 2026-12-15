@@ -2393,6 +2393,10 @@ narrower than a readable line: when the room beside it is less, which a
 long link and a pager shrink as much as a narrow pane does, it moves onto
 its own line under the message, starting where the message starts.
 
+`held` keeps the place of a message that has just gone: the strip keeps its
+height with nothing painted, read or reachable in it, so whatever sits under
+it does not move under a pointer on its way there.
+
 ### `InboxList`
 
 `packages/ui/src/design/patterns/Notices.tsx`

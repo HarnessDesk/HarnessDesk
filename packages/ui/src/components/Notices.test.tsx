@@ -299,6 +299,37 @@ it.each(['overview', 'plans', 'spend', 'activity', 'projects'] as const)('keeps 
   expect(dismiss()).not.toBeNull()
 })
 
+// UX round 12-15: a forecast whose reading turned stale between two refreshes left the Dashboard and came back,
+// moving the tabs under the pointer each time.
+it('keeps the place of a Dashboard forecast that goes away until the person leaves the Dashboard', () => {
+  const workbench = emptyWorkbench()
+  const onDashboard = (view: 'overview' | 'spend') => ({ ...workbench, navigation: { ...workbench.navigation, current: { kind: 'dashboard' as const, view, scope: null } } })
+  const store = mount({ usage: [racing('a')], workbench: onDashboard('overview') })
+  const strip = () => container.querySelector<HTMLElement>('[data-slot="notice-strip"]')
+  expect(strip()?.hasAttribute('data-held')).toBe(false)
+
+  act(() => store.patch({ usage: [], workbench: onDashboard('spend') }))
+  expect(strip()?.hasAttribute('data-held')).toBe(true)
+  expect(strip()?.getAttribute('aria-hidden')).toBe('true')
+  expect(strip()?.hasAttribute('inert')).toBe(true)
+  expect(strip()?.getAttribute('role')).toBeNull()
+
+  act(() => store.patch({ usage: [racing('a')] }))
+  expect(strip()?.hasAttribute('data-held')).toBe(false)
+  expect(strip()?.textContent).toContain('Agent A will run out before it refills')
+
+  // Leaving the Dashboard lets the place go.
+  act(() => store.patch({ usage: [], workbench }))
+  expect(strip()).toBeNull()
+})
+
+it('lets the place go at once when the person puts the Dashboard forecast away', () => {
+  const workbench = emptyWorkbench()
+  mount({ usage: [racing('a')], workbench: { ...workbench, navigation: { ...workbench.navigation, current: { kind: 'dashboard', view: 'overview', scope: null } } } })
+  act(() => dismiss()?.click())
+  expect(container.querySelector('[data-slot="notice-strip"]')).toBeNull()
+})
+
 it('puts the warning away and keeps it away', () => {
   const store = mount({ usage: [racing('a')] })
   act(() => dismiss()?.click())

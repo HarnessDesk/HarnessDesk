@@ -49,3 +49,21 @@ it('opens a running server where it is asked to, and offers the fallback only wh
     expect(host.textContent).toBe('Run the project')
   } finally { act(() => root.unmount()); host.remove() }
 })
+
+// UX round 12-15: the card led with the login shell (`/bin/zsh -lc '…'`) and broke `--host` between its dashes and
+// the word.
+it('names a server by the command inside its shell, with its options held whole and the full line on hover', () => {
+  const owner = sessionKey('alpha', 'owned')
+  const command = "/bin/zsh -lc 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort'"
+  const task: BackgroundTask = { id: 'task', label: 'Dev', kind: 'command', state: 'running', command, stoppable: true }
+  const snapshot = { ...emptySnapshot(), runtimes: [{ id: 'alpha', capabilities: { backgroundTasks: true } }], tasks: new Map([[owner, [task]]]) }
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, refreshTasks: vi.fn(), stopTask: vi.fn(), openBrowser: vi.fn() } as unknown as AppStore
+  const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
+  try {
+    act(() => root.render(<StoreProvider store={store}><ConversationServers sessionKey={owner} compact /></StoreProvider>))
+    const row = host.querySelector<HTMLElement>('[data-slot="row"]')!
+    expect(row.querySelector('[data-slot="row-title"]')?.textContent).toBe('npm run dev -- --host 127.0.0.1 --port 5173 --strictPort')
+    expect([...row.querySelectorAll('[data-command-option]')].map(one => one.textContent)).toEqual(['--host', '--port', '--strictPort'])
+    expect(row.title).toBe(command)
+  } finally { act(() => root.unmount()); host.remove() }
+})

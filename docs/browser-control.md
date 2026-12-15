@@ -347,6 +347,10 @@ Three things follow from that, and each is deliberate:
 - **Leaving takes it down.** Switching tabs, leaving the mode, or closing the
   pane removes the overlay in the page it was put up in — a page left dressed
   for annotating would swallow every click in a pane nobody is annotating in.
+- **Any tab of the pane takes it.** The shell runs the overlay in a tab it can
+  prove is the pane's — a `<webview>` of this window in a partition the pane
+  attached — not only in the tab an agent drives. A person's own tab is the
+  pane's too, and Comment there opens its editor the same way.
 
 ### The pane's settings
 

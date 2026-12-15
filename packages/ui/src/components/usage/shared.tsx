@@ -43,6 +43,7 @@ import {
   formatMoney,
   planLabel,
   provenanceLabel,
+  costBasisWords,
   pricedNote,
   reportNeedsAttention,
   spendHint,
@@ -1143,6 +1144,13 @@ export const Ranked = ({
   const unpriced = ledger.rows.filter(row => row.hasUnpriced).length
   const hasKnownCost = (row: LedgerRow) => row.cost !== null && !(row.hasUnpriced && row.cost === 0)
   const showCost = !metric || ordered.some(hasKnownCost)
+  // The Known cost column says what kind of money it is, in the words Activity's day line uses: a column of
+  // dollars under a tokens chart read as a bill when it was priced from the tokens (UX round 12-15).
+  const basis = showCost ? costBasisWords(ledger.provenance) : null
+  const costNote = !metric ? null
+    : !showCost ? (unpriced > 0 ? 'No known cost for these groups.' : null)
+    : basis ? `Known cost: ${basis}.${unpriced > 0 ? ' It excludes requests with unavailable pricing.' : ''}`
+    : unpriced > 0 ? 'Known cost excludes requests with unavailable pricing.' : null
   const shareTitle = !metric ? 'Share' : metric === 'cost' ? 'Known cost share' : metric === 'turns' ? 'Known turns share' : 'Token share'
   const showChange = !compact && pivot === 'runtime' && (!metric || previous?.complete)
   const showCount = !compact && metric && (metric === 'turns' || rows.some(row => row.requests !== undefined))
@@ -1196,9 +1204,7 @@ export const Ranked = ({
         })}</TableBody>
       </DashboardTable>
       {counting && <Text as="div" role="meta">Still counting: these grow until every transcript is read.</Text>}
-      {(!metric || unpriced > 0) && <Text as="div" role="meta">
-        {metric ? showCost ? 'Known cost excludes requests with unavailable pricing.' : 'No known cost for these groups.' : pricedNote(unpriced, ledger.provenance)}
-      </Text>}
+      {(!metric || costNote) && <Text as="div" role="meta">{metric ? costNote : pricedNote(unpriced, ledger.provenance)}</Text>}
     </>
   )
 }

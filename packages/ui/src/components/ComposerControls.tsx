@@ -1832,9 +1832,12 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // Where a worktree still to be cut starts, said on hover as Details says it.
   const start = useWorktreeStart(!session)
   if (session) return null
-  const folderPicker = <Popover title={carried ?? workspace?.path ?? `Starts in ${snapshot.chatsFolder}`} drop="up" align="left"
+  // A worktree still to be cut comes off the project's own checkout, which Details names: the folder chip said the
+  // open worktree instead, the parent the new one does not start from (UX round 12-15).
+  const source = !carried && start ? start.source : null
+  const folderPicker = <Popover title={carried ?? source ?? workspace?.path ?? `Starts in ${snapshot.chatsFolder}`} drop="up" align="left"
     triggerVariant={{ variant: 'ghost', size: 'content-min' }}
-    label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-yields className={sheet.word}>{carried ? carried.split('/').filter(Boolean).at(-1) ?? carried : workspace?.name ?? 'No folder'}</Text></>}>
+    label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-yields className={sheet.word}>{carried ? carried.split('/').filter(Boolean).at(-1) ?? carried : source ? source.split('/').filter(Boolean).at(-1) ?? source : workspace?.name ?? 'No folder'}</Text></>}>
     {close => <Menu close={close}>
       <MenuItem label="No folder" selected={!workspace && !carried} title={`Starts in ${snapshot.chatsFolder}`} onSelect={() => store.clearDraftFolder()} />
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}

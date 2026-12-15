@@ -155,7 +155,9 @@ export const ConversationDetails = ({ session, placeAction }: {
         {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed || automaticWorktree ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}
           title={automaticWorktree ? 'Named from the first message when it goes' : undefined}>{automaticWorktree ? 'New branch' : sanitizeText(branch)}</SummaryItem>}
         {start && start.from !== null && <SummaryItem label="From" icon={<CommitIcon />} title={start.from ? `The new worktree starts at ${start.from.name}, commit ${start.from.sha}` : undefined}>
-          {start.from ? sanitizeText(startWords(start.from)) : 'Reading Git…'}
+          {/* The row's icon alone left "main · bcbef71" unexplained beside a folder and a branch whose names say
+              what they are (UX round 12-15), so the word rides with the value. */}
+          {start.from ? `From ${sanitizeText(startWords(start.from))}` : 'Reading Git…'}
         </SummaryItem>}
       </SummaryList>
       {(armed || automaticWorktree) && <ToolFold label="Details"><ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse></ToolFold>}

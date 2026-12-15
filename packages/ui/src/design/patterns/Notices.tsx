@@ -569,22 +569,29 @@ export const ComposerTail = ({ children, variant = 'default' }: { children: Reac
  * narrower than a readable line: when the room beside it is less, which a
  * long link and a pager shrink as much as a narrow pane does, it moves onto
  * its own line under the message, starting where the message starts.
+ *
+ * `held` keeps the place of a message that has just gone: the strip keeps its
+ * height with nothing painted, read or reachable in it, so whatever sits under
+ * it does not move under a pointer on its way there.
  */
 export const NoticeStrip = ({
   messages,
   onDismiss,
   onMute,
+  held = false,
 }: {
   messages: readonly NoticeMessage[]
   onDismiss: (id: string) => void
   onMute?: (id: string) => (() => void) | undefined
+  held?: boolean
 }) => {
   const pager = usePager(messages.length)
   const message = messages[pager.at]
   const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message)
   if (!message) return null
   return (
-    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} {...wrappedAttribute} role="status">
+    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} {...wrappedAttribute}
+      {...(held ? { 'data-held': '', 'aria-hidden': true, inert: true } : { role: 'status' })}>
       <div ref={messageRef} className={styles.message} data-slot="notice-message">
         <Lead message={message} size="sm" />
         <MessageLine message={message} lineRef={lineRef} />

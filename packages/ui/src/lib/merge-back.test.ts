@@ -41,6 +41,11 @@ describe('mergeBackView', () => {
     expect(mergeBackView(STATE, { ...merged, upToDate: false })?.choices.map((choice) => choice.id)).toEqual(['push', 'remove', 'done'])
     expect(mergeBackView(STATE, { ...merged, upToDate: true })?.choices.map((choice) => choice.id)).toEqual(['remove', 'done'])
   })
+
+  it('offers no push for a branch the main checkout does not have checked out', () => {
+    const merged = { kind: 'merged', base: 'main', commit: 'abcdef123', root: '/code/repo', summary: '', upToDate: false, pushable: false } as const
+    expect(mergeBackView(STATE, merged)?.choices.map((choice) => choice.id)).toEqual(['remove', 'done'])
+  })
 })
 
 it('names a few files and counts the rest', () => {

@@ -334,7 +334,7 @@ describe('where a draft starts', () => {
     await store.armWorktree(REPO.path, 'my-own-name')
     await store.send([{ type: 'text', text: 'Fix the third bug' }])
     const names = (calls('worktree/create') as { name: string }[]).map(one => one.name)
-    expect(names[0]).toBe('add-a-readme-to-the-project-with')
+    expect(names[0]).toBe('add-readme-install-steps')
     // Nothing the slug can spell keeps the id name.
     expect(names[1]).toMatch(/^session-[0-9a-f-]{36}$/)
     expect(names[2]).toBe('my-own-name')
@@ -348,8 +348,8 @@ describe('where a draft starts', () => {
     delete refused['session/create']
     answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation('named-retry', options.cwd)
     await store.send([{ type: 'text', text: 'Something else entirely' }])
-    expect((calls('worktree/create') as { name: string }[]).map(one => one.name)).toEqual(['add-a-readme'])
-    expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: '/state/add-a-readme' } })
+    expect((calls('worktree/create') as { name: string }[]).map(one => one.name)).toEqual(['add-readme'])
+    expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: '/state/add-readme' } })
   })
 
   it('keeps the id name for a message too short to name a worktree', async () => {

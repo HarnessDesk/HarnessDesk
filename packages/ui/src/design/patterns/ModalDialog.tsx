@@ -232,6 +232,7 @@ export const Dialog = ({
   footer,
   footerAside,
   footerNavigation,
+  finalFocus,
 }: {
   title: string
   /** @deprecated Dialog titles share one anatomy and do not render leading icons. */
@@ -254,6 +255,11 @@ export const Dialog = ({
   footerAside?: ReactNode
   /** Navigation alternatives have no proceeding action; action footers retain their filled act. */
   footerNavigation?: ReactNode
+  /**
+   * Where the keyboard goes once the dialog closes: by default back to what opened it. A dialog whose answer
+   * moves the person somewhere else (a draft's composer) says `false` and hands the keyboard over itself.
+   */
+  finalFocus?: ComponentProps<typeof DialogContent>['finalFocus']
 }) => {
   const surface = useRef<HTMLDivElement>(null)
 
@@ -267,6 +273,7 @@ export const Dialog = ({
            primitive's `SURFACE_FOCUS`), whatever opened it. */
         initialFocus={() => surface.current?.querySelector<HTMLElement>(`[data-slot="modal-dialog-body"] :is(${FIELD})`) ?? surface.current}
         showCloseButton={false}
+        finalFocus={finalFocus}
         aria-label={title}
         /* The ceiling is 80% of the window up to 720px: a form of a few
            fields and two short choice lists stands whole in a 900px window

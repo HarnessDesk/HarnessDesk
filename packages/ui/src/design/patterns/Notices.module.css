@@ -373,6 +373,12 @@
   align-self: flex-start;
 }
 
+/* A held strip: the place of a message that has just gone, kept until the
+   person leaves the page, so nothing under it moves. Nothing in it shows. */
+.strip[data-held] {
+  visibility: hidden;
+}
+
 /* --- inbox: the bell, and what it keeps ----------------------------------- */
 
 .inbox {

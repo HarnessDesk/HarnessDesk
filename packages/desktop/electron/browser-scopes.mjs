@@ -277,6 +277,17 @@ export function createProfileBrowserEngine({
     knows(id) {
       return known.has(id) && !contents.fromId(id)?.isDestroyed()
     },
+    /**
+     * Whether a guest is one of the pane's tabs, driven or not: a live
+     * `<webview>` of this window in a partition the pane attached. `knows`
+     * answers only for the tab the shell drives, since the pane names no
+     * other; a person's own tab is the pane's all the same, and annotating
+     * it must not wait for an agent to drive it.
+     */
+    ownsGuest(wc) {
+      return Boolean(wc) && !wc.isDestroyed() && wc.getType() === 'webview'
+        && wc.hostWebContents === currentWindow()?.webContents && partitionProfiles.has(wc.session)
+    },
     async capture(id) {
       if (!known.has(id)) throw new Error('That page is no longer open.')
       const sender = await senderFor(known.get(id), contents.fromId(id))

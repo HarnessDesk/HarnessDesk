@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Button, Chip, CodeText, Dialog, EmptyState, Field, Input, Note, Rows, Search, Text } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { projectActionFolder, workspaceFolderAt } from '../lib/chats'
 import { slugify } from '../lib/worktree-branch'
+import { handOverToComposer } from '../lib/compose'
 import { BranchIcon, CheckIcon } from './Icons'
 import styles from './NewWorktree.module.css'
 
@@ -80,6 +81,7 @@ export const NewWorktree = ({
   const [picked, setBase] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
+  const armed = useRef(false)
 
   // The branch the project's own checkout is on. Asked from inside a worktree,
   // "where you are" is the last conversation's branch, and a new worktree cut
@@ -126,7 +128,15 @@ export const NewWorktree = ({
       // header description beforehand is the difference between this and being
       // refused
       // after filling the whole dialog in.
-      if (await store.armWorktree(root, name, base ?? undefined, folder)) onClose()
+      if (await store.armWorktree(root, name, base ?? undefined, folder)) {
+        // The next thing is the message: the keyboard goes to the draft's composer rather than back to whatever
+        // opened this, which is often a conversation the draft has just replaced. Typed straight after the
+        // click, the first words went nowhere until the composer was clicked (UX round 12-15). The draft is the
+        // composer with no conversation (`sessionKey: null`), and an empty request only asks for the focus.
+        armed.current = true
+        onClose()
+        void handOverToComposer({ text: '', paneId: store.getSnapshot().layout.focused, sessionKey: null })
+      }
     } finally {
       setBusy(false)
     }
@@ -138,6 +148,7 @@ export const NewWorktree = ({
       titleAside={<Chip tone="neutral" title={root}>{root.split('/').filter(Boolean).at(-1) ?? root}</Chip>}
       size="md"
       onClose={onClose}
+      finalFocus={() => !armed.current}
       description={!opened ? 'Switches to this folder first' : undefined}
       footer={
         <>

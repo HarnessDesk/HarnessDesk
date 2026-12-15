@@ -979,7 +979,8 @@ ipcMain.handle('harnessdesk:browser-annotate', async (event, request) => {
   }
   const id = request?.id
   const wc = Number.isInteger(id) ? webContents.fromId(id) : null
-  if (!wc || !browserEngine.knows(id) || wc.isDestroyed() || wc.getType() !== 'webview' || !mainWindow || wc.hostWebContents !== mainWindow.webContents) {
+  // Any tab of the pane, not only the driven one: a person annotates their own tab too.
+  if (!wc || !(browserEngine.knows(id) || browserEngine.ownsGuest(wc)) || wc.isDestroyed() || wc.getType() !== 'webview' || !mainWindow || wc.hostWebContents !== mainWindow.webContents) {
     throw new Error('That page is not open in the browser pane.')
   }
   const code = typeof request?.code === 'string' ? request.code : ''

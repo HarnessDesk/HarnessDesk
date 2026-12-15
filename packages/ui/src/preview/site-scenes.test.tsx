@@ -270,7 +270,10 @@ it('renders Activity facts and its busiest weekday from the fictional year', asy
   const facts = host.querySelectorAll('section[aria-label="When it ran"] [data-slot="chart-card"] [data-slot="stat"]')
   expect(facts[0]?.textContent).toBe(`Tokens${formatTokens(cells.reduce((sum, cell) => sum + cell.tokens, 0))}Last 12 months`)
   expect(facts[1]?.textContent).toBe('Days with records365 / 365')
-  expect(facts[2]?.textContent).toBe(`Active days${cells.filter(cell => cell.tokens > 0).length}`)
+  const active = cells.filter(cell => cell.tokens > 0).length
+  const idle = 365 - active
+  // Active days says why it trails Days with records: the recorded days that used no tokens.
+  expect(facts[2]?.textContent).toBe(`Active days${active}${idle > 0 ? `${idle} ${idle === 1 ? 'day' : 'days'} on record had no tokens` : ''}`)
   const streak = streaksFor(cells, 'tokens')
   expect(facts[3]?.textContent).toBe(`Recorded streak · best ${streak.best}${streak.current} days`)
   expect(host.textContent).toContain(`Busiest on ${WEEKDAY_NAMES[busiestWeekday(cells, 'tokens')!]}s`)

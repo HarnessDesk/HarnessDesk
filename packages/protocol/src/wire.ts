@@ -696,7 +696,11 @@ export interface WorktreeChanges {
  * merge-back card each time a turn ends.
  */
 export interface WorktreeMergeState {
-  /** The main checkout's branch, which the work merges into; null when it is detached. */
+  /**
+   * The branch the work merges into: the one the worktree was cut from (the
+   * "From" its draft showed) while it exists, otherwise the main checkout's
+   * branch; null when neither names a branch.
+   */
   readonly base: string | null
   /** The worktree's own branch; null when it is detached. */
   readonly branch: string | null
@@ -755,6 +759,8 @@ export type WorktreeMergeBack =
       readonly root: string
       /** Nothing was merged: `base` already had every commit. */
       readonly upToDate: boolean
+      /** False when `base` is not the branch `root` has checked out, so pushing it from there is not offered. */
+      readonly pushable?: boolean
       readonly summary: string
     }
   | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
@@ -2444,12 +2450,16 @@ export interface HostMethods {
     params: { readonly path: string }
     result: { readonly branch: string; readonly from: string | null; readonly root: string; readonly warning?: string }
   }
-  /** Where the worktree's work stands against the main checkout's branch. Only for a worktree HarnessDesk made. */
+  /** Where the worktree's work stands against the branch it merges into. Only for a worktree HarnessDesk made. */
   'worktree/mergeState': { params: { readonly path: string }; result: WorktreeMergeState }
   /**
-   * Merges the worktree's branch into the branch the main checkout is on,
-   * in the main checkout. Only for a worktree HarnessDesk made, of a
-   * repository opened here, and not while a conversation in it is working.
+   * Merges the worktree's branch into the branch it was cut from (see
+   * `WorktreeMergeState.base`). When that is the branch the main checkout is
+   * on, the merge is made in the main checkout; when it is not, the branch
+   * only fast-forwards, after the branch is merged into the worktree if it
+   * moved on, and a branch another worktree has checked out is refused.
+   * Only for a worktree HarnessDesk made, of a repository opened here, and
+   * not while a conversation in it is working.
    * Refused while the worktree has uncommitted work (the same list
    * `worktree/remove` refuses with), while a merge is underway in either
    * checkout, and when the main checkout is detached. Git's own refusal —

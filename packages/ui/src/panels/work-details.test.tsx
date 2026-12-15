@@ -141,7 +141,7 @@ it('says a draft the composer sends into a new worktree starts in one, as the co
   // Never the project's own branch, which is where it will not run.
   // A branch that does not exist yet, and the ref and commit it is cut from.
   expect(facts.textContent).toContain('New branch')
-  expect(facts.textContent).toContain('main · abc1234')
+  expect(facts.textContent).toContain('From main · abc1234')
   expect(facts.textContent).toContain('Planned')
   // Local in the composer: the folder itself, on its branch, with no plan.
   Object.assign(store.getSnapshot(), { draftPlace: { kind: 'existing', path: '/work/storefront', branch: 'main' } })
@@ -243,5 +243,5 @@ it('names the project’s own checkout and the commit a planned worktree starts 
   expect(facts.textContent).toContain('storefront')
   expect(facts.textContent).not.toContain('first-playable')
   expect(facts.textContent).toContain('harnessdesk/smoke-test')
-  expect(facts.textContent).toContain('main · 1a2b3c4')
+  expect(facts.textContent).toContain('From main · 1a2b3c4')
 })

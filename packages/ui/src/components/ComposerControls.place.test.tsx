@@ -634,3 +634,23 @@ it('leaves the new folder’s own default alone when no hand-off is carried', as
   expect(store.getSnapshot().draftPlace).toBeNull()
   expect(trigger()?.title).toBe('Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.')
 })
+
+// UX round 12-15: a New worktree draft opened from a conversation's worktree kept that parent worktree's name in the
+// composer's folder chip, while Details named the project the new one is cut from.
+it('names the project a new worktree is cut from in the folder chip, never the open parent worktree', () => {
+  const parent = {
+    ...MAIN,
+    path: '/state/worktrees/harness-desk-1a2b/read-the-project-readme-and',
+    name: 'read-the-project-readme-and',
+    git: { branch: 'harnessdesk/read-the-project-readme-and', sha: 'abc1234' },
+    repo: { root: MAIN.path, worktree: true },
+  } as WorkspaceEntry
+  rig({
+    workspace: parent,
+    worktrees: [{ path: MAIN.path, branch: 'main', head: 'abc1234', isMain: true, managed: false }] as Worktree[],
+    draftPlace: { kind: 'worktree', root: parent.path, name: 'diagnostic', base: 'main' },
+  }, true)
+  const folder = document.querySelector<HTMLButtonElement>(`button[title="${MAIN.path}"]`)
+  expect(folder?.textContent).toBe('harness-desk')
+  expect(document.body.textContent).not.toContain('read-the-project-readme-and')
+})

@@ -5,6 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { NewWorktree } from './NewWorktree'
+import { handOverToComposer } from '../lib/compose'
+
+vi.mock('../lib/compose', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/compose')>()),
+  handOverToComposer: vi.fn(async () => true),
+}))
 
 /**
  * The dialog behind "New worktree…".
@@ -250,4 +256,24 @@ it('waits to be typed in before it says anything is wrong', async () => {
 
   expect(button('Use a new worktree').disabled).toBe(true)
   expect(document.body.textContent).toContain('Give it a name.')
+})
+
+// UX round 12-15: typed straight after Use a new worktree, the first words went nowhere until the composer was
+// clicked, because the keyboard went back to what had opened the dialog.
+it('hands the keyboard to the draft composer once the worktree is chosen, and only then', async () => {
+  const handOver = vi.mocked(handOverToComposer)
+  handOver.mockClear()
+  const refused = rig({ armed: false })
+  await render(refused.store)
+  await type('parser fix')
+  await act(async () => button('Use a new worktree').click())
+  expect(handOver).not.toHaveBeenCalled()
+
+  const { store } = rig()
+  const onClose = vi.fn()
+  await render(store, onClose)
+  await type('parser fix')
+  await act(async () => button('Use a new worktree').click())
+  expect(onClose).toHaveBeenCalled()
+  expect(handOver).toHaveBeenCalledWith({ text: '', paneId: store.getSnapshot().layout.focused, sessionKey: null })
 })

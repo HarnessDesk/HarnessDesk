@@ -183,6 +183,10 @@ export const UsageActivity = ({
     [inView, dayMetric],
   )
 
+  // "Days with records" counts every day the history covers, "Active days" only the ones the measure is above zero
+  // on, so a recorded day with nothing in it made the two disagree with no word why (UX round 12-15). The gap is said.
+  const quietRecorded = scannedCount - activeCount
+
   const hourTotal = hourGrid.cells.flat().reduce((sum, cell) => sum + cell.value, 0)
   const tokensWithoutHour = Math.max(0, inView.reduce((sum, cell) => sum + cell.tokens, 0) - hourTotal)
   const busiestHour = hourGrid.cells.flat().reduce<(typeof hourGrid.cells)[number][number] | null>(
@@ -293,7 +297,7 @@ export const UsageActivity = ({
           ]} />
         </ChartCard> : scannedCount > 0 && !totalUnpriced && <ChartCard>
           <DashboardStats facts={[
-            { id: 'active', label: 'Active days', value: activeCount },
+            { id: 'active', label: 'Active days', value: activeCount, ...(quietRecorded > 0 ? { caption: `${quietRecorded} ${quietRecorded === 1 ? 'day' : 'days'} on record had no ${dayMetric === 'tokens' ? 'tokens' : 'known cost'}` } : {}) },
             { id: 'streak', label: `Recorded streak · best ${streaks.best}`, value: `${streaks.current} ${streaks.current === 1 ? 'day' : 'days'}` },
             { id: 'busiest', label: 'Busiest day', value: busiest ? format(dayMetric === 'tokens' ? busiest.tokens : busiest.cost) : '—', caption: busiest ? dayLabelLong(busiest.day) : undefined },
             ...(calendarView && leader && total > 0 ? [{ id: 'leader', label: 'Did the most', value: nameOf(leader) }] : []),

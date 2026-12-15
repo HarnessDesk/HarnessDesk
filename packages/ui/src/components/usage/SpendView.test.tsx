@@ -175,3 +175,38 @@ it('marks every Spend figure as a sum so far while a first read is still countin
   expect([...host.querySelectorAll('th')].map(cell => cell.textContent)).toContain('Known cost so far')
   expect(text).toContain('Still counting: these grow until every transcript is read.')
 })
+
+// UX round 12-15: Spend's table read "Known cost" with nothing saying whether the money was recorded or priced
+// from the tokens, while Activity's day line named its basis.
+it.each([
+  ['listPrice', 'Known cost: list-price equivalent.'],
+  ['vendorMetered', 'Known cost: as the agents recorded.'],
+  ['mixed', 'Known cost: recorded or list-price.'],
+] as const)('names the %s basis of the Known cost column under the table', (provenance, words) => {
+  const infos = roster.slice(0, 1)
+  const ledger: LedgerReport = {
+    days: 7, currency: 'USD', totalCost: 201, totalTokens: 1_000, provenance,
+    coverage: { priced: 3, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 7, daysRequested: 7, earliestDay: day, coveredDays: [day] },
+    rows: infos.map(info => ({ key: info.id, label: info.presentation.name, runtime: info.id, tokens: 1_000, cost: 201, hasUnpriced: false, requests: 3 })),
+    daily: infos.map(info => ({ day, runtime: info.id, cost: 201, tokens: 1_000 })), scannedAt: now,
+  }
+  act(() => root.render(<SpendView ledger={ledger} wideLedger={null} byId={new Map(infos.map(info => [info.id, info]))}
+    agentTints={tintsForRoster(infos)} scan={null} now={now} range={7} onRangeChange={() => {}}
+    metric="tokens" onMetricChange={() => {}} mode="bars" onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
+  expect([...host.querySelectorAll('th')].map(cell => cell.textContent)).toContain('Known cost')
+  expect(host.textContent).toContain(words)
+})
+
+it('names the basis and what it leaves out when some requests have no price', () => {
+  const infos = roster.slice(0, 2)
+  const ledger: LedgerReport = {
+    days: 7, currency: 'USD', totalCost: 12, totalTokens: 2_000, provenance: 'listPrice',
+    coverage: { priced: 3, unpriced: 2, unmetered: 0, estimated: 0, daysCovered: 7, daysRequested: 7, earliestDay: day, coveredDays: [day] },
+    rows: infos.map((info, index) => ({ key: info.id, label: info.presentation.name, runtime: info.id, tokens: 1_000, cost: index ? 0 : 12, hasUnpriced: index === 1, requests: 3 })),
+    daily: infos.map(info => ({ day, runtime: info.id, cost: 6, tokens: 1_000 })), scannedAt: now,
+  }
+  act(() => root.render(<SpendView ledger={ledger} wideLedger={null} byId={new Map(infos.map(info => [info.id, info]))}
+    agentTints={tintsForRoster(infos)} scan={null} now={now} range={7} onRangeChange={() => {}}
+    metric="tokens" onMetricChange={() => {}} mode="bars" onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
+  expect(host.textContent).toContain('Known cost: list-price equivalent. It excludes requests with unavailable pricing.')
+})

@@ -282,3 +282,23 @@ test('a screenshot the hidden page never answers is drawn by Electron instead', 
   wc.capturePage = async () => ({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) })
   await assert.rejects(engine.capture(wc.id), /did not answer Page.captureScreenshot/)
 })
+
+// UX round 12-15: Comment in a person's own tab dropped every click, because the overlay could only be put up in
+// the tab the shell drives — the one tab the pane announces.
+test('a tab of the pane is its own whether or not it is driven, and nothing else is', () => {
+  const { engine, makeGuest, sessionForPartition } = rig()
+  engine.profileForPartition(browserPartition(null, true))
+  const mine = makeGuest(null)
+  assert.equal(engine.knows(mine.id), false)
+  assert.equal(engine.ownsGuest(mine), true)
+  const stray = makeGuest(null)
+  stray.session = sessionForPartition('persist:some-other-partition')
+  assert.equal(engine.ownsGuest(stray), false)
+  const foreign = makeGuest(null)
+  foreign.hostWebContents = {}
+  assert.equal(engine.ownsGuest(foreign), false)
+  const gone = makeGuest(null)
+  gone.isDestroyed = () => true
+  assert.equal(engine.ownsGuest(gone), false)
+  assert.equal(engine.ownsGuest(null), false)
+})

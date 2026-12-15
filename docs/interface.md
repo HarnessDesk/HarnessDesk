@@ -485,9 +485,10 @@ docked panels, notices and the seat.
 **New session** starts a draft in the current project with the default runtime,
 in one click, just like ⌘N. In a repository with a commit, the draft defaults to
 **New worktree**: the first message makes a checkout and branch of its own from
-the known default branch, named for the message's first words
-(`harnessdesk/add-a-readme`; a message the slug cannot spell keeps an id name,
-and a repeat gets `-2`). **Local** and an existing worktree are explicit choices;
+the known default branch, named for the words that say what the task is: an
+orienting first clause ("Read the README and …") and filler words are skipped
+(`harnessdesk/add-readme-install-steps`; a message the slug cannot spell keeps
+an id name, and a repeat gets `-2`). **Local** and an existing worktree are explicit choices;
 non-Git folders and repositories before their first commit keep their folder.
 An explicitly opened linked worktree or repository subfolder also keeps its
 selected location. Unread Git facts show **Checking Git…** until the place is known.
@@ -750,7 +751,12 @@ and shows what has been counted so far, each figure marked **so far** with how
 many files are read (Spend's tables say **Known cost so far**); trends wait for
 the finished scan. A share that is there but rounds to nothing reads **<1%**,
 and one that rounds up to the whole reads **>99%**; a day's cost on Activity is
-money in cents with its basis (**$43.24 list-price equivalent**). Before anything is counted
+money like every other amount (cents under $100, whole dollars from $100) with
+its basis (**$43.24 list-price equivalent**), and Spend's table names the same
+basis under its **Known cost** column (**Known cost: list-price equivalent.**).
+Activity's **Days with records** counts every day the history covers and
+**Active days** the days with something in them; when they differ, Active days
+says how many recorded days had nothing (**1 day on record had no tokens**). Before anything is counted
 the figures read **Reading transcripts for the first time…** with the count of
 files read, which moves from the first file. Dashboard tabs change selection with
 no fade.
@@ -787,6 +793,10 @@ less than 15% remaining. The shared Notice primitive supplies a sentence stop
 between an inline title and its detail. Every other page carries the same title
 and detail in the account trigger's tooltip. Dismissing or silencing the notice
 also removes that warning from the tooltip for the same occurrence or kind.
+On the Dashboard, a strip that goes away while the person stays (a reading
+that turns stale between refreshes) keeps its height, empty, until they leave
+the Dashboard, so the tabs under it never move; dismissing it frees the space
+at once.
 
 **Settings › Account** shows the HarnessDesk identity and a separate sign-out
 action. **Display name** shows the account nickname or original provider name.
@@ -1127,8 +1137,9 @@ effective would-be seat after the seating grant narrows it. A plain conversation
 has no ceiling chip.
 
 **A worktree's work merges back from its conversation.** When a turn ends in
-one of HarnessDesk's own worktrees with work that is not in the branch the main
-checkout is on, a notice over the composer asks, and each step after the
+one of HarnessDesk's own worktrees with work that is not in the branch it was
+cut from (the **From** its draft showed; for an older worktree, the branch the
+main checkout is on), a notice over the composer asks, and each step after the
 answer arrives as the same notice changing. Work not committed yet: **Commit
 and merge into main** asks the agent to commit and merges once that turn ends;
 **Review first** opens Changes. Committed work: **Merge into main**, with
@@ -1140,7 +1151,11 @@ merges once its turn ends, **Resolve myself** opens Changes, and **Abort
 merge** puts the worktree back. Merged: **Push main** or **Remove the
 worktree…**, which is the removal dialog. **Not now** keeps the notice away
 until there is new work. It waits while a conversation in the worktree is
-working. The Git pane's conflict bar also offers **Abort merge**.
+working. The Git pane's conflict bar also offers **Abort merge**. When the main
+checkout has moved to another branch, the merge leaves it there: the start
+branch only fast-forwards (main is merged into the worktree first when it has
+moved on), **Push** is not offered from a checkout on another branch, and a
+start branch another worktree has checked out is merged there instead.
 
 **A worktree comes back as a branch.** "Bring it back to the main checkout"
 checks the worktree's branch out in the main checkout and removes the worktree

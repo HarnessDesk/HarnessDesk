@@ -7,6 +7,17 @@ the rule is the last line of its section.
 
 ---
 
+## A worktree merges back into the branch it started from — 2026-12-15
+
+A desk tester's new-worktree draft said **From main · 2702078**, and after the turn the merge offered **line-tally-since**, the feature branch the project's checkout was on, at the same commit. The worktree was cut from the default branch by the 2026-10-19 rule, so independent sessions do not carry each other's work; the merge went wherever the main checkout happened to be.
+
+- **The start is recorded.** `worktree/create` writes the local branch the start ref stands for (`main` for `main`, `refs/heads/main` or `origin/main` with a local `main`) as `branch.<worktree branch>.harnessdeskStartBranch`. HEAD, a tag or a commit records nothing, and such a worktree keeps the old target.
+- **The merge follows it.** `WorktreeMergeState.base` is that branch while it exists. When the main checkout is on it, nothing changes. When it is not, the branch moves only by a compare-and-set fast-forward, after it is merged into the worktree if it moved on (where a conflict always goes); a branch another worktree has checked out is refused; the merged result says `pushable: false`, so Push is not offered from a checkout on another branch.
+
+Rule: the branch a draft says it starts from is the branch its work merges into.
+
+---
+
 ## A usage figure says what kind of figure it is — 2026-12-15
 
 A desk tester on a long first read saw **Counting…** in every figure for minutes, while Spend's **Known cost** column showed an exact-looking sum of the fifth of the files read so far; Activity gave a day as **43.237812 USD**; and Tokens read **0% input · 0% output · 100% cache** beside **100% cached** for 43.8B tokens. Each was arithmetic that was right and a sentence that was not.

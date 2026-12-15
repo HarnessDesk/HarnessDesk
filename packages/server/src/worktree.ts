@@ -539,6 +539,11 @@ export const create = async (
   // start point. Set it from the ref the caller named, so `@{upstream}` — and
   // the ahead/behind a lane shows — still answers.
   if (upstream) await git(main, ['branch', '--set-upstream-to', upstream, branch]).catch(() => undefined)
+  // The branch the draft said it starts from is the branch its work merges
+  // back into (`merge-back.ts`), whichever branch the project's own checkout
+  // has moved to since.
+  const from = options.base || options.fromDefault ? await localBranchOf(main, base) : null
+  if (from) await git(main, ['config', `branch.${branch}.${START_BRANCH_KEY}`, from]).catch(() => undefined)
   const admin = await createdWorktreeAdmin(main, path)
   try {
     // Conditional includes can select different attributes in the new worktree.
@@ -556,6 +561,35 @@ export const create = async (
     throw error
   }
   return { path, branch, head: (await git(path, ['rev-parse', 'HEAD'])).trim(), isMain: false, managed: true }
+}
+
+/** Where a managed worktree's branch records the branch it was cut from, beside its upstream. */
+const START_BRANCH_KEY = 'harnessdeskStartBranch'
+
+/**
+ * The local branch a start ref stands for: `main` for `main`, `refs/heads/main`
+ * or `origin/main` (when a local `main` exists); null for HEAD, a tag or a
+ * commit, which name no branch to merge back into.
+ */
+const localBranchOf = async (main: string, base: string): Promise<string | null> => {
+  if (base === 'HEAD' || base.startsWith('-')) return null
+  const full = await git(main, ['rev-parse', '--symbolic-full-name', base]).then(out => out.trim(), () => '')
+  const name = full.startsWith('refs/heads/') ? full.slice('refs/heads/'.length)
+    : full.startsWith('refs/remotes/') ? full.split('/').slice(3).join('/')
+    : ''
+  if (!name || name === 'HEAD') return null
+  return await git(main, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}^{commit}`]).then(() => name, () => null)
+}
+
+/**
+ * The branch a managed worktree's branch was cut from, as `create` recorded
+ * it, while that branch still exists; null for a worktree cut from HEAD, or
+ * one made before this was recorded.
+ */
+export const startBranchOf = async (root: string, branch: string): Promise<string | null> => {
+  const name = (await git(root, ['config', '--get', `branch.${branch}.${START_BRANCH_KEY}`]).catch(() => '')).trim()
+  if (!name || name.startsWith('-') || name === branch) return null
+  return await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}^{commit}`]).then(() => name, () => null)
 }
 
 /**

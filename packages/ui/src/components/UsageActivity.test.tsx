@@ -432,3 +432,21 @@ it('shows a priced zero and keeps the same zero ambiguous when the report has mi
   await renderSuppliedReport({ ...report, coverage: { ...report.coverage, unpriced: 1 } })
   expect(container.querySelector('output')?.textContent).toBe('15 tokens · price unknown')
 })
+
+// UX round 12-15: "Days with records 127 / 365" above "Active days 126", with nothing saying why they differ.
+it('says how many recorded days had nothing in them when Active days is short of Days with records', async () => {
+  const report = ledgerReport()
+  const quiet = new Date(NOW)
+  quiet.setHours(0, 0, 0, 0)
+  quiet.setDate(quiet.getDate() - 1) // a Saturday: no daily entry
+  await renderSuppliedReport({ ...report, coverage: { ...report.coverage, coveredDays: [quiet.getTime()] } })
+  const days = new Set(report.daily.map(row => row.day)).size
+  expect(container.textContent).toContain(`${days + 1} / 91`)
+  const active = [...container.querySelectorAll('[data-slot="stat-label"]')].find(label => label.textContent === 'Active days')
+  expect(active?.closest('[data-slot="stat"]')?.textContent).toContain('1 day on record had no tokens')
+})
+
+it('adds nothing under Active days when it matches Days with records', async () => {
+  await renderSuppliedReport(ledgerReport())
+  expect(container.textContent).not.toContain('on record had no')
+})

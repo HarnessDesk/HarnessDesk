@@ -783,6 +783,7 @@ export const NoticeStripOutlet = ({
   readonly hostId?: string
 }) => {
   const layout = useRegisterStripHost(host, area, hostId)
+  const heldRef = useRef<readonly NoticeMessage[] | null>(null)
   const snapshot = useSnapshot()
   const registry = useContext(ComposerMountsContext)
   const standing = useStanding()
@@ -831,15 +832,35 @@ export const NoticeStripOutlet = ({
     messages.push(offer.message)
     dismissals.set(offer.message.id, offer.dismiss)
   }
+  const shown = layout.visible ? messages : []
+  const held = heldStrip(heldRef, shown, currentDestination.kind === 'dashboard')
   return (
     <div className="contents" ref={layout.ref}>
-      {layout.visible && messages.length > 0 ? <NoticeStrip
-        messages={messages}
-        onDismiss={(id) => dismissals.get(id)?.()}
+      {shown.length > 0 ? <NoticeStrip
+        messages={shown}
+        onDismiss={(id) => { heldRef.current = null; dismissals.get(id)?.() }}
         onMute={(id) => (standing && id === standing.message.id ? standing.mute : undefined)}
-      /> : null}
+      /> : held ? <NoticeStrip messages={held} held onDismiss={() => {}} /> : null}
     </div>
   )
+}
+
+/**
+ * What a strip on the Dashboard last showed, kept as a place while the person
+ * stays there. A quota forecast follows its readings, and a reading that turns
+ * stale between two refreshes took the strip away and put it back: the tabs
+ * under it moved twice, and a click aimed at one landed on the page (UX round
+ * 12-15). Gone, the strip holds its height empty until the person leaves the
+ * Dashboard; put away by the person, it lets the space go at once.
+ */
+const heldStrip = (
+  ref: { current: readonly NoticeMessage[] | null },
+  shown: readonly NoticeMessage[],
+  dashboard: boolean,
+): readonly NoticeMessage[] | null => {
+  if (!dashboard) ref.current = null
+  else if (shown.length > 0) ref.current = shown
+  return shown.length === 0 ? ref.current : null
 }
 
 /** The card at the foot of the sidebar: offers and news that can wait. */

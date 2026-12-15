@@ -9,7 +9,7 @@ import { concluding } from './git.js'
 import { conflictedFiles, merge, mergeAbort, stoppedMerge } from './git-actions.js'
 import { HARDENED_GIT_CONFIG, gitFiltersOff, gitMergeDriversOff } from './git-hardening.js'
 import { readGit } from './git-read.js'
-import { changes, list, repositoryRoot, samePath, WorktreeDirtyError } from './worktree.js'
+import { changes, list, repositoryRoot, samePath, startBranchOf, WorktreeDirtyError } from './worktree.js'
 
 /**
  * Getting a worktree's work back into the branch the main checkout is on, in
@@ -63,9 +63,18 @@ const divergence = async (root: string, base: string, branch: string): Promise<{
   return { ahead: Number.isFinite(ahead) ? ahead! : 0, behind: Number.isFinite(behind) ? behind! : 0 }
 }
 
+/**
+ * The branch the work merges into: the one the worktree was cut from, as its
+ * draft said ("From main"), or, for a worktree with no recorded start, the
+ * branch the main checkout is on. A draft read "From main" while the merge
+ * offered the feature branch the project's checkout was on (UX round 12-15).
+ */
+const mergeTarget = async (main: string, branch: string | null): Promise<string | null> =>
+  (branch ? await startBranchOf(main, branch) : null) ?? await branchOf(main)
+
 export const mergeState = async (path: string, options: { readonly stateDir: string }): Promise<WorktreeMergeState> => {
   const { main, target, branch } = await locate(path, options.stateDir)
-  const base = await branchOf(main)
+  const base = await mergeTarget(main, branch)
   const pending = await changes(target)
   const underway = await stoppedMerge(target)
   const merging = (await concluding(target)) === 'merge'
@@ -116,12 +125,16 @@ export const trialMerge = async (main: string, base: string, branch: string): Pr
 export const mergeBack = async (path: string, options: { readonly stateDir: string; readonly base?: string; readonly retried?: boolean }): Promise<WorktreeMergeBack> => {
   const { main, target, branch } = await locate(path, options.stateDir)
   if (!branch) throw new Error(`${path} is not on a branch, so there is nothing to merge back. Make a branch there first.`)
-  const base = await branchOf(main)
+  const checkedOut = await branchOf(main)
+  const started = await startBranchOf(main, branch)
+  const base = started ?? checkedOut
   const folder = basename(main)
   if (!base) throw new Error(`${folder} is not on a branch, so there is nowhere to merge into. Check out a branch there first.`)
   if (base === branch) throw new Error(`${folder} already has ${branch} checked out.`)
   if (options.base !== undefined && base !== options.base) {
-    throw new Error(`${folder} is on ${base} now, not ${options.base}, so nothing was merged. Look again before merging back.`)
+    throw new Error(started
+      ? `This worktree merges into ${base}, not ${options.base}, so nothing was merged. Look again before merging back.`
+      : `${folder} is on ${base} now, not ${options.base}, so nothing was merged. Look again before merging back.`)
   }
   const underway = await concluding(target)
   if (underway !== null) {
@@ -129,6 +142,7 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
   }
   const pending = await changes(target)
   if (pending.modified > 0 || pending.untracked > 0) throw new WorktreeDirtyError(target, pending)
+  if (base !== checkedOut) return mergeIntoBranchElsewhere(path, { main, target, branch, base, folder, checkedOut }, options)
   if ((await concluding(main)) !== null) {
     throw new Error(`${folder} is in the middle of a merge of its own. Conclude or abort it there first.`)
   }
@@ -169,5 +183,52 @@ export const mergeBack = async (path: string, options: { readonly stateDir: stri
     base,
     conflicts: files,
     summary: `${base} would not merge cleanly, so ${folder} is unchanged. ${base} is merged into this worktree instead, with ${files.length} file${files.length === 1 ? '' : 's'} to resolve.`,
+  }
+}
+
+/**
+ * Merging back into the branch the worktree started from while the main
+ * checkout is on another one. No checkout is switched: the branch moves only
+ * by a fast-forward, compared and set in one step (`update-ref <new> <old>`),
+ * so a branch that moved meanwhile is refused rather than overwritten. A
+ * branch that has moved on since the worktree started is merged into the
+ * worktree first — the same place a conflict always goes — after which the
+ * fast-forward holds. A branch another worktree has checked out is merged
+ * there, never moved under it.
+ */
+const mergeIntoBranchElsewhere = async (
+  path: string,
+  at: { readonly main: string; readonly target: string; readonly branch: string; readonly base: string; readonly folder: string; readonly checkedOut: string | null },
+  options: { readonly stateDir: string; readonly base?: string; readonly retried?: boolean },
+): Promise<WorktreeMergeBack> => {
+  const { main, target, branch, base, folder, checkedOut } = at
+  const holder = (await list(main, options.stateDir)).find((entry) => entry.branch === base)
+  if (holder) throw new Error(`${base} is checked out in ${basename(holder.path)}, so nothing was merged here. Merge into it there.`)
+  const { ahead, behind } = await divergence(main, base, branch)
+  const baseTip = (await git(main, ['rev-parse', '--verify', `refs/heads/${base}`])).trim()
+  if (ahead === 0) {
+    return { kind: 'merged', base, commit: baseTip, root: main, upToDate: true, pushable: false, summary: `${base} already has everything on ${branch}.` }
+  }
+  if (behind === 0) {
+    const tip = (await git(main, ['rev-parse', '--verify', `refs/heads/${branch}`])).trim()
+    await git(main, ['update-ref', '-m', `merge ${branch}: Fast-forward`, `refs/heads/${base}`, tip, baseTip]).catch(() => {
+      throw new Error(`${base} moved while merging back, so nothing was merged. Try again once it settles.`)
+    })
+    return {
+      kind: 'merged', base, commit: tip, root: main, upToDate: false, pushable: false,
+      summary: `Merged ${branch} into ${base}${checkedOut ? `; ${folder} stays on ${checkedOut}` : ''}.`,
+    }
+  }
+  const brought = await merge(target, base, branch)
+  if (brought.conflicts.length === 0) {
+    if (options.retried) throw new Error(`${base} kept moving while merging back, so it stopped. Try again once it settles.`)
+    return mergeBack(path, { ...options, retried: true })
+  }
+  const files = brought.conflicts
+  return {
+    kind: 'conflicts',
+    base,
+    conflicts: files,
+    summary: `${base} has moved on and would not merge cleanly, so it is unchanged. ${base} is merged into this worktree instead, with ${files.length} file${files.length === 1 ? '' : 's'} to resolve.`,
   }
 }

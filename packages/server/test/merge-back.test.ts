@@ -266,3 +266,70 @@ test('the trial merge starts no merge driver the repository defines, and counts 
   assert.deepEqual(await trialMerge(repo, 'main', 'harnessdesk/retry-the-call'), ['shared.txt'])
   assert.equal(await exists(marker), false, 'a repository merge driver ran during the trial merge')
 })
+
+// UX round 12-15: a draft read "From main · 2702078", and the merge then offered the feature branch the project's
+// checkout had moved to. The branch a worktree was cut from is the branch it merges into.
+const startedFromMain = async (t: { after(fn: () => Promise<void>): void }) => {
+  const { repo, worktrees } = await fixture(t)
+  const tree = (await worktrees.create(repo, { name: 'line tally', fromDefault: true })).path
+  await git(repo, 'checkout', '-q', '-b', 'feature')
+  return { repo, worktrees, tree }
+}
+
+test('a worktree cut from main merges into main while the main checkout is on another branch', async (t) => {
+  const { repo, worktrees, tree } = await startedFromMain(t)
+  const feature = (await git(repo, 'rev-parse', 'feature')).trim()
+  await commit(tree, 'tally.txt', 'tally\n', 'add tally')
+
+  const state = await worktrees.mergeState(tree)
+  assert.equal(state.base, 'main')
+  assert.equal(state.ahead, 1)
+  await assert.rejects(worktrees.mergeBack(tree, 'feature'), /merges into main, not feature/)
+
+  const done = await worktrees.mergeBack(tree, 'main')
+  assert.equal(done.kind, 'merged')
+  if (done.kind !== 'merged') return
+  assert.equal(done.base, 'main')
+  assert.equal(done.pushable, false)
+  assert.equal(done.commit, (await git(tree, 'rev-parse', 'HEAD')).trim())
+  assert.equal((await git(repo, 'rev-parse', 'main')).trim(), done.commit)
+  // The main checkout stays where the person put it, and its branch is untouched.
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'feature')
+  assert.equal((await git(repo, 'rev-parse', 'feature')).trim(), feature)
+  assert.equal((await worktrees.mergeState(tree)).ahead, 0)
+})
+
+test('a start branch that moved on is merged into the worktree first, then takes the work', async (t) => {
+  const { repo, worktrees, tree } = await startedFromMain(t)
+  await commit(tree, 'tally.txt', 'tally\n', 'add tally')
+  await git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'other.txt', 'other\n', 'main moves')
+  await git(repo, 'checkout', '-q', 'feature')
+  assert.equal((await worktrees.mergeState(tree)).behind, 1)
+
+  const done = await worktrees.mergeBack(tree, 'main')
+  assert.equal(done.kind, 'merged')
+  const main = await git(repo, 'ls-tree', '--name-only', 'main')
+  assert.match(main, /tally\.txt/)
+  assert.match(main, /other\.txt/)
+  assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'feature')
+})
+
+test('a start branch another worktree has checked out is not moved under it', async (t) => {
+  const { repo, worktrees, tree } = await startedFromMain(t)
+  await commit(tree, 'tally.txt', 'tally\n', 'add tally')
+  const before = (await git(repo, 'rev-parse', 'main')).trim()
+  await git(repo, 'worktree', 'add', '-q', join(repo, '..', 'other-checkout'), 'main')
+  await assert.rejects(worktrees.mergeBack(tree, 'main'), /main is checked out in other-checkout/)
+  assert.equal((await git(repo, 'rev-parse', 'main')).trim(), before)
+})
+
+test('a worktree cut from a remote default merges into the local branch of that name', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  const head = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  await git(repo, 'update-ref', 'refs/remotes/origin/main', head)
+  await git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  const tree = (await worktrees.create(repo, { name: 'remote start', fromDefault: true })).path
+  await git(repo, 'checkout', '-q', '-b', 'feature')
+  assert.equal((await worktrees.mergeState(tree)).base, 'main')
+})
