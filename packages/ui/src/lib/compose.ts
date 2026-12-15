@@ -26,6 +26,8 @@ export interface ComposeRequest {
   /** Fence a delayed handoff when the main pane has navigated elsewhere. */
   readonly sessionKey?: string | null
   readonly replace?: boolean
+  /** A block (a quote) sits after a blank line when there is a draft, and the caret ends after it. */
+  readonly block?: boolean
   /**
    * Only a new chat's draft takes it — never the conversation the pane is
    * leaving — and it is the whole draft: its text and its chips replace

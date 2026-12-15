@@ -2,7 +2,7 @@ import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink, filePathInRoot } from '../lib/file-link'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { editorConversation } from '../editor'
+import { editorConversation, QuoteReply } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
@@ -854,6 +854,7 @@ export const Conversation = ({
               )
             })}
             </Page></div>
+            {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}
           </ConversationThread>
         ) : session && session.itemsLoaded && session.updatedAt > session.createdAt ? (
           // An existing conversation whose messages could not be restored —

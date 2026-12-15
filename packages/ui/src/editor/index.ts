@@ -62,6 +62,7 @@ export { FileTabs } from './FileTabs'
 export { EditorMain } from './EditorMain'
 
 export { requestAskInChat } from './ask'
+export { QuoteReply } from './QuoteReply'
 
 export { sameFileDocument, isDirtyDocument } from './document'
 

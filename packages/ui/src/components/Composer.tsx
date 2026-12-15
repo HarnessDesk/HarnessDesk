@@ -201,6 +201,8 @@ interface ComposeDetail {
   readonly paneId?: string
   readonly sessionKey?: string | null
   readonly replace?: boolean
+  /** A block sits after a blank line and the caret ends after it — see `lib/compose`. */
+  readonly block?: boolean
   /** Only a new chat's draft takes it, and it replaces the whole draft — see `lib/compose`. */
   readonly newDraft?: boolean
   readonly attachments?: readonly {
@@ -1224,8 +1226,13 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       if (detail.text.length > 0) {
         recalled.current = null
         setText((current) =>
-          detail.replace || current.length === 0 ? detail.text : `${current}\n${detail.text}`,
+          detail.replace || current.length === 0 ? detail.text
+            : `${current}${detail.block ? `${current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n'}` : '\n'}${detail.text}`,
         )
+        if (detail.block) requestAnimationFrame(() => {
+          const field = textarea.current
+          if (field) field.setSelectionRange(field.value.length, field.value.length)
+        })
       }
       // A message taken back out of the queue brings its chips with it;
       // otherwise editing one would silently drop what it carried.
