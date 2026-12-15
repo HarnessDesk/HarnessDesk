@@ -6,6 +6,14 @@ import { splitContext } from '@harnessdesk/protocol'
 
 const SCHEMA_VERSION = 16
 
+function readSupportedVersion(db: DatabaseSync): number {
+  const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+  if (version > SCHEMA_VERSION) {
+    throw Object.assign(new Error('Session index is from a newer schema'), { code: 'SESSION_INDEX_TOO_NEW' })
+  }
+  return version
+}
+
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
   db.exec('BEGIN IMMEDIATE')
@@ -21,13 +29,11 @@ export function openSessionDatabase(file: string): DatabaseSync {
     // Wait for bounded contention instead of treating it as a broken store.
     db.exec('PRAGMA busy_timeout = 5000')
     db.exec('PRAGMA journal_mode = WAL')
-    const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-    if (version > SCHEMA_VERSION) throw new Error('Session index is from a newer schema')
+    const version = readSupportedVersion(db)
     const migrate = (to: number, apply: () => void): void => transaction(db, () => {
       // Another opener may have migrated while this connection waited for the
       // write lock. Decide from the version protected by that lock.
-      const current = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-      if (current > SCHEMA_VERSION) throw new Error('Session index is from a newer schema')
+      const current = readSupportedVersion(db)
       if (current < to) apply()
     })
     if (version === 0) migrate(1, () => {

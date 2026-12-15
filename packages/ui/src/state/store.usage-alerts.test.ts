@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { runtimeId, type HostMethodName, type RateLimits, type UsageReport, type WireNotification } from '@harnessdesk/protocol'
+import { runtimeId, trackedUsage, type HostMethodName, type RateLimits, type UsageReport, type WireNotification } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
 import { describeLimits } from '../lib/limits'
@@ -285,6 +285,45 @@ describe('which agents a usage read has finished for (#2111 review rounds 3 and 
     answers['usage/reports'] = [report('work', 40)]
     await store.loadUsage()
     expect(store.getSnapshot().usageAsked).toEqual([runtimeId('codex'), runtimeId('codex-2')])
+  })
+
+  it.each(['loadUsage', 'refreshUsage'] as const)('keeps the runtime marked as checked when a push overtakes %s', async method => {
+    failingFirstRead()
+    seatTwoAccounts()
+    const pushed = report('work', 25)
+    let resolve!: (reports: UsageReport[]) => void
+    vi.spyOn(store.transport, 'request').mockImplementationOnce((() => new Promise(done => { resolve = done })) as never)
+    const pending = store[method]()
+    push({ method: 'usage/updated', params: { report: pushed } })
+    resolve([report('work', 10)])
+    await pending
+    expect(store.getSnapshot().usage).toEqual([pushed])
+    push({ method: 'usage/removed', params: { runtime: pushed.runtime, account: pushed.account } })
+    const { usageAsked, usage, runtimes } = store.getSnapshot()
+    expect(usageAsked).toContain(pushed.runtime)
+    expect(trackedUsage(runtimes, usage, [], Date.now(), id => usageAsked?.includes(id) ?? false))
+      .toContainEqual(expect.objectContaining({ runtime: pushed.runtime, notReporting: true }))
+  })
+
+  it('drops the previous registration’s usage and asks again after a remove and re-add', async () => {
+    const runtime = runtimeId('other')
+    const add = () => push({ method: 'runtime/added', params: { info: {
+      id: runtime, name: 'Other', capabilities: {}, presentation: { name: 'Other' },
+    } } } as unknown as WireNotification)
+    answers['usage/reports'] = [report('first', 42, runtime)]
+    add()
+    await vi.waitFor(() => expect(store.getSnapshot().usageAsked).toContain(runtime))
+    let resolve!: (reports: UsageReport[]) => void
+    vi.spyOn(store.transport, 'request').mockImplementationOnce((() => new Promise(done => { resolve = done })) as never)
+    const pending = store.loadUsage()
+    push({ method: 'runtime/removed', params: { runtime } })
+    resolve([report('first', 50, runtime)])
+    await pending
+    expect(store.getSnapshot().usageAsked).not.toContain(runtime)
+    expect(store.getSnapshot().usage).toHaveLength(0)
+    answers['usage/reports'] = [report('second', 70, runtime)]
+    add()
+    await vi.waitFor(() => expect(store.getSnapshot().usage.map(item => item.account)).toEqual(['second']))
   })
 
   it('asks an agent added after the first read, and counts it asked only once its own read is back', async () => {

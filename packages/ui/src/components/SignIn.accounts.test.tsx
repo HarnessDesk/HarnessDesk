@@ -112,6 +112,18 @@ const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => vo
   return store
 }
 
+it('does not offer an alternative installation as another account of an existing runtime', async () => {
+  await mount({ runtimes: [{ ...PRIMARY, registration: { source: 'template', alternativeId: 'alternate' } }] }, undefined, undefined, {
+    acpRegistry: async () => ({ fetchedAt: 1, agents: [
+      { id: 'alternate', name: 'Alternate runtime', run: 'binary', version: '1', available: true, registered: false },
+      { id: 'another', name: 'Another runtime', run: 'binary', version: '1', available: true, registered: false },
+    ] }),
+  })
+  const rail = document.querySelector('[aria-label="From the ACP registry"]')!
+  expect(rail.textContent).toContain('Another runtime')
+  expect(rail.textContent).not.toContain('Alternate runtime')
+})
+
 it('finds a registry offer by its installed alias and shows its mark in the rail and detail', async () => {
   await mount({}, 'grok-build', undefined, {
     acpRegistry: async () => ({ fetchedAt: 1, agents: [

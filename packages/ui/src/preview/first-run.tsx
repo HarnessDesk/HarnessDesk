@@ -12,12 +12,14 @@ const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']
 // Gamma is known by a second name too, so the gallery and frames show the alias chip.
 const ALIAS: Record<string, string> = { Gamma: 'Gamma Classic' }
 const infos = names.map(name => ({ ...runtime(name.toLowerCase(), name), presentation: { name, ...(ALIAS[name] ? { alias: ALIAS[name] } : {}) } }))
+const query = new URLSearchParams(location.search)
+const alternate = query.has('registry') ? runtime('beta-agent', 'Beta Agent') : null
 const templates: readonly AgentTemplateInfo[] = infos.slice(1).map(info => ({
   key: info.id, name: info.presentation.name, available: true, registered: false,
+  ...(alternate && info === infos[1] ? { registryAlternative: alternate.id } : {}),
   requires: { command: `${info.id}-cli`, found: true },
   ...(info.presentation.alias ? { alias: info.presentation.alias } : {}),
 }))
-const query = new URLSearchParams(location.search)
 // `worked`: the same desk after a first finished turn, which opens drafts on the plain pane again.
 const worked = query.has('worked')
   ? [{ id: sessionId('first'), runtime: runtimeId('alpha'), cwd: '/work/storefront', status: { type: 'idle' as const }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }]
@@ -42,6 +44,21 @@ const store = previewStore({
   teams: new Map(), goals: new Map(), draftOptions: [], tasks: new Map(), approvals: [], inbox: [], usage: (quota ? [spent] : []) as never,
 })
 store.agentCatalog = async () => query.has('none') ? [] : templates
+if (alternate) {
+  store.acpRegistry = async () => ({
+    agents: [{ id: alternate.id, name: alternate.presentation.name, version: '1', run: 'npx', available: true, registered: false }],
+    fetchedAt: 1,
+  })
+  store.addAgentTelling = async ({ registry }) => {
+    if (registry?.id !== alternate.id) return { error: 'Unknown runtime' }
+    const snapshot = store.getSnapshot()
+    store.patch({
+      runtimes: [...snapshot.runtimes, alternate],
+      healthByRuntime: { ...snapshot.healthByRuntime, [alternate.id]: { state: 'ready' } },
+    })
+    return { runtime: alternate.id }
+  }
+}
 store.addAgent = async ({ template }) => {
   const added = infos.find(info => info.id === template)!
   store.patch({ runtimes: [...store.getSnapshot().runtimes, added] })

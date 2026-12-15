@@ -18,6 +18,7 @@ import type {
   AgentRuntime,
   AgentTemplateInfo,
   RuntimeId,
+  RuntimeInfo,
 } from '@harnessdesk/protocol'
 
 import { ACP_REGISTRY_URL, compatibleRegistryArgs, managedRegistryLaunch, type AcpRegistry } from './acp-registry.js'
@@ -64,6 +65,7 @@ const siblingEntry = (relative: string): string =>
  */
 interface AgentTemplate {
   readonly key: string
+  readonly registryAlternative?: string
   readonly name: string
   readonly brand?: string
   readonly tagline?: string
@@ -94,6 +96,7 @@ interface AgentTemplate {
 const TEMPLATES: readonly AgentTemplate[] = [
   {
     key: 'claude-code',
+    registryAlternative: 'claude-acp',
     name: 'Claude',
     brand: 'claudecode',
     tagline: "Anthropic's coding agent, through the bridge that ships with HarnessDesk.",
@@ -709,6 +712,7 @@ export class AgentDirectory {
             : undefined
         return {
           key: template.key,
+          ...(template.registryAlternative ? { registryAlternative: template.registryAlternative } : {}),
           name: unified ? grokTemplate.name : template.name,
           ...(template.brand ? { brand: unified ? 'cursor' : template.brand } : {}),
           ...(template.tagline ? { tagline: unified ? UNIFIED_TAGLINE : template.tagline } : {}),
@@ -831,6 +835,19 @@ export class AgentDirectory {
 
   owns(id: RuntimeId | string): boolean {
     return this.options.store.has(String(id)) && (this.options.ownsRuntime?.(id) ?? true)
+  }
+
+  registration(id: string): RuntimeInfo['registration'] {
+    const template = TEMPLATES.find(item => item.registryAlternative === id || item.key === id)
+    if (!template?.registryAlternative) return undefined
+    const entry = this.options.store.entry(id)
+    if (entry?.['template'] === template.key && id === template.key) {
+      return { source: 'template', alternativeId: template.registryAlternative }
+    }
+    const registry = entry?.['registry'] as { id?: unknown } | undefined
+    return registry?.id === id && id === template.registryAlternative
+      ? { source: 'registry', alternativeId: template.key }
+      : undefined
   }
 
   /** Deletes one version of a download the desk made; nothing else. */

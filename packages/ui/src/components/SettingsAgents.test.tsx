@@ -311,6 +311,16 @@ it('finds an installed program by its former name and shows the shared executabl
   expect(container.textContent).not.toContain('Agent One')
 })
 
+it('shows one add action across the two catalogs for the same runtime, retaining a usable fallback', async () => {
+  await mount(CATALOG, ['agent-one', 'agent-two'].map(id => ({
+    id, name: 'Registry ' + id, available: true, registered: false, version: '1', run: 'binary',
+  })))
+  await act(async () => button('Browse more…')!.click())
+  expect(container.textContent).toContain('Agent One')
+  expect(container.textContent).not.toContain('Registry agent-one')
+  expect(container.textContent).toContain('Registry agent-two')
+})
+
 it('renders the registry with the same honesty per row', async () => {
   await mount(CATALOG, REGISTRY)
   await act(async () => button('Browse more…')!.click())
@@ -574,6 +584,40 @@ it('a failed spawn is under Needs attention with its reason on the runtime line'
   await mountList({ healthByRuntime: { beta: { state: 'unavailable', reason: 'spawnFailed', message } } })
   expect(grouped()['Needs you']).toContain('Beta')
   expect(line('Beta').textContent).toContain(message)
+})
+
+it('separates a signed-in runtime with old usage from an unanswered account and refreshes only its report', async () => {
+  const refreshUsage = vi.fn(async () => {})
+  const { gamma, ...accounts } = ROSTER.accountsByRuntime
+  await mountList({
+    accountsByRuntime: accounts,
+    usage: [{ ...ROSTER.usage[0]!, runtime: runtimeId('beta'), account: 'API key', fetchedAt: 0 }],
+    store: { refreshUsage },
+  })
+  expect(grouped()).toEqual({ 'Not checked yet': ['Gamma'], 'Usage not current': ['Beta'], Ready: ['Alpha'] })
+  expect(line('Beta').textContent).toContain('API key')
+  expect(refreshUsage).not.toHaveBeenCalled()
+  await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Refresh usage')!.click())
+  expect(refreshUsage.mock.calls).toEqual([['beta']])
+  expect(container.textContent).toContain('Fresh usage is still unavailable.')
+})
+
+it('shows both registration sources without changing the default or grouping the two accounts together', async () => {
+  const [first,, second] = ROSTER.runtimes
+  await mountList({ runtimes: [
+    { ...first, registration: { source: 'template', alternativeId: 'beta' } },
+    { ...second, registration: { source: 'registry', alternativeId: 'alpha' } },
+  ] })
+  expect(line('Alpha').textContent).toContain('Built-in bridge')
+  expect(line('Beta').textContent).toContain('ACP registry')
+  expect(line('Alpha').textContent).toContain('Default')
+  expect(line('Beta').textContent).not.toContain('Default')
+})
+
+it('does not list a starting runtime under Ready', async () => {
+  await mountList({ healthByRuntime: { beta: { state: 'starting' } } })
+  expect(grouped()['Starting']).toEqual(['Beta'])
+  expect(grouped()['Ready']).not.toContain('Beta')
 })
 
 it('gives an agent that has not answered yet its own heading, neither Needs attention nor Ready', async () => {

@@ -16,6 +16,25 @@ const open = async (page: Page, theme: 'light' | 'dark', query = '', heading = '
 
 const welcome = (page: Page) => page.locator('[data-first-run="welcome"]')
 
+test('adding a registry runtime from the account menu replaces its welcome offer in place', async ({ page }) => {
+  await open(page, 'light', '&registry')
+  const card = welcome(page)
+  const add = card.getByRole('button', { name: 'Add Beta', exact: true })
+  await expect(add).toBeVisible()
+  await page.locator('[title^="New sessions run as"]').click()
+  await page.locator('[data-menu-account-name]').hover()
+  await page.getByText('Add an account…', { exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /Beta Agent/ }).click()
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(card.getByRole('button', { name: 'Use Beta Agent' })).toBeVisible()
+  await expect(add).toHaveCount(0)
+  const rows = card.locator('[aria-label="Runtimes"] [data-slot="row"]')
+  await expect(rows.nth(1)).toContainText('Beta Agent')
+  await expect(rows.nth(2)).toContainText('Gamma')
+})
+
 for (const theme of ['light', 'dark'] as const) {
   test(`first-run preview frame in ${theme}`, async ({ page }) => {
     await open(page, theme)

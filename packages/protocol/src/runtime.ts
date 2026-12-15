@@ -615,6 +615,8 @@ export interface RuntimeInfo {
    * which have removal stories of their own.
    */
   readonly origin?: 'registry'
+  /** Which route added this runtime when the same program has two registration paths. */
+  readonly registration?: { readonly source: 'template' | 'registry'; readonly alternativeId: string }
   /**
    * The wire protocols this backend can speak to a model endpoint, e.g.
    * `['responses']`. What decides whether a model route can be offered: a

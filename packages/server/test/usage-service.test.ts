@@ -23,6 +23,20 @@ import { LedgerStore } from '../src/ledger/store.js'
 const METERED = runtimeId('metered')
 const SILENT = runtimeId('silent')
 
+test('a runtime removed during a meter read cannot return its earlier account as fallback', async t => {
+  const agent = { ...runtime(METERED), getRateLimits: async () => ({ account: 'previous', balance: 42 }) }
+  const usage = new UsageService({
+    runtimes: () => [agent],
+    meters: new Map([[METERED, { ...meter, read: async () => {
+      await usage.unregister(agent)
+      return null
+    } }]]),
+    onReport: () => assert.fail('removed account was published'),
+  })
+  t.after(() => usage.dispose())
+  assert.equal(await usage.limitsFor(agent), null)
+})
+
 test('an explicit usage refresh gets a fresh account after a pending background report', async t => {
   const methods: string[] = []
   let release!: () => void

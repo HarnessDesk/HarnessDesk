@@ -135,6 +135,7 @@ export const lanesFrom = (limits: RateLimits): readonly UsageLane[] =>
 
 export class UsageService {
   readonly #options: UsageServiceOptions
+  readonly #retired = new WeakSet<AgentRuntime>()
   readonly #cache = new Map<RuntimeId, UsageReport>()
   readonly #inFlight = new Map<RuntimeId, { report: Promise<UsageReport | null>; explicit: boolean; byPerson: boolean }>()
   readonly #history: UsageHistory | null
@@ -177,7 +178,7 @@ export class UsageService {
   async reports(): Promise<readonly UsageReport[]> {
     const runtimes = this.#options.runtimes()
     const settled = await Promise.all(runtimes.map((runtime) => this.#reportFor(runtime)))
-    return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
+    return settled.filter((report, index): report is UsageReport => report !== null && !this.#retired.has(runtimes[index]!)).map(report => this.#display(report))
   }
 
   /**
@@ -193,7 +194,7 @@ export class UsageService {
       .runtimes()
       .filter((entry) => runtime === undefined || entry.info.id === runtime)
     const settled = await Promise.all(runtimes.map((entry) => this.#reportFor(entry, options.byPerson ? 'person' : 'refresh')))
-    return settled.filter((report): report is UsageReport => report !== null).map(report => this.#display(report))
+    return settled.filter((report, index): report is UsageReport => report !== null && !this.#retired.has(runtimes[index]!)).map(report => this.#display(report))
   }
 
   /**
@@ -204,6 +205,20 @@ export class UsageService {
     const historical = this.#historical.get(report.runtime)
     const shown = historical && this.#options.historyAllowed?.(report.runtime) !== false && !report.lanes.length && !report.credits && !report.unverified ? { ...report, historical } : report
     return markResetSinceRead(shown, this.#now())
+  }
+
+  /** An id can be reused while the previous instance still has a read in progress. */
+  unregister(runtime: AgentRuntime): Promise<void> {
+    const id = runtime.info.id
+    this.#retired.add(runtime)
+    clearTimeout(this.#invalidations.get(id))
+    clearTimeout(this.#rechecks.get(id))
+    for (const entries of [
+      this.#invalidations, this.#rechecks, this.#inFlight, this.#cache, this.#asked,
+      this.#nextRead, this.#lastRead, this.#credentialChanges, this.#failures,
+      this.#readFailed, this.#meterDenied, this.#lastWake, this.#dirty,
+    ]) entries.delete(id)
+    return this.forgetHistory(id)
   }
 
   /** A cleanup failure cannot prevent logout; the store suppresses history and warns. */
@@ -228,6 +243,7 @@ export class UsageService {
     if (this.#options.meters.get(id)?.localBillingOnly) return null
     const coolingDown = (this.#failures.get(id) ?? 0) > 0 && this.#now() < this.#permittedRead(id)
     const own = coolingDown ? null : await runtime.getRateLimits().catch(() => null)
+    if (this.#retired.has(runtime)) return null
     if (own?.planLimitsUnavailable) return own
     const cached = this.cached(runtime.info.id)
     const newer = own?.fetchedAt !== undefined && cached && own.account !== undefined &&
@@ -235,6 +251,7 @@ export class UsageService {
       (!Number.isFinite(own.fetchedAt) || own.fetchedAt < cached.fetchedAt) ? cached : null
     if (!newer && own && (own.lanes?.length || own.windows?.length)) return own
     const read = newer ?? await this.#reportFor(runtime)
+    if (this.#retired.has(runtime)) return null
     const report = read && markResetSinceRead(read, this.#now())
     if (!report || report.lanes.length === 0) return own
     return {
@@ -291,8 +308,9 @@ export class UsageService {
    * fee/budget, when the host supplies one) is applied exactly once and
    * never skipped on one path while another remembers it.
    */
-  async #finish(id: RuntimeId, report: UsageReport, deduplicate = false): Promise<UsageReport | null> {
-    if (!this.#canReport(id)) return null
+  async #finish(runtime: AgentRuntime, report: UsageReport, deduplicate = false): Promise<UsageReport | null> {
+    const id = runtime.info.id
+    if (this.#retired.has(runtime) || !this.#canReport(id)) return null
     let complete = report
     const balances = this.#options.balances
     if (balances) {
@@ -325,7 +343,7 @@ export class UsageService {
       }
     }
     const overlaid = this.#options.overlay ? await this.#options.overlay(complete) : complete
-    if (!this.#canReport(id)) return null
+    if (this.#retired.has(runtime) || !this.#canReport(id)) return null
     const previous = this.#cache.get(id)
     if (deduplicate && previous && isDeepStrictEqual(previous, overlaid)) return previous
     this.#cache.set(id, overlaid)
@@ -362,7 +380,7 @@ export class UsageService {
       if (spend === null && cached.spend === null && sameTurns(cached.turns, turns)) continue
       const { turns: _previousTurns, ...withoutTurns } = cached
       const restated: UsageReport = { ...withoutTurns, spend, ...(turns ? { turns } : {}) }
-      await this.#finish(id, restated)
+      await this.#finish(runtime, restated)
     }
   }
 
@@ -427,7 +445,7 @@ export class UsageService {
 
   async #reportFor(runtime: AgentRuntime, reason: 'poll' | 'ledger' | 'refresh' | 'person' | 'recheck' = 'poll', invalidated = false, fileOnly = false): Promise<UsageReport | null> {
     const id = runtime.info.id
-    if (!this.#canReport(id)) return null
+    if (this.#retired.has(runtime) || !this.#canReport(id)) return null
     const byPerson = reason === 'person'
     const force = reason === 'ledger' || reason === 'refresh' || byPerson
     const explicit = reason === 'refresh' || byPerson
@@ -476,7 +494,7 @@ export class UsageService {
     // gathers with Promise.all, and one rejection there left the screen with no readings and nothing asked.
     this.#readFailed.delete(id)
     const epoch = this.#history?.epoch(id) ?? ''
-    const historyAllowed = () => this.#options.historyAllowed?.(id) !== false && !this.#disposed && this.#canReport(id)
+    const historyAllowed = () => !this.#retired.has(runtime) && this.#options.historyAllowed?.(id) !== false && !this.#disposed && this.#canReport(id)
     let historyToken: string | null = null
     const first = !this.#asked.has(id)
     const build = () => this.#history && this.#options.historyAllowed?.(id) !== false
@@ -486,16 +504,18 @@ export class UsageService {
     const building = needsRuntime && waking ? this.#options.wakeRuntime!(runtime, build)
       : needsRuntime && this.#options.withRuntimeRead ? this.#options.withRuntimeRead(runtime, build) : build()
     const work = building
-      .catch((cause: unknown) => this.#failed(id, cause))
+      .catch((cause: unknown) => this.#failed(runtime, cause))
       .then(async (report) => {
         if (!historyAllowed()) return null
         // A file meter can carry both quota and account data. Ordinary quota
         // writes keep history; a disappeared or changed account fences it.
         if (!this.#disposed && fileOnly && cached && this.#history?.epoch(id) === epoch && (!report || (cached.account?.trim() ?? '') !== (report.account?.trim() ?? ''))) {
           await this.forgetHistory(id)
+          if (this.#retired.has(runtime)) return null
         }
         if (!this.#disposed && !fileOnly && first && historyToken && this.#readFailed.has(id) && this.#options.historyAllowed?.(id) !== false && (!report || (!report.lanes.length && !report.credits && !report.unverified))) {
           const history = await this.#history?.read(id, historyAllowed)
+          if (this.#retired.has(runtime)) return null
           if (!this.#disposed && history && this.#history?.epoch(id) === epoch && this.#options.historyAllowed?.(id) !== false) this.#historical.set(id, history)
         } else if (report && !report.error && (report.lanes.length > 0 || report.credits)) {
           this.#historical.delete(id)
@@ -504,6 +524,7 @@ export class UsageService {
         if (!this.#disposed && report && !report.error && !this.#readFailed.has(id) && this.#options.historyAllowed?.(id) !== false && (report.lanes.length > 0 || report.credits)) {
           await this.#history?.write(id, historyToken, { lanes: report.lanes, credits: report.credits, fetchedAt: report.fetchedAt }, historyAllowed)
         }
+        if (this.#retired.has(runtime)) return null
         if (!fileOnly) {
           this.#lastRead.set(id, this.#now())
           const failed = Boolean(report?.error) || this.#readFailed.has(id)
@@ -523,6 +544,7 @@ export class UsageService {
         return visible
       })
       .finally(() => {
+        if (this.#retired.has(runtime)) return
         this.#inFlight.delete(id)
         if (this.#dirty.has(id)) this.#scheduleInvalidation(id)
       })
@@ -550,7 +572,7 @@ export class UsageService {
       const runtime = this.#options.runtimes().find(entry => entry.info.id === id)
       if (!runtime || this.#disposed) return
       void this.#reportFor(runtime, 'recheck')
-        .then(next => { if (!this.#rechecks.has(id)) this.#scheduleRecheck(id, next) }, () => { if (!this.#rechecks.has(id)) this.#scheduleRecheck(id, null) })
+        .then(next => { if (!this.#retired.has(runtime) && !this.#rechecks.has(id)) this.#scheduleRecheck(id, next) }, () => { if (!this.#retired.has(runtime) && !this.#rechecks.has(id)) this.#scheduleRecheck(id, null) })
     }, Math.max(60_000, due - now))
     timer.unref()
     this.#rechecks.set(id, timer)
@@ -561,8 +583,9 @@ export class UsageService {
    * or a report with nothing but the failure, which every surface reads as Unknown. Cached and pushed directly, not
    * through `#finish`, since the overlay there may be what threw.
    */
-  #failed(id: RuntimeId, cause: unknown): UsageReport | null {
-    if (!this.#canReport(id)) return null
+  #failed(runtime: AgentRuntime, cause: unknown): UsageReport | null {
+    const id = runtime.info.id
+    if (this.#retired.has(runtime) || !this.#canReport(id)) return null
     const previous = this.#cache.get(id) ?? null
     // A throw says nothing about sign-in, so the last thing the meter said about it stands: a carried-on turn reads needsSignIn to pass over an account.
     const error = {
@@ -585,6 +608,7 @@ export class UsageService {
 
   async #build(runtime: AgentRuntime, fileOnly: boolean, explicit: boolean, refresh = false, reachable = true): Promise<UsageReport | null> {
     const id = runtime.info.id
+    if (this.#retired.has(runtime)) return null
     const meter = this.#options.meters.get(id) ?? null
     const spend = this.#options.spend?.spendFor(id) ?? null
     const previous = this.#cache.get(id) ?? null
@@ -625,6 +649,7 @@ export class UsageService {
             .then((activity) => ({ activity }), () => ({ activity: null }))
           : Promise.resolve({ activity: null }),
       ])
+      if (this.#retired.has(runtime)) return null
       if ('error' in limitsResult) {
         this.#readFailed.add(id)
         const cause = limitsResult.error
@@ -669,6 +694,7 @@ export class UsageService {
     const take = async (candidate: UsageMeter | null): Promise<void> => {
       if (!candidate || !meterAllowed || lanes.length > 0) return
       const read = await this.#readMeter(id, candidate)
+      if (this.#retired.has(runtime)) return
       // A meter that fails keeps the reading it had, below — but only one it
       // had. With nothing before it, a failure is still silence rather than a
       // card of its own, as it always was — unless the source said the key
@@ -677,6 +703,7 @@ export class UsageService {
       // reading to keep. The failure belongs to whoever the figures belong
       // to: the agent's own, or the other sign-in's.
       if ('failure' in read) {
+        this.#readFailed.add(id)
         const needsSignIn = read.needsSignIn === true || signInStands
         if (kept) {
           error = { message: read.failure, ...(needsSignIn ? { needsSignIn: true } : {}) }
@@ -693,6 +720,7 @@ export class UsageService {
         const identity = reading.historyIdentity ?? null
         const previousIdentity = this.#fileHistoryIdentities.get(id)
         if (this.#fileHistoryIdentities.has(id) && previousIdentity !== null && previousIdentity !== identity) await this.forgetHistory(id)
+        if (this.#retired.has(runtime)) return
         this.#fileHistoryIdentities.set(id, identity)
       }
       answered = true
@@ -741,6 +769,7 @@ export class UsageService {
     }
 
     await take(meter)
+    if (this.#retired.has(runtime)) return null
 
     // A refresh that failed, or one that could not reach the agent at all, leaves the figures it has out of date: say so
     // beside them ("Couldn't read usage: …") rather than show the old number as if it were the answer. A refresh that
@@ -760,14 +789,14 @@ export class UsageService {
         error,
         unverified: { ...previous.unverified, error: { message: unverifiedFailure } },
       }
-      return this.#finish(id, lastGood, fileOnly)
+      return this.#finish(runtime, lastGood, fileOnly)
     }
 
     // One provider being down does not blank a card. The last good reading
     // stands with its own age, and the failure is shown beside it.
     if (lanes.length === 0 && !credits && !unverified && error && previous && (kept || previous.unverified)) {
       const lastGood: UsageReport = { ...previous, spend, error }
-      return this.#finish(id, lastGood, fileOnly)
+      return this.#finish(runtime, lastGood, fileOnly)
     }
 
     if (lanes.length === 0 && !credits && !spend && !error && !unverified && !accountActivity && !billing?.kinds.length) {
@@ -806,7 +835,7 @@ export class UsageService {
       ...(turns ? { turns } : {}),
       ...(accountActivity ? { accountActivity } : {}),
     }
-    return this.#finish(id, report, fileOnly)
+    return this.#finish(runtime, report, fileOnly)
   }
 
   /**
@@ -822,7 +851,6 @@ export class UsageService {
     try {
       return { reading: await meter.read() }
     } catch (cause) {
-      this.#readFailed.add(id)
       const failure = cause instanceof Error ? cause.message : String(cause)
       this.#options.log?.('a usage meter failed', { runtime: id, meter: meter.id, error: failure })
       return { failure, ...(cause instanceof MeterAuthError ? { needsSignIn: true } : {}) }

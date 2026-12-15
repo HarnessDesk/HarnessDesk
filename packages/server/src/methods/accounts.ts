@@ -101,6 +101,10 @@ export const accountMethods = {
     }
     await ctx.runtimes.unregister(runtime.info.id)
     await agents.remove(runtime.info.id)
+    // A later registration with the same id must not inherit the removed default.
+    if (ctx.state.state.preferences['activeRuntime'] === runtime.info.id) {
+      await ctx.state.setPreferences({ activeRuntime: null })
+    }
     ctx.logger.info('agent unregistered from the interface', { runtime: runtime.info.id })
     return null
   },

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { repairMissingInterface, DOWNLOAD_PAGE } from './installation-repair.mjs'
+import { repairMissingInterface, DOWNLOAD_PAGE, startupErrorDetail } from './installation-repair.mjs'
+
+test('a newer session index directs the user to the right copy without printing a stack', () => {
+  const error = Object.assign(new Error('Session index is from a newer schema'), { code: 'SESSION_INDEX_TOO_NEW' })
+  const detail = startupErrorDetail(error)
+  assert.match(detail, /newer version/)
+  assert.match(detail, /already open/)
+  assert.doesNotMatch(detail, /schema|\.mjs|\.js:/)
+  const other = new Error('Unexpected startup failure')
+  assert.equal(startupErrorDetail(other), other.stack)
+})
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const rig = ({ enabled = true } = {}) => {

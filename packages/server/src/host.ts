@@ -3405,7 +3405,7 @@ export class Host {
     this.#runtimeSubscriptions.delete(id)
     this.#catalogs.forget(id)
     this.#runtimes.delete(id)
-    const forgottenHistory = this.#usageService.forgetHistory(id)
+    const forgottenHistory = this.#usageService.unregister(runtime)
     this.#runtimeSources.delete(String(id))
     this.#discoveringRuntimes.delete(String(id))
     this.#discoveryOnlyRuntimes.delete(String(id))
@@ -16220,6 +16220,8 @@ export class Host {
     const info = runtime.info
     const version = this.#versionOf(runtime)
     const update = this.#updateFor(runtime, version)
+    const owned = this.options.agents?.owns(info.id)
+    const registration = owned ? this.options.agents?.registration(info.id) : undefined
 
     return {
       ...info,
@@ -16231,7 +16233,8 @@ export class Host {
       ...(install ? { install } : {}),
       // Registry-born runtimes are the interface's to remove; the flag is
       // attached here because the runtime has no idea where it came from.
-      ...(this.options.agents?.owns(runtime.info.id) ? { origin: 'registry' as const } : {}),
+      ...(owned ? { origin: 'registry' as const } : {}),
+      ...(registration ? { registration } : {}),
       // The slot's `gateway` is rebuilt rather than spread: it carries a
       // `credentialRef`, and nothing off the wire has any business holding
       // one — `credentials/delete` takes exactly that.
