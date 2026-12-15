@@ -4,7 +4,11 @@
  * plays a loop is recorded as frames over one pass of it; every scene also gets its reduced-motion
  * still, which is the poster. Frames only; encode as script/shots/README.md says.
  *
- *   node script/shots/readme-scenes.mjs --out /tmp/hd-scenes [--scene showcase-run] [--theme dark]
+ * The README's sections the website has no scene for (Lead, Mobile, computer use) are stills of the
+ * shipped screens as the preview page composes them over synthetic stores (packages/ui/preview.html):
+ * README_STILLS names each one's view and crop. Same device scale, same clock, same audit.
+ *
+ *   node script/shots/readme-scenes.mjs --out /tmp/hd-scenes [--scene showcase-run] [--still lead] [--theme dark]
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -14,7 +18,7 @@ import { parseArgs } from 'node:util'
 import { COLLECT, textReasons, USER } from './audit.mjs'
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '../..')
-const { values } = parseArgs({ options: { out: { type: 'string' }, scene: { type: 'string', multiple: true }, theme: { type: 'string' },
+const { values } = parseArgs({ options: { out: { type: 'string' }, scene: { type: 'string', multiple: true }, still: { type: 'string', multiple: true }, theme: { type: 'string' },
   fps: { type: 'string', default: '10' } } })
 if (!values.out) throw new Error('--out is required')
 const fps = Number(values.fps)
@@ -32,6 +36,18 @@ export const README_SCENES = {
   'dashboard-spend': {}, 'dashboard-limits': {}, 'dashboard-activity': {},
 }
 
+/* The preview page's view (its query) for each still, the element it is cropped to, and the camera's
+   width. Every person, phone and app on them is the fixture's placeholder. */
+export const README_STILLS = {
+  lead: { query: 'lead-synthetic=app-shell&lead-view=window', crop: '[data-frame-id="lead-app-shell"]', width: 1280, height: 800 },
+  mobile: { query: 'frames=settings-phone', crop: '[data-frame-id="settings-phone"] > div', width: 960, height: 1400 },
+  computer: { query: 'computer-use&frames=computer-approval-full', crop: '[data-frame-id="computer-approval-full"] [data-slot="approval-card"]', width: 760, height: 600 },
+}
+
+const scenesAsked = values.scene ?? [], stillsAsked = values.still ?? []
+const scenes = scenesAsked.length || stillsAsked.length ? scenesAsked : Object.keys(README_SCENES)
+const stills = scenesAsked.length || stillsAsked.length ? stillsAsked : Object.keys(README_STILLS)
+const themes = values.theme ? [values.theme] : ['light', 'dark']
 const require = createRequire(join(app, 'packages/ui/package.json'))
 const { createServer } = await import(pathToFileURL(require.resolve('vite')))
 const playwright = await import(pathToFileURL(createRequire(join(app, 'package.json')).resolve('@playwright/test')))
@@ -42,10 +58,10 @@ await server.listen()
 const origin = server.resolvedUrls.local[0]
 const browser = await chromium.launch({ headless: true })
 try {
-  for (const name of values.scene?.length ? values.scene : Object.keys(README_SCENES)) {
+  for (const name of scenes) {
     const scene = README_SCENES[name]
     if (!scene) throw new Error(`No README scene named ${name}`)
-    for (const theme of values.theme ? [values.theme] : ['light', 'dark']) {
+    for (const theme of themes) {
       const out = join(values.out, name, theme)
       mkdirSync(out, { recursive: true })
       const open = async motion => {
@@ -120,6 +136,38 @@ try {
       await audit()
       writeFileSync(join(out, 'frames.json'), JSON.stringify({ scene: name, theme, fps, frames: n }, null, 2))
       await page.close()
+    }
+  }
+  if (stills.length) {
+    const preview = await createServer({ root: join(app, 'packages/ui'), server: { host: '127.0.0.1', port: 0, strictPort: true }, logLevel: 'error' })
+    await preview.listen()
+    try {
+      for (const name of stills) {
+        const still = README_STILLS[name]
+        if (!still) throw new Error(`No README still named ${name}`)
+        for (const theme of themes) {
+          const out = join(values.out, `still-${name}`, theme)
+          mkdirSync(out, { recursive: true })
+          const page = await browser.newPage({ deviceScaleFactor: 2, viewport: { width: still.width, height: still.height },
+            timezoneId: 'America/Los_Angeles', reducedMotion: 'reduce' })
+          const errors = []
+          page.on('pageerror', error => errors.push(error.message))
+          await page.clock.install({ time: new Date('2026-11-10T18:00:00Z') })
+          await page.emulateMedia({ colorScheme: theme })
+          await page.goto(`${preview.resolvedUrls.local[0]}preview.html?${still.query}&theme=${theme}`)
+          const crop = page.locator(still.crop).first()
+          await crop.waitFor()
+          await page.clock.runFor(2500)
+          await page.mouse.move(0, still.height - 1)
+          const reasons = textReasons(await page.evaluate(COLLECT), { user: USER })
+          if (reasons.length) throw new Error(`${name}: unpublishable frame: ${reasons.join('\n')}`)
+          if (errors.length) throw new Error(`${name}: page errors: ${errors.join('\n')}`)
+          await crop.screenshot({ path: join(out, 'poster.png') })
+          await page.close()
+        }
+      }
+    } finally {
+      await preview.close()
     }
   }
 } finally {

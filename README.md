@@ -69,6 +69,13 @@ Tell Lead what you want done. It answers questions in plain replies, runs a smal
 
 While the work runs, Lead watches the chats and Teams it started, retries a run held up by a rate limit, and brings back only what needs you. Come back after a while and a **While you were away** card lists what finished, what stopped and what is waiting on you.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-lead-dark.png" />
+    <img src="docs/images/app/readme-lead-light.png" width="100%" alt="Lead with a plan waiting for approval: its steps, what counts as done, a spending limit of $5.00 and four rounds, and Approve or Decline. Beside it, the goal, the workers and the work that needs you." />
+  </picture>
+</p>
+
 Lead is off until you turn it on in Settings › Lead, and it uses a model key you add there. [Docs →](docs/interface.md#lead)
 
 ## Teams that check each other's work
@@ -105,6 +112,13 @@ Pair a phone in Settings › Mobile by scanning a code. From the phone you can:
 - **Answer an agent's request.** A plain request, such as reading files or running the project's own tests, can be allowed straight from the notification; anything that deserves a closer look opens its card, and the desk checks every answer itself.
 - **Use this Mac's apps.** Open a window on the phone, reshaped to its screen, and tap, type and scroll in it. The first thing it is for: finishing a sign-in in the desk's browser while you are away from it.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-mobile-dark.png" />
+    <img src="docs/images/app/readme-mobile-light.png" width="720" alt="Settings › Mobile: a pairing code to scan, the link to paste instead, and two paired devices with what each may do." />
+  </picture>
+</p>
+
 Mobile is off until you turn it on, and each phone needs its own permission to use apps. A phone on the same network pairs without an account; signing in to a HarnessDesk account lets it reach the desk from anywhere through an end-to-end encrypted relay. [Phone and apps →](docs/phone-screen.md) · [What is hosted →](docs/open-and-hosted.md)
 
 ## Agents that can see and click
@@ -113,6 +127,13 @@ Mobile is off until you turn it on, and each phone needs its own permission to u
 - **[Computer use](docs/computer-use.md).** An agent can open a Mac app, read its controls and operate it, one app at a time and only the apps you allow. It needs macOS 14 or later.
 - **[iOS Simulator and Android](docs/extending.md).** Agents boot a simulator, tap through the app and read the screen.
 - **Plugins.** Fourteen built in. HarnessDesk projects its 101 built-in plugin tools into each agent’s tool interface, so every agent gets the same tools under the same rules, whoever made it. [Docs →](docs/extending.md)
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-computer-dark.png" />
+    <img src="docs/images/app/readme-computer-light.png" width="726" alt="An agent asks to use TextEdit with full access: Deny, or Allow for this conversation." />
+  </picture>
+</p>
 
 ## Know what it costs
 

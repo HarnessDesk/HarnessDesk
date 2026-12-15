@@ -255,4 +255,15 @@ done
 
 Every page passes `audit.mjs` before capture; read every coalesced frame before committing, as for the race.
 
+The sections the website has no scene for — Lead, Mobile and computer use — are stills of the shipped screens on `preview.html`, over its synthetic stores: `README_STILLS` in the same script names each one's view and crop (Lead's plan waiting for approval, Settings › Mobile with Jane Doe's placeholder phones, a computer-use approval for TextEdit). `--still lead` narrows a take to one; with neither `--scene` nor `--still`, every scene and every still is taken. They land in `$IN/still-<name>/<theme>/poster.png` and are scaled to half their device-scale-2 width:
+
+```sh
+for t in light dark; do
+  for s in lead:1280 mobile:928 computer:726; do
+    name=${s%%:*} width=${s#*:}
+    magick $IN/still-$name/$t/poster.png -resize ${width}x -strip -define png:compression-level=9 $OUT/readme-$name-$t.png
+  done
+done
+```
+
 The native session rig binds its phone listener to loopback and keeps new chat folders inside its disposable state. `PHONE_REFUSE_FIRST_SEND` preserves a created session with an unconfirmed-message warning. Archived fixture 010 retains a pending approval for read-only UI verification.
