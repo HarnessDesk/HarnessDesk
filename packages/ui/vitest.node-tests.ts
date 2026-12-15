@@ -83,6 +83,7 @@ export const NODE_TESTS: readonly string[] = [
   'src/lib/plugins.test.ts',
   'src/lib/profile.test.ts',
   'src/lib/projects.test.ts',
+  'src/lib/prompt-outline.test.ts',
   'src/lib/queue.test.ts',
   'src/lib/readiness.test.ts',
   'src/lib/review-publication.test.ts',

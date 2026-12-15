@@ -440,6 +440,18 @@ match opens while the bar does, and folds back when it closes), Enter and ⇧Ent
 walk them and Escape closes. A conversation chosen from ⌘K because of a word in
 it opens with that word already found. The Browser pane keeps ⌘F for its page.
 
+**Your messages** is a list button in a conversation's tool area, shown once
+the person has sent six messages or more. It lists each message in order by its
+first line (truncated) and, where the turn has one, the time it was sent;
+choosing one scrolls the transcript so that message is at the top and paints
+it for a moment in the find highlight. Jumping releases the streaming tail the
+way scrolling up does, and a list that grows while an answer streams never moves
+the view. It is read from the conversation's turns, so it works in any pane or
+tile. **⇧⌘↑ and ⇧⌘↓** step to the previous and next message you sent from the
+one nearest the top of the transcript; they answer in the conversation the
+keyboard is in, and not while focus is in a text field, where they select to
+either end. ⌥⌘↑ and ⌥⌘↓ stay the sidebar's.
+
 **⌥⌘↑ and ⌥⌘↓** step to the previous and next conversation, and **⌘1 to ⌘9**
 go to the nth, in the order the sidebar lists them: Pinned, then each open
 project newest first, then Chats. Team seats follow their roster order at the

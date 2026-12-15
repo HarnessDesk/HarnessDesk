@@ -232,3 +232,23 @@ it('keeps a named key in one keycap and joins the same parts for plain text', ()
   expect(chordParts(tab)).toEqual(['⌥', '⇧', '⌘', 'Tab'])
   expect(chordOf(tab)).toBe(chordParts(tab).join(''))
 })
+
+describe('stepping between the messages you sent', () => {
+  const arrow = (key: 'ArrowUp' | 'ArrowDown', extra: object = {}) =>
+    ({ key, code: key, metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, ...extra })
+
+  it('uses ⇧⌘↑ and ⇧⌘↓, apart from the sidebar walk on ⌥⌘↑ and ⌥⌘↓', () => {
+    expect(shortcutFor(arrow('ArrowUp'))?.action).toBe('prompt-previous')
+    expect(shortcutFor(arrow('ArrowDown'))?.action).toBe('prompt-next')
+    expect(chordOf(row('prompt-previous'))).toBe('⇧⌘↑')
+    expect(chordOf(row('prompt-next'))).toBe('⇧⌘↓')
+    expect(shortcutFor(arrow('ArrowUp', { shiftKey: false, altKey: true }))?.action).toBe('conversation-previous')
+    expect(shortcutFor(arrow('ArrowUp', { defaultPrevented: true }))).toBeNull()
+  })
+
+  it('is the window\'s only outside a text field', () => {
+    expect(row('prompt-previous').outsideFields).toBe(true)
+    expect(row('prompt-next').outsideFields).toBe(true)
+    expect(appSource).toMatch(/shortcut\.outsideFields && inTextField\(event\.target\)\) return/)
+  })
+})

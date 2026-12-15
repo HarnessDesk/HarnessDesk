@@ -18,8 +18,9 @@ import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
 import { conversationAt, stepConversation } from '../lib/conversation-order'
-import { shortcutFor } from '../lib/shortcuts'
+import { inTextField, shortcutFor } from '../lib/shortcuts'
 import { FIND_EVENT } from '../lib/transcript-find'
+import { PROMPT_STEP_EVENT } from '../lib/prompt-outline'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
 import { requestChangesFocus } from '../lib/changes-reveal'
@@ -265,6 +266,11 @@ export const App = () => {
         case 'palette':
           setPaletteOpen((value) => !value)
           return
+        case 'prompt-previous':
+        case 'prompt-next':
+          // The conversation the keyboard is in steps to its own message.
+          window.dispatchEvent(new CustomEvent(PROMPT_STEP_EVENT, { detail: name === 'prompt-next' ? 'next' : 'previous' }))
+          return
         case 'find':
           // The conversation the keyboard is in opens its own bar; where there
           // is none, nothing answers and the key is spent harmlessly.
@@ -447,6 +453,7 @@ export const App = () => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const shortcut = shortcutFor(event)
       if (!shortcut) return
+      if (shortcut.outsideFields && inTextField(event.target)) return
       if (shortcut.action === 'ask-in-chat') {
         if (requestAskInChat()) event.preventDefault()
         return
