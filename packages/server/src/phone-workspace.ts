@@ -322,17 +322,28 @@ export class PhoneWorkspace {
     const stateOf = (stage: LeadStage): LeadDeskItem['state'] => isWaitingOnYou(stage) ? 'needs-you'
       : stage === 'working' ? 'running' : 'idle'
     const scan = this.#summarySessions()
-    for (const summary of scan.rows) items.push({
-      id: `${summary.runtime}:${summary.id}`, title: scrub(summary.title ?? '') || 'Untitled',
-      project: this.#projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
-      state: stateOf(this.#sessionStage(live.get(keyOf(summary.runtime, summary.id))).stage),
-    })
+    for (const summary of scan.rows) {
+      const one = live.get(keyOf(summary.runtime, summary.id))
+      const { stage, reason } = this.#sessionStage(one)
+      // Named as the Sessions list names it: an untitled chat by what it was asked, else by its agent.
+      const title = scrub(sessionLabel(summary.title, one?.preview ?? summary.preview, '')) ||
+        `${this.#ports.seatName(summary.runtime) ?? 'Agent'} conversation`
+      items.push({
+        id: `${summary.runtime}:${summary.id}`, title,
+        project: this.#projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
+        state: stateOf(stage), ...(isWaitingOnYou(stage) ? { reason } : {}),
+      })
+    }
     for (const input of inputs) {
-      const state = stateOf(workTeamStage(input, lead).stage)
+      const { stage, reason } = workTeamStage(input, lead)
+      // A Team ready to wrap has finished: the Teams board files it under Ready to wrap, not Needs attention,
+      // and the inbox lists what waits on the person by that same account.
+      const state = stage === 'you-review' ? 'idle' : stateOf(stage)
       // Why it waits, as the phone's Team row says it: a seat asking first, else a card waiting on the person.
       const detail = state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
       items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
-        project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view), state, ...(detail ? { detail } : {}) })
+        project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view),
+        state, ...(state === 'needs-you' ? { reason } : {}), ...(detail ? { detail } : {}) })
     }
     const empty = () => ({ chats: { running: 0, needsYou: 0, idle: 0 }, teams: { running: 0, needsYou: 0, idle: 0 } })
     const totals = empty(), projects = new Map<string | null, ReturnType<typeof empty>>()

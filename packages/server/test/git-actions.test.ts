@@ -20,6 +20,7 @@ import {
   listRemotes,
   merge,
   mergeVerified,
+  verifyMerge,
   patch,
   pull,
   pullRequestUrl,
@@ -1313,6 +1314,48 @@ test('a stopped person merge is refused after Git preflight without moving HEAD'
     throw new Error('This person merge step is no longer waiting for an answer.')
   }), /no longer waiting/)
   assert.equal(await sha(dir, 'HEAD'), before)
+})
+
+test('a person merge into the base branch moves it forward when the Team works on its own branch here', async () => {
+  // The Team's own work sits on the branch checked out here; merging into that would change nothing.
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'team-branch')
+  await writeFile(join(dir, 'attempt.txt'), 'chosen attempt\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'attempt')
+  const picked = await sha(dir, 'HEAD')
+  let checked = 0
+  const merged = await mergeVerified(dir, picked, 'main', async () => () => { checked += 1 })
+  assert.deepEqual(merged, { branch: 'main', commit: picked })
+  assert.equal(checked, 1)
+  assert.equal(await sha(dir, 'refs/heads/main'), picked)
+  // The checkout is left on the Team's branch, its tree untouched.
+  assert.equal((await git(dir, 'branch', '--show-current')).trim(), 'team-branch')
+  assert.deepEqual(await verifyMerge(dir, picked, 'main'), { branch: 'main', commit: picked })
+})
+
+test('a base branch that moved on, or is checked out elsewhere, is refused and left as it was', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'team-branch')
+  await writeFile(join(dir, 'attempt.txt'), 'chosen attempt\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'attempt')
+  const picked = await sha(dir, 'HEAD')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'other.txt'), 'someone else\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'moved on')
+  const moved = await sha(dir, 'HEAD')
+  await git(dir, 'checkout', '-q', 'team-branch')
+  await assert.rejects(mergeVerified(dir, picked, 'main', async () => () => {}), /main has commits the picked attempt does not have/)
+  assert.equal(await sha(dir, 'refs/heads/main'), moved)
+  await assert.rejects(verifyMerge(dir, picked, 'main'), /not reachable from main/)
+
+  const linked = join(await tempDir(), 'linked')
+  await git(dir, 'branch', 'release', 'main~1')
+  await git(dir, 'worktree', 'add', '-q', linked, 'release')
+  await assert.rejects(mergeVerified(dir, picked, 'release', async () => () => {}), /release is checked out in linked/)
+  await assert.rejects(mergeVerified(dir, picked, 'no-such-branch', async () => () => {}), /There is no branch no-such-branch/)
 })
 
 // ------------------------------------------------------- stage and discard

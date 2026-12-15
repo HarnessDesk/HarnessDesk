@@ -1,5 +1,7 @@
 import { flowModel, stepName } from './flow-model'
 import { flowOverlay, type FlowStepState } from './flow-overlay'
+import { teamRunStory } from './run-story'
+import { roundWords } from './team-run-facts'
 import { teamListRow, type TeamListInput, type TeamListRow, type TeamsPrefs } from './teams-list'
 import { strandedWhy } from './stranded'
 
@@ -22,30 +24,31 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
  const run=input.overview.run
  const working=row.seats.find(seat=>seat.state==='working' && seat.doing)
  const request=input.overview.needsYou[0]
+ const story=input.execution ? teamRunStory(input.execution,input.team.intents,run) : null
  // A reason can contain a whole runtime refusal. Its kind earns a short status;
  // the complete explanation remains separate, searchable and available in detail.
  const execution=input.execution
  const end=execution?.end
  const stranded=input.stranded ?? []
+ const fromRun=!request && !row.seats.some(seat=>seat.state==='needs-you') && story?.from==='run' && (story.state==='needs-you' || story.state==='stopped')
  const status=request?.kind==='approval'?'Approval requested':request?.kind==='question'?'Answer requested':request?.kind==='card'?'Task needs your decision'
   : row.seats.some(seat=>seat.state==='needs-you')?'Seat needs attention'
-   : run?.needsYou && run.findingRun?.reason?'Review needs attention'
-    : execution?.state==='stopped'?(end?.kind==='stopped' && end.by==='person'?'You stopped the Run':'Run stopped')
-     : end?.kind==='unrouted'?'Run ended without a next step'
-      : execution?.state==='stalled' || execution?.keptAnswer?'Run needs attention'
-       : stranded.length?(stranded.length===1?`Nobody is working on #${stranded[0]!.card}`:`Nobody is working on ${stranded.length} tasks`)
-        : 'Needs your attention'
+   // The Run's own ending, in the words its Work view and Run card use.
+   : fromRun && story?story.title
+    : run?.needsYou && run.findingRun?.reason?'Review needs attention'
+     : stranded.length?(stranded.length===1?`Nobody is working on #${stranded[0]!.card}`:`Nobody is working on ${stranded.length} tasks`)
+      : 'Needs your attention'
  // Each attention card says what it wants and what opening the Team is for; the
  // card shows its first sentence, so that sentence carries the ask.
  const attention=():string=>{
-  if(status==='You stopped the Run'){
+  if(fromRun && execution?.state==='stopped' && end?.kind==='stopped' && end.by==='person'){
    const left=input.team.intents.filter(card=>card.state!=='done' && card.state!=='abandoned').length
-   const note=execution?.reason && !/^(?:You|The person) stopped this (?:Run|flow)\b/i.test(execution.reason)?` Your note: ${execution.reason}`:''
+   const note=execution.reason && !/^(?:You|The person) stopped this (?:Run|flow)\b/i.test(execution.reason)?` Your note: ${execution.reason}`:''
    return `Open the Team to run it again, or wrap it when you are done.${left?` ${left} unfinished ${left===1?'task is':'tasks are'} kept.`:''}${note}`
   }
-  if(status==='Run stopped') return row.state!=='needs-you' ? execution?.reason ?? 'Run stopped' : row.detail ?? 'Run stopped'
-  if(status==='Run ended without a next step' && end?.kind==='unrouted') return `Card #${end.card} answered ${end.outcome.replace(/[-_]+/g,' ')} and no step follows that answer, so open the Team to run it again or change the card.`
-  if(status==='Run needs attention' && !execution?.reason) return 'The Run stopped without recording why, so open the Team to see where it stopped.'
+  if(fromRun && execution?.state==='stopped') return row.state!=='needs-you' ? execution.reason ?? 'Run stopped' : row.detail ?? 'Run stopped'
+  if(fromRun && end?.kind==='unrouted' && story?.state==='needs-you') return `Card #${end.card} answered ${end.outcome.replace(/[-_]+/g,' ')} and no step follows that answer, so open the Team to run it again or change the card.`
+  if(fromRun && execution?.state==='stalled' && !execution.reason) return 'The Run stopped without recording why, so open the Team to see where it stopped.'
   if(status.startsWith('Nobody is working')){
    const first=stranded[0]!
    const more=stranded.length-1
@@ -58,7 +61,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
    : input.goal?.goal.state==='wrapping' || row.state==='wrapping' ? 'Wrapping'
     : row.ready ? row.detail ?? (input.execution?'Run complete':'Work complete')
      : row.state==='stopping' ? 'Stopping'
-      : working ? [!input.execution && run?.role ? stepName(run.role) : null,run?.round ? `round ${run.round}` : null,
+      : working ? [!input.execution && run?.role ? stepName(run.role) : null,run?.round ? (input.execution ? roundWords(input.execution,run.round) : `Round ${run.round}`).toLowerCase() : null,
         `${working.name} · ${working.doing!.replace(/\S+\/(?=[^/\s]+(?:\s|$))/g,'')}`].filter(Boolean).join(' · ')
        : row.detail ?? 'Waiting for work'
  let path:TeamPathSegment[]=[]

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { endedOnPersonAnswer } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, EmptyState, IconTile, ListRow, PaneColumn, Progress, Section, Text, Timeline, TimelineItem, type Tint, type TimelineState } from '../design'
 import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
@@ -107,7 +108,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const needsYou = header.needsYou || Boolean(waiting)
   const need = waiting ?? ending ?? model.rows.find(row => row.attention)
   const endActions = (primary = false) => header.end ? <>
-    {header.end.kind === 'complete' && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
+    {(header.end.kind === 'complete' || (execution && endedOnPersonAnswer(execution))) && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
       : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}

@@ -1,11 +1,12 @@
 /** Plain held facts in, project groups and host read marks out. */
-import type { FlowExecution, GoalView, TeamState } from '@harnessdesk/protocol'
+import { endedOnPersonAnswer, type FlowExecution, type GoalView, type TeamState } from '@harnessdesk/protocol'
 import { stepName } from './flow-model'
 import { runReasonWords } from './run-reason'
 import { goalName } from './goals'
 import type { SeatRow, teamOverview } from './team-overview'
 import { reviewRound } from './team-run-facts'
 import type { StrandedCard } from './stranded'
+import { teamRunStory } from './run-story'
 
 export interface TeamListInput {
  readonly team: TeamState
@@ -61,7 +62,7 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamL
  const wrapped = goal?.goal.state === 'wrapped'
  const waiting = overview.needsYou[0]
  const blocked = seats.find(one => one.state === 'needs-you')
- const needs = !wrapped && (Boolean(waiting || blocked || overview.run?.needsYou) || goal?.activity === 'needs-you' || execution?.state === 'stalled' || execution?.end?.kind === 'unrouted' || Boolean(execution?.keptAnswer))
+ const needs = !wrapped && (Boolean(waiting || blocked || overview.run?.needsYou) || goal?.activity === 'needs-you' || execution?.state === 'stalled' || (execution?.end?.kind === 'unrouted' && !endedOnPersonAnswer(execution)) || Boolean(execution?.keptAnswer))
  const unreadSeats = seats.filter(one => one.state === 'unread')
  const workingSeats = seats.filter(one => one.state === 'working')
  const unfinished = team.intents.some(card => card.state !== 'done' && card.state !== 'abandoned')
@@ -83,7 +84,10 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamL
      : wrapped ? goal?.goal.updatedAt ?? null : null
  const round = overview.run
  const after = goal?.waitingOn?.length ? `After ${goal.waitingOn.map(one => one.sentence).join(' · ')}` : null
- const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
+ // An ended Run tells its own story first: a review round's bookkeeping is not why it stopped.
+ const story = execution ? teamRunStory(execution, team.intents, overview.run) : null
+ const ended = story && execution?.state !== 'running' && story.from === 'run' && story.state === 'needs-you' ? story.detail : null
+ const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? ended ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
   ? `Round ${(execution ? reviewRound(execution, null, round.round)?.now : null) ?? round.round}${round.role ? ` · ${stepName(round.role)}` : ''} · ${workingSeats.length} of ${seats.length} seats working` : null)
  const detail = rawDetail
  // Usage refreshes and clock ticks do not unhide work. Identity, lifecycle and

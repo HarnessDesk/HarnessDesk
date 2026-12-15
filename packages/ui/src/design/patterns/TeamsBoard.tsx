@@ -35,6 +35,17 @@ export const TeamsBoardColumn = ({label,tone,count,children}: {
 }) => <BoardColumn data-slot="teams-board-column" aria-label={label} className={styles.column} headingAs="h2" width="fluid"
  title={label} count={count} tint={tone === 'warning' ? 'amber' : tone === 'success' ? 'green' : 'blue'}>{children}</BoardColumn>
 
+/** A flag, a path or a code name (`--since`, `src/store.ts`, `max_rounds`) reads as one word. */
+const CODE_TOKEN = /^(?:-{1,2}\w|\S*\w[_./=]\w)\S*$/
+
+/**
+ * A sentence whose code-like tokens never break inside: a title line broke
+ * `--since` after its hyphens, leaving `--` on one line and `since` on the
+ * next. A token too long for a line is left to break, so it never overflows.
+ */
+const wholeTokens = (text: string): ReactNode =>
+ text.split(/(\s+)/).map((part, index) => part.length <= 32 && CODE_TOKEN.test(part) ? <span key={index} data-slot="code-token" className={styles.token}>{part}</span> : part)
+
 /** One Team's work, observed Run path and faces, with a single keyboard opening. */
 export const TeamsBoardCard = ({id,title,brief,summary,issue,attention=false,unread=false,path,faces,project,age,open}: {
  readonly id:string; readonly title:string; readonly brief:string; readonly summary:string; readonly issue?:string; readonly attention?:boolean; readonly unread?:boolean
@@ -45,7 +56,7 @@ export const TeamsBoardCard = ({id,title,brief,summary,issue,attention=false,unr
  const active = path.filter(step => step.state !== 'done' && step.state !== 'future')
  const stepCaption = active.map(step => `${step.label} · ${step.state === 'current' ? 'working' : step.state}`).join(' / ')
  const shortIssue = issue && issue !== summary ? issueSummary(issue) : undefined
- return <BoardCard data-team-row={id} label={`Open ${title}`} title={<span className={styles.title}>{title}</span>} onOpen={open} aria-describedby={[stepCaption && currentStep, description, facts].filter(Boolean).join(' ')}
+ return <BoardCard data-team-row={id} label={`Open ${title}`} title={<span className={styles.title}>{wholeTokens(title)}</span>} onOpen={open} aria-describedby={[stepCaption && currentStep, description, facts].filter(Boolean).join(' ')}
   titleProps={{'data-slot':'team-title',title:brief}} titleAside={unread && <Dot tone="info" aria-label="Unread changes"/>}
   detail={issue ? <span className={styles.cards}>
     <span className={styles.status}><Text role="muted" tone={attention?'warning':undefined}>{summary}</Text><IssueMark message={issue}/></span>

@@ -152,7 +152,8 @@ const naturalList = (parts: readonly string[]): string =>
 
 const wordOf = (when: Guard): string | null => {
   const outcomes = unique([...(when.every ?? []), ...(when.any ?? [])])
-  if (outcomes.length > 0) return outcomes.join(' / ')
+  // An outcome that only routes while findings are open says so: "approve" alone would read as the approval loop.
+  if (outcomes.length > 0) return `${outcomes.join(' / ')}${when.findings ? ' + findings left open' : ''}`
   const seen = [...(when.evidence ?? []).map(evidenceWord), ...(when.findings ? ['findings left open'] : [])]
   return seen.length > 0 ? seen.join(' + ') : null
 }

@@ -46,7 +46,7 @@ export const leadInbox = (input: {
 }): LeadInbox => {
   const work: LeadInboxItem[] = (input.desk?.needsYou ?? []).map(item => ({
     id: `${item.kind}:${item.id}`, kind: item.kind, title: scrub(item.title ?? '', 160) || 'Untitled', ...(item.project ? { project: item.project } : {}),
-    ...(item.detail ? { detail: scrub(item.detail, 300) } : {}), at: item.updatedAt, needsYou: true, target: item.id,
+    ...(item.detail ? { detail: scrub(item.detail, 300) } : item.reason ? { detail: item.reason } : {}), at: item.updatedAt, needsYou: true, target: item.id,
   }))
   const lead = leadItems(input.window, input.now, input.ask, input.askSeenAt)
   const waiting = [...lead, ...work.sort((a, b) => b.at - a.at)].slice(0, LEAD_INBOX_LIMIT)

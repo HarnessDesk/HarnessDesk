@@ -22,6 +22,17 @@ describe('inboxWaiting', () => {
     expect(open.chat).toHaveBeenCalledWith('codex', 's1')
   })
 
+  it('says why a chat or a Team waits, in words, and leaves a reason it has no words for unsaid', () => {
+    const at = 1, rows = inboxWaiting({ version: 1, needsYou: 3, items: [
+      { id: 'team:t', kind: 'team', title: 'Approve the plan', detail: 'needs-you', at, needsYou: true, target: 't' },
+      { id: 'chat:codex:s', kind: 'chat', title: 'Read the README', detail: 'worker-approval', at, needsYou: true, target: 'codex:s' },
+      { id: 'chat:codex:u', kind: 'chat', title: 'Fix it', detail: 'something-new', at, needsYou: true, target: 'codex:u' },
+      // A Team's detail can be the host's own sentence of why it waits.
+      { id: 'team:w', kind: 'team', title: 'Ship the fix', detail: 'Jane Doe asks which branch to use', at, needsYou: true, target: 'w' },
+    ] }, { lead: vi.fn(), team: vi.fn(), chat: vi.fn() })
+    expect(rows.map(row => row.detail)).toEqual(['Waits for your answer', 'Waits for your approval', undefined, 'Jane Doe asks which branch to use'])
+  })
+
   it('lists nothing before the desk has answered', () => {
     expect(inboxWaiting(null, { lead: vi.fn(), team: vi.fn(), chat: vi.fn() })).toEqual([])
   })

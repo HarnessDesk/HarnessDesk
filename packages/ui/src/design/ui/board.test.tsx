@@ -162,6 +162,22 @@ describe('BoardCard', () => {
     // The clamped note is still its own paragraph, not the chip's neighbour in one line.
     expect(container.querySelector('p')?.className).toContain('line-clamp-2')
   })
+
+  it('offers the rest of a clamped note in place, and only when the clamp hides some of it', () => {
+    const tall = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60)
+    const shown = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(32)
+    try {
+      act(() => { root.render(<BoardCard title="Build it" note="Not built: the analyst seat is read-only and must not write implementation. Nothing else to report." />) })
+      const note = container.querySelector('[data-slot="board-card-note"]')!
+      const more = [...container.querySelectorAll('button')].find(one => one.textContent === 'Show all')!
+      expect(more.getAttribute('aria-expanded')).toBe('false')
+      act(() => more.click())
+      expect(note.className).not.toContain('line-clamp-2')
+      expect([...container.querySelectorAll('button')].find(one => one.textContent === 'Show less')).not.toBeUndefined()
+    } finally { tall.mockRestore(); shown.mockRestore() }
+    act(() => { root.render(<BoardCard title="Short" note="Fits." />) })
+    expect([...container.querySelectorAll('button')].some(one => one.textContent === 'Show all')).toBe(false)
+  })
 })
 
 /**

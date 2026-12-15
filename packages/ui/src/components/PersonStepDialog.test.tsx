@@ -13,18 +13,19 @@ beforeEach(() => { host = document.createElement('div'); document.body.append(ho
 afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer = 'merged', bound = false, checkedOut = 'main') => {
+const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
-    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: [answer], review: true } : one),
+    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true } : one),
   } } }
   const intent = input.cards.find(one => one.id === 6)!
   const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
   const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: input.cards }]]), flowExecutions: new Map([[execution.id, execution]]) }
   const request = vi.fn(async (method: string) => {
-    if (method === 'git/refs') return { branch: checkedOut, headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
+    if (method === 'git/refs') return refs
     if (method === 'git/merge') return outcome
     if (method === 'git/diffRange') return { diff: '' }
     throw new Error(method)
@@ -71,15 +72,43 @@ it('offers the selected attempt as a merge and answers only after Git succeeds',
   expect(r.onClose).toHaveBeenCalledOnce()
 })
 
-/* A Team's own work can leave its attempt branch checked out in the project,
-   which is where the merge goes: merging the attempt into itself was offered. */
-it('refuses to merge an attempt into its own branch when that branch is checked out', async () => {
-  const r = await rig(undefined, 'merged', false, 'lane-2')
+it('says what each answer does, and merges into the base branch when the attempt is the branch checked out here', async () => {
+  // The Team works on its own branch in the project's checkout: merging into that branch would change nothing.
+  const tip = (name: string, sha: string, current = false) => ({ name, sha, current, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false })
+  const r = await rig(undefined, ['merged', 'dropped'], false, { ...REFS, branch: 'lane-2', branches: [tip('lane-2', SHAPE_REV[1]!, true), tip('main', 'a'.repeat(40))] })
   await r.choose()
-  expect(button('Merge Attempt B into lane-2…').disabled).toBe(true)
+  const answers = () => [...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')].map(one => one.textContent)
+  expect(answers()).toEqual([
+    'Approve and mergeMerges Attempt B into main, then records merged.',
+    'Drop itRecords dropped. Nothing is merged, and the attempt’s branch is left as it is.',
+  ])
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve and merge'))!.click())
+  expect(document.body.textContent).toContain('main moves forward to the picked attempt; lane-2 stays checked out.')
+  expect(document.body.textContent).not.toContain('into lane-2')
+  // No second Git question: the base branch is not checked out, so approving merges at once.
+  await act(async () => button('Merge Attempt B into main').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main', true)
+  expect(r.onClose).toHaveBeenCalledOnce()
+})
+
+/* A Team's own work can leave its attempt branch checked out in the project, with no base branch
+   to land on: merging the attempt into itself was offered. */
+it('refuses to merge an attempt into its own branch when no base branch is there to take it', async () => {
+  const r = await rig(undefined, 'merged', false, { ...REFS, branch: 'lane-2' })
+  await r.choose()
+  expect(button('Merge').disabled).toBe(true)
   expect(button('I merged it').disabled).toBe(true)
-  expect(document.body.textContent).toContain("The project has Attempt B's own branch, lane-2, checked out.")
+  expect(document.body.textContent).toContain('is the branch checked out here, and there is no base branch to merge it into.')
   expect(r.decideFlowReview).not.toHaveBeenCalled()
+})
+
+it('records a drop without merging anything', async () => {
+  const r = await rig(undefined, ['merged', 'dropped'])
+  await r.choose()
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Drop it'))!.click())
+  await act(async () => button('Record answer').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'dropped')
+  expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
 })
 
 it('leaves conflicts unanswered', async () => {
@@ -199,4 +228,44 @@ it('keeps a refused review again beside the choice', async () => {
   await act(async () => button('Review again').click())
   expect(document.body.textContent).toContain('has not moved')
   expect(r.onClose).not.toHaveBeenCalled()
+})
+
+it('shows the proposal being answered, says what each answer does, and keeps the feedback with the answer', async () => {
+  const flow = { version: 2, name: 'Alignment', inputs: [], roles: [
+    { id: 'propose', kind: 'agent', uses: ['requirements-analyst'], seats: [], isolate: false, grant: 'read', independentOf: [] },
+    { id: 'align', kind: 'person', outcomes: ['agreed', 'revise', 'disagree'] },
+    { id: 'build', kind: 'agent', uses: ['implementer'], seats: [], isolate: false, grant: 'edit', independentOf: [] },
+  ], rules: [
+    { id: 'to-build', on: 'align', when: { every: ['agreed'] }, then: { role: 'build', title: 'Build the agreed plan' } },
+    { id: 'to-revise', on: 'align', when: { every: ['revise'] }, then: { role: 'propose', title: 'Revise the plan' } },
+  ], seed: { role: 'propose', title: 'Plan' }, messaging: 'board-only', wait: 1 }
+  const execution = { version: 2, id: 'run', goal: 'room', state: 'running', reason: null, legacyRun: null, operations: [],
+    rounds: [
+      { n: 1, role: 'propose', cards: [1], seats: ['analyst'], evidence: [], state: 'closed', cause: 'seed' },
+      { n: 2, role: 'align', cards: [2], seats: [], evidence: [], state: 'running', cause: 'rule' },
+    ], document: { format: 'agents', flow } }
+  const card = (over: object) => ({ files: [], dependsOn: [], createdAt: 0, updatedAt: 0, claim: null, ...over })
+  const proposal = card({ id: 1, title: 'Plan the importer', state: 'done', role: 'propose', handoff: 'Read the CSV in one pass, then validate each row.' })
+  const align = card({ id: 2, title: 'Agree the plan before anything is built', state: 'open', role: 'align', dependsOn: [1] })
+  const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: [proposal, align] }]]), flowExecutions: new Map([['run', execution]]) }
+  const teamIntent = vi.fn(async () => {}), onClose = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, teamIntent, transport: { request: vi.fn() } } as unknown as AppStore
+  const role = flowStepOf(align as never, undefined, [execution as never])!
+  await act(async () => root.render(<StoreProvider store={store}><PersonStepDialog room="room" intent={align as never} role={role} mode="answer" onClose={onClose} /></StoreProvider>))
+  expect(document.body.textContent).toContain('Read the CSV in one pass, then validate each row.')
+  const answers = [...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')]
+  expect(answers.map(one => one.textContent)).toEqual([
+    expect.stringContaining('Agree'), expect.stringContaining('Ask for a revised plan'), expect.stringContaining('Disagree'),
+  ])
+  expect(answers[1]!.textContent).toContain('opens')
+  expect(answers[2]!.textContent).toContain('ends the Run')
+  await act(async () => (answers[1] as HTMLElement).click())
+  const feedback = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Feedback"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(feedback, 'Keep the parser separate.')
+    feedback.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => button('Record answer').click())
+  expect(teamIntent).toHaveBeenCalledWith('room', 2, 'done', undefined, 'revise', 'Keep the parser separate.')
+  expect(onClose).toHaveBeenCalledOnce()
 })

@@ -1,8 +1,10 @@
-import { checkRetryRefusal, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
+import { checkRetryRefusal, endedOnPersonAnswer, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
 import { lifecycleWords } from './words.js'
 import { reviewPublication, runPublication, type ReviewPublication } from './review-publication.js'
 import { wordOf } from './words.js'
 import { runNeedsAttention } from './run-attention.js'
+import { runStory } from './run-story.js'
+import { reviewRound, roundWords } from './review-round.js'
 
 /**
  * Shared plain-data contract: runTimeline(input)
@@ -153,9 +155,10 @@ export const runCardTiming = (execution: Pick<FlowExecution, 'state' | 'currentE
 }
 const claimAt = (card: Intent, signals: readonly TeamSignal[]): number | null => card.claim?.at
   ?? [...signals].filter(one => one.intent === card.id && one.signal === 'claimed' && one.at <= card.updatedAt).sort((a, b) => b.at - a.at)[0]?.at ?? null
-const endTitle = (execution: FlowExecution, publicationNeedsYou: boolean): string => {
+const endTitle = (execution: FlowExecution, publicationNeedsYou: boolean, cards: readonly Intent[]): string => {
   switch (execution.end?.kind) {
-    case 'unrouted': return 'Ended without a next step'
+    // The same words the Teams list and the Run card use for this ending.
+    case 'unrouted': return runStory({ execution, cards }).title
     case 'budget': return execution.end.which === 'rounds' ? 'Round budget reached' : 'Rounds without progress reached'
     case 'complete': return publicationNeedsYou ? 'Needs you' : 'Settled'
     case 'stopped': return execution.end.by === 'person' ? 'Stopped by you' : 'Stopped by the desk'
@@ -264,7 +267,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     const since = starts.length === cards.length && starts.length ? Math.min(...starts) : null
     const durationMs = round.state === 'closed' && since !== null && cards.every(Boolean)
       ? Math.max(0, Math.min(Math.max(...cards.map(one => one!.updatedAt)), endedAt ?? Infinity) - since) : null
-    rows.push(row(`round-${round.n}`, 'round', `Round ${round.n} · ${round.role}`, {
+    rows.push(row(`round-${round.n}`, 'round', `${roundWords(execution, round.n)} · ${round.role}`, {
       round: round.n, detail: `${finished} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
       working: execution.state === 'running' && round.state === 'running', asked: round.cards.length, answered: finished,
       blind: round.cards.length > 1 && round.blind === true && round.state !== 'closed' && (execution.state === 'running' || execution.state === 'stalled'),
@@ -307,7 +310,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       }
       if (timing.status) status = timing.status
       if (approvalWaiting) status = 'Waiting for you'
-      const attention = (!stoppedWork && (uncertain || personWaiting || approvalWaiting)) || (execution.end?.kind === 'unrouted' && execution.end.card === id)
+      const attention = (!stoppedWork && (uncertain || personWaiting || approvalWaiting)) || (execution.end?.kind === 'unrouted' && execution.end.card === id && !endedOnPersonAnswer(execution))
       // The attempt a check ran on: by its revision or checkout, qualifying shared revisions by checkout; else by card order before a result.
       const subject = (): string | null => {
         const attempts = attemptsBefore(round.n)
@@ -343,7 +346,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   if (latest && roleOf(latest.role)?.kind === 'person' && latest.state !== 'closed' && (execution.state === 'running' || execution.state === 'stalled')
     && rows.some(one => one.kind === 'person' && one.round === latest.n && one.attention)) {
     rulesAfter(execution, latest.role).forEach((next, index) => rows.push(row(`ahead-${latest.n + 1 + index}`, 'ahead',
-      `Round ${latest.n + 1 + index} · ${next.role}`, { detail: next.title, status: 'Not reached' })))
+      `Round ${reviewRound(execution, null, latest.n)?.now ?? latest.n + 1 + index} · ${next.role}`, { detail: next.title, status: 'Not reached' })))
   }
   // A Run that makes no pull request says what it made, when its Flow has a person read the committed change.
   const answering = answeringRole(execution)
@@ -357,8 +360,9 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     const publicationReason = findingRun?.reason?.trim() || (publication ? `${publication.label} still needs your attention.` : null)
     const detail = end?.kind === 'complete' ? publication?.needsYou ? publicationReason : input.wrapWaits ? 'Every step finished. Wrap up the Team when you are ready.' : 'Nothing waits.'
       : end?.kind === 'budget' ? `${execution.reason ?? ''}${execution.reason ? '\n' : ''}${end.used} round${end.used === 1 ? '' : 's'} ${end.which === 'rounds' ? 'used' : 'without progress'}.`
-        : execution.reason ?? (end?.kind === 'unrouted' ? `Card #${end.card} answered ${wordOf(end.outcome)}; no rule follows it.` : publication?.needsYou ? findingRun?.reason ?? null : null)
-    rows.push(row('end', 'end', endTitle(execution, publication?.needsYou === true), { detail, publication, attention: needsYou, since: endedAt }))
+        : end?.kind === 'unrouted' ? runStory({ execution, cards: input.cards }).detail
+          : execution.reason ?? (publication?.needsYou ? findingRun?.reason ?? null : null)
+    rows.push(row('end', 'end', endTitle(execution, publication?.needsYou === true, input.cards), { detail, publication, attention: needsYou, since: endedAt }))
   }
   return { header, rows }
 }

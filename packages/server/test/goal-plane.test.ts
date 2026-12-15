@@ -459,6 +459,10 @@ test('the current Run ending makes its Team need a person, while continued histo
     end: { kind: 'unrouted', card: 1, outcome: 'other' } } as unknown as FlowExecution
   proof.port.executions = () => [old]
   assert.equal((await proof.plane.view('g1')).activity, 'needs-you', 'an unrouted ending needs a door even without a person card')
+  // The person's own answer that no rule follows is a decision already made, not a question still waiting.
+  proof.port.executions = () => [{ ...old, rounds: [{ n: 1, role: 'align', cards: [1], seats: [], evidence: [], state: 'closed', cause: 'seed' }],
+    document: { format: 'agents', flow: { roles: [{ id: 'align', kind: 'person', outcomes: ['other'] }] } } } as unknown as FlowExecution]
+  assert.notEqual((await proof.plane.view('g1')).activity, 'needs-you', 'a person’s own answer ended the run')
   for (const end of [{ kind: 'budget', which: 'rounds', used: 2 }, { kind: 'budget', which: 'without-progress', used: 3 }, { kind: 'stalled' }] as const) {
     proof.port.executions = () => [{ ...old, state: 'stalled', end }]
     assert.equal((await proof.plane.view('g1')).activity, 'needs-you', `${end.kind} needs a person`)

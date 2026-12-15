@@ -42,6 +42,7 @@ export const TEAM_START_POLICIES = {
         "kind": "person",
         "outcomes": [
           "agreed",
+          "revise",
           "disagree"
         ]
       },
@@ -83,6 +84,19 @@ export const TEAM_START_POLICIES = {
           "role": "build",
           "title": "Build the agreed plan"
         }
+      },
+      {
+        "id": "to-revise",
+        "on": "align",
+        "when": {
+          "every": [
+            "revise"
+          ]
+        },
+        "then": {
+          "role": "propose",
+          "title": "Revise the plan with the feedback given"
+        }
       }
     ],
     "seed": {
@@ -92,7 +106,7 @@ export const TEAM_START_POLICIES = {
     "messaging": "board-only",
     "wait": 240,
     "budget": {
-      "rounds": 3,
+      "rounds": 7,
       "withoutProgress": 2
     },
     "layout": {

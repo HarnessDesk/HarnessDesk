@@ -484,22 +484,25 @@ it('keeps End selectable with plain title styling and independent actions', () =
 })
 
 
-it('keeps the ended person step out of Answer and preserves both unrouted doors', () => {
+it('tells the person’s own unrouted answer as a decision, with Wrap, Run again and the Board, never as a need', () => {
   const fixture = runFixture('person')
   const execution = { ...fixture.execution, state: 'settled' as const, end: { kind: 'unrouted' as const, card: 4, outcome: 'no-pr' }, reason: 'No rule follows this answer.' }
   const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'no-pr' } : card)
-  const onRunAgain = vi.fn(), onBoard = vi.fn(), onSelect = vi.fn()
-  const { container, done } = withFlow({ model: runTimeline({ ...fixture, execution, cards }), onRunAgain, onBoard, onSelect })
+  const onRunAgain = vi.fn(), onBoard = vi.fn(), onSelect = vi.fn(), onWrap = vi.fn()
+  const { container, done } = withFlow({ model: runTimeline({ ...fixture, execution, cards }), execution, onRunAgain, onBoard, onSelect, onWrap })
   try {
-    const need = container.querySelector('[data-slot="run-need"]')!
-    const buttons = [...need.querySelectorAll<HTMLButtonElement>('button')]
-    expect(buttons.map(button => button.textContent)).toEqual(['Run again…', 'Board'])
-    act(() => buttons[0]!.click())
+    expect(container.querySelector('[data-slot="run-need"]')).toBeNull()
+    const ending = container.querySelector('[data-slot="run-ending"]')!
+    const buttons = [...ending.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent !== 'End')
+    expect(buttons.map(button => button.textContent)).toEqual(['Wrap', 'Run again…', 'Board'])
     act(() => buttons[1]!.click())
+    act(() => buttons[2]!.click())
     expect(onRunAgain).toHaveBeenCalledOnce()
     expect(onBoard).toHaveBeenCalledOnce()
     expect(onSelect).not.toHaveBeenCalled()
-    expect(need.textContent).toContain('No rule follows this answer.')
+    // The Run's story: the person's answer, and what they can do now.
+    expect(ending.textContent).toContain('You answered no-pr')
+    expect(ending.textContent).toContain('Wrap the Team, or Run again with a changed task.')
   } finally { done() }
 })
 

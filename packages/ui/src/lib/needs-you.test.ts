@@ -162,7 +162,7 @@ describe('abandoning a card', () => {
     const execution = run({ rounds: [writerRound([4, 5, 6])] }, [rule('review', 'writer', 'reviewer')])
     const cards = [card(4, { role: 'writer' }), card(5, { role: 'writer', state: 'claimed' }), card(6, { role: 'writer', state: 'done', outcome: 'published' })]
     expect(abandonEffect(execution, cards, cards[0]!))
-      .toBe('Round 2 stays open until its other card finishes (#5). Then the rule that follows the writer role decides, with this card counting as no answer.')
+      .toBe('This Writer step stays open until its other card finishes (#5). Then the rule that follows the writer role decides, with this card counting as no answer.')
     const several = [card(4, { role: 'writer' }), card(5, { role: 'writer' }), card(6, { role: 'writer' })]
     expect(abandonEffect(execution, several, several[0]!)).toContain('its other cards finish (#5, #6)')
   })

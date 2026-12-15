@@ -212,6 +212,19 @@ it('a reason typed into Why reaches Withdraw it without the empty-reason warning
   })
 })
 
+it('keeps the decision in the dialog footer, and the reason beside the finding before its ids and provenance', async () => {
+  const { store } = rig(page())
+  Object.assign(store, { decideFindingRun: vi.fn(async () => runView()) })
+  await renderDeciding(store, runView())
+  const footer = document.querySelector('[data-slot="dialog-footer"]')!
+  expect([...footer.querySelectorAll('button')].map(one => one.textContent)).toContain('Withdraw it')
+  const why = document.querySelector('textarea[aria-label="Why"]')!
+  const id = [...document.querySelectorAll('*')].find(one => one.children.length === 0 && one.textContent === 'Id')!
+  const raisedBy = [...document.querySelectorAll('[data-slot="fieldset-legend"]')].find(one => one.textContent === 'Raised by')!
+  expect(why.compareDocumentPosition(id) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(why.compareDocumentPosition(raisedBy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
 it('an open finding can only be withdrawn by a person; a repair is never accepted before one is claimed', async () => {
   const { store } = rig(page())
   Object.assign(store, { decideFindingRun: vi.fn(async () => runView()) })

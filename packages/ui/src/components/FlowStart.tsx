@@ -383,7 +383,11 @@ export const FlowInputFields = ({ flow, scope, vars, disabled, onChange, onReadi
   <BriefInput key={`${scope}:brief`} value={vars.brief ?? ''} disabled={disabled} onChange={value => onChange('brief', value)} onReadingChange={onReadingChange} />
 ) : (
   <Field key={input.id} label={input.label}>
-    {control => <Input {...control} disabled={disabled} value={vars[input.id] ?? ''} onChange={event => onChange(input.id, event.target.value)} />}
+    {/* The input the Run's first card is titled from is the task itself, prose to read whole before it
+        runs again: a one-line field scrolled it out of view around the caret, hiding a mixed edit. */}
+    {control => flow.seed.title.includes(`{{${input.id}}}`)
+      ? <Textarea {...control} disabled={disabled} value={vars[input.id] ?? ''} onChange={event => onChange(input.id, event.target.value)} />
+      : <Input {...control} disabled={disabled} value={vars[input.id] ?? ''} onChange={event => onChange(input.id, event.target.value)} />}
   </Field>
 ))}</>
 

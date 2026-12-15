@@ -5,6 +5,7 @@ import { flowOverlay, stepForRow } from '../lib/flow-overlay'
 import { runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { groupRunSteps } from '../lib/run-step-groups'
 import { wordOf } from '../lib/agents'
+import { reviewRound, roundWords } from '../lib/team-run-facts'
 
 export interface RunStepsProps {
   recent?: number
@@ -90,13 +91,18 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
     const row = rows.find(one => one.kind === 'round' && one.round === n)
     return [row?.asked != null && row.asked > 1 ? row.detail : null, row?.blind ? 'Blind until the round closes' : null].filter(Boolean).join(' · ')
   }
+  // A repeated step's rounds, counted as the Run card counts them.
+  const roundSpan = (from: number, to: number): string => {
+    const [a, b] = [from, to].map(n => reviewRound(execution, null, n)?.now ?? n)
+    return a === b ? `Round ${a}` : `Rounds ${a}–${b}`
+  }
   const renderOne = (one: typeof normalized[number]) => renderRound ? renderRound(one.round.n) : <FlowStepRow timeline={timeline} activity={Boolean(recent)} seatNames={seatNames} rowId={primary(one)?.id} rowKind={primary(one)?.kind}
     step={model.steps.find(step => step.id === one.step)
       ?? { id: one.step, kind: 'agent', name: wordOf(one.step), line: '', count: 1, agents: [] }}
     run={runOf(one)} faces={faces} faceTints={faceTints} now={now} subtitle={recent ? (() => {
       const record = rows.find(row => row.kind === 'round' && row.round === one.round.n)
-      return `Round ${one.round.n}${record?.asked != null && record.asked > 1 && record.answered != null ? ` · ${record.answered} of ${record.asked} complete` : ''}`
-    })() : `Round ${one.round.n}${timeline && roundFacts(one.round.n) ? ` · ${roundFacts(one.round.n)}` : ''}`}
+      return `${roundWords(execution, one.round.n)}${record?.asked != null && record.asked > 1 && record.answered != null ? ` · ${record.answered} of ${record.asked} complete` : ''}`
+    })() : `${roundWords(execution, one.round.n)}${timeline && roundFacts(one.round.n) ? ` · ${roundFacts(one.round.n)}` : ''}`}
     selected={step === one.step} onSelect={() => onSelect(select(one))} />
   if (recent) return <ListRows>{normalized.slice(-recent).map(one => <Fragment key={one.round.n}>{renderOne(one)}</Fragment>)}</ListRows>
   const taken = groupRunSteps(recent ? normalized.slice(-recent) : normalized).map(group => {
@@ -111,7 +117,7 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
     const row = <FlowStepRow timeline={timeline} seatNames={seatNames} repeated rowId={primary(group.at(-1)!)?.id} rowKind={primary(group.at(-1)!)?.kind} roundGroup={timeline ? first.round.n : undefined} step={model.steps.find(one => one.id === first.step)
       ?? { id: first.step, kind: 'agent', name: wordOf(first.step), line: '', count: 1, agents: [] }}
       run={{ ...runOf(first), runs: group.length }} now={now} faces={faces} faceTints={faceTints}
-      subtitle={`Rounds ${first.round.n}–${group.at(-1)!.round.n}`} selected={step === first.step} onSelect={timeline ? () => onSelect(select(group.at(-1)!)) : toggle} />
+      subtitle={roundSpan(first.round.n, group.at(-1)!.round.n)} selected={step === first.step} onSelect={timeline ? () => onSelect(select(group.at(-1)!)) : toggle} />
     if (timeline) return <Fragment key={first.round.n}>{row}</Fragment>
     return renderRound ? <Fragment key={first.round.n}>
       <TimelineItem section state="done" title={null} data-round-group={first.round.n} data-expanded={open}>{row}</TimelineItem>

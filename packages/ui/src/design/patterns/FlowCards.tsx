@@ -95,11 +95,21 @@ export const FlowMiniGraph = ({ policy, empty = false, previewSize = 'compact' }
   const under = layout.edges.some(edge => { const a = grid.cells.get(edge.from), b = grid.cells.get(edge.to); return a && b && a.row === rowsOf - 1 && b.row === rowsOf - 1 && edge.from !== edge.to && b.pos <= a.pos })
   const stepH = rowsOf <= 2 ? geometry.stepH : geometry.stepH - 8, rowGap = rowsOf === 2 ? geometry.rowGap : rowsOf > 2 ? geometry.rowGap / 2 : 0
   const selfRoom = selfs ? geometry.selfOut : 0
-  const stepW = Math.max(geometry.minW, Math.min(geometry.stepW, Math.floor((geometry.width - geometry.inset * 2 - selfRoom - span * geometry.gap) / (span + 1))))
-  const pitch = stepW + geometry.gap
+  // Every step takes the width its longest name needs, up to what the row has room for: a fixed
+  // width cut "Competitor" off with room to spare around the drawing. The gaps narrow first.
+  const want = Math.ceil(geometry.chrome + Math.max(...model.steps.map(step => step.name.length)) * geometry.charW)
+  const room = (gap: number): number => Math.floor((geometry.width - geometry.inset * 2 - selfRoom - span * gap) / (span + 1))
+  const gap = span > 0 && room(geometry.gap) < want
+    ? Math.max(geometry.minGap, Math.floor((geometry.width - geometry.inset * 2 - selfRoom - (span + 1) * want) / span)) : geometry.gap
+  const stepW = Math.max(geometry.minW, Math.min(Math.max(geometry.stepW, want), room(gap)))
+  const pitch = stepW + gap
   const topClear = over ? lift * 0.75 : 0, bottomClear = under ? lift * 0.75 : 0
-  const totalW = span * pitch + stepW + selfRoom, totalH = topClear + rowsOf * stepH + (rowsOf - 1) * rowGap + bottomClear
-  const left = (geometry.width - totalW) / 2, top = (geometry.height - totalH) / 2 + topClear
+  const core = rowsOf * stepH + (rowsOf - 1) * rowGap
+  const totalW = span * pitch + stepW + selfRoom, totalH = topClear + core + bottomClear
+  // The steps sit on the thumbnail's centre line, so every card's row of steps is level with its
+  // neighbours'; a loop's bow uses the margin above or below, and moves them only when it does not fit.
+  const margin = (geometry.height - core) / 2
+  const left = (geometry.width - totalW) / 2, top = margin >= Math.max(topClear, bottomClear) ? margin : (geometry.height - totalH) / 2 + topClear
   const fit = Math.min(1, (geometry.width - geometry.inset * 2) / totalW, (geometry.height - geometry.inset * 2) / totalH)
   const cells = new Map([...grid.cells].map(([id, cell]) => {
     const x = left + cell.pos * pitch, y = top + cell.row * (stepH + rowGap)
@@ -141,8 +151,10 @@ export const FlowMiniGraph = ({ policy, empty = false, previewSize = 'compact' }
 const miniMarks = { agent: AgentIcon, person: UserIcon, check: TerminalIcon }
 
 /** The thumbnail's fixed geometry, in its own 320 × 72 viewport. */
-const MINI = { width: 320, height: 72, inset: 4, stepW: 84, minW: 40, stepH: 24, gap: 24, rowGap: 16, lift: 12, head: 4, selfOut: 10 } as const
-const LARGE_MINI = { ...MINI, width: 448, height: 80, stepW: 128, minW: 64, stepH: 44 } as const
+const MINI = { width: 320, height: 72, inset: 4, stepW: 84, minW: 40, stepH: 24, gap: 24, minGap: 14, rowGap: 16, lift: 12, head: 4, selfOut: 10,
+  /** A label's frame (padding, mark and gap) and the width of one of its characters, in viewport units. */
+  chrome: 32, charW: 6.4 } as const
+const LARGE_MINI = { ...MINI, width: 448, height: 80, stepW: 128, minW: 64, stepH: 44, chrome: 54, charW: 7.6 } as const
 
 interface MiniCell { readonly col: number; readonly row: number; readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly cx: number; readonly cy: number }
 

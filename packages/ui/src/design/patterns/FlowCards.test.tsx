@@ -586,3 +586,19 @@ it('keeps all ten shipped gallery policies and their routes inside the roomy pos
     expect(host.querySelectorAll('[data-step]')).toHaveLength(policy.roles.length)
   }
 })
+
+it('gives a step the width its name needs when the row has room, and keeps every card’s steps on one level', () => {
+  const boxes = () => [...host.querySelectorAll('[data-step] > rect')].map(rect => ({ y: Number(rect.getAttribute('y')), w: Number(rect.getAttribute('width')) }))
+  // Three steps whose longest name a fixed 84-unit step cut off.
+  const contest = flowOf(3)
+  const named: FlowPolicy = { ...contest, roles: contest.roles.map((role, index) => ({ ...role, id: ['competitor', 'judge', 'referee'][index]! })),
+    seed: { role: 'competitor', title: 'Go' },
+    rules: [{ id: 'a', on: 'competitor', then: { role: 'judge', title: 'Judge' } }, { id: 'b', on: 'judge', then: { role: 'referee', title: 'Decide' } }] }
+  act(() => root.render(<design.FlowMiniGraph policy={named} />))
+  expect(boxes()[0]!.w).toBeGreaterThan(84)
+  const plain = boxes()[0]!.y
+  // A loop back under the row does not lift the row off the line its neighbours' rows sit on.
+  act(() => root.render(<design.FlowMiniGraph policy={flowOf(3, [['s1', 's0']])} />))
+  expect(host.querySelector('[data-kind="loop"]')).not.toBeNull()
+  expect(boxes()[0]!.y).toBe(plain)
+})

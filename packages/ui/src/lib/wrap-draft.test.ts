@@ -49,3 +49,18 @@ it('keeps unknown picks unknown when the evidence is unavailable', () => {
   expect(draft.notKept.size).toBe(0)
   expect(draft.summary).not.toMatch(/Merged|Kept|Not kept/)
 })
+
+it('does not offer an agent’s card as Finished when its Run stopped short and waits on the person', () => {
+  const { input, view } = teamWordsFixture()
+  const execution = { ...input.execution, state: 'stalled' as const, end: { kind: 'budget' as const, which: 'rounds' as const, used: 3 } }
+  const people = new Set(execution.document.format === 'agents' ? execution.document.flow.roles.filter(one => one.kind === 'person').map(one => one.id) : [])
+  const agentDone = view.board.intents.filter(card => card.state === 'done' && execution.rounds.some(round => !people.has(round.role) && round.cards.includes(card.id)))
+  expect(agentDone.length).toBeGreaterThan(0)
+  const draft = wrapDraft(view, execution, undefined)
+  expect(draft.interrupted).toBe('Round budget reached')
+  for (const card of agentDone) expect(draft.cards.get(card.id)?.resolution).toBeNull()
+  // The same cards are Finished once the Run reached its end.
+  const settled = wrapDraft(view, { ...input.execution, state: 'settled', end: { kind: 'complete' } }, undefined)
+  expect(settled.interrupted).toBeNull()
+  for (const card of agentDone) expect(settled.cards.get(card.id)?.resolution).toBe('finished')
+})

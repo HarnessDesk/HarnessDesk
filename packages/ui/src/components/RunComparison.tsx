@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { BoardEvidence, FlowExecution, FlowSeat, RuntimeInfo } from '@harnessdesk/protocol'
+import { endedOnPersonAnswer, type BoardEvidence, type FlowExecution, type FlowSeat, type RuntimeInfo } from '@harnessdesk/protocol'
 import { Button, Chip, CodeText, Dialog, FormStack, InlineParts, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text, ToolFold } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppStore } from '../state/store'
@@ -82,6 +82,7 @@ const readWords = (value: SourceRead) => value === 'reading' ? 'Reading saved in
 const valueOf = (source: SourceRead, key: string) => typeof source === 'string' ? readWords(source)
   : Object.hasOwn(source.vars, key) ? source.vars[key] || '(empty)' : 'Not set'
 const stateOf = (run: FlowExecution) => run.end?.kind === 'complete' ? 'Completed'
+  : endedOnPersonAnswer(run) ? 'Stopped at your answer'
   : run.end?.kind === 'unrouted' || run.end?.kind === 'budget' ? 'Needs you'
   : ({ running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' } as const)[run.state]
 const baseOf = (run: FlowExecution) => run.base

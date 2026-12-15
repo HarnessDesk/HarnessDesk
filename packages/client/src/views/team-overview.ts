@@ -261,9 +261,14 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     const busy = session ? isBusy(session) : activity?.state === 'working'
     const moved = seat.record.closed?.why === 'limit'
     const stuck = moved ? null : seat.stuck ?? null
+    const held = input.cards.filter(one => ownerOf(one)?.record.id === seat.record.id)
+    // Its card answered and its Run ended: the turn's last words are not work, so
+    // the seat does not say Working under a Run that already says it stopped.
+    const answered = !card && held.length > 0 && held.every(one => one.state === 'done') &&
+      execution !== null && execution.state !== 'running'
     const state: SeatState = moved ? 'idle' : waiting || blocked || seat.paused || stuck ? 'needs-you'
       : seat.unreadSince !== null ? 'unread'
-        : busy || card?.state === 'claimed' ? 'working' : 'idle'
+        : (busy && !answered) || card?.state === 'claimed' ? 'working' : 'idle'
     const round = [...rounds].reverse().find((one) => card ? one.cards.includes(card.id) : one.seats.includes(seat.record.id))
     const dependencies = card?.blockedBy === 'graph' ? card.dependsOn.filter((id) => {
       const dependency = input.cards.find((one) => one.id === id)
@@ -272,7 +277,6 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       return dependency !== undefined && dependency.state !== 'done'
     }) : []
     const latest = session ? inFlightItem(session) : undefined
-    const held = input.cards.filter(one => ownerOf(one)?.record.id === seat.record.id)
     const done = moved || (state === 'idle' && held.length > 0 && held.every(one => one.state === 'done'))
     const turns = session?.turns.filter(one => typeof one.startedAt === 'number'
       ? one.startedAt >= seat.record.openedAt

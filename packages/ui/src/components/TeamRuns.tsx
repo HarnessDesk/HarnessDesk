@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FindingRunView, FlowExecution, TriggerGoalStatus, TriggerPreferences, TriggerView } from '@harnessdesk/protocol'
+import { endedOnPersonAnswer, type FindingRunView, type FlowExecution, type TriggerGoalStatus, type TriggerPreferences, type TriggerView } from '@harnessdesk/protocol'
 import { ActionError, Button, Chip, EmptyState, Menu, MenuLabel, MenuToggle, SummaryItem, SummaryList, PanelFilter, PanelFooter, PaneColumn, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
 import { elapsedSince } from '../lib/clock'
 import { formatMeterUsd, originSubject, triggerGroupingWords } from '../lib/intake'
@@ -78,7 +78,7 @@ export const teamTriggerLabel = (status: TriggerGoalStatus | null, view: Trigger
   return compact ? 'Trigger' : 'Project trigger'
 }
 
-const stateOf = (run: FlowExecution) => run.state === 'stalled' || run.end?.kind === 'budget' || run.end?.kind === 'unrouted'
+const stateOf = (run: FlowExecution) => endedOnPersonAnswer(run) ? 'Stopped' : run.state === 'stalled' || run.end?.kind === 'budget' || run.end?.kind === 'unrouted'
   ? 'Needs you' : run.state === 'settled' ? 'Settled' : run.state === 'stopped' ? 'Stopped' : 'Running'
 
 /** The Team's recorded Runs; opening one retains this page and its filters. */

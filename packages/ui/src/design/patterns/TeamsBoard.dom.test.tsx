@@ -23,3 +23,14 @@ it('keeps the Teams card element order, slots and description wiring', () => {
  expect(button.querySelector('[data-slot="team-age"]')?.textContent).toBe('2h')
  expect(button.getAttribute('aria-describedby')?.split(' ').map(id=>host.querySelector(`[id="${id}"]`)?.textContent)).toEqual(['Review · working','Choose a target','storefront·2h'])
 })
+
+it('keeps a flag, a path or a code name whole in a Team’s title, and leaves words and long tokens free to wrap', () => {
+ const host=document.createElement('div')
+ host.innerHTML=renderToStaticMarkup(<TeamsBoardCard id="one" title="Add a --since flag to src/tally.ts for well-known max_rounds" brief="" summary="" path={[]} project="p" age="1h" open={()=>{}}/>)
+ const whole=[...host.querySelectorAll('[data-slot="code-token"]')].map(one=>one.textContent)
+ expect(whole).toEqual(['--since','src/tally.ts','max_rounds'])
+ expect(host.querySelector('[data-slot="team-title"]')?.textContent).toBe('Add a --since flag to src/tally.ts for well-known max_rounds')
+ const long=document.createElement('div')
+ long.innerHTML=renderToStaticMarkup(<TeamsBoardCard id="two" title={`Read --${'x'.repeat(40)}`} brief="" summary="" path={[]} project="p" age="1h" open={()=>{}}/>)
+ expect(long.querySelector('[data-slot="code-token"]')).toBeNull()
+})

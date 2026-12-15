@@ -581,3 +581,19 @@ it('stops its drawing where a floating rail begins, so no step is fitted under t
   const graph = container.querySelector<HTMLElement>('[data-slot="flow-graph"]')!
   expect(graph.getAttribute('style')).toContain('--frame-rail-cover')
 })
+
+it('labels a loop two rules share by the outcome that took it in a Run', async () => {
+  const flow = policy([agent('write', 'edit'), agent('review'), person('you', ['merged', 'dropped'])], [
+    rule('review-it', 'write', 'review'),
+    rule('fix-again', 'review', 'write', ['request-changes']),
+    { id: 'fix-open', on: 'review', when: { every: ['approve'], findings: 'open' }, then: { role: 'write', title: 'Answer the open findings' } },
+    rule('hand-over', 'review', 'you', ['approve']),
+  ])
+  const model = flowModel(flow)
+  await act(async () => root.render(<FlowGraph model={model} />))
+  expect(container.textContent).toContain('request-changes / approve + findings left open')
+  const overlay = { steps: new Map(), rules: new Map([['fix-open', { count: 1, current: true }]]) }
+  await act(async () => root.render(<FlowGraph model={model} overlay={overlay} />))
+  const loop = container.querySelector('[data-flow-edge-id="review>write"]')!
+  expect(loop.textContent).toBe('approve + findings left open ×1')
+})

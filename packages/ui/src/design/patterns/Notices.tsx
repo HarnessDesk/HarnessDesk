@@ -624,6 +624,8 @@ export interface InboxWaiting {
   readonly title: string
   /** Where it is: a project's name. */
   readonly place?: string
+  /** Why it waits, in words: a fact that varies from row to row. */
+  readonly detail?: string
   readonly onOpen?: () => void
 }
 

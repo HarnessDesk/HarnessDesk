@@ -1170,6 +1170,8 @@ export interface LeadDeskItem {
   readonly title: string
   readonly project: string | null
   readonly state: 'running' | 'needs-you' | 'idle'
+  /** The host's stage reason slug for why it waits (`worker-approval`, `failed`, `needs-you`, `stopped`…); absent on older desks. */
+  readonly reason?: string
   /** For a Team: when its work last changed, its own edits or any card's. */
   readonly updatedAt: number
   readonly kind: 'chat' | 'team'

@@ -166,13 +166,15 @@ describe('runTimeline', () => {
     const changed = { ...evidence, cards: evidence.cards.map(one => ({ ...one, facts: one.facts.map(view => ({ ...view, record: { ...view.record, fact: { ...view.record.fact, run: 'another command' } } })) })) } as BoardEvidence
     assert.equal(runTimeline({ execution, cards: [card({ state: 'done' })], evidence: changed }).rows.find(row => row.kind === 'check')?.status, 'Result unavailable')
   })
-  it('shows a person step waiting and preserves the host reason for an unrouted outcome', () => {
+  it('shows a person step waiting and tells the person’s own unrouted answer as the Run story does', () => {
     const execution = run({ state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'no-pr' }, reason: 'The landing check answered no-pr; no rule continues from it', rounds: [{ ...run().rounds[0]!, role: 'person' }] })
     const model = runTimeline({ execution, cards: [card({ state: 'done', claim: null, outcome: 'no-pr' })] })
-    assert.equal(model.header.needsYou, true)
+    // The person's answer stopped it: a decision made, not a question still waiting on them.
+    assert.equal(model.header.needsYou, false)
     assert.equal(model.rows.find(row => row.kind === 'person')?.status, 'No pr')
     assert.partialDeepStrictEqual(runTimeline({ execution: run({ rounds: [{ ...run().rounds[0]!, role: 'person' }] }), cards: [card({ state: 'open', claim: null })] }).rows.find(row => row.kind === 'person'), { status: 'Needs you', attention: true })
-    assert.partialDeepStrictEqual(model.rows.at(-1), { title: 'Ended without a next step', detail: execution.reason })
+    assert.partialDeepStrictEqual(model.rows.at(-1), { title: 'You answered no-pr',
+      detail: 'The Run stopped at your answer on Person, so Verify was not reached. Wrap the Team, or Run again with a changed task.' })
   })
 })
 

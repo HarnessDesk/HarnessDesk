@@ -13,7 +13,7 @@ export interface LeadInboxItem {
   readonly kind: LeadInboxKind
   /** Untrusted titles (a chat's, a Team's sentence) are scrubbed by the desk and drawn as plain text. */
   readonly title: string
-  /** For `lead`, the host's `stageReason` slug, never model text; for a notice, its body; for a Team, why it waits (scrubbed). */
+  /** For `lead` and a chat, the host's `stageReason` slug, never model text; for a notice, its body; for a Team, why it waits in one scrubbed sentence, else its slug. */
   readonly detail?: string
   /** A project's folder name, never a path. */
   readonly project?: string

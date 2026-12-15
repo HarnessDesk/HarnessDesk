@@ -154,8 +154,13 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
   })
   const edges = layout.edges.map(edge => {
     const count = edge.rules.reduce((sum, id) => sum + (overlay?.rules.get(id)?.count ?? 0), 0)
+    // A line two rules share says, in a Run, only the outcome that took it:
+    // "approve + findings left open", not every word that could have.
+    const taken = edge.rules.filter(id => (overlay?.rules.get(id)?.count ?? 0) > 0)
+    const words = taken.length > 0 && taken.length < edge.rules.length
+      ? [...new Set(taken.flatMap(id => model.rules.find(rule => rule.id === id)?.word ?? []))].join(' / ') : ''
     return { id: edge.id, selected: selectedRule != null && edge.rules.includes(selectedRule), source: edge.from, target: edge.to, loop: edge.kind === 'loop',
-      label: edge.label ? `${edge.label.text}${edge.kind === 'loop' && count ? ` ×${count}` : ''}` : undefined,
+      label: edge.label ? `${words || edge.label.text}${edge.kind === 'loop' && count ? ` ×${count}` : ''}` : undefined,
       state: overlay ? count ? 'travelled' as const : 'future' as const : undefined,
       current: edge.rules.some(id => overlay?.rules.get(id)?.current),
     }

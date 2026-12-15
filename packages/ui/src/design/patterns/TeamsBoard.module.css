@@ -25,6 +25,10 @@
 }
 .cards { display: flex; flex-direction: column; gap: var(--hd-space-2); }
 .cards[hidden] { display: none; }
+.token {
+ white-space: nowrap;
+}
+
 .title {
  display: -webkit-box;
  -webkit-box-orient: vertical;

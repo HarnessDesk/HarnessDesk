@@ -88,15 +88,15 @@ export const FindingDetail = ({
     .sort(([left], [right]) => left.localeCompare(right))))
   /**
    * A person's still-unsent reason for "Decide it yourself" (#1089), held
-   * here rather than inside `PersonVerdict`. `PersonVerdict` is only rendered
-   * while `decide` is truthy (`{decide && <PersonVerdict/>}` below); nothing
+   * here rather than beside the decision. The decision is only offered
+   * while `decide` is truthy (`usePersonVerdict` below); nothing
    * observed in the real store ever makes an already-loaded `decide` blink
    * false and back — `flowExecutions` and `findingRuns` are only ever added
    * to, and a live push keeps a Goal's cached run views in place while it
    * refetches (#1090's review). Keeping the draft here anyway is defensive:
    * `FindingDetail` itself does not remount for as long as this exact
    * finding's dialog stays open (see `key={finding}` below), so a reason
-   * cannot be lost to a `PersonVerdict` remount from any cause this file does
+   * cannot be lost to a remount of the decision from any cause this file does
    * not yet know about, and it can never survive onto a different finding.
    */
   const [why, setWhy] = useState('')
@@ -135,11 +135,23 @@ export const FindingDetail = ({
   }
 
   const title = read.kind === 'ready' ? (read.page.finding.title.trim() || read.page.finding.id) : 'Finding'
+  const verdict = usePersonVerdict({
+    goal, view: read.kind === 'ready' ? read.page.finding : null, run: decide ?? null, afterRun: verdictAfterRun, why,
+    onDecided: () => { setWhy(''); setGeneration((one) => one + 1) },
+  })
 
   return (
     // Keyed by `finding`: a defensive floor under the lifted `why` state above — a
     // draft can never survive a swap to a different finding's dialog, whatever else changes.
-    <Dialog key={finding} title={title} onClose={onClose} size="lg" tall>
+    <Dialog key={finding} title={title} onClose={onClose} size="lg" tall
+      // The decision stays in reach in the footer, however long the history above it runs.
+      footer={verdict && (verdict.repaired ? <>
+        <Button variant="default" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Accept the repair', 'repaired')}>{verdict.pending === 'Accept the repair' ? 'Working…' : 'Accept the repair'}</Button>
+        <Button variant="outline" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Reject the repair', 'open')}>{verdict.pending === 'Reject the repair' ? 'Working…' : 'Reject the repair'}</Button>
+        <Button variant="outline" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Withdraw it', 'withdrawn')}>{verdict.pending === 'Withdraw it' ? 'Working…' : 'Withdraw it'}</Button>
+      </> : (
+        <Button variant="default" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Withdraw it', 'withdrawn')}>{verdict.pending === 'Withdraw it' ? 'Working…' : 'Withdraw it'}</Button>
+      ))}>
       {read.kind === 'loading' && <Text role="muted">Reading this finding…</Text>}
       {read.kind === 'error' && <Banner tone="danger" title="This finding could not be read">{read.message}</Banner>}
       {read.kind === 'ready' && (() => {
@@ -150,6 +162,9 @@ export const FindingDetail = ({
         return (
           <>
             {problem && <Banner tone="warning" title="This history cannot be shown as complete">{problem}</Banner>}
+            {view.inactiveReason && <Text role="muted">{view.inactiveReason}</Text>}
+            <Markdown text={view.body} />
+            {verdict && <VerdictFields verdict={verdict} why={why} setWhy={setWhy} />}
             <KeyValue>
               <KeyValueRow label="Id"><CodeText>{view.id}</CodeText></KeyValueRow>
               <KeyValueRow label="Category">{CATEGORY_WORDS[view.category] ?? view.category}</KeyValueRow>
@@ -160,8 +175,6 @@ export const FindingDetail = ({
                 <KeyValueRow label="Location" kind="path">{`${view.anchor.path}:${view.anchor.line}`}</KeyValueRow>
               )}
             </KeyValue>
-            {view.inactiveReason && <Text role="muted">{view.inactiveReason}</Text>}
-            <Markdown text={view.body} />
             {/* Only once there is a later event, or more of them to read: a named
                 group with nothing under it reads as a history that failed to load. */}
             {(later.length > 0 || read.page.next) && (
@@ -199,13 +212,6 @@ export const FindingDetail = ({
             <Fieldset legend="Raised by">
               {seat ? <SeatRecordView seat={seat} presentation="content" /> : <Text role="muted">This Seat is unavailable.</Text>}
             </Fieldset>
-            {decide && (
-              <PersonVerdict
-                goal={goal} view={view} run={decide} afterRun={verdictAfterRun}
-                why={why} setWhy={setWhy}
-                onDecided={() => { setWhy(''); setGeneration((one) => one + 1) }}
-              />
-            )}
           </>
         )
       })()}
@@ -220,28 +226,38 @@ export const FindingDetail = ({
  * only once one has been claimed. Bound to the run view the person read, so
  * a run that moved on refuses it rather than applying it to something else.
  */
-const PersonVerdict = ({ goal, view, run, afterRun, why, setWhy, onDecided }: {
+interface Verdict {
+  readonly refusal: string | null
+  readonly pending: string | null
+  readonly error: string | null
+  /** A repair has been claimed, so it can be accepted or rejected as well as withdrawn. */
+  readonly repaired: boolean
+  /** Refused, or a decision already on its way. */
+  readonly blocked: boolean
+  readonly choose: (label: string, state: 'open' | 'repaired' | 'withdrawn') => Promise<void>
+}
+
+const usePersonVerdict = ({ goal, view, run, afterRun, why, onDecided }: {
   readonly goal: string
-  readonly view: FindingView
-  readonly run: FindingRunView
+  readonly view: FindingView | null
+  readonly run: FindingRunView | null
   readonly afterRun: boolean
-  /** The reason as typed so far, and how to change it — owned by `FindingDetail` (#1089), which does not remount when this component briefly does. */
+  /** The reason as typed so far — owned by `FindingDetail` (#1089). */
   readonly why: string
-  readonly setWhy: (value: string) => void
   readonly onDecided: () => void
-}) => {
+}): Verdict | null => {
   const store = useStore()
   /* The run view this was handed says whether the Goal was open when it was read; a Run that ends wraps its Team,
      even under a person who is deciding one of its findings, so only the Team can say it is open now (#1317). */
   const record = useSnapshotSelector((snapshot) => isRecord(snapshot.goals.get(goal)))
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  if (view.lifecycle.confirmed || view.restored || view.problem !== null) return null
+  // A refusal shown for one finding is never left standing over another's.
+  const shown = view?.id ?? null
+  useEffect(() => { setError(null) }, [shown])
+  if (!view || !run || view.lifecycle.confirmed || view.restored || view.problem !== null) return null
   const refusal = (afterRun ? null : run.undecidable) ?? (record ? RECORD_REASON : null) ??
     (view.origin.run !== run.run && view.origin.goal === goal ? 'This finding belongs to an earlier run on this Team.' : null)
-  const choices: readonly { readonly label: string; readonly state: 'open' | 'repaired' | 'withdrawn' }[] = view.lifecycle.state === 'repaired'
-    ? [{ label: 'Accept the repair', state: 'repaired' }, { label: 'Reject the repair', state: 'open' }, { label: 'Withdraw it', state: 'withdrawn' }]
-    : [{ label: 'Withdraw it', state: 'withdrawn' }]
   const choose = async (label: string, state: 'open' | 'repaired' | 'withdrawn'): Promise<void> => {
     if (pending || refusal) return
     const reason = why.trim()
@@ -261,25 +277,15 @@ const PersonVerdict = ({ goal, view, run, afterRun, why, setWhy, onDecided }: {
       setPending(null)
     }
   }
-  return (
-    <Fieldset legend="Decide it yourself">
-      {refusal && <Note>{refusal}</Note>}
-      <Textarea aria-label="Why" value={why} disabled={refusal !== null || pending !== null} onChange={(event) => setWhy(event.target.value)} placeholder="Say why you are deciding this rather than a reviewer." />
-      {error && <Banner tone="danger" title="This decision could not be recorded">{error}</Banner>}
-      <span className="flex gap-2">
-        {choices.map((choice) => (
-          <Button
-            key={choice.label}
-            size="sm"
-            variant={choice.state === 'withdrawn' ? 'outline' : 'default'}
-            disabled={refusal !== null || pending !== null}
-            title={refusal ?? undefined}
-            onClick={() => void choose(choice.label, choice.state)}
-          >
-            {pending === choice.label ? 'Working…' : choice.label}
-          </Button>
-        ))}
-      </span>
-    </Fieldset>
-  )
+  return { refusal, pending, error, repaired: view.lifecycle.state === 'repaired', blocked: refusal !== null || pending !== null, choose }
 }
+
+/** The reason a person gives, beside the finding it answers. */
+const VerdictFields = ({ verdict, why, setWhy }: { readonly verdict: Verdict; readonly why: string; readonly setWhy: (value: string) => void }) => (
+  <Fieldset legend="Decide it yourself">
+    {verdict.refusal && <Note>{verdict.refusal}</Note>}
+    <Textarea aria-label="Why" value={why} disabled={verdict.refusal !== null || verdict.pending !== null} onChange={(event) => setWhy(event.target.value)} placeholder="Say why you are deciding this rather than a reviewer." />
+    {verdict.error && <Banner tone="danger" title="This decision could not be recorded">{verdict.error}</Banner>}
+  </Fieldset>
+)
+

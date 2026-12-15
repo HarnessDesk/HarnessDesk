@@ -2257,8 +2257,10 @@ it('keeps an unrouted settled Run’s reason once in the production Work need', 
   const { store } = rig([CLAUDE], undefined, { intents: [] }, GOAL, new Map([[execution.id, execution]]))
   await render(store)
   const run = container.querySelector('[data-slot="run-need"]')!
-  expect(run.textContent).toContain(reason)
-  expect(container.textContent?.split(reason)).toHaveLength(2)
+  const story = 'follows “revise”. Run again with a changed task, or decide the task yourself on the Board.'
+  expect(run.textContent).toContain('Card #2 answered revise')
+  expect(run.textContent).toContain(story)
+  expect(container.textContent?.split(story)).toHaveLength(2)
 })
 
 it('reads a retained claim as Stopping in Overview, the timeline and inspector after Stop', async () => {
@@ -3958,8 +3960,9 @@ it('an unrouted settled Run says Needs you once and keeps its Work need reason',
   const { store } = rig([], undefined, { members: [] }, GOAL, new Map([[execution.id, execution]]))
   await render(store)
   expect(container.querySelector('header [data-slot="dot"]')?.getAttribute('aria-label')).toBe('Needs you')
-  expect(container.querySelector('[data-slot="run-need"]')?.textContent).toContain('No rule follows no-pr.')
-  expect(container.textContent?.split('No rule follows no-pr.')).toHaveLength(2)
+  const story = 'Nothing in Build follows “no-pr”. Run again with a changed task, or decide the task yourself on the Board.'
+  expect(container.querySelector('[data-slot="run-need"]')?.textContent).toContain(story)
+  expect(container.textContent?.split(story)).toHaveLength(2)
   expect(container.querySelector('[aria-label="Run"] [data-slot="chip"]')).toBeNull()
 })
 

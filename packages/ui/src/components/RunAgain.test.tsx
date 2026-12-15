@@ -113,3 +113,26 @@ it('keeps independence confirmation while refreshing a redeemed token after a fa
     expect(onStarted).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-run' }))
   } finally { act(() => root.unmount()); container.remove() }
 })
+
+it('shows the task the Run is titled from in a field tall enough to read it whole', async () => {
+  const execution = runFixture('stopped').execution
+  const task = 'Add a --json output flag and a --since DATE filter to line-tally, with tests for both, and keep the old text output as it is.'
+  const flowDocument = { ...execution.document, flow: { ...execution.document.flow, seed: { ...execution.document.flow.seed, title: '{{task}}' },
+    inputs: [{ id: 'task', label: 'Task' }, { id: 'branch', label: 'Branch' }] } } as typeof execution.document
+  const dry: FlowPreview = { token: 'fresh-token', compiled: { document: flowDocument, bindings: [], problems: [] }, seats: [], commands: [], guards: [], messaging: 'board-only', problems: [] }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowGeneration: () => 0,
+    flowExecutionSource: vi.fn().mockResolvedValue({ source: 'saved-source', vars: { task, branch: 'main' } }),
+    flowCatalog: vi.fn().mockResolvedValue([]), agentsIn: vi.fn().mockResolvedValue([]), previewFlow: vi.fn().mockResolvedValue(dry), startFlowGoal: vi.fn(),
+  } as unknown as AppStore
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Retry" onStarted={() => {}} onClose={() => {}} /></StoreProvider>))
+    const field = (label: string) => [...document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')].find(one => one.textContent === label)?.control
+    expect(field('Task')?.tagName).toBe('TEXTAREA')
+    expect((field('Task') as HTMLTextAreaElement).value).toBe(task)
+    // A short value that is not the task keeps its one line.
+    expect(field('Branch')?.tagName).toBe('INPUT')
+  } finally { act(() => root.unmount()); container.remove() }
+})

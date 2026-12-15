@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import type { ReviewCandidate } from '@harnessdesk/protocol'
 
 import { builtinAgentRoot, builtinFlowRoot } from '../src/host.js'
-import { answer, board, claimed, cwdOf, desk, E2E, git, person, review, settled, shipped, start, TASK, whenChanged, write } from './fixtures/flow-host-evidence.js'
+import { answer, board, claimed, cwdOf, desk, E2E, execution, explained, git, person, review, settled, shipped, start, TASK, whenChanged, write } from './fixtures/flow-host-evidence.js'
 
 /*
  * The remaining shipped flows — `alignment`, `mechanical-contest` and
@@ -25,6 +25,22 @@ test('the alignment flow reaches its end', E2E, async (t) => {
   await person(d, run.goal, 'align', 'agreed')
   await write(d, (await claimed(d, run.goal, 'build', 1))[0]!, 'built')
   await settled(d, run.id)
+})
+
+test('the alignment flow sends a plan back with the person’s feedback, and ends on a disagree', E2E, async (t) => {
+  const d = await desk(t)
+  const run = await start(d, await shipped(d, 'alignment'), TASK)
+  await answer(d, (await claimed(d, run.goal, 'propose', 1))[0]!, 'agreed')
+  const align = await explained(d, run.goal, whenChanged(d, async () => (await board(d, run.goal)).find((one) => one.role === 'align' && one.state !== 'done') ?? null, 'the align card'))
+  await d.host.call('team/intent', { room: run.goal, id: align.id, action: 'done', outcome: 'revise', context: 'Split the importer from the parser.' })
+  const revised = (await claimed(d, run.goal, 'propose', 1))[0]!
+  assert.ok(revised.dependsOn.includes(align.id), 'the revised plan reads the feedback the person left on the align card')
+  assert.equal((await board(d, run.goal)).find((one) => one.id === align.id)?.handoff, 'Split the importer from the parser.')
+  await answer(d, revised, 'agreed')
+  await person(d, run.goal, 'align', 'disagree')
+  const ended = await whenChanged(d, async () => { const now = await execution(d, run.id); return now.state === 'running' ? null : now }, 'the run to end')
+  assert.equal(ended.end?.kind, 'unrouted')
+  assert.deepEqual(ended.rounds.map(one => one.role), ['propose', 'align', 'propose', 'align'])
 })
 
 test('the mechanical contest flow reaches its end', E2E, async (t) => {

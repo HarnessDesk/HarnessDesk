@@ -13,7 +13,8 @@ roles:
     independentOf: []
   align:
     kind: person
-    outcomes: [agreed, disagree]
+    # revise sends the plan back to its proposer with the person's feedback; disagree ends the Run there.
+    outcomes: [agreed, revise, disagree]
   build:
     kind: agent
     uses: [implementer]
@@ -29,9 +30,13 @@ rules:
     on: align
     when: { every: [agreed] }
     then: { role: build, title: "Build the agreed plan" }
+  - id: to-revise
+    on: align
+    when: { every: [revise] }
+    then: { role: propose, title: "Revise the plan with the feedback given" }
 messaging: board-only
 # How far a run may go before it stops for a person: closed rounds in all, and
 # closed rounds in a row that brought no new evidence. Raise it for longer loops.
-budget: { rounds: 3, without-progress: 2 }
+budget: { rounds: 7, without-progress: 2 }
 wait: 240
 layout: {"frontDoor":{"order":6,"contexts":["project"]}}

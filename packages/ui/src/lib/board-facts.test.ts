@@ -49,6 +49,19 @@ it('completed Flow obligations stay Ready while an unresolved failed check still
   expect(flowStepOf(intent({ id: 2, role: 'writer' }), undefined, [execution])).toBeNull()
 })
 
+it('the card a Run stopped on is the person’s to decide, until a later Run answers it', () => {
+  const card = intent({ role: 'propose', outcome: 'disagree' })
+  const ended = { id: 'run-1', goal: 'g', state: 'settled', startedAt: 10, end: { kind: 'unrouted', card: card.id, outcome: 'disagree' },
+    document: { format: 'agents', flow: { roles: [{ id: 'propose', kind: 'agent' }] } }, rounds: [{ role: 'propose', cards: [card.id] }] } as unknown as FlowExecution
+  const flowStep = flowStepOf(card, undefined, [ended])
+  expect(flowStep?.unrouted).toBe('disagree')
+  expect(place({ intent: card, flowStep })).toEqual({ column: 'needs', why: 'answered disagree; no step follows' })
+  const again = { ...ended, id: 'run-2', state: 'running', startedAt: 20, end: null, rounds: [{ role: 'propose', cards: [2] }] } as unknown as FlowExecution
+  const later = flowStepOf(card, undefined, [ended, again])
+  expect(later?.unrouted).toBeUndefined()
+  expect(place({ intent: card, flowStep: later })).toEqual({ column: 'ready', why: null })
+})
+
 describe('work that is not finished', () => {
   it('nobody has started is To do; its holder is on it is Working', () => {
     expect(place({ intent: intent({ state: 'open' }) })).toEqual({ column: 'todo', why: null })

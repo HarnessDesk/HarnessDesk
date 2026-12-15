@@ -175,7 +175,9 @@ it('keeps repeated rounds, future steps, their states and selection in shared st
     expect(container.querySelectorAll('[data-step-row]')).toHaveLength(5)
     expect(container.textContent).toContain('Taken')
     expect(container.textContent).toContain('Not reached')
-    expect(container.textContent).toContain('Round 4')
+    // Steps are counted in the review rounds the Run card counts: the second write opens round 2.
+    expect(container.textContent).toContain('Round 2')
+    expect(container.textContent).not.toContain('Round 4')
     expect(container.querySelector('[data-selected]')).toBeNull()
     expect(container.querySelector('[data-slot="inspector-footer"]')).toBeNull()
     const buttons = [...container.querySelectorAll('button')]
@@ -214,7 +216,7 @@ it('uses kind tiles and chips, toned outcomes, and trailing time and counts whil
     expect(rows[1]!.querySelector('[data-slot="flow-row-mark"] svg')).not.toBeNull()
     expect(rows[4]!.querySelector('[data-slot="icon-tile"]')).toBeNull()
     expect(rows[4]!.querySelector('[data-slot="flow-row-mark"] svg')).not.toBeNull()
-    expect(rows[1]!.querySelector('[data-slot="list-row-subtitle"]')?.textContent).toBe('Round 2')
+    expect(rows[1]!.querySelector('[data-slot="list-row-subtitle"]')?.textContent).toBe('Round 1')
     expect(rows[1]!.querySelector('[data-slot="list-row-trail"]')?.textContent).toContain('2 runs')
     expect(rows[1]!.querySelector('[data-slot="list-row-title"]')?.textContent).toContain('Check')
   } finally { act(() => root.unmount()) }

@@ -126,7 +126,8 @@ it('a Run that ended on an answer no step follows says the answer, not the card 
   reason:`"${title}" (#2) answered needs-changes; no rule continues from it, so this waits for you.`}}
  const item=teamBoardItem(ended)
  expect(item.column).toBe('needs-you')
- expect(item.status).toBe('Run ended without a next step')
+ // The status is the Run's own story, in the words its Work view uses.
+ expect(item.status).toBe('Reviewer answered needs-changes')
  expect(item.summary).toBe('Card #2 answered needs changes and no step follows that answer, so open the Team to run it again or change the card.')
  expect(item.summary).not.toContain(title)
 })
@@ -143,7 +144,7 @@ it('a Run the person stopped says what is left to do: run it again or wrap it', 
  const stopped={...one,execution:{...one.execution!,state:'stopped' as const,end:{kind:'stopped' as const,by:'person' as const},reason:'You stopped this Run. No further step starts.'}}
  const item=teamBoardItem(stopped)
  expect(item.column).toBe('needs-you')
- expect(item.status).toBe('You stopped the Run')
+ expect(item.status).toBe('Stopped by you')
  expect(item.summary.startsWith('Open the Team to run it again, or wrap it when you are done.')).toBe(true)
  expect(item.summary).not.toContain('You stopped this Run')
  if(left) expect(item.summary).toContain(`${left} unfinished`)
@@ -151,5 +152,5 @@ it('a Run the person stopped says what is left to do: run it again or wrap it', 
  expect(noted.summary).toContain('Your note: Waiting on the vendor to reply.')
  // A stop the desk made keeps its own reason.
  const desk=teamBoardItem({...stopped,execution:{...stopped.execution,end:{kind:'stopped' as const,by:'desk' as const},reason:'The desk stopped this Run: spend unconfirmed.'}})
- expect(desk).toMatchObject({status:'Run stopped',summary:'The desk stopped this Run: spend unconfirmed.'})
+ expect(desk).toMatchObject({status:'Stopped by the desk',summary:'The desk stopped this Run: spend unconfirmed.'})
 })

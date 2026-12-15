@@ -705,10 +705,39 @@ export const mergeAbort = async (
 export const verifyMerge = async (root: string, revision: string, expectedBranch: string): Promise<{ branch: string; commit: string }> =>
   withGitMutation(root, () => verifyMergeWithin(root, revision, expectedBranch))
 
-const verifyMergeWithin = async (root: string, revision: string, expectedBranch: string): Promise<{ branch: string; commit: string }> => {
+/** The worktree a local branch is checked out in, from git's own list; null when none has it. */
+const checkedOutIn = async (root: string, branch: string): Promise<string | null> => {
+  let path: string | null = null
+  for (const field of (await git(root, ['worktree', 'list', '--porcelain', '-z'])).split('\0')) {
+    if (field.startsWith('worktree ')) path = field.slice('worktree '.length)
+    else if (field === `branch refs/heads/${branch}`) return path
+  }
+  return null
+}
+
+/**
+ * The destination a person named: the branch checked out here, or a local
+ * branch that is not — the project's base branch, when the Team's own work
+ * sits on the branch checked out here and merging into that would change
+ * nothing.
+ */
+const destinationOf = async (root: string, expectedBranch: string): Promise<{ branch: string; checkedOut: boolean }> => {
   const branch = await currentBranch(root)
-  if (!branch || branch !== expectedBranch) throw new Error('The destination branch changed. Check Changes before verifying the merge.')
-  if (await concluding(root)) throw new Error('Conclude the current Git operation before verifying the merge.')
+  if (branch === expectedBranch) {
+    if (await concluding(root)) throw new Error('Conclude the current Git operation before verifying the merge.')
+    return { branch, checkedOut: true }
+  }
+  await checkBranchName(root, expectedBranch)
+  try {
+    await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${expectedBranch}^{commit}`])
+  } catch {
+    throw new Error(`There is no branch ${expectedBranch} here any more. Check Changes before merging.`)
+  }
+  return { branch: expectedBranch, checkedOut: false }
+}
+
+const verifyMergeWithin = async (root: string, revision: string, expectedBranch: string): Promise<{ branch: string; commit: string }> => {
+  const { branch } = await destinationOf(root, expectedBranch)
   const picked = await resolveCommitish(root, revision)
   const commit = await resolveCommitish(root, `refs/heads/${branch}`)
   try {
@@ -723,10 +752,42 @@ const verifyMergeWithin = async (root: string, revision: string, expectedBranch:
  * Preparation returns a synchronous live-state check, called immediately before Git writes.
  */
 export const mergeVerified = async (root: string, revision: string, expectedBranch: string, prepare: () => Promise<() => void>): Promise<{ branch: string; commit: string }> => withGitMutation(root, async () => {
+  const destination = await destinationOf(root, expectedBranch)
+  if (!destination.checkedOut) {
+    await fastForwardWithin(root, revision, destination.branch, prepare)
+    return verifyMergeWithin(root, revision, expectedBranch)
+  }
   const outcome = await mergeWithin(root, revision, expectedBranch, prepare)
   if (outcome.conflicts.length) throw new Error(outcome.summary)
   return verifyMergeWithin(root, revision, expectedBranch)
 })
+
+/**
+ * Moves a branch no checkout has to a commit that already contains it — the
+ * only merge that needs no working tree, so none is touched. A branch that
+ * has moved on is refused, never merged: that merge has conflicts to show,
+ * and only a checkout can show them.
+ */
+const fastForwardWithin = async (root: string, revision: string, branch: string, prepare: () => Promise<() => void>): Promise<void> => {
+  const elsewhere = await checkedOutIn(root, branch)
+  if (elsewhere) throw new Error(`${branch} is checked out in ${basename(elsewhere)}. Merge it there, then choose I merged it.`)
+  const picked = await resolveCommitish(root, revision)
+  const tip = await resolveCommitish(root, `refs/heads/${branch}`)
+  if (picked === tip) return
+  try {
+    await git(root, ['merge-base', '--is-ancestor', tip, picked])
+  } catch {
+    throw new Error(`${branch} has commits the picked attempt does not have, so it cannot simply move forward to it. Check out ${branch} in Changes, merge the attempt there, then choose I merged it.`)
+  }
+  const check = await prepare()
+  check()
+  try {
+    // The old tip is named, so a branch that moved since the read is refused by git itself.
+    await personGit(root, ['update-ref', '-m', `merge ${picked.slice(0, 7)}: fast-forward`, `refs/heads/${branch}`, picked, tip])
+  } catch (error) {
+    fail(`Could not move ${branch} forward`, error)
+  }
+}
 
 /**
  * Rebases the current branch onto a revision — and aborts itself on

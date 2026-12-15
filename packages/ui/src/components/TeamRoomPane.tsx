@@ -2,10 +2,12 @@ import { teamChangesUnavailable } from '../lib/team-changes'
 import { overviewAttention } from '../lib/overview-attention'
 import { readinessOfRuntime } from '../lib/readiness'
 import { strandedCards } from '../lib/stranded'
+import { teamRunStory } from '../lib/run-story'
 import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
 
 import {
+  endedOnPersonAnswer,
   flowStepOf,
   currentTurn,
   isBusy,
@@ -1022,7 +1024,7 @@ export const TeamRoomPane = ({
   // approval does, though the run's own record knows nothing of it — and a
   // Seat's usage-limit card waiting for its answer is such a card (#2317).
   const seatAsked = (seat: { readonly key: string }) => snapshot.seatCarryOn.get(String(seat.key))?.state === 'asked'
-  const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || roster.some(seatAsked) || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || flowExecution?.end?.kind === 'unrouted' || flowExecution?.end?.kind === 'budget' || seats.some(seatAsked)
+  const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || roster.some(seatAsked) || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || (flowExecution?.end?.kind === 'unrouted' && !endedOnPersonAnswer(flowExecution)) || flowExecution?.end?.kind === 'budget' || seats.some(seatAsked)
   // That question is answered on the seat's own card above the list, so the
   // list does not ask it a second time.
   // A claim nobody is working on says why and offers its card, never only "Review the Board": the peer list is the
@@ -1031,7 +1033,8 @@ export const TeamRoomPane = ({
     runtimes: snapshot.runtimes, readiness: info => readinessOfRuntime(info, snapshot),
     seats: [...goal.members, ...(goal.pastMembers ?? [])],
   }, peers ? claim => peers.some(peer => peer.here && peer.runtime === claim.runtime && peer.sessionId === claim.sessionId) : null) : []
-  const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})), stranded })
+  const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})), stranded,
+    run: flowExecution ? teamRunStory(flowExecution, intents, overview.run) : null })
     .filter(row => !(row.kind === 'seat' && seats.some(seat => seat.record.id === row.seat && seatAsked(seat))))
   // Compatibility Teams can have a live requester before a durable Seat record arrives.
   // It is the same request store the Room and each conversation answer.

@@ -850,6 +850,28 @@ test('the phone’s session counts and the Lead’s desk summary count the same 
   } finally { await f.done() }
 })
 
+test('the inbox lists what waits on the person by the board’s account, named, and says why', async () => {
+  const f = await fixture()
+  try {
+    // A Team that finished is Ready to wrap on the Teams board, not something that waits on the person.
+    f.teams = [team('finished', { activity: 'ready-to-wrap' }), team('asking', { sentence: 'Approve the plan', activity: 'needs-you' })]
+    f.index.upsert(summary('untitled', { title: undefined, preview: 'Read the README and list its sections' }), { archived: false })
+    f.index.upsert(summary('bare', { title: undefined, preview: undefined }), { archived: false })
+    f.live = [
+      { runtime: agent, id: sessionId('untitled'), running: false, waiting: true, cost: null },
+      { runtime: agent, id: sessionId('bare'), running: false, waiting: false, failed: true, cost: null },
+    ]
+    const result = await f.workspace.deskSummary({})
+    assert.deepEqual(result.needsYou.map(item => [item.id, item.title, item.reason]).sort(), [
+      ['asking', 'Approve the plan', 'needs-you'],
+      [`${agent}:bare`, 'Fake Agent conversation', 'failed'],
+      [`${agent}:untitled`, 'Read the README and list its sections', 'worker-approval'],
+    ])
+    assert.equal(result.needsYou.some(item => item.id === 'finished'), false)
+    assert.equal(result.needsYou.some(item => item.title === 'Untitled'), false)
+  } finally { await f.done() }
+})
+
 test('Lead summary counts every project, keeps old attention items, and bounds only recents', async () => {
   const f = await fixture()
   try {
@@ -877,7 +899,7 @@ test('Lead summary counts every project, keeps old attention items, and bounds o
     ])
     assert.equal(result.recent.length, 2)
     assert.equal(result.olderCount, 29)
-    assert.deepEqual(result.needsYou, [{ id: 'old-team', title: 'Ship the importer', project: 'beta', state: 'needs-you', kind: 'team', updatedAt: NOW - 1000 * HOUR }])
+    assert.deepEqual(result.needsYou, [{ id: 'old-team', title: 'Ship the importer', project: 'beta', state: 'needs-you', reason: 'needs-you', kind: 'team', updatedAt: NOW - 1000 * HOUR }])
     assert.ok(result.recent[0].updatedAt >= result.recent[1].updatedAt)
     assert.equal((await summarize!.call(f.workspace, {})).recent.length, 8)
     assert.equal((await summarize!.call(f.workspace, { limit: 100 })).recent.length, 20)

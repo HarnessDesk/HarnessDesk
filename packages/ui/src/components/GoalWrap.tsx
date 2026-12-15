@@ -106,6 +106,7 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
     >
       {preview ? <GoalReceiptView receipt={preview.receipt} root={view.goal.root} /> : (
         <FormStack>
+          {initial.interrupted && <Note>{`The Run stopped short (${initial.interrupted}), so its agents’ cards are not marked Finished for you. Choose what each one became.`}</Note>}
           <Field label="What finished">
             {(control) => <Textarea {...control} aria-label="What finished" autoFocus disabled={busy} value={draft.summary} onChange={(event) => {
               const summary = event.target.value

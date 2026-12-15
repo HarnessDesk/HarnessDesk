@@ -416,6 +416,45 @@ type BoardCardProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   actions?: React.ReactNode
 }
 
+/**
+ * The note, clamped at two lines — and, when the clamp hides some of it, a
+ * Show all that opens the rest in place. Hover alone was the only way to
+ * the third line, and a click on the card did nothing, so a reader with the
+ * pointer already on it had no way to read why (blind test, 2026-12-15).
+ */
+const BoardCardNote = ({ note }: { readonly note: React.ReactNode }) => {
+  const ref = useRef<HTMLParagraphElement>(null)
+  const [clipped, setClipped] = useState(false)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const node = ref.current
+    if (!node || open) return
+    const measure = (): void => setClipped(node.scrollHeight > node.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [note, open])
+  return (
+    <>
+      <p
+        ref={ref}
+        data-slot="board-card-note"
+        className={cn(!open && 'line-clamp-2', 'text-xs leading-(--hd-line-sm) break-words text-(--hd-muted-foreground)')}
+        {...(typeof note === 'string' && !open ? { title: note } : {})}
+      >
+        {note}
+      </p>
+      {(clipped || open) && (
+        <Button variant="link" size="inline" className="self-start text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Show less' : 'Show all'}
+        </Button>
+      )}
+    </>
+  )
+}
+
 const BoardCard = ({
   className,
   title,
@@ -471,12 +510,7 @@ const BoardCard = ({
              reason is three lines long was showing two of them and no way to
              the third, which is the trip to the channel this line exists to
              save. */
-          <p
-            className="line-clamp-2 text-xs leading-(--hd-line-sm) break-words text-(--hd-muted-foreground)"
-            {...(typeof note === 'string' ? { title: note } : {})}
-          >
-            {note}
-          </p>
+          <BoardCardNote note={note} />
         )}
       </div>
       {owner}

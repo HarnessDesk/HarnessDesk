@@ -23,7 +23,7 @@ export const InboxMenu = ({ messages, waiting = [], needs = waiting.length, onOp
     <MenuLabel>Inbox{unread ? ` · ${unread} new` : ''}</MenuLabel>
     {waiting.length > 0 && <>
       <MenuLabel>{`Needs you · ${needs}`}</MenuLabel>
-      {waiting.map(item => <MenuItem key={item.id} label={item.title} value={item.place} onSelect={() => item.onOpen?.()} />)}
+      {waiting.map(item => <MenuItem key={item.id} label={item.title} hint={item.detail} value={item.place} onSelect={() => item.onOpen?.()} />)}
       {messages.length > 0 && <MenuSeparator />}
     </>}
     {messages.length === 0 && waiting.length === 0 && <MenuNote>Nothing kept yet. Messages an Agent sends you wait here.</MenuNote>}

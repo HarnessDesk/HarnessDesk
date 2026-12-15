@@ -2,6 +2,7 @@ import {
   followOf, type Approval, type ApprovalDecision, type ApprovalId, type FlowExecution, type FlowPolicy, type Intent, type SessionKey,
 } from '@harnessdesk/protocol'
 import { wordOf } from './agents'
+import { stepName } from './flow-model'
 import { approvalChoiceOrder } from './approval-order'
 import { flowStepOf } from './board-facts'
 import { boardToolLabel, boardToolNamedBy, boardToolPlacement } from './board-tool-note'
@@ -97,7 +98,7 @@ export const abandonEffect = (execution: FlowExecution, cards: readonly Intent[]
   // The engine reads a card it cannot find as unfinished, so the round keeps waiting for it.
   const unfinished = round.cards.filter((id) => id !== card.id && !finished(cards.find((one) => one.id === id)))
   if (unfinished.length > 0) {
-    return `Round ${round.n} stays open until its other ${unfinished.length === 1 ? 'card finishes' : 'cards finish'} (${unfinished.map((id) => `#${id}`).join(', ')}). `
+    return `This ${stepName(round.role)} step stays open until its other ${unfinished.length === 1 ? 'card finishes' : 'cards finish'} (${unfinished.map((id) => `#${id}`).join(', ')}). `
       + `Then the rule that follows the ${round.role} role decides, with this card counting as no answer.`
   }
   const flow = document.flow

@@ -13,9 +13,15 @@ import { runPublication } from '../lib/review-publication'
 export interface FindingRoundStatusProps {
   readonly view: FindingRunView
   readonly publicationOn?: boolean
+  /**
+   * The Run's review round as its Run card counts it (`reviewRound`): one
+   * write and its review are one round. Without it, the closed engine steps
+   * of the budget are all there is to count.
+   */
+  readonly round?: { readonly now: number; readonly of: number | null } | null
 }
 
-export const FindingRoundStatus = ({ view, publicationOn = true }: FindingRoundStatusProps) => {
+export const FindingRoundStatus = ({ view, publicationOn = true, round }: FindingRoundStatusProps) => {
   const publication = runPublication(view, publicationOn)
   const blindWords = view.embargoed && view.reviewersTotal !== null
     ? `${view.reviewersFinished} of ${view.reviewersTotal} reviewers finished — published when the round closes`
@@ -26,7 +32,7 @@ export const FindingRoundStatus = ({ view, publicationOn = true }: FindingRoundS
           blocking count is read with the open count it is part of, not on a
           row of its own at the far edge. */}
       <SummaryList aria-label="This round">
-        <SummaryItem label="Round">{`${view.finished} of ${view.total}`}</SummaryItem>
+        <SummaryItem label="Round">{round ? `${round.now}${round.of === null ? '' : ` of ${round.of}`}` : `${view.finished} of ${view.total}`}</SummaryItem>
         <SummaryItem label="Open findings">
           {view.open}
           {view.blocking > 0 && <Text role="muted" tone="warning">{` · ${view.blocking} blocking`}</Text>}

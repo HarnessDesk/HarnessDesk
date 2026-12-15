@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import {
-  activityOf, checkedDependencies, flowStepOf, evidenceForCard, placeCard,
+  activityOf, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
   type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView,
   type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
@@ -308,7 +308,8 @@ export class GoalPlane {
     const currentSeats = new Set(current?.rounds.flatMap(round => round.seats) ?? [])
     // An ending the desk chose (a cap, a stall, a stop for unconfirmed spend) leaves the Team to its person;
     // without one the Team read as working on a run nothing was running.
-    const endingNeedsYou = current?.end?.kind === 'unrouted' || current?.end?.kind === 'budget' || current?.end?.kind === 'stalled' ||
+    // A person's own answer that no rule follows is their decision, already made (endedOnPersonAnswer).
+    const endingNeedsYou = (current?.end?.kind === 'unrouted' && !endedOnPersonAnswer(current)) || current?.end?.kind === 'budget' || current?.end?.kind === 'stalled' ||
       (current?.state === 'stopped' && current.end?.kind === 'stopped' && current.end.by === 'desk')
     const placements = board.intents.map((intent) => {
       const step = flowStepOf(intent, run, executions)

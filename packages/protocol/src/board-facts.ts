@@ -70,6 +70,27 @@ export interface FlowStep {
   readonly run?: string
   /** A completed agent/check obligation; its facts remain readable history. */
   readonly fulfilled?: true
+  /**
+   * The outcome this card answered is the one no rule of its ended Run
+   * routes: the Run stopped on it for its person, so the card is theirs to
+   * decide, not Ready. Holds the word it answered.
+   */
+  readonly unrouted?: string
+}
+
+/**
+ * The person's own answer is what ended this Run: no rule follows the word
+ * they gave on a person's step ("disagree" on a plan). That is a decision
+ * already made — the Run stopped where they stopped it — not a question still
+ * waiting on them, so neither the card, the Team nor the Run reads it as
+ * Needs you. An agent's answer no rule routes is still the person's to decide.
+ */
+export const endedOnPersonAnswer = (execution: Pick<FlowExecution, 'end' | 'rounds' | 'document'>): boolean => {
+  const end = execution.end
+  // A record read back from an older desk may carry no document; it says nothing about who answered.
+  if (end?.kind !== 'unrouted' || execution.document?.format !== 'agents') return false
+  const role = execution.rounds.find((round) => round.cards.includes(end.card))?.role
+  return execution.document.flow.roles.some((one) => one.id === role && one.kind === 'person')
 }
 
 /**
@@ -123,6 +144,10 @@ export const flowStepOf = (
       ...(role.kind === 'check' ? { run: execution.id } : {}),
       live: execution.state === 'running' || execution.state === 'stalled',
       ...(intent.state === 'done' && role.kind !== 'person' ? { fulfilled: true as const } : {}),
+      // Only while that Run is the Goal's latest: a Run again answers it.
+      ...(execution.state !== 'running' && execution.end?.kind === 'unrouted' && execution.end.card === intent.id && !endedOnPersonAnswer(execution) &&
+        !executions.some((other) => other.goal === execution.goal && other.id !== execution.id && (other.startedAt ?? 0) > (execution.startedAt ?? 0))
+        ? { unrouted: execution.end.outcome } : {}),
       ...(role.kind === 'person' && isPersonReviewStep(execution.document.flow, role.id)
         ? { review: true as const, run: execution.id }
         : {}),
@@ -251,6 +276,8 @@ export const placeCard = ({ intent, evidence, stranded, holderWaits, forPerson, 
        * doing now — running, stalled, settled or gone (#1022) — which is why
        * this checks it before, and instead of, `settled`.
        */
+      // The card its Run stopped on: nothing follows its answer until the person decides (one story with the Run).
+      if (flowStep?.unrouted !== undefined) return { column: 'needs', why: `answered ${flowStep.unrouted}; no step follows` }
       if (forPerson) return { column: 'ready', why: null }
       return settled(evidence, flowStep)
   }

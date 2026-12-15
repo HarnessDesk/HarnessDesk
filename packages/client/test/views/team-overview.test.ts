@@ -583,3 +583,12 @@ it('adapts live seats before stopped seats and retains the live repeated convers
  assert.deepEqual(input.seats.map(one=>one.record.id),['live','past'])
  assert.equal((input.seats[0]?.record as SeatRecord).closed,null)
 })
+
+it('a Seat whose card answered under an ended Run is done, not Working, while its turn finishes', () => {
+ const done = card(1, {state:'done',claim:claim('Alpha'),outcome:'disagree'})
+ const ended = execution({ state:'settled', end:{kind:'unrouted',card:1,outcome:'disagree'}, rounds:[{ ...execution().rounds[0]!, state:'closed' }] })
+ const busy = seat('Alpha',{session:session('Alpha')})
+ assert.partialDeepStrictEqual(teamOverview(input({seats:[busy],cards:[done],run:{execution:ended,startedAt:null}})).seats[0], {state:'idle',done:true})
+ // While its Run still runs, a busy Seat is working, as before.
+ assert.partialDeepStrictEqual(teamOverview(input({seats:[busy],cards:[done],run:{execution:execution(),startedAt:null}})).seats[0], {state:'working'})
+})
