@@ -336,6 +336,18 @@
   background: var(--hd-scrollbar-fill);
 }
 
+/* A table's plate is a header row for the copy control at its right edge, as
+   a code block has; the table keeps the block gap below. */
+.tableBlock {
+  margin: 0;
+}
+
+.tableHeader {
+  display: flex;
+  align-items: center;
+  min-height: var(--hd-icon-target);
+}
+
 /* --- tables --------------------------------------------------------------
  *
  * Horizontal rules only. A box around every cell is the heaviest table CSS

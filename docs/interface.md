@@ -1059,6 +1059,14 @@ Ordinary conversation actions, file approvals, task tooltips and system notifica
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
 
+A table in a reply carries the same small copy button a code block has, titled
+**Copy table**, at the right of a quiet row above it. It puts the table on the
+clipboard as tab-separated text, header first, so a spreadsheet gets cells, and
+as the table's own sanitized HTML, so a rich editor gets a table; where only
+plain text can be written it is the tab-separated text alone. The icon turns to
+a check for a moment, and a refused write says so in the same notice a code
+block's does. Tables in a message you wrote get the same button.
+
 A turn the agent did not finish says why in one line and never ends the
 conversation. If the agent's process is killed mid-turn the turn reads **Claude
 Code stopped unexpectedly, so this turn did not finish. Send a message to
