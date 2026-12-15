@@ -301,7 +301,7 @@ export const TEAM_START_POLICIES = {
     ],
     "roles": [
       {
-        "id": "fixer",
+        "id": "writer",
         "kind": "agent",
         "uses": [
           "implementer"
@@ -321,7 +321,7 @@ export const TEAM_START_POLICIES = {
         "isolate": false,
         "grant": "read",
         "independentOf": [
-          "fixer"
+          "writer"
         ]
       },
       {
@@ -337,7 +337,7 @@ export const TEAM_START_POLICIES = {
     "rules": [
       {
         "id": "review-it",
-        "on": "fixer",
+        "on": "writer",
         "when": {
           "every": [
             "committed"
@@ -346,7 +346,7 @@ export const TEAM_START_POLICIES = {
         "then": {
           "role": "reviewer",
           "title": "Review the committed change",
-          "detail": "Review the committed branch and revision the fixer's context package names independently."
+          "detail": "Review the committed branch and revision the writer's context package names independently."
         }
       },
       {
@@ -358,7 +358,7 @@ export const TEAM_START_POLICIES = {
           ]
         },
         "then": {
-          "role": "fixer",
+          "role": "writer",
           "title": "Answer the reviews",
           "detail": "Answer every finding and commit the repair on the same branch for another review."
         }
@@ -373,7 +373,7 @@ export const TEAM_START_POLICIES = {
           "findings": "open"
         },
         "then": {
-          "role": "fixer",
+          "role": "writer",
           "title": "Answer the open findings",
           "detail": "The reviewer approved but left findings open. Read every open finding with list_findings (each has its full body, file and line), repair each one with repair_finding and commit the repair on the same branch for another review."
         }
@@ -405,7 +405,7 @@ export const TEAM_START_POLICIES = {
       ]
     },
     "seed": {
-      "role": "fixer",
+      "role": "writer",
       "title": "{{work}}",
       "detail": "Commit the finished work on your own branch and hand over its branch and revision for review. Do not push or open a pull request."
     },
@@ -423,7 +423,7 @@ export const TEAM_START_POLICIES = {
         ]
       },
       "positions": {
-        "fixer": {
+        "writer": {
           "x": 40,
           "y": 40
         },

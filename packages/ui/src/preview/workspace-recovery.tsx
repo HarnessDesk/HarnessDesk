@@ -6,7 +6,12 @@ import { AppStore } from '../state/store'
 import { useTheme } from '../state/theme'
 
 const ROOT = '/work/storefront'
-const plainTeam = new URLSearchParams(location.search).get('workspace-recovery') === 'plain'
+const variant = new URLSearchParams(location.search).get('workspace-recovery')
+// `moved`: the project's folder is gone from where the desk knows it (a new account's home), and is found at the
+// same place under the current home — the Open button says so and offers that folder instead of failing silently.
+const moved = variant === 'moved'
+const plainTeam = variant === 'plain' || moved
+const FOUND = '/home/jane/work/storefront'
 const refusal = `${ROOT} is outside every folder and repository opened here. Open it first.`
 const policy: FlowPolicy = {
   version: 2, name: 'Review', inputs: [{ id: 'task', label: 'Task', default: 'Review the cart changes' }],
@@ -23,7 +28,7 @@ const RecoveryDialog = () => {
 export const WorkspaceRecoveryPreview = () => {
   const store = useMemo(() => {
     const store = new AppStore('ws://localhost:0/')
-    Object.assign(store.getSnapshot(), { theme: new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light' })
+    Object.assign(store.getSnapshot(), { theme: new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light', ...(moved ? { home: '/home/jane' } : {}) })
     let opened = false
     store.transport.request = (async (method: HostMethodName, params: FrontDoorPreviewInput) => {
       if (method === 'flow/catalog') {
@@ -31,6 +36,11 @@ export const WorkspaceRecoveryPreview = () => {
         return [{ id: 'review', origin: 'project', path: '.harnessdesk/flows/review.yml', name: 'Review', description: null, format: 'agents', problem: null, shadows: [] }]
       }
       if (method === 'flow/source') return JSON.stringify(policy)
+      if (method === 'workspace/locate') {
+        return (params as unknown as { paths: string[] }).paths.map(path => moved && path === ROOT && !opened
+          ? { path, state: 'missing', message: `storefront isn't at ${ROOT} anymore.`, found: FOUND }
+          : { path, state: 'present' })
+      }
       if (method === 'agent/list' || method === 'agent/seat/dry' || method === 'worktree/list') return []
       const workspace = { path: ROOT, name: 'storefront', lastOpenedAt: 1 }
       if (method === 'workspace/open') { opened = true; return workspace }

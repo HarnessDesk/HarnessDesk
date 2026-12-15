@@ -121,6 +121,10 @@ describe('runTimeline', () => {
     const model = runTimeline({ execution: run({ state: 'settled', end: { kind: 'complete' }, reason: 'No rule continues, so this waits for you.' }), cards: [] })
     assert.equal(model.rows.at(-1)?.detail, 'Nothing waits.')
   })
+  it('a completed Run of a Team ready to wrap up says that is the step left, not that nothing waits', () => {
+    const model = runTimeline({ execution: run({ state: 'settled', end: { kind: 'complete' } }), cards: [], wrapWaits: true })
+    assert.equal(model.rows.at(-1)?.detail, 'Every step finished. Wrap up the Team when you are ready.')
+  })
   ;[
     ['published', 'Published'], ['committed', 'Committed'], ['approve', 'Approve'],
     ['request-changes', 'Request changes'], ['agreed', 'Agreed'], ['disagree', 'Disagree'],

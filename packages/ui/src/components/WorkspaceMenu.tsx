@@ -6,6 +6,8 @@ import { isPathInside } from '../lib/paths'
 import { projectActionFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { captureForRoot, captureWords } from '../lib/provenance'
 import { isDesktop } from '../lib/desktop'
+import { absentFolder, folderWayBack, takeFolderWayBack } from '../lib/folder-whereabouts'
+import { useFolderWhereabouts } from './useFolderWhereabouts'
 import { useSnapshot, useStore } from '../state/context'
 import {
   ArchiveIcon,
@@ -137,10 +139,16 @@ const WorkspaceRows = ({
   const [failedRead, setFailedRead] = useState<{
     root: string; path?: string; identity?: string; folderAvailable: boolean
   } | null>(null)
-  const gitUnavailable = failedRead?.root === actualRoot && failedRead.path === path && failedRead.identity === identity
-  const needsOpen = unresolved || (gitUnavailable && !failedRead.folderAvailable)
+  // A folder that is gone is said as gone, with the way back, and Git is never asked about it.
+  const located = useFolderWhereabouts([actualRoot])(actualRoot)
+  const absent = absentFolder(located)
+  const answered = located !== undefined
+  const wayBack = absent && folderWayBack(absent, snapshot.home)
+  const gitUnavailable = !absent && failedRead?.root === actualRoot && failedRead.path === path && failedRead.identity === identity
+  const needsOpen = Boolean(absent) || unresolved || (gitUnavailable && !failedRead.folderAvailable)
   useEffect(() => {
-    if (unresolved) return
+    // Git is asked only once the disk has said the folder is there (or could not say).
+    if (unresolved || !answered || absent) return
     let current = true
     void Promise.resolve(store.refreshWorkspaceGit(actualRoot)).then(async ok => {
       if (!current) return
@@ -154,7 +162,7 @@ const WorkspaceRows = ({
       if (current) setFailedRead({ root: actualRoot, path, identity, folderAvailable: available === true })
     })
     return () => { current = false }
-  }, [store, actualRoot, unresolved, path, identity])
+  }, [store, actualRoot, unresolved, answered, absent, path, identity])
 
   // Canonical, like `group.root` itself — a workspace opened through an
   // alias (a symlink, or a non-git folder the host now resolves too, #907)
@@ -242,7 +250,16 @@ const WorkspaceRows = ({
 
   return (
     <>
-      {needsOpen && <MenuNote>Open the workspace to confirm which folder to use.</MenuNote>}
+      {absent ? <MenuNote>{absent.message}</MenuNote>
+        : needsOpen && <MenuNote>Open the workspace to confirm which folder to use.</MenuNote>}
+      {wayBack && (
+        <MenuItem
+          icon={<FolderOpenIcon size={14} />}
+          label={wayBack.label}
+          title={wayBack.kind === 'use' ? wayBack.path : 'Choose where this project is now.'}
+          onSelect={() => takeFolderWayBack(store, wayBack)}
+        />
+      )}
       <MenuItem
         icon={<PlusIcon size={14} />}
         label="New session"
@@ -271,7 +288,7 @@ const WorkspaceRows = ({
         />}
       <MenuSeparator />
 
-      {(!current || needsOpen) && (
+      {(!current || needsOpen) && !absent && (
         <MenuItem
           icon={<FolderOpenIcon size={14} />}
           label="Open workspace"
@@ -312,7 +329,7 @@ const WorkspaceRows = ({
         icon={<SettingsIcon size={14} />}
         label="Project settings"
         title={needsOpen ? undefined : 'Its own Agents, on a page of its own.'}
-        disabled={needsOpen}
+        disabled={needsOpen && !absent}
         onSelect={() => store.askSettings('workspaces', group.root)}
       />
       {/* The control is the one the project's page offers beside this state:

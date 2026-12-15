@@ -7,6 +7,31 @@ the rule is the last line of its section.
 
 ---
 
+## A project folder that moved is said to be gone, not blamed on Git — 2026-12-12
+
+*Tester's desk, after a move to a new macOS account.* The home folder changed, the desk still knew every project by its old absolute path, and each surface hit a dead end: project settings said "Git could not confirm which repository this folder belongs to. Try again." as plain text, Settings › Workspaces listed the project twice with nothing saying which row was real, the sidebar drew two identical groups, and the New Team sheet's **Open** did nothing visible. The Git sentence was not Git's: the old home belongs to another account, its folders cannot be searched, and `repositoryPath` wrapped that `EACCES` in its retry message.
+
+- **The disk is asked first, and read in one place.** `packages/server/src/folder-absence.ts` reads a failure as `missing` (`ENOENT`, `ENOTDIR`) or `unreachable` (`EACCES`, `EPERM`: another account's folder), and nothing else is either. `repositoryPath` still answers a missing root `null`, as before; an unreachable one is a `FolderAbsentError`, never the Git retry. `workspace/open` of an absent folder rejects with the same error (wire code `folderAbsent`) and the sentence "<project> isn't at <path> anymore."
+- **`workspace/locate` reads only the disk.** It runs no Git, so it is cheap enough for every sidebar group and every Workspaces row, batched into one request a moment. For a folder that is gone it names a way back only when it is sure: a folder the desk already knows whose identity (`dev:ino:birth`) is the record's, which is the same folder renamed, or the same place under the current home (`/Users/user/work/app` → `~/work/app`) when that folder exists. Otherwise none.
+- **Every surface says the same thing and offers the same click.** "Use <path>" does exactly what opening that folder does (`openWorkspace`); with nothing found, "Locate folder…" opens the folder picker. The project header menu, the project page, Settings › Workspaces and the sidebar group mark the old one ("Folder not found", or "No access" for another account's folder) and ask Git nothing about it. The New Team sheet's **Open <project>** asks first, and in place of trying to open a folder that is gone says why and offers the same way back, so it never does nothing. Where a Git refusal ends in "Try again.", the words are a button that tries again.
+
+Not done yet, deliberately: the desk does not rebind the old path's Teams and conversations to the new folder, rewrite stored paths, or merge the two sidebar groups. A conversation's folder is part of the agent's own record, which the agent owns (AGENTS.md rule 3); a Team's worktrees and runs name paths inside the old folder; and the match is a guess where only identity is proof (a new account's copy has a new identity). Opening the new folder is safe and reversible; rewriting history is neither. The two groups stay apart, the old one marked, until a rebinding can be offered as one explicit, undoable step.
+
+**Rule:** a folder that is not there is said to be missing, by the disk's own reading, before anything asks Git about it; a way back is offered only when the desk can name it.
+
+## A usage event is the agent's, not the file's — 2026-12-12
+
+The ledger keeps its rows by the transcript file they came from, and keeps them after the file is gone, on purpose: an agent cleaning up its history does not un-spend it. But a file's path is not its identity. On a tester's desk, after the home folder moved, every transcript was read again under the new path beside the rows kept from the old one, and the 30-day token and cost totals came out about twice the truth; the trend flipped while the second copy was being read. The same happens when a history is copied to a new Mac, and for any session an agent resumes into a new file with the old calls in it.
+
+- **What counts as the same event is what the agent says it is.** The store remembers each event against the first file that counted it, and no other file counts it. Claude Code: the message id, or the request id. Qwen Code: the record uuid. Gemini CLI: the message id. OpenCode and Cline: the session id. Codex writes no id on a record, so its event is the exact line, whose millisecond time and the session's running total no distinct event shares. A turn is the turn of the call that answers it (Codex: its own `turn_context` line).
+- **No identity, no merging.** A record without one (an old line with neither id, a database without the id column) is always counted, and so are the remote and desk-transcript sources, which are not read from files at all. Merging events that merely look alike — same tokens, same minute — would drop real work, which is worse than the double count it prevents.
+- **The copy that is still here counts.** When every event a gone file counted is in a file read now, the gone file's rows go, in the same commit that has the present file count them, so a session that kept growing after the move is counted at its newest total and its folder is the new one.
+- **Existing ledgers are corrected without anyone deleting anything.** The upgrade drops only cursors. The next scan reads every transcript still there from its start, replacing its rows and recording its events. A file that is gone and was counted before events had identities cannot be matched event by event; it is matched by the transcript's own name (its file name, a session id, never the folder above it, which is named for the home path), and dropped only when the file read now has at least as many calls. A gone file that matches nothing keeps its rows.
+
+Rejected: deciding two paths are one file by their tail or folder (Claude Code names the folder after the project's path, which is what moved); and keeping a row per event to deduplicate at query time (a long history is around a million calls, and every report would pay for it). The cost is one full read of the history after the upgrade, the same price the hour and turn migrations paid, and a 64-bit key per event in the store.
+
+**Rule:** an event is counted once per runtime, under the identity the agent gave it; an event with no identity is never merged with another.
+
 ## A command that ends inside its turn is not a background task — 2026-12-09
 
 Codex opens every command it runs as a shell session: a `unifiedExecStartup` item with a process id, completed when the process exits. The adapter listed each one as a background task, so after a one-sentence question the panel read **Background tasks — 1 failed** because `rg` found nothing and exited 1 (blind test round 26). The adapter now holds a session back while the turn that started it is going: if it ends inside that turn it is forgotten, and the transcript keeps its row; if it is still running when the turn ends, it is a background task from then on, and a later failure keeps its exit code. The summary chip's hover names each failed or stopped task and how it ended. Codex's schema does not say whether a startup item completes when its process exits or as soon as it is up, so an ended item is never taken as proof: it waits, hidden, for a poll begun after it, and only a process the live list no longer names counts as finished. One still listed runs on as a task, and the startup's exit code is not its own. An ended item whose start this client never saw (a reconnect or resume) is placed outside the running turn when no turn is running, Codex names another turn, or it ran longer than the running turn has, and a failure there is listed.
@@ -1063,6 +1088,55 @@ Only a successful reconciliation saves a fingerprint captured before replay.
 Ordinary event writes invalidate it: a newer file may contain CLI work the
 held conversation never saw. A source capability learned during the first
 replay leaves that body unstamped until the next read can capture it safely.
+
+---
+
+## The agent's complete record wins a replay conflict — 2026-12-12
+
+A Claude Code conversation on a tester desk lost its later turns. The agent's
+replay could not be reconciled with the desk's saved copy, so the host held the
+newer history aside in memory and showed the saved copy as pending. The desk
+restarted, the held turns were gone, and reopening hit the same conflict with
+the same older copy: the desk showed fewer prompts than Claude Code's own file
+had. The owner's call on 2026-12-12: when the two disagree, restore from the
+agent's record, and never keep the newer history only where a restart loses it.
+
+A runtime that declares `completeReplay` says a full read replays every person
+message it recorded, in order, from its own durable record. It is narrower than
+`readableHistory`, which only says a body can be read at all: an ACP replay can
+be readable and still lossy, and Cursor keeps nothing readable. Today only the
+Claude Code bridge declares it (the upstream loader, or the bridge's own replay
+of the stored file, replays the whole record in order). Codex does not claim it
+yet; nobody has measured its replay against this rule.
+
+For such a runtime, a full replay (`itemsLoaded`, not `partialHistory`) that the
+prose reconciler calls ambiguous, or that conflicts with unsaved activity, is
+adopted as the body instead of quarantined: on an ordinary read, on a cold
+reopen of a retained body, on rehydrating a released one, and for a conversation
+already quarantined, which is released. The adopted body is recorded through
+the ordinary transcript write path, so a restart shows it.
+
+What only the desk knows is put back: desk context on a person message
+(`preserveDeskContext`), a notice classification (`preserveNoticeItems`), the
+host-only rows (`notice`, `publication`, `carryOn`) and a turn's measured start,
+end, duration, plan and diff where the replayed turn starts with the same ask.
+A host-only row goes after the person message it followed, at the end of the
+replayed turn that message is in; one before its turn's first ask stays before
+that ask; a host-made notice turn stays a turn of its own after the ask it
+followed; a row with no ask to place it by goes at the end of the body. Turns
+are matched by the person message's words, never by turn or item ID, which a
+replay may renumber. Saved work the replay does not carry (a command, reasoning)
+is not kept: the agent's record is the authority.
+
+Two limits keep it safe. Nothing is adopted while a turn runs; today's
+protection holds, and the next full replay after the turn ends is adopted. And
+a replay that is missing any person message the desk holds, in the held view, an
+unsaved body or the quarantine's capture, is not adopted at all; that conflict is
+quarantined as before.
+
+**The rule:** where a complete replay and the desk's copy disagree, the replay
+is the conversation and is saved; the desk keeps only what it alone knows, and
+never drops a person message to adopt.
 
 ---
 
@@ -2937,6 +3011,14 @@ and its reason, while the card stays blocked. Ordinary unfinished turns keep
 their existing limit. A board that refuses a hand-back's claim stalls the Run
 with its refusal instead of rejecting the host's turn-end callback.
 
+A Seat that blocks its card with `forPerson: true` is saying only a person
+can unblock it: a setting, an approval, a decision. That card is never
+handed back. The Run stalls at once with "waiting for you" and the Seat's
+reason, and the card stays blocked. Handing it back only had the writer block
+it again: a Line Tally run spent seven writer turns that way, while Needs you
+flickered on and off (owner's call, 2026-12-12). A block without the flag keeps
+the bounded hand-back above, because a writer can lift its own block.
+
 ## Seats that may commit in one round are isolated by the file, never by the desk
 
 Every Seat of a round is seated and handed its card at once. Without
@@ -4655,6 +4737,10 @@ The old recorded claims about a runtime naming the rail row, and the page
 repeating that word, are retired: the rail now names a stable route while
 its page keeps the runtime's vocabulary. The one-line row claim stays pinned
 to the updated route test.
+
+The same holds for an agent with no extensions: Extensions stays the page the
+person chose and says so, as Hooks does, instead of giving way to Runtimes.
+The old redirect was read as a menu that ignored the click (2026-12-11).
 
 New Team uses the same anchored choice menus as the composer. An automatic
 seat reads the runtime chosen by its plan, without requiring an explicit
@@ -8139,6 +8225,18 @@ Rejected: opening a temporary file in the app (which file type, and a file left 
 ## A phone's risk reading judges paths as written — 2026-12-11
 
 *Review of round 28.* `insideProject` and `staysPut` in `packages/server/src/phone-thread.ts` judge a path lexically: a symbolic link inside the project that points outside it reads as inside. Resolving each word on disk was not added: the reading runs synchronously on every thread read and push, many times a second while a conversation moves, and a path not yet written could not be resolved anyway. What still refuses whatever a link points at is the sensitive-name list (`SENSITIVE_PATH`, `namesSecret`), the refusal of `~`, `..` and absolute paths outside the project, and the rule that an allow from a phone is once and, from a notification, only for a reader.
+
+## Every Needs you card says what it wants and what one click does — 2026-12-12
+
+*Tester findings, 2026-12-12.* Three Teams-page cards sat in Needs you without saying why. One card was tagged "stranded 23h", and the Teams page read "Needs your attention · Open the Team to answer"; its agent was signed out on this Mac. A second read "Run needs attention" with the Team's own title in quotes, because the summary quoted an unrouted ending's reason, which begins with the card's title. A third read "Run stopped · You stopped this Run.", which tells the person what they already know.
+
+**Stranded claims.** "Stranded" is the host's word for a claim whose lease ran out while its holder is not a live peer. The card no longer prints it. `lib/stranded.ts` reads the cause from facts the window already holds, most specific first: the claim's seat was closed, its agent is not on this desk, the agent is signed out, out of its plan window, or unavailable, and only then the host's own fact that the conversation holding it is not open. The chip says the cause and the age ("Signed out · 23h"). The card names the agent from its presentation and says that taking it back lets the card go to another agent. Take it back becomes the card's own button rather than a menu entry. The Overview's Pending lists each such card with an **Open task** button, which opens it on the Board, instead of the bare "Review the Board". The Teams page has no peer list, so there a card counts only when the window can see a cause. An overdue lease alone may be an agent that is still thinking.
+
+**Endings with no next step.** An unrouted ending says which card answered and with what, that no step follows, and that the person can run it again or change the card. A stall with no recorded reason says that instead of echoing anything.
+
+**Runs the person stopped stay in Needs you.** D3 (the Teams board, above) decided that stopped work needs the person, and this keeps that decision. Stopping does not settle what becomes of the work: unfinished cards are kept, and the Team is neither wrapped nor run again. So the card now says what is left: "You stopped the Run", then run it again or wrap it when you are done, how many unfinished tasks are kept, and the person's own note when they wrote one. A stop the desk made keeps its own reason. The host is not consistent here: `endingNeedsYou` in `goals/plane.ts` counts only a desk stop, so a run the person stopped puts the Team in the board's Needs you but not in the Inbox, the bell or a push. That is still to be settled. A person who just stopped a Run does not need a push about it, so the Inbox's reading may be the right one there.
+
+**Rule:** a Needs you card's first sentence carries the ask, because the Teams card shows only that sentence. It never offers "Open the Team to answer" when nothing asks a question.
 
 ## A conversation's access limits are HarnessDesk's, held only where read back — 2026-12-11
 

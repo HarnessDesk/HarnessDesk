@@ -302,12 +302,19 @@ export function shapeLayout(policy: FlowPolicy): ShapeLayout {
  * character in a name, a number YAML would read as text — is refused, never
  * written as something else.
  */
+/** A shape the flow parser refuses, with the parser's own path and reason kept so the editor can point at the step. */
+export class ShapeUnreadable extends Error {
+  constructor(readonly at: string | null, readonly reason: string | null) {
+    super(`This shape could not be written as a flow: ${at && reason ? `${at}: ${reason.replace(/\.$/, '')}` : 'it does not read back'}.`)
+  }
+}
+
 export function writeShape(policy: FlowPolicy): string {
   const text = serializeFlowPolicy(policy)
   const parsed = parseFlowPolicy(text)
   if (!parsed.document || parsed.document.format !== 'agents') {
     const first = parsed.problems.find((one) => one.level === 'error')
-    throw new Error(`This shape could not be written as a flow: ${first ? `${first.at}: ${first.text}` : 'it does not read back'}.`)
+    throw new ShapeUnreadable(first?.at ?? null, first?.text ?? null)
   }
   if (canonical(parsed.document.flow) !== canonical({ ...policy, budget: policy.budget ?? DEFAULT_FLOW_BUDGET })) {
     throw new Error('This shape could not be written exactly: a value in it would read back differently. Change that value and save again.')

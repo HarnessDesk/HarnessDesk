@@ -9,7 +9,10 @@ import type { AgentEntry, GoalId, GoalView, WorkspaceFolderBinding } from '@harn
 
 import { agentName, ceilingWords, projectName } from '../lib/agents'
 import { shortPath } from '../lib/paths'
+import { retryWords } from '../lib/retry-words'
 import { projectActionFolder } from '../lib/chats'
+import { absentFolder, folderWayBack, takeFolderWayBack } from '../lib/folder-whereabouts'
+import { useFolderWhereabouts } from './useFolderWhereabouts'
 import { useShell } from '../panels/views'
 import { useSnapshot, useStore } from '../state/context'
 
@@ -65,22 +68,29 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
     return () => { live = false }
   }, [active, store, path, identity, listed?.folderIdentity, snapshot.unavailableWorkspaceFolder])
   const available = checked?.folder.path === path && checked?.folder.identity === identity ? checked?.available : undefined
-  const needsOpen = !bound || available === false
+  // A folder that is gone is said as gone, with the way back; nothing below asks Git about it.
+  const located = useFolderWhereabouts([root])(root)
+  const absent = absentFolder(located)
+  const wayBack = absent && folderWayBack(absent, snapshot.home)
+  const needsOpen = !absent && (!bound || available === false)
   return (
     <>
       <DestinationBar place={name} more={close => <>
-        {!current && !needsOpen && <MenuItem icon={<FolderOpenIcon size={16} />} label="Open" onSelect={() => { void store.openWorkspace(root); close() }} />}
+        {!current && !needsOpen && !absent && <MenuItem icon={<FolderOpenIcon size={16} />} label="Open" onSelect={() => { void store.openWorkspace(root); close() }} />}
         {!current && listed && <MenuItem icon={<TrashIcon size={16} />} label="Forget" title="Drop it from the list. The folder is untouched."
           onSelect={() => { void store.forgetWorkspace(root); onBack(); close() }} />}
       </>} />
       <Toolbar>
         <Button variant="ghost" size="sm" onClick={onBack}>Back to Workspaces</Button>
         {needsOpen && <Button size="sm" onClick={() => { void store.openWorkspace(root) }}>Open folder</Button>}
-        {current && available && <Chip state="ready" label="Current" />}
+        {wayBack && <Button size="sm" title={wayBack.kind === 'use' ? wayBack.path : undefined}
+          onClick={() => takeFolderWayBack(store, wayBack)}>{wayBack.label}</Button>}
+        {current && available && !absent && <Chip state="ready" label="Current" />}
       </Toolbar>
       <PageExplanation>{shortPath(root, snapshot.home)}</PageExplanation>
-      {needsOpen ? <Note>Open this folder to view its project settings.</Note>
-        : available && bound ? <ProjectDetails key={JSON.stringify([bound.path, bound.identity])} root={bound.path} current={current}
+      {absent ? <Note role="status">{absent.message}</Note>
+        : needsOpen ? <Note>Open this folder to view its project settings.</Note>
+        : available && bound && located ? <ProjectDetails key={JSON.stringify([bound.path, bound.identity])} root={bound.path} current={current}
             repoRoot={repo && !repo.worktree ? repo.root : undefined} />
         : <Note>Verifying folder…</Note>}
     </>
@@ -94,6 +104,7 @@ const ProjectDetails = ({ root, current, repoRoot }: { readonly root: string; re
   const snapshot = useSnapshot()
   const [agents, setAgents] = useState<readonly AgentEntry[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   // Explicit page use, never a startup read: nothing here is fetched until a
   // person presses "Project memory" — the plain path (a project nobody has
   // ever cited into) never pays for a host round trip it never asked for.
@@ -117,7 +128,7 @@ const ProjectDetails = ({ root, current, repoRoot }: { readonly root: string; re
       live = false
     }
     // The roster moving under any of its roots (`agent/changed`) is a reason to read again.
-  }, [destinationActive, store, root, snapshot.agents])
+  }, [destinationActive, store, root, snapshot.agents, attempt])
 
   useEffect(() => {
     if (!destinationActive) return
@@ -143,7 +154,8 @@ const ProjectDetails = ({ root, current, repoRoot }: { readonly root: string; re
         description={`Its own, read from ${shortPath(folder, snapshot.home)} and committed with its code; here they come first, over yours and the ones that ship.`}
       >
         <Rows>
-          {problem && <Row title={problem} />}
+          {problem && <Row title={retryWords(problem).text} control={retryWords(problem).retry
+            ? <Button variant="quiet" size="sm" onClick={() => setAttempt(value => value + 1)}>Try again</Button> : undefined} />}
           {!problem && agents === null && <Row title="Reading…" />}
           {agents?.length === 0 && (
             <EmptyState variant="row"

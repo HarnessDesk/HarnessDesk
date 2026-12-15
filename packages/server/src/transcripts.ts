@@ -439,6 +439,26 @@ export class TranscriptStore {
     return true
   }
 
+  /**
+   * The agent's complete replay became the held body of a quarantined
+   * conversation (decisions, 2026-12-12). Its person messages were checked to
+   * cover everything held, so the protected alternatives are released and the
+   * adopted body queued against the same CAS base, as `resumeAfterReplay` does
+   * for an agreeing replay. Refused while another write or generation owns it.
+   */
+  adoptReplay(session: Session, generation: string, epoch: number): boolean {
+    const key = keyOf(session.runtime, session.id)
+    if (this.#generationConflicts.has(key) || this.#writes.has(key) || this.#retryHeld.has(key) ||
+        this.#authorities.get(key)?.generation !== generation ||
+        !this.generationCurrent(session.runtime, session.id, generation, session, undefined, epoch)) return false
+    const pending = this.#pending.get(key)
+    if (pending && (pending.generation !== generation || pending.authorityEpoch !== epoch)) return false
+    this.#protectedWrites.delete(key)
+    this.#protectedNotified.delete(key)
+    this.record(session, { generation, authorityEpoch: epoch })
+    return true
+  }
+
   /** Unsaved turns belong to this exact record incarnation, not a later one. */
   pendingTurnIds(runtime: RuntimeId, id: SessionId, generation: string, epoch: number): ReadonlySet<string> {
     const key = keyOf(runtime, id), ids = new Set<string>()
@@ -1340,7 +1360,7 @@ export class TranscriptStore {
       if (seen.has(key)) continue
       const message = row.kind === 'assistantMessage' || row.kind === 'userMessage'
       const text = String(row.text)
-      const hit = lineMatch(message ? text : text.slice(0, TOOL_INDEX_CAP), needle)
+      const hit = lineMatch(message ? text : text.slice(0, TOOL_INDEX_CAP), needle, message)
       if (!hit) continue
       seen.add(key)
       try {
@@ -1567,10 +1587,27 @@ const firstOpening = (turns: readonly Turn[]): string => {
   return ''
 }
 
+/**
+ * A message line as it reads once rendered: the palette draws a snippet as
+ * plain text, and `**Source:**` there is noise a person has to read past.
+ * Emphasis, code ticks, a heading, list or quote mark and a link's target go;
+ * the words stay.
+ */
+export const plainLine = (raw: string): string =>
+  raw.trim()
+    .replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?)/, '')
+    .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, '$1')
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2')
+    .replace(/(^|[^\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?!\w)/g, '$1$2')
+    .replace(/`+([^`]+?)`+/g, '$1')
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
+
 /** A literal match with the palette's existing clipping and offsets. */
-const lineMatch = (text: string, needle: string): { line: string; start: number; end: number } | null => {
+const lineMatch = (text: string, needle: string, message = false): { line: string; start: number; end: number } | null => {
   for (const raw of text.split('\n')) {
-    const line = raw.trim()
+    const plain = message ? plainLine(raw) : raw.trim()
+    // A needle that only matches with its marks (someone searching `**`) still finds the raw line.
+    const line = plain.toLowerCase().includes(needle) ? plain : raw.trim()
     const at = line.toLowerCase().indexOf(needle)
     if (at === -1) continue
     if (line.length <= 200) return { line, start: at, end: at + needle.length }

@@ -28,6 +28,7 @@ export function createProfileBrowserEngine({
   storedPartitions = async () => [],
   keep = () => true,
   readyTimeoutMs = 10_000,
+  screenshotTimeoutMs = 5_000,
 }) {
   const guests = new Map()
   const known = new Map()
@@ -175,6 +176,29 @@ export function createProfileBrowserEngine({
       attaching.delete(wc)
     }
   }
+  // A guest nobody is looking at draws no frame, and CDP's screenshot waits
+  // for one: an agent whose Browser tab sat behind another conversation timed
+  // out on every look and could not see its own page. Electron's capture marks
+  // the page as being captured, which makes it paint, so a screenshot CDP will
+  // not answer is taken that way. (CDP's `fromSurface: false` answers, but with
+  // the window around the guest, not the guest.)
+  const screenshot = async (wc, params) => {
+    try {
+      return await answered('Page.captureScreenshot', wc.debugger.sendCommand('Page.captureScreenshot', params), screenshotTimeoutMs)
+    } catch (error) {
+      if (!/did not answer/.test(error instanceof Error ? error.message : '')) throw error
+      const clip = params.clip
+      const rect = clip && !params.captureBeyondViewport
+        ? { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.round(clip.width), height: Math.round(clip.height) }
+        : undefined
+      // Not `stayHidden`: that keeps the guest hidden, and a hidden guest draws no frame for this capture either —
+      // seen live, it timed out the same way. Counted as a capturer, the page paints for the capture alone; it is
+      // still not on screen, and nothing the person is looking at moves.
+      const image = await answered('a screenshot', wc.capturePage(rect), 10_000)
+      if (image.isEmpty()) throw error
+      return { data: image.toPNG().toString('base64') }
+    }
+  }
   const senderFor = async (profile, wc) => {
     assertGuest(profile, wc)
     await attach(wc)
@@ -185,6 +209,7 @@ export function createProfileBrowserEngine({
           await front(profile)
           assertGuest(profile, wc)
           if (method.startsWith('Input.')) wc.focus()
+          if (method === 'Page.captureScreenshot') return screenshot(wc, params ?? {})
           if (method === 'Page.printToPDF') {
             return printResult(
               await answered(method, wc.printToPDF(printOptions(params ?? {}))),

@@ -41,7 +41,7 @@ const mount = async (seatGoal: AppStore['seatGoal'], props: Partial<GoalCreatePr
   })
   vi.spyOn(store, 'startTeam').mockResolvedValue(goal)
   vi.spyOn(store, 'seatGoal').mockImplementation(seatGoal)
-  vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
+  vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const onClose = vi.fn()
   await act(async () => root.render(<StoreProvider store={store}><GoalCreate root={project} onClose={onClose} {...props} /></StoreProvider>))

@@ -269,6 +269,7 @@ import { planOverlay } from './usage/plan-merge.js'
 import { CredentialBroker, plainCipher, type CredentialCipher } from './credentials.js'
 import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
+import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
@@ -353,6 +354,7 @@ import { carryCardWork } from './card-claims.js'
 import { Team, type TeamPeer, type TeamSender, type TeamTurnFailure } from './team.js'
 import { transcriptSessionFacts, TranscriptSaveRefusedError, TranscriptStore } from './transcripts.js'
 import { conflictsWithRunningPrompt, reconcileProseReplay } from './reconcile-prose.js'
+import { adoptNativeReplay, replayCoversPeople } from './adopt-replay.js'
 import { HistoryImport } from './history-import.js'
 import { SESSION_REMOVE_UNDO_MS, SessionIndex } from './session-index.js'
 import { SessionIndexRepos } from './session-index-repos.js'
@@ -2468,7 +2470,7 @@ export class Host {
       },
       providerOf: (runtime, cwd) => this.#providerOf(runtime, cwd),
       checkoutPath: previewCheckout,
-      seatProjectProblem: (root, cwd, isolate) => this.#teamSeatProjectProblem(root, cwd, isolate),
+      seatProjectProblem: (root, cwd, isolate, commits) => this.#teamSeatProjectProblem(root, cwd, isolate, commits === true),
       pluginToolsProblem: async (runtimeName, root, lane) => {
         const runtime = this.#runtimes.get(runtimeId(runtimeName))
         if (!runtime || !runtime.info.capabilities.pluginTools) return null
@@ -2641,7 +2643,10 @@ export class Host {
       },
       // A Seat whose usage-limit card waits for the person's answer waits on the person, like any card that
       // needs one (#2317): its Team reads "Needs you" until it is answered.
-      waits: (session) => this.#carryOn?.asked(session.runtime, session.sessionId) ?? false,
+      // A Seat's own approval or question waits on the person too, which is what a Team's orange mark says
+      // (decisions: "an answer, an approval, …"); without it a Team whose seat asked read "working" on the phone.
+      waits: (session) => (this.#carryOn?.asked(session.runtime, session.sessionId) ?? false) ||
+        (this.registry.get(runtimeId(session.runtime), makeSessionId(session.sessionId))?.approvals.size ?? 0) > 0,
       stranded: intent => this.#goalStranded(intent),
       held: board => board.channel.some((entry) => entry.kind === 'message' && entry.state === 'held'),
       settledFor: async (goal: string) => {
@@ -2681,6 +2686,8 @@ export class Host {
           ...(policy.unattended ? { unattended: true } : {}),
           ...(policy.requireHeld ? { requireHeld: true as const } : {}),
           ...(this.#flows?.offersAsk(goal.id, policy.role) ? { offersAsk: true as const } : {}),
+          // A Flow's own seat is told about its card by the run, in the run's words; one a person seated is told here.
+          ...(input.card !== undefined && policy.role === null ? { card: this.#seatCardOrder(goal.id, input.card) } : {}),
         })).record
       },
       openLegacySeat: async (input, goal) => {
@@ -6347,6 +6354,10 @@ export class Host {
     if (selected && isShellProjectIdentity(selected.shellIdentity) &&
       (typeof selected.realPath !== 'string' || !samePath(selected.realPath, real) ||
         !await shellProjectUnchanged(selected.realPath, selected.shellIdentity))) {
+      // The common case by far: `git init` in a folder opened before it had Git. Said as that, not as a "change".
+      if (selected.shellIdentity.gitCommonDir === null && (await shellCheckoutIdentity(real).catch(() => null))?.gitCommonDir) {
+        throw new Error('This folder became a Git project after you opened it. Open the folder again, then try again.')
+      }
       throw new Error('The project checkout changed. Open the project folder again, then try again.')
     }
     // An existing identity must still agree. Starting a Team never silently
@@ -6368,7 +6379,7 @@ export class Host {
     void this.#watchProjects()
   }
 
-  async #teamSeatProjectProblem(root: string, cwd: string, isolate: boolean): Promise<string | null> {
+  async #teamSeatProjectProblem(root: string, cwd: string, isolate: boolean, commits = false): Promise<string | null> {
     try {
       const identity = await this.#teamProjectIdentity(root)
       const real = await realpath(cwd)
@@ -6380,6 +6391,9 @@ export class Host {
       if (!samePath(checkoutRoot, identity.checkoutRoot) &&
         !samePath(await this.#worktrees.shellRoot(identity.project, checkoutRoot, identity.gitCommonDir, identity.checkoutRoot), checkoutRoot)) {
         return 'The Team checkout is no longer available. Open the project folder again, then preview again.'
+      }
+      if (!isolate && commits && (!identity.gitCommonDir || !(await revisionOf(real))?.head)) {
+        return 'This Team commits its work, and this folder is not a Git project with a first commit yet. Run git init and commit once, then preview again.'
       }
       if (isolate) {
         if (!identity.gitCommonDir || !(await revisionOf(real))?.head) return 'Choose a Git project with an initial commit, then preview again.'
@@ -6402,8 +6416,11 @@ export class Host {
         }
       }
       return null
-    } catch {
-      return 'The project cannot open its attempts here. Open the project folder again, then preview again.'
+    } catch (error) {
+      // The identity checks above already say what changed and what to do; only an unexpected failure is said generally.
+      const said = error instanceof Error ? error.message : ''
+      if (/Open (the |the project )?folder again/.test(said)) return said.replace(/then try again\.$/, 'then preview again.')
+      return 'This project folder could not be read just now. Open the folder again, then preview again.'
     }
   }
 
@@ -6629,6 +6646,26 @@ export class Host {
       } : {}),
     }, document.goal.revision)
     this.#team.restoreCheckoutRetirements(goal, this.#goalStore.checkoutRetirements(goal))
+  }
+
+  /**
+   * What a Seat seated holding a card is told about it, in its first turn: the
+   * card, the Team's sentence when it says something more, and how to hand it
+   * back. A Flow's own seats are told by the run (`FlowExecutions`), in the
+   * run's words; this is for a Seat a person seated with a card.
+   */
+  #seatCardOrder(goal: string, card: number): string {
+    const found = this.#team.stateFor(goal).intents.find(one => one.id === card)
+    let sentence: string | null = null
+    try { sentence = this.#goalStore.read(goal).goal.sentence.trim() || null } catch { /* a Goal still being written */ }
+    const title = found?.title.trim() ?? ''
+    return [
+      `Card #${card} on this Team is yours: ${title}`,
+      sentence && sentence !== title ? `The Team is done when: ${sentence}` : null,
+      found?.detail ?? null,
+      'It is already claimed for you. Work only on this card.',
+      `When it is done, call complete_claim for #${card}.`,
+    ].filter((one): one is string => Boolean(one)).join('\n\n')
   }
 
   async #claimGoalCard(goal: string, card: number, opening: SeatOpening): Promise<void> {
@@ -7020,6 +7057,32 @@ export class Host {
    * actions, its questions, the cards a flow addressed to a person, and the
    * postings a person has to look at.
    */
+  /**
+   * Why a Team needs its person, in one sentence for the phone: the first thing waiting on them (an approval, a
+   * question, a card that is theirs, a held message), else why its run stopped. Never the command or the text an
+   * approval carries: the conversation shows that, where the phone's own reading decides what it may show.
+   */
+  #teamWaiting(goal: string, nameOf: (runtime: string, sessionId: string) => string | undefined = () => undefined): string | null {
+    const waits = this.#triggerWaits(goal)
+    const approval = waits.approvals[0]
+    // The seat as its row names it, where the caller has that name ("Fixer 1" when the Team seated Fixer twice).
+    if (approval) return `${(approval.from && nameOf(approval.from.runtime, approval.from.sessionId)) || approval.seat} is waiting for your ${approval.held ? 'decision on a held action' : 'approval'}.`
+    const question = waits.questions[0]
+    if (question) return `${(question.from && nameOf(question.from.runtime, question.from.sessionId)) || question.seat} asked a question.`
+    const step = waits.steps[0]
+    if (step) return `Card #${step.card} is yours to answer: ${step.title}`
+    const message = waits.messages[0]
+    if (message) return `A message from ${message.from} is held for you.`
+    const run = this.#flows.executionsFor(goal).at(-1)
+    // A run that ended on an answer its Flow has no rule for hands the card back to the person: the desk marks the Team
+    // as waiting on them, and the phone said nothing about why. Its own reason starts with the card's whole title,
+    // which a phone line cuts before the point, so this says it short.
+    if (run?.state === 'settled' && run.end?.kind === 'unrouted') {
+      return `Card #${run.end.card} ended with "${run.end.outcome}", and the Flow has no next step for that. Decide what happens next.`
+    }
+    return run && (run.state === 'stalled' || run.state === 'stopped') && typeof run.reason === 'string' && run.reason ? run.reason : null
+  }
+
   #triggerWaits(goal: string): HostWaits {
     let board: TeamState
     try {
@@ -7033,22 +7096,23 @@ export class Host {
       ? [{ id: entry.id, from: actor(entry.from), to: entry.to ? (entry.to.nickname ?? entry.to.title) : 'everyone', reason: entry.reason ?? null }]
       : [])
     const seats = this.#evidence.seats.all().filter((seat) => seat.board === goal && seat.closed === null && !seat.restored)
-    const approvals: { id: string; seat: string; what: string; held: boolean }[] = []
-    const questions: { id: string; seat: string; what: string }[] = []
+    const approvals: { id: string; seat: string; what: string; held: boolean; from: { runtime: string; sessionId: string } }[] = []
+    const questions: { id: string; seat: string; what: string; from: { runtime: string; sessionId: string } }[] = []
     for (const seat of seats) {
       const record = this.registry.get(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))
       if (!record) continue
       const who = seat.agent?.name ?? seat.seatLabel
+      const from = { runtime: String(seat.session.runtime), sessionId: String(seat.session.sessionId) }
       for (const approval of record.approvals.values()) {
         if (approval.type === 'userInput' || approval.type === 'elicitation') {
           const what = approval.type === 'userInput' ? approval.questions?.[0]?.question : (approval.message ?? approval.reason)
-          questions.push({ id: String(approval.id), seat: who, what: String(what ?? 'A question is waiting in its conversation.') })
+          questions.push({ id: String(approval.id), seat: who, from, what: String(what ?? 'A question is waiting in its conversation.') })
           continue
         }
         const what = approval.type === 'command' ? `run ${approval.command}` : approval.type === 'fileChange'
           ? `change ${approval.changes.length === 1 ? 'one file' : `${approval.changes.length} files`}`
           : approval.summary ?? 'an action is waiting'
-        approvals.push({ id: String(approval.id), seat: who, what: String(what), held: String(approval.id).startsWith('held-') })
+        approvals.push({ id: String(approval.id), seat: who, from, what: String(what), held: String(approval.id).startsWith('held-') })
       }
     }
     const executions = this.#flows.executionsFor(goal)
@@ -9311,7 +9375,14 @@ export class Host {
       })) throw changedWorkspaceFolder()
     }
     // Keep the chosen spelling for display and the physical directory for future actions.
-    const described = await captureWorkspace(path, expected)
+    const described = await captureWorkspace(path, expected).catch((cause: unknown) => {
+      // A folder that is gone, or not this account's to enter, is said as that, under the name it was saved with:
+      // the surface offering the way back reads the code, and the person reads the sentence.
+      const absence = folderAbsenceIn(cause)
+      if (!absence) throw cause
+      const saved = this.#state.state.workspaces.find(entry => samePath(entry.path, path) || samePath(savedWorkspaceFolder(entry) ?? entry.path, path))
+      throw new FolderAbsentError(absence, path, saved?.name || basename(path) || path, { cause })
+    })
     const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
     const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
@@ -14415,6 +14486,30 @@ export class Host {
     return [...byBrand.values()]
   }
 
+  /**
+   * The agent's complete replay as this conversation's body, when the desk's
+   * copy and the agent's record cannot be reconciled (decisions, 2026-12-12).
+   * Only for a runtime that declares `completeReplay`, a full replay, no turn
+   * running, and a replay that holds every person message the desk holds —
+   * in the held view, in each unsaved body and in a quarantine's capture.
+   * Otherwise undefined, and the caller keeps its quarantine.
+   */
+  #adoptableReplay(held: SessionRecord, runtime: RuntimeId, read: Session, capture?: PendingTranscript): Session | undefined {
+    if (this.#runtimes.get(runtime)?.info.capabilities.completeReplay !== true) return undefined
+    if (!read.itemsLoaded || read.partialHistory || !held.session.itemsLoaded || held.running.size > 0) return undefined
+    if (read.runtime !== runtime || read.id !== held.session.id) return undefined
+    const captured = capture?.inspect()
+    const loose = captured ? [captured.local, captured.quarantine, captured].flatMap(material => material.turns.flatMap(turn =>
+      turn.items.flatMap(item => [...item.candidates, ...(item.replacement ? [item.replacement] : [])]))) : []
+    const bodies = [held.session, ...this.#transcripts.pendingBodies(runtime, held.session.id, held.bodyGeneration, held.bodyAuthorityEpoch)]
+    if (!replayCoversPeople(read, bodies, loose)) return undefined
+    const adopted = adoptNativeReplay(read, held.session)
+    if (!adopted) return undefined
+    const { historyPending: _pending, ...body } = adopted
+    this.#logger.warn('Conversation history restored from the agent', { reason: 'replay-conflict', runtime, sessionId: held.session.id })
+    return body
+  }
+
   /** Keep the retained body and all pending observations until a replay is proven safe. */
   #quarantineTranscriptReplay(held: SessionRecord, runtime: RuntimeId): { runtime: RuntimeId; id: SessionId; owner: object; capture: PendingTranscript } {
     const key = `${held.bodyGeneration}\u0000${held.bodyAuthorityEpoch}`
@@ -14475,7 +14570,7 @@ export class Host {
       event.session.runtime === runtime && event.session.itemsLoaded && !event.session.partialHistory &&
       !this.#sessionIndex.isRemoved(runtime, event.session.id) && this.#transcripts.mayObserveInitialBase(event.session)
       ? this.#transcripts.observeBase(event.session, true) : undefined
-    let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false
+    let ambiguousProse = false, replaceReplayTurns = false, clearReplayUsage = false, adoptedReplay = false, pendingConflict = false
     if (held && event.type === 'session/started' && held.session.itemsLoaded && !held.transcriptIncomplete) {
       if (held.running.size > 0) ambiguousProse = conflictsWithRunningPrompt(event.session, held.session, held.running)
       else if (!this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session)) {
@@ -14483,14 +14578,39 @@ export class Host {
         ambiguousProse = candidate.kind === 'ambiguous'
         if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
         else if (candidate.kind === 'ordinary' && candidate.advanced) clearReplayUsage = !event.session.usage
-      }
+      } else pendingConflict = true
+      // The agent's complete record wins where the two cannot be reconciled
+      // and no turn is running (decisions, 2026-12-12).
+      const adopted = (ambiguousProse || pendingConflict) && held.running.size === 0 ? this.#adoptableReplay(held, runtime, event.session) : undefined
+      if (adopted) { event = { ...event, session: adopted }; ambiguousProse = false; replaceReplayTurns = true; adoptedReplay = true }
     }
-    if (held && event.type === 'session/started' && !ambiguousProse) {
+    if (held && event.type === 'session/started' && !ambiguousProse && !adoptedReplay) {
       event = { ...event, session: this.#transcripts.replayWithPendingMetadata(event.session, held.bodyGeneration, held.bodyAuthorityEpoch) }
     }
     if (held) {
       const key = `${held.bodyGeneration}\u0000${held.bodyAuthorityEpoch}`
       let conflict = this.#conflictingTranscripts.get(key)
+      // A complete replay from the agent's own record releases a quarantine
+      // too, by becoming the body (decisions, 2026-12-12). Never mid-turn.
+      if (conflict && event.type === 'session/started' && held.running.size === 0 &&
+          ![...this.#conflictingTranscripts.keys()].some(entry => entry !== key && entry.startsWith(`${held.bodyGeneration}\u0000`))) {
+        const adopted = this.#adoptableReplay(held, runtime, event.session, conflict.capture)
+        if (adopted) {
+          const previous = held.session
+          const { historyPending: _pending, ...complete } = previous
+          held.session = { ...complete, turns: adopted.turns }
+          held.transcriptIncomplete = false
+          if (this.#transcripts.adoptReplay(held.session, held.bodyGeneration, held.bodyAuthorityEpoch)) {
+            this.#conflictingTranscripts.delete(key)
+            conflict = undefined
+            this.#invalidateTranscriptCache(held)
+            event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
+          } else {
+            held.session = previous
+            held.transcriptIncomplete = true
+          }
+        }
+      }
       // Only a full replay of this epoch's retained view can release
       // quarantine, after the original captured items are covered too.
       if (conflict && event.type === 'session/started' && event.session.itemsLoaded && !event.session.partialHistory &&
@@ -14508,7 +14628,7 @@ export class Host {
         }
       }
       const hasOldConflict = [...this.#conflictingTranscripts.keys()].some(entry => entry.startsWith(`${held.bodyGeneration}\u0000`))
-      if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete &&
+      if (!conflict && ((event.type === 'session/started' && !held.transcriptIncomplete && !adoptedReplay &&
           (ambiguousProse || this.#transcripts.pendingReplayConflict(event.session, held.bodyGeneration, held.bodyAuthorityEpoch, held.session))) ||
           (held.transcriptIncomplete && hasOldConflict))) {
         conflict = this.#quarantineTranscriptReplay(held, runtime)
@@ -14558,16 +14678,23 @@ export class Host {
     // Decide before registry.apply can fold the replay into that base.
     if (wasUnloaded && held?.session.itemsLoaded && !held.transcriptIncomplete && held.running.size === 0 && event.type === 'session/started') {
       const candidate = reconcileProseReplay(event.session, held.session)
+      let adopted: Session | undefined
       if (candidate.kind === 'reconciled') { event = { ...event, session: candidate.session }; replaceReplayTurns = candidate.replaceTurns === true; clearReplayUsage = candidate.advanced === true && !candidate.session.usage }
       else if (candidate.kind === 'ordinary' && candidate.advanced) clearReplayUsage = !event.session.usage
-      else if (candidate.kind === 'ambiguous') {
+      else if (candidate.kind === 'ambiguous' && (adopted = this.#adoptableReplay(held, runtime, event.session))) {
+        // The retained body was older than the agent's record: the record
+        // wins, and is saved, so a restart shows it (decisions, 2026-12-12).
+        event = { ...event, session: adopted }; replaceReplayTurns = true; adoptedReplay = true
+      } else if (candidate.kind === 'ambiguous') {
         const conflict = this.#quarantineTranscriptReplay(held, runtime)
         conflict.capture.quarantine(event, conflict.owner)
         event = { ...event, session: { ...held.session, historyPending: true } }
       }
     }
     let replayOnlyBody = false
-    if (held && !held.transcriptIncomplete && event.type === 'session/started') {
+    // An adopted replay already carries what only the desk knows; pairing it
+    // with the body it replaced by turn ID would put old items back.
+    if (held && !held.transcriptIncomplete && event.type === 'session/started' && !adoptedReplay) {
       const enriched = this.#transcripts.enrichReplay(event.session, held.session)
       // Restoring an unchanged body from a lossy replay adds no source work.
       // Recording it would invalidate the last reconciled source fingerprint.
@@ -16439,11 +16566,15 @@ export class Host {
 
   /** The LAN phone link starts after the host does; the window learns of every change through `phone/changed`. */
   /** What a paired phone reads of the desk's work, built on first use from the planes it projects. */
+  /**
+   * A seat's conversation, open and not restored, on a Team that still stands: the phone may open it and answer its
+   * approvals once.
+   */
   #phoneSeat(runtime: RuntimeId, id: SessionId): boolean {
     const team = this.#sessionIndex.activeSeat(runtime, id)
     if (!team) return false
     const seat = this.#evidence.seats.latestKeptOf(runtime, id)
-    return seat?.board === team && seat.closed === null && !seat.restored
+    return seat?.board === team && seat.closed === null && !seat.restored && this.#goalStore.standing(team) !== undefined
   }
 
   readonly #turnTimes = new Map<string, { revision: number; intervals: { start: number; end: number }[] }>()
@@ -16559,38 +16690,64 @@ export class Host {
       },
       teams: async () => (await this.#goals.list()).map((view) => {
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
+        const costs = [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
+          const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
+          const live = this.registry.get(runtime, id)?.session.usage?.cost
+          return live && live.currency === 'USD' ? live.amount : this.#sessionIndex.storedCost(runtime, id)
+        })
+        // The open seats, each with the conversation the phone opens for it: without them a Team that needs its person
+        // listed no one, and the phone could neither name the seat asking nor reach its approval.
+        // A finished seat holds no card, so its name is its nickname or role; a Team that ran its fixer twice would
+        // list two identical "fixer" rows, so a repeated name is numbered in the order the seats joined: every one of
+        // them, the first too, as the desk's Work and roster name them ("API reviewer 1", "API reviewer 2").
+        const baseOf = (seat: (typeof view.members)[number]): string =>
+          view.board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))]
+            ?? seat.role ?? seat.agent?.name ?? seat.seatLabel
+        const repeats = new Map<string, number>()
+        for (const seat of view.members) repeats.set(baseOf(seat), (repeats.get(baseOf(seat)) ?? 0) + 1)
+        const named = new Map<string, number>()
+        const teamUnfinished = view.board.intents.some(intent => intent.state !== 'done' && intent.state !== 'abandoned')
+        const members = view.members.map((seat, index) => {
+          const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
+          const card = view.board.intents.find(intent => intent.state !== 'done' && intent.state !== 'abandoned' &&
+            intent.claim?.runtime === seat.session.runtime && intent.claim.sessionId === seat.session.sessionId)
+          const base = baseOf(seat)
+          const nth = (named.get(base) ?? 0) + 1
+          named.set(base, nth)
+          const record = this.registry.get(runtime, id)
+          const claim = view.board.intents.find(one => one.claim?.runtime === runtime && one.claim.sessionId === id && one.state === 'claimed')
+          const saved = this.#lastPicks.of(runtime, id)
+          const choice = Object.keys(saved?.picks ?? {}).find(k => k === 'model' || saved?.categories?.[k] === 'model')
+          // The model the seat runs on, as its own list names it, else the pick remembered for it, else the record's, else
+          // the label's words after the agent ("Claude · Sonnet 5.5 · Extra high").
+          const model = phoneSessionModel(record?.live?.options() ?? record?.session.options ?? null) ?? (choice ? saved?.labels?.[choice] ?? saved?.picks[choice] : undefined)
+            ?? seat.seat.model ?? (record ? sessionModel(record.session) : null) ?? (seat.seatLabel.split(' · ').slice(1).join(' · ') || null)
+          // Only a seat of this Team that the phone may open carries its conversation and its turn times.
+          const readable = this.#phoneSeat(runtime, id) && seat.board === view.goal.id
+          // The seat's own conversation, which the phone's live list (the person's conversations only) never holds. One
+          // the desk has not loaded (after a restart, say) runs no turn and asks nothing: without saying so, a seat
+          // still holding its card read as working, spinner and all, on a run that had set it aside.
+          const waiting = (record?.approvals.size ?? 0) > 0
+          const running = !!record && (record.running.size > 0 || this.#sendingNow.has(recordKey(record)))
+          const activity = waiting ? 'waiting' as const : running ? 'running' as const :
+            record?.session.status.type === 'error' || record?.session.turns.at(-1)?.status === 'failed' ? 'failed' as const :
+            claim ? 'idle' as const : 'done' as const
+          return {
+            seat: seat.id, session: { runtime, id },
+            name: (repeats.get(base) ?? 1) > 1 ? `${base} ${nth}` : base,
+            title: card?.title ?? ((repeats.get(base) ?? 1) > 1 ? `${base} ${nth}` : base), role: seat.role,
+            model, holding: card !== undefined, cost: costs[index] ?? null, teamUnfinished,
+            waiting, running, readable, activity,
+            intervals: readable ? this.#phoneTurnTimes(runtime, id, record, activity === 'running') : [],
+          }
+        })
         return {
-          view,
+          view, members,
           execution: latest ? { state: latest.state, role: latest.role } : null,
-          members: view.members.map(seat => {
-            const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
-            const record = this.registry.get(runtime, id)
-            const claim = view.board.intents.find(card => card.claim?.runtime === runtime && card.claim.sessionId === id && card.state === 'claimed')
-            const live = record?.session.usage?.cost
-            const saved = this.#lastPicks.of(runtime, id)
-            const choice = Object.keys(saved?.picks ?? {}).find(k => k === 'model' || saved?.categories?.[k] === 'model')
-            const model = phoneSessionModel(record?.live?.options() ?? record?.session.options ?? null) ?? (choice ? saved?.labels?.[choice] ?? saved?.picks[choice] : undefined)
-              ?? seat.seat.model ?? (record ? sessionModel(record.session) : null)
-            const readable = this.#phoneSeat(runtime, id) && seat.board === view.goal.id
-            const activity = record?.approvals.size ? 'waiting' as const :
-              record && (record.running.size || this.#sendingNow.has(recordKey(record))) ? 'running' as const :
-              record?.session.status.type === 'error' || record?.session.turns.at(-1)?.status === 'failed' ? 'failed' as const :
-              claim ? 'idle' as const : 'done' as const
-            return {
-              seat: seat.id, session: { runtime, id }, title: claim?.title ?? seat.role ?? seat.agent?.name ?? 'Seat',
-              readable,
-              intervals: readable ? this.#phoneTurnTimes(runtime, id, record, activity === 'running') : [],
-              role: seat.role, model, holding: !!claim, activity,
-              cost: live?.currency === 'USD' ? live.amount : this.#sessionIndex.storedCost(runtime, id),
-            }
-          }),
-          costs: [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
-            const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
-            const live = this.registry.get(runtime, id)?.session.usage?.cost
-            return live && live.currency === 'USD' ? live.amount : this.#sessionIndex.storedCost(runtime, id)
-          }),
+          costs,
         }
       }),
+      teamWaiting: (goal, nameOf) => this.#teamWaiting(goal, nameOf),
       reports: async () => this.#trackedUsage(await this.#usageService.reports()),
       ledger: async (query) => {
         const ledger = this.#ledgerService
@@ -16878,6 +17035,7 @@ export class Host {
           ? held.transcriptIncomplete || this.#recoveredTranscriptBases.has(held.bodyGeneration) || this.#transcripts.hasProtectedChanges(runtime, id)
             ? await this.#pendingTranscriptView(held) : held.session
           : await this.#readTranscript(this.#runtime({ runtime }), id, false, admitCwd)
+        // A Team seat's conversation is the phone's to read too (it answers the seat's approvals), while its Team stands.
         if (!this.#sessionIndex.isOwn(runtime, id, true) && !this.#phoneSeat(runtime, id)) throw new Error('That is not a session this desk can show.')
         this.#backfillOpening(session)
         const protectedBase = this.#protectedReadBases.get(session)

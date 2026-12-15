@@ -55,6 +55,18 @@ it('Editor owns Go to file when its sidebar and the Files pane both have a tree'
   await act(async () => window.dispatchEvent(new CustomEvent('harnessdesk:go-to-file')))
   expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
 })
+it('a Files pane on screen answers ⌘P outside Editor mode, as its own button says; a hidden one does not', async () => {
+  const r = rig()
+  await act(async () => mount.render(<StoreProvider store={r.store}>
+    <div hidden><editor.Explorer session={a} onOpen={() => {}} /></div><editor.Explorer session={a} onOpen={() => {}} />
+  </StoreProvider>))
+  const sent = new CustomEvent('harnessdesk:go-to-file-pane', { cancelable: true })
+  await act(async () => window.dispatchEvent(sent))
+  expect(sent.defaultPrevented).toBe(true)
+  const dialogs = [...document.querySelectorAll('[role="dialog"]')]
+  expect(dialogs).toHaveLength(1)
+  expect(dialogs[0]!.getAttribute('aria-label')).toBe('Go to file')
+})
 it('uses retained session cwd/runtime, defaults Changed, single previews and double keeps', async () => {
   const r = rig(); await r.render()
   expect(r.request).toHaveBeenCalledWith('workspace/browse', { mode: 'entries', root: '/worktree/src', path: '/worktree/src', runtime: 'agent-a' })

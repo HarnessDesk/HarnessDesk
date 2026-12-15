@@ -44,9 +44,9 @@ export interface HostWaits {
   /** Messages the Team holds: who sent it, to whom, and why it is held. */
   readonly messages: readonly { readonly id: string; readonly from: string; readonly to: string; readonly reason: string | null }[]
   /** Approvals a runtime asked of a Seat's conversation, and desk actions held under a Seat's ceiling. */
-  readonly approvals: readonly { readonly id: string; readonly seat: string; readonly what: string; readonly held: boolean }[]
+  readonly approvals: readonly { readonly id: string; readonly seat: string; readonly what: string; readonly held: boolean; readonly from?: { readonly runtime: string; readonly sessionId: string } }[]
   /** Questions a runtime asked a Seat's conversation: nobody is there to answer them. */
-  readonly questions: readonly { readonly id: string; readonly seat: string; readonly what: string }[]
+  readonly questions: readonly { readonly id: string; readonly seat: string; readonly what: string; readonly from?: { readonly runtime: string; readonly sessionId: string } }[]
   /** How long this machine lets such a question wait (`QUESTION_WAIT_PREFERENCE`); the default when absent. */
   readonly questionWait?: QuestionWait
   /** Cards a flow addressed to a person, not yet done — before any Seat exists too. */

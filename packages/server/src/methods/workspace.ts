@@ -4,6 +4,9 @@ import {
   WORKSPACE_TEXT_LIMIT_BYTES,
 } from '@harnessdesk/protocol'
 
+import { homedir } from 'node:os'
+
+import { locateFolders } from '../folder-whereabouts.js'
 import { detectMissingInstall, detectSetupCommand, detectRunCommand, readProjectCommands, saveProjectCommands } from '../project-commands.js'
 import { readProjectRepositories, saveProjectRepositories } from '../project-repositories.js'
 import { within, type Within } from '../seat-reads.js'
@@ -171,6 +174,17 @@ export const workspaceMethods = {
     return checked.settled === 'late' ? null : checked.settled === 'value' && sameWorkspaceFolder(checked.value, expected)
   },
   'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder),
+  // The home is read here, as `host/hello` reads it: the one the renderer shortens paths against.
+  'workspace/locate': (ctx, { paths }) => locateFolders(paths, {
+    home: homedir(),
+    known: ctx.state.state.workspaces.map(entry => ({
+      path: entry.path,
+      ...(savedWorkspaceFolder(entry) ? { realPath: savedWorkspaceFolder(entry) } : {}),
+      name: entry.name,
+      ...(entry.folderIdentity ? { identity: entry.folderIdentity } : {}),
+    })),
+    reader: ctx.workspaces.readFolder,
+  }),
 
   'workspace/forget': async (ctx, params) => {
     await ctx.state.forgetWorkspace(params.path)

@@ -573,3 +573,13 @@ test('the push body keeps its older shape: no risk decodes, and only low or high
   assert.equal(pushBody('chat:codex:s1', 'T', 'L', 5)!.risk, undefined)
   assert.deepEqual(pushBody('chat:codex:s1', 'T', 'L', 5, 1, { card: 'c1', risk: 'low' })!.risk, 'low')
 })
+
+test('a push about a Team says what it waits on when the Inbox knows it', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf())
+  await round(inboxOf(waiting('team:g2', 'team', 'Tally the lines', { detail: 'Card #2 is waiting for you: Need the release note text.' })))
+  assert.deepEqual(await open(linked, account.sent[0]!.push),
+    { v: 1, title: 'Tally the lines', body: 'Card #2 is waiting for you: Need the release note text.', kind: 'needs-you', deep: 'team:g2' })
+  sender.dispose()
+})

@@ -18,7 +18,7 @@ import { Pricing, defaultPricingPaths, type ModelRates } from './pricing.js'
 import { canonicalPath, sameCanonicalPath, withCanonicalPaths } from '../path-identity.js'
 import { safeLedgerDiagnostic } from './diagnostics.js'
 import type { RemoteEventsSource } from './remote.js'
-import { HOUR_CAPABLE_KINDS, listTargets, scanFile, wholeFile, type CorpusSpec, type ScanTarget } from './scan.js'
+import { HOUR_CAPABLE_KINDS, listTargets, scanFile, transcriptIdentity, wholeFile, type CorpusSpec, type EventOwners, type ScanResult, type ScanTarget } from './scan.js'
 import { LedgerStore, type UsageRow } from './store.js'
 import { INSIGHT_BYTE_LIMIT, INSIGHT_BYTE_LIMIT_MESSAGE, InsightBudgetExceededError, InsightSourceChangedError, type UsageDetail, type UsageSample } from './insight.js'
 import { InsightCache, InsightCacheUnavailableError, type InsightReference } from './insight-cache.js'
@@ -844,6 +844,8 @@ export class Ledger {
     let filesDone = 0
     let bytesDone = 0
     let readFailures = 0
+    const present = new Set(targets.map((target) => target.path))
+    const owners: EventOwners = { ownerOf: (runtime, event) => this.#store.ownerOf(runtime, event) }
     // The newest transcript this pass could not read: a window it could hold
     // rows for is never said to be whole (`#readThrough`).
     let unreadFrom = Number.NEGATIVE_INFINITY
@@ -857,14 +859,31 @@ export class Ledger {
       const from = rewritten || cursor === null ? 0 : cursor.offset
       const tail = rewritten || cursor === null ? [] : cursor.tail
       try {
-        const result = await scanFile(target, from, tail)
-        this.#store.commit(
-          { path: target.path, size: target.size, mtime: target.mtime, offset: result.offset, tail: result.tail },
-          result.rows,
-          this.#now(),
-          full || rewritten,
-          result.hours,
-        )
+        // A read from the start replaces whatever the file held, a file with
+        // no cursor included: a ledger migrated to event identities keeps the
+        // rows of every file it is about to read again.
+        const result = await scanFile(target, from, tail, undefined, owners)
+        // Another file that is gone, every event of which this one holds, was
+        // an earlier copy of it (a home folder renamed, a history moved): this
+        // file is read again counting those events itself, and the gone
+        // file's rows go in the same commit, so the copy that is still here
+        // is the one that counts — at its newest figures, for a database
+        // whose sessions kept growing after the move.
+        const superseded = [...(result.elsewhere ?? [])]
+          .filter(([owner, count]) => !present.has(owner) && count === this.#store.eventCount(owner))
+          .map(([owner]) => owner)
+        if (superseded.length === 0) {
+          this.#commit(target, result, full || from === 0)
+        } else {
+          const gone = new Set(superseded)
+          const again = await scanFile(target, 0, [], undefined, {
+            ownerOf: (runtime, event) => {
+              const owner = this.#store.ownerOf(runtime, event)
+              return owner !== null && gone.has(owner) ? null : owner
+            },
+          })
+          this.#commit(target, again, true, superseded)
+        }
       } catch (error) {
         readFailures += 1
         incomplete.add(target.runtime)
@@ -903,6 +922,7 @@ export class Ledger {
 
     await remoteSync
     this.#readThrough = null
+    this.#store.reconcileLegacy(transcriptIdentity, readFailures === 0 && discoveryFailures === 0)
     this.#store.setMeta('scannedAt', String(this.#now()))
     // A scan just reached its own end, having read every pending target this
     // pass found (a fresh cursor for every file the migration's reset left
@@ -921,6 +941,18 @@ export class Ledger {
       finishedAt: this.#now(),
       error: null,
     })
+  }
+
+  #commit(target: ScanTarget, result: ScanResult, replace: boolean, superseded: readonly string[] = []): void {
+    this.#store.commit(
+      { path: target.path, size: target.size, mtime: target.mtime, offset: result.offset, tail: result.tail },
+      result.rows,
+      this.#now(),
+      replace,
+      result.hours,
+      result.events ? { runtime: target.runtime, events: result.events, calls: result.calls ?? 0 } : undefined,
+      superseded,
+    )
   }
 
   #report(progress: ScanProgress): void {

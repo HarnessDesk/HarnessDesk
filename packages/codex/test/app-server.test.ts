@@ -143,6 +143,18 @@ test('a multi-megabyte response arrives intact', async (t) => {
   assert.equal(result.blob.length, 2 * 1024 * 1024)
 })
 
+test('an answer too large to read fails its own request at once, and the next request is answered', async (t) => {
+  const server = make('normal', { maxLineBytes: 1024 * 1024 })
+  t.after(() => server.stop())
+  await server.start()
+  await assert.rejects(
+    () => server.request('echo/big' as never, {} as never, { timeoutMs: 60_000 }),
+    (error: unknown) => error instanceof CodexError && error.code === 'protocol' && /echo\/big was 2 MB, too large to read/.test(error.message),
+  )
+  const after = (await server.request('model/list', {} as never)) as unknown as { ok: boolean }
+  assert.equal(after.ok, true)
+})
+
 test('calling before start rejects rather than hanging', async () => {
   const server = make('normal')
   await assert.rejects(

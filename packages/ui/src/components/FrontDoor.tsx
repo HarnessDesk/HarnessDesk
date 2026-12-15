@@ -12,6 +12,7 @@ import { shortSha } from '../lib/evidence'
 import { boundInputValues } from '../lib/shapes'
 import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
+import { absentFolder, folderWayBack, takeFolderWayBack, type AbsentFolder } from '../lib/folder-whereabouts'
 import { useSnapshot, useStore } from '../state/context'
 import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
@@ -45,6 +46,8 @@ export interface FrontDoorProps {
   /** A parent can suspend starting while its project is rechecked, retaining this draft. */
   readonly startBlocked?: string | null
   readonly onProjectOpened?: () => void
+  /** Open the project again without leaving the page: for a host the form closes with, such as Flows. */
+  readonly reopenInPlace?: boolean
   readonly onClose: () => void
   readonly onStarted: (execution: FlowExecution) => void
 }
@@ -82,7 +85,7 @@ const sortShapes = (entries: readonly FlowEntry[]): readonly FlowEntry[] =>
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   })
 
-export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, onClose, onStarted }: FrontDoorProps) => {
+export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, reopenInPlace = false, onClose, onStarted }: FrontDoorProps) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const root = context.root
@@ -94,6 +97,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   if (projectBinding.root !== projectRoot) setProjectBinding({ root: projectRoot, folder: workspaceFolderAt(snapshot.workspace, projectRoot) })
   const expectedFolder = conversationReview?.folder ?? projectBinding.folder
   const [openingProject, setOpeningProject] = useState(false)
+  // The project's folder, when Open found it gone: the refusal is said as that, and Open becomes the way back.
+  const [absent, setAbsent] = useState<{ readonly root: string; readonly where: AbsentFolder } | null>(null)
+  const absentHere = absent?.root === root ? absent.where : null
   const [catalogProblem, setCatalogProblem] = useState<string | null>(null)
   const [callerProblem, setCallerProblem] = useState(projectProblem ?? null)
   const [scopedRoster, setScopedRoster] = useState<{ project: string; entries: ReadonlyMap<string, AgentEntry> | null } | null>(null)
@@ -144,6 +150,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const [selectedAgents, setSelectedAgents] = useState<ReadonlyMap<string, PlainAgentChoice>>(new Map())
   const [created, setCreated] = useState<GoalView | null>(null)
   const [taskAdded, setTaskAdded] = useState(false)
+  // The task's card, and whether a Seat already holds it, so a retry neither adds it again nor hands it twice.
+  const [taskCard, setTaskCard] = useState<number | null>(null)
+  const [cardGiven, setCardGiven] = useState(false)
   const [seated, setSeated] = useState<ReadonlySet<string>>(new Set())
   const [plainDryRun, setPlainDryRun] = useState(false)
   const [dryRunOpen, setDryRunOpen] = useState(false)
@@ -505,7 +514,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     }
     return scopedRoster?.project === root ? scopedRoster.entries : null
   }, [usesWindowRoster, snapshot.agentsStale, snapshot.agents, snapshot.agentsProject, snapshot.workspace?.path, scopedRoster, root])
-  const plainAgents = inForce([...(plainRoster?.values() ?? [])]).filter(entry => !seated.has(entry.id))
+  // Seated Agents stay in their place, checked: a row that left the list as it was seated read as a glitch.
+  const plainAgents = inForce([...(plainRoster?.values() ?? [])])
   const pendingAgents = useMemo(() => [...selectedAgents].filter(([id]) => !seated.has(id)), [selectedAgents, seated])
   const changedAgents = useMemo(() => pendingAgents.filter(([id, choice]) => {
     const current = plainRoster?.get(id)
@@ -554,16 +564,26 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         team = await store.startTeam({ root, ...(expectedFolder ? { expectedFolder } : {}), sentence: plainWords, checkout: isolated ? 'isolated' : 'shared' })
         setCreated(team)
       }
+      let card = taskCard
       if (task.trim() && !taskAdded) {
-        await store.teamAdd(team.goal.id, { title: task.trim() })
+        card = (await store.teamAdd(team.goal.id, { title: task.trim() })).id
+        setTaskCard(card)
         setTaskAdded(true)
       }
       const done = new Set(seated)
       const failures: string[] = []
-      for (const [agent, choice] of selectedAgents) {
+      // The task goes to the chosen Agent that builds (it produces a diff), else
+      // the first that may change files, and it is seated first. Without a
+      // holder the card sat in To do and nobody started it.
+      const candidates = [...selectedAgents.keys()].filter(id => !done.has(id) && (plainRoster?.get(id)?.definition?.ceiling ?? 'read') !== 'read')
+      const writer = card === null || cardGiven ? null
+        : candidates.find(id => plainRoster?.get(id)?.definition?.produces.includes('diff')) ?? candidates[0] ?? null
+      const order = [...selectedAgents].sort(([a], [b]) => Number(b === writer) - Number(a === writer))
+      for (const [agent, choice] of order) {
         if (done.has(agent)) continue
         try {
-          await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected })
+          await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected, ...(agent === writer && card !== null ? { card } : {}) })
+          if (agent === writer) setCardGiven(true)
           done.add(agent)
           setSeated(new Set(done))
         } catch (error) { failures.push(error instanceof Error ? error.message : String(error)) }
@@ -585,7 +605,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     const mine = ++sequence.current
     setOpeningProject(true)
     try {
-      if (!await store.openWorkspace(root) || mine !== sequence.current) return
+      // Opening a folder that is gone would fail out of sight; ask the disk first, never Git.
+      const located: unknown = await store.transport.request('workspace/locate', { paths: [root] }).catch(() => null)
+      const where = Array.isArray(located) ? absentFolder(located.find(one => one?.path === root)) : null
+      if (mine !== sequence.current) return
+      if (where) { setAbsent({ root, where }); return }
+      if (!await (reopenInPlace ? store.reopenWorkspaceInPlace(root) : store.openWorkspace(root)) || mine !== sequence.current) return
       setProjectBinding({ root: projectRoot, folder: workspaceFolderAt(store.getSnapshot().workspace, projectRoot) })
       setStartProblem(null)
       setCallerProblem(null)
@@ -598,11 +623,15 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       setCatalogRevision(value => value + 1)
     } finally { setOpeningProject(false) }
   }
-  const recovery = (text: string) => projectNeedsOpening(text)
-    ? <Button variant="secondary" disabled={openingProject} onClick={() => void openProject()}>{openingProject ? 'Opening…' : `Open ${project}`}</Button>
-    : undefined
+  const wayBack = absentHere && folderWayBack(absentHere, snapshot.home)
+  // This sheet belongs to the folder that is gone, so taking the way back closes it; the project opens in its place.
+  const recovery = (text: string) => !projectNeedsOpening(text) ? undefined
+    : wayBack ? <Button variant="secondary" title={wayBack.kind === 'use' ? wayBack.path : undefined}
+        onClick={() => { takeFolderWayBack(store, wayBack); onClose() }}>{wayBack.label}</Button>
+    : <Button variant="secondary" disabled={openingProject} onClick={() => void openProject()}>{openingProject ? 'Opening…' : `Open ${project}`}</Button>
+  const said = (text: string) => absentHere && projectNeedsOpening(text) ? absentHere.message : text
   const failure = (text: string) => recovery(text)
-    ? <Banner measure="container" tone="danger" role="alert" actions={recovery(text)}>{text}</Banner>
+    ? <Banner measure="container" tone="danger" role="alert" actions={recovery(text)}>{said(text)}</Banner>
     : <ActionError>{text}</ActionError>
   const flowCard = (entry: FlowEntry) => <FlowCard key={`${entry.origin}-${entry.id}`} name={entry.name}
       aria-label={entry.name} title={entry.description ?? entry.name}
@@ -675,7 +704,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           showGraph={plainTeam || (!flow && !pendingPlan)}
           loading={!plainTeam && initializingChoice && !compiled && !catalogPolicy && !problem}
           disabled={locked || policyPending || readingAccounts} onChange={changeFlow} /></div>}
-        {!pickerOpen && unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{unlisted}</Banner>}
+        {!pickerOpen && unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{said(unlisted)}</Banner>}
         {pickerOpen && <section className={styles.picker} aria-label="Flow" ref={pickerRef} onPointerDownCapture={event => {
           if (event.button === 0 && event.isPrimary && (event.target as Element).closest('[data-slot="flow-card"]')) {
             setPress({ pointerId: event.pointerId, root, entries, problem: unlisted })
@@ -707,7 +736,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           <Search label="Search Flows" placeholder="Search Flows…" value={query} onChange={value => { setQuery(value); setActiveCard(0) }} />
           {completeCatalog && showPlain && <FlowCardGrid>{plainCard}</FlowCardGrid>}
           {completeCatalog ? <>{group('This project', sections.project)}{group('Most used', sections.most)}{group('More Flows', sections.more)}</> : <FlowCardGrid>{showPlain && plainCard}{cards.map(flowCard)}</FlowCardGrid>}
-          {unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{unlisted}</Banner>}
+          {unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{said(unlisted)}</Banner>}
           {entries === null && !unlisted && <div aria-label="Loading Flows" aria-busy="true"><Rows><Row title="Reading Flows…" /><Row title="Reading project choices…" /></Rows></div>}
           {draftCard && <FlowCardGrid><FlowCard name={draftCard.name} aria-label={draftCard.name} origin="Draft" policy={compiled?.format === 'agents' ? compiled.flow : undefined} summary={compiled?.format === 'agents' ? compiled.flow.summary ?? compiled.flow.description ?? '' : ''} selected disabled={locked || policyPending || readingAccounts} onClick={() => {}} /></FlowCardGrid>}
           {!completeCatalog && eligible.length > cards.length && <div><Button variant="quiet" size="sm" onClick={() => setAllFlows(true)}>All Flows</Button></div>}
@@ -720,7 +749,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </Rows></section>}
           {problem && failure(problem)}
           {/* Refusals sit over the plan they are about, never under its graph. */}
-          {errors.length > 0 && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}</ul></Banner>}
+          {errors.length > 0 && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             details: <>
@@ -732,11 +761,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         </>}
         {plainTeam && <>
           <Fieldset legend="Who does what"><Rows>
-            {[...seated].map(id => {
+            {[...seated].filter(id => !plainAgents.some(agent => agent.id === id)).map(id => {
               const name = selectedAgents.get(id)?.name ?? id
               return <Row key={id} title={name} control={<Checkbox checked disabled aria-label={`Include ${name}`} />} />
             })}
             {plainAgents.map(agent => {
+              if (seated.has(agent.id)) return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked disabled aria-label={`Include ${agentName(agent)}`} />} />
               const choice = selectedAgents.get(agent.id)
               const checked = !!choice && !choice.changed && choice.project === root && matchesAgentDefinition(agent, choice.expected)
               return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked={checked} disabled={starting || !agent.digest}

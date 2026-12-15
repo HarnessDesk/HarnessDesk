@@ -1796,6 +1796,21 @@ test('through the host: members seated as the same Agent are disambiguated by th
   ])
 })
 
+test('through the host: an Agent seated holding a card is handed the card with its brief, in one turn', async (t) => {
+  const { harness, seats, client, work } = await desk(t)
+  await writeReviewer(harness.stateDir, 'seatfake=big/high')
+  const room = (await client.call('goal/create', { root: work, sentence: 'The tide list sorts pinned notes first' })) as GoalView
+  const card = await client.call('team/add', { room: room.goal.id, title: 'Pin notes to the top' }) as { id: number }
+  await client.call('goal/seat', { goal: room.goal.id, card: card.id, agent: 'reviewer' })
+  const opened = seats.opened.find((one) => !one.closed)
+  assert.ok(opened)
+  assert.equal(opened.sent.length, 1, 'the brief and the card arrive as one turn, not a blank one and then another')
+  assert.match(opened.sent[0] ?? '', /Read the diff\./)
+  assert.match(opened.sent[0] ?? '', new RegExp(`Card #${card.id} on this Team is yours: Pin notes to the top`))
+  assert.match(opened.sent[0] ?? '', /The Team is done when: The tide list sorts pinned notes first/)
+  assert.match(opened.sent[0] ?? '', new RegExp(`call complete_claim for #${card.id}`))
+})
+
 test('through the host: a seat the runtime opens on something else is closed, passed over, and never handed the brief', async (t) => {
   const { harness, seats, client, work } = await desk(t)
   await writeReviewer(harness.stateDir, 'seatfake=small/high+thinking')
@@ -4210,6 +4225,26 @@ test('held-only seating passes over a runtime that cannot hold before opening it
   assert.deepEqual(seen.recorded[0]?.passedOver?.map((one) => one.reason), [{ kind: 'unheld', level: 'edit', detail: null, required: true }])
   assert.equal(seen.ordered.length, 1, 'the held Seat is briefed once it is kept')
   assert.ok(seated.record)
+})
+
+test('a Flow seat is told its card follows, so its brief turn does not ask what the task is', async () => {
+  const { seatAgent } = await import('../src/methods/agents.js')
+  // Blind test, 2026-12-12: a proposer's brief arrived alone, ahead of the run's card order, and the seat answered
+  // that no task had reached it and listed the outcomes it could give, which read on the Team as a refusal.
+  const flow = await rig('holder=opus-5', { holder: { models: ['opus-5'], holds: ['edit'] } })
+  await seatAgent(flow.ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: 'propose' })
+  assert.equal(flow.ordered.length, 1)
+  assert.match(flow.ordered[0]!, /Your card comes in the next message/)
+  assert.match(flow.ordered[0]!, /reply with one line saying you are ready/)
+  // A seat a person seats with no card is not promised one.
+  const plain = await rig('holder=opus-5', { holder: { models: ['opus-5'], holds: ['edit'] } })
+  await seatAgent(plain.ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: null })
+  assert.doesNotMatch(plain.ordered[0]!, /Your card comes in the next message/)
+  // Nor is one handed its card in the same turn.
+  const held = await rig('holder=opus-5', { holder: { models: ['opus-5'], holds: ['edit'] } })
+  await seatAgent(held.ctx, { id: 'reviewer', cwd: '/tmp/x' }, { board: 'goal-1', role: 'propose', card: 'Card #4 on this Team is yours: X' })
+  assert.doesNotMatch(held.ordered[0]!, /Your card comes in the next message/)
+  assert.match(held.ordered[0]!, /Card #4 on this Team is yours: X/)
 })
 
 test('held-only seating closes a candidate whose readback is asked before its brief, and never keeps it', async () => {

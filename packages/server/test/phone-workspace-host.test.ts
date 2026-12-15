@@ -858,6 +858,61 @@ test('a message handed to the agent counts as running and names its conversation
   assert.equal(after.row?.title, 'sleep 30 && echo done', 'the name does not change when the agent echoes the words')
 })
 
+test('phone reads a seated Team member’s conversation through the real host while its Team stands, and still refuses to send to it', async t => {
+  const { host, root, runtime } = await desk(t)
+  const work = join(root, 'acme-api')
+  await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'), 'utf8')
+  await mkdir(work, { recursive: true })
+  await host.call('workspace/open' as never, { path: work } as never)
+  const goal = await host.call('goal/create' as never, { root: work, sentence: 'Fix the pause' } as never) as any
+  const seat = await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never) as any
+  const id = `${seat.session.runtime}:${seat.session.sessionId}`
+  const listed = async () => (await phoneCall(host, 'workspace/sessions/list', {})).items.some((item: any) => item.id === id)
+  for (let i = 0; i < 50 && await listed(); i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(await listed(), false, 'a seat is a Team’s conversation, never one of the person’s own')
+  const thread = await host.call('workspace/thread/read', { id })
+  assert.equal((thread as any).teamSeat, true)
+  await assert.rejects(phoneCall(host, 'workspace/session/send', { id, text: 'Hello' }), /not a session this desk can show|Team/)
+  // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
+  await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never)
+  const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  assert.deepEqual(team.team.workers.map((worker: any) => worker.title), ['Fixer 1', 'Fixer 2'])
+  // A seat record with no model of its own still names one, from its label's words after the agent.
+  assert.ok(team.team.workers.every((worker: any) => typeof worker.seat.model === 'string' && worker.seat.model.length > 0), JSON.stringify(team.team.workers))
+  // The first seat asks: the Team needs its person, says which seat and why, and that seat reads as waiting.
+  void runtime.sessions.get(seat.session.sessionId)!.askApproval(approvalId('ap-seat'))
+  const asking = async () => (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+  let waiting = await asking()
+  for (let i = 0; i < 50 && waiting.phase !== 'needsYou'; i++) { await new Promise(resolve => setTimeout(resolve, 20)); waiting = await asking() }
+  assert.equal(waiting.phase, 'needsYou')
+  assert.equal(waiting.stage, 'you-answer')
+  assert.match(waiting.team.waiting, /^Fixer 1 is waiting for your approval\.$/)
+  assert.equal(waiting.team.workers[0].status, 'waiting')
+})
+
+test('a Team seat whose conversation the desk has not loaded reads as idle on the phone, never as working', async t => {
+  const { host, root, runtime } = await desk(t)
+  const work = join(root, 'acme-api')
+  await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'), 'utf8')
+  await mkdir(work, { recursive: true })
+  await host.call('workspace/open' as never, { path: work } as never)
+  const goal = await host.call('goal/create' as never, { root: work, sentence: 'Fix the pause' } as never) as any
+  const card = await host.call('team/add' as never, { room: goal.goal.id, title: 'Pause on blur' } as never) as any
+  const seat = await host.call('goal/seat' as never, { goal: goal.goal.id, card: card.id, agent: 'fixer' } as never) as any
+  // Blind test, 2026-12-12: after a restart the seat's conversation was not loaded, and a seat holding its card read
+  // as running with a spinner on a run that had set it aside.
+  const registry = (host as any).registry
+  const get = registry.get.bind(registry)
+  registry.get = (runtime: string, id: string) => id === seat.session.sessionId ? undefined : get(runtime, id)
+  try {
+    const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)
+    assert.equal(team.team.workers.length, 1)
+    assert.equal(team.team.workers[0].status, 'done', JSON.stringify(team.team.workers[0]))
+  } finally { registry.get = get }
+})
+
 test('a signed-out preferred agent is explained, never silently substituted on an explicit start', async t => {
   const { host, runtime, state } = await desk(t)
   const other = new FakeRuntime({ id: runtimeId('offline'), capabilities: { account: true } })

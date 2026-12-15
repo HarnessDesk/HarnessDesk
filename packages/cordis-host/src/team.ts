@@ -63,7 +63,7 @@ export interface TeamEngine {
   runCheck(intent: number, args: { readonly name?: string; readonly commit?: string }, scope: TeamScope): Promise<string>
   release(
     intent: number,
-    args: { readonly reason?: string; readonly blocked?: boolean },
+    args: { readonly reason?: string; readonly blocked?: boolean; readonly forPerson?: boolean },
     scope: TeamScope,
   ): Promise<string>
   handoff(intent: number, scope: TeamScope): Promise<string>
@@ -240,7 +240,7 @@ export class TeamService extends Service {
 
   async release(
     intent: number,
-    args: { readonly reason?: string; readonly blocked?: boolean },
+    args: { readonly reason?: string; readonly blocked?: boolean; readonly forPerson?: boolean },
     scope?: ScopeQuery,
   ): Promise<string> {
     const plugin = this.gate()

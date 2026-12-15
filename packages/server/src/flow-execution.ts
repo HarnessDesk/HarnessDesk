@@ -5263,11 +5263,18 @@ export class FlowExecutions {
       if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat${again}: ${refused}`)
       return
     }
+    if (blockedByCaller(card, seat.session) && card.blockedByAgent?.forPerson) {
+      /* The Seat said only a person can unblock its card (owner, 12-12):
+         handing it back would only have it block again while the person
+         reads "Needs you" flicker. The run waits on them, card still blocked. */
+      await this.#stall(id, `Card #${card.id} is waiting for you: ${card.blockedReason ?? 'its seat gave no reason'}. Its seat said only a person can unblock it, so the Team stopped instead of handing the card back. Open its conversation to see what it needs.`)
+      return
+    }
     if (blockedByCaller(card, seat.session)) {
       const spent = run.operations.filter((one) => one.kind === 'turn' && one.seat === seat.id &&
         one.key.includes(':self-block:') && this.#now() - (run.operationTimes[one.key]?.preparedAt ?? 0) < 60 * 60 * 1000)
       if (spent.length >= 3) {
-        await this.#stall(id, `The Seat for card #${card.id} blocked it ${spent.length} times inside the hour: ${card.blockedReason ?? 'no reason given'}. It is not being handed its card again.`)
+        await this.#stall(id, `Card #${card.id}'s seat blocked it ${spent.length} times in an hour (${card.blockedReason ?? 'no reason given'}), so the Team stopped handing it the card. Open its conversation to see why.`)
         return
       }
       if (!await this.#sameSeat(id, seat, card.id, round.role, why)) return
@@ -5306,8 +5313,8 @@ export class FlowExecutions {
       await this.#stall(
         id,
         couldNotCommit
-          ? `The Seat for card #${card.id} could not commit its work: its finish was refused for uncommitted files on ${uncommitted.turns} turns in a row, most likely because its environment refused writes to the repository and it did not commit with commit_work. It is not being handed its card again.`
-          : `The Seat for card #${card.id} ended its turn ${spent.length} times inside the hour, so it is not being handed its card again.`,
+          ? `Card #${card.id}'s seat could not commit its work: its finish was refused for uncommitted files on ${uncommitted.turns} turns in a row, most likely because its environment refused writes to the repository and it did not commit with commit_work. It is not being handed its card again.`
+          : `Card #${card.id}'s seat stopped ${spent.length} times in an hour without finishing, so the Team stopped handing it the card. Open its conversation to see why.`,
       )
       return
     }

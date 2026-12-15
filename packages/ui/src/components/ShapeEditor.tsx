@@ -399,12 +399,17 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
 
   const addRule = (): void => {
     if (!policy || policy.roles.length === 0) return
+    // From the first step to the one after it: a new rule that loops a step back to itself reads as wired to nothing
+    // and is rarely what anyone meant. With a single step there is nowhere else to go.
     const on = policy.roles[0]!.id
-    const target = policy.roles[0]!.id
+    const target = (policy.roles[1] ?? policy.roles[0]!).id
     const id = uniqueId(`${on}-rule`, new Set(policy.rules.map((rule) => rule.id)), 'rule')
     setSelectedRule(id)
     if (page) setRail(true)
-    void editPolicy({ ...policy, rules: [...policy.rules, defaultRule(id, on, target)] })
+    // The card a rule opens is the next step's whole hand-out: titled "Continue", a reviewer opened it with no idea
+    // what to review. It starts with the task the first card carries ({{task}} by default), which the person can edit.
+    const title = policy.seed?.title?.trim() || undefined
+    void editPolicy({ ...policy, rules: [...policy.rules, defaultRule(id, on, target, title)] })
   }
   const updateRule = (index: number, next: FlowPolicyRule): void => {
     if (!policy) return

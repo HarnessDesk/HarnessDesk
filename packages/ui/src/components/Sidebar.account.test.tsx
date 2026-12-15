@@ -129,6 +129,8 @@ const mount = (overrides: Partial<AppSnapshot> = {}, clock: { lowerMs: number; u
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     selectRuntime,
+    // A seat's press chooses the default through the store's own verb.
+    chooseDefaultRuntime: selectRuntime,
     signOutAgent, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk,
   } as unknown as AppStore
   act(() => {
@@ -277,6 +279,14 @@ it('shows the desk identity and names the default agent on hover', () => {
   // The tooltip names the default account in full.
   expect(seat.getAttribute('title')).toBe('New sessions run as Claude · Shane-Claude')
   expect(seat.querySelector('[data-slot="dot"]')).toBeNull()
+})
+
+it('names the saved default, not the agent a hand-off put in use', () => {
+  // A hand-off moved one chat to Codex; the next new chat still starts on Claude.
+  mount({ activeRuntime: CODEX, defaultRuntime: CLAUDE })
+  expect(row().getAttribute('title')).toMatch(/^New sessions run as Claude\b/)
+  click(row())
+  expect(document.querySelector('[role="menuitem"][data-current]')?.querySelector('.brand-codex')).toBeNull()
 })
 
 it('marks the default in the menu, chooses on a seat’s press, and leaves signing out to the account’s page', () => {

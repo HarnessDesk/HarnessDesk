@@ -5081,3 +5081,24 @@ test('user-origin flow cards cannot select an authenticated actor', async t => {
   const signal = team.stateFor(room).channel.find(entry => entry.kind === 'signal')
   assert.deepEqual(signal?.kind === 'signal' && signal.by, { kind: 'user', accountId: 'jane', name: 'Work Jane' })
 })
+
+/*
+ * 12-12 tester finding: on a Team with no Flow, a seat whose environment refused `git commit` called commit_work, was
+ * refused ("not a flow card ... commit with git"), and ended its turn holding the card. Nothing it was told led
+ * anywhere the person would see: the card read Working, with no wait and no request. The refusal names the way out
+ * that puts the card in front of the person: release it blocked, for a person, saying what is needed.
+ */
+test('commit_work on a card no Flow bound tells the seat how to hand the card to the person', async (t) => {
+  const { team, port, room } = await rig(t)
+  await twoAgents(port, team, room)
+  await team.addIntent({ title: 'Tally the lines' }, codex)
+  assert.match(await team.claim(1, codex), /^Claimed #1/)
+  const answer = await team.commitWork(1, 'Tally the lines', codex)
+  assert.match(answer, /^Refused: #1 is not a flow card/)
+  assert.match(answer, /release_claim with blocked: true and forPerson: true/)
+  // Doing as told puts the card in front of the person, holding nothing.
+  assert.match(await team.release(1, { blocked: true, forPerson: true, reason: 'Commit the tally; git commit is refused here.' }, codex), /waiting for a person/)
+  const card = team.stateFor(room).intents[0]!
+  assert.equal(card.state, 'blocked')
+  assert.equal(card.blockedByAgent?.forPerson, true)
+})

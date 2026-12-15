@@ -45,7 +45,7 @@ test('Write and review writes and repairs at edit, reviews committed work, then 
   const compiled = compileFlowPolicy(parsed.document, await agents())
   assert.deepEqual(compiled.problems, [])
   const flow = parsed.document.flow
-  const writer = flow.roles.find(one => one.id === 'fixer')
+  const writer = flow.roles.find(one => one.id === 'writer')
   assert.ok(writer?.kind === 'agent')
   assert.equal(writer.grant, 'edit')
   assert.deepEqual(flow.rules.find(one => one.id === 'review-it')?.when?.every, ['committed'])

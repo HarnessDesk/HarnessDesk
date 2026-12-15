@@ -521,6 +521,7 @@ export interface ChildToHostMethods {
       readonly intent: number
       readonly reason?: string
       readonly blocked?: boolean
+      readonly forPerson?: boolean
     }
     result: string
   }

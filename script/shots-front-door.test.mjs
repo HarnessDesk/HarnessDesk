@@ -89,6 +89,10 @@ test('a front-door start over the rig staged by the real seed.mjs seats the code
   await Promise.all([...camera.map((runtime) => runtime.start()), codex.start()])
 
   mkdirSync(work, { recursive: true })
+  // A Team that commits its work is refused, at preview, a folder with no
+  // first commit; the rig's project is a Git project like any real one.
+  execFileSync('git', ['init', '-q'], { cwd: work })
+  execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-q', '--allow-empty', '-m', 'Start'], { cwd: work })
   await host.call('workspace/open', { path: work })
 
   const preview = await host.call('authoring/start/preview', {

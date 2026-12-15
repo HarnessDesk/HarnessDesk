@@ -322,6 +322,19 @@ for (const rawOutput of ['ok\n', [{ type: 'text', text: 'ok\n' }], { stdout: 'ou
   })
 }
 
+test('a shell reply wrapped whole in one Markdown fence keeps only its body; a program\'s own stdout keeps its fences', async t => {
+  const fenced = async (rawOutput: unknown) => {
+    const { items } = await run(t, [start({ kind: 'execute', title: 'Terminal', rawInput: { command: 'node app.js' } }), finish({ rawOutput })])
+    const command = items[0]
+    assert.ok(command?.type === 'command')
+    return command.output
+  }
+  assert.equal(await fenced('```console\nPHONE_TEAM_ONCE\n```'), 'PHONE_TEAM_ONCE\n')
+  assert.equal(await fenced([{ type: 'text', text: '```\nok\n```\n' }]), 'ok\n')
+  assert.equal(await fenced('```a\n```\nbetween\n```b\n```'), '```a\n```\nbetween\n```b\n```', 'two fences are content, not one wrapper')
+  assert.equal(await fenced({ stdout: '```console\nraw\n```\n' }), '```console\nraw\n```\n', 'a program that printed a fence printed it')
+})
+
 test('a successful background launch does not report that its process exited', async t => {
   const { items } = await run(t, [
     start({ kind: 'execute', title: 'Terminal', rawInput: { command: 'node serve.mjs' } }),

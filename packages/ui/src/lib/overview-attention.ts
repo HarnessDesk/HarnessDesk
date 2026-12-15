@@ -1,9 +1,11 @@
 import type { NeedsYouItem, teamOverview } from './team-overview'
 import { runPublication } from './review-publication'
+import { strandedSentence, type StrandedCard } from './stranded'
 
 export type OverviewAttention =
   | { kind: 'request'; item: NeedsYouItem }
   | { kind: 'seat'; seat: string; title: string; reason: string | null }
+  | { kind: 'stranded'; card: number; title: string; reason: string }
   | { kind: 'findings' | 'publication' | 'run' | 'board' | 'person'; title: string; reason: string | null }
 
 /** One list owns both the Overview badge and its answerable body rows. */
@@ -11,6 +13,8 @@ export function overviewAttention(model: ReturnType<typeof teamOverview>, extras
   needsYou?: boolean
   runReason?: string | null
   personWaits?: readonly { summary: string }[]
+  /** Claimed cards nobody is working on; each says why and what to do, never "Review the Board". */
+  stranded?: readonly StrandedCard[]
 } = {}): OverviewAttention[] {
   const rows: OverviewAttention[] = model.needsYou.map(item => ({ kind: 'request', item }))
   for (const seat of model.seats) {
@@ -23,6 +27,9 @@ export function overviewAttention(model: ReturnType<typeof teamOverview>, extras
     rows.push({kind:'publication',title:'Post the review',reason:model.run?.findingRun?.reason ?? null})
   }
   for (const wait of extras.personWaits ?? []) rows.push({kind:'person',title:wait.summary,reason:null})
+  for (const one of extras.stranded ?? []) {
+    rows.push({kind:'stranded',card:one.card,title:`#${one.card} ${one.title}`,reason:strandedSentence(one.cause,one.agent)})
+  }
   if (rows.length === 0 && (model.run?.needsYou || model.run?.state === 'stalled')) {
     rows.push({kind:'run',title:'Review the Run',reason:null})
   }

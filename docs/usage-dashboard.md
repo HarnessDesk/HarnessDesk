@@ -460,6 +460,27 @@ and coverage in a single summary sentence:
   reports itself running from the moment the first `usage/ledger` starts it,
   and the Dashboard reads again when it finishes, without a Refresh.
 
+**One event is counted once.** Rows are kept by the file they came from, and
+kept after that file is gone, so a transcript an agent cleaned up is still
+spend that happened. The same transcript can turn up under a second path — a
+home folder renamed, a history copied to a new Mac, a session resumed into a
+new file — so the store also remembers each event the agent names itself
+against the file that counted it first (`usage_events`), and a read of any
+other file passes over it. The identity is the agent's own: Claude Code's
+message id (or its request id), Qwen Code's record uuid, Gemini CLI's message
+id, OpenCode's and Cline's session id, and for Codex, whose records carry no
+id, the exact line it wrote — its millisecond time and the session's running
+total. A turn belongs to the call that answers it (Codex: to its own
+`turn_context` line), so a copied turn is passed over with its call. A record
+with no identity is always counted: nothing could tell a copy of it from a
+second event that merely looks the same. When every event a gone file counted
+turns up in a file read now, the gone file's rows are dropped in the same
+commit and the present copy counts them, at its newest figures. A ledger from
+before this keeps every row through the upgrade; its next scan reads each
+transcript still there again, and a gone file whose transcript (its own file
+name — a session id — never its folder) was read again with at least as many
+calls is dropped as the earlier copy. `docs/decisions.md`, 2026-12-12.
+
 Pricing resolves user overlay (`~/.harnessdesk/pricing.json`) → models.dev
 (24-hour cache at `~/.harnessdesk/cache/model-pricing.json`). No rates are
 bundled: a wrong price is worse than no price, so an unknown model stays
@@ -1252,10 +1273,18 @@ now naming cache as its own share so the split still adds to the figure:
 `{n}% input · {n}% output · {n}% cache` (plain input/output when there is no
 cache at all). Its delta is neutral.
 
-The arithmetic behind Value, Turns and Tokens — the percentage change against
-the previous period, the cache-hit rate, the coverage and split captions —
-lives in
-[`lib/overview-strip.ts`](../packages/ui/src/lib/overview-strip.ts) and is
+Each cell's figure and its change against the previous period come from
+`windowMeasure` in [`lib/ledger.ts`](../packages/ui/src/lib/ledger.ts), the
+same call the chart under the strip and the Spend page's chart make for their
+headline and their "vs the N days before". The strip and the chart once
+computed these apart, with different totals and different rules for when a
+change may be shown, and the strip showed a rising trend against a previous
+month a first scan had only half read while the chart beside it showed none.
+A change shows only when both windows were measured on the same basis
+(`comparableReports`), every day on screen has a reading, the previous window
+is wholly loaded, and, for turns, every runtime in it counts turns. The rest —
+the cache-hit rate, the coverage and split captions — lives in
+[`lib/overview-strip.ts`](../packages/ui/src/lib/overview-strip.ts). Both are
 tested without a browser, the same as everything else on this page.
 
 ## Will it last

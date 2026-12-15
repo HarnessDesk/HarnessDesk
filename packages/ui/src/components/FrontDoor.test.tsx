@@ -64,13 +64,13 @@ const EXECUTION: FlowExecution = {
   rounds: [], operations: [], legacyRun: null, reason: null,
 }
 
-const render = (store: AppStore, context: import('@harnessdesk/protocol').StartContext = { kind: 'project', root: '/repo' }, initial?: import('./FrontDoor').FrontDoorProps['initial'], initialTask?: string) => {
+const render = (store: AppStore, context: import('@harnessdesk/protocol').StartContext = { kind: 'project', root: '/repo' }, initial?: import('./FrontDoor').FrontDoorProps['initial'], initialTask?: string, reopenInPlace = false) => {
   const onClose = vi.fn()
   const onStarted = vi.fn()
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <FrontDoor context={context} initial={initial} initialTask={initialTask} onClose={onClose} onStarted={onStarted} />
+        <FrontDoor context={context} initial={initial} initialTask={initialTask} reopenInPlace={reopenInPlace} onClose={onClose} onStarted={onStarted} />
       </StoreProvider>,
     )
   })
@@ -1064,7 +1064,7 @@ it('Just a Team starts through selected-project admission instead of generic Goa
   const team = { goal: { id: 'team-1', revision: 0 }, board: { id: 'team-1', members: [], intents: [] } } as unknown as import('@harnessdesk/protocol').GoalView
   const spy = requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'goal/create': () => team, 'goal/start': () => team })
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
-  vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
+  vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const { onClose } = render(store, { kind: 'project', root: '/selected-project' }, undefined, 'Inspect the cart')
   await settle()
@@ -1092,7 +1092,7 @@ const plainSeats = async (entries: AgentEntry[], root = '/repo') => {
   await store.openWorkspace(workspace.path)
   await store.loadAgents()
   const start = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team' } } as import('@harnessdesk/protocol').GoalView)
-  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
+  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   const seat = vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const { onClose } = render(store, { kind: 'project', root }, undefined, 'Review the project')
@@ -1160,6 +1160,24 @@ it('Just a Team sends the checked definition without a refresh and retries only 
   expect(rig.onClose).toHaveBeenCalledOnce()
 })
 
+it('Just a Team hands its task to the Agent that builds, seated first, and keeps every seated row in place', async () => {
+  const role = (id: string, name: string, ceiling: 'read' | 'edit' | 'publish', produces: string[]): AgentEntry => {
+    const entry = teamAgent(id, name, id)
+    return { ...entry, definition: { ...entry.definition!, ceiling, produces } }
+  }
+  const reviewer = role('code-reviewer', 'Code reviewer', 'read', ['review'])
+  const tester = role('test-reviewer', 'Test reviewer', 'edit', ['review'])
+  const builder = role('implementer', 'Implementer', 'publish', ['diff'])
+  const rig = await plainSeats([reviewer, tester, builder])
+  // Ticked in an order that puts the builder last: it still gets the card, and starts first.
+  for (const name of ['Code reviewer', 'Test reviewer', 'Implementer']) await act(async () => teamChoice(name)!.click())
+  await act(async () => button('Start Team').click())
+  expect(rig.seat.mock.calls.map(call => [call[0].agent, call[0].card])).toEqual([['implementer', 1], ['code-reviewer', undefined], ['test-reviewer', undefined]])
+  expect([...document.querySelectorAll('[role="checkbox"][aria-label^="Include "]')].map(box => box.getAttribute('aria-label'))).toEqual([
+    'Include Code reviewer', 'Include Test reviewer', 'Include Implementer',
+  ])
+})
+
 it('Just a Team offers the target project’s scoped roster when another project is open', async () => {
   const target = { ...teamAgent('reviewer', 'Target reviewer', 'target'), path: '/other/.harnessdesk/agents/reviewer/AGENT.md' }
   const rig = await plainSeats([target], '/other')
@@ -1217,7 +1235,7 @@ it('Just a Team creates a flow-less Team with the typed completion sentence', as
   vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
   const create = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView)
   const open = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
-  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
+  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   const { onClose } = render(store)
   await settle()
   act(() => rowFor('Just a Team').click())
@@ -1727,6 +1745,49 @@ it('can open a project before its shape catalogue can be read', async () => {
   expect(document.body.textContent).not.toContain('outside every folder and repository opened here')
 })
 
+it('a form over another page reopens a folder that became a Git project without leaving the page, and keeps the task', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { workspace: { path: '/work/other', name: 'other', lastOpenedAt: 1 } })
+  const refusal = 'This folder became a Git project after you opened it. Open the folder again, then try again.'
+  let opened = false
+  const opens: string[] = []
+  const agents = [{ ...teamAgent('writer', 'Writer', 'd'), origin: 'builtin' as const, path: '/app/agents/writer/AGENT.md' }]
+  requestSpy(store, {
+    'flow/catalog': () => [], 'agent/list': () => agents, 'worktree/list': () => [],
+    'workspace/open': (raw: unknown) => {
+      const params = raw as { path: string }
+      opens.push(params.path)
+      if (params.path === '/work/line-tally') opened = true
+      return { path: params.path, name: params.path.split('/').at(-1), lastOpenedAt: 1 }
+    },
+    'workspace/recent': () => [], 'workspace/verifyFolder': () => true,
+  })
+  vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
+  const start = vi.spyOn(store, 'startTeam').mockImplementation(async () => {
+    if (!opened) throw new Error(refusal)
+    return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
+  })
+  const navigate = vi.spyOn(store, 'openWorkspace')
+  vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
+  vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
+  vi.spyOn(store, 'openGoal').mockImplementation(() => {})
+  render(store, { kind: 'project', root: '/work/line-tally' }, undefined, 'Triage the version output', true)
+  await settle()
+  await act(async () => rowFor('Just a Team').click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Include Writer"]')!.click())
+  await act(async () => button('Start Team').click())
+  expect(document.body.textContent).toContain(refusal)
+  await act(async () => button('Open line-tally').click())
+  await settle()
+  expect(navigate).not.toHaveBeenCalled()
+  expect(opens).toEqual(['/work/line-tally', '/work/other'])
+  expect(store.getSnapshot().workspace?.path).toBe('/work/other')
+  expect(document.body.textContent).not.toContain(refusal)
+  expect(document.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Triage the version output')
+  await act(async () => button('Start Team').click())
+  expect(start).toHaveBeenCalledTimes(2)
+})
+
 it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout after the %s refusal and waits for an explicit retry', async wording => {
   const store = new AppStore('ws://localhost:0/')
   const physical = '/work/storefront'
@@ -1756,7 +1817,7 @@ it.each(['try', 'preview', 'folder'])('Just a Team reopens a changed checkout af
     return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
   })
   const openWorkspace = vi.spyOn(store, 'openWorkspace')
-  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
+  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   const seat = vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
   const openGoal = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const { onClose } = render(store, { kind: 'project', root: '/work/storefront' }, undefined, 'Inspect the cart')
@@ -1816,7 +1877,7 @@ it.each(['catalogue', 'create'])('Just a Team recovers a %s refusal and keeps th
     if (!opened) throw new Error(refusal)
     return { goal: { id: 'team-1' } } as import('@harnessdesk/protocol').GoalView
   })
-  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue(undefined)
+  const add = vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
   vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const { onClose } = render(store, { kind: 'project', root: '/work/storefront' })
   await settle()

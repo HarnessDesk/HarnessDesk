@@ -1,5 +1,7 @@
 import { teamChangesUnavailable } from '../lib/team-changes'
 import { overviewAttention } from '../lib/overview-attention'
+import { readinessOfRuntime } from '../lib/readiness'
+import { strandedCards } from '../lib/stranded'
 import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
 
@@ -30,7 +32,7 @@ import type { Tint } from '../design'
 import { brandForRuntime } from '../lib/brands'
 import { elapsedSince } from '../lib/clock'
 import { goalRunOf, namedGoalRun } from '../lib/goal-run'
-import { teamSeats, hasConversation, seatDisplayName, compactTeamSeatName } from '../lib/team-seats'
+import { teamSeats, hasConversation, compactTeamSeatName } from '../lib/team-seats'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamOverviewOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from '../lib/client-snapshot'
@@ -757,11 +759,6 @@ export const TeamRoomPane = ({
       ?? (runtime === snapshot.activeRuntime ? snapshot.models.find(one => one.id === model)?.displayName : undefined)
       ?? 'Model not recorded'
   }
-  const displayMembers = useMemo(() => members.map(peer => ({
-    nickname: peer.nickname,
-    record: goal?.members.find(one => sessionKey(one.session.runtime, one.session.sessionId) === sessionKey(peer.runtime, peer.sessionId)),
-    runtimeName: snapshot.runtimes.find(one => one.id === peer.runtime)?.presentation.name,
-  })), [members, goal?.members, snapshot.runtimes])
   const [reportRead, setReportRead] = useState<{ store: typeof store; value: InsightReport } | null>(null)
   // A pane survives room and connection changes. Only its current owner may supply usage to the Run.
   const report = reportRead?.store === store && reportRead.value?.goal === room ? reportRead.value : null
@@ -789,7 +786,11 @@ export const TeamRoomPane = ({
   const overview = useMemo(() => teamOverviewOf(heldClient, room, {
     runtimes: snapshot.runtimes.map(one => ({ id: one.id, name: one.presentation.name, metered: one.capabilities.metered })),
     seats: seats.map(seat => ({
-      record: seat.record, name: seatDisplayName(goal?.members.find(one => one.id === seat.record.id), members.find(one => sessionKey(one.runtime, one.sessionId) === seat.key)?.nickname ?? seat.name, snapshot.runtimes.find(one => one.id === seat.record.session.runtime)?.presentation.name, displayMembers),
+      // The compact role name with its ordinal, as the roster and inspector name it (interface: "Generated duplicate
+      // roles receive stable ordinals"). The model-first form put "Model · Effort 2" here, where the ordinal read as
+      // part of the model when two Seats share one.
+      record: seat.record, name: compactTeamSeatName(seat, allSeats, goal, one => (one.key ? team?.nicknames?.[one.key]
+        ?? members.find(peer => sessionKey(peer.runtime, peer.sessionId) === one.key)?.nickname : undefined) ?? one.name),
       runtime: snapshot.runtimes.find(one => one.id === seat.record.session.runtime) ?? null,
       session: snapshot.sessions.get(seat.key) ?? null,
       paused: snapshot.queues.get(seat.key)?.status === 'paused',
@@ -801,9 +802,10 @@ export const TeamRoomPane = ({
     findingRun: flowExecution ? snapshot.findingRuns.get(flowExecution.id) : null,
     publicationOn: goal?.goal.findingPublication !== false,
     report: report?.goal === room ? report : null,
-  }), [heldClient, room, intents, entries, seats, members, displayMembers, snapshot.runtimes, snapshot.sessions, snapshot.inbox, snapshot.approvals, snapshot.queues, snapshot.seatCarryOn, flowExecution, report, snapshot.findingRuns, goal?.goal.findingPublication])
-  const overviewTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, { sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats }) : null,
-  [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, room, waitingSeats])
+  }), [heldClient, room, intents, entries, seats, allSeats, members, team?.nicknames, goal?.members, goal?.pastMembers, snapshot.runtimes, snapshot.sessions, snapshot.inbox, snapshot.approvals, snapshot.queues, snapshot.seatCarryOn, flowExecution, report, snapshot.findingRuns, goal?.goal.findingPublication])
+  const wrapWaits = goal?.activity === 'ready-to-wrap'
+  const overviewTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, { sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats, wrapWaits }) : null,
+  [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, room, waitingSeats, wrapWaits])
   const comparisonTimeline = useMemo(() => flowExecution ? runTimelineOf(heldClient, flowExecution, {
     sessions: snapshot.sessions, evidence: snapshot.boardEvidence.get(room), waitingSeats,
   }) : null, [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, waitingSeats, room])
@@ -936,7 +938,6 @@ export const TeamRoomPane = ({
       }),
     [
       members,
-      displayMembers,
       goal,
       seats,
       overview,
@@ -1024,7 +1025,13 @@ export const TeamRoomPane = ({
   const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || roster.some(seatAsked) || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || flowExecution?.end?.kind === 'unrouted' || flowExecution?.end?.kind === 'budget' || seats.some(seatAsked)
   // That question is answered on the seat's own card above the list, so the
   // list does not ask it a second time.
-  const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})) })
+  // A claim nobody is working on says why and offers its card, never only "Review the Board": the peer list is the
+  // host's own test for it, and before that answers only a cause the window can see counts (`lib/stranded.ts`).
+  const stranded = goal?.activity === 'needs-you' && team ? strandedCards(team.intents, Date.now(), {
+    runtimes: snapshot.runtimes, readiness: info => readinessOfRuntime(info, snapshot),
+    seats: [...goal.members, ...(goal.pastMembers ?? [])],
+  }, peers ? claim => peers.some(peer => peer.here && peer.runtime === claim.runtime && peer.sessionId === claim.sessionId) : null) : []
+  const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})), stranded })
     .filter(row => !(row.kind === 'seat' && seats.some(seat => seat.record.id === row.seat && seatAsked(seat))))
   // Compatibility Teams can have a live requester before a durable Seat record arrives.
   // It is the same request store the Room and each conversation answer.
@@ -1125,6 +1132,7 @@ export const TeamRoomPane = ({
     findingRun: snapshot.findingRuns.get(detailsRun.id), publicationOn: goal?.goal.findingPublication !== false,
     origin: runOrigin(detailsRun, goal?.goal.origin.kind),
     attempts: checkAttempts.attempts, incompleteAttempts: checkAttempts.incomplete,
+    wrapWaits: wrapWaits && detailsRun.id === flowExecution?.id,
   } : null
   const runChooser = runs.length > 1 ? <NativeSelect controlSize="compact" aria-label="Run in Details"
     value={detailsRun?.id} onChange={event => setChosenRun(event.target.value)}>
@@ -1245,7 +1253,7 @@ export const TeamRoomPane = ({
   // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
   const seatNotices = <SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} />
   const workSummary = (
-<TeamOverview pendingInChat onTask={openRecordedCard}
+<TeamOverview pendingInChat onTask={openRecordedCard} onBoardCard={card => { setBoardTarget({ room, card }); show('board') }}
               notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:[...overview.seats,...unlinked.map(seat => ({seat:seat.record.id,name:seat.name,role:seat.role,card:null,round:null,state:'idle' as const,reason:'Conversation not kept',doing:null,since:null,cost:null,done:false}))]}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
               faces={seatFaces}
               metered={new Map(seats.flatMap(seat => {
@@ -1258,7 +1266,13 @@ export const TeamRoomPane = ({
               runReason={flowExecution?.state === 'stalled' ? null : flowExecution?.reason}
               runRules={flowExecution?.document.flow.rules}
               faceTints={new Map(seats.map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))}
-              runtimeNames={new Map(seats.flatMap(seat => { const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime); return runtime ? [[seat.record.id, runtime.presentation.name]] : [] }))}
+              runtimeNames={new Map(seats.flatMap(seat => {
+                // The seat's own label ("Claude · Sonnet 5.5 · Extra high") already starts with the agent; the agent
+                // alone said "Claude" twice for two Seats on one model, the one fact that tells them apart left out.
+                const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
+                const label = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)?.seatLabel?.trim()
+                return label ? [[seat.record.id, label]] : runtime ? [[seat.record.id, runtime.presentation.name]] : []
+              }))}
               timeline={overviewTimeline}
               onStop={!record && flowExecution ? () => setStoppingRun(flowExecution.id) : undefined}
               statusLine={(now, includeRunReason) => <RoomLiveLine members={roster} snapshot={snapshot} now={now} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} room={room} includeRunReason={includeRunReason && flowExecution?.state !== 'stalled'} stoppingSessions={stoppingSessions} />}
@@ -1340,6 +1354,7 @@ export const TeamRoomPane = ({
                 origin={runOrigin(timelineRun, goal?.goal.origin.kind)}
                 onOpenSeat={show} onOpenBoard={() => show('board')} number={runs.findIndex(one => one.id === timelineRun.id) + 1}
                 model={runTimelineOf(heldClient, timelineRun, { sessions: snapshot.sessions, waitingSeats,
+                  wrapWaits: wrapWaits && timelineRun.id === flowExecution?.id,
                   evidence: snapshot.boardEvidence.get(room),
                   findingRun: snapshot.findingRuns.get(timelineRun.id),
                   publicationOn: goal?.goal.findingPublication !== false,

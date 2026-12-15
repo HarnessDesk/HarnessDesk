@@ -221,6 +221,11 @@ it('adding an Agent, a check and a person step, then a rule, renders through the
   const kinds = last.policy.roles.map((role) => role.kind).sort()
   expect(kinds).toEqual(['agent', 'check', 'person', 'person'].sort())
   expect(last.policy.rules.length).toBe(1)
+  // A new rule leads from the first step to the next one, never looping a step back to itself.
+  expect(last.policy.rules[0]!.on).toBe(last.policy.roles[0]!.id)
+  expect(last.policy.rules[0]!.then.role).toBe(last.policy.roles[1]!.id)
+  // Its card carries the task the first card does, not a bare "Continue".
+  expect(last.policy.rules[0]!.then.title).toBe(last.policy.seed!.title)
 })
 
 it('reordering roles keeps a rule pointed at the same role, never at a position', async () => {

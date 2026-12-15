@@ -47,6 +47,7 @@ interface Fixture {
   lead: { name: string; ids: Set<string>; teams?: Map<string, { step: string | null; accepted: boolean }>; wrapsOnDesk?: (team: string) => boolean } | null
   knowsStart: boolean
   brand: string | null
+  waiting: Record<string, string>
   readonly done: () => Promise<void>
 }
 
@@ -56,7 +57,7 @@ const fixture = async (): Promise<Fixture> => {
   const index = new SessionIndex(file)
   const db = new DatabaseSync(file)
   const state: Fixture = {
-    index, db, live: [], teams: [], reports: [], lead: null, knowsStart: true, brand: null, ledger: () => ({ totalCost: null, scannedAt: null, rows: [], daily: [] } as unknown as LedgerReport),
+    index, db, live: [], teams: [], reports: [], lead: null, knowsStart: true, brand: null, waiting: {}, ledger: () => ({ totalCost: null, scannedAt: null, rows: [], daily: [] } as unknown as LedgerReport),
     workspace: undefined as never, done: async () => { db.close(); index.close(); await rm(root, { recursive: true, force: true }) },
   }
   const workspace = new PhoneWorkspace({
@@ -76,6 +77,7 @@ const fixture = async (): Promise<Fixture> => {
     seatBrand: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? state.brand : null,
     knowsStart: () => state.knowsStart,
     teams: async () => state.teams,
+    teamWaiting: goal => state.waiting[goal] ?? null,
     reports: async () => state.reports,
     ledger: async query => state.ledger(query),
     leadChats: () => state.lead,
@@ -267,6 +269,46 @@ const team = (id: string, over: { sentence?: string; state?: 'open' | 'wrapping'
   costs: over.costs ?? [1.25, 0.5],
 })
 
+test('a Team that needs its person says why, and each worker names the conversation the phone opens for it', async () => {
+  const f = await fixture()
+  try {
+    const seat = { seat: 'reviewer', session: { runtime: agent, id: sessionId('team-seat') }, title: 'Review the importer', role: 'code-reviewer', model: null, holding: true, cost: null }
+    f.teams = [
+      { ...team('t-ask', { activity: 'needs-you' }), members: [seat] },
+      { ...team('t-work'), members: [{ ...seat, seat: 'builder' }] },
+    ]
+    f.waiting = { 't-ask': `Reviewer is waiting for your approval in ${HOSTILE.path}.`, 't-work': 'Never shown: this Team is working.' }
+    const items = await f.workspace.workItems()
+    const ask = items.find(one => one.id === 't-ask')!.team!, work = items.find(one => one.id === 't-work')!.team!
+    assert.match(ask.waiting ?? '', /^Reviewer is waiting for your approval in /)
+    assert.equal(work.waiting, undefined, 'only a Team waiting on its person says what it waits for')
+    assert.deepEqual(ask.workers.map(one => one.session), [`${agent}:team-seat`])
+    assert.deepEqual(leaks(items), [])
+  } finally { await f.done() }
+})
+
+test('a seat that asks is waiting, a stopped seat of an unfinished Team is idle beside done, and a finished Team\'s seat is just done', async () => {
+  const f = await fixture()
+  try {
+    const seat = { seat: 'fixer', session: { runtime: agent, id: sessionId('team-seat') }, title: 'fixer', role: 'fixer', model: null, holding: false, cost: null }
+    f.teams = [
+      { ...team('t-open'), members: [{ ...seat, teamUnfinished: true }, { ...seat, seat: 'asker', waiting: true, teamUnfinished: true }, { ...seat, seat: 'busy', running: true, teamUnfinished: true }] },
+      { ...team('t-closed'), members: [{ ...seat, teamUnfinished: false }] },
+      { ...team('t-set-aside'), members: [{ ...seat, holding: true, running: false, teamUnfinished: true }, { ...seat, seat: 'older-host', holding: true }] },
+      { ...team('t-stalled', { activity: 'needs-you' }), members: [{ ...seat, holding: true, running: false, teamUnfinished: true }, { ...seat, seat: 'free', running: false, teamUnfinished: true }] },
+    ]
+    const items = await f.workspace.workItems()
+    const open = items.find(one => one.id === 't-open')!.team!, closed = items.find(one => one.id === 't-closed')!.team!
+    assert.deepEqual(open.workers.map(one => [one.status, one.idle ?? null]), [['done', true], ['waiting', null], ['running', null]])
+    assert.deepEqual(closed.workers.map(one => [one.status, one.idle ?? null]), [['done', null]])
+    // Set aside with its card still held: stopped, not spinning. A host that sends no live state still guesses from the card.
+    assert.deepEqual(items.find(one => one.id === 't-set-aside')!.team!.workers.map(one => [one.status, one.idle ?? null]), [['done', true], ['running', null]])
+    // The same seat while its Team waits on the person asks nothing, so it is idle, not waiting: the phone says
+    // "answer" for a waiting seat, and there is nothing to answer (blind test, 2026-12-12).
+    assert.deepEqual(items.find(one => one.id === 't-stalled')!.team!.workers.map(one => [one.status, one.idle ?? null]), [['done', true], ['done', true]])
+  } finally { await f.done() }
+})
+
 test('a parked team with idle seats has no action in the summary, dashboard or task details', async () => {
   const f = await fixture()
   try {
@@ -392,6 +434,9 @@ test('the dashboard shows today’s spend, seats, counts, the week and the range
     assert.deepEqual(week.period.byProject, [{ project: 'acme-api', spent: 12, share: 0.6 }, { project: 'site', spent: 8, share: 0.4 }], 'two folders of one name are one project, and an unpriced one is left out')
     assert.deepEqual(week.period.mostExpensive.map(one => [one.id, one.cost]), [['fake-agent:done-old', 7.5], ['fake-agent:running', 1.24], ['fake-agent:done-new', 0.4]])
     assert.deepEqual(week.period.mostExpensive.map(one => one.project), ['acme-api', 'acme-api', 'acme-api'])
+    // The Work tab's Spend names the same conversations, each with the id that opens it (blind test, 2026-12-12).
+    const work = await f.workspace.workUsage()
+    if (work) assert.deepEqual(work.week.mostExpensive.map(one => one.id), ['fake-agent:done-old', 'fake-agent:running', 'fake-agent:done-new'])
     assert.equal(week.period.waitedOnYou, null)
     assert.equal(week.period.ruleBreaks, null)
     assert.deepEqual(leaks(week), [])
@@ -1452,6 +1497,38 @@ test('an agent that is ready on its plan names the deciding window, and an empty
   // A window with nothing to explain carries no note, and a cap that is the whole allowance none either.
   assert.deepEqual(Object.keys((await read([weekly])).lanes![0]!).sort(), ['deciding', 'label', 'left', 'resetsAt'])
   assert.equal((await read([credits])).lanes![0]!.note, undefined)
+})
+
+/*
+ * 12-12 tester finding: a Team whose card its seat released as waiting for a person showed Needs you on its board and
+ * on the phone's Team row, yet the Inbox (the bell and phone pushes) did not list it. Ordered by the Team's own edit
+ * time, a Team that just began to wait sorted under twenty older waits and was cut: counted, never listed.
+ */
+test('a Team whose card just began waiting on its person is listed first in the Inbox, with the card\'s own ask', async () => {
+  const f = await fixture()
+  try {
+    const older = Array.from({ length: 20 }, (_, n) => team(`older-${n}`, { activity: 'needs-you', updatedAt: NOW - HOUR - n }))
+    const tally = team('line-tally', { updatedAt: NOW - 3 * HOUR, sentence: 'Tally the lines' })
+    const cards = [
+      { id: 1, title: 'Count the lines', state: 'claimed', updatedAt: NOW - 2 * HOUR },
+      { id: 2, title: 'Write the release note', state: 'blocked', blockedBy: 'hand', updatedAt: NOW - 60_000,
+        blockedReason: `Need the release note text from the owner in ${HOSTILE.path}.`, blockedByAgent: { runtime: 'fake-agent', sessionId: 'seat-a', forPerson: true } },
+    ]
+    // The host's own stage for it: the card waiting on the person, while another seat still works (goal-plane.test.ts).
+    f.teams = [...older, { ...tally, view: { ...tally.view, activity: 'needs-you', stage: 'you-answer', stageReason: 'needs-you',
+      board: { ...tally.view.board, intents: cards } } as unknown as GoalView }]
+    const desk = await f.workspace.deskSummary({})
+    assert.equal(desk.needsYou[0]?.id, 'line-tally', 'the Team that just began to wait is the newest wait')
+    assert.match(desk.needsYou[0]?.detail ?? '', /^Card #2 is waiting for you: Need the release note text from the owner in /)
+    assert.equal(desk.needsYou.slice(1).some(item => item.detail !== undefined), false, 'a Team with nothing to say says nothing')
+    const { leadInbox } = await import('../src/lead/inbox.js')
+    const row = leadInbox({ window: null, desk, kept: [], now: NOW }).items.find(item => item.id === 'team:line-tally')
+    assert.match(row?.detail ?? '', /^Card #2 is waiting for you: /)
+    // The phone's own Team row says the same thing.
+    const item = (await f.workspace.workItems(100)).find(one => one.id === 'line-tally')
+    assert.match(item?.team?.waiting ?? '', /^Card #2 is waiting for you: /)
+    assert.deepEqual(leaks({ desk, row, item }), [])
+  } finally { await f.done() }
 })
 
 test('a team without a run, seats or cards stays idle', async () => {

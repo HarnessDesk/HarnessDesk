@@ -292,13 +292,29 @@ const mergeModelParameters = (baseDir: string, currentDir: string): Record<strin
  * keeps outside this file, which is why a config directory holding only a
  * model selection still runs signed in.
  */
+/** A link that exists, whether or not what it points at does. */
+const isLink = (path: string): boolean => {
+  try { return lstatSync(path).isSymbolicLink() } catch { return false }
+}
+
 export const prepareConfig = (selection: Parameterised | null, chatId?: string): string => {
   const dir = configDir(chatId)
   mkdirSync(dir, { recursive: true })
   const chats = join(dir, 'chats')
-  if (!existsSync(chats)) {
+  const store = join(cursorHome(), 'chats')
+  try {
+    // cursor-agent makes its store on its first chat. Before that the link
+    // would point at nothing, and cursor-agent's own mkdir through a dangling
+    // link fails every turn while the runtime still reads Ready. Making the
+    // store first also mends a link that was left dangling earlier, which
+    // `existsSync` below cannot see (it follows the link).
+    mkdirSync(store, { recursive: true })
+  } catch {
+    // An unwritable editor home: the link below is skipped as before.
+  }
+  if (!existsSync(chats) && !isLink(chats)) {
     try {
-      symlinkSync(join(cursorHome(), 'chats'), chats)
+      symlinkSync(store, chats)
     } catch {
       // A store we cannot link to is one cursor-agent will simply make for
       // itself; conversations started elsewhere then will not resume, which

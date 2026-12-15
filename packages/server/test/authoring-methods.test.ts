@@ -242,6 +242,11 @@ test('rendering a shape or a trigger writes nothing and never claims a bad value
   const bad = await plane.renderShape({ ...good, name: 'bell\u0007' })
   assert.equal(bad.source, '')
   assert.ok(bad.issues.length > 0 && bad.issues.every((one) => one.fix.length > 0))
+  // A just-added Agent step with nothing under Uses is unfinished: the issue names the step and asks for the choice,
+  // never the file path or the flow grammar.
+  const unfinished = await plane.renderShape({ ...good, roles: [{ ...good.roles[0]!, uses: [] } as typeof good.roles[0], good.roles[1]!] })
+  assert.equal(unfinished.source, '')
+  assert.deepEqual(unfinished.issues, [{ at: 'r', text: 'Choose which Agent this step uses.', fix: 'Tick one under Uses, or remove the step.' }])
 
   // A schedule draft starts disarmed at 60 minutes, from the parser's own defaults.
   const draft = await plane.triggerDraft({ id: 'nightly', on: 'schedule', opens: { flow: 'sweep' } })

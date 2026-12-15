@@ -87,6 +87,8 @@ import { DeleteSession } from './DeleteSession'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { useTeamActions } from './TeamActions'
 import { useProjectRepositories } from './useProjectRepositories'
+import { useFolderWhereabouts } from './useFolderWhereabouts'
+import { absentFolder, absentFolderChip } from '../lib/folder-whereabouts'
 
 /**
  * The session list, grouped by the folder each session belongs to.
@@ -547,7 +549,13 @@ const GroupHead = ({
      linked ones are counted, so the host is asked not to search the folder:
      that is a walk of every child, for every project in the list. A read that
      fails is a row without the word, as it was before there was one. */
-  const linked = useProjectRepositories(verified ? group.root : null, { discover: false }).repositories?.members.length ?? 0
+  /* A folder that is not where the desk recorded it says so on the label's line, and its
+     menu offers the way back (`WorkspaceMenu`). After a move to a new home the same project
+     can be listed twice, once per path: this is how the two tell apart. Nothing asks Git
+     about a folder that is gone. */
+  const located = useFolderWhereabouts([actualRoot])(actualRoot)
+  const absent = absentFolder(located)
+  const linked = useProjectRepositories(verified && located && !absent ? group.root : null, { discover: false }).repositories?.members.length ?? 0
   return (
     <div
       {...(menu.at ? { 'data-menu-open': '' } : {})}
@@ -559,15 +567,16 @@ const GroupHead = ({
       onDragLeave={drag.onLeave}
       onDrop={(event) => drag.onDrop(event, group.root)}
       onDragEnd={drag.onEnd}
-      onContextMenu={verified ? menu.open : undefined}
+      onContextMenu={verified || absent ? menu.open : undefined}
     >
       <LeftColumnRow project current={holdsOpen} dragging={drag.dragging === group.root} insertion={edge ?? undefined} label={group.name}
-        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${!verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${verified ? '\n⌘. or ⇧F10 opens its menu.' : ''}${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
+        expanded={open} title={`${holdsOpen ? (current ? 'The folder this app is working in.\n' : 'Holds the folder this app is working in.\n') : ''}${displayedRoot}${absent ? `\n${absent.message}` : !verified ? '\nThe original folder could not be verified.' : ''}${pinned ? '\nPinned' : ''}\n⌥-click to ${open ? 'collapse' : 'expand'} every project.${verified || absent ? '\n⌘. or ⇧F10 opens its menu.' : ''}${stopped ? `\n${stopped.reason} ${stopped.nextStep}` : ''}`}
         onClick={event => event.altKey ? onToggleAll() : onToggle()}
-        badge={linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
+        badge={absent ? <Chip tone="warning" variant="quiet" size="sm" label={absentFolderChip(absent)} />
+          : linked > 1 ? <Chip tone="neutral" variant="quiet" size="sm" count={linked} label="repos" /> : undefined}
         trailing={stopped ? { kind: 'mark', icon: <Dot variant="navigation" />, label: `${stopped.reason} ${stopped.nextStep}` }
           : undefined}
-        action={verified && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
+        action={verified && !absent && !requiresWorkspaceOpen(snapshot, actualRoot) ? { kind: 'new', label: `New session in ${group.name}`,
           onClick: () => { void store.startSessionIn(current ? newSessionRootOf(snapshot.workspace, actualRoot) : actualRoot) } } : undefined} />
       <WorkspaceMenu
         group={group}
@@ -1013,7 +1022,7 @@ export interface ProjectList {
   readonly gone: readonly string[]
 }
 
-export const useProjectList = ({ searching = false }: { searching?: boolean } = {}): ProjectList => {
+export const useProjectList = ({ searching = false, query = '' }: { searching?: boolean; query?: string } = {}): ProjectList => {
   const snapshot = useSnapshot()
   /* Open conversations the history does not list, as rows. Recomputed
      whenever a session changes — cheap, a handful of entries — but the
@@ -1021,10 +1030,15 @@ export const useProjectList = ({ searching = false }: { searching?: boolean } = 
      streaming into one of them does not regroup a thousand rows. */
   const liveRows = useMemo(() => {
     const listed = new Set(snapshot.history.map((summary) => String(sessionKey(summary.runtime, summary.id))))
+    // While searching, the history holds only what matched, and an open conversation is held to the same title match
+    // by the name its row shows: without it, every open conversation stayed listed under any query, even one nothing
+    // could match (blind test, 2026-12-12).
+    const needle = searching ? query.trim().toLocaleLowerCase() : ''
     return [...snapshot.sessions.entries()]
       .filter(([key, session]) => !snapshot.previewSessions.has(key) && !session.archived && !listed.has(String(key)))
       .map(([, session]) => rowOf(session))
-  }, [snapshot.history, snapshot.sessions, snapshot.previewSessions])
+      .filter(row => !needle || (row.title?.trim() || row.preview?.trim() || '').toLocaleLowerCase().includes(needle))
+  }, [snapshot.history, snapshot.sessions, snapshot.previewSessions, searching, query])
   /* The facts a live row is drawn from, as one string. The first ask is one
      of them: a conversation opened empty is "Untitled session" until the
      person types, and the row has to learn its name then — a key without
@@ -1574,7 +1588,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   }, [filterKey])
   const historyByKey = useMemo(() => new Map(snapshot.history.map(one => [String(sessionKey(one.runtime, one.id)), one])), [snapshot.history])
   const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set())
-  const { groups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching })
+  const { groups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching, query: filter })
   const noFolderGroup = useMemo<ProjectGroup>(() => ({ root: 'no-folder', name: 'Chats', sessions: noFolder, folders: chatFolders, updatedAt: 0 }), [noFolder, chatFolders])
   const [noFolderOpen, setNoFolderOpen] = useState(false)
   const collapsed = useMemo(
@@ -1622,7 +1636,22 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
      only ever name *one*, and a project can hold several. Rooms are rows in
      the tree now, beside the sessions, which is where the things you open
      live. */
-  const roomsByProject = useMemo(() => roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], searching), [snapshot.teams, snapshot.foldersGone, snapshot.workspace, snapshot.workspaces, searching])
+  const roomsByProject = useMemo(() => {
+    const all = roomsByProjectFor(snapshot.teams, snapshot.foldersGone, [snapshot.workspace, ...snapshot.workspaces], searching)
+    const needle = searching ? filter.trim().toLocaleLowerCase() : ''
+    if (!needle) return all
+    /* A Team is held to the same match as a conversation: its name, a Seat's
+       name, or a Seat conversation the search returned. Without it every Team
+       stayed listed under a query nothing could match, and the list never said
+       so (blind test, 2026-12-12). */
+    const matches = (room: TeamState): boolean => {
+      if (room.name.toLocaleLowerCase().includes(needle)) return true
+      const goal = snapshot.goals.get(room.id)
+      return teamSeats(goal, room, goalRunOf(room.id, goal, snapshot.flowExecutions)).some(seat =>
+        seat.name.toLocaleLowerCase().includes(needle) || (seat.key !== null && seat.key !== undefined && historyByKey.has(String(seat.key))))
+    }
+    return new Map([...all].map(([root, rooms]) => [root, rooms.filter(matches)] as const))
+  }, [snapshot.teams, snapshot.foldersGone, snapshot.workspace, snapshot.workspaces, searching, filter, snapshot.goals, snapshot.flowExecutions, historyByKey])
 
   // The current project stays open; the rest fold under "Other projects"
   // once there are enough of them for the fold to save anything. The fold's

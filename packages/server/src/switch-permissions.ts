@@ -18,13 +18,23 @@ const allowsWithoutAsking = (option: ConfigOption, value: OptionValue): boolean 
 
 const widened = (option: ConfigOption, value: OptionValue): boolean => elevated(option, value) || allowsWithoutAsking(option, value)
 
-/** What a control holds when nobody has chosen: the value its agent recommends, or else the one it opens on. */
-const ordinary = (option: ConfigOption): OptionValue => option.recommendedValue ?? option.currentValue
+/**
+ * The setting a switch to another agent counts as ordinary: the first that widens nothing of the value its agent
+ * recommends, the one it opens on, and then its choices in order (`fallbackValue`). A person's agent config may start
+ * every chat on Auto; without falling back past it no value could ever pass and the refusal had no way out. Undefined
+ * when the control offers nothing that widens nothing.
+ */
+const ordinary = (option: ConfigOption): OptionValue | undefined => fallbackValue(option, value => !widened(option, value))
+
+const choiceLabel = (option: ConfigOption, value: OptionValue | undefined): string =>
+  option.type === 'boolean' ? (value ? 'on' : 'off') : option.choices.find(choice => choice.value === value)?.label ?? String(value)
 
 const NO_ORDINARY_SETTING = 'The new account has no ordinary permission setting to start this chat on: every setting it offers either widens what the agent may do or is not available. The original chat remains active.'
 
 /**
- * Option ids are portable only across slots of the same agent. Different agents must both be on ordinary defaults.
+ * Option ids are portable only across slots of the same agent. A chat moving to a different agent must be on its own agent's
+ * ordinary setting (`ordinary`, named in the refusal when it is not), and the new chat opens on the new agent's ordinary
+ * setting, never on an elevated default.
  *
  * A conversation moved to another account of the same agent carries what it was set to, except a choice that widens what the agent
  * may do (Allow without asking, a bypass or yolo mode, an approval policy of never, a full-access sandbox, any choice a runtime marks
@@ -56,13 +66,22 @@ export function switchPermissions(source: readonly ConfigOption[], sourceDefault
   } else {
     for (const option of from) {
       const defaults = sourceDefaults.find(one => one.id === option.id && one.type === option.type)
-      if (!defaults || option.currentValue !== ordinary(defaults) || elevated(option))
-        throw new Error('This chat has custom permissions. Restore its ordinary permission settings before switching agents.')
+      const wanted = defaults ? ordinary(defaults) : undefined
+      if (!defaults || wanted === undefined || option.currentValue !== wanted || widened(option, option.currentValue))
+        throw new Error(defaults && wanted !== undefined
+          ? `This chat has custom permissions. Set ${option.label} to ${choiceLabel(option, wanted)} before switching agents.`
+          : 'This chat has custom permissions. Restore its ordinary permission settings before switching agents.')
     }
+    // The new chat opens on the new agent's ordinary setting. Its own default
+    // may be elevated (a config that starts every chat on Auto, or the host's
+    // Approvals on Allow without asking); a switch never carries that over, it
+    // opens one step down, and the person can raise it in the new chat as in
+    // any other.
     for (const option of to) {
-      if (elevated(option) || option.currentValue !== ordinary(option))
-        throw new Error('The new agent has custom or elevated permissions. Check its defaults before switching.')
-      result[option.id] = option.currentValue
+      const wanted = fallbackValue(option, value => !widened(option, value) && refuseOptionValue(option, value) === null)
+      if (wanted === undefined)
+        throw new Error(`The new agent offers no ordinary choice for ${option.label}. Choose another agent.`)
+      result[option.id] = wanted
     }
   }
   return result

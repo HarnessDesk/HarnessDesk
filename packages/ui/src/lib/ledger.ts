@@ -285,6 +285,80 @@ export const previousPeriod = (
 }
 
 /**
+ * `stackDailyMetric` as the Dashboard draws it. The ledger returns zero in a
+ * day bucket even when none of its calls could be priced; without a daily
+ * price-coverage count that zero is indeterminate, so a cost series marks it
+ * unknown rather than drawing it as a quiet day.
+ */
+export const spendSeries = (report: LedgerReport | null, now: number, metric: ChartMetric): StackedSeries => {
+  const series = stackDailyMetric(report, now, metric)
+  if (!report || metric !== 'cost' || (report.totalCost !== null && !report.coverage.unpriced)) return series
+  return { ...series, days: series.days.map(day => !day.unknown && day.total === 0
+    ? { ...day, unknown: true, unknownReason: 'metric-unavailable' as const } : day) }
+}
+
+/**
+ * One measure over the window on screen: its total, its days, and its change
+ * against the window before it.
+ *
+ * The Overview strip and the chart under it (and the Spend page's chart) all
+ * show this figure and this change, and they read it from here. They used to
+ * compute it apart: the strip took the ledger's own total and its own
+ * conditions for showing a change, the chart the sum of its day columns and
+ * its conditions. The strip's tokens and turns trends skipped the check that a
+ * wide report still being read by a first scan is not a previous period yet,
+ * so one cell said "up" against a half-read previous month while the chart
+ * beside it, rightly, said nothing — one figure with two answers. A page
+ * cannot be trusted once any figure on it disagrees with itself.
+ *
+ * `total` is the host's own total for the window (`totalCost`, `totalTokens`,
+ * `totals.turns`), null when the window has none to give — no price at all,
+ * or a turn count some runtime in it cannot supply. `change` is null unless
+ * both windows were measured on the same basis (`comparableReports`), every
+ * day of the window on screen has a reading, the previous window is wholly
+ * loaded, and — for turns — every runtime in it has a counted turn total.
+ */
+export interface WindowMeasure {
+  readonly total: number | null
+  readonly series: StackedSeries
+  readonly previous: PreviousPeriod
+  /** Every day of the window on screen is present and has a reading. */
+  readonly complete: boolean
+  /** Percent change against the previous window; null whenever the two cannot honestly be compared. */
+  readonly change: number | null
+}
+
+const totalOf = (report: LedgerReport | null, metric: ChartMetric): number | null => {
+  if (!report) return null
+  if (metric === 'cost') return report.totalCost
+  if (metric === 'tokens') return report.totalTokens
+  return report.totals?.turns ?? null
+}
+
+/** Every runtime the wide report covers has a counted turn total on every one of its days. */
+const turnsCountedThroughout = (report: LedgerReport): boolean => {
+  const known = new Set(report.coverage?.turnsKnownFor ?? [])
+  return report.daily.every((entry) => known.has(entry.runtime) && entry.turns !== undefined)
+}
+
+export const windowMeasure = (
+  ledger: LedgerReport | null,
+  wide: LedgerReport | null,
+  now: number,
+  range: number,
+  metric: ChartMetric,
+): WindowMeasure => {
+  const series = spendSeries(ledger, now, metric)
+  const total = totalOf(ledger, metric)
+  const complete = series.days.length === range && series.days.every((day) => !day.unknown)
+  const previous = previousPeriod(spendSeries(wide, now, metric), range, total ?? 0)
+  const comparable = total !== null && complete && previous.complete
+    && comparableReports(ledger, wide, metric)
+    && (metric !== 'turns' || (wide !== null && turnsCountedThroughout(wide)))
+  return { total, series, previous, complete, change: comparable ? previous.change : null }
+}
+
+/**
  * The previous period's per-agent totals, for the "Where it went" change chip
  * — computed off the same wide series `previousPeriod` slices, keyed by
  * `StackedSeries.keys` rather than recomputed from a second query.

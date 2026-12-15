@@ -356,7 +356,7 @@ test('native replay of a peeled context settles an uncertain send after restart 
   assert.match(next, /Explain the components/)
 })
 
-test('a switch refuses custom source access, elevated target defaults and a target with extra roots', async t => {
+test('a switch refuses custom source access, a target with no ordinary choice and a target with extra roots', async t => {
   const h = await start()
   t.after(() => stop(h))
   const target = new FakeRuntime({ id: runtimeId('next') })
@@ -364,7 +364,8 @@ test('a switch refuses custom source access, elevated target defaults and a targ
     currentValue, recommendedValue: 'ask', choices: [{ value: 'ask', label: 'Ask' }, { value: 'read', label: 'Read' },
       { value: 'full', label: 'Full', risk: 'high' }] })
   h.runtime.defaultSessionOptions = async () => [access('ask')]
-  target.defaultSessionOptions = async () => [access('full')]
+  // A target whose only choice is elevated has nothing ordinary to open on.
+  target.defaultSessionOptions = async () => [{ ...access('full'), recommendedValue: 'full', choices: [{ value: 'full', label: 'Full', risk: 'high' }] }]
   h.host.register(target)
   const runtime = h.runtime.info.id
   const original = await h.host.call('session/create', { runtime, options: { cwd: h.stateDir } })
@@ -374,7 +375,7 @@ test('a switch refuses custom source access, elevated target defaults and a targ
   await assert.rejects(h.host.call('session/switchAgent', request), /custom permissions/)
   assert.equal(target.sessions.size, 0)
   live.options = () => [access('ask')]
-  await assert.rejects(h.host.call('session/switchAgent', request), /elevated permissions/)
+  await assert.rejects(h.host.call('session/switchAgent', request), /offers no ordinary choice for Access/)
   assert.equal(target.sessions.size, 0)
   target.defaultSessionOptions = async () => []
   const allocate = target.createSession.bind(target)

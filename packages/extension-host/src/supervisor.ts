@@ -1264,7 +1264,7 @@ export class PluginHostProcess {
             return
           }
           case 'team/release': {
-            const { reason, blocked } = params as { reason?: string; blocked?: boolean }
+            const { reason, blocked, forPerson } = params as { reason?: string; blocked?: boolean; forPerson?: boolean }
             reply({
               response: request.request,
               result: await plane.release(
@@ -1272,6 +1272,7 @@ export class PluginHostProcess {
                 {
                   ...(reason !== undefined ? { reason } : {}),
                   ...(blocked !== undefined ? { blocked } : {}),
+                  ...(forPerson !== undefined ? { forPerson } : {}),
                 },
                 scope,
               ),

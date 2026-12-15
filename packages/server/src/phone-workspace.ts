@@ -45,6 +45,8 @@ export interface PhoneTeamMember {
   readonly seat: string
   readonly session: { readonly runtime: RuntimeId; readonly id: SessionId }
   /** The card it holds right now, or the role it was seated for. */
+  /** The seat's own name, numbered when the Team seated that name more than once; its title may be its card's. */
+  readonly name?: string
   readonly title: string
   readonly role: string | null
   /** The model the seat runs on, where the desk knows it. */
@@ -53,6 +55,14 @@ export interface PhoneTeamMember {
   readonly holding: boolean
   readonly activity?: PhoneWorkWorker['status'] | 'idle'
   readonly cost: number | null
+  /**
+   * The seat's own conversation state. The phone's live list holds only the person's own conversations, so a seat
+   * asking for approval read as done until these were carried here; absent from an older host.
+   */
+  readonly waiting?: boolean
+  readonly running?: boolean
+  /** Its Team still has a card that is neither done nor abandoned. */
+  readonly teamUnfinished?: boolean
 }
 
 export interface PhoneTeamInput {
@@ -96,6 +106,8 @@ export interface PhoneWorkspacePorts {
   /** Whether this runtime's `createdAt` is a measured start (`capabilities.startTimes`); absent means it is not. */
   readonly knowsStart?: (runtime: RuntimeId) => boolean
   readonly teams: () => Promise<readonly PhoneTeamInput[]>
+  /** Why a Team needs its person, in one sentence (who is asking, or why its run stopped); null when nothing says. */
+  readonly teamWaiting?: (goal: string, nameOf?: (runtime: string, sessionId: string) => string | undefined) => string | null
   readonly reports: () => Promise<readonly UsageReport[]>
   readonly ledger: (query: LedgerQuery) => Promise<LedgerReport>
   /** The Lead's name and the chats it directs (`runtime:session`); null while no Lead runs here. */
@@ -136,6 +148,25 @@ const workTeamStage = (input: PhoneTeamInput, lead: LeadChats | null) => {
     && (state.reason === 'running' || state.reason === 'needs-you') && !lead?.teams?.has(input.view.goal.id)
   return inactive ? { stage: 'idle' as const, reason: 'idle', inactive } : { ...state, inactive }
 }
+
+/**
+ * A card its seat released as waiting for a person, in the card's own words: what a Team with nothing else to say is
+ * waiting on. Its reason is the agent's text, so the caller scrubs it. Null when no card waits so.
+ */
+const cardAsk = (view: GoalView): string | null => {
+  const card = view.board.intents.find(one => one.state === 'blocked' && one.blockedBy === 'hand' && one.blockedByAgent?.forPerson)
+  if (!card) return null
+  const reason = card.blockedReason?.trim()
+  return reason ? `Card #${card.id} is waiting for you: ${reason}` : `Card #${card.id} is waiting for you, and its seat gave no reason.`
+}
+
+/**
+ * When a Team's work last changed: its own edits, or any card's. A card that starts waiting on the person moves only
+ * the card, so ordered by the Team's own time alone a Team that just began to wait sorted under older waits, and past
+ * the attention list's cut it was counted but never listed, so neither the bell nor a push named it (12-12).
+ */
+const teamChangedAt = (view: GoalView): number => Math.max(view.goal.updatedAt,
+  ...view.board.intents.map(card => card.updatedAt).filter((at): at is number => typeof at === 'number' && Number.isFinite(at)))
 
 const WEEK_MINUTES = 7 * 24 * 60
 const SCAN_LIMIT = 2000
@@ -296,9 +327,13 @@ export class PhoneWorkspace {
       project: this.#projectOf(summary), kind: 'chat', updatedAt: summary.updatedAt,
       state: stateOf(this.#sessionStage(live.get(keyOf(summary.runtime, summary.id))).stage),
     })
-    for (const input of inputs) items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
-      project: folderName(input.view.goal.root), kind: 'team', updatedAt: input.view.goal.updatedAt,
-      state: stateOf(workTeamStage(input, lead).stage) })
+    for (const input of inputs) {
+      const state = stateOf(workTeamStage(input, lead).stage)
+      // Why it waits, as the phone's Team row says it: a seat asking first, else a card waiting on the person.
+      const detail = state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
+      items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
+        project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view), state, ...(detail ? { detail } : {}) })
+    }
     const empty = () => ({ chats: { running: 0, needsYou: 0, idle: 0 }, teams: { running: 0, needsYou: 0, idle: 0 } })
     const totals = empty(), projects = new Map<string | null, ReturnType<typeof empty>>()
     // Mutate only local counters: returned fields are readonly to consumers.
@@ -582,14 +617,24 @@ export class PhoneWorkspace {
     const members = input.members ?? []
     const workers: PhoneWorkWorker[] = members.map(member => {
       const one = live.get(keyOf(member.session.runtime, member.session.id))
+      // The seat's own conversation decides where the desk knows it: a seat set aside while still holding its card
+      // (it ended its turn three times) is not working, and a spinner said it was. Holding is the guess otherwise.
+      const busy = member.running ?? (one?.running || member.holding)
+      // Waiting is only a seat with an approval or a question pending: the phone tells the person to open it and
+      // answer. A seat the run set aside still holds its card but asks nothing, so it is idle, as the desk says; the
+      // Team's own line says why and where to look.
+      // The host's own reading of the seat comes first where it gave one; a seat that holds its card and runs nothing is
+      // idle, as is one that holds nothing while its Team still has unfinished cards.
+      const status: PhoneWorkWorker['status'] = member.activity === 'idle' ? 'done'
+        : member.activity ?? (one?.waiting || member.waiting ? 'waiting' : busy ? 'running' : 'done')
+      const idle = member.activity === 'idle' || (status === 'done' && member.teamUnfinished === true)
       return {
-        ...(member.readable ? { session: member.session.runtime + ':' + member.session.id } : {}),
+        // Only a seat the phone may open carries its conversation: the host says so (`readable`).
+        ...(member.readable !== false ? { session: `${member.session.runtime}:${member.session.id}` } : {}),
         ...(member.intervals ? { intervals: member.intervals } : {}),
         id: member.seat, title: scrub(member.title, 80) || 'Seat',
         seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
-        ...(member.activity === 'idle' ? { status: 'done' as const, idle: true as const } : {
-          status: member.activity ?? (one?.waiting ? 'waiting' : one?.running || member.holding ? 'running' : 'done'),
-        }),
+        status, ...(idle ? { idle: true as const } : {}),
         cost: micros(member.cost ?? 0),
       }
     })
@@ -598,6 +643,11 @@ export class PhoneWorkspace {
     // result it can be wrapped from the phone.
     const owned = lead?.teams?.get(input.view.goal.id)
     const step = owned?.step ? scrub(owned.step, 80) : ''
+    // Only for a Team waiting on its person: what it waits for, so the phone can say it and route to the seat asking.
+    // The seat asking is named as its row names it ("Fixer 1" when the Team seated two fixers).
+    const nameOf = (runtime: string, sessionId: string): string | undefined =>
+      members.find(member => member.session.runtime === runtime && member.session.id === sessionId)?.name
+    const waiting = row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? cardAsk(input.view) ?? '', 160) : ''
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(inactive ? { phase: 'done' as const, line: 'Idle' } : {}),
@@ -609,6 +659,7 @@ export class PhoneWorkspace {
         reviewers: members.filter(member => /review|referee|audit|critic/i.test(member.role ?? '')).length,
         spent: micros(row.cost ?? 0),
         ...(step ? { step } : {}),
+        ...(waiting ? { waiting } : {}),
         ...(owned?.accepted && row.status === 'ready' && !lead?.wrapsOnDesk?.(input.view.goal.id) ? { canWrap: true as const } : {}),
         ...(owned && lead?.relayed?.has(input.view.goal.id) ? { relayed: true as const } : {}),
       },
@@ -669,7 +720,7 @@ export class PhoneWorkspace {
         mostExpensive: this.#ports.sessions.costliestSince(daysAgo(midnight, span - 1), 3).flatMap(({ summary, cost }) => {
           const seat = this.#ports.seatName(summary.runtime)
           const project = this.#projectOf(summary)
-          return seat === null ? [] : [{ title: scrub(sessionLabel(summary.title, summary.preview, '')) || 'Untitled', ...(project ? { project } : {}), cost: micros(money(cost) ?? 0) }]
+          return seat === null ? [] : [{ id: `${summary.runtime}:${summary.id}`, title: scrub(sessionLabel(summary.title, summary.preview, '')) || 'Untitled', ...(project ? { project } : {}), cost: micros(money(cost) ?? 0) }]
         }),
       }
     }

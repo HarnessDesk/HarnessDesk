@@ -94,6 +94,8 @@ import { GeneralSection, AppearanceSection, NotificationsSection, ShortcutsSecti
 import { shortPath } from '../lib/paths'
 import { NewSessionDefaults } from './SettingsAgents'
 import { ProjectPage } from './ProjectPage'
+import { useFolderWhereabouts } from './useFolderWhereabouts'
+import { absentFolder, absentFolderChip } from '../lib/folder-whereabouts'
 import { LaneSettings } from './LaneSettings'
 import { filterSettingsGroups, settingsGroups } from './settings-navigation'
 import type { Section as SettingsDoor } from '../app/settings-destination'
@@ -1232,6 +1234,8 @@ export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focu
   const snapshot = useSnapshot()
   const workspaces = projectWorkspaces(snapshot.workspaces, snapshot.chatsFolderRoots)
   const open=project,setOpen=onProject
+  // Which of two rows for one project is real: the one whose folder is gone says so.
+  const whereabouts = useFolderWhereabouts(open ? [] : workspaces.map(workspace => workspace.path))
   if (open) return <ProjectPage key={open} root={open} onBack={() => setOpen(null)} />
 
   return (
@@ -1243,17 +1247,19 @@ export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focu
         {workspaces.length === 0 && (
           <EmptyState variant="row" title="No folders opened yet" description="Open one from File › Open Folder, or ⌘O." />
         )}
-        {workspaces.map((workspace) => (
-          <RowButton
+        {workspaces.map((workspace) => {
+          const absent = absentFolder(whereabouts(workspace.path))
+          return <RowButton
             key={workspace.path}
             kind="record"
             mark={<FolderIcon size={16} />}
             title={workspace.name}
-            titleChip={workspace.path === snapshot.workspace?.path ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
+            titleChip={absent ? <Chip tone="warning" size="sm" title={absent.message}>{absentFolderChip(absent)}</Chip>
+              : workspace.path === snapshot.workspace?.path ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
             desc={shortPath(workspace.path, snapshot.home)} truncateDesc
             onClick={() => setOpen(workspace.path)}
           />
-        ))}
+        })}
       </Rows>
       </Section>
       <WorktreeRows />
@@ -1513,9 +1519,6 @@ export const Settings = ({ route, onRoute, onSignIn }: {
   const focus = route.kind === 'section' ? route.focus : null, nonce = route.kind === 'section' ? route.nonce : undefined
   const sectionRoute = (next: SettingsSection, nextFocus: string | null = null): void => onRoute({ kind: 'section', section: next, focus: nextFocus })
   const hasExtensions = runtime.capabilities.extensionStore || runtime.capabilities.mcp
-  useEffect(() => {
-    if (!destinationActive) return
- if (active && section === 'extensions' && !hasExtensions) sectionRoute('runtimes') }, [destinationActive, active, section, hasExtensions, snapshot.leadAvailable])
   const runtimeExists = (id: RuntimeId) => snapshot.runtimes.some(info => info.id === id)
   const runtimeView: RuntimeSettingsView = route.kind === 'runtime' && runtimeExists(route.runtime) ? { kind: 'agent', runtime: route.runtime }
     : route.kind === 'account' && runtimeExists(route.runtime) && snapshot.accountsByRuntime[route.runtime]?.accounts.some(account => accountKey(route.runtime, account) === route.key)
@@ -1555,7 +1558,16 @@ export const Settings = ({ route, onRoute, onSignIn }: {
       onBrowseHistory={id => sectionRoute('history', id)} />}
     {section === 'models' && <ModelsSection />}
     {section === 'hooks' && <HooksList />}
-    {section === 'extensions' && hasExtensions && <ExtensionsSection />}
+    {/* An agent with no plugins or MCP says so here, as Hooks does, rather
+        than the page jumping to Runtimes while the menu shows Extensions. */}
+    {section === 'extensions' && (hasExtensions ? <ExtensionsSection />
+      /* Settings speaks for the agent new conversations start on, which is not
+         always the conversation in front, so the sentence names it. Its MCP
+         servers still live in its own config, which Customize reads; saying
+         it "does not report" them contradicted that page. */
+      : <EmptyState title="Extensions are not available" description={`${runtime.presentation.name}, the agent new conversations start on, offers no plugins here. Its MCP servers are listed in Customize.`}>
+        <Button variant="outline" onClick={() => store.openDestination({ kind: 'library', section: 'mcp' })}>Open MCP servers in Customize</Button>
+      </EmptyState>)}
     {section === 'skills' && <SkillsSection name={route.kind === 'skill' ? route.name : null}
       onUse={() => store.returnToWork()} />}
     {section === 'permissions' && <PermissionsSection focus={focus} />}

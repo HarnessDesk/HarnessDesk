@@ -5075,6 +5075,14 @@ it('a ready Goal with a stopped Run keeps the stopped header state', async () =>
 })
 
 
+it('a ready Goal’s completed Run says the Team waits to be wrapped up, not that nothing waits', async () => {
+ const execution={version:2,id:'complete',goal:ROOM,state:'settled',reason:null,end:{kind:'complete'},endedAt:20,operations:[],rounds:[],legacyRun:null,document:FLOW_DOCUMENT} as unknown as FlowExecution
+ const {store}=rig([],undefined,{intents:[]},{...GOAL,activity:'ready-to-wrap'},new Map([[execution.id,execution]]))
+ await render(store)
+ expect(container.textContent).toContain('Every step finished. Wrap up the Team when you are ready.')
+ expect(container.textContent).not.toContain('Nothing waits.')
+})
+
 it('acknowledges ready, ended Run and unread Seat news arriving while the Team is open', async () => {
  const execution={version:2,id:'watched-run',goal:ROOM,state:'running',reason:null,endedAt:null,operations:[],rounds:[],legacyRun:null,document:FLOW_DOCUMENT} as FlowExecution
  const {store}=rig([],undefined,{intents:[]},{...GOAL,activity:'working',readyAt:1,lastSeenAt:1},new Map([[execution.id,execution]]))
@@ -5257,6 +5265,22 @@ it('keeps duplicate generated Agent names distinct and their real glyphs unframe
   expect(seat.querySelector('[data-slot="icon-tile"]')).toBeNull()
   expect(seat.querySelector('svg [data-ink="mono"]')).not.toBeNull()
  }
+})
+
+it('names two Seats of one Agent on the same model by role and ordinal in Work, never by model', async () => {
+ const members=[
+  {id:'first',session:{runtime:'codex',sessionId:'c1'},role:'reviewer',agent:{name:'API reviewer'},seatLabel:'Codex · Model A · High',openedAt:1,closed:null},
+  {id:'second',session:{runtime:'codex',sessionId:'c2'},role:'reviewer',agent:{name:'API reviewer'},seatLabel:'Codex · Model A · High',openedAt:2,closed:null},
+ ] as unknown as GoalView['members']
+ const peers=[{...CODEX,nickname:'API reviewer · Codex · Model A · High'},{...CODEX,sessionId:'c2',nickname:'API reviewer · Codex · Model A · High 2'}]
+ const {store}=rig(peers,undefined,{}, {...GOAL,members})
+ await render(store)
+ const work=container.querySelector('[data-slot="team-overview"]')!
+ const names=[...work.querySelectorAll('[aria-label="Seats"] button[aria-label^="Open "]')].map(one=>one.getAttribute('aria-label'))
+ expect(names).toEqual(['Open API reviewer 1','Open API reviewer 2'])
+ expect(work.textContent).not.toContain('High 2')
+ // The second line carries the model, the one fact the name leaves out: the agent alone read "Codex" on both.
+ expect(work.querySelector('[aria-label="Seats"]')!.textContent!.split('Codex · Model A · High').length - 1).toBe(2)
 })
 
 it('keeps a generated Seat ordinal when an earlier Seat closes', async () => {

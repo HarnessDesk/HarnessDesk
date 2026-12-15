@@ -177,8 +177,12 @@ export interface Intent {
   readonly claim?: IntentClaim | null
   /** Host-only ownership baseline and release time retained on release, never sent over the wire. */
   readonly previousClaim?: (IntentClaim & { readonly releasedAt?: number }) | null
-  /** The conversation that deliberately blocked the card; absent on a person's block. */
-  readonly blockedByAgent?: Pick<IntentClaim, 'runtime' | 'sessionId'> | null
+  /**
+   * The conversation that deliberately blocked the card; absent on a person's
+   * block. `forPerson` is that agent saying only a person can unblock it — a
+   * Flow then waits for the person instead of handing the card back.
+   */
+  readonly blockedByAgent?: (Pick<IntentClaim, 'runtime' | 'sessionId'> & { readonly forPerson?: boolean }) | null
   /**
    * The commit its checkout stood at the moment its claim last went from held
    * to nothing — finished, released, abandoned, blocked, taken over, or

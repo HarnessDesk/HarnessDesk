@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -98,3 +98,35 @@ test('concurrent standard turn does not overwrite Max mode turn configuration (#
   assert.equal(writtenStd['selectedModel'], undefined)
 })
 
+
+/**
+ * A Cursor login that has never chatted from the CLI has no `chats` store
+ * yet. Linking to it anyway left a dangling link, and cursor-agent's mkdir of
+ * a new chat through that link failed every turn while the runtime read Ready.
+ */
+test('a missing chats store is made before it is linked, so a first turn has somewhere to write', () => {
+  const user = mkdtempSync(join(tmpdir(), 'cursor-user-'))
+  const state = mkdtempSync(join(tmpdir(), 'cursor-acp-state-'))
+  writeFileSync(join(user, 'cli-config.json'), JSON.stringify({ version: 1 }))
+  process.env['CURSOR_CONFIG_DIR'] = user
+  process.env['CURSOR_ACP_STATE_DIR'] = state
+  const dir = prepareConfig(null, '11111111-2222-4333-8444-555555555555')
+  assert.ok(statSync(join(dir, 'chats')).isDirectory())
+  mkdirSync(join(dir, 'chats', 'abc', 'new-chat'), { recursive: true })
+  assert.ok(existsSync(join(user, 'chats', 'abc', 'new-chat')), 'the chat lands in the real store')
+})
+
+test('a link left dangling by an earlier turn is mended rather than kept', () => {
+  const user = mkdtempSync(join(tmpdir(), 'cursor-user-'))
+  const state = mkdtempSync(join(tmpdir(), 'cursor-acp-state-'))
+  writeFileSync(join(user, 'cli-config.json'), JSON.stringify({ version: 1 }))
+  process.env['CURSOR_CONFIG_DIR'] = user
+  process.env['CURSOR_ACP_STATE_DIR'] = state
+  const chatId = '66666666-7777-4888-9999-000000000000'
+  const dir = join(state, 'cli-config', chatId)
+  mkdirSync(dir, { recursive: true })
+  symlinkSync(join(user, 'chats'), join(dir, 'chats'))
+  assert.equal(existsSync(join(dir, 'chats')), false, 'dangling before the turn')
+  prepareConfig(null, chatId)
+  assert.ok(statSync(join(dir, 'chats')).isDirectory())
+})

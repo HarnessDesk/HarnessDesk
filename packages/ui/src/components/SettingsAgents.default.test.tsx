@@ -85,6 +85,7 @@ const mount = async (over: Partial<AppSnapshot>, hostClock: { lowerMs: number; u
     acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: 1 })),
     setAccountPrefs: vi.fn(),
     selectRuntime: vi.fn(async () => {}),
+    chooseDefaultRuntime: vi.fn(async () => {}),
     /* The page reads its own health on mount; it answers what the snapshot
        holds, as the real store does. */
     healthFor: vi.fn(async () => (snapshot.healthByRuntime as Record<string, unknown>)[CLAUDE] ?? null),
@@ -124,7 +125,7 @@ it.each([true, false])('keeps the runtime default choice in the Settings body wi
     expect(use).toBeDefined()
     expect(use?.closest('[data-slot="top-bar"]')).toBeNull()
     await click(use, 'the default action')
-    expect(store.selectRuntime).toHaveBeenCalledWith(CLAUDE)
+    expect(store.chooseDefaultRuntime).toHaveBeenCalledWith(CLAUDE)
   }
 })
 
@@ -141,7 +142,7 @@ it('puts new sessions on the first account of the pool, as the Accounts list ord
   await click(agentName(), 'the runtime row')
   const use = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Use for new sessions')
   await click(use, 'the default action')
-  expect(store.selectRuntime).toHaveBeenCalledWith(second.id)
+  expect(store.chooseDefaultRuntime).toHaveBeenCalledWith(second.id)
 })
 
 /** The Default chip's state, wherever on the current screen it is. */

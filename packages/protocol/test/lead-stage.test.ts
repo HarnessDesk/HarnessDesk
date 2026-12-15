@@ -37,6 +37,10 @@ test('person cards, reviewed results and actions take precedence over activity',
   assert.equal(leadStage({ ...base, state: 'running', chatEffectQueued: true }).stage, 'working')
   assert.equal(leadStage({ kind: 'session', archived: true, waiting: true, failed: true, queuePaused: true, running: true, queued: true }).stage, 'idle')
   assert.equal(leadStage({ kind: 'team', status: 'working', prepared: true }).stage, 'queued')
+  // An open Team with no Seat busy and no run live is idle, not running (blind test, 2026-12-12: a spinner over idle Seats).
+  assert.equal(leadStage({ kind: 'team', status: 'working', prepared: false, quiet: true }).stage, 'idle')
+  assert.equal(leadStage({ kind: 'team', status: 'working', prepared: false }).stage, 'working')
+  assert.equal(leadStage({ kind: 'team', status: 'needs-you', prepared: false, quiet: true }).stage, 'you-answer')
 })
 
 test('every management reason is explicitly classified and only you stages wait on the person', () => {

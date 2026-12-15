@@ -322,7 +322,8 @@ export class PhonePushSender {
         }
         return body
       }
-      default: return pushBody(item.id, item.title, 'Waiting on you', ts, waiting)
+      // A Team says what it waits on (a card's own ask) where the Inbox knows it.
+      default: return pushBody(item.id, item.title, item.detail || 'Waiting on you', ts, waiting)
     }
   }
 

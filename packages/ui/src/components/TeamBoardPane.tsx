@@ -7,6 +7,7 @@ import {
   type CardEvidence,
   type CheckUnseen,
   type Intent,
+  type RuntimeInfo,
   type SessionId,
   type TeamPeerInfo,
 } from '@harnessdesk/protocol'
@@ -22,6 +23,8 @@ import { brandForRuntime } from '../lib/brands'
 import { namedGoalRun } from '../lib/goal-run'
 import { shortSha } from '../lib/git-refs'
 import { stepWords } from '../lib/run-timeline'
+import { readinessOfRuntime } from '../lib/readiness'
+import { strandedAgent, strandedCause, strandedSentence, strandedTag } from '../lib/stranded'
 import type { AppSnapshot } from '../state/store'
 import { usePane, useSnapshot, useStore } from '../state/context'
 import { useTopBarView } from '../panels/top-bar'
@@ -177,6 +180,24 @@ const strandedFor = (
   if (intent.state !== 'claimed' || !claim || !until || now < until) return null
   if (!attached || attached(claim)) return null
   return now - until
+}
+
+/**
+ * A stranded card says why nobody is on it and what to do, never the host's
+ * word for it: "stranded 23h" on a card whose agent was signed out told a
+ * tester nothing (`lib/stranded.ts` reads the cause).
+ */
+const strandedCopy = (intent: Intent, room: string, snapshot: AppSnapshot, age: number) => {
+  const goal = snapshot.goals.get(room)
+  const view = {
+    runtimes: snapshot.runtimes,
+    readiness: (info: RuntimeInfo) => readinessOfRuntime(info, snapshot),
+    seats: [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])],
+  }
+  const cause = strandedCause(intent.claim!, view)
+  const agent = strandedAgent(intent.claim!, view)
+  const said = describeAge(age)
+  return { tag: strandedTag(cause, said), sentence: strandedSentence(cause, agent), listed: strandedSentence(cause, agent, said === 'just now' ? undefined : said) }
 }
 
 
@@ -632,7 +653,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
               const copy = jobCopy(intent, room, snapshot)
               const stranded = strandedFor(intent, now, attached)
               const placement = placed.get(intent.id)
-              const reason = stranded !== null ? `stranded ${describeAge(stranded)}`
+              const reason = stranded !== null ? strandedCopy(intent, room, snapshot, stranded).listed
                 : placement?.column === 'needs' ? placement.why : null
               const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
@@ -898,6 +919,7 @@ const IntentCard = ({
     ? snapshot.sessions.get(sessionKey(assignee.runtime, assignee.sessionId as SessionId))
     : null
   const stranded = strandedFor(intent, now, attached)
+  const strandedWords = stranded !== null ? strandedCopy(intent, room, snapshot, stranded) : null
   const holderCeiling = intent.claim
     ? seatCeilingOf(session?.settings, snapshot.flowRuns.get(room) ?? [], intent.claim.runtime, intent.claim.sessionId)
     : null
@@ -988,6 +1010,8 @@ const IntentCard = ({
     ? verbs.find(one => one.verb === 'reopen')
     : intent.state !== 'claimed' && role?.kind === 'person' && role.outcomes.length > 0
       ? role.review ? verbs.find(one => one.review) : { label: 'Answer…', answer: true as const }
+      // Nobody is working on it: taking it back is the one move, and it is on the card.
+      : strandedWords ? verbs.find(one => one.verb === 'release')
       : undefined
   const menuVerbs = verbs.filter(one => !listColumns || record || one !== primary)
   const actions = (
@@ -1040,8 +1064,7 @@ const IntentCard = ({
     : checksNow.every(one => chipOf(one).outcome === 'passed') ? 'Passed' : 'Not passed'
   const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-  const reason = stranded !== null ? `stranded ${describeAge(stranded)}`
-    : placement?.column === 'needs' ? placement.why : null
+  const reason = (listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null)
   const visibleOutcome = intent.state === 'done' && !reason ? intent.outcome : null
   const needsOwner = !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
@@ -1115,7 +1138,7 @@ const IntentCard = ({
           {intent.title}
         </>
       }
-      note={note !== intent.title ? note : null}
+      note={strandedWords?.sentence ?? (note !== intent.title ? note : null)}
       owner={
         assignee ? (
           <Button variant="subtle" size="row"
@@ -1215,8 +1238,8 @@ const IntentCard = ({
             : undefined
       }
       priority={
-        stranded !== null
-          ? { label: `stranded ${describeAge(stranded)}`, tone: 'warning' }
+        strandedWords
+          ? { label: strandedWords.tag, tone: 'warning' }
           : placement?.column === 'needs' && placement.why
             ? { label: placement.why, tone: 'warning' }
             : intent.outcome
@@ -1267,7 +1290,7 @@ const IntentCard = ({
           )}
         </span>
       }
-      nextAction={placement?.column === 'needs' && (intent.blockedBy === 'hand' || role?.live || canRetryCheck) ? primaryButton : null}
+      nextAction={placement?.column === 'needs' && (intent.blockedBy === 'hand' || role?.live || canRetryCheck || strandedWords) ? primaryButton : null}
       actions={actions}
     />}
     {reviewDialog && role && <PersonStepDialog room={room} intent={intent} role={role} mode={reviewDialog} onClose={() => setReviewDialog(null)} />}

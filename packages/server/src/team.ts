@@ -2838,7 +2838,10 @@ export class Team {
       return `Refused: you do not hold #${intentId}, so you cannot commit for it.`
     }
     const answer = (await this.#flows?.commitWork?.(board.id, intent, message)) ?? null
-    return answer ?? `Refused: #${intentId} is not a flow card, so commit_work has nothing to commit for it; commit with git.`
+    /* A seat whose environment also refuses `git commit` had nowhere to go from here: it ended its turn holding the
+       card, which then read as worked on with nothing waiting on anyone (12-12). The way out the person sees is the
+       one release_claim already offers. */
+    return answer ?? `Refused: #${intentId} is not a flow card, so commit_work has nothing to commit for it; commit with git. If your environment refuses that too, call release_claim with blocked: true and forPerson: true, saying what the person needs to do, so the card waits for them instead of reading as worked on.`
   }
 
   /**
@@ -2984,7 +2987,7 @@ export class Team {
 
   async release(
     intentId: number,
-    args: { reason?: string; blocked?: boolean },
+    args: { reason?: string; blocked?: boolean; forPerson?: boolean },
     scope: TeamCallScope,
   ): Promise<string> {
     const caller = this.#caller(scope)
@@ -3013,7 +3016,7 @@ export class Team {
         // Blocked by a decision, not by the dependency graph: a completed
         // dependency must not silently put this back in play.
         blockedBy: 'hand',
-        blockedByAgent: { runtime: caller.runtime, sessionId: caller.sessionId },
+        blockedByAgent: { runtime: caller.runtime, sessionId: caller.sessionId, ...(args.forPerson ? { forPerson: true } : {}) },
       })
       this.#signal(board, this.#actorOf(board, caller), 'blocked', intent, reason)
     } else {
@@ -3030,7 +3033,9 @@ export class Team {
       kind: 'team/intent',
       decision: args.blocked ? 'blocked' : 'released',
     })
-    return `Released #${intentId}. Its files are free again.`
+    return args.blocked && args.forPerson
+      ? `Released #${intentId} as waiting for a person. Its files are free again; it stays blocked until they answer.`
+      : `Released #${intentId}. Its files are free again.`
   }
 
   async handoff(intentId: number, scope: TeamCallScope): Promise<string> {

@@ -29,7 +29,7 @@ import { FLOW_FILE_LIMIT } from '../flow-catalog.js'
 import { parseFlowPolicy } from '../flow-policy.js'
 import { confinedWrites, StateJournal, type ConfinedLayout, type ConfinedWrites, type TreeQueue } from '../flow-update.js'
 import { parseTriggers, TRIGGER_FILE_LIMIT } from '../intake/definition.js'
-import { draftTrigger, editAgentSource, readShapeLayout, writeShape, writeTriggers } from './model.js'
+import { draftTrigger, editAgentSource, readShapeLayout, ShapeUnreadable, writeShape, writeTriggers } from './model.js'
 import { applySave, type SaveEdit, type SavePort } from './save.js'
 
 /**
@@ -117,6 +117,19 @@ const UNFINISHED_FIX = 'Resume or discard that save from the list of unfinished 
 const digestOf = (source: string): string => createHash('sha256').update(source, 'utf8').digest('hex')
 const bytes = (source: string): number => Buffer.byteLength(source, 'utf8')
 const issue = (at: string, text: string, fix: string): AuthoringIssue => ({ at, text, fix })
+
+/**
+ * A refused shape, said about the step the editor shows rather than the file's path: the steps editor names steps,
+ * and a step just added is unfinished, not malformed. An Agent step with nothing under Uses is the common case
+ * (every new one starts that way), so it gets the plain request; anything else keeps the parser's reason.
+ */
+const unreadableIssue = (error: ShapeUnreadable): AuthoringIssue => {
+  const step = error.at ? /^roles\.([^.[]+)(.*)$/.exec(error.at) : null
+  if (!step || !error.reason) return issue('file', error.message, 'Change the value that could not be written exactly.')
+  const [, id, field] = step
+  if (field === '.uses') return issue(id!, 'Choose which Agent this step uses.', 'Tick one under Uses, or remove the step.')
+  return issue(id!, error.reason, 'Change it in this step, or remove the step.')
+}
 
 /** A refusal a window may show: a confined tree's own sentence, or what the file system did — never a path on this machine. */
 const sentenceOf = (error: unknown): string => {
@@ -842,7 +855,7 @@ export class AuthoringPlane {
     try {
       return { source: writeShape(policy), issues: [] }
     } catch (error) {
-      return { source: '', issues: [issue('file', error instanceof Error ? error.message : String(error), 'Change the value that could not be written exactly.')] }
+      return { source: '', issues: [error instanceof ShapeUnreadable ? unreadableIssue(error) : issue('file', error instanceof Error ? error.message : String(error), 'Change the value that could not be written exactly.')] }
     }
   }
 

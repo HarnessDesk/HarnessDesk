@@ -268,22 +268,22 @@ it('the nav rail keeps the page it moved to when nothing new is asked for', asyn
   expect(page()).toBe('Keyboard shortcuts')
 })
 
-it('a route to Extensions still gives way when the agent has none', async () => {
+it('Extensions says so when the agent has none, rather than giving way to Runtimes', async () => {
   const { route, held, rerender } = await mount([runtime({ mcp: false, extensionStore: false })])
 
-  // The page belongs to the agent rather than to the app, so the redirect has
-  // the last word over the route: Runtimes, not a blank panel.
+  // The menu names Extensions, so the window stays there and the page says
+  // what is true of this agent, as Hooks does. Jumping to Runtimes read as a
+  // menu that ignored the click.
   await act(async () => route('extensions'))
-  expect(page()).toBe('Runtimes')
+  expect(page()).toBe('Extensions')
+  expect(document.body.textContent).toContain('Extensions are not available')
+  // It names the agent it speaks for and points at the page that does list its servers.
+  expect(document.body.textContent).toContain('the agent new conversations start on')
+  expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Open MCP servers in Customize')).toBe(true)
+  expect(held()).toBe('extensions')
 
-  // And it corrects the one copy of the section, so the parent is not left
-  // naming a page the window is not on — which would make the next request
-  // for Runtimes a no-op against a window that had never got there by choice.
-  expect(held()).toBe('runtimes')
-
-  // The correction sticks: nothing re-asserts the route it gave way to.
   await act(async () => rerender())
-  expect(page()).toBe('Runtimes')
+  expect(page()).toBe('Extensions')
 })
 
 it('historical Library and Plugins requests remain explicit compatibility destinations', () => {

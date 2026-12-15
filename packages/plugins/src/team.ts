@@ -309,7 +309,7 @@ export const teamPlugin: HarnessPlugin = {
         name: 'commit_work',
         title: 'Commit the work',
         description:
-          'Commit your card’s own work, with this message. The desk commits for you — every file you changed since you claimed the card, and nothing that was already uncommitted before — so use this rather than `git commit`, which your environment may refuse. It answers the new commit. Commit before `complete_claim`: a card that can commit cannot finish with its own work uncommitted.',
+          'Commit your card’s own work, with this message. The desk commits for you — every file you changed since you claimed the card, and nothing that was already uncommitted before — so use this rather than `git commit`, which your environment may refuse. It answers the new commit. Commit before `complete_claim`: a card that can commit cannot finish with its own work uncommitted. It commits only a card a Flow run handed you; for any other, commit with git, and if that is refused too, release the card with `release_claim` blocked for a person rather than ending your turn holding it.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -361,15 +361,21 @@ export const teamPlugin: HarnessPlugin = {
               type: 'boolean',
               description: 'True marks it blocked rather than open again.',
             },
+            forPerson: {
+              type: 'boolean',
+              description:
+                'With `blocked`: true when only a person can unblock it — a setting to change, an approval, a decision. Say what they need to do in `reason`. The Team then waits for them instead of handing the card back to you.',
+            },
           },
           required: ['intent'],
         },
-        execute: (args: { intent: number; reason?: string; blocked?: boolean }, scope) =>
+        execute: (args: { intent: number; reason?: string; blocked?: boolean; forPerson?: boolean }, scope) =>
           ctx.team.release(
             Number(args.intent),
             {
               ...(args.reason !== undefined ? { reason: String(args.reason) } : {}),
               ...(args.blocked !== undefined ? { blocked: Boolean(args.blocked) } : {}),
+              ...(args.forPerson !== undefined ? { forPerson: Boolean(args.forPerson) } : {}),
             },
             scope,
           ),

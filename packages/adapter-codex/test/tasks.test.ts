@@ -207,6 +207,22 @@ test('a live session counted into a turn that never ended is listed once a poll 
   } finally { tasks.dispose() }
 })
 
+test('a session whose process id arrives after its start is dated from the start', async () => {
+  const server = { request: async (method: string) => method === 'thread/backgroundTerminals/list'
+    ? { data: [{ processId: 'p1', command: 'xcodebuild build', cwd: '/w', osPid: 1, cpuPercent: 0, rssKb: 1 }], nextCursor: null }
+    : { terminated: false } } as unknown as ConstructorParameters<typeof CodexTasks>[0]
+  const tasks = new CodexTasks(server, () => {})
+  const base = { type: 'commandExecution', id: 'call-x', source: 'unifiedExecStartup', command: 'xcodebuild build', cwd: '/w', status: 'inProgress', aggregatedOutput: null, exitCode: null, durationMs: null }
+  try {
+    tasks.noteItem('thread-1', { ...base, processId: null } as never, false)
+    const before = Date.now()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    tasks.noteItem('thread-1', { ...base, processId: 'p1' } as never, false)
+    const [task] = await tasks.list('thread-1' as never)
+    assert.ok(task?.startedAt !== undefined && task.startedAt <= before, `started ${task?.startedAt} should not be after ${before}`)
+  } finally { tasks.dispose() }
+})
+
 test('stopping terminates it; stopping it again says no rather than throwing', async (t) => {
   const runtime = await started(t)
   const session = await runtime.createSession({ cwd: '/w' })

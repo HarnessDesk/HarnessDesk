@@ -414,12 +414,12 @@ export const AccountFooter = ({
   const snapshot = useSnapshot()
   const now = useStatedLimitClock(snapshot)
   // Outside every pane, so this is the default agent — the one ⌘N starts —
-  // and not the focused conversation's.
-  // The default, not a draft's own pick: an agent chosen in one draft's
-  // composer is for that chat, and new sessions still run as this (#2421).
-  const activeInfo = useRuntime()
+  // and not the focused conversation's. That is the saved default, which a
+  // hand-off, or an agent chosen in one draft's composer, leaves alone while
+  // that chat runs on another agent (#2421).
+  const inUse = useRuntime()
   const defaultId = defaultRuntimeOf(snapshot)
-  const runtime = snapshot.runtimes.find((entry) => entry.id === defaultId) ?? activeInfo
+  const runtime = snapshot.runtimes.find((entry) => entry.id === defaultId) ?? inUse
   const quotaWarning = useAccountQuotaWarning()
   const accountRef = useRef<HTMLDivElement>(null)
   const [deskSignOut, setDeskSignOut] = useState(false)
@@ -632,7 +632,7 @@ export const AccountFooter = ({
                   tag={tagOf(seat)}
                   figure={figureOf(seat)}
                   current={seat.current}
-                  onSelect={() => { void store.selectRuntime(seat.info.id) }}
+                  onSelect={() => { void store.chooseDefaultRuntime(seat.info.id) }}
                 />
               )
               if (group.length === 1) return renderSeat(group[0]!, false)

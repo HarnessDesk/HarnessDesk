@@ -25,7 +25,7 @@ vi.mock('../design',async original=>{
  return {...actual,Page:(props:Parameters<typeof actual.Page>[0])=>React.createElement(drawn.context!.Provider,{value:true},
   React.createElement(actual.Page,props))}
 })
-const TestPage = ({initialFilter='active',filter:controlled,onFilter:change,onNew=()=>{}}: {initialFilter?:TeamFilter;filter?:TeamFilter;onFilter?:(filter:TeamFilter)=>void;onNew?:()=>void}) => {
+const TestPage = ({initialFilter='active',filter:controlled,onFilter:change,onNew=()=>{}}: {initialFilter?:TeamFilter;filter?:TeamFilter;onFilter?:(filter:TeamFilter)=>void;onNew?:(root?:string)=>void}) => {
  const [filter,setFilter]=useState<TeamFilter>(initialFilter)
  return <TeamsWindow filter={controlled??filter} onFilter={change??setFilter} onNew={onNew}/>
 }
@@ -109,6 +109,18 @@ it('searches all columns and filters by the projects actually held on the desk',
  await act(async()=>billing.click())
  expect(container.querySelectorAll('[data-team-row]')).toHaveLength(1)
  expect(container.querySelector('[data-team-row="team-3"]')).not.toBeNull()
+})
+it('starts a New Team in the project the board is filtered to',async()=>{
+ const {teamsPageStore}=await import('../preview/teams-page-fixture')
+ const onNew=vi.fn()
+ await act(async()=>root.render(<StoreProvider store={teamsPageStore()}><PageScope><TestPage onNew={onNew}/></PageScope></StoreProvider>))
+ await act(async()=>button('New Team').click())
+ expect(onNew).toHaveBeenLastCalledWith(undefined)
+ await act(async()=>container.querySelector<HTMLButtonElement>('button[title="Filter Teams by project"]')!.click())
+ const billing=[...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(el=>el.textContent?.includes('billing'))!
+ await act(async()=>billing.click())
+ await act(async()=>button('New Team').click())
+ expect(onNew).toHaveBeenLastCalledWith('/work/billing')
 })
 it('shows the empty desk and keeps New Team in the body',async()=>{
  const {teamsPageStore}=await import('../preview/teams-page-fixture')

@@ -99,6 +99,87 @@ export interface ScanResult {
    */
   readonly bytesRead: number
   readonly limited?: boolean
+  /**
+   * Only when the read was given `EventOwners`: the identities of the events
+   * this read counted, for the store to remember as this file's; how many
+   * distinct events it passed over because another file had already counted
+   * them, by that file; and how many model calls the file holds in all,
+   * counted or passed over. See "One event is counted once", `docs/usage-dashboard.md`.
+   */
+  readonly events?: readonly string[]
+  readonly elsewhere?: ReadonlyMap<string, number>
+  readonly calls?: number
+}
+
+/**
+ * Who has already counted an event. The ledger keeps rows by the file they
+ * came from, and the same transcript can turn up under a second path — a home
+ * folder renamed, a history copied to a new Mac, a session resumed into a new
+ * file — so each event the agent itself names is remembered against the file
+ * that counted it first, and a read of any other file passes over it.
+ */
+export interface EventOwners {
+  /** The path of the file that counted `event` for `runtime`, or null when none has. */
+  ownerOf(runtime: string, event: string): string | null
+}
+
+/**
+ * One read's half of that rule. An event with no identity of the agent's own
+ * is always counted: nothing could tell a second copy of it from a second
+ * event that merely looks the same, and dropping a real one is the worse
+ * mistake. An event this same file already counted is counted again exactly
+ * as it was before (within a file, each scanner keeps its own rule).
+ */
+class EventClaims {
+  readonly #counted: string[] = []
+  readonly #elsewhere = new Map<string, Set<string>>()
+  #calls = 0
+  readonly target: ScanTarget
+  readonly owners: EventOwners | undefined
+
+  constructor(target: ScanTarget, owners: EventOwners | undefined) {
+    this.target = target
+    this.owners = owners
+  }
+
+  /** Whether this read counts the event; `call` is false for a turn boundary, which is not a model call. */
+  take(event: string | null, call = true): boolean {
+    if (call) this.#calls += 1
+    if (!this.owners || event === null) return true
+    const owner = this.owners.ownerOf(this.target.runtime, event)
+    if (owner !== null && owner !== this.target.path) {
+      const held = this.#elsewhere.get(owner) ?? new Set<string>()
+      held.add(event)
+      this.#elsewhere.set(owner, held)
+      return false
+    }
+    this.#counted.push(event)
+    return true
+  }
+
+  result(): Pick<ScanResult, 'events' | 'elsewhere' | 'calls'> {
+    if (!this.owners) return {}
+    return {
+      events: this.#counted,
+      elsewhere: new Map([...this.#elsewhere].map(([owner, events]) => [owner, events.size])),
+      calls: this.#calls,
+    }
+  }
+}
+
+const digest = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 32)
+
+/**
+ * What one transcript is called by the agent that wrote it, apart from where
+ * it sits: its file name (a session id, or a rollout's dated id), with the
+ * session folder in front for a Claude subagent's file. Only used to match a
+ * file the ledger counted before events had identities against the file it
+ * now reads — see `LedgerStore.reconcileLegacy`.
+ */
+export const transcriptIdentity = (path: string): string => {
+  const parts = path.split(/[\\/]/).filter((part) => part !== '')
+  const name = parts.at(-1) ?? path
+  return parts.at(-2) === 'subagents' && parts.length >= 3 ? `${parts.at(-3)}/subagents/${name}` : name
 }
 
 /** How many trailing ids are carried across a resume boundary. */
@@ -106,7 +187,8 @@ const TAIL = 64
 const PENDING_TURNS_TAIL = '\u0000pending-turns:'
 
 type PendingTurn = { readonly kind: 'turn'; readonly at: number; readonly project: string; readonly count?: number }
-type PendingEntry = PendingTurn | { readonly kind: 'model'; readonly model: string }
+/** `elsewhere`: another file already counted this call, so the turn it answers is that file's too. */
+type PendingEntry = PendingTurn | { readonly kind: 'model'; readonly model: string; readonly elsewhere?: boolean }
 
 const pendingTurnsFrom = (tail: readonly string[]): PendingTurn[] => {
   const encoded = tail.find((entry) => entry.startsWith(PENDING_TURNS_TAIL))
@@ -565,8 +647,13 @@ export const scanCodexRollout = async (
   offset: number,
   tail: readonly string[] = [],
   insight?: InsightScanOptions,
+  owners?: EventOwners,
 ): Promise<ScanResult> => {
   const into: Accumulator = { rows: new Map(), hours: new Map() }
+  // A rollout record has no id of its own, but a copy of a rollout is a copy
+  // of its lines: a turn or a token count is the exact line Codex wrote, with
+  // its millisecond time and, for a count, the session's running total.
+  const claims = new EventClaims(target, owners)
   /* The model and the project are said near the top — `session_meta`, then
      `turn_context` at each turn — and a resumed scan starts after them, so
      every row it found read 'unknown' with no project (#33). What they were
@@ -602,7 +689,9 @@ export const scanCodexRollout = async (
         context.followsCompaction = false
         if (!afterCompaction) {
           const turnAt = parseTime(record.timestamp)
-          if (turnAt !== null) addTurn(into, target.path, target.runtime, turnAt, context.model, context.project)
+          if (turnAt !== null && claims.take(`codex-turn:${digest(JSON.stringify(raw))}`, false)) {
+            addTurn(into, target.path, target.runtime, turnAt, context.model, context.project)
+          }
         }
       }
       return
@@ -614,6 +703,7 @@ export const scanCodexRollout = async (
     const input = positive(last.input_tokens)
     const at = parseTime(record.timestamp)
     if (at === null) return
+    if (!claims.take(`codex:${digest(JSON.stringify(raw))}`)) return
     const tokens = {
       // Codex counts cached tokens inside `input_tokens`; every consumer here
       // expects them beside it, so the cached share comes out.
@@ -629,7 +719,7 @@ export const scanCodexRollout = async (
       output: last.output_tokens, cacheRead: last.cached_input_tokens, cacheWrite: undefined,
     }, 'call', null, context.sessionId ?? null, true)
   }, insight?.byteLimit, insight?.incremental ? target.size : undefined)
-  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: consumed, tail: [JSON.stringify(context)], bytesRead, ...(limited === undefined ? {} : { limited }) }
+  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: consumed, tail: [JSON.stringify(context)], bytesRead, ...(limited === undefined ? {} : { limited }), ...claims.result() }
 }
 
 interface CodexContext {
@@ -793,8 +883,12 @@ export const scanClaudeTranscript = async (
   offset: number,
   tail: readonly string[],
   insight?: InsightScanOptions,
+  owners?: EventOwners,
 ): Promise<ScanResult> => {
   const into: Accumulator = { rows: new Map(), hours: new Map() }
+  // Across files, a call is the provider's own message id: a copied or
+  // resumed transcript carries the same one.
+  const claims = new EventClaims(target, owners)
   // The same assistant message is written on more than one line. Dedup by the
   // provider's own message id, carrying the last few across the resume
   // boundary so a message split by two scans is still counted once.
@@ -826,7 +920,9 @@ export const scanClaudeTranscript = async (
     if (at === null) return
     const model = record.message?.model
     if (typeof model !== 'string' || model === '') return
-    pending.push({ kind: 'model', model })
+    const counted = claims.take(typeof id === 'string' && id !== '' ? `claude:${id}` : null)
+    pending.push(counted ? { kind: 'model', model } : { kind: 'model', model, elsewhere: true })
+    if (!counted) return
     const project = projectRootOf(record.cwd ?? '')
     const tokens = {
       input: positive(usage.input_tokens),
@@ -857,19 +953,22 @@ export const scanClaudeTranscript = async (
   }
   const unresolved = pending.slice(lastModel + 1).filter((entry): entry is PendingTurn => entry.kind === 'turn')
   let nextModel = 'unknown'
+  let answeredElsewhere = false
   for (let index = lastModel; index >= 0; index -= 1) {
     const entry = pending[index]!
     if (entry.kind === 'model') {
       nextModel = entry.model
+      answeredElsewhere = entry.elsewhere === true
       continue
     }
     const after = pending[index + 1]
     if (after !== undefined && after.kind !== 'model') continue
+    if (answeredElsewhere) continue
     addTurn(into, target.path, target.runtime, entry.at, nextModel, entry.project)
   }
   // Claude's consecutive candidates collapse to the last one before a model;
   // keeping earlier unanswered candidates cannot change a later result.
-  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: consumed, tail: scannerTail(order, unresolved.slice(-1), insight), bytesRead, ...(limited === undefined ? {} : { limited }) }
+  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: consumed, tail: scannerTail(order, unresolved.slice(-1), insight), bytesRead, ...(limited === undefined ? {} : { limited }), ...claims.result() }
 }
 
 /** The Gemini API's own counts, which Qwen Code records as it received them. */
@@ -922,8 +1021,11 @@ export const scanQwenTranscript = async (
   offset: number,
   tail: readonly string[],
   insight?: InsightScanOptions,
+  owners?: EventOwners,
 ): Promise<ScanResult> => {
   const into: Accumulator = { rows: new Map(), hours: new Map() }
+  // Across files, a call is its record's own uuid, which a copy keeps.
+  const claims = new EventClaims(target, owners)
   const seen = new Set<string>(scannerIdsFrom(tail))
   const order: string[] = [...seen]
   // A 'user' line is the person's own prompt (Qwen writes one record per
@@ -958,7 +1060,9 @@ export const scanQwenTranscript = async (
     if (at === null) return
     const model = record.model
     if (typeof model !== 'string' || model === '') return
-    pending.push({ kind: 'model', model })
+    const counted = claims.take(typeof id === 'string' && id !== '' ? `qwen:${id}` : null)
+    pending.push(counted ? { kind: 'model', model } : { kind: 'model', model, elsewhere: true })
+    if (!counted) return
     const project = projectRootOf(record.cwd ?? '')
     const tokens = fromGeminiCounts({
         prompt: observedCount(usage.promptTokenCount),
@@ -985,15 +1089,18 @@ export const scanQwenTranscript = async (
   }
   const unresolved = pending.slice(lastModel + 1).filter((entry): entry is PendingTurn => entry.kind === 'turn')
   let nextModel = 'unknown'
+  let answeredElsewhere = false
   for (let index = lastModel; index >= 0; index -= 1) {
     const entry = pending[index]!
     if (entry.kind === 'model') {
       nextModel = entry.model
+      answeredElsewhere = entry.elsewhere === true
       continue
     }
+    if (answeredElsewhere) continue
     addTurn(into, target.path, target.runtime, entry.at, nextModel, entry.project, entry.count ?? 1)
   }
-  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: consumed, tail: scannerTail(order, compactPendingTurns(unresolved), insight), bytesRead, ...(limited === undefined ? {} : { limited }) }
+  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: consumed, tail: scannerTail(order, compactPendingTurns(unresolved), insight), bytesRead, ...(limited === undefined ? {} : { limited }), ...claims.result() }
 }
 
 interface GeminiMessage {
@@ -1127,7 +1234,7 @@ const readWholeFileWithinBudget = async (
  * them; neither un-spends a call that was made, so both are read as more
  * copies of messages already seen and nothing is subtracted.
  */
-export const scanGeminiChat = async (target: ScanTarget, insight?: InsightScanOptions): Promise<ScanResult> => {
+export const scanGeminiChat = async (target: ScanTarget, insight?: InsightScanOptions, owners?: EventOwners): Promise<ScanResult> => {
   const { text, size } = await readWholeFileWithinBudget(target, insight)
   const calls = new Map<string, GeminiMessage>()
   // A `type: 'user'` entry is the chat's own turn boundary — the person's
@@ -1139,7 +1246,7 @@ export const scanGeminiChat = async (target: ScanTarget, insight?: InsightScanOp
   // the whole file has been read, since a whole-file read has no forward
   // model to know yet while it is still reading.
   const turns = new Map<string, number>()
-  const events: ({ readonly kind: 'turn'; readonly id: string; readonly at: number } | { readonly kind: 'model'; readonly model: string })[] = []
+  const events: ({ readonly kind: 'turn'; readonly id: string; readonly at: number } | { readonly kind: 'model'; readonly model: string; readonly id: string })[] = []
   const note = (message: unknown): void => {
     if (!isRecord(message)) return
     const candidate = message as GeminiMessage
@@ -1155,7 +1262,7 @@ export const scanGeminiChat = async (target: ScanTarget, insight?: InsightScanOp
     if (candidate.type !== 'gemini' || !isRecord(candidate.tokens)) return
     if (typeof candidate.id !== 'string' || candidate.id === '') return
     calls.set(candidate.id, candidate)
-    if (typeof candidate.model === 'string' && candidate.model !== '') events.push({ kind: 'model', model: candidate.model })
+    if (typeof candidate.model === 'string' && candidate.model !== '') events.push({ kind: 'model', model: candidate.model, id: candidate.id })
   }
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
@@ -1177,19 +1284,36 @@ export const scanGeminiChat = async (target: ScanTarget, insight?: InsightScanOp
   }
   const into: Accumulator = { rows: new Map(), hours: new Map() }
   const project = geminiProjectOf(target.path)
-  let nextModel = 'unknown'
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]!
-    if (event.kind === 'model') {
-      nextModel = event.model
-      continue
-    }
-    addTurn(into, target.path, target.runtime, event.at, nextModel, project)
-  }
+  // Across files, a call is its message id, which a copied chat keeps. Decided
+  // before the turns, since a turn answered by a call another file counted is
+  // that file's turn too.
+  const claims = new EventClaims(target, owners)
+  const elsewhere = new Set<string>()
+  const counted: (GeminiMessage & { readonly at: number; readonly model: string })[] = []
   for (const call of calls.values()) {
     const at = parseTime(call.timestamp)
     if (at === null) continue
     if (typeof call.model !== 'string' || call.model === '') continue
+    if (!claims.take(`gemini:${call.id}`)) {
+      elsewhere.add(call.id!)
+      continue
+    }
+    counted.push({ ...call, at, model: call.model })
+  }
+  let nextModel = 'unknown'
+  let answeredElsewhere = false
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.kind === 'model') {
+      nextModel = event.model
+      answeredElsewhere = elsewhere.has(event.id)
+      continue
+    }
+    if (answeredElsewhere) continue
+    addTurn(into, target.path, target.runtime, event.at, nextModel, project)
+  }
+  for (const call of counted) {
+    const at = call.at
     const tokens = call.tokens ?? {}
     const normalized = fromGeminiCounts({
         prompt: observedCount(tokens.input),
@@ -1204,7 +1328,7 @@ export const scanGeminiChat = async (target: ScanTarget, insight?: InsightScanOp
     add(into, target.path, target.runtime, at, call.model, project, aggregateTokens(aggregate))
     emit(insight, target, call.id ?? JSON.stringify(call), at, call.model, project || null, normalized, 'call', null, null, call.id == null)
   }
-  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [], bytesRead: size }
+  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [], bytesRead: size, ...claims.result() }
 }
 
 /** The columns a query needs, or a reason the table is not the shape measured. */
@@ -1219,6 +1343,10 @@ const requireColumns = (
   const missing = columns.filter((column) => !present.has(column))
   if (missing.length > 0) throw new Error(`${table} has no ${missing.join(', ')}: not the shape this reads`)
 }
+
+/** Whether a table has a column, for one a query can use but does not need. */
+const hasColumn = (database: { prepare(sql: string): { all(): unknown[] } }, table: string, column: string): boolean =>
+  (database.prepare(`PRAGMA table_info("${table}")`).all() as { name?: unknown }[]).some((entry) => entry.name === column)
 
 /**
  * One consistent read of another application's database — see
@@ -1266,6 +1394,8 @@ const OPENCODE_COLUMNS = [
 ] as const
 
 interface OpencodeSession {
+  /** The session's own id, when the table has one; a copied database keeps it. */
+  readonly id?: string | null
   readonly directory: string | null
   readonly model: string | null
   readonly cost: number | null
@@ -1300,17 +1430,19 @@ const opencodeModel = (value: string | null): string => {
  * kept as that rather than re-priced. A session's spend falls on the day it was
  * last touched: the table keeps totals, not calls.
  */
-export const scanOpencodeDatabase = async (target: ScanTarget, insight?: InsightScanOptions): Promise<ScanResult> => {
+export const scanOpencodeDatabase = async (target: ScanTarget, insight?: InsightScanOptions, owners?: EventOwners): Promise<ScanResult> => {
   let size = target.size
   const sessions = readForeign(
     target.path,
     (database) => {
       requireColumns(database, 'session', OPENCODE_COLUMNS)
-      return database.prepare(`SELECT ${OPENCODE_COLUMNS.join(', ')} FROM session`).all() as unknown as OpencodeSession[]
+      const columns = hasColumn(database, 'session', 'id') ? ['id', ...OPENCODE_COLUMNS] : OPENCODE_COLUMNS
+      return database.prepare(`SELECT ${columns.join(', ')} FROM session`).all() as unknown as OpencodeSession[]
     },
     foreignBudgetOptions(insight, (checked) => { size = checked }),
   )
   const into: Accumulator = { rows: new Map(), hours: new Map() }
+  const claims = new EventClaims(target, owners)
   for (const session of sessions) {
     const at = typeof session.time_updated === 'number' && session.time_updated > 0 ? session.time_updated : null
     if (at === null) continue
@@ -1331,18 +1463,22 @@ export const scanOpencodeDatabase = async (target: ScanTarget, insight?: Insight
     const cost = typeof session.cost === 'number' && Number.isFinite(session.cost) && session.cost >= 0 ? session.cost : null
     if (tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite === 0 && !cost) continue
     const model = opencodeModel(session.model); const project = projectRootOf(session.directory ?? '')
+    const { id, ...fields } = session
+    if (!claims.take(typeof id === 'string' && id !== '' ? `opencode:${id}` : null)) continue
     add(into, target.path, target.runtime, at, model, project, {
       ...tokens,
       vendorCost: cost,
     }, { hour: false })
-    emit(insight, target, JSON.stringify(session), at, model, project || null, observed, 'session', cost, null, true)
+    emit(insight, target, JSON.stringify(fields), at, model, project || null, observed, 'session', cost, null, true)
   }
-  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [], bytesRead: size }
+  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [], bytesRead: size, ...claims.result() }
 }
 
 const CLINE_COLUMNS = ['model', 'cwd', 'workspace_root', 'started_at', 'updated_at', 'metadata_json'] as const
 
 interface ClineSession {
+  /** The session's own id, when the table has one; a copied database keeps it. */
+  readonly session_id?: string | null
   readonly model: string | null
   readonly cwd: string | null
   readonly workspace_root: string | null
@@ -1393,17 +1529,19 @@ interface ClineUsage {
  * used, but nothing needs to: the bug is not format-specific, so every
  * session gets the same correction rather than a per-format branch.
  */
-export const scanClineDatabase = async (target: ScanTarget, insight?: InsightScanOptions): Promise<ScanResult> => {
+export const scanClineDatabase = async (target: ScanTarget, insight?: InsightScanOptions, owners?: EventOwners): Promise<ScanResult> => {
   let size = target.size
   const sessions = readForeign(
     target.path,
     (database) => {
       requireColumns(database, 'sessions', CLINE_COLUMNS)
-      return database.prepare(`SELECT ${CLINE_COLUMNS.join(', ')} FROM sessions`).all() as unknown as ClineSession[]
+      const columns = hasColumn(database, 'sessions', 'session_id') ? ['session_id', ...CLINE_COLUMNS] : CLINE_COLUMNS
+      return database.prepare(`SELECT ${columns.join(', ')} FROM sessions`).all() as unknown as ClineSession[]
     },
     foreignBudgetOptions(insight, (checked) => { size = checked }),
   )
   const into: Accumulator = { rows: new Map(), hours: new Map() }
+  const claims = new EventClaims(target, owners)
   for (const session of sessions) {
     let usage: ClineUsage = {}
     try {
@@ -1438,29 +1576,33 @@ export const scanClineDatabase = async (target: ScanTarget, insight?: InsightSca
     if (tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite === 0 && !cost) continue
     const model = typeof session.model === 'string' && session.model !== '' ? session.model : 'unknown'
     const project = projectRootOf(session.workspace_root || session.cwd || '')
+    const { session_id: id, ...fields } = session
+    if (!claims.take(typeof id === 'string' && id !== '' ? `cline:${id}` : null)) continue
     add(into, target.path, target.runtime, at, model, project, {
       ...tokens,
       vendorCost: cost,
     }, { hour: false })
-    emit(insight, target, JSON.stringify(session), at, model, project || null, observed, 'session', cost, null, true)
+    emit(insight, target, JSON.stringify(fields), at, model, project || null, observed, 'session', cost, null, true)
   }
-  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [], bytesRead: size }
+  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [], bytesRead: size, ...claims.result() }
 }
 
-export const scanFile = (target: ScanTarget, offset: number, tail: readonly string[], insight?: InsightScanOptions): Promise<ScanResult> => {
+export const scanFile = (
+  target: ScanTarget, offset: number, tail: readonly string[], insight?: InsightScanOptions, owners?: EventOwners,
+): Promise<ScanResult> => {
   switch (target.kind) {
     case 'codex':
-      return scanCodexRollout(target, offset, tail, insight)
+      return scanCodexRollout(target, offset, tail, insight, owners)
     case 'claude':
-      return scanClaudeTranscript(target, offset, tail, insight)
+      return scanClaudeTranscript(target, offset, tail, insight, owners)
     case 'qwen':
-      return scanQwenTranscript(target, offset, tail, insight)
+      return scanQwenTranscript(target, offset, tail, insight, owners)
     case 'gemini':
-      return scanGeminiChat(target, insight)
+      return scanGeminiChat(target, insight, owners)
     case 'opencode':
-      return scanOpencodeDatabase(target, insight)
+      return scanOpencodeDatabase(target, insight, owners)
     case 'cline':
-      return scanClineDatabase(target, insight)
+      return scanClineDatabase(target, insight, owners)
   }
 }
 

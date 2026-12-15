@@ -79,13 +79,15 @@ const useReadOnce = (scope: string, read: (keys: readonly string[]) => Promise<r
  },[scope,read,retry,active])
 }
 /** Every Team on the desk; no per-project or runtime-specific reader. */
-interface TeamsPageProps { readonly filter: TeamFilter; readonly onFilter: (filter: TeamFilter) => void; readonly onNew: () => void }
+interface TeamsPageProps { readonly filter: TeamFilter; readonly onFilter: (filter: TeamFilter) => void; readonly onNew: (root?: string) => void }
 export const TeamsWindow = (props: TeamsPageProps) => <TeamsList {...props} />
 const TeamsList = ({onNew}: TeamsPageProps) => {
  const store=useStore(); const snapshot=useSnapshot()
  const [expanded,setExpanded]=useState(false)
  const [project,setProject]=useState('')
  const [search,setSearch]=useState('')
+ // A board filtered to one project starts its new Team there, not in the open one.
+ const create=useCallback(()=>onNew(project||undefined),[onNew,project])
  const inputs=useMemo(()=>teamsInput(snapshot),[snapshot])
  const marks=useMemo(()=>new Map(inputs.map(input=>{
   const seats=teamSeats(input.goal,input.team,input.execution).filter(hasConversation)
@@ -152,14 +154,14 @@ const TeamsList = ({onNew}: TeamsPageProps) => {
  const refresh=()=>{void store.loadGoals().catch(()=>undefined)}
  return <MinuteClock><Page width="wide" fill>
   <DestinationBar place="Teams" more={close=><MenuItem icon={<ResetIcon/>} label="Refresh Teams" onSelect={()=>{refresh();close()}}/>}/>
-  <TeamsBoardToolbar create={onNew} disabled={!snapshot.workspace} project={project} projects={projects} changeProject={setProject} search={search} changeSearch={setSearch}/>
+  <TeamsBoardToolbar create={create} disabled={!snapshot.workspace} project={project} projects={projects} changeProject={setProject} search={search} changeSearch={setSearch}/>
   {problem !== null && <Banner tone="warning" title={items.length?'Teams could not be refreshed':'Could not load Teams'}
    actions={<Button variant="secondary" onClick={refresh}>Retry</Button>}>{words(problem)}</Banner>}
   {items.length===0 && problem===null && snapshot.goalList.status==='loading' && <Note role="status">Loading Teams…</Note>}
   {items.length===0 && problem===null && snapshot.goalList.status==='ready' && <EmptyState fill icon={<TeamIcon/>} title="No Teams yet" description="Create a Team to bring agents together on a project."
    footer={<>Want set roles, such as one agent writing and another reviewing?{' '}
     <Button variant="quiet" size="inline-link" onClick={()=>store.openDestination({kind:'flows',root:snapshot.workspace?.path ?? null,id:null,origin:null})}>Start from a Flow</Button></>}>
-   <Button variant="outline" disabled={!snapshot.workspace} title={!snapshot.workspace?'Open a project folder first.':undefined} onClick={onNew}>New Team</Button>
+   <Button variant="outline" disabled={!snapshot.workspace} title={!snapshot.workspace?'Open a project folder first.':undefined} onClick={create}>New Team</Button>
   </EmptyState>}
   {items.length>0 && <>
    {matching.length===0 && <Text role="meta">No Teams match this search and project.</Text>}

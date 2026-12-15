@@ -19,9 +19,9 @@ import {
   OTHER_KEY,
   periodTotals,
   previousByRuntime,
-  previousPeriod,
   shareOf,
-  stackDailyMetric,
+  spendSeries,
+  windowMeasure,
   ledgerCountedSoFar,
   ledgerStillReading,
   countingProgress,
@@ -785,15 +785,6 @@ const MEASURES = [
   { value: 'turns', label: 'Turns' },
 ] as const
 
-// The ledger returns zero in a day bucket even when none of its calls could
-// be priced. Without a daily price-coverage count that zero is indeterminate.
-const spendSeries = (report: LedgerReport | null, now: number, metric: ChartMetric) => {
-  const series = stackDailyMetric(report, now, metric)
-  if (!report || metric !== 'cost' || (report.totalCost !== null && !report.coverage.unpriced)) return series
-  return { ...series, days: series.days.map(day => !day.unknown && day.total === 0
-    ? { ...day, unknown: true, unknownReason: 'metric-unavailable' as const } : day) }
-}
-
 
 export const Spend = ({
   ledger,
@@ -838,14 +829,15 @@ export const Spend = ({
   showFooter?: boolean
 }) => {
   const [showDaily, setShowDaily] = useState(false)
-  const series = useMemo(() => spendSeries(ledger, now, metric), [ledger, now, metric])
-  const wideSeries = useMemo(() => spendSeries(wideLedger, now, metric), [wideLedger, now, metric])
+  // The figure, its days and its change are the Overview strip's own: one computation, one answer.
+  const measure = useMemo(() => windowMeasure(ledger, wideLedger, now, range, metric), [ledger, wideLedger, now, range, metric])
+  const { series, previous } = measure
   const currency = ledger?.currency ?? 'USD'
   const money = (value: number): string => formatMoney(value, currency) ?? '—'
   const words = METRIC_WORDS[metric]
   const unavailableLabel = metric === 'cost' ? 'Cost unavailable' : 'Turns unavailable'
   const compare = comparableReports(ledger, wideLedger, metric)
-  const completeCurrent = series.days.length === range && series.days.every(day => !day.unknown)
+  const completeCurrent = measure.complete
   const format = metric === 'cost' ? money : metric === 'tokens' ? formatTokens : (value: number) => Math.round(value).toLocaleString()
 
   // A window that mixes a turn-known runtime with one that is not has no
@@ -865,12 +857,8 @@ export const Spend = ({
     && (metric !== 'tokens' || (ledger.totalTokens !== null && !noRecordedUsage))
   // A sum of the transcripts read so far is not the window's total: it
   // counts, and the figure shows once the read behind it has finished.
-  const headline = counting ? 'Counting…' : hasTotal ? format(series.total) : '—'
+  const headline = counting ? 'Counting…' : hasTotal && measure.total !== null ? format(measure.total) : '—'
 
-  const previous = useMemo(
-    () => previousPeriod(wideSeries, range, series.total),
-    [wideSeries, range, series.total],
-  )
   const showComparison = compare && (!detailFacts || completeCurrent)
   const ghost = useMemo(
     () => showComparison ? alignGhost(series.days.length, previous.daily) : undefined,
@@ -987,9 +975,9 @@ export const Spend = ({
                   : `${HISTORY_SCOPE_WORDS.charAt(0).toUpperCase()}${HISTORY_SCOPE_WORDS.slice(1)}`}
               </ChartHint>
             </div>
-            {compare && completeCurrent && !turnsPartial && !counting && previous.change !== null && (
+            {!counting && measure.change !== null && (
               <Delta
-                value={Math.round(previous.change)}
+                value={Math.round(measure.change)}
                 better="down"
                 caption={`vs the ${range} days before`}
                 tone={metric === 'cost' ? undefined : 'neutral'}

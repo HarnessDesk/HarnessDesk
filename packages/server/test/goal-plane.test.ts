@@ -909,3 +909,27 @@ test('a fresh reserved successor is queued even when an older execution is stopp
   assert.equal(view.activity, 'needs-you', 'legacy activity keeps its existing derivation')
   assert.equal(view.stage, 'queued', 'preparation belongs to the reserved successor, not its predecessor')
 })
+
+/*
+ * A card its seat released as waiting for a person puts the Team in front of
+ * the person while the rest of the Team is still busy (12-12 tester finding:
+ * the Inbox missed one such Team). The stage the Inbox, the bell and phone
+ * pushes read must say so, even with a run live beside it.
+ */
+test('a card waiting on its person makes a still-busy Team wait on the person', async () => {
+  const proof = await rig()
+  const document = proof.store.read('g1')
+  await proof.store.save({
+    ...document,
+    board: { ...document.board, nextIntent: 3, intents: [
+      intent(1, { state: 'blocked', blockedBy: 'hand', blockedReason: 'Need the release note text from the owner.',
+        blockedByAgent: { runtime: 'fake-agent' as RuntimeId, sessionId: 'seat-a', forPerson: true } }),
+      intent(2, { state: 'open' }),
+    ] },
+    goal: { ...document.goal, revision: 1 },
+  }, 0)
+  proof.port.flowLive = () => true
+  const view = await proof.plane.view('g1')
+  assert.equal(view.activity, 'needs-you')
+  assert.equal(view.stage, 'you-answer')
+})

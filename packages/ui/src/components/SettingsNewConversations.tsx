@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { runtimeId, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 import { Banner, PageOptions, Row, Rows, RowValue, Section } from '../design'
 import { useSnapshot, useStore } from '../state/context'
-import { explainedBySignIn } from '../lib/sign-in-refusal'
 import { defaultRuntimeOf } from '../state/snapshot'
+import { explainedBySignIn } from '../lib/sign-in-refusal'
 
 const RECOMMENDED = '\u0000recommended'
 
@@ -11,7 +11,9 @@ const RECOMMENDED = '\u0000recommended'
 export default function SettingsNewConversations() {
   const store = useStore()
   const snapshot = useSnapshot()
-  // The default for new sessions, not a draft's own pick (#2421).
+  // The saved default for new sessions, not the agent in use: neither a
+  // draft's own pick (#2421) nor a hand-off, which moves one conversation to
+  // another agent, changes what this row says.
   const runtime = defaultRuntimeOf(snapshot)
   const [options, setOptions] = useState<readonly ConfigOption[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -33,7 +35,8 @@ export default function SettingsNewConversations() {
     ?? options.find(option => option.category === 'mode' && option.recommendedValue !== undefined)
   const model = options.find(option => option.category === 'model')
   const effort = options.find(option => option.category === 'thought_level')
-  // The default agent's saved picks, which are the draft's only while the draft runs that agent (#2421).
+  // The default agent's saved picks, which are the draft's only while the draft runs that agent (#2421): after a
+  // hand-off the open draft (`draftValues`) belongs to another agent.
   const saved = !runtime || runtime === snapshot.activeRuntime ? snapshot.draftValues : store.savedNewSessionDefaults?.(runtime) ?? {}
   const control = (option: ConfigOption, label: string) => <PageOptions choices={[{
     id: option.id, label, mode: 'menu',
@@ -69,7 +72,7 @@ export default function SettingsNewConversations() {
       <Row title="Default runtime" control={snapshot.runtimes.length === 0 ? <RowValue>No runtime added</RowValue> : <PageOptions choices={[{
         id: 'runtime', label: 'Default runtime', mode: 'menu', value: runtime ?? '',
         items: snapshot.runtimes.map(info => ({ value: info.id, label: info.presentation.name })),
-        change: value => { void store.selectRuntime(runtimeId(value)) },
+        change: value => { void store.chooseDefaultRuntime(runtimeId(value)) },
       }]} />} />
       {permission && <Row title="Default permission level" control={control(permission, 'Default permission level')} />}
       {model && <Row title="Default model" control={control(model, 'Default model')} />}

@@ -2177,6 +2177,14 @@ citation's own retained detail — from here, or from a receipt's Citations
 row — is read-only: opening one starts no turn and grants nothing, and a
 missing source Goal or Git revision says so honestly beside the text that was
 retained.
+A folder that is no longer where the desk knows it (a new account's home, a
+move) is said to be gone, never blamed on Git: its Workspaces row and its
+sidebar group carry a *Folder not found* chip (*No access* for another
+account's folder), and its page, its project menu and the New Team sheet's
+*Open* say "<project> isn't at <path> anymore." and offer *Use <path>* when
+the same folder is found (renamed, or at the same place under the current
+home) or *Locate folder…* otherwise. Old Teams and conversations stay with the
+old path (`docs/decisions.md`).
 The page also lists the project's checks. Flows and Triggers live in the
 Flows destination, beside Teams in the left column; workspace preferences
 do not read either catalogue.
@@ -2222,7 +2230,9 @@ on finished or set-aside jobs. Assignee, state, pull request, checks, changes an
 updated time each have a column; stale or unknown facts keep their qualification.
 Completed jobs still awaiting their first evidence read remain visible as
 Checking evidence, or Evidence unavailable if that read failed. Needs you says
-why, with a stranded claim’s age first. Finished jobs show their completing
+why. A claim nobody is working on says so first, with its cause and age
+(signed out, out of usage, seat closed, not open), and puts **Take it back**
+on the card so the job can go to another agent. Finished jobs show their completing
 agent only while the channel still records it; otherwise Assignee is a dash.
 Reopen is visible on finished, set-aside and hand-stopped rows; dependency-
 blocked jobs keep it in the menu. A finished outcome sits beside its state when
@@ -2878,7 +2888,11 @@ marks a Team changed since it was last opened here.
 
 A confirmed review that needs posting makes the Team **Needs you**. Pending
 reads invent no state. Stopped work also needs the person; stopping, wrapping,
-dependencies and unfinished follow-ups stay **Working**. Quiet finished work
+dependencies and unfinished follow-ups stay **Working**. Each attention card's
+first sentence says what it wants and what opening the Team is for: a Run you
+stopped offers running it again or wrapping it, with its unfinished tasks
+counted. A Run that ended on an answer no step follows names the card and the
+answer. A task nobody is working on says why, in its agent's name. Quiet finished work
 stays visible in **Ready to wrap**. **Wrapped · N** folds its retained receipts
 below that column, without reading their Runs until opened. The project
 filter uses the Teams' existing project data.

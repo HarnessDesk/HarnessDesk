@@ -15,12 +15,12 @@ import {
   tokenSplitCaption,
 } from '../../lib/overview-strip'
 import { cycleStartFromLanes, paidSummary, periodBounds } from '../../lib/paid'
-import { comparableReports, ledgerCountedSoFar, previousPeriod, stackDailyMetric, countingProgress, type ChartMetric } from '../../lib/ledger'
+import { ledgerCountedSoFar, countingProgress, windowMeasure, type ChartMetric } from '../../lib/ledger'
 import { formatTokens } from '../../lib/context-usage'
 import { formatMoney, provenanceLabel } from '../../lib/usage'
 import { Button, DashboardOverviewStats, Chip, Delta, Text } from '../../design'
 
-/** Which day-series the toggle picks — see `stackDailyMetric`'s own `ChartMetric`. */
+/** Which day-series the toggle picks — see `ChartMetric`. */
 export type StripMetric = Exclude<ChartMetric, 'cost'> | 'value'
 
 /** `StripMetric` in `ChartMetric` terms — the only place the naming differs. */
@@ -94,29 +94,18 @@ export const OverviewStrip = ({
     [reports, start, end, ledger?.currency],
   )
 
-  const currentCost = ledger?.totalCost ?? null
-  const costPrevious = useMemo(
-    () => previousPeriod(stackDailyMetric(wideLedger, now, 'cost'), range, currentCost ?? 0),
-    [wideLedger, now, range, currentCost],
-  )
-  const valueChange = comparableReports(ledger, wideLedger, 'cost') && (ledger?.coverage.daysCovered ?? 0) >= range
-    ? costPrevious.change : null
-
-  const currentTurns = ledger?.totals?.turns ?? null
-  const turnsPrevious = useMemo(
-    () => previousPeriod(stackDailyMetric(wideLedger, now, 'turns'), range, currentTurns ?? 0),
-    [wideLedger, now, range, currentTurns],
-  )
-  const wideTurnsCoverage = agentCoverage(wideLedger?.coverage, wideLedger?.daily.map((entry) => entry.runtime) ?? [])
-  const wideTurnsComplete = !wideTurnsCoverage.partial && (wideLedger?.daily.every((entry) => entry.turns !== undefined) ?? false)
-  const turnsChange = currentTurns !== null && turnsPrevious.complete && wideTurnsComplete ? turnsPrevious.change : null
-
-  const currentTokens = ledger?.totalTokens ?? null
-  const tokensPrevious = useMemo(
-    () => previousPeriod(stackDailyMetric(wideLedger, now, 'tokens'), range, currentTokens ?? 0),
-    [wideLedger, now, range, currentTokens],
-  )
-  const tokensChange = currentTokens !== null && tokensPrevious.complete ? tokensPrevious.change : null
+  // Each figure and its change come from `windowMeasure`, the same computation
+  // the chart below reads for its headline and its change, so the two cannot
+  // give one figure two answers.
+  const value = useMemo(() => windowMeasure(ledger, wideLedger, now, range, 'cost'), [ledger, wideLedger, now, range])
+  const turns = useMemo(() => windowMeasure(ledger, wideLedger, now, range, 'turns'), [ledger, wideLedger, now, range])
+  const tokens = useMemo(() => windowMeasure(ledger, wideLedger, now, range, 'tokens'), [ledger, wideLedger, now, range])
+  const currentCost = value.total
+  const valueChange = value.change
+  const currentTurns = turns.total
+  const turnsChange = turns.change
+  const currentTokens = tokens.total
+  const tokensChange = tokens.change
 
   const turnsCoverage = useMemo(() => agentCoverage(ledger?.coverage,
     ledger?.daily.length ? ledger.daily.map((entry) => entry.runtime) : ledgerRuntimeIds(ledger)), [ledger])
@@ -196,7 +185,7 @@ export const OverviewStrip = ({
   }
 
   const measures = [
-    {id:'value',label:'Usage cost',value:ledger === null ? '—' : ledger.totalCost === null ? '—' : formatMoney(ledger.totalCost,ledger.currency),
+    {id:'value',label:'Usage cost',value:ledger === null || currentCost === null ? '—' : formatMoney(currentCost,ledger.currency),
       caption:<Text role="meta" tone={ratio === null ? undefined : ratio >= 1 ? 'neutral' : 'warning'}>{ratio !== null ? paidRatioCaption(ratio) : currentCost !== null ? `${formatMoney(perDay(currentCost,range) ?? 0,ledger?.currency ?? 'USD')} a day` : ''}</Text>,
       trend:valueChange !== null ? <Delta value={Math.round(valueChange)} better="down" tone="neutral" /> : undefined,
       title:valuePricing ? `Usage cost (${valuePricing}). Switch the chart below to cost per day` : 'Usage cost. Switch the chart below to cost per day',

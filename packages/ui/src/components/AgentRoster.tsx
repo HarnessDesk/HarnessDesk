@@ -123,7 +123,7 @@ export const AgentsRosterSection = ({
             { value: 'user', label: 'Yours' }, { value: 'builtin', label: 'Built in' }], change: setOriginFilter }]}
         search={{ label: 'Search Agents', value: query, change: setQuery }} />
       <PageExplanation>
-        Reusable roles for your Teams.{' '}
+        Reusable roles for your Teams. Each runs on the first runtime in its own order that is ready here, so adding one can move them.{' '}
         <Button variant="link" size="inline-link" onClick={shell.openRuntimes}>Add a runtime</Button> to run them on another program.
       </PageExplanation>
       <AuthoringPendingSection />
@@ -183,7 +183,7 @@ const RosterCard = ({ entry, onOpen }: { readonly entry: AgentEntry; readonly on
     : !plan ? snapshot.agentPlansFailed ? 'Seats not checked' : 'Checking seats…'
       : !seat ? "Can't seat here" : null
   return <AgentCatalogueCard name={agentName(entry)} description={definition?.description ?? 'Open this Agent to inspect its file.'}
-    face={<AgentFace entry={entry} />} runtime={seat?.label} status={status} problem={problem} broken={invalid}
+    face={<AgentFace entry={entry} />} runtime={seat?.label} {...(plan && plan.candidates.length > 1 ? { runtimeTitle: `First ready in its order: ${[...new Set(plan.candidates.map(one => one.runtimeName))].join(', ')}` } : {})} status={status} problem={problem} broken={invalid}
     ceiling={definition && seat ? <CeilingChip ceiling={plan?.ceiling ?? { level: definition.ceiling, hold: 'asked' }} /> : undefined}
     onOpen={onOpen} />
 }

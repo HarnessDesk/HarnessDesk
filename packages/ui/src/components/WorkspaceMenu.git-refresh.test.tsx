@@ -5,6 +5,21 @@ import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
 import { WorkspaceMenu } from './WorkspaceMenu'
 
+/**
+ * The menu asks the disk where its folder is (`workspace/locate`) before it asks Git anything. These folders are all
+ * there, so that answer is given apart, and every other request takes the next queued answer in order.
+ */
+const answering = (store: AppStore, ...queued: (() => unknown)[]) => {
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { paths?: readonly string[] }) => {
+    if (method === 'workspace/locate') return params.paths!.map(path => ({ path, state: 'present' }))
+    const next = queued.shift()
+    if (!next) throw new Error(`no answer queued for ${method}`)
+    return next()
+  }) as never)
+  return { request, queue: (answer: () => unknown) => { queued.push(answer) } }
+}
+const settle = async () => { for (let step = 0; step < 4; step += 1) await act(async () => {}) }
+
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 it.each(['unlisted', 'alias'])('refreshes the project menu independently of recent-folder paths: %s', async kind => {
@@ -15,7 +30,7 @@ it.each(['unlisted', 'alias'])('refreshes the project menu independently of rece
   const recent = kind === 'alias' ? [other, alias] : [other]
   Object.assign(store.getSnapshot(), { workspaces: recent, health: { state: 'ready' } })
   let resolve!: (value: unknown) => void
-  const request = vi.spyOn(store.transport, 'request').mockReturnValueOnce(new Promise(done => { resolve = done }) as never)
+  const { request, queue } = answering(store, () => new Promise(done => { resolve = done }))
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -24,6 +39,7 @@ it.each(['unlisted', 'alias'])('refreshes the project menu independently of rece
     await act(async () => root.render(<StoreProvider store={store}>
       <WorkspaceMenu group={group} current={false} actualRoot={path} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />
     </StoreProvider>))
+    await settle()
     expect(request).toHaveBeenCalledWith('git/status', kind === 'alias'
       ? { root: path, expectedFolder: { path, identity: alias.folderIdentity } }
       : { root: path })
@@ -35,17 +51,17 @@ it.each(['unlisted', 'alias'])('refreshes the project menu independently of rece
     const askCommit = vi.spyOn(store, 'askCommit').mockImplementation(() => {})
     act(() => commit.click())
     expect(askCommit).toHaveBeenCalledWith(path)
-    request.mockResolvedValueOnce({ root: path, branch: 'main', headSha: 'beef123', files: [], ahead: 0, behind: 0 } as never)
+    queue(() => ({ root: path, branch: 'main', headSha: 'beef123', files: [], ahead: 0, behind: 0 }))
     await act(async () => store.refreshWorkspaceGit(path))
     await act(async () => { await new Promise<void>(done => requestAnimationFrame(() => done())) })
     expect(document.body.textContent).not.toContain('Make a first commit to work in a worktree')
     const worktree = [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent?.startsWith('New worktree'))
     expect(worktree?.getAttribute('aria-disabled')).not.toBe('true')
     expect(worktree).toBeDefined()
-    request.mockRejectedValueOnce(new Error('Unavailable'))
+    queue(() => { throw new Error('Unavailable') })
     await act(async () => store.refreshWorkspaceGit(path))
     expect(store.getSnapshot().workspaceGitFacts.get(path)?.sha).toBe('beef123')
-    request.mockResolvedValueOnce(null as never)
+    queue(() => null)
     await act(async () => store.refreshWorkspaceGit(path))
     await act(async () => { await new Promise<void>(done => requestAnimationFrame(() => done())) })
     // A folder outside Git keeps the row, disabled with its reason (#1635).
@@ -67,7 +83,7 @@ it.each([true, false, null])('uses the folder binding for ordinary actions when 
   const entry = { path, realPath: path, folderIdentity: folder.identity, name: 'storefront', lastOpenedAt: 1, git: { branch: 'main', sha: 'abcd' } }
   const store = new AppStore('ws://localhost:0/')
   Object.assign(store.getSnapshot(), { workspace: entry, workspaces: [entry], health: { state: 'ready' } })
-  const request = vi.spyOn(store.transport, 'request').mockRejectedValueOnce(new Error('Git unavailable')).mockResolvedValueOnce(available)
+  const { request } = answering(store, () => { throw new Error('Git unavailable') }, () => available)
   const group = { root: path, name: entry.name, sessions: [], folders: [path], updatedAt: 0 }
   const container = document.body.appendChild(document.createElement('div'))
   const root = createRoot(container)
@@ -75,6 +91,7 @@ it.each([true, false, null])('uses the folder binding for ordinary actions when 
     await act(async () => root.render(<StoreProvider store={store}>
       <WorkspaceMenu group={group} current actualRoot={path} at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} />
     </StoreProvider>))
+    await settle()
     const disabled = (label: string) => {
       const item = [...document.querySelectorAll('[role="menuitem"]')].find(row => row.textContent?.startsWith(label))
       expect(item).toBeDefined()

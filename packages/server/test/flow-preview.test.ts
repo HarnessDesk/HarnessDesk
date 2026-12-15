@@ -977,3 +977,36 @@ test('a confirmation never lets a known shared provider through', () => {
   assert.equal(independentProviderReason('anthropic', new Set([null]), true), null)
   assert.equal(independentProviderReason(null, new Set(['openai']), true), null)
 })
+
+test('a Flow whose Seat may commit asks the project check for Git, and one that only reads does not', async () => {
+  const asked: boolean[] = []
+  const state = rig()
+  state.port.seatProjectProblem = async (_root, _cwd, _isolate, commits) => {
+    asked.push(commits === true)
+    return commits ? 'This Team commits its work, and this folder is not a Git project with a first commit yet. Run git init and commit once, then preview again.' : null
+  }
+  const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
+  const writing = await new FlowPreviews(state.port).preview('/repo', granted)
+  assert.ok(writing.problems.some(one => one.level === 'error' && /not a Git project/.test(one.text)))
+  state.agentsRoster = [{ ...AGENT('writer'), definition: { ...AGENT('writer').definition!, ceiling: 'read' } }]
+  const reading = await new FlowPreviews(state.port).preview('/repo', granted)
+  assert.ok(!reading.problems.some(one => /not a Git project/.test(one.text)))
+  assert.deepEqual(asked, [true, false])
+})
+
+// Tester, 2026-12-11: an unchanged Start was refused because the winner's label read differently at redemption.
+test('a winner that only reads differently at Start still redeems; the seat itself moving does not', async () => {
+  const state = rig()
+  const previews = new FlowPreviews(state.port)
+  const dry = await previews.preview('/repo', FLOW, {})
+  assert.ok(dry.token)
+  const base = state.port.previewAgent
+  state.port.previewAgent = async (...args) => {
+    const plan = await base(...args)
+    return { ...plan, candidates: plan.candidates.map(one => ({ ...one, label: `${one.label} · read again` })) }
+  }
+  assert.ok(await previews.redeem(dry.token!, '/repo', FLOW, {}), 'a relabelled winner redeems')
+  const again = await previews.preview('/repo', FLOW, {})
+  state.winner = { runtime: 'beta' }
+  assert.equal(await previews.redeem(again.token!, '/repo', FLOW, {}), null, 'a moved winner still refuses')
+})
