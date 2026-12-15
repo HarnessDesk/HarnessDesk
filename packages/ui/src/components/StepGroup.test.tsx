@@ -108,6 +108,14 @@ it('keeps a group open over the output of a command that failed', () => {
   expect(isOpen()).toBe(false)
 })
 
+it('opens a group with a failed step on a fresh read, as when it was watched', () => {
+  // A turn reopened later: the group is drawn already finished.
+  draw([command('a', 'completed', 0), command('b', 'failed', 1)], false)
+  expect(isOpen()).toBe(true)
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+  expect(isOpen()).toBe(false)
+})
+
 it('keeps a group open that the person scrolled back to and is reading as it finishes', () => {
   draw([command('a', 'inProgress', null)], true, true)
   const scroller = container.querySelector<HTMLElement>('[data-live-transcript]')!

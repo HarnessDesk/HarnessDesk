@@ -37,11 +37,11 @@ const ledger = (provenance: SpendProvenance): LedgerReport =>
 
 describe('OverviewStrip usage cost cell', () => {
   it.each([
-    ['listPrice', 'list-price equivalent'],
-    ['vendorMetered', 'plan metered'],
-    ['mixed', 'metered and list-price'],
-    ['unknown', 'spend unavailable'],
-  ] as const)('names the %s figure and keeps its pricing detail in the title', (provenance, phrase) => {
+    ['listPrice', 'list-price equivalent', 'list price'],
+    ['vendorMetered', 'as the agents recorded', 'recorded'],
+    ['mixed', 'recorded or list-price', 'mixed'],
+    ['unknown', 'spend unavailable', null],
+  ] as const)('names the %s figure, a word of its basis beside it and the whole of it in the title', (provenance, phrase, word) => {
     act(() =>
       root.render(
         <OverviewStrip
@@ -62,6 +62,9 @@ describe('OverviewStrip usage cost cell', () => {
     expect(valueButton?.textContent).not.toContain('Selected')
     expect(valueButton?.getAttribute('title')).toBe(`Usage cost (${phrase}). Switch the chart below to cost per day`)
     if (provenance === 'unknown') expect(valueButton?.textContent).toContain('—')
+    // UX round 12-15: the total stood beside Paid with nothing saying it was priced rather than billed.
+    if (word) expect(valueButton?.textContent).toContain(`$12.00${word}`)
+    else expect(valueButton?.textContent).not.toMatch(/list price|recorded|mixed/)
   })
 })
 

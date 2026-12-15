@@ -299,10 +299,10 @@ for (const theme of ['light', 'dark'] as const) {
     expect((await waiting.textContent())?.split('Waiting for CI to go green at this revision.')).toHaveLength(2)
     await expect(page.locator('#team-overview-live-waiting-evidence [data-slot="run-flow"]')).toBeVisible()
     await expect(page.locator('#team-overview-live-waiting-evidence [data-slot="run-view"]').first()).toBeVisible()
-    const reason = '"Review the change" (#2) answered revise; no rule continues from it, so this waits for you'
+    const reason = 'Reviewer answered revise'
     const unrouted = page.locator('#team-overview-live-unrouted')
     await expect(unrouted.locator('[data-slot="run-need"]')).toContainText(reason)
-    expect((await unrouted.textContent())?.split(reason)).toHaveLength(2)
+    expect((await unrouted.textContent())?.split('Nothing in Build and review follows “revise”')).toHaveLength(2)
 
   })
 }
@@ -434,7 +434,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(frame.getByRole('region', { name: 'Pending', exact: true }).getByRole('button', { name: 'Open Run', exact: true })).toBeVisible()
       } else if (scene === 'unrouted') {
         await expect(frame.locator('[data-slot="run-need"]')).toBeVisible()
-        await expect(frame.locator('[data-slot="run-need"]')).toContainText('no rule continues')
+        await expect(frame.locator('[data-slot="run-need"]')).toContainText('Nothing in Build and review follows “revise”')
       } else {
         const rows=frame.getByRole('region', { name: 'Pending', exact: true }).locator('[data-slot="list-row"]')
         await expect(rows.first()).toBeVisible()

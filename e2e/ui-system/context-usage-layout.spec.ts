@@ -27,6 +27,7 @@ test('the context information plate keeps fact columns aligned and its note whol
   await page.goto('/preview.html?frame-wall=conversation')
   const composer = page.locator('[data-frame-id="frame-wall"] [data-slot="composer-dock"]')
   await composer.locator('[data-info-source="context"]').focus()
+  await page.keyboard.press('Enter')
   const panel = page.locator('[data-popup-kind="info-card"]').filter({ hasText: 'cold cache' })
   const reading = panel.locator('[data-info-pair]').filter({ hasText: 'cold cache' })
   await expect(reading).toHaveCount(1)

@@ -14,7 +14,6 @@ import { StoreProvider } from '../state/context'
 import { MountProvider } from '../panels/mount'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { GitPane } from './GitPane'
-import gitPaneCss from './GitPane.module.css?raw'
 import gitPaneSource from './GitPane.tsx?raw'
 import tokensCss from '../design/foundation/tokens.css?raw'
 
@@ -305,6 +304,19 @@ it('keeps a loaded history Seat actionable in selected detail when the refresh i
   await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-selected]')?.click())
   expect(container.textContent).toContain('Contributor 1')
   expect([...container.querySelectorAll('button')].some((item) => item.textContent === 'Seat record')).toBe(true)
+})
+
+it('keeps the commit head on one line, Close at its end, in a narrow pane (kenji-66)', async () => {
+  await mount({ log: [commit('aaaa1111111', 'Let players pause and resume the run in flight')] })
+  await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-selected]')?.click())
+  const close = container.querySelector<HTMLButtonElement>('button[aria-label="Close the commit"]')!
+  const bar = close.closest<HTMLElement>('[data-slot="tool-pane-bar"]')!
+  // The bar's own wrap put Close under the title. A module rule saying nowrap
+  // lost to the bar's `flex-wrap` utility, so the head says `flex-nowrap`,
+  // which the primitive merges in place of it; the title gives way.
+  expect(bar.className.split(' ')).toContain('flex-nowrap')
+  expect(bar.className.split(' ')).not.toContain('flex-wrap')
+  expect(bar.lastElementChild).toBe(close)
 })
 
 it('refreshes selected provenance detail from a successful newer batch', async () => {
@@ -850,9 +862,11 @@ it('removing names what would be discarded first, and only then sends force', as
   // asking, ignored files included, because git deletes those too.
   expect(request).not.toHaveBeenCalledWith('git/worktreeRemove', expect.anything())
   expect(request).toHaveBeenCalledWith('git/worktreeInventory', { root: '/repo/app', path: '/repo/app-feature' })
-  expect(dirtyRow.textContent).toContain('3 uncommitted files and 2 ignored files or folders would be deleted')
-  expect(dirtyRow.textContent).toContain('.env.local, node_modules/')
-  expect(dirtyRow.textContent).toContain('The branch feat/graph is kept either way')
+  // Asked over everything, not inside the row (mara-31).
+  const question = document.querySelector('[role="alertdialog"]')!.textContent
+  expect(question).toContain('3 uncommitted files and 2 ignored files or folders would be deleted')
+  expect(question).toContain('.env.local, node_modules/')
+  expect(question).toContain('The branch feat/graph is kept either way')
 
   await act(async () => button('Remove and discard').click())
   // The digest the person was shown rides along, so a folder that changed
@@ -889,9 +903,10 @@ it('a clean checkout is removed without force', async () => {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
-  expect(row.textContent).toContain('nothing in it to lose')
+  const question = document.querySelector('[role="alertdialog"]')!
+  expect(question.textContent).toContain('nothing in it to lose')
 
-  await act(async () => button('Remove').click())
+  await act(async () => [...question.querySelectorAll('button')].find((node) => node.textContent?.trim() === 'Remove')!.click())
   expect(request).toHaveBeenCalledWith('git/worktreeRemove', {
     root: '/repo/app',
     path: '/repo/app-clean',
@@ -925,8 +940,9 @@ it('a checkout holding only ignored files still says what would be deleted', asy
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
 
-  expect(row.textContent).toContain('1 ignored file or folder would be deleted')
-  expect(row.textContent).toContain('.env.local')
+  const question = document.querySelector('[role="alertdialog"]')!.textContent
+  expect(question).toContain('1 ignored file or folder would be deleted')
+  expect(question).toContain('.env.local')
   // No tracked work, so no force — but the digest still binds the removal to
   // the inventory that named the file.
   await act(async () => button('Remove and discard').click())
@@ -1535,20 +1551,6 @@ it('a file staged and then changed again is one file to commit, not two', async 
 })
 
 /**
- * The commit's head stands on the tool bar, which wraps its controls in a
- * narrow pane. The head is one line of text whose subject ellipsises, so it
- * says `nowrap`: wrapped, a long subject would drop under the id on a line of
- * its own. Read as text, because the CSS module is stubbed here.
- */
-it('keeps the open commit’s head on one line, while the other tool bars wrap', () => {
-  expect(gitPaneSource).toContain('<ToolPaneBar variant="tools" className={styles.detailHead}>')
-  const at = gitPaneCss.indexOf('.detailHead {')
-  expect(at, 'the head has a rule of its own').toBeGreaterThan(-1)
-  const rule = gitPaneCss.slice(at, gitPaneCss.indexOf('}', at)).replace(/\/\*[\s\S]*?\*\//g, '')
-  expect(rule).toMatch(/flex-wrap:\s*nowrap/)
-})
-
-/**
  * The row pitch is arithmetic (`top = index * ROW`) as well as a CSS height,
  * and the graph's lanes are drawn to fill it exactly — so the literal in
  * `GitPane.tsx` and the token that documents it in `tokens.css` (#835) have
@@ -1808,6 +1810,15 @@ it('a branch pill in a row shows the part that tells it apart, the full name on 
   expect(tail.textContent).toBe('-page')
   expect(tail.className).toContain('shrink-0')
   expect(name.getAttribute('title')).toBe('harnessdesk/build-the-landing-page')
+})
+
+it('caps a row at two pills and counts the rest, so the subject keeps its line (mara-49)', async () => {
+  await mount({ log: [{ ...commit('aaaa1111111', 'Add an inclusive date filter'), refs: ['HEAD -> harnessdesk/round-check', 'main', 'line-tally-since', 'harnessdesk/round-an'] }] })
+  const row = container.querySelector<HTMLElement>('[role="grid"] [role="row"][id="git-commit-aaaa1111111"]')!
+  const pills = [...row.querySelectorAll<HTMLElement>('[data-slot="chip"]')]
+  expect(pills.map(pill => pill.getAttribute('title'))).toEqual(['harnessdesk/round-check', 'main', 'line-tally-since\nharnessdesk/round-an'])
+  expect(pills[2]!.textContent).toBe('+2')
+  expect(row.textContent).toContain('Add an inclusive date filter')
 })
 
 it('leaves room for the Graph header before any column resize',async()=>{

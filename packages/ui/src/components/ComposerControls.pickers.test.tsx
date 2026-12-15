@@ -65,7 +65,7 @@ const frame = () => act(async () => {
   await new Promise((resolve) => setTimeout(resolve, 30))
 })
 
-const mount = async (draftOptions = options) => {
+const mount = async (draftOptions = options, inComposer = false) => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -83,7 +83,12 @@ const mount = async (draftOptions = options) => {
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <ModelControl />
+        {inComposer ? (
+          <div data-slot="composer">
+            <textarea data-slot="composer-text" aria-label="Message" />
+            <ModelControl />
+          </div>
+        ) : <ModelControl />}
       </StoreProvider>,
     )
   })
@@ -250,4 +255,27 @@ it('keeps named effort choices compact while preserving their explanation and se
   expect(high.title).toBe('More reasoning for difficult tasks.')
   act(() => high.click())
   expect(store.setOption).toHaveBeenCalledWith('effort', 'high')
+})
+
+it('hands the keyboard back to the message once a model is chosen, so typing goes on (priya-04)', async () => {
+  const store = await mount(options, true)
+  const text = document.querySelector<HTMLTextAreaElement>('[data-slot="composer-text"]')!
+
+  act(() => trigger().focus())
+  await open()
+  const sol = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent?.trim() === 'Sol')!
+  act(() => sol.focus())
+  act(() => sol.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  await frame()
+  await frame()
+  expect(store.setOption).toHaveBeenCalledWith('model', 'sol')
+  expect(document.activeElement).toBe(text)
+
+  // Escape leaves the menu without choosing: the keyboard stays on the picker.
+  act(() => trigger().focus())
+  await open()
+  act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  await frame()
+  await frame()
+  expect(document.activeElement).toBe(trigger())
 })

@@ -144,10 +144,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     else if (destination?.checkedOut) setGitDialog('merge')
     else void confirmReview(true).catch(() => {})
   }
-  const mergeLabel = selected && nothingToMerge ? `Choose ${attemptLabel(selected.card)}`
+  const mergeLabel = selected && nothingToMerge ? sameCommit ? `Choose ${attemptLabel(selected.card)}` : 'I merged it'
     : selected && destination ? `Merge ${attemptLabel(selected.card)} into ${destination.branch}${destination.checkedOut ? '…' : ''}` : selected ? 'Merge' : 'Choose an attempt'
   const mergeNote = gitError ?? (!root ? 'The merge destination is unavailable.' : !refs ? 'Reading the merge destination…'
-    : nothingToMerge && destination ? `${attemptLabel(selected!.card)} changed no files, so nothing merges: ${destination.branch} already has it. Choosing it records its answer.`
+    : nothingToMerge && destination ? sameCommit
+      ? `${attemptLabel(selected!.card)} changed no files, so nothing merges: ${destination.branch} already has it. Choosing it records its answer.`
+      // One attempt on the destination's own tip was merged outside this question: a person did it, or the branch moved to it.
+      : `${destination.branch} is already at ${attemptLabel(selected!.card)}, so nothing is left to merge. This records the answer.`
     : !destination ? `${selected?.branch ?? 'The attempt'} is the branch checked out here, and there is no base branch to merge it into. Check out the branch it merges into in Changes.`
     : destination.checkedOut ? `The answer is saved only after the picked commit is verified on ${destination.branch}.`
     : `${destination.branch} moves forward to the picked attempt; ${refs.branch ?? 'this checkout'} stays checked out. The answer is saved once that is verified.`)

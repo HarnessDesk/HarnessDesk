@@ -76,11 +76,13 @@ for (const theme of ['light', 'dark'] as const) {
       else await expect(page.locator('body')).not.toHaveAttribute('data-hd-dark-theme', '')
       const frame = page.locator('#run-ending-rig')
       const ending = frame.locator('[data-slot="run-ending"]')
-      const attention = !['complete', 'person-stop', 'desk-stop'].includes(scene)
+      // The person's own answer ended the unrouted Run, so it reads as their stop and asks nothing.
+      const calm = ['complete', 'unrouted', 'person-stop', 'desk-stop'].includes(scene)
+      const attention = !calm
       const banner = attention ? frame.locator('[data-slot="run-need"]') : ending
-      const titles = { complete: 'Nothing waits.', unrouted: 'Ended without a next step', 'person-stop': 'By you', 'desk-stop': 'By the desk', stalled: execution.reason!, rounds: 'Round budget reached', 'without-progress': 'Rounds without progress reached' }
+      const titles = { complete: 'Nothing waits.', unrouted: 'You answered no-pr', 'person-stop': 'By you', 'desk-stop': 'By the desk', stalled: execution.reason!, rounds: 'Round budget reached', 'without-progress': 'Rounds without progress reached' }
       await expect(banner).toContainText(titles[scene])
-      await expect(banner.locator('[data-slot="alert"][data-tone="warning"]')).toHaveCount(['complete', 'person-stop', 'desk-stop'].includes(scene) ? 0 : 1)
+      await expect(banner.locator('[data-slot="alert"][data-tone="warning"]')).toHaveCount(calm ? 0 : 1)
       await expect(ending.locator('[data-slot="chip"]')).toHaveCount(0)
       await expect(frame.locator('[data-slot="workbench-main"]').getByRole('button', { name: 'Run details', exact: true })).toBeVisible()
       await expect(ending.getByRole('button', { name: 'End', exact: true })).toHaveCount(0)

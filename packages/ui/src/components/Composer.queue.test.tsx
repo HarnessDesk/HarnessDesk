@@ -8,6 +8,7 @@ import { StoreProvider } from '../state/context'
 import { draftsOf, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { Composer } from './Composer'
+import { escapeSurface } from '../lib/overlays'
 
 /**
  * What Enter does, and when.
@@ -673,6 +674,29 @@ describe('stopping a running turn', () => {
     expect(calls.interrupt).not.toHaveBeenCalled()
   })
 
+  it('lets an open find bar take Escape first: it closes, and the turn runs on', () => {
+    const closed = vi.fn()
+    const leave = escapeSurface(() => { closed(); return true })
+    try {
+      mount({ busy: true })
+      const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      act(() => { textarea().dispatchEvent(press) })
+      expect(closed).toHaveBeenCalledTimes(1)
+      expect(calls.interrupt).not.toHaveBeenCalled()
+      expect(press.defaultPrevented).toBe(true)
+    } finally { leave() }
+  })
+
+  it('never stops background work on Escape: a dev server outlives a key pressed while typing', () => {
+    mount({ busy: false, tasks: [{ id: 't1', state: 'running', stoppable: true, kind: 'shell', command: 'npm run dev', title: 'npm run dev' }] })
+    expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
+    const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    act(() => { textarea().dispatchEvent(press) })
+    expect(calls.stopTasks).not.toHaveBeenCalled()
+    expect(calls.interrupt).not.toHaveBeenCalled()
+    expect(press.defaultPrevented).toBe(false)
+  })
+
   it('leaves Escape to an expanded side-by-side tile, which it closes', () => {
     container.setAttribute('data-slot', 'side-by-side-tile')
     container.setAttribute('data-expanded', '')
@@ -798,13 +822,16 @@ describe('holding ⌘ over a message the running turn can take', () => {
     try {
       mount({ busy: true, steer: true })
       type('also check the cart')
+      const coin = '[data-slot="composer-send"][aria-label="Add to this turn"]'
       key('keydown', 'Meta')
       // A quick ⌘C never flashes the corner.
-      expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+      expect(container.querySelector(coin)).toBeNull()
       act(() => { vi.advanceTimersByTime(200) })
-      expect(container.querySelector('[aria-label="Add to this turn"]')).not.toBeNull()
+      expect(container.querySelector(coin)).not.toBeNull()
+      // The coin says it now, so the pointer's own button beside it steps aside.
+      expect(container.querySelectorAll('[aria-label="Add to this turn"]')).toHaveLength(1)
       key('keyup', 'Meta')
-      expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+      expect(container.querySelector(coin)).toBeNull()
       expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
     } finally {
       vi.useRealTimers()
@@ -822,6 +849,33 @@ describe('holding ⌘ over a message the running turn can take', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('offers the pointer "Add to this turn" beside Queue, without ⌘ (priya-05)', async () => {
+    mount({ busy: true, steer: true })
+    // Nothing typed, nothing to add.
+    expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+    type('what does the entry file do?')
+    const add = container.querySelector<HTMLButtonElement>('[aria-label="Add to this turn"]')
+    expect(add).not.toBeNull()
+    expect(add?.getAttribute('data-slot')).not.toBe('composer-send')
+    expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+    await act(async () => { add!.click(); await Promise.resolve() })
+    expect(calls.steer).toHaveBeenCalledTimes(1)
+    expect(calls.queue).not.toHaveBeenCalled()
+  })
+
+  it('offers no "Add to this turn" where the turn cannot take it, or while it is stopping', () => {
+    mount({ busy: true, steer: false })
+    type('later then')
+    expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
+    act(() => root.unmount())
+    root = createRoot(container)
+    calls.interrupt.mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    mount({ busy: true, steer: true })
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    type('after the stop')
+    expect(container.querySelector('[aria-label="Add to this turn"]')).toBeNull()
   })
 
   it('adds to the turn on ⌘-click, as ⌘↵ does', async () => {
@@ -886,7 +940,7 @@ describe('the composer when the turn is over and background work is not', () => 
     mount({ busy: false, tasks: [running('t1'), running('t2'), { ...running('t3'), state: 'completed' }] })
     const button = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
     expect(button).not.toBeNull()
-    expect(button!.title).toBe('Stop the work still running in the background (Esc)')
+    expect(button!.title).toBe('Stop the work still running in the background')
     await act(async () => { button!.click(); await Promise.resolve() })
     expect(calls.stopTasks).toHaveBeenCalledTimes(1)
     expect(calls.stopTasks).toHaveBeenCalledWith(['t1', 't2'], KEY)

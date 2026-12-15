@@ -26,11 +26,15 @@ import { tempDir } from './scratch.js'
 
 const PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
 
-for (const [how, resumeOnly, renamed, midTurn] of [
+for (const [how, resumeOnly, renamed, midTurn, loadsEmpty] of [
   ['an agent that resumes without replaying', true],
   ['an agent that replays on load', false],
   ['an agent that resumes without replaying and saves a turn before it completes', true, false, true],
   ['an agent that renamed the conversation while closed and resumes without replaying', true, true],
+  // A load that replays nothing numbered its next turn as the first one, so the
+  // reply took the earlier turn's id: it ran under the earlier prompt, replaced
+  // the earlier answer, and the new prompt was never kept.
+  ['an agent that loads without replaying', false, false, false, true],
 ] as const) {
   test(`after a restart, reopening and replying keeps every earlier turn — ${how}`, async (t) => {
     const store = join(tempDir('hd-resume-history-store-'), 'sessions.json')
@@ -42,7 +46,12 @@ for (const [how, resumeOnly, renamed, midTurn] of [
         name: 'Rig Agent',
         command: process.execPath,
         args: [PEER],
-        env: { FAKE_ACP_STORE: store, ...(midTurn ? { FAKE_ACP_STEER: '1' } : {}), ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}) },
+        env: {
+          FAKE_ACP_STORE: store,
+          ...(midTurn ? { FAKE_ACP_STEER: '1' } : {}),
+          ...(resumeOnly ? { FAKE_ACP_RESUME_ONLY: '1' } : {}),
+          ...(loadsEmpty ? { FAKE_ACP_LOAD_REPLAYS_NOTHING: '1' } : {}),
+        },
       })
     const renamedTitle = 'Renamed while closed'
     const settle = async (client: Client, sessionId: string, turns: number, title?: string): Promise<Session> => {
@@ -89,10 +98,19 @@ for (const [how, resumeOnly, renamed, midTurn] of [
     const read = await settle(reopened, sessionId, 2, renamed ? renamedTitle : undefined)
     const said = (session: { turns: readonly { items: readonly { type: string; content?: unknown }[] }[] }) =>
       session.turns.map((turn) => JSON.stringify(turn.items.find((item) => item.type === 'userMessage')?.content ?? null))
+    const answered = (session: { turns: readonly { items: readonly { type: string; text?: unknown }[] }[] }) =>
+      session.turns.map((turn) => turn.items.filter((item) => item.type === 'assistantMessage').map((item) => String(item.text)).join(' '))
     assert.equal(read.turns.length, 2, `both turns in the read: ${said(read).join(' | ')}`)
+    assert.notEqual(read.turns[0]!.id, read.turns[1]!.id, 'the reply is a turn of its own')
     assert.match(said(read)[0] ?? '', /first words/)
     assert.match(said(read)[1] ?? '', midTurn ? /wait for steer/ : /second words/)
+    if (!midTurn) {
+      assert.match(answered(read)[0] ?? '', /first words/, 'the earlier answer stays under the earlier prompt')
+      assert.doesNotMatch(answered(read)[0] ?? '', /second words/)
+      assert.match(answered(read)[1] ?? '', /second words/)
+    }
     assert.ok(!read.turns.some(turn => turn.status === 'inProgress'), 'the reply finished')
+    assert.ok(!read.historyPending, 'nothing is left waiting to be saved')
 
     // And on disk: the transcript is written from the held session.
     let stored: ReturnType<typeof readStored> = null
@@ -103,9 +121,49 @@ for (const [how, resumeOnly, renamed, midTurn] of [
     }
     assert.equal(stored?.turns.length, 2, 'the transcript kept the earlier turn')
     assert.match(said(stored!)[0] ?? '', /first words/)
+    assert.match(said(stored!)[1] ?? '', midTurn ? /wait for steer/ : /second words/, 'the new prompt was saved')
+    if (!midTurn) assert.match(answered(stored!)[0] ?? '', /first words/, 'the earlier answer was saved')
     if (renamed) {
       assert.equal(read.title, renamedTitle)
       assert.equal(stored?.title, renamedTitle)
     }
   })
 }
+
+test('after a restart, a conversation that never had a turn, reopened by a load that replays nothing, saves its first reply', async (t) => {
+  const store = join(tempDir('hd-resume-history-store-'), 'sessions.json')
+  const work = tempDir('hd-resume-history-work-')
+  execFileSync('git', ['init', '-q', work])
+  const peer = (): AcpRuntime =>
+    new AcpRuntime({
+      id: 'rig-agent',
+      name: 'Rig Agent',
+      command: process.execPath,
+      args: [PEER],
+      env: { FAKE_ACP_STORE: store, FAKE_ACP_STORE_DRAFTS: '1', FAKE_ACP_LOAD_REPLAYS_NOTHING: '1' },
+    })
+  const first = await start({}, undefined, peer() as unknown as FakeRuntime)
+  const client = await Client.connect(first.server)
+  await client.call('workspace/open', { path: work })
+  const created = (await client.call('session/create', { runtime: 'rig-agent', options: { cwd: work } })) as Session
+  const sessionId = String(created.id)
+  client.close()
+  await halt(first)
+
+  const again = await start({}, first.stateDir, peer() as unknown as FakeRuntime)
+  t.after(() => stop(again))
+  const reopened = await Client.connect(again.server)
+  t.after(() => reopened.close())
+  await reopened.call('workspace/open', { path: work })
+  await reopened.call('session/resume', { runtime: 'rig-agent', sessionId })
+  await reopened.call('turn/send', { runtime: 'rig-agent', sessionId, input: [{ type: 'text', text: 'only words' }] })
+  let read: Session | null = null
+  for (let tries = 0; tries < 200; tries += 1) {
+    read = (await reopened.call('session/read', { runtime: 'rig-agent', sessionId })) as Session
+    if (read.turns.length >= 1 && !read.turns.some((turn) => turn.status === 'inProgress')) break
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  assert.equal(read?.turns.length, 1)
+  assert.ok(!read?.historyPending, 'nothing is left waiting to be saved')
+  await until(() => readStored(again.stateDir, 'rig-agent', sessionId)?.turns.length === 1, 5_000, 'the first reply to be saved')
+})

@@ -1,5 +1,6 @@
 import { expectPageJourney, expectTitleOnWordmarkLine } from './frame-page-contract'
 import { expect, test } from '@playwright/test'
+import { choosePage, pageChoice, pageChoiceItems } from './page-choice'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { PREVIEW_ROOT } from '../../packages/ui/src/preview/sidebar-fixture'
 import { WALL_TIME } from './frame-wall-destinations'
@@ -157,7 +158,7 @@ test('FIX3 Projects warning spans the usage table', async ({ page }) => {
 test('FIX3 year heatmap cells follow weekday labels and keep a partial first week', async ({ page }) => {
   await page.clock.install({ time: WALL_TIME })
   await openFrame(page, 'frame-wall=dashboard&frame-view=activity', 'light', 1440)
-  await page.getByLabel('Show by').selectOption('year')
+  await choosePage(page, 'Show by', 'Last 12 months')
   const geometry = await page.locator('[role="group"][aria-label="Tokens or cost per day, last 12 months"]').evaluate(grid => {
     const labels = [...grid.querySelectorAll<HTMLElement>('[class*="header"]')]
     const first = [...grid.querySelectorAll<HTMLElement>('[data-level], [data-state]')]
@@ -272,9 +273,7 @@ test.describe('FIX4 Dashboard contracts', () => {
 
   test('Projects view select uses sentence case', async ({ page }) => {
     await openFrame(page, 'frame-wall=dashboard&frame-view=projects&frame-empty-usage=1', 'light', 1440)
-    const select = page.getByRole('combobox', { name: 'Project usage view' })
-    const options = await select.locator('option').evaluateAll(nodes => nodes.map(node => node.textContent?.trim()))
-    expect(options).toEqual(['By team', 'By agent'])
+    expect(await pageChoiceItems(page, 'Project usage view')).toEqual(['By team', 'By agent'])
   })
 
   for (const destination of layoutDestinations) {
@@ -372,7 +371,7 @@ test('E3 Dashboard keeps scope through Back/Forward and local chart state throug
   await openFrame(page, 'frame-wall=navigation', 'light')
   await page.keyboard.press('Meta+u')
   await page.getByRole('tab', { name: 'Spend', exact: true }).click()
-  await page.getByRole('combobox', { name: 'Group spend by', exact: true }).selectOption('project')
+  await choosePage(page, 'Group spend by', 'By project')
   const scope = page.getByTitle('Scope the dashboard to one runtime', { exact: true })
   await scope.click()
   const account = page.getByRole('menuitemradio').filter({ hasNotText: 'All runtimes' }).first()
@@ -380,7 +379,7 @@ test('E3 Dashboard keeps scope through Back/Forward and local chart state throug
   await account.click()
   await page.keyboard.press('Meta+,')
   await page.keyboard.press('Meta+[')
-  await expect(page.getByRole('combobox', { name: 'Group spend by', exact: true })).toHaveValue('project')
+  await expect(pageChoice(page, 'Group spend by')).toContainText('By project')
   await expect(scope).toContainText(name)
   await page.keyboard.press('Meta+]')
   await expect(page.locator('[data-page-destination="settings"]:visible')).toHaveCount(1)
@@ -404,7 +403,7 @@ for (const theme of ['light', 'dark'] as const) test(`today ring fits inside the
   await page.clock.install({ time: WALL_TIME })
   await openFrame(page, 'frame-wall=dashboard&frame-view=activity', theme, 720)
   for (const view of ['Recent weeks', 'Last 12 months', 'By runtime']) {
-    await page.getByLabel('Show by').selectOption({ label: view })
+    await choosePage(page, 'Show by', view)
     const today = page.locator('[data-today]').first()
     await expect(today).toBeVisible()
     const reading = await today.evaluate(cell => {

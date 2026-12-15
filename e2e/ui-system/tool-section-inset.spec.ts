@@ -37,7 +37,7 @@ const previews: readonly Preview[] = [
   { url: '/preview.html?lead-synthetic=work-ledger', cards: ['Work', 'Spend'] },
   { url: '/preview.html?lead-synthetic=app-shell', cards: ['Goal', 'Plan', 'Workers', 'Spend'] },
   { url: '/preview.html?team-frame=controls', cards: ['Run', 'Seats'] },
-  { url: '/preview.html?flows-page=editor', cards: ['Step · fixer', 'Flow settings'] },
+  { url: '/preview.html?flows-page=editor', cards: ['Step · writer', 'Flow settings'] },
   { url: '/preview.html?inapplicable-actions=check', cards: ['#2 · Verify the change'] },
   { url: '/preview.html?inapplicable-actions=review', cards: ['#3 · Review the change'] },
   { url: '/preview.html?frame-wall=conversation&frame-tool=plugin&frame-plugin-blocks=1', cards: ['Recorded work'] },

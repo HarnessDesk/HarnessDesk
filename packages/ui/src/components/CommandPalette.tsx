@@ -42,6 +42,7 @@ import {
   LeadIcon,
   ServerIcon,
   ArchiveIcon,
+  FlowIcon,
   FolderIcon,
   BranchIcon,
   DiffIcon,
@@ -128,6 +129,8 @@ export interface PaletteHost {
   readonly openAgents: (agent?: string) => void
   /** Opens the Teams destination. */
   readonly openTeams?: () => void
+  /** Opens the Flows library, the sidebar's Flows. */
+  readonly openFlows?: () => void
   /** Opens the front door on the given project — the same chooser `NewSessionChoice` opens, one call up. */
   readonly openFrontDoor: (root: string) => void
   /** Goes to the next conversation waiting on you, or says nothing is. */
@@ -142,7 +145,7 @@ const FILES_PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Pro
 
 interface Entry {
   readonly id: string
-  readonly group: 'Actions' | 'Agents' | 'Runtimes' | 'Sessions' | 'Recents' | 'Projects' | 'Teams' | 'Files' | 'Commands'
+  readonly group: 'Actions' | 'Agents' | 'Runtimes' | 'Sessions' | 'Recents' | 'Projects' | 'Teams' | 'Files' | 'Commands' | 'Messages'
   readonly filter?: EntryFilter
   readonly label: string
   /** Query matches in the visible label, rather than a secondary transcript line. */
@@ -175,6 +178,7 @@ const GROUP_FILTER: Record<Entry['group'], EntryFilter | null> = {
   Teams: 'Teams',
   Files: 'Files',
   Commands: 'Commands',
+  Messages: 'Commands',
 }
 
 const filterOf = (entry: Entry): EntryFilter | null => entry.filter ?? GROUP_FILTER[entry.group]
@@ -188,6 +192,16 @@ const filterOf = (entry: Entry): EntryFilter | null => entry.filter ?? GROUP_FIL
  * counts only in the label, and only when at least two letters sit together —
  * "pong" must not surface "Start with OPeNAI" by letters alone.
  */
+/** Slash commands come below the app's own entries unless the query asks for one. */
+const agentTier = (entry: { readonly group: string }, needle: string): number =>
+  (entry.group === 'Commands' || entry.group === 'Messages') && !needle.startsWith('/') ? 1 : 0
+
+/** A group whose name alone does not say what choosing one of its rows does. */
+const GROUP_HEADER: Partial<Record<string, string>> = {
+  /* An agent's slash command goes to it as a message: under "Commands" it read as the app's own (mara-48). */
+  Messages: 'Messages to the agent',
+}
+
 const score = (query: string, label: string, extra: string): number => {
   if (!query) return 1
   const needle = query.toLowerCase()
@@ -479,8 +493,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           label: definition.kind === 'terminal' && terminalOn ? 'Hide Terminal'
             : `Show ${definition.kind === 'room' ? 'Teams' : definition.kind === 'trajectory' ? 'Details' : definition.label}`,
           hint: definition.kind === 'changes' ? '⇧⌘D' : definition.kind === 'terminal' ? TERMINAL_CHORD : undefined,
-          /* The view's own sentence, so "tokens" still finds Trajectory. */
-          keywords: definition.hint,
+          /* The view's own sentence, so "tokens" still finds Trajectory, and its command word,
+             so "history" finds the Repository the agent's /history command was taking (mara-48). */
+          keywords: [definition.hint, definition.command].filter(Boolean).join(' '),
           icon: definition.kind === 'agents' ? <AgentIcon size={14} /> : <definition.icon size={14} />,
           run: () => {
             close()
@@ -550,6 +565,20 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           host.openAgents()
         },
       },
+      /* Every sidebar destination answers to its sidebar word (mara-69): "Flows"
+         found only Start with a team, which opens New Team, not the library. */
+      ...(host.openFlows ? [{
+        id: 'flows-library',
+        group: 'Actions' as const,
+        label: 'Flows',
+        title: 'The Flows library, as the sidebar opens it',
+        icon: <FlowIcon size={14} />,
+        keywords: 'flows library shapes workflows team recipes',
+        run: () => {
+          close()
+          host.openFlows?.()
+        },
+      }] : []),
       {
         // Kept under its own name rather than as "Settings › Archive": people
         // type what they want back, not where it is filed.
@@ -770,10 +799,12 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
 
     const commands: Entry[] = availableCommands(snapshot).map((command) => ({
       id: `command-${command.name}`,
-      group: 'Commands',
+      /* An agent's own command is a message to it, and is grouped as one (mara-48). */
+      group: command.toAgent ? 'Messages' : 'Commands',
       filter: 'Commands',
       label: `/${command.name}`,
       hint: command.description,
+      ...(command.toAgent ? { title: `Puts /${command.name} in the message box, to send to the agent.` } : {}),
       icon: <SlashIcon size={14} />,
       run: () => {
         close()
@@ -810,7 +841,11 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           + (entry.matchLine || entry.contentMatch ? 20 : 0),
       }))
       .filter((item) => item.score > 0)
-      .sort((a, b) => b.score - a.score)
+      /* An agent's slash command is a message to the agent, not something the app does, so for a
+         word it comes after everything of the app's own that the word finds: "History" led with
+         /history and "Terminal" with /terminal, and Enter put a message in the box instead of
+         opening the view (mara-48, kenji-55). A query that starts with "/" is asking for one. */
+      .sort((a, b) => agentTier(a.entry, needle) - agentTier(b.entry, needle) || b.score - a.score)
       .slice(0, 40)
 
     // Group results by group so headers are contiguous and never repeated,
@@ -965,7 +1000,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         <CommandPaletteResults ref={list} role="listbox" aria-label={`${filter} results`}>
           {shown.length === 0 && <CommandPaletteEmpty>Nothing matches “{query}”.</CommandPaletteEmpty>}
           {shown.map((entry, index) => {
-            const header = entry.group !== lastGroup ? entry.group : null
+            const header = entry.group !== lastGroup ? GROUP_HEADER[entry.group] ?? entry.group : null
             const session = entry.group === 'Sessions' || entry.group === 'Recents'
             lastGroup = entry.group
             return (

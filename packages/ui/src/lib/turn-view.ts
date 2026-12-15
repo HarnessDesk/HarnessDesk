@@ -1,4 +1,4 @@
-import { cutOffByStop, effectiveItemStatus, formatWorkDuration, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+import { cutOffByStop, effectiveItemStatus, formatWorkDuration, toolSentence, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
@@ -626,6 +626,55 @@ const troubles = (work: readonly AgentItem[]): { readonly failed: number; readon
   return { failed, declined }
 }
 
+/** The one argument that says where a declined call was going: a page, a file, a command. */
+const declinedTarget = (args: unknown): string | null => {
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return null
+  const record = args as Record<string, unknown>
+  for (const key of ['url', 'file_path', 'path', 'filePath', 'command', 'query']) {
+    const value = record[key]
+    if (typeof value !== 'string' || !value.trim()) continue
+    const shown = key === 'url' ? value.trim().replace(/^https?:\/\//, '').replace(/\/$/, '') : value.trim()
+    return shown.length > 64 ? `${shown.slice(0, 61)}…` : shown
+  }
+  return null
+}
+
+/**
+ * What the person declined, as the head of a turn the agent ended on it.
+ *
+ * Such a turn read "Stopped after 18s", the words of the person's own Stop,
+ * with the reason only in the note under it and the page it wanted on a row
+ * of its own (blind test K28, UX round 12-15). The head says what was
+ * declined, and where it was going, on its one line.
+ */
+const declinedHead = (item: AgentItem): string => {
+  switch (item.type) {
+    case 'toolCall': {
+      const tool = item.tool
+      const name = describedTitle(item) ?? (isBrowserCall(item) ? browserDoing(item) : toolSentence(tool, new Map()))
+      const target = declinedTarget(item.args)
+      return `You declined ${name}${target && !name.includes(target) ? ` · ${target}` : ''}`
+    }
+    case 'command':
+      return `You declined ${unwrapGitCommand(item.command).slice(0, 80)}`
+    case 'fileChange':
+      return item.changes.length === 1 ? `You declined editing ${item.changes[0]?.path.split('/').pop() ?? 'a file'}` : `You declined editing ${item.changes.length} files`
+    default:
+      return 'You declined a request'
+  }
+}
+
+/** The step a turn ended on, when the agent ended the turn because that step was declined. */
+const endedOnDecline = (turn: Turn, work: readonly AgentItem[]): AgentItem | null => {
+  if (turn.status !== 'failed' || turn.error?.code !== 'interrupted') return null
+  for (let at = work.length - 1; at >= 0; at--) {
+    const item = work[at]!
+    if (!('status' in item)) continue
+    return effectiveItemStatus(item) === 'declined' ? item : null
+  }
+  return null
+}
+
 /**
  * The header of a turn's work: how long, what it amounted to, whether it hurt.
  *
@@ -648,7 +697,8 @@ export const describeTurnWork = (
   // A turn cut off (the app quit mid-step) is a stop whose reason the line
   // below says, not work that failed: its pending step is not counted.
   const cutOff = turn.status === 'failed' && turn.error?.code === 'interrupted'
-  const head = running
+  const declinedLast = running ? null : endedOnDecline(turn, work)
+  const head = declinedLast ? declinedHead(declinedLast) : running
     ? took !== null
       ? `Working for ${took}`
       : 'Working…'

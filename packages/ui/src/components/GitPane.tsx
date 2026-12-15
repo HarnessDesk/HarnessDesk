@@ -125,6 +125,11 @@ const LANE_CAP = 10
 
 const OVERSCAN = 12
 
+/** Ref pills a history row shows before it counts the rest. */
+const ROW_CHIPS = 2
+/** Beside an open refs rail, a pane narrower than this has room for one pill and the subject, not two. */
+const TWO_CHIPS_BESIDE_RAIL = 900
+
 /** Padding between the last lane and the description. */
 const GUTTER_PAD = 10
 
@@ -1164,6 +1169,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                         row={row}
                         top={index * ROW}
                         showGraph={!searching}
+                        pills={fit.rail && railOpen && width < TWO_CHIPS_BESIDE_RAIL ? 1 : ROW_CHIPS}
                         gutter={gutter}
                         lanes={lanesFit}
                         widths={live}
@@ -1901,6 +1907,7 @@ const CommitRow = ({
   row,
   top,
   showGraph,
+  pills,
   gutter,
   lanes,
   widths,
@@ -1917,6 +1924,8 @@ const CommitRow = ({
   row: GraphRow | null
   top: number
   showGraph: boolean
+  /** How many ref pills are drawn before the rest are counted. */
+  pills: number
   gutter: number
   lanes: LaneWindow
   widths: { sha: number; date: number; author: number }
@@ -1929,6 +1938,11 @@ const CommitRow = ({
   onMenu: (event: ReactMouseEvent) => void
 }) => {
   const chips = refChips(commit.refs, remotes)
+  // The row's width belongs to its subject. A commit several branches share
+  // filled a narrow row with pills, the last one clipped and no subject left
+  // (mara-49): two pills, one beside the refs rail, and the rest counted, their names on hover.
+  const shown = chips.slice(0, pills)
+  const rest = chips.slice(pills)
   const merge = commit.parents.length > 1
   return (
     <div
@@ -1949,7 +1963,12 @@ const CommitRow = ({
         {row && gutter > 0 && <GitGraph row={row} lanes={lanes} rowHeight={ROW} laneWidth={LANE_W} className={styles.graph} />}
       </span>}
       <span role="gridcell" className={styles.subject}>
-        {chips.map((chip) => <RefChip key={`${chip.kind}-${chip.name}`} chip={chip} short />)}
+        {shown.map((chip) => <RefChip key={`${chip.kind}-${chip.name}`} chip={chip} short />)}
+        {rest.length > 0 && (
+          <Chip size="sm" tone="neutral" className={styles.chip} title={rest.map((chip) => chip.name).join('\n')}>
+            +{rest.length}
+          </Chip>
+        )}
         {/* desk: tertiary/medium → secondary/normal, restore merge subjects as sentences */}
         <Text role="row" ink={merge ? 'secondary' : undefined} weight={merge ? 'normal' : undefined} className={styles.subjectText} title={commit.subject}>
           {commit.subject}
@@ -2353,7 +2372,9 @@ const CommitDetail = ({
           dragging.current = false
         }}
       />
-      <ToolPaneBar variant="tools" className={styles.detailHead}>
+      {/* One line: the bar's own wrap put Close under the title, on the left
+          (kenji-66). The title gives way, never the button. */}
+      <ToolPaneBar variant="tools" className={cn(styles.detailHead, 'flex-nowrap')}>
         <CommitIcon size={13} />
         <Text role="meta"><CodeText as="code">{shortSha(sha)}</CodeText></Text>
         <Text role="row" className={styles.detailTitle}>{subject}</Text>

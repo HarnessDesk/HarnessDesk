@@ -24,6 +24,18 @@
 .main { grid-area: main; position: relative; min-width: 0; min-height: 0; }
 .rail { grid-area: rail; position: relative; min-width: 0; min-height: 0; overflow: auto; }
 .right { overflow: hidden; grid-area: right; position: relative; min-width: 0; min-height: 0; }
+/* The pane clips its content at its edge, but not the seam's grab. Its grab
+   is a finger's width either side of the rule, and clipped at the pane's
+   padding box only the inner half was left: a press just outside the line,
+   where the cursor still read as the line, landed on the chat, resized
+   nothing and selected its text (K12). The margin lets what reaches past the
+   edge — the seam, the one thing that does — keep its outer half; the pane's
+   content starts inside its padding and is still cut there. `.shell` is the
+   specificity the panel's own overflow utility would otherwise win by order. */
+.shell .right {
+  overflow: clip; /* desk: hidden → clip, so the seam's grab keeps its outer half (K12) */
+  overflow-clip-margin: var(--hd-space-1); /* desk: none → the seam's half-width, so a press beside the rule still resizes (K12) */
+}
 .bottom { visibility: hidden; pointer-events: none; position: absolute; left: var(--frame-left); right: 0; bottom: 0; top: calc(100% - var(--frame-bottom-retained)); }
 .shell[data-rail-open='true'][data-rail-floats='false'] { --frame-rail: var(--frame-rail-width); }
 .shell[data-left-open='false'] .left,

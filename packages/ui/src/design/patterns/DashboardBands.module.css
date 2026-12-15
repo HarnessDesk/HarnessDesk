@@ -90,6 +90,8 @@
 
 .projectIdentity { display: grid; min-width: 0; }
 .projectIdentity > * { min-width: 0; }
+.projectCurrent { display: flex; align-items: center; gap: var(--hd-space-2); } /* desk: new → name and its chip on one line, the chip whole */
+.projectCurrent > :last-child { flex: none; } /* desk: new → the chip never shrinks under a long name */
 .projectTokens { display: grid; justify-items: end; gap: var(--hd-space-1); }
 .projectTokens [data-slot='progress'] { width: var(--hd-space-12); max-width: 100%; }
 .table[data-dashboard-table='projects'] td[colspan] { white-space: normal; overflow-wrap: anywhere; }

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { choosePage, pageChoice } from './page-choice'
 import path from 'node:path'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { COLLECT, textReasons, USER } from '../../script/shots/audit.mjs'
@@ -224,8 +225,8 @@ test('Dashboard Project preview counts its retained Run through the batch histor
   await expect(ledger.getByRole('row', { name: /harnessdesk-site/ })).toBeVisible()
   const project = dashboard.getByRole('region', { name: /^Team usage in / })
   const row = project.getByRole('row', { name: /Storefront/ })
-  await ledger.getByRole('combobox', { name: 'Project ledger range' }).selectOption('7')
-  await expect(project.getByRole('combobox', { name: 'Project usage range' })).toHaveValue('30')
+  await choosePage(ledger, 'Project ledger range', '7d')
+  await expect(pageChoice(project, 'Project usage range')).toContainText('Last 30 days')
   await expect(project.getByText('Recorded cost', { exact: true })).toBeVisible()
   const overflowing = await dashboard.locator('th, td, [data-slot="table-container"]').evaluateAll(cells =>
     cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => cell.textContent))

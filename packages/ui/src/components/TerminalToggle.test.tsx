@@ -46,6 +46,24 @@ it('putting a terminal pane away and back keeps the same process', async () => {
   await press(); expect(calls('terminal/open')).toHaveLength(1)
   expect(button().getAttribute('aria-label')).toBe('Close terminal')
 })
+it('putting the terminal away beside another tab keeps the pane, on that tab, and the same shell', async () => {
+  await ready()
+  await act(async () => store.chooseWorkTool('changes'))
+  await press()
+  const subject = store.workSubject()!
+  const intent = () => store.getSnapshot().workbench.frameTools[subject]
+  expect(intent()).toMatchObject({ tool: 'terminal', open: true })
+  const held = terminals(store.getSnapshot().workbench)[0]!
+  // ⌘W in the terminal, Hide Terminal and the bar's door all come here.
+  await act(async () => toggleTerminal(store))
+  expect(intent()).toMatchObject({ tool: 'changes', open: true })
+  expect(store.getSnapshot().workbench.right.collapsed).toBe(false)
+  expect(terminals(store.getSnapshot().workbench)).toEqual([held])
+  expect(calls('terminal/close')).toHaveLength(0)
+  await act(async () => toggleTerminal(store))
+  expect(intent()).toMatchObject({ tool: 'terminal', open: true })
+  expect(calls('terminal/open')).toHaveLength(1)
+})
 it('the keyboard toggle cannot close another subject’s terminal', async () => {
   await ready()
   await act(async () => store.openDefaultView({ kind: 'room', room: 'team-a' }))

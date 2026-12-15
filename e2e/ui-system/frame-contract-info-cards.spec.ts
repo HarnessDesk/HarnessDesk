@@ -19,6 +19,7 @@ for (const theme of WALL_THEMES) for (const width of [1440, 1100, 720]) {
     await expect(card).toBeHidden()
     await page.keyboard.press('Tab')
     await trigger.focus()
+    await page.keyboard.press('Enter')
     await expectInfoGeometry(card)
   })
   test(`C7 menu cancels a pending facts card at ${width} in ${theme}`, async ({ page }) => {
@@ -34,6 +35,7 @@ for (const theme of WALL_THEMES) for (const width of [1440, 1100, 720]) {
     await expect(page.locator('[data-popup-kind="menu"]')).toHaveCount(0)
     const facts = page.getByRole('button', { name: 'Storefront catalogue review', exact: true })
     await facts.focus()
+    await page.keyboard.press('Enter')
     await expect(page.locator('[data-popup-kind="info-card"]:visible')).toHaveCount(1)
     await page.getByRole('button', { name: 'Frame menu', exact: true }).click()
     await expect(page.locator('[data-popup-kind="info-card"]:visible')).toHaveCount(0)
@@ -41,6 +43,7 @@ for (const theme of WALL_THEMES) for (const width of [1440, 1100, 720]) {
     await expect(page.locator('[data-popup-kind="menu"]')).toHaveCount(0)
     await expect(page.locator('[data-popup-kind="info-card"]:visible')).toHaveCount(0)
     await facts.focus()
+    await page.keyboard.press('Enter')
     await expect(page.locator('[data-popup-kind="info-card"]:visible')).toHaveCount(1)
   })
 }

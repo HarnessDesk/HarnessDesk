@@ -81,6 +81,16 @@ it('compares attempts that answered in words by their answers, and records the p
   expect(r.onClose).toHaveBeenCalledOnce()
 })
 
+it('says a change merged outside the question is already there, and records that', async () => {
+  const r = await rig(undefined, 'merged', false, { ...REFS, headSha: SHAPE_REV[1]! })
+  await r.choose()
+  expect(document.body.textContent).toContain('main is already at Attempt B, so nothing is left to merge.')
+  expect(document.body.textContent).not.toContain('changed no files')
+  await act(async () => button('I merged it').click())
+  expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
+})
+
 it('offers the selected attempt as a merge and answers only after Git succeeds', async () => {
   const r = await rig()
   await r.choose()

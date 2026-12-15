@@ -1368,7 +1368,8 @@ rules:
     } },
 
     /** The repository pane, expanded: a real, tangled graph over real git objects. */
-    git: { leaveOverlay: true, expect: 'Repository history', run: async () => {
+    // A narrow pane drops the folder card, so prove it by the scope both widths show.
+    git: { leaveOverlay: true, expect: 'All branches', run: async () => {
       await cdp.eval(`${STORE}.openGitHistory(${q(REPO)}); true`)
       await sleep(2200)
       await expandPaneOf()
@@ -1637,7 +1638,15 @@ rules:
         Boolean,
       )
       if (!(await fill('What should they do?', 'Add 502 to the retryable status set'))) throw new Error('no Task field in the front door')
-      if (!(await clickScrolled('Completion and dry run', picker))) throw new Error('no Completion and dry run disclosure in the front door')
+      // The chosen Flow's first check can land between finding this disclosure and
+      // clicking where it stood, and it moves what is below it. Open the element
+      // itself, and wait until it says it is open.
+      const disclosure = `[...document.querySelectorAll(${q(`${picker} section[aria-label="Completion and dry run"] button[aria-expanded]`)})][0]`
+      await waitForSnapshot(() => cdp.eval(`(() => {
+        const button = ${disclosure}
+        if (button && button.getAttribute('aria-expanded') !== 'true') button.click()
+        return button?.getAttribute('aria-expanded') === 'true'
+      })()`), Boolean)
       if (!(await fill('Done when · optional', 'Ship it once every specialist approves'))) {
         throw new Error('no sentence field in the front door')
       }

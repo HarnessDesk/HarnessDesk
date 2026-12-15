@@ -18,12 +18,15 @@ export const expectSettingsChrome = async (page: Page, width: number): Promise<v
     await expect(top.locator('button:visible')).toHaveAccessibleName(/^(Hide|Show) sidebar$/)
     await expect(top.locator('[data-left-history], [aria-label="Search everything"]')).toHaveCount(0)
   } else {
-    await expect(bar.locator('[data-topbar="lead"] button')).toHaveCount(1)
-    await expect(bar.locator('[data-topbar="lead"] button')).toHaveAccessibleName('Show sidebar')
+    // With the column folded, the bar carries the way out of Settings beside the way back to the column.
+    const lead = bar.locator('[data-topbar="lead"] button')
+    await expect(lead).toHaveCount(2)
+    await expect(lead.first()).toHaveAccessibleName('Show sidebar')
+    await expect(lead.last()).toHaveText('Back')
   }
   await expect(bar.locator('[data-topbar="place"] button')).toHaveCount(0)
   await expect(bar.getByRole('button', { name: 'Search everything', exact: true })).toHaveCount(0)
-  await expect(bar.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0)
+  await expect(bar.getByRole('button', { name: 'Back', exact: true })).toHaveCount(width >= FRAME.fold.sidebarFloats ? 0 : 1)
   await expect(bar.getByRole('button', { name: 'Forward', exact: true })).toHaveCount(0)
 }
 /**

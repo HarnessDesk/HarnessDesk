@@ -3222,6 +3222,11 @@ export class AcpRuntime implements AgentRuntime {
     return this.#config.replayShowsCutOff === true
   }
 
+  /** Whether the agent vouches that a full load replays its whole record (`RuntimeCapabilities.completeReplay`). */
+  get completeReplay(): boolean {
+    return this.#completeReplay
+  }
+
   get cancelLeavesSubagents(): boolean {
     return this.#config.cancelLeavesSubagents === true
   }
@@ -6184,14 +6189,25 @@ class AcpSession implements AgentSession {
    * from before it.
    */
   #partialHistory = false
+  /** A load replayed nothing: the first turn begun here makes the read partial (`finishReplay`). */
+  #partialAtNextTurn = false
   #turnPrefix = 'turn-'
 
   finishReplay(loaded: AcpNewSessionResult, replayed = true): void {
-    if (!replayed) this.#partialHistory = true
-    // A load with no turns has no numbering to continue. Give new turns
-    // their own IDs so they cannot replace ones the desk already holds.
-    if (!replayed || (!this.#currentTurn && this.#turns.length === 0)) {
-      this.#turnPrefix = `turn-r${randomUUID()}-`
+    if (!replayed) {
+      this.#partialHistory = true
+      this.#turnPrefix = `turn-r${Date.now().toString(36)}-`
+    } else if (this.#turns.length === 0 && this.#currentTurn === null && !this.#host.completeReplay) {
+      // A load that brought nothing back, from an agent that does not vouch
+      // its loads replay the whole record: one whose transcript cannot be read
+      // back declares `loadSession` and opens the conversation empty. Numbered
+      // from one, its next turn took the desk's own first turn — the reply ran
+      // under the earlier prompt, replaced the earlier answer, and the new
+      // prompt was never kept. What follows is numbered apart. The read stays
+      // a plain empty one, which the desk fills from what it holds, until a
+      // turn begins here: from then it begins at this reopen.
+      this.#turnPrefix = `turn-r${Date.now().toString(36)}-`
+      this.#partialAtNextTurn = true
     }
     // Close the trailing history turn, then adopt whatever the load declared.
     const open = this.#currentTurn
@@ -6579,6 +6595,10 @@ class AcpSession implements AgentSession {
       )
     }
     const id = turnId(`${this.#turnPrefix}${++this.#counter}`)
+    if (this.#partialAtNextTurn) {
+      this.#partialAtNextTurn = false
+      this.#partialHistory = true
+    }
     // A standing order is real input — the model reads it whole — but not a
     // person's words, so it is not recorded as the person's turn. Same fact
     // `NoticeItem` already carries for a `/model` echo: housekeeping, not speech.

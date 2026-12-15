@@ -63,6 +63,15 @@
   white-space: nowrap;
 }
 
+/* Labels on some rows only (Mon, Wed, Fri) set no row's height: at a larger
+   text size their line was taller than a shrunken cell, every row took that
+   height, and the calendar came apart in stripes (UX round 12-15). The label
+   sits centred on its row and the row pitch follows the cell, with the same
+   gap both ways. A grid that labels every row keeps rows its labels fit. */
+.grid[data-sparse-headers] .header {
+  height: 0; /* desk: auto → 0, a sparse row label no longer sets the row pitch */
+}
+
 .monthLabel {
   display: block;
   align-self: end;

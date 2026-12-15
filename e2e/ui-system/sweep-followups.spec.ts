@@ -111,7 +111,7 @@ for (const theme of ['light', 'dark'] as const) {
       const dialog = page.getByRole('alertdialog', { name: 'Run this check again?' })
       await expect(dialog.getByRole('button', { name: 'Run again', exact: true })).toBeEnabled()
       if (focused === 'confirm') await dialog.getByRole('button', { name: 'Run again', exact: true }).focus()
-      else await expect(opener).toBeFocused()
+      else await expect(dialog).toBeFocused()
       // The lifecycle update comes from outside the modal, as the host's event does.
       await page.getByRole('button', { name: 'End Run', exact: true, includeHidden: true }).evaluate((node: HTMLButtonElement) => node.click())
       if (focused === 'opener') await frame(page, `consent-${surface}-${theme}`)

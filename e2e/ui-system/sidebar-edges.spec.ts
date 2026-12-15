@@ -15,6 +15,29 @@ const box = async (locator: Locator) => {
   return value!
 }
 
+/**
+ * Where a row's state goes while its actions show. A plain row keeps it, one
+ * target left of the ⋯. A row with a fold arrow trades it for the ⋯: making
+ * room there would slide the arrow under the pointer.
+ */
+const expectMarkBeside = async (row: Locator) => {
+  const mark = row.locator('[data-left-mark]')
+  if (await mark.count() === 0) return
+  if (await row.getAttribute('data-left-disclosable') !== null) return expect(mark).toBeHidden()
+  await expect(mark).toBeVisible()
+  const [state, action] = [await box(mark), await box(row.locator('[data-slot="sidebar-menu-action"]'))]
+  expect(state.x + state.width).toBeLessThanOrEqual(action.x + 0.5)
+}
+
+/** The name never moves; a plain row's gives up one target's width at most, for the state beside the ⋯. */
+const expectNameHeld = async (row: Locator, label: Locator, before: { x: number; y: number; width: number; height: number }) => {
+  const now = await box(label)
+  if (await row.getAttribute('data-left-disclosable') !== null) return expect(now).toEqual(before)
+  expect({ x: now.x, y: now.y, height: now.height }).toEqual({ x: before.x, y: before.y, height: before.height })
+  expect(before.width - now.width).toBeGreaterThanOrEqual(0)
+  expect(before.width - now.width).toBeLessThanOrEqual(24)
+}
+
 const textInk = async (locator: Locator) => locator.evaluate((node) => {
   const range = document.createRange()
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
@@ -215,7 +238,7 @@ test('marked sidebar titles clear every trailing box without changing label geom
   }
 })
 
-test('sidebar state marks yield to actions and every trailing control stays on the end rail', async ({ page }) => {
+test('sidebar state marks make way for actions and every trailing control stays on the end rail', async ({ page }) => {
   test.setTimeout(120_000)
   await page.goto('/design.html?view=sidebar')
   const example = page.locator('[data-catalog-example="sidebar"]')
@@ -300,8 +323,8 @@ test('sidebar state marks yield to actions and every trailing control stays on t
           if (mode === 'hover') await opener.hover({ position: { x: 8, y: 12 } })
           else { await page.keyboard.press('Shift'); await opener.evaluate(node => (node as HTMLElement).focus({ preventScroll: true })) }
           await expect(action).toBeVisible()
-          await expect(row.locator('[data-left-mark]')).toBeHidden()
-          expect(await box(label)).toEqual(rest)
+          await expectMarkBeside(row)
+          await expectNameHeld(row, label, rest)
           expect(await opener.getAttribute('title')).toBe(title)
           expect(await box(action)).toEqual(end)
         }
@@ -339,18 +362,18 @@ test('worktree and gone-folder priority facts survive hover, focus and an open m
       for (const focus of [false, true]) {
         if (focus) await button.focus()
         else await button.hover()
-        await expect(mark).toBeHidden()
+        await expectMarkBeside(row)
         await expect(action).toBeVisible()
         expect(await box(action)).toEqual(target)
-        expect(await box(label)).toEqual(before)
+        await expectNameHeld(row, label, before)
         expect(await button.getAttribute('title')).toBe(title)
       }
       expect(await action.getAttribute('title')).toContain('Actions for')
       await action.click()
       await expect(page.getByRole('menu')).toBeVisible()
       await expect(action).toHaveAttribute('aria-expanded', 'true')
-      await expect(mark).toBeHidden()
-      expect(await box(label)).toEqual(before)
+      await expectMarkBeside(row)
+      await expectNameHeld(row, label, before)
       expect(await button.getAttribute('title')).toBe(title)
       measurements.push({ width, label: before, action: await box(action), title })
       await page.keyboard.press('Escape')
@@ -476,7 +499,7 @@ test('real session and Team rows preserve full facts and one priority slot', asy
   const team = sidebar.locator('[data-virtual-key^="room:"] button[aria-label="Room Approve the migration evidence"][title*="held messages"]')
   const room = team.locator('..')
   await expect(session).toHaveCount(1)
-  await expect(session.locator('[data-left-mark]')).toHaveAttribute('aria-label', 'Needs you')
+  await expect(session.locator('[data-left-mark]')).toHaveAttribute('aria-label', 'Waiting for your approval')
   expect(await session.locator('[data-slot="sidebar-menu-button"]').getAttribute('title')).toContain('Worktree')
   await expect(room.locator('[data-left-mark]')).toHaveAttribute('aria-label', 'Needs you')
   expect(await team.getAttribute('title')).toContain('1 held message')
@@ -499,9 +522,8 @@ test('real session and Team rows preserve full facts and one priority slot', asy
       for (const mode of ['hover', 'focus'] as const) {
         if (mode === 'hover') await opener.hover()
         else { await page.keyboard.press('Shift'); await opener.evaluate(node => (node as HTMLElement).focus({ preventScroll: true })) }
-        expect(await box(label)).toEqual(before)
-        // A Team row, like a session row, trades its priority mark for its actions button (#1810).
-        await expect(row.locator('[data-left-mark]')).toBeHidden()
+        await expectNameHeld(row, label, before)
+        await expectMarkBeside(row)
         const action = row.locator('[data-slot="sidebar-menu-action"]')
         await expect(action).toBeVisible()
         expect(await box(action)).toEqual(await box(row.locator('[data-left-trailing]')))
@@ -638,9 +660,9 @@ test('real waiting Team keeps the priority mark and all held-message facts at ev
     for (const mode of ['hover', 'focus'] as const) {
       if (mode === 'hover') await team.hover()
       else await team.focus()
-      await expect(row.locator('[data-left-mark]')).toBeHidden()
+      await expectMarkBeside(row)
       await expect(row.locator('[data-slot="sidebar-menu-action"]')).toBeVisible()
-      expect(await box(label)).toEqual(before)
+      await expectNameHeld(row, label, before)
       expect(await team.getAttribute('title')).toBe(title)
     }
     expect(await sidebar.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -701,11 +723,11 @@ test('real working worktree spins while keeping activity and checkout facts on h
     for (const mode of ['hover', 'focus'] as const) {
       if (mode === 'hover') await opener.hover({ position: { x: 8, y: 12 } })
       else { await page.keyboard.press('Shift'); await opener.evaluate(node => (node as HTMLElement).focus({ preventScroll: true })) }
-      await expect(mark).toBeHidden()
+      await expectMarkBeside(active)
       const action = active.locator('[data-slot="sidebar-menu-action"]')
       await expect(action).toBeVisible()
       expect(await box(action)).toEqual(target)
-      expect(await box(opener.locator('[data-slot="sidebar-menu-label-content"]'))).toEqual(before)
+      await expectNameHeld(active, opener.locator('[data-slot="sidebar-menu-label-content"]'), before)
     }
   }
 })
@@ -742,9 +764,9 @@ test('540px window floats the real sidebar with aligned headers and a Needs you 
   expect(bounds.height).toBe(FRAME.rail.rowHeight)
   expect(target.x + target.width).toBeLessThanOrEqual(bounds.x + bounds.width)
   await button.hover()
-  await expect(mark).toBeHidden()
+  await expectMarkBeside(button.locator('..'))
   await expect(button.locator('..').locator('[data-slot="sidebar-menu-action"]')).toBeVisible()
-  expect(await box(label)).toEqual(before)
+  await expectNameHeld(button.locator('..'), label, before)
   expect(await sidebar.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
 })
 
@@ -807,9 +829,9 @@ for (const theme of ['light', 'dark'] as const) {
       for (const mode of ['hover', 'focus'] as const) {
         if (mode === 'hover') await button.hover()
         else await button.focus()
-        await expect(row.locator('[data-left-mark]')).toBeHidden()
+        await expectMarkBeside(row)
         await expect(row.locator('[data-slot="sidebar-menu-action"]')).toBeVisible()
-        expect(await box(label)).toEqual(before)
+        await expectNameHeld(row, label, before)
       }
     }
   })

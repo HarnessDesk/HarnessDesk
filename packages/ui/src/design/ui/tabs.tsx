@@ -83,16 +83,26 @@ const tabsListVariants = cva(
   },
 )
 
+/**
+ * `scrollable`: a strip that may not fit scrolls sideways rather than
+ * squeezing its tabs. A scrolling box clips everything at its edge, the
+ * keyboard's ring drawn around a tab with it, so a focused tab in such a
+ * strip showed only one or two upright ends of its ring (mara-55); its tabs
+ * draw the ring inside themselves instead.
+ */
 const TabsList = ({
   className,
   variant = 'default',
   contentInset,
+  scrollable = false,
   ...props
-}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants> & { contentInset?: 'reading' }) => (
+}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants> & { contentInset?: 'reading'; scrollable?: boolean }) => (
   <TabsPrimitive.List
     data-slot="tabs-list"
     data-variant={variant}
+    {...(scrollable ? { 'data-scrollable': '' } : {})}
     className={cn(tabsListVariants({ variant }),
+      scrollable && 'max-w-full overflow-x-auto',
       contentInset === 'reading' && 'pl-[calc(var(--hd-space-6)+var(--hd-table-edge)-var(--hd-space-2))]', className)}
     {...props}
   />
@@ -116,6 +126,8 @@ const TabsTrigger = ({ className, icon, iconOnly = false, count, children, ...pr
       'text-(--hd-muted-foreground) hover:text-(--hd-foreground)',
       // Section strips scroll: keep the keyboard outline inside the tab.
       'group-data-[variant=section]/tabs-list:focus-visible:outline-offset-[calc(-1*var(--hd-ring-width))]',
+      // So do strips that scroll: their edge would cut the ring (mara-55).
+      'group-data-[scrollable]/tabs-list:focus-visible:outline-offset-[calc(-1*var(--hd-ring-width))]',
       'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
       '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4',
       'group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start',

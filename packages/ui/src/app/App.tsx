@@ -664,6 +664,7 @@ export const App = () => {
             openUsage: () => openUsage(),
             openAgents,
             openTeams,
+            openFlows: () => openPage({ kind: 'flows', root: null, id: null, origin: null }),
             openFrontDoor,
             nextNeedsYou: () => run('conversation-needs-you'),
           }}

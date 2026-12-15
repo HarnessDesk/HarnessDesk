@@ -202,9 +202,10 @@ it('Add worktree opens what it made through openCheckout, so a conversation does
   })
   const openCheckout = vi.fn(async () => true)
   const openWorkspace = vi.fn(async () => true)
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
   const store = {
     subscribe: () => () => {},
-    getSnapshot: () => ({ ...emptySnapshot(), status: 'open' }) as unknown as AppSnapshot,
+    getSnapshot: () => snapshot,
     transport: { request },
     notice: vi.fn(),
     openCheckout,
@@ -256,4 +257,46 @@ it('lists a session worktree by its conversation, with the branch as the hover (
   expect(text).toContain('Fix the parser')
   expect(text).not.toContain('harnessdesk/session-1')
   expect(document.querySelector('[title="harnessdesk/session-1"]')).not.toBeNull()
+})
+
+it('asks Remove over the Worktrees dialog, and Tab stays in the question: Keep, Remove, Close (mara-31)', async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'git/worktrees') return [tree(MAIN, { branch: 'main', isMain: true, isCurrent: true }), tree(SESSION, { branch: 'harnessdesk/session-1', managed: true })]
+    if (method === 'git/worktreeInventory') return { changes: [], ignored: [], changeCount: 0, ignoredCount: 0, stateId: 's1' }
+    throw new Error(`unexpected ${method}`)
+  })
+  const snapshot = { ...emptySnapshot(), status: 'open' } as unknown as AppSnapshot
+  const store = {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    transport: { request },
+    notice: vi.fn(),
+  } as unknown as AppStore
+  await act(async () => {
+    root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
+  })
+  const opener = buttons('Remove…').at(-1)!
+  opener.focus()
+  await act(async () => opener.click())
+  // Base UI places the initial focus a frame after opening.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+
+  const confirm = document.querySelector<HTMLElement>('[role="alertdialog"]')!
+  // The question holds the focus, not the Worktrees dialog behind it.
+  expect(document.activeElement).toBe(confirm)
+  expect(confirm.textContent).toContain('Remove worktree')
+  expect(confirm.textContent).toContain('The folder goes, and there is nothing in it to lose.')
+  const names: string[] = []
+  let at: HTMLElement = document.activeElement as HTMLElement
+  for (let step = 0; step < 4; step++) {
+    await act(async () => { at.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })) })
+    at = document.activeElement as HTMLElement
+    expect(confirm.contains(at)).toBe(true)
+    names.push(at.getAttribute('aria-label') ?? at.textContent?.trim() ?? '')
+  }
+  expect(names).toEqual(['Keep', 'Remove', 'Close', 'Keep'])
+
+  await act(async () => button('Keep')!.click())
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  expect(request.mock.calls.some(([method]) => method === 'git/worktreeRemove')).toBe(false)
 })

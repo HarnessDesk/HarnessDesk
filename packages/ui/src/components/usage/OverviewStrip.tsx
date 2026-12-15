@@ -18,7 +18,7 @@ import {
 import { cycleStartFromLanes, paidSummary, periodBounds } from '../../lib/paid'
 import { ledgerCountedSoFar, countingProgress, windowMeasure, type ChartMetric } from '../../lib/ledger'
 import { formatTokens } from '../../lib/context-usage'
-import { formatMoney, provenanceLabel } from '../../lib/usage'
+import { costBasisShort, costBasisWords, formatMoney, provenanceLabel } from '../../lib/usage'
 import { Button, DashboardOverviewStats, Chip, Delta, Text } from '../../design'
 
 /** Which day-series the toggle picks — see `ChartMetric`. */
@@ -121,7 +121,10 @@ export const OverviewStrip = ({
   }, [ledger, turnsCoverage])
   const tokensCoverage = useMemo(() => tokenCoverage(ledger), [ledger])
   const cacheHit = cacheHitRate(ledger?.totals)
-  const valuePricing = ledger ? provenanceLabel(ledger).replace(/^./, (letter) => letter.toLowerCase()) : null
+  // The basis in Spend's and Activity's words on hover; a word of it beside the figure, so the total never stands
+  // beside Paid as if it were billed.
+  const valuePricing = ledger ? costBasisWords(ledger.provenance) ?? provenanceLabel(ledger).replace(/^./, (letter) => letter.toLowerCase()) : null
+  const valueBasis = ledger ? costBasisShort(ledger.provenance) : null
 
   // Value's ratio and Turns' per-turn price only mean what they claim when
   // Paid covers the same scope Value and Turns do — see
@@ -189,6 +192,7 @@ export const OverviewStrip = ({
 
   const measures = [
     {id:'value',label:'Usage cost',value:ledger === null || currentCost === null ? '—' : formatMoney(currentCost,ledger.currency),
+      ...(ledger !== null && currentCost !== null && valueBasis ? { qualifier: valueBasis } : {}),
       caption:<Text role="meta" tone={ratio === null ? undefined : ratio >= 1 ? 'neutral' : 'warning'}>{ratio !== null ? paidRatioCaption(ratio) : currentCost !== null ? `${formatMoney(perDay(currentCost,range) ?? 0,ledger?.currency ?? 'USD')} a day` : ''}</Text>,
       trend:valueChange !== null ? <Delta value={Math.round(valueChange)} better="down" tone="neutral" /> : undefined,
       title:valuePricing ? `Usage cost (${valuePricing}). Switch the chart below to cost per day` : 'Usage cost. Switch the chart below to cost per day',

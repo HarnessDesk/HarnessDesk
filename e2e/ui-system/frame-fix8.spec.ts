@@ -1,5 +1,6 @@
 import { selectFrameTab } from './frame-actions'
 import { expect, test, type Page } from '@playwright/test'
+import { choosePage } from './page-choice'
 import { installFramePreviewFixture, setFrameLook } from './frame-preview-fixture'
 import { FRAME } from '../../packages/ui/src/design/frame'
 
@@ -121,23 +122,22 @@ test('dashboard without plan reports explains the absence once', async ({ page }
 
 test('spend distinguishes rowless, price-unavailable and known zero dates in bars and line', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix8-ledger=1')
-  const range = page.getByRole('combobox', { name: 'How far back', exact: true })
-  await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
-  await range.selectOption('7')
+  await choosePage(page, 'Measure', 'Cost')
+  await choosePage(page, 'How far back', '7d')
   const plot = page.locator('[data-slot="day-columns"]').first()
   await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(3)
   await expect(plot.locator('li').filter({ hasText: 'Cost unavailable' })).toHaveCount(2)
   await expect(page.locator('[data-slot="chart-head"]').first()).toContainText('4 of 7 days with usage')
   await page.getByRole('button', { name: 'Usage details', exact: true }).click()
-  await page.getByRole('combobox', { name: 'Bars or line', exact: true }).selectOption('line')
+  await choosePage(page, 'Bars or line', 'Line')
   await expect(plot.locator('li').filter({ hasText: 'No record yet' })).toHaveCount(3)
   await expect(plot.locator('li').filter({ hasText: 'Cost unavailable' })).toHaveCount(2)
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix9-ledger=zero')
-  await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
-  await page.getByRole('combobox', { name: 'How far back', exact: true }).selectOption('7')
+  await choosePage(page, 'Measure', 'Cost')
+  await choosePage(page, 'How far back', '7d')
   await page.getByRole('button', { name: 'Usage details', exact: true }).click()
-  for (const mode of ['bars', 'line']) {
-    await page.getByRole('combobox', { name: 'Bars or line', exact: true }).selectOption(mode)
+  for (const mode of ['Bars', 'Line']) {
+    await choosePage(page, 'Bars or line', mode)
     await expect(plot.locator('li').filter({ hasText: 'Nothing spent' })).toHaveCount(7)
   }
 })
@@ -147,7 +147,7 @@ test('projects empty usage has one message and headings follow the grouping', as
   await expect(page.getByRole('heading', { name: 'Team usage in HarnessDesk', exact: true })).toBeVisible()
   await expect(page.getByText('No Team usage in HarnessDesk in the last 30 days', { exact: true })).toHaveCount(1)
   await expect(page.locator('[data-slot="banner"]')).toHaveCount(0)
-  await page.getByRole('combobox', { name: 'Project usage view', exact: true }).selectOption('agent')
+  await choosePage(page, 'Project usage view', 'By agent')
   await expect(page.getByRole('heading', { name: 'Agent usage in HarnessDesk', exact: true })).toBeVisible()
   await expect(page.getByText('No Team usage in HarnessDesk in the last 30 days', { exact: true })).toHaveCount(1)
 })
@@ -155,12 +155,11 @@ test('projects empty usage has one message and headings follow the grouping', as
 test('spend selected ranges equal their shorter figures', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend&frame-fix8-ledger=1')
   await page.getByRole('button', { name: 'Usage details', exact: true }).click()
-  const range = page.getByRole('combobox', { name: 'How far back', exact: true })
   for (const [wide, span] of [[30, 7], [90, 30]]) {
-    await range.selectOption(String(wide))
+    await choosePage(page, 'How far back', `${wide}d`)
     const stat = page.locator('[data-slot="stat"]').filter({ hasText: `Last ${span} days` })
     const value = await stat.locator('[data-role="metric"]').innerText()
-    await range.selectOption(String(span))
+    await choosePage(page, 'How far back', `${span}d`)
     await expect(page.locator('[data-slot="chart-title"][data-figure]').first()).toHaveText(value)
   }
 })

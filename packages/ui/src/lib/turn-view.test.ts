@@ -343,6 +343,18 @@ describe('describeTurnWork', () => {
     expect(describeTurnWork(cut, work, started)).toMatchObject({ failed: 2, declined: 1, trouble: true, head: 'Stopped after 25s' })
   })
 
+  // Blind test K28, UX round 12-15: a turn the agent ended on a decline read "Stopped", the person's own word.
+  test('a turn the agent ended on a decline says what was declined, and where it was going', () => {
+    const ended = (items: AgentItem[]) => done(items, { status: 'failed', error: { message: 'Agent A ended its turn when a request was declined. Send a message to continue.', code: 'interrupted' } })
+    const page = [item('toolCall', 'page', { status: 'declined', tool: 'new_page', args: { url: 'http://127.0.0.1:5173/' } })]
+    expect(describeTurnWork(ended(page), page, started)).toMatchObject({ head: 'You declined New page · 127.0.0.1:5173', declined: 1, trouble: true })
+    const run = [item('command', 'run', { status: 'declined', command: 'npm run dev', actions: [{ type: 'unknown', command: 'npm run dev' }] })]
+    expect(describeTurnWork(ended(run), run, started).head).toBe('You declined npm run dev')
+    // A quit after an earlier decline is still a stop.
+    const later = [...page, item('command', 'retry', { status: 'failed' })]
+    expect(describeTurnWork({ ...ended(later), interruptedItems: ['retry'] }, later, started).head).toBe('Stopped after 25s')
+  })
+
   test('a cut-off tool retry preserves an earlier failure without a result (#2486)', () => {
     const work = [item('toolCall', 'failed', { status: 'failed' }), item('toolCall', 'retry', { status: 'failed' })]
     const cut = done(work, { status: 'failed', interruptedItems: ['retry'], error: { message: 'Stopped before it finished.', code: 'interrupted' } })

@@ -62,7 +62,8 @@ test('a Return held from the press through the question opening answers nothing'
   }
   await page.keyboard.up('Enter')
   await expect(question(page)).toBeVisible()
-  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Ask the question')
+  // The question itself holds the keyboard until the person moves it, so no answer is under the held key.
+  await expect(question(page)).toBeFocused()
   expect(await answers(page)).toBe(0)
 })
 

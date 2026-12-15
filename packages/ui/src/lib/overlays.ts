@@ -85,14 +85,23 @@ const SURFACES: Array<() => boolean> = []
  */
 const onKeyDown = (event: KeyboardEvent): void => {
   if (event.key !== 'Escape' || event.defaultPrevented) return
+  // Said out loud, so whatever this covers — a sidebar floating under it,
+  // an approval pending in the pane behind it — knows the key is gone.
+  if (answerEscape()) event.preventDefault()
+}
+
+/**
+ * Offers one Escape to the open surfaces, top first, and says whether one took
+ * it. A field that gives Escape a meaning of its own — the composer stops a
+ * turn on it — asks here first, so a find bar left open over the transcript
+ * closes before anything is stopped: one Escape closes one thing, and the
+ * thing on screen goes before the work behind it.
+ */
+export const answerEscape = (): boolean => {
   for (let at = SURFACES.length - 1; at >= 0; at -= 1) {
-    if (SURFACES[at]?.() === true) {
-      // Said out loud, so whatever this covers — a sidebar floating under it,
-      // an approval pending in the pane behind it — knows the key is gone.
-      event.preventDefault()
-      return
-    }
+    if (SURFACES[at]?.() === true) return true
   }
+  return false
 }
 
 /**

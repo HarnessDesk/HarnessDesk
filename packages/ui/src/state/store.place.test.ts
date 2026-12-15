@@ -469,6 +469,24 @@ describe('where a draft starts', () => {
 
     const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
     handlers.onEvent(AGENT, { type: 'turn/started', sessionId: sessionId('first'), turn: { id: 'turn-1', status: 'inProgress', items: [] } } as never)
+    // The agent opened its turn before the message landed in it. With nothing in the
+    // turn the pane showed the empty welcome, and the message seemed lost (mara-47).
+    expect(store.getSnapshot().firstSends.get(key)).toEqual({ text: 'Say hello' })
+    handlers.onEvent(AGENT, { type: 'item/started', sessionId: sessionId('first'), turnId: 'turn-1',
+      item: { id: 'u1', type: 'userMessage', content: [{ type: 'text', text: 'Say hello' }] } } as never)
+    expect(store.getSnapshot().firstSends.has(key)).toBe(false)
+  })
+
+  it('lets a turn that finished without the message in it end the wait (mara-47)', async () => {
+    answers['session/create'] = conversation('done', REPO.path)
+    answers['turn/queue'] = { queuedId: null, sent: true }
+    store.startDraftIn(null)
+    expect(await store.queue([{ type: 'text', text: 'Say hello' }])).toBe(true)
+    const key = sessionKey(AGENT, sessionId('done'))
+    const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+    handlers.onEvent(AGENT, { type: 'turn/started', sessionId: sessionId('done'), turn: { id: 'turn-1', status: 'inProgress', items: [] } } as never)
+    expect(store.getSnapshot().firstSends.has(key)).toBe(true)
+    handlers.onEvent(AGENT, { type: 'turn/completed', sessionId: sessionId('done'), turn: { id: 'turn-1', status: 'completed', items: [] } } as never)
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)
   })
 

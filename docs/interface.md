@@ -423,6 +423,10 @@ chosen folder, the command asks for one. Where the work already has a
 terminal, Show Terminal brings that one back and puts the keyboard in it
 rather than opening a second, and while it is showing the palette offers
 **Hide Terminal** in its place (⌃`, as the bar's terminal button does).
+Hiding the terminal, by that entry, its button or ⌘W with the keyboard in it,
+puts away the terminal alone: beside a Browser or Changes tab only the
+Terminal tab goes and the tools pane stays on its neighbour; a terminal alone
+in the pane takes the pane with it. Its shells are kept either way.
 
 The window has no status bar. The seat menu carries plan usage and scoped
 Open usage / Sign in actions; background tasks lead Activity, whose tool button
@@ -820,8 +824,17 @@ where there is something to do; **Short** means a limit runs out before it
 resets at the current rate. A reading too old to judge says **Last known figures — it may have used
 more since**, with how to read it again on hover.
 
-Dashboard's Overview names the ledger total **Usage cost**; its title explains
-whether that cost was metered or priced at public rates. The pressed chart
+Every range, measure and chart choice on the Dashboard opens an in-page menu
+(`PageOptionsMenus`), not a native select: a native popup is drawn outside
+the page, where a view of the desk never shows it. Projects' ranking has a
+**Filter projects** field (name or path; ⌘F goes to it) and leads with the
+project open in the window, out of rank, chipped **This project**.
+
+Dashboard's Overview names the ledger total **Usage cost**, with a word of its
+basis beside the figure (**list price**, **recorded** or **mixed**) and the
+basis in Spend's and Activity's words on hover (list-price equivalent, as the
+agents recorded, recorded or list-price), so the total never stands beside
+Paid as if it were billed. The pressed chart
 measure keeps the shared quiet button's visible fill after the pointer leaves,
 without a Selected chip. **What is left** includes
 every account reporting limits, including healthy accounts and limits supplied
@@ -847,7 +860,8 @@ also removes that warning from the tooltip for the same occurrence or kind.
 On the Dashboard, a strip that goes away while the person stays (a reading
 that turns stale between refreshes) keeps its height, empty, until they leave
 the Dashboard, so the tabs under it never move; dismissing it frees the space
-at once.
+at once. Dismissing any strip above a scrolled view scrolls that view by the
+height it gained, so what was on screen stays where it was.
 
 **Settings › Account** shows the HarnessDesk identity and a separate sign-out
 action. **Display name** shows the account nickname or original provider name.
@@ -1119,7 +1133,10 @@ history. A turn that was cut off (the app quit, or the process died) is headed
 **Stopped after …** with no failed count, and its reason, **Stopped before it
 finished. Send a message to continue.**, is a neutral notice with an info icon
 rather than the red failure card. It offers no button: the next message is the
-way on.
+way on. A turn the agent ended because the person declined its last step is
+headed by what was declined and where it was going, on one line (**You
+declined New page · 127.0.0.1:5173**), not **Stopped**, which is the person's
+own Stop.
 
 Opening a conversation from the sidebar, command palette or a conversation
 link opens its folder as the workspace, including a worktree whose repository
@@ -1298,8 +1315,12 @@ by what their labels carry:
   the question and the answer is scrolled past rather than read. Opening the
   fold shows every sentence exactly as a standing turn draws them. A running
   turn always shows its steps, and folds when it ends unless it was opened by
-  hand; a failed or stopped turn folds the same way, its warning and counts on
-  the line. A declined step is not counted as run; it is said as "declined".
+  hand; a stopped turn folds the same way, its warning and counts on the line.
+  A turn with a failed step stands open instead, when it ends and when it is
+  read again later, and so does the step group holding that step; the failed
+  row keeps its output behind its own click, and the fold's chevron still
+  closes it to "· 1 failed". A declined step is not counted as run; it is said
+  as "declined".
 
 **Browser work is one card per stretch.** Calls to the desk's browser tools
 that follow one another gather into a single card, whichever agent made them:
@@ -1626,7 +1647,10 @@ folder of its own, keeps its own conversations, and is removed on its own:
 removal asks it to sign out and moves its folder to the Trash.
 
 *The textarea carries intent; chips carry context and capability.* Full design
-in [extending.md](extending.md).
+in [extending.md](extending.md). A choice made in any of the composer's pickers
+— place, agent, model and effort, mode, permissions — is a step on the way to
+sending, so the keyboard goes back to the message when a row is chosen;
+Escape, Tab or a click outside leave it on the picker.
 
 - **Work in** says where a new conversation will run, while that is still a
   choice: **New worktree** by default in a committed repository, **Local** (the folder as it is), a worktree the project already has,
@@ -1777,9 +1801,14 @@ they were typed. ⌘↵ steers the running turn for runtimes that support mid-tu
 steering — the others state that they cannot, so the shortcut is offered by
 capability rather than tried and apologised for. Holding ⌘ for a beat over a
 message the running turn can take turns the send button into **Add to this
-turn**, so the steer is visible before the click; ⌘-clicking it steers. Escape
+turn**, so the steer is visible before the click; ⌘-clicking it steers. A
+pointer needs no chord: while the turn can take what is typed, a quiet **Add
+to this turn** button sits inboard of the queue button. Escape
 in the composer stops the running turn and keeps the draft — except in an
-expanded side-by-side tile, where Escape closes the tile. Stop ignores the
+expanded side-by-side tile, where Escape closes the tile, and while the find
+bar is open, which Escape closes first. Escape never ends background work the
+agent left running after its turn (a dev server, a watcher): only the Stop
+button does. Stop ignores the
 second click of a double-click and the tail of the click that sent the
 message, and reads **Stopping** — disabled — until the turn has actually
 stopped (a runtime's answer to the cancel is not that), while the placeholder
@@ -2714,7 +2743,7 @@ pages included, are saved under its own folder: one started in a worktree moves
 the window to that worktree on its first message, so switching to another
 conversation and back finds its pages where they were.
 
-An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
+An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. A bare address on a bracketed IPv6 host (`http://[::1]:5173/`), which GFM's autolink leaves as text, is read as a link too. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
 
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person

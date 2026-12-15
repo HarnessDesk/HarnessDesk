@@ -1,15 +1,34 @@
 import { Button, MenuItem } from '../design'
 import { TerminalIcon } from './Icons'
 import { fixedSubject } from '../state/workbench'
+import { toolOf, workToolTabs } from '../state/frame-tools'
 import { useSnapshot, useStore } from '../state/context'
 import { chordOf, SHORTCUTS } from '../lib/shortcuts'
 import { terminalCwdForSnapshot } from '../lib/terminal-scope'
 import type { AppStore } from '../state/store'
 
-/** Menu and keyboard use the same subject-scoped pane intent as its bar door. */
+/**
+ * Menu and keyboard use the same subject-scoped pane intent as its bar door.
+ *
+ * Putting the terminal away puts away the terminal, not the pane it shares:
+ * beside a Browser or Changes tab, only the Terminal tab goes and the pane
+ * stays on its neighbour. Alone, the pane closes as before. Either way the
+ * shells are kept, and showing the terminal again brings the same one back.
+ */
 export const toggleTerminal = (store: AppStore): void => {
-  if (!terminalCwdForSnapshot(store.getSnapshot())) return
+  const snapshot = store.getSnapshot()
+  if (!terminalCwdForSnapshot(snapshot)) return
+  if (terminalShown(snapshot) && terminalHasCompany(snapshot)) {
+    store.closeWorkToolTab()
+    return
+  }
   store.chooseWorkTool('terminal', 'terminal', true)
+}
+/** Whether the subject's tools pane holds a tab besides the terminal, which stays when the terminal goes. */
+const terminalHasCompany = (snapshot: ReturnType<AppStore['getSnapshot']>): boolean => {
+  const subject = fixedSubject(snapshot.workbench.main)
+  return subject !== null && workToolTabs(snapshot.workbench, subject, snapshot.contributions)
+    .some(tab => toolOf(tab.mode) !== 'terminal')
 }
 /** Whether the work in front has its terminal showing: what the palette's one entry says it will do. */
 export const terminalShown = (snapshot: ReturnType<AppStore['getSnapshot']>): boolean => {

@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark'] as const) {
   for (const [variant, first] of [
     ['opens', 'The rule that follows the writer role still fires, so abandoning this card opens a reviewer round.'],
     ['ends', 'No rule that follows the writer role accepts a card with no answer, so abandoning this card ends the Run without a next step.'],
-    ['waits', 'Round 4 stays open until its other card finishes (#5). Then the rule that follows the writer role decides, with this card counting as no answer.'],
+    ['waits', 'This Writer step stays open until its other card finishes (#5). Then the rule that follows the writer role decides, with this card counting as no answer.'],
     ['refused', 'The rule that follows the writer role still fires, so abandoning this card opens a reviewer round.'],
   ] as const) {
     test(`the question for "${variant}" says the rule first, whole, with both buttons on screen in ${theme}`, async ({ page }) => {

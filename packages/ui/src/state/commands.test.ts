@@ -1,10 +1,10 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, it, test } from 'vitest'
 
 import { sessionKey, type ConfigOption, type RuntimeId, type Session } from '@harnessdesk/protocol'
 
 import { emptyLayout } from './layout'
 
-import { BUILTIN_COMMANDS, availableCommands, matchCommands, optionCommands } from './commands'
+import { BUILTIN_COMMANDS, availableCommands, matchCommands, optionCommands, typedCommand, type CommandDefinition } from './commands'
 import type { AppSnapshot, AppStore } from './store'
 
 /**
@@ -449,4 +449,30 @@ test('the historical Steps command delegates to Run Timeline without declaring a
   const calls: string[] = []
   if (command.kind.type === 'action') await command.kind.run({ showView: (kind: string) => calls.push(kind) } as unknown as AppStore, '')
   expect(calls).toEqual(['run-steps'])
+})
+
+describe('typedCommand', () => {
+  const ran: string[] = []
+  const app: CommandDefinition = { name: 'history', description: 'Show Repository', kind: { type: 'action', run: (_store, argument) => { ran.push(`history:${argument}`) } } }
+  const open: CommandDefinition = { name: 'open', description: 'Open a file', kind: { type: 'action', run: (_store, argument) => { ran.push(`open:${argument}`) } } }
+  const agent: CommandDefinition = { name: 'review', description: 'Review the branch.', toAgent: true, kind: { type: 'action', run: () => { ran.push('review') } } }
+  const commands = [app, open, agent]
+
+  it('runs a bare app command, as the palette leaves it, rather than sending it to the agent (mara-48)', () => {
+    const typed = typedCommand('/history ', commands)
+    expect(typed).not.toBeNull()
+    typed!.run({} as AppStore, typed!.argument)
+    expect(ran.at(-1)).toBe('history:')
+  })
+
+  it('runs a command with its argument', () => {
+    expect(typedCommand('/open src/a.ts', commands)?.argument).toBe('src/a.ts')
+  })
+
+  it('leaves an agent’s bare command, and anything not a command, to be sent', () => {
+    expect(typedCommand('/review', commands)).toBeNull()
+    expect(typedCommand('/nothing here', commands)).toBeNull()
+    expect(typedCommand('show the history', commands)).toBeNull()
+    expect(typedCommand('/review this branch', commands)?.argument).toBe('this branch')
+  })
 })

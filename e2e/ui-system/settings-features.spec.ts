@@ -46,10 +46,9 @@ test('feature problem fences switches and repair follows its acknowledged off st
   const dialog = page.getByRole('alertdialog')
   await expect(dialog).toContainText('History and phone pairings are retained.')
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
-  // Base UI's boundary guards transfer focus on the next animation frame.
-  // Assert each exact destination after that transfer, rather than the transient guard.
+  // Tab follows the answers as they are drawn, left to right, then comes round to Close.
   await page.keyboard.press('Tab')
-  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+  await expect(dialog.getByRole('button', { name: 'Repair feature settings', exact: true })).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
   await dialog.getByRole('button', { name: 'Repair feature settings', exact: true }).click()

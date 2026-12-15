@@ -360,6 +360,8 @@ type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & {
   cursor?: 'default' | 'pointer'
   /** A quiet row may brighten its inherited label on hover without changing warning ink. */
   quietHover?: boolean
+  /** The label carries somebody's own words, a name of any length: it shortens inside its container, whole in the button's `title`. */
+  shorten?: boolean
   /** A positioned row’s keyboard target and focus mark. The row handles clicks on other readings; this button keeps its own hit area and defaults to no hover fill. */
   stretched?: boolean
   /** Whether this button paints its own hover fill. Set false when an interactive parent owns the hover surface. */
@@ -389,6 +391,7 @@ const Button = ({
   stretched = false,
   hoverFill = !stretched,
   edgePlate = false,
+  shorten = false,
   swatch,
   edge,
   edgeGlyph = 16,
@@ -410,6 +413,7 @@ const Button = ({
     className={cn(
       buttonVariants({ variant, size, className }),
       !bordered && 'border-0',
+      shorten && 'max-w-full',
       stretched && "static min-w-(--hd-target-min) text-left active:translate-none after:absolute after:inset-0 after:pointer-events-none after:content-[''] in-[:root:not([data-focus-input=pointer])]:focus-visible:after:shadow-[inset_0_0_0_var(--hd-ring-width)_var(--hd-ring-muted)]",
       cursor === 'default' && 'cursor-default',
       !hoverFill && 'hover:bg-transparent',
@@ -434,6 +438,7 @@ const Button = ({
        not be a button at all and `type` on an anchor is a different attribute. */
     {...(render ? { render } : { type: type ?? 'button' })}
     {...props}
+    {...(shorten ? { children: <span className="min-w-0 truncate">{props.children}</span> } : {})}
   />
   )
 }

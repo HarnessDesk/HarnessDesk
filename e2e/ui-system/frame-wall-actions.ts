@@ -12,6 +12,8 @@ export const openWallDestination = async (page: Page, destination: WallActions):
   }
   if (destination.focus) {
     await page.getByRole('button', { name: destination.focus, exact: true }).focus()
+    // The keyboard opens a facts card with Enter; reaching its trigger alone shows nothing.
+    await page.keyboard.press('Enter')
     await page.locator('[data-popup-kind="info-card"]:visible').waitFor()
   }
   if (destination.contextInfo || destination.memberInfo) {
@@ -20,7 +22,7 @@ export const openWallDestination = async (page: Page, destination: WallActions):
   }
   if (destination.infoTarget || destination.infoFocus) {
     const trigger = page.locator(destination.infoTarget ?? `[data-info-source="${destination.infoFocus}"]`).first()
-    if (destination.infoFocus) await trigger.focus()
+    if (destination.infoFocus) { await trigger.focus(); await page.keyboard.press('Enter') }
     else await trigger.hover()
     await page.locator('[data-popup-kind="info-card"]:visible').waitFor()
   }

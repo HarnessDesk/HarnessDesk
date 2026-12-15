@@ -1333,8 +1333,8 @@ const QUEUE_RECOVERY_NOTICES = [
   {
     id: 'image-not-kept',
     tone: 'warning' as const,
-    title: 'Image not saved for reload.',
-    body: 'Attach it again after reopening HarnessDesk.',
+    title: 'Image goes with your next message.',
+    body: 'Not kept if the app restarts before you send.',
   },
 ]
 

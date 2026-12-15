@@ -32,6 +32,7 @@ real keystrokes and mouse clicks.
 | **⌘↵** / **Ctrl+↵** where the agent can steer | Steers into the running turn: no new turn, nothing queued ✓ (Codex) |
 | **⌘↵** / **Ctrl+↵** where it cannot | Queues, exactly like Enter. The placeholder never offers what the runtime refuses ✓ |
 | Holding **⌘** / **Ctrl** for 150 ms where the agent can steer | The queue button becomes **Add to this turn**; releasing the key turns it back. ⌘-clicking it steers ✓ |
+| Text typed while a turn runs, where the agent can steer | An **Add to this turn** button sits beside the queue button, so the pointer can steer without queueing first; it steps aside while the stop is pending ✓ |
 | **Escape** while a turn runs | Stops the turn; the draft stays in the composer ✓ |
 | Queueing beyond the cap (25 messages, or 100k characters total) | Refused out loud; your words and chips remain in the conversation's Restore list |
 

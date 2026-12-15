@@ -14,7 +14,7 @@ for (const theme of ['light', 'dark'] as const) {
     const gutters = diff.locator('td[class*="_gutter_"]')
     for (const gutter of await gutters.all()) await expect(gutter).toHaveCSS('padding-right', '8px')
     const code = diff.locator('td[class*="_code_"]')
-    for (const cell of await code.all()) await expect(cell).toHaveCSS('padding-left', '10px')
+    for (const cell of await code.all()) await expect(cell).toHaveCSS('padding-left', '20px')
     const hunk = diff.locator('tr[class*="_hunk_"] td[class*="_code_"]').first()
     await expect(hunk).toHaveCSS('padding-top', '8px')
     await expect(hunk).toHaveCSS('padding-bottom', '2px')

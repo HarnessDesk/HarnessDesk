@@ -817,7 +817,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'Notices': ['ComposerNotice', 'ComposerNoticeStack', 'ComposerTail', 'DecisionNotice', 'InboxPanel', 'NoticeCard', 'NoticeStrip', 'showToast'],
   'Page': ['Page', 'PageColumns', 'PageStack'],
   'PageControls': ['PageControls', 'PageExplanation', 'PreservedText', 'ShortcutKeys'],
-  'PageOptions': ['PageOptions'],
+  'PageOptions': ['PageOptions', 'PageOptionsMenus'],
   'PageRecords': ['PageRecordViews', 'PageRecords'],
   'TeamsBoard': ['TeamsBoard','TeamsBoardColumn','TeamsBoardCard','TeamsBoardToolbar','TeamsBoardWrapped'],
   'BoardCard': ['BoardCard', 'BoardCardGrid'],

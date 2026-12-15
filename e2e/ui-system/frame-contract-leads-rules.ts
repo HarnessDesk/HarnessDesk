@@ -15,8 +15,8 @@ export const checkLeadButtons = (reading: Pick<LeadReading, 'returnToMain' | 'le
     expect(reading.returnToMain.barButtons, 'the overlay bar has no buttons but Return to main').toBe(0)
     expect(reading.returnToMain.visible, 'Return to main is visible').toBe(true)
   }
-  // Every non-Settings destination carries history while the sidebar is away.
-  const names = !away ? [] : reading.settings ? ['Show sidebar'] : ['Show sidebar', 'Back', 'Forward']
+  // Settings carries its own way out; every other destination carries history while the sidebar is away.
+  const names = !away ? [] : reading.settings ? ['Show sidebar', 'Back'] : ['Show sidebar', 'Back', 'Forward']
   expect(reading.leadButtons).toHaveLength(names.length)
   expect(reading.leadButtons).toEqual(names)
 }

@@ -43,24 +43,19 @@ for (const theme of ['light', 'dark'] as const) {
     else {
       await page.getByRole('menuitem', { name: /Retry the checkout call/ }).click()
       await expect(page.getByText('Your pick is next', { exact: true })).toBeVisible()
-      await expect(page.getByRole('menuitem', { name: 'Open the Team', exact: true })).toBeVisible()
+      await expect(page.getByRole('menuitem', { name: /^Open #\d+$/ })).toBeVisible()
     }
     if (process.env.NOTICES_D3_FRAMES) await page.screenshot({ path: `${process.env.NOTICES_D3_FRAMES}/${before ? 'before' : 'after'}-waiting-${theme}.png` })
     if (before) return
-    await page.getByRole('menuitem', { name: 'Open the Team', exact: true }).click()
-    await expect(page.locator('[data-team-page="overview"]')).toHaveAttribute('aria-selected', 'true')
-    const pending = page.getByRole('region', { name: 'Pending', exact: true })
-    await expect(pending).toContainText('A decision is waiting')
-    await pending.getByRole('button', { name: 'Open task', exact: true }).click()
-    const detail = page.locator('[data-frame-region="right"] [data-slot="run-inspector"]')
-    await expect(detail).toBeVisible()
-    await expect(detail).toContainText('Your pick is next')
-    await expect(detail.getByRole('button', { name: 'Kept', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Close pane', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^Open #\d+$/ }).click()
+    // The alert opens the waiting decision itself, with its answer at hand, not the Team's front page.
+    const waiting = page.locator('[data-frame-region="main"]').getByRole('button', { name: /^Answer/ })
+    await expect(waiting).toBeVisible()
+    await expect(page.locator('[data-frame-region="main"]')).toContainText('Your pick is next')
     // The host can also report an answer from another session. Its kept
     // notification clears the same attention entry and Inbox row.
     await page.evaluate(() => (window as unknown as { noticesD3: { answer(): void } }).noticesD3.answer())
-    await expect(pending).toHaveCount(0)
+    await expect(waiting).toHaveCount(0)
     await page.locator('[data-slot="inbox-button"]').locator('..').click()
     await expect(page.getByRole('menuitem', { name: /Retry the checkout call/ })).toHaveCount(0)
   })

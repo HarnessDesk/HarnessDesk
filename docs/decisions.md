@@ -6820,10 +6820,14 @@ found the transcript busier than one folded to a single line.
   and one whose own command failed stays open over its output: a tester's
   failed install folded away the moment it ended. The browser's scroll
   anchoring keeps what is above the viewport from moving either way.
-- **Trouble does not hold a long turn open.** A failed or stopped turn with more
-  than three described steps folds too. Its warning ink, chevron and "1 failed"
-  or "1 declined" stay on the folded line, and each failed step keeps its
-  output behind its own row, as before.
+- **Trouble does not hold a long turn open — except a failed step.** A stopped
+  turn with more than three described steps folds too, its warning ink, chevron
+  and "1 declined" on the folded line. A turn with a failed step stands open,
+  on a fresh read as well as when it ends, and so does the group that holds
+  that step: a tester returning to a finished turn that summarised one failure
+  found it folded, while the same failure watched live had stayed open
+  (2026-12-15). Each failed step still keeps its output behind its own row, so
+  a long failure cannot take over the transcript.
 - **"Ran" means started.** The count no longer includes a declined step, in the
   turn's receipt or a group's line: it never ran, and its own "declined" count
   says it (a group, which has no count beside its line, says "1 declined" on

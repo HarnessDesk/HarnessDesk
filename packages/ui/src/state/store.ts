@@ -6798,9 +6798,15 @@ export class AppStore {
     this.#patchBrowser(paneId, (view) => claimBrowser(view))
   }
 
-  /** An address the person typed: the page goes there, and the browser is theirs. */
+  /**
+   * An address the person typed or a server they opened: the page goes there,
+   * and the browser is theirs. The last page's title goes with it, so the tab
+   * is called by the new address until the new page names itself, rather than
+   * "New tab" or the page it has left (UX round 12-15).
+   */
   navigateBrowserTab(paneId: PaneId, tabId: string, url: string): void {
-    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { url })))
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId,
+      view.tabs.find((tab) => tab.id === tabId)?.url === url ? { url } : { url, title: '' })))
   }
 
   /** Records what a page calls itself, which is what the tab strip shows. */
@@ -7574,14 +7580,25 @@ export class AppStore {
     const refusal = cached && fixedToolRefusal(before, cached.id, this.#snapshot.contributions)
     if (refusal) { this.resultNotice('warning', refusal); return }
     const selected = cached && intent.open ? activateIn(before, 'right', cached.id) : before
-    this.#setWorkbench({ ...selected, right: { ...selected.right, collapsed: !intent.open },
+    const next: Workbench = { ...selected, right: { ...selected.right, collapsed: !intent.open },
       frameTools: { ...before.frameTools, [subject]: intent },
-      frameSubjects: { ...before.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } })
+      frameSubjects: { ...before.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } }
+    if (tool === 'terminal' && intent.open) this.#giveKeysToTerminal(next)
+    this.#setWorkbench(next)
   }
   selectWorkToolTab(tool: WorkTool): void {
     if (this.#snapshot.adjacentSession) this.closeAdjacentSession()
     const subject = this.workSubject()
-    if (subject) this.#setWorkbench(selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions))
+    if (!subject) return
+    const next = selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions)
+    if (tool === 'terminal') this.#giveKeysToTerminal(next)
+    this.#setWorkbench(next)
+  }
+
+  /** Bringing a kept terminal back is asking for it, as opening a new one is: it takes the keyboard. */
+  #giveKeysToTerminal(shown: Workbench): void {
+    const shell = activeTerminal(shown)
+    if (shell) this.#terminalsAskedFor.set(shell.terminalId, Date.now() + TERMINAL_KEYS_MS)
   }
   closeWorkToolTab(): void {
     const subject = this.workSubject()
@@ -12806,16 +12823,22 @@ export class AppStore {
       return destinationOf(view.kind === 'conversation' || view.kind === 'room' ? view : { kind: 'conversation', session: null })
     }, next.leadAvailable)
     if (navigation !== next.workbench.navigation) next.workbench = { ...next.workbench, navigation }
-    // A first message is pending only until its conversation shows a turn —
-    // or can no longer show one: the conversation was closed or removed, it
-    // failed, or it ran and went quiet again with nothing to show. Each of
-    // those has its own word in the pane; "Starting the session…" never
-    // outlasts them.
+    // A first message is pending only until its conversation shows it — a
+    // turn holding the message, or one that has finished — or can no longer
+    // show one: the conversation was closed or removed, it failed, or it ran
+    // and went quiet again with nothing to show. Each of those has its own
+    // word in the pane; "Starting the session…" never outlasts them.
+    //
+    // A turn the agent has only opened is not enough: it arrives before its
+    // message does, and with nothing in it the pane fell back to the empty
+    // welcome, so the message sent vanished while the turn ran and came back
+    // only with the transcript (mara-47).
     if (patch.sessions && next.firstSends.size > 0) {
       const arrived = [...next.firstSends.keys()].filter(key => {
         const session = next.sessions.get(key)
         if (!session || session.status.type === 'error') return true
-        if (session.turns.some(turn => !isNoticeTurn(turn))) return true
+        if (session.turns.some(turn => !isNoticeTurn(turn)
+          && (turn.status !== 'inProgress' || turn.items.some(item => item.type === 'userMessage')))) return true
         return session.status.type === 'idle' && this.#snapshot.sessions.get(key)?.status.type === 'active'
       })
       if (arrived.length > 0) {

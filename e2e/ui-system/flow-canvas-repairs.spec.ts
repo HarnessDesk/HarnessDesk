@@ -308,7 +308,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
           await rig.screenshot({ path: `${process.env.FLOW_REPAIR_FRAMES_DIR}/round6-run-banner-${width}-${theme}-${process.env.FLOW_REPAIR_FRAME_PHASE ?? 'after'}.png` })
         }
-        await expect.soft(need, `banner at ${width}px`).toContainText('Ended without a next step')
+        await expect.soft(need, `banner at ${width}px`).toContainText('Verify answered no-pr')
         const banner = (await need.boundingBox())!
         const card = (await need.locator('> *').first().boundingBox())!
         const drawn = (await canvas.boundingBox())!

@@ -1,6 +1,7 @@
 import { selectFrameTab } from './frame-actions'
 import { teamDetails, teamSeats } from './team-frame-actions'
 import { expect, test, type Page } from '@playwright/test'
+import { choosePage, pageChoiceItems } from './page-choice'
 import { installFramePreviewFixture, setFrameLook } from './frame-preview-fixture'
 import { FRAME } from '../../packages/ui/src/design/frame'
 
@@ -70,7 +71,7 @@ test('FIX9 command card waits for approval and names its folder', async ({ page 
   for (const [item0, view] of (['overview', 'spend']).entries()) test(`FIX9 empty spend has one statement and coverage once [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, `frame-wall=dashboard&frame-view=${view}&frame-empty-usage=1`)
-    if (view === 'spend') await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
+    if (view === 'spend') await choosePage(page, 'Measure', 'Cost')
     else await page.getByRole('button', { name: /^Usage cost/ }).click()
     const cost = page.getByRole('region', { name: view === 'spend' ? 'Usage by day' : 'What it cost', exact: true })
     await expect(cost.locator('[data-slot="chart-title"]').first()).toHaveText('—')
@@ -90,7 +91,7 @@ test('FIX9 command card waits for approval and names its folder', async ({ page 
   for (const [item0, state] of (['mixed', 'zero']).entries()) test(`FIX9 shorter spend figures distinguish rowless dates from explicit zero [item ${[item0].join('-')}]`, async ({ page }) => {
 
     await openFrame(page, `frame-wall=dashboard&frame-view=spend&frame-fix9-ledger=${state}`)
-    await page.getByRole('combobox', { name: 'Measure', exact: true }).selectOption('cost')
+    await choosePage(page, 'Measure', 'Cost')
     await page.getByRole('button', { name: 'Usage details', exact: true }).click()
     const today = page.locator('[data-slot="stat"]').filter({ hasText: 'Today' })
     await expect(today).toContainText(state === 'zero' ? '$0' : 'No record yet')
@@ -104,7 +105,7 @@ test('FIX9 command card waits for approval and names its folder', async ({ page 
 
 test('FIX9 hourly tokens name the subset and the missing amount', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=activity&frame-fix9-hours=1')
-  await page.getByRole('combobox', { name: 'Show by', exact: true }).selectOption('hour')
+  await choosePage(page, 'Show by', 'By hour')
   const activity = page.getByRole('region', { name: 'When it ran', exact: true })
   await expect(activity).toContainText('Tokens with a recorded hour')
   await expect(activity.getByText('200 tokens have no recorded hour.', { exact: true })).toHaveCount(1)
@@ -113,7 +114,7 @@ test('FIX9 hourly tokens name the subset and the missing amount', async ({ page 
 test('FIX9 Projects names an empty current project beside spend elsewhere', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=projects&frame-fix9-project=empty')
   for (const view of ['goal', 'agent']) {
-    await page.getByRole('combobox', { name: 'Project usage view' }).selectOption(view)
+    await choosePage(page, 'Project usage view', view === 'goal' ? 'By team' : 'By agent')
     await expect(page.getByRole('region', { name: `${view === 'goal' ? 'Team' : 'Agent'} usage in storefront`, exact: true })).toContainText('No Team usage in storefront in the last 30 days')
   }
   await openFrame(page, 'frame-wall=dashboard&frame-view=projects&frame-fix9-project=none')
@@ -161,10 +162,7 @@ test('FIX9 absent plan reports are explained once', async ({ page }) => {
 
 test('FIX9 spend grouping uses sentence case', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=spend')
-  const options = page.getByRole('combobox', { name: 'Group spend by', exact: true })
-  await expect(options).toContainText('By runtime')
-  await expect(options).toContainText('By model')
-  await expect(options).toContainText('By project')
+  expect(await pageChoiceItems(page, 'Group spend by')).toEqual(['By runtime', 'By model', 'By project'])
 })
 
 {
