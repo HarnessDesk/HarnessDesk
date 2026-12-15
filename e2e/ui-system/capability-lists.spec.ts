@@ -116,7 +116,7 @@ for (const theme of ['light', 'dark'] as const) {
     const jumps = sheet.locator('[data-slot="row"]').filter({ hasText: 'Go to conversation' })
     await expect(jumps).toHaveCount(1)
     await expect(jumps.locator('kbd')).toHaveText(['⌘', '1 – 9'])
-    await expect(sheet.locator('[data-slot="row"]').filter({ hasText: 'Next conversation' }).locator('kbd')).toHaveText(['⌥', '⌘', '↓'])
+    await expect(sheet.locator('[data-slot="row"]').filter({ hasText: /^Next conversation(?! that)/ }).locator('kbd')).toHaveText(['⌥', '⌘', '↓'])
     await expect(sheet.locator('[data-slot="row"]').filter({ hasText: 'Previous conversation' }).locator('kbd')).toHaveText(['⌥', '⌘', '↑'])
   })
 }

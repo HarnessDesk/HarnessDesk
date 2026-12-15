@@ -448,6 +448,12 @@ project the list has folded is skipped, and the order is the same with the sideb
 ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
 current name selected.
 
+**⇧⌘U** goes to the next conversation that needs you: those waiting on an
+approval or a question first, then the unread ones, each group in that same
+order, starting after the open conversation and wrapping. Pressing it again
+moves on to the next. With nothing waiting it stays put and says "Nothing needs
+you right now." It is also in ⌘K as **Next conversation that needs you**.
+
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
 conversation or a room, in any project; a step to a conversation in another
 folder opens that folder, as a click on its row does — and `/back` and `/forward` are the same pair in the

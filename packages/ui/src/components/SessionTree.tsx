@@ -1,7 +1,7 @@
 import { activeSegmentKey, conversationRows, segmentKey } from '../state/conversation'
 import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
-import { conversationOrder } from '../lib/conversation-order'
+import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
 import { useHeldOrder } from '../lib/held-order'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
@@ -41,7 +41,7 @@ import {
 } from '../design'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 
-import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
+import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
 import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
@@ -1271,6 +1271,30 @@ export const useConversationOrder = (): readonly string[] => {
       chatTeams: teamsIn(chatFolders),
     })
   }, [groups, noFolder, hiddenPinned, chatFolders, teamKeys, pinnedSessions, folded, pinnedProjects, othersOpen, snapshot])
+}
+
+/**
+ * Which of the listed conversations wait on you, read when the key is pressed
+ * rather than on every change. The same two tests the rows' marks use: an
+ * approval, a paused queue or a waiting turn needs you; a finished turn you
+ * have not opened and are not looking at is unread. A Team's seat is judged
+ * as the conversation it is, so it counts exactly when it is in `order`.
+ */
+export const conversationAttention = (snapshot: AppSnapshot, order: readonly string[]): ReadonlyMap<string, ConversationAttention> => {
+  const historyByKey = new Map(snapshot.history.map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
+  const states = new Map<string, ConversationAttention>()
+  for (const key of order) {
+    const current = activeSegmentKey(snapshot.conversationLineages, key as SessionKey)
+    const live = snapshot.sessions.get(current)
+    const paused = snapshot.approvals.some(entry => entry.key === current) || snapshot.queues.get(current)?.status === 'paused'
+    if (paused || (live && traceOf(live, paused) === 'waiting')) {
+      states.set(key, 'needs-you')
+      continue
+    }
+    const summary = historyByKey.get(key)
+    if (summary && !sessionVisible(snapshot, current) && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)) states.set(key, 'unread')
+  }
+  return states
 }
 
 /** The projects alone: what the section's own controls act on. */

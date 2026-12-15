@@ -17,7 +17,7 @@ import { useFrontBrowserHandoffs } from '../lib/browser-handoff-front'
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
-import { conversationAt, stepConversation } from '../lib/conversation-order'
+import { conversationAt, nextNeedingYou, stepConversation } from '../lib/conversation-order'
 import { shortcutFor } from '../lib/shortcuts'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
@@ -27,7 +27,7 @@ import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
 import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
-import { useConversationOrder } from '../components/SessionTree'
+import { conversationAttention, useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandPalette } from '../components/CommandPalette'
 import { FolderPicker } from '../components/FolderPicker'
@@ -172,7 +172,16 @@ export const App = () => {
         openConversation(conversationAt(order, Number(jump[1])))
         return
       }
+      const goToNeedsYou = (): void => {
+        const current = store.getSnapshot()
+        const next = nextNeedingYou(order, conversationAttention(current, order), current.activeSessionKey)
+        if (next) openConversation(next)
+        else store.notice('info', 'Nothing needs you right now.')
+      }
       switch (name) {
+        case 'conversation-needs-you':
+          goToNeedsYou()
+          return
         case 'conversation-previous':
           openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, -1))
           return
@@ -554,6 +563,7 @@ export const App = () => {
             openAgents,
             openTeams,
             openFrontDoor,
+            nextNeedsYou: () => run('conversation-needs-you'),
           }}
         />
       )}

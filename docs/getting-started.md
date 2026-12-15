@@ -192,6 +192,7 @@ desktop app) and passes them to the agent environment at startup.
 | `⌘L` | Quote in message |
 | `` ⌃` `` | Show or hide Terminal |
 | `⌥⌘↑` / `⌥⌘↓` | Previous or next conversation, in the sidebar's order |
+| `⇧⌘U` | Next conversation that needs you, then the unread ones, in the sidebar's order |
 | `⌘1`–`⌘9` | Go to the nth conversation in the sidebar's order |
 | `⌥⌘1`–`⌥⌘4` | Focus tile 1–4 |
 | `⌥⌘↵` | Expand or return the focused tile |
