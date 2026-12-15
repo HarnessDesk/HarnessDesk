@@ -448,6 +448,17 @@ project the list has folded is skipped, and the order is the same with the sideb
 ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
 current name selected.
 
+**⌃Tab goes back to the conversation you were just in.** The window keeps the
+conversations it has been in, newest first, in memory and per window, twenty at
+most; one that is gone or archived is skipped. Pressing ⌃Tab and letting go
+toggles between the last two. Holding ⌃ and pressing Tab again walks further
+back, opening each conversation on the way, and ⌃⇧Tab walks the other way.
+Letting go of ⌃ ends the walk, and the conversation it stopped on becomes the
+most recent. There is no on-screen marker: each step opens its conversation, so
+the open conversation is the indicator. The chord is left alone while a dialog,
+menu or popover is open, and in the terminal, which keeps Tab for its shell. It
+is listed on Settings › Keyboard shortcuts as Recent conversation.
+
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
 conversation or a room, in any project; a step to a conversation in another
 folder opens that folder, as a click on its row does — and `/back` and `/forward` are the same pair in the

@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Control-Tab goes back to the conversation you were just in.** Hold Control and press Tab again to walk further back through the ones you used recently; Control-Shift-Tab walks the other way, and letting go of Control stays on the one you reached.
 - **Conversations can be limited to the folders they may change.** The details panel shows whether each limit is held or only asked.
 - **A conversation held to limits asks you, and no saved rule answers for it.** Its commands, file changes and permission requests come to you and no saved rule approves them; a conversation set to Allow without asking is turned back to Ask me when limits are set, and a change to a file outside its folders is refused, with the reason said in the conversation.
 - **A fork or a review of a limited conversation keeps its limits, and switching it to another agent is refused.** The copy starts under the same limits, which you can clear in Access, and a review of it no longer starts with none. Switching a conversation that has limits to another agent says "Switching keeps no access limits yet. Clear the limits in Access, or start a new conversation." and changes nothing.

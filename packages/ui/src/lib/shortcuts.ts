@@ -61,6 +61,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'conversation-previous', label: 'Previous conversation', key: 'arrowup', code: 'ArrowUp', alt: true, group: 'Sessions' },
   { action: 'conversation-next', label: 'Next conversation', key: 'arrowdown', code: 'ArrowDown', alt: true, group: 'Sessions' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), code: `Digit${n}`, group: 'Sessions' })),
+  /* The conversation you were just in (#2352's companion): Control-Tab returns to
+     it, and Tab again while Control stays held walks further back. Control on
+     every platform, as in an editor's tab switcher — ⌘Tab belongs to the
+     system, and Control-Tab has no meaning in a text field. ⇧ walks the other
+     way. */
+  { action: 'recent-conversation', label: 'Recent conversation', key: 'tab', code: 'Tab', controlOnly: true, group: 'Sessions' },
+  { action: 'recent-conversation-forward', label: 'Recent conversation, the other way', key: 'tab', code: 'Tab', controlOnly: true, shift: true, group: 'Sessions' },
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
   { action: 'ask-in-chat', label: 'Quote in message', key: 'l', group: 'Window' },
   { action: 'toggle-editor-mode', label: 'Switch Conversation and Editor mode', key: 'g', group: 'Window' },

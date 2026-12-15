@@ -7,7 +7,7 @@ import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { splitSessionKey, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
+import { sessionKey, splitSessionKey, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
 
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
@@ -18,6 +18,7 @@ import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
 import { conversationAt, stepConversation } from '../lib/conversation-order'
+import { beginWalk, recordRecent, stepWalk, type RecentWalk } from '../lib/recent-conversations'
 import { shortcutFor } from '../lib/shortcuts'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
@@ -61,6 +62,14 @@ export const dashboardRouteFor = (
   runtime?: RuntimeId,
 ): { view: DashboardView; scope: RuntimeId | null } =>
   runtime ? { view: 'plans', scope: runtime } : { view: 'overview', scope: null }
+
+/**
+ * Whether Control-Tab is somebody else's right now: the terminal sends Tab to
+ * its shell, and an open dialog, menu or popover walks focus with it.
+ */
+const recentChordBlocked = (event: KeyboardEvent): boolean =>
+  (event.target instanceof Element && event.target.closest('.xterm') !== null)
+  || document.querySelector('[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="menu"]:not([hidden])') !== null
 
 /**
  * The application shell.
@@ -151,6 +160,47 @@ export const App = () => {
     refuse: message => store.resultNotice('error', message),
   }), [store])
 
+  // The conversations this window has been in, newest first, for Control-Tab.
+  // In memory and per window: it is what this window did, not a preference. A
+  // walk (Control held, Tab pressed) freezes its own copy, so the conversations
+  // it opens on the way do not reorder the list it is stepping through.
+  const recent = useRef<readonly string[]>([])
+  const walk = useRef<RecentWalk | null>(null)
+  const activeKey = snapshot.activeSessionKey
+  useEffect(() => {
+    if (activeKey && !walk.current) recent.current = recordRecent(recent.current, activeKey)
+  }, [activeKey])
+  // Letting go of Control ends the walk, and the stop it ended on becomes the
+  // most recent, so the next press goes back to where it began.
+  useEffect(() => {
+    const finish = (): void => {
+      const ended = walk.current
+      if (!ended) return
+      walk.current = null
+      recent.current = recordRecent(recent.current, ended.stops[ended.at]!)
+    }
+    const onKeyUp = (event: KeyboardEvent): void => { if (event.key === 'Control') finish() }
+    document.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', finish)
+    return () => {
+      document.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', finish)
+    }
+  }, [])
+  const stepRecent = useCallback((delta: 1 | -1): void => {
+    const exists = (key: string): boolean => {
+      const held = store.getSnapshot()
+      const session = held.sessions.get(key as SessionKey)
+      return session ? session.archived !== true : held.history.some(row => sessionKey(row.runtime, row.id) === key)
+    }
+    walk.current ??= beginWalk(recent.current, store.getSnapshot().activeSessionKey, exists)
+    if (!walk.current) return
+    const step = stepWalk(walk.current, delta)
+    walk.current = step.walk
+    const { runtime, id } = splitSessionKey(step.key as SessionKey)
+    void store.openSession(id, { runtime })
+  }, [store])
+
   // Menu commands and in-page shortcuts run the same handlers, so there is one
   // implementation of each action rather than two that can drift.
   const run = useCallback(
@@ -178,6 +228,12 @@ export const App = () => {
           return
         case 'conversation-next':
           openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, 1))
+          return
+        case 'recent-conversation':
+          stepRecent(1)
+          return
+        case 'recent-conversation-forward':
+          stepRecent(-1)
           return
         case 'new-team': {
           const root = projectRootOf(workspace)
@@ -272,7 +328,7 @@ export const App = () => {
           return
       }
     },
-    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder],
+    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder, stepRecent],
   )
 
   useEffect(() => onShortcut(run), [run])
@@ -447,6 +503,9 @@ export const App = () => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const shortcut = shortcutFor(event)
       if (!shortcut) return
+      // Control-Tab is focus traversal wherever a dialog, menu or popover is
+      // open, and the terminal's own Tab. Neither is ours to take.
+      if (shortcut.action.startsWith('recent-conversation') && (!walk.current && recentChordBlocked(event))) return
       if (shortcut.action === 'ask-in-chat') {
         if (requestAskInChat()) event.preventDefault()
         return
