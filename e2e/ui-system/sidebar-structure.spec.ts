@@ -328,7 +328,9 @@ for (const theme of ['light', 'dark'] as const) test(`nested seats keep their ic
     await expect(team.locator('..').locator('[data-left-disclosure]')).toHaveCSS('visibility', 'visible')
     const hovered = (await measure()).find(row => row.name === parent.name)!
     near(hovered.label.x, parent.label.x, 'no label shift on hover')
-    near(hovered.mark!.right, parent.mark!.right - hovered.mark!.w, 'the mark stands beside the ⋯ on hover')
+    // A row with a fold arrow trades its mark for the ⋯: making room for both slid the arrow under the pointer.
+    await expect(team.locator('..').locator('[data-left-mark]')).toBeHidden()
+    near(hovered.label.w, parent.label.w, 'the name keeps its width on hover')
     near(hovered.row.h, parent.row.h, 'no height shift on hover')
     await page.mouse.move(1000, 0)
     for (const row of folded.filter(row => row.icon)) {

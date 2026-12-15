@@ -1368,7 +1368,8 @@ rules:
     } },
 
     /** The repository pane, expanded: a real, tangled graph over real git objects. */
-    git: { leaveOverlay: true, expect: 'Repository history', run: async () => {
+    // A narrow pane drops the folder card, so prove it by the scope both widths show.
+    git: { leaveOverlay: true, expect: 'All branches', run: async () => {
       await cdp.eval(`${STORE}.openGitHistory(${q(REPO)}); true`)
       await sleep(2200)
       await expandPaneOf()
