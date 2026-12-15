@@ -7648,6 +7648,7 @@ export class Host {
         opened: (runtime, id) => this.#sessionIndex.opened(runtime, id),
         pins: () => this.#sessionIndex.pins(),
         setPinned: (runtime, id, pinned) => this.#sessionIndex.setPinned(runtime, id, pinned),
+        markUnread: (runtime, id) => this.#sessionIndex.markUnread(runtime, id),
         record: (session) => this.#recordSessionIndex(session, true),
         refreshMissingFolder: async (cwd, runtime, id) => {
           const binding = this.#sessionIndex.folder(runtime, id)?.binding

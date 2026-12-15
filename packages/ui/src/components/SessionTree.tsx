@@ -63,6 +63,7 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import {
   ArchiveIcon,
   AgentIcon,
+  BulletIcon,
   ClockIcon,
   CollapseAllIcon,
   CopyIcon,
@@ -321,6 +322,8 @@ const SessionRow = memo(({
     backgrounded > 0 ? `${backgrounded} running in the background` : null,
   ].filter(Boolean).join(' · ')
   const unread = !visible && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
+  // Only a conversation that has finished a turn, and is not already new, has a mark to keep.
+  const canMarkUnread = summary.lastCompletedAt !== undefined && summary.lastCompletedAt <= (summary.lastOpenedAt ?? 0)
   const trailing: LeftColumnTrail | undefined = needsYou
     ? { kind: 'mark', icon: <SidebarMenuState label={waitingWords} title={waitingTitle} tone="warning" state="limit" compact />, label: waitingWords, title: waitingTitle }
     : error !== null || trace === 'failed'
@@ -355,6 +358,7 @@ const SessionRow = memo(({
           label={pinned ? 'Unpin' : 'Pin'}
           onSelect={() => store.toggleSessionPinned(String(key))}
         />
+        {canMarkUnread && <MenuItem icon={<BulletIcon size={13} />} label="Mark as unread" onSelect={() => store.markSessionUnread(String(key))} />}
         <MenuSeparator />
         {/* The way to get a second transcript on screen. Reading what another
             harness is doing while you work with this one is the case the

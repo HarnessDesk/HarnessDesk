@@ -693,10 +693,19 @@ missing data.
 Project actions are grouped as starts, folder tools, arrangement and project
 removal. Pin or Unpin sits beside a **Move** flyout for Move up, Move down or
 Restore automatic order. Copy path shows a home-shortened path and copies the
-absolute path. Conversation actions are Rename and Pin, then Open on the right,
+absolute path. Conversation actions are Rename and Pin, then **Mark as unread**
+(only on a conversation that has finished a turn and is not already new), Open on the right,
 Branch from here and Copy title, then Archive and Remove from HarnessDesk. When
 the desk holds the only copy, the removal row says so. Delete everywhere follows
 a separator and shows the reason when unavailable.
+
+**Mark as unread keeps a conversation's blue New mark until you come back.** The
+host stores it as an earlier open time, so it survives a restart and the phone's
+list shows it too. Opening the conversation clears it as it always does. Marking
+the conversation you are looking at does not close it: the mark shows once it is
+no longer on screen, and opening it again clears it. A window holds the mark only for itself: another window showing the same
+conversation opens it, and that clears the mark. It never changes the
+conversation or the Inbox, whose read state is its own.
 
 **The footer holds the docks, notices and seat: you, and the runtime you will pick up next.** The seat row
 is your identity — the signed-in HarnessDesk account name and picture, or the

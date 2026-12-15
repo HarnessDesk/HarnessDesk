@@ -14,3 +14,9 @@ test('the Approvals list is a window’s own: no remote client may change it', (
   assert.equal(clientTierFor('app/approvals/remember'), null)
   assert.notEqual(HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE, HOST_APPROVALS_FOLDERS_PREFERENCE)
 })
+
+test('marking a conversation unread takes a runtime and a session id, nothing looser', () => {
+  const check = (params: unknown) => parseClientMessage({ id: 1, method: 'session/markUnread', params })
+  assert.doesNotThrow(() => check({ runtime: 'demo', sessionId: 'one' }))
+  for (const params of [{}, { runtime: 'demo' }, { sessionId: 'one' }, { runtime: 1, sessionId: 'one' }, { runtime: 'demo', sessionId: null }]) assert.throws(() => check(params))
+})

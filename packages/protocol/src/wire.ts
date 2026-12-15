@@ -1933,6 +1933,8 @@ export interface HostMethods {
     result: Session
   }
   'session/opened': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
+  /** Keeps a conversation's "New" mark until it is opened again: sets its open time just below its last finished turn. */
+  'session/markUnread': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
   'session/pins': { params: Record<string, never>; result: readonly string[] }
   'session/pin': { params: { readonly runtime: RuntimeId; readonly sessionId: string; readonly pinned: boolean }; result: null }
   'session/archive': {
