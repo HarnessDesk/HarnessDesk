@@ -89,12 +89,15 @@ export const FirstRunWelcome = ({
   const ready = draftState !== undefined && !isBlocking(draftState)
   const outOfQuota = snapshot.runtimes.filter(info => states.get(info.id) === 'limit')
 
+  // The draft's runtime is a state, said on its name's line: a sentence under
+  // that one row only marked which was chosen, and left the list ragged
+  // (AGENTS.md rule 9). A runtime out of quota says so on its own row.
+  const selectedTitle = (info: RuntimeInfo): string =>
+    outOfQuota.length > 0
+      ? `${info.presentation.name} runs your tasks while ${outOfQuota.map(one => one.presentation.name).join(' and ')} ${outOfQuota.length > 1 ? 'are' : 'is'} out of quota.`
+      : `${info.presentation.name} runs your tasks.`
+
   const descOf = (info: RuntimeInfo, state: Readiness): string | undefined => {
-    if (info.id === draftRuntime.id && !isBlocking(state)) {
-      return outOfQuota.length > 0
-        ? `Runs your tasks while ${outOfQuota.map(one => one.presentation.name).join(' and ')} ${outOfQuota.length > 1 ? 'are' : 'is'} out of quota.`
-        : 'Runs your tasks.'
-    }
     if (state === 'broken') {
       const health = snapshot.healthByRuntime[info.id]
       return health?.state === 'unavailable' ? `${health.message}${health.remediation ? ` ${health.remediation}` : ''}` : undefined
@@ -160,11 +163,14 @@ export const FirstRunWelcome = ({
             {shownRows.map(row => row.kind === 'runtime' ? (() => {
               const info = row.info
               const state = states.get(info.id) ?? 'unknown'
+              // Just added and still being asked: say so, rather than "Not checked yet".
+              const checking = installed.checking === info.id && (state === 'unknown' || state === 'starting')
               return (
                 <Row key={`runtime:${row.key}`} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
                   titleChip={<>
                     {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
-                    <Chip state={state} size="sm" />
+                    {checking ? <Chip state="starting" size="sm">Checking…</Chip> : <Chip state={state} size="sm" />}
+                    {info.id === draftRuntime.id && !isBlocking(state) && <Chip tone="brand" emphasis size="sm" title={selectedTitle(info)}>Selected</Chip>}
                   </>} desc={descOf(info, state)} control={controlOf(info, state)} />
               )
             })() : (() => {

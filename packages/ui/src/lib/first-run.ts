@@ -81,6 +81,8 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[]>([])
   const [registry, setRegistry] = useState<readonly AcpRegistryAgentInfo[]>([])
   const [busy, setBusy] = useState<string | null>(null)
+  /** The runtime an Add just made, while the desk asks it whether it can run. */
+  const [checking, setChecking] = useState<RuntimeId | null>(null)
   const pending = useRef(false)
   const mounted = useRef(false)
   useEffect(() => {
@@ -124,6 +126,12 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
         if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
+        // Asked now, not on the first send: a row that said "Not checked yet"
+        // for as long as nobody sent anything read as an agent that was stuck.
+        if (mounted.current) setChecking(added)
+        void store.checkRuntime(added).finally(() => {
+          if (mounted.current) setChecking(current => current === added ? null : current)
+        })
         const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
         const scan = scans.get(store)
         for (const id of ids) scan?.added.add(id)
@@ -138,7 +146,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       if (mounted.current) setBusy(null)
     }
   }
-  return { offers, busy, add }
+  return { offers, busy, checking, add }
 }
 
 /**

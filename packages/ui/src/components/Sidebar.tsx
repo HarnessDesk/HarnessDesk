@@ -187,8 +187,12 @@ export const Sidebar = ({
   )
   const sessionsHead = (
     <LeftColumnNavigation>
+      {/* Usable before any folder is chosen: a conversation can start without
+          a project (decisions, 2026-10-16), so the first thing a newcomer
+          sees is not a dimmed, broken-looking action. With no folder it
+          opens the same no-folder draft ⌘N and the palette do. */}
       <LeftColumnRow label="New session" icon={<PlusIcon size={16} />}
-        disabled={!ready || !snapshot.workspace} title="Start a session here" onClick={() => store.newProjectDraft()}
+        disabled={!ready} title={snapshot.workspace ? 'Start a session here' : 'Start a session with no folder'} onClick={() => store.newProjectDraft()}
         menu={{ icons: 'all', label: 'More ways to start', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (workspace) void store.refreshWorkspaceGit(workspace.path) } },
           content: close => <WorktreeItems close={close} onBrowseFolders={onBrowseFolders} onChoose={root => { store.returnToWork(); setTeamRoot(root) }} /> }} />
       {collaboration ? snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} /> : destinations}

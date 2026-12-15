@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { turnId, type AgentItem, type Turn } from '@harnessdesk/protocol'
+import { turnId, type AgentItem, type BackgroundTask, type Turn } from '@harnessdesk/protocol'
 
 import {
   activityLabel,
@@ -10,6 +10,7 @@ import {
   elapsedOf,
   formatElapsed,
   liveActivity,
+  stripsCommand,
   splitTurn,
   totalsByFile,
   shellWrittenPaths,
@@ -213,6 +214,12 @@ describe('live activity', () => {
     expect(liveActivity([item('command', 'c', { status: 'completed' }), item('reasoning', 'r')])).toBe('Thinking')
     expect(liveActivity([item('reasoning', 'r', { summary: ['Planning the board'] })])).toBe('Planning the board')
     expect(liveActivity([item('command', 'c', { status: 'completed' })])).toBeNull()
+    // An edit that names no file yet is never "Editing 0 files".
+    expect(liveActivity([item('fileChange', 'f', { status: 'inProgress', changes: [] })], { writing: false })).toBe('Thinking')
+    expect(liveActivity([
+      item('command', 'c', { status: 'inProgress', actions: [{ type: 'read', command: 'cat', name: 'SKILL.md', path: '/x' }] }),
+      item('fileChange', 'f', { status: 'inProgress', changes: [] }),
+    ])).toBe('Reading SKILL.md')
   })
 
   test('between steps, with nothing being written, the agent is thinking rather than gone', () => {
@@ -226,6 +233,26 @@ describe('live activity', () => {
     expect(activityLabel(item('toolCall', 't', { tool: 'read_file' }))).toBe('read_file')
     // A browser step says what it is doing, as its card does.
     expect(activityLabel(item('toolCall', 't', { tool: 'mcp__harnessdesk__browser_click' }))).toBe('Clicking')
+  })
+})
+
+describe('a step another surface already says', () => {
+  test('says nothing for it, rather than thinking or the same command twice', () => {
+    const running = item('command', 'c', { status: 'inProgress', command: 'npm install' })
+    const strip = (step: AgentItem) => stripsCommand(step, [])
+    expect(liveActivity([running], { writing: false, shownElsewhere: strip })).toBeNull()
+    expect(liveActivity([running], { writing: false })).toBe('Running npm install')
+    // Only the strip's own commands: an edit in flight still names itself.
+    const edit = item('fileChange', 'f', { status: 'inProgress', changes: [{ path: '/p/a.ts', kind: { type: 'update' }, diff: '' }] })
+    expect(liveActivity([edit], { shownElsewhere: strip })).toBe('Editing a.ts')
+  })
+
+  test('the strip lists a running command no background task has taken over', () => {
+    const running = item('command', 'c', { status: 'inProgress' })
+    expect(stripsCommand(running, undefined)).toBe(true)
+    expect(stripsCommand(item('command', 'c', { status: 'completed' }), undefined)).toBe(false)
+    expect(stripsCommand(running, [{ itemId: running.id } as BackgroundTask])).toBe(false)
+    expect(stripsCommand(item('reasoning', 'r'), undefined)).toBe(false)
   })
 })
 

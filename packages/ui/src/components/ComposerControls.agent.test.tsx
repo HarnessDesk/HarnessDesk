@@ -324,6 +324,7 @@ it('offers an agent installed on this Mac in the draft picker, and one Add start
     getSnapshot: () => snapshot,
     agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
     acpRegistry: vi.fn(async () => ({ agents: [] })),
+    checkRuntime: vi.fn(async () => {}),
     addAgent: vi.fn(async () => {
       publish({ ...snapshot, runtimes: [only, added] })
       return 'other'
@@ -365,6 +366,7 @@ it('leaves the draft on its agent and offers Add again when adding fails', async
     getSnapshot: () => snapshot,
     agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
     acpRegistry: vi.fn(async () => ({ agents: [] })),
+    checkRuntime: vi.fn(async () => {}),
     addAgent: vi.fn(async () => { throw new Error('Could not add Other') }),
     selectRuntime: vi.fn(async () => {}),
   } as unknown as AppStore
@@ -422,6 +424,7 @@ const conversationWithOffer = ({ holdRow = false }: { holdRow?: boolean } = {}) 
     getSnapshot: () => snapshot,
     agentCatalog: vi.fn(async () => [{ key: 'other', name: 'Other', available: true, requires: { found: true }, registered: false }]),
     acpRegistry: vi.fn(async () => ({ agents: [] })),
+    checkRuntime: vi.fn(async () => {}),
     // The host answers the register first; the new row arrives after, as runtime/added.
     addAgent: vi.fn(async () => { if (!holdRow) setTimeout(() => publish({ ...snapshot, runtimes: [current, added] }), 0); return 'other' }),
     selectRuntime: vi.fn(async () => {}),

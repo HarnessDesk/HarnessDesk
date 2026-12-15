@@ -600,6 +600,21 @@ it('Settings omits both mode controls even with an Editor preference', () => {
   expect(container.querySelector('[data-mode-switch]')).toBeNull()
 })
 
+it('New session works before any folder is chosen and opens the no-folder draft', () => {
+  mount({ workspace: null, worktrees: [] })
+  const newSessionBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((one) => one.textContent?.includes('New session'))!
+  expect(newSessionBtn.disabled).toBe(false)
+  expect(newSessionBtn.getAttribute('title')).toBe('Start a session with no folder')
+  act(() => newSessionBtn.click())
+  expect(newDraft).toHaveBeenCalledOnce()
+})
+
+it('New session waits only for the agent to be ready', () => {
+  mount({ workspace: null, worktrees: [], healthByRuntime: { [CLAUDE]: unavailableHealth, [CODEX]: unavailableHealth } })
+  const newSessionBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((one) => one.textContent?.includes('New session'))!
+  expect(newSessionBtn.disabled).toBe(true)
+})
+
 it('opens the same folder picker from Projects and the New session menu without a workspace', () => {
   const choose = vi.fn()
   mount({ workspace: null, worktrees: [] }, null, { onBrowseFolders: choose })

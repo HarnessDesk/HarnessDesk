@@ -2456,9 +2456,10 @@ of pitch, then `ConversationEmptySection` blocks — a `Rows` list at the copy
 measure with one `Row` per runtime (face, readiness `Chip` beside the name,
 one small secondary control: Sign in, Use or Add), the folder as a meta line
 with a **Change** link or one outline **Choose folder…** button, and three
-small secondary example buttons under a meta label. Only the draft's runtime
-earns a second line (**Runs your tasks.**, naming any runtime out of quota),
-as do a broken runtime's error and an offer's **Installed on this Mac.** While
+small secondary example buttons under a meta label. The draft's runtime is
+marked by an emphatic **Selected** chip beside its readiness chip, not by a
+second line (its hover names any runtime out of quota); only a broken
+runtime's error and an offer's **Installed on this Mac.** earn one. While
 nothing can run, the folder and examples give way to one meta line naming the
 moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), and Add
 reads **Add and use**. The sidebar has no global empty-state text. Projects retains its heading and

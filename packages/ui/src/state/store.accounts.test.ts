@@ -698,3 +698,17 @@ describe('an account read that fails (#1021)', () => {
     expect(store.getSnapshot().accountsByRuntime[ADDED]?.accounts).toHaveLength(1)
   })
 })
+
+it('checks one runtime just added: who is signed in, asked in the foreground, and its plan window', async () => {
+  const handlers = (store.transport as unknown as { handlers: { onNotification: (n: unknown) => void } }).handlers
+  handlers.onNotification({ method: 'sync', params: { sessions: [], runtimes: [{ id: 'primary', name: 'Primary', presentation: { name: 'Primary' } }, { id: ADDED, name: 'Agent', presentation: { name: 'Agent' }, capabilities: { account: true } }] } })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  vi.mocked(store.transport.request).mockClear()
+  answers['runtime/account'] = { accounts: [{ id: 'one', label: 'dev@example.com' }], signInMethods: [] }
+  answers['usage/refresh'] = []
+  await store.checkRuntime(ADDED)
+  expect(store.transport.request).toHaveBeenCalledWith('runtime/account', { runtime: ADDED }, expect.anything())
+  expect(store.transport.request).toHaveBeenCalledWith('usage/refresh', { runtime: ADDED })
+  expect(store.transport.request).not.toHaveBeenCalledWith('runtime/account', { runtime: runtimeId('primary') }, expect.anything())
+  expect(store.getSnapshot().accountsByRuntime[ADDED]?.accounts).toHaveLength(1)
+})

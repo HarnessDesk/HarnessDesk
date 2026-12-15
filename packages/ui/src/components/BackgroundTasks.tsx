@@ -216,7 +216,10 @@ const TaskCard = ({
     <article data-slot="task-card" data-state={task.state} className="flex flex-col gap-1">
       <PanelRow
         mark={<StateMark task={task} />}
-        title={done ? <Text role="row" ink="secondary">{task.label}</Text> : task.label}
+        /* A label too long for the card ends in an ellipsis, whole on hover:
+           as bare words in the row's flex line it was clipped mid-word. Its
+           own overflow lets it shrink inside that line. */
+        title={<Text role="row" truncate title={task.label} {...(done ? { ink: 'secondary' as const } : {})}>{task.label}</Text>}
         meta={meta}
         tooltip={taskTooltip(task)}
         trail={

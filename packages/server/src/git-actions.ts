@@ -9,6 +9,7 @@ import type { GitStoppedMerge } from '@harnessdesk/protocol'
 import { readGit } from './git-read.js'
 import { concluding, gitlinkPaths, mergeAttempt } from './git.js'
 import { withGitMutation } from './git-mutation.js'
+import { gitReason } from './git-reason.js'
 import { isRevisionName, isSha } from './git-revision.js'
 import { parsePorcelain } from './porcelain.js'
 
@@ -50,28 +51,8 @@ const git: GitRunner = async (root, args, timeout) => testRunner
 
 const NETWORK = 120_000
 
-/**
- * git's own reason, without the exec noise around it.
- *
- * Split on carriage returns as well as newlines: a verb that draws progress
- * overwrites its own line, so git's reason arrives as
- * `Rebasing (1/1)\rerror: could not apply …`. Reading whole lines only, that
- * one does not *start* with `error:` — and the fallback then reports
- * "Command failed: git -C /long/path rebase main", which tells a person the
- * command they did not type and nothing about what went wrong.
- */
-const plain = (error: unknown): string => {
-  const text = error instanceof Error ? error.message : String(error)
-  const lines = text
-    .split(/[\n\r]/)
-    .map((line) => line.trim())
-    .filter((line) => /^(error|fatal):/.test(line))
-    .map((line) => line.replace(/^(error|fatal):\s*/, ''))
-  return lines.length > 0 ? lines.join(' ') : (text.split('\n')[0] ?? text)
-}
-
 const fail = (doing: string, error: unknown): never => {
-  throw new Error(`${doing}: ${plain(error)}`)
+  throw new Error(`${doing}: ${gitReason(error)}`)
 }
 
 /**
@@ -768,7 +749,7 @@ export const rebase = async (root: string, onto: string): Promise<{ summary: str
         ? ` ${conflicts.length === 1 ? 'The file that clashed' : `The ${conflicts.length} files that clashed`}: ${conflicts.join(', ')}.`
         : ''
     throw new Error(
-      `The rebase onto ${onto} would not apply cleanly and was aborted; nothing changed.${named} (${plain(error)})`,
+      `The rebase onto ${onto} would not apply cleanly and was aborted; nothing changed.${named} (${gitReason(error)})`,
     )
   }
   return { summary: `Rebased onto ${onto}.` }

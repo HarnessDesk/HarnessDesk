@@ -62,7 +62,7 @@ const rig = () => {
     refreshTasks: vi.fn(), loadHistory: vi.fn(), resumeSession: vi.fn(), readSeatAgent: vi.fn(),
     seatRecord: vi.fn(async () => null), readSeatAttachments: vi.fn(async () => null), loadAccounts: vi.fn(),
     agentCatalog: vi.fn(async () => []), acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
-    addAgent: vi.fn(async () => null), openFrontDoor: vi.fn(), closeFrontDoor: vi.fn(),
+    addAgent: vi.fn(async () => null), checkRuntime: vi.fn(async () => {}), openFrontDoor: vi.fn(), closeFrontDoor: vi.fn(),
     flowCatalog: vi.fn(async () => []), agentsIn: vi.fn(async () => []), openGoal: vi.fn(),
     // Details asks which limits the conversation holds when it was announced none: this fixture has none to report.
     grantView: vi.fn(async () => null),

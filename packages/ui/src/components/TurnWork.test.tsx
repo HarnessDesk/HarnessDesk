@@ -446,6 +446,33 @@ it('waits on a command approval and describes running only after it is allowed',
 })
 
 
+it('leaves a running command to the command strip instead of saying it twice', () => {
+  const command: AgentItem = { id: itemId('commit-step'), type: 'command', origin: 'agent', cwd: '/work/storefront',
+    command: 'node -p "require(\'./package.json\').version"; git commit -m "Bump"', actions: [], status: 'inProgress' }
+  const turn: Turn = { id: turnId('strip-turn'), status: 'inProgress', items: [command] }
+  const key = sessionKey(runtimeId('fixture'), sessionId('session-one'))
+  const snapshot = { ...emptySnapshot(), activeSessionKey: key,
+    sessions: new Map([[key, { runtime: runtimeId('fixture'), id: sessionId('session-one'), cwd: '/work/storefront', createdAt: 1, updatedAt: 1,
+      status: { type: 'active' as const }, itemsLoaded: true, turns: [turn] }]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const draw = (commandStrip: boolean) => act(() => root.render(<StoreProvider store={store}>
+    <TurnWork turn={turn} work={[command]} root="/work/storefront" commandStrip={commandStrip} />
+  </StoreProvider>))
+  const live = () => container.querySelector('[data-slot="turn-work-live"]')
+  // Where no strip is drawn, the line still says the command.
+  draw(false)
+  expect(live()?.textContent).toContain('Running node -p')
+  // The strip lists it, with its clock: the line says nothing for it.
+  draw(true)
+  expect(live()).toBeNull()
+  expect(container.querySelector('[data-testid="turn-work"]')?.hasAttribute('data-running')).toBe(true)
+  // A command a background task took over is not in the strip, so the line says it.
+  const withTask = { ...snapshot, tasks: new Map([[key, [{ id: 'task-1', itemId: command.id, label: 'commit', kind: 'command', state: 'running' }]]]) }
+  const taskStore = { subscribe: () => () => {}, getSnapshot: () => withTask } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={taskStore}><TurnWork turn={turn} work={[command]} root="/work/storefront" commandStrip /></StoreProvider>))
+  expect(live()?.textContent).toContain('Running node -p')
+})
+
 it('an ACP permission waits in both the live line and its tool row, scoped by runtime', () => {
   const key = sessionKey(runtimeId('fixture'), sessionId('session-one'))
   const tool: AgentItem = { id: itemId('permission-tool'), type: 'toolCall', tool: 'bash', args: {command:'ls -la'},

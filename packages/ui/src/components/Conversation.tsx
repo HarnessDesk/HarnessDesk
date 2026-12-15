@@ -826,7 +826,7 @@ export const Conversation = ({
                       ))}
                     </div>
                   )}
-                  <TurnWork turn={turn} work={view.work} root={session.cwd} streamingItemId={streamingId} />
+                  <TurnWork turn={turn} work={view.work} root={session.cwd} streamingItemId={streamingId} commandStrip={workbench.navigation.current.kind === 'work'} />
                   {view.answer.length > 0 && (
                     <div data-turn={turn.id} data-part="answer">
                       {view.answer.map((item) => (

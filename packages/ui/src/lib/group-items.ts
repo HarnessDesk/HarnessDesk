@@ -377,7 +377,8 @@ export const describeGroup = (items: readonly AgentItem[]): string => {
       // A change that names no path is still a change; counting its paths
       // would drop it to nothing.
       if (item.changes.length === 0) {
-        counts.set('fileChange', (counts.get('fileChange') ?? 0) + 1)
+        // One still in flight names nothing yet and draws no row (`ItemView`).
+        if (item.status !== 'inProgress') counts.set('fileChange', (counts.get('fileChange') ?? 0) + 1)
         continue
       }
       for (const change of item.changes) paths.add(change.path)

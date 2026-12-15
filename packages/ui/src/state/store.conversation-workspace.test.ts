@@ -463,6 +463,17 @@ it('keeps "New session" in the open folder when it is not a worktree', () => {
   expect(draft).toHaveBeenCalledOnce()
 })
 
+it('"New session" with no folder chosen opens the no-folder draft, not a picker', () => {
+  Object.assign(store.getSnapshot(), { workspace: null, draftPlace: null })
+  const started = vi.spyOn(store, 'startSessionIn')
+  store.newProjectDraft()
+  expect(started).not.toHaveBeenCalled()
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+  expect(store.getSnapshot().workspace).toBeNull()
+  // No place: the first send lets the host make the chat's folder.
+  expect(store.getSnapshot().draftPlace).toBeNull()
+})
+
 it('lands in the project, not the worktree, after archiving the conversation in front', async () => {
   const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
   open = path => path === project.path ? project : { ...TREE, path }

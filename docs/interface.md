@@ -1443,8 +1443,10 @@ Until a conversation on this desk, archived ones included, has finished a
 turn, a new draft opens on a welcome instead: **Welcome to HarnessDesk**, one line on what the desk is
 for, and a list of runtimes. Each runtime on the desk shows its state and its
 one next move (Sign in, or Use for a ready one that is not the draft's); the
-draft's own says **Runs your tasks.** (or names the runtime that is out of
-quota); each runtime installed on this Mac is a row with **Add**. Below it, the
+draft's own carries a **Selected** chip on its name's line (its hover names
+any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
+an Add makes is asked at once, its chip reading **Checking…** until it answers
+Ready or the reason it cannot run. Below it, the
 folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
 README**) that fill the text box without sending. While no runtime can run, the

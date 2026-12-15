@@ -13,6 +13,7 @@ import type { GitWorktree, GitWorktreeCheckout, GitWorktreeInventory } from '@ha
 
 import { changes, mainEntryFolder, repositoryRoot, worktreeHome, WorktreeDirtyError, samePath } from './worktree.js'
 
+import { gitReason } from './git-reason.js'
 import { parsePorcelain } from './porcelain.js'
 import { isWithinPath } from './path-confinement.js'
 import { holdRoots, rootHeld } from './workspace.js'
@@ -69,23 +70,8 @@ const gitSaid = async (cwd: string, args: readonly string[]): Promise<string> =>
   return `${stdout}\n${stderr}`
 }
 
-/**
- * git's own reason, without the exec noise around it. Carriage returns split
- * too: a verb that draws progress overwrites its own line, and git's reason
- * then rides behind it — see the note on `plain` in `git-actions.ts`.
- */
-const plain = (error: unknown): string => {
-  const text = error instanceof Error ? error.message : String(error)
-  const lines = text
-    .split(/[\n\r]/)
-    .map((line) => line.trim())
-    .filter((line) => /^(error|fatal):/.test(line))
-    .map((line) => line.replace(/^(error|fatal):\s*/, ''))
-  return lines.length > 0 ? lines.join(' ') : (text.split('\n')[0] ?? text)
-}
-
 const fail = (doing: string, error: unknown): never => {
-  throw new Error(`${doing}: ${plain(error)}`)
+  throw new Error(`${doing}: ${gitReason(error)}`)
 }
 
 /**

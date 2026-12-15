@@ -5,7 +5,7 @@ import { allItems, currentTurn, unwrapGitCommand, type FileChangeItem, type Sess
 
 import { elapsedSince } from '../lib/clock'
 import { sanitizeText } from '../lib/sanitize'
-import { totalsByFile, type FileTotal } from '../lib/turn-view'
+import { stripsCommand, totalsByFile, type FileTotal } from '../lib/turn-view'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { CrossIcon, DiffIcon, GoalIcon, TerminalIcon } from './Icons'
 import styles from './SessionBars.module.css'
@@ -111,11 +111,6 @@ export const JobsBar = () => {
   const snapshot = useSnapshot()
   const [now, setNow] = useState(() => Date.now())
 
-  const backgrounded = useMemo(() => {
-    const tasks = key ? snapshot.tasks.get(key) : undefined
-    return new Set((tasks ?? []).map((task) => task.itemId).filter(Boolean))
-  }, [key, snapshot.tasks])
-
   const turnLive = Boolean(session && currentTurn(session)?.status === 'inProgress')
   /* After the turn, what it left running. Stop in the composer still answers
      for this work, and with nothing here a turn that had finished read as one
@@ -125,14 +120,14 @@ export const JobsBar = () => {
     ? []
     : (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running'), [key, snapshot.tasks, turnLive])
 
+  const tasks = key ? snapshot.tasks.get(key) : undefined
   const running = useMemo(() => {
     const turn = session ? currentTurn(session) : undefined
     if (!turn || turn.status !== 'inProgress') return []
     return turn.items.filter(
-      (item): item is Extract<typeof item, { type: 'command' }> =>
-        item.type === 'command' && item.status === 'inProgress' && !backgrounded.has(item.id),
+      (item): item is Extract<typeof item, { type: 'command' }> => stripsCommand(item, tasks),
     )
-  }, [backgrounded, session])
+  }, [tasks, session])
 
   // A command is held by whichever question names its item. An ACP agent asks
   // through a generic permission request that points at its tool call, so

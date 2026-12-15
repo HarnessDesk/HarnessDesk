@@ -3127,7 +3127,11 @@ One card of the right panel (docs/design.md).
 
 The header is the card's label, a disclosure when it folds, and its `value`
 — the summary a folded card still shows, so a glance down the panel reads
-every card's state without opening one. A card's rows keep their own 12px
+every card's state without opening one. The label is the card's name and
+keeps its words: in a narrow card the value gives way first (it shrinks far
+faster, and is whole on hover), and the label truncates only once the value
+has. "Background ta…" beside a whole "1 finished" read the wrong way round.
+A card's rows keep their own 12px
 edge, which is the card's side padding; the card adds the top and bottom.
 
 So everything in a card stands on that row edge through a part that knows

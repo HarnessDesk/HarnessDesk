@@ -39,9 +39,9 @@ afterEach(() => {
 // same object every read or the render never settles.
 const snapshot = emptySnapshot()
 
-const show = (changes: FileChangeItem['changes']): void => {
+const show = (changes: FileChangeItem['changes'], status = 'completed'): void => {
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
-  const item = { id: 'f1', type: 'fileChange', status: 'completed', changes } as unknown as AgentItem
+  const item = { id: 'f1', type: 'fileChange', status, changes } as unknown as AgentItem
   act(() => {
     root.render(
       <StoreProvider store={store}>
@@ -102,6 +102,72 @@ describe('the counts beside a changed file', () => {
     expect(container.textContent).toContain('src/a.ts')
     expect(container.textContent).toContain('src/b.ts')
     expect(container.querySelectorAll('[class*="_fileHeader_"]')).toHaveLength(2)
+  })
+})
+
+describe('an edit still in flight', () => {
+  it('draws nothing while it names no file yet, never "Edited 0 files +0 −0"', () => {
+    show([], 'inProgress')
+    expect(container.textContent).toBe('')
+  })
+
+  it('a finished change that names no path keeps its row, without a count of zero', () => {
+    show([])
+    expect(container.textContent).not.toMatch(/\b0 files\b/)
+    expect(container.textContent).toContain('files')
+    expect(container.querySelector('[data-slot="change-stats"]')).toBeNull()
+  })
+
+  it('names its file beside the spinner, with no "+0 −0" until counts exist', () => {
+    show([{ path: '/w/styles.css', kind: { type: 'update' }, diff: '' }], 'inProgress')
+    expect(container.textContent).toContain('styles.css')
+    expect(container.querySelector('[data-slot="change-stats"]')).toBeNull()
+    show([{ path: '/w/styles.css', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b\n' }], 'inProgress')
+    expect(texts('success')).toEqual(['+1'])
+  })
+})
+
+describe('which change opens on its diff', () => {
+  const header = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  const diffLines = () => container.querySelectorAll('table tr').length
+
+  it('a created file starts folded to its row: name, its count, a chevron', () => {
+    show([{ path: '/w/web/index.html', kind: { type: 'add' }, diff: '<!doctype html>\n<title>Shop</title>\n<main></main>\n' }])
+    expect(header().getAttribute('aria-expanded')).toBe('false')
+    expect(container.textContent).toContain('index.html')
+    expect(texts('success')).toEqual(['+3'])
+    expect(container.querySelector('[data-slot="disclosure-chevron"]')).not.toBeNull()
+    expect(diffLines()).toBe(0)
+    act(() => header().click())
+    expect(container.textContent).toContain('<title>Shop</title>')
+  })
+
+  it('an edit to an existing file still opens on its diff', () => {
+    show([{ path: '/w/src/app.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n' }])
+    expect(header().getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('const a = 2')
+  })
+})
+
+describe('a write tool call still in flight', () => {
+  const showCall = (status: string, content: string): void => {
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    const item = { id: 't1', type: 'toolCall', tool: 'Write', status, source: { kind: 'builtin' }, args: { file_path: '/w/styles.css', content } } as unknown as AgentItem
+    act(() => {
+      root.render(
+        <StoreProvider store={store}>
+          <ItemView item={item} root="/w" />
+        </StoreProvider>,
+      )
+    })
+  }
+
+  it('shows no "+0 −0" while its content has not arrived, and its counts once they have', () => {
+    showCall('inProgress', '')
+    expect(container.textContent).toContain('styles.css')
+    expect(container.querySelector('[data-slot="change-stats"]')).toBeNull()
+    showCall('completed', 'body { color: red }\n')
+    expect(texts('success')).toEqual(['+1'])
   })
 })
 

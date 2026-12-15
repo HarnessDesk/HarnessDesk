@@ -256,12 +256,35 @@ describe('an opened tool step', () => {
   })
 
   it('draws a two-line Write with one marker, not a second + in the file text', () => {
-    render(call({
+    open(call({
       tool: 'Write /w/src/new.ts',
       args: { file_path: '/w/src/new.ts', content: 'export const one = 1\nexport const two = 2' },
     }))
 
     expect(diffText()).toEqual(['export const one = 1', 'export const two = 2'])
+  })
+
+  it('folds a written (new) file to its row, counts and all, until opened', () => {
+    render(call({
+      tool: 'Write /w/src/new.ts',
+      args: { file_path: '/w/src/new.ts', content: 'export const one = 1\nexport const two = 2' },
+    }))
+    const header = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(header().getAttribute('aria-expanded')).toBe('false')
+    expect(diffText()).toEqual([])
+    expect(container.querySelector('[data-slot="change-stats"]')?.textContent).toContain('+2')
+    act(() => header().click())
+    expect(diffText()).toEqual(['export const one = 1', 'export const two = 2'])
+  })
+
+  it('opens an edit to an existing file on its diff, as before', () => {
+    const header = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    render(call({
+      tool: 'Edit',
+      args: { file_path: '/w/src/app.ts', old_string: 'const oldName = true', new_string: 'const newName = true' },
+    }))
+    expect(header().getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('const newName = true')
   })
 
   it('draws a successful file edit as its diff, without raw arguments or the model-facing reply', () => {

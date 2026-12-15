@@ -140,6 +140,10 @@ describe('describeGroup', () => {
     expect(describeGroup([plan('p1', [{ content: 'a', status: 'pending' }]), item('toolCall', 't1'), plan('p2', [])])).toBe('Called 1 tool, updated the plan')
   })
 
+  test('an edit still in flight that names no file is not counted', () => {
+    expect(describeGroup([item('command', 'c1'), item('fileChange', 'f1', 'inProgress')])).toBe('Ran 1 command')
+  })
+
   test('singulars read correctly', () => {
     expect(describeGroup([item('toolCall', 't1')])).toBe('Called 1 tool')
   })

@@ -106,6 +106,42 @@ const seedRemote = async (): Promise<{ origin: string; work: string }> => {
   return { origin, work }
 }
 
+// -------------------------------------------------------------- refusals
+
+test('a merge over untracked files says which files and what to do, not just the colon', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'side')
+  for (const name of ['one.txt', 'two.txt', 'three.txt']) await writeFile(join(dir, name), `${name} on side\n`)
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'side files')
+  await git(dir, 'checkout', '-q', 'main')
+  for (const name of ['one.txt', 'two.txt', 'three.txt']) await writeFile(join(dir, name), `${name} here, untracked\n`)
+  await assert.rejects(merge(dir, 'side'), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /^Could not merge side: The following untracked working tree files would be overwritten by merge: /)
+    assert.match(error.message, /one\.txt/)
+    assert.match(error.message, /three\.txt/)
+    assert.match(error.message, /Move, commit or delete those files in the checkout being merged into, then merge again\.$/)
+    return true
+  })
+  // Refused, not half-done: the files are as they were.
+  assert.equal(await readFile(join(dir, 'one.txt'), 'utf8'), 'one.txt here, untracked\n')
+})
+
+test('a merge over local changes names the file and what to do', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'side')
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nside\n')
+  await git(dir, 'commit', '-qam', 'side edit')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\nmine, uncommitted\n')
+  await assert.rejects(merge(dir, 'side'), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /Your local changes to the following files would be overwritten by merge: a\.txt\. Commit or stash those changes in the checkout being merged into, then merge again\.$/)
+    return true
+  })
+})
+
 // ------------------------------------------------------------------- commit
 
 test('commitAll with paths commits exactly those files, untracked included', async () => {

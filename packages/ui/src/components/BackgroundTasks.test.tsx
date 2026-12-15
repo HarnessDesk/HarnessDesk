@@ -285,6 +285,17 @@ it('keeps a finished task name at the compact name weight', () => {
 })
 
 
+it('ends a long task name in an ellipsis and keeps it whole on hover, running or finished', () => {
+  const name = 'install React and the router, then start the dev server on its own port'
+  mount([running('t1', name), done('t2', name)])
+  const names = [...container.querySelectorAll<HTMLElement>('[data-slot="task-card"] [data-slot="inspector-row"] [title]')].filter(node => node.textContent === name)
+  expect(names).toHaveLength(2)
+  for (const node of names) {
+    expect(node.getAttribute('title')).toBe(name)
+    expect(node.className).toContain('truncate')
+  }
+})
+
 it('omits an unsupported optional card before paint, including after a conversation switch', async () => {
   const frames: string[] = []
   const inspect = () => { frames.push(container.textContent ?? '') }

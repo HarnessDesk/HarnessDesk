@@ -904,9 +904,14 @@ const FileChange = ({ item, root }: { item: FileChangeItem; root?: string }) => 
   )
   const only = item.changes.length === 1 ? item.changes[0] : undefined
   const created = item.changes.length > 0 && item.changes.every((change) => change.kind.type === 'add')
+  // A change that names no path is still one the agent reported, so it keeps
+  // its row — but never as "0 files" (`ItemView` drops one still in flight).
   const target = only
     ? fileLabel(only.path, root, labels)
-    : `${item.changes.length} files`
+    : item.changes.length === 0 ? 'files' : `${item.changes.length} files`
+  // Counts are shown once there are some: a write still in flight has none
+  // yet, and "+0 −0" beside its spinner read as a write of nothing.
+  const counted = item.changes.length > 0 && !(item.status === 'inProgress' && totals.added === 0 && totals.removed === 0)
 
   const said = toolSentence(created ? 'write' : 'edit', EMPTY_SENTENCES, {
     kind: created ? 'write' : 'edit',
@@ -919,11 +924,14 @@ const FileChange = ({ item, root }: { item: FileChangeItem; root?: string }) => 
       title={waiting ? `Wants to ${action}` : item.status === 'declined' ? `Declined to ${action}` : said}
       hoverTitle={only ? relativeTo(only.path, root) : undefined}
       meta={
-        waiting || item.status === 'declined' ? undefined : <ChangeStats added={totals.added} removed={totals.removed} />
+        waiting || item.status === 'declined' || !counted ? undefined : <ChangeStats added={totals.added} removed={totals.removed} />
       }
       status={waiting ? undefined : item.status}
       stopped={useStopped(item.id)}
-      defaultOpen={item.changes.length === 1}
+      /* One edited file opens on its diff. A created file starts folded to
+         its row ("Created index.html +20 ›"): its diff is the whole file,
+         and a first build of a dozen of them buried the agent's words. */
+      defaultOpen={item.changes.length === 1 && !created}
       bareBody
     >
       {only ? (
@@ -1307,7 +1315,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   const argument = !described && !detail ? headlineArg(item.args, root) : null
   const headline = argument && !label.includes(argument.split('/').pop() ?? argument) ? argument : null
   const change = verb === 'fileChange' ? editOf(item) : null
-  const counts = change ? countFileChange(change) : null
+  const counted = change ? countFileChange(change) : null
+  // An edit in flight shows its name and its spinner; "+0 −0" waits for counts.
+  const counts = counted && !(item.status === 'inProgress' && counted.added === 0 && counted.removed === 0) ? counted : null
   const Icon = plans ? PlanIcon : VERB_ICON[verb]
   const readsInFull =
     detail?.kind === 'read' && record !== null && Object.keys(record).every((key) => PATH_KEYS.includes(key))
@@ -1342,7 +1352,8 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       }
       status={waiting ? undefined : effectiveItemStatus(item)}
       stopped={useStopped(item.id)}
-      defaultOpen={Boolean(change) || item.status === 'inProgress'}
+      // A written (new) file folds as `FileChange` folds one; an edit opens on its diff.
+      defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress'}
       bareBody={Boolean(change) || Boolean(command) || recordsCommand}
     >
       {bodyEmpty ? null : (<>
@@ -1652,7 +1663,9 @@ export const ItemView = ({
       case 'command':
         return <Command item={item} root={root} />
       case 'fileChange':
-        return <FileChange item={item} root={root} />
+        // An edit that names no file yet is not a step to show: it drew
+        // "Edited 0 files +0 −0" under a spinner until its files arrived.
+        return item.changes.length === 0 && item.status === 'inProgress' ? null : <FileChange item={item} root={root} />
       case 'toolCall':
         return bareToolName(item.tool) === 'ask_agent' ? <AskAgentCall item={item} /> : <ToolCall item={item} root={root} />
       case 'subagent':

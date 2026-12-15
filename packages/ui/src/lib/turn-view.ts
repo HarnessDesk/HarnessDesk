@@ -1,5 +1,5 @@
 import { cutOffByStop, effectiveItemStatus, formatWorkDuration, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
-import type { AgentItem, FileChange, Turn } from '@harnessdesk/protocol'
+import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
 import { browserDoing, isBrowserCall } from './browser-stretch'
@@ -478,6 +478,15 @@ export const shellWrittenPaths = (turn: Turn, dirty: readonly string[], root: st
 }
 
 /**
+ * Whether the conversation's command strip (`JobsBar`) lists this item: a
+ * command still running that no background task points at. The turn's live
+ * line asks the same question, so it never says a command the strip already
+ * shows.
+ */
+export const stripsCommand = (item: AgentItem, tasks: readonly BackgroundTask[] | undefined): boolean =>
+  item.type === 'command' && item.status === 'inProgress' && !(tasks ?? []).some((task) => task.itemId === item.id)
+
+/**
  * What the agent is doing right now, for the live line under "Working for".
  *
  * `writing` says whether text is arriving this second (the turn's last item
@@ -485,11 +494,21 @@ export const shellWrittenPaths = (turn: Turn, dirty: readonly string[], root: st
  * no step is in progress, the agent is between steps — a model at a high
  * effort spends a minute there with nothing to stream — and that is
  * "Thinking", never a blank line that reads as a hang.
+ *
+ * `shownElsewhere` names a running step another surface already says, with
+ * its own clock: the conversation's command strip ("1 command running in
+ * this turn") lists every command running in the turn. The line says nothing
+ * for that step rather than the same command a second time, cut mid-flag.
  */
-export const liveActivity = (work: readonly AgentItem[], { writing = true }: { readonly writing?: boolean } = {}): string | null => {
+export const liveActivity = (work: readonly AgentItem[], { writing = true, shownElsewhere }: {
+  readonly writing?: boolean
+  readonly shownElsewhere?: (item: AgentItem) => boolean
+} = {}): string | null => {
   for (let index = work.length - 1; index >= 0; index -= 1) {
     const item = work[index] as AgentItem
-    if ('status' in item && item.status === 'inProgress') return activityLabel(item)
+    // An edit that names no file yet has nothing to say ("Editing 0 files").
+    if (item.type === 'fileChange' && item.changes.length === 0) continue
+    if ('status' in item && item.status === 'inProgress') return shownElsewhere?.(item) ? null : activityLabel(item)
   }
   const last = work[work.length - 1]
   if (last?.type === 'reasoning') return isSilentReasoning(last) ? 'Thinking' : (last.summary[0] ?? 'Thinking')
@@ -505,6 +524,7 @@ export const liveActivity = (work: readonly AgentItem[], { writing = true }: { r
 export const liveActivitySince = (work: readonly AgentItem[]): number | undefined => {
   for (let index = work.length - 1; index >= 0; index -= 1) {
     const item = work[index] as AgentItem
+    if (item.type === 'fileChange' && item.changes.length === 0) continue
     if ('status' in item && item.status === 'inProgress') return item.startedAt
   }
   const last = work[work.length - 1]
@@ -527,7 +547,8 @@ export const activityLabel = (item: AgentItem): string => {
       return isBrowserCall(item) ? browserDoing(item) : tool
     }
     case 'fileChange':
-      return item.changes.length === 1 ? `Editing ${item.changes[0]?.path.split('/').pop() ?? 'a file'}` : `Editing ${item.changes.length} files`
+      return item.changes.length === 0 ? 'Editing files'
+        : item.changes.length === 1 ? `Editing ${item.changes[0]?.path.split('/').pop() ?? 'a file'}` : `Editing ${item.changes.length} files`
     case 'webSearch':
       return `Searching the web for ${item.query}`
     case 'subagent':

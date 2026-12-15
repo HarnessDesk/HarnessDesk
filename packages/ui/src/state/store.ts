@@ -3570,6 +3570,16 @@ export class AppStore {
     void this.refreshRuntime({ background: background || runtime !== this.#snapshot.activeRuntime })
   }
 
+  /**
+   * Asks one runtime now what the desk asks every runtime when it connects:
+   * who is signed in (a foreground read, which may start the agent) and its
+   * plan window. For a runtime just added, so it settles to Ready or to the
+   * real reason instead of sitting at "Not checked yet" until a first send.
+   */
+  async checkRuntime(id: RuntimeId): Promise<void> {
+    await Promise.all([this.#askAccounts([id], false), this.refreshUsage(id)])
+  }
+
   /** Explicitly start and read one retained account, without changing selection. */
   async checkAccount(id: RuntimeId): Promise<void> {
     const owner = this.#snapshot.runtimes.find(runtime => runtime.id === id)

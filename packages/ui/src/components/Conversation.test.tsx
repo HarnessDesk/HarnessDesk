@@ -136,6 +136,7 @@ const rig = (
     agentCatalog: vi.fn(async () => []),
     acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null),
+    checkRuntime: vi.fn(async () => {}),
     // The front door the ready empty pane opens, once its own project (this
     // session's folder) is known — an empty catalogue is enough to mount it.
     openFrontDoor: vi.fn(),
@@ -1873,7 +1874,12 @@ describe('the first-run welcome (#2346)', () => {
     expect(container.textContent).not.toContain('What should we build?')
     const rows = container.querySelector('[aria-label="Runtimes"]')!
     expect(rows.textContent).toContain('Codex')
-    expect(rows.textContent).toContain('Runs your tasks.')
+    // The draft's runtime is marked on its name's line, with no sentence under it (rule 9).
+    expect(rows.textContent).not.toContain('Runs your tasks')
+    const codexRow = [...rows.querySelectorAll<HTMLElement>('[data-slot="row"]')].find(row => row.textContent?.includes('Codex'))!
+    const selected = [...codexRow.querySelectorAll<HTMLElement>('[data-slot="chip"]')].find(chip => chip.textContent === 'Selected')!
+    expect(selected.getAttribute('title')).toBe('Codex runs your tasks.')
+    expect(codexRow.querySelector('[data-slot="row-desc"]')).toBeNull()
     // The offer is a row of the list, not the strip below the pane.
     expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
     // Add read as installing (blind test round 26); its hover says it is not.
@@ -1882,6 +1888,41 @@ describe('the first-run welcome (#2346)', () => {
     await act(async () => rows.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
     expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
     expect(welcome()?.textContent).toContain('Working in repo')
+  })
+
+  it('checks a runtime as soon as Add makes it, and says so until it answers', async () => {
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
+    vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
+    let current = store.getSnapshot()
+    const listeners = new Set<() => void>()
+    const publish = (next: Partial<AppSnapshot>) => act(() => {
+      current = { ...current, ...next }
+      for (const listener of listeners) listener()
+    })
+    Object.assign(store, {
+      getSnapshot: () => current,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+    })
+    let answer!: () => void
+    vi.mocked(store.checkRuntime).mockReturnValue(new Promise<void>(resolve => { answer = resolve }))
+    vi.mocked(store.addAgent).mockImplementation(async ({ template }) => {
+      // The host's runtime/added lands before the register call answers.
+      current = { ...current, runtimes: [...current.runtimes, { id: runtimeId(template!), name: 'Beta', presentation: { name: 'Beta' }, capabilities: { account: true } } as unknown as AppSnapshot['runtimes'][number]] }
+      for (const listener of listeners) listener()
+      return runtimeId(template!)
+    })
+    render(store, null)
+    await act(async () => {})
+    const rows = () => container.querySelector('[aria-label="Runtimes"]')!
+    await act(async () => rows().querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
+    expect(store.checkRuntime).toHaveBeenCalledWith('beta')
+    const beta = () => [...rows().querySelectorAll<HTMLElement>('[data-slot="chip"]')].find(chip => chip.closest('[data-slot="row"]')?.textContent?.includes('Beta'))
+    expect(beta()?.textContent).toBe('Checking…')
+    // The answer settles the row on what the runtime said, not on the probe.
+    publish({ accountsByRuntime: { ...current.accountsByRuntime, [runtimeId('beta')]: { accounts: [], signInMethods: [] } } })
+    expect(beta()?.textContent).toBe('Sign in needed')
+    await act(async () => answer())
+    expect(beta()?.textContent).toBe('Sign in needed')
   })
 
   it('uses the installed template’s brand on a first-run offer', async () => {
@@ -2035,7 +2076,10 @@ describe('the first-run welcome (#2346)', () => {
     store.selectRuntime = vi.fn(async () => {})
     render(store, null)
     await act(async () => {})
-    expect(welcome()?.textContent).toContain('Runs your tasks while Codex is out of quota.')
+    const selected = [...welcome()!.querySelectorAll<HTMLElement>('[data-slot="chip"]')].find(chip => chip.textContent === 'Selected')!
+    expect(selected.closest('[data-slot="row"]')?.textContent).toContain('Beta')
+    expect(selected.getAttribute('title')).toBe('Beta runs your tasks while Codex is out of quota.')
+    expect(welcome()?.textContent).not.toContain('Runs your tasks')
     expect(welcome()?.textContent).toContain('Limit reached')
   })
 })

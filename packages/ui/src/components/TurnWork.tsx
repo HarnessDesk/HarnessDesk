@@ -18,7 +18,7 @@ import { planOf, turnPlan } from '../lib/todos'
 import { useFindReveal } from '../lib/transcript-find'
 import { useWriting } from '../lib/use-writing'
 import { elapsedSince } from '../lib/clock'
-import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince } from '../lib/turn-view'
+import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince, stripsCommand } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope, StoppedStepsScope } from './Items'
 import { StepGroup } from './StepGroup'
 import { BrowserStretch } from './BrowserStretch'
@@ -111,12 +111,19 @@ export const TurnWork = ({
   work,
   root,
   streamingItemId,
+  commandStrip = false,
 }: {
   turn: Turn
   work: readonly AgentItem[]
   root: string
   /** The item currently streaming text, if any, so its caret shows. */
   streamingItemId?: string | null
+  /**
+   * The conversation's command strip (`JobsBar`) is on screen below this
+   * turn, listing each command running in it. The live line then leaves such
+   * a command to the strip instead of saying it twice.
+   */
+  commandStrip?: boolean
 }) => {
   const snapshot = useSnapshot()
   const key = useSessionKey()
@@ -152,7 +159,11 @@ export const TurnWork = ({
   // step in progress, is the agent thinking between steps — including a
   // pause after a message it has finished.
   const writing = useWriting(running ? turn.items[turn.items.length - 1] : undefined)
-  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing }) : null
+  // The strip's own rule (`stripsCommand`): a running command of this turn
+  // that no background task has taken over.
+  const tasks = key ? snapshot.tasks.get(key) : undefined
+  const shownElsewhere = commandStrip ? (item: AgentItem) => stripsCommand(item, tasks) : undefined
+  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing, ...(shownElsewhere ? { shownElsewhere } : {}) }) : null
   // A hook, so before the early return below: hooks run in the same order
   // on every render.
   // From the whole turn, not the fold: an answer streamed after the last step
