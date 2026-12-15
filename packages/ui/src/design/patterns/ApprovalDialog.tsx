@@ -21,7 +21,8 @@ export type ApprovalDialogAction = {
   icon?: ReactNode
   disabled?: boolean
   pending?: boolean
-  shortcut: number
+  /** Absent for an action that has no number key, such as one that opens a field. */
+  shortcut?: number
   placement: 'safe' | 'proceed'
   tone?: 'default' | 'destructive'
   onSelect: () => void
@@ -256,6 +257,6 @@ const Action = ({ action, variant, size }: {
   >
     {action.icon}
     {action.label}
-    <Keycap aria-hidden="true" className={styles.shortcut}>{action.shortcut}</Keycap>
+    {action.shortcut !== undefined && <Keycap aria-hidden="true" className={styles.shortcut}>{action.shortcut}</Keycap>}
   </Button>
 )
