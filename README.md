@@ -57,9 +57,9 @@
 
 Codex, Claude Code, Cursor, Gemini CLI and the rest open in the same window, grouped by project, each still signed in with its own account.
 
-- **Switch agent, keep the chat.** Move a running chat to another agent, start fresh beside it, or bring its work into a new chat. The next agent gets a handoff you can read before it goes. [Docs →](docs/interface.md#the-composer)
+- **Switch agent, keep the chat.** Move a chat to another agent between turns, start fresh beside it, or bring its work into a new chat. The next agent gets a handoff you can read. [Docs →](docs/interface.md#the-composer)
 - **Local or a worktree.** Work in the project folder itself, or give a chat its own worktree and merge it back when you choose.
-- **Permissions you can read.** Each chat names its permission level, and a careful level you pick carries to the project's next chat.
+- **Permissions you can read.** Each chat names its permission level, and a careful level you pick becomes that agent's starting level for its next chat.
 - **A folder of repositories is one project.** Changes lists each repository, and one commit message covers them all.
 - **Notes on the diff.** Pick lines in Changes, pin a note to them, and send it straight to the agent.
 
@@ -110,7 +110,7 @@ Pair a phone in Settings › Mobile by scanning a code. From the phone you can:
 
 - **Follow a conversation as it works**, with its steps, output and answer arriving as they happen.
 - **Answer an agent's request.** A plain request, such as reading files or running the project's own tests, can be allowed straight from the notification; anything that deserves a closer look opens its card, and the desk checks every answer itself.
-- **Use this Mac's apps.** Open a window on the phone, reshaped to its screen, and tap, type and scroll in it. The first thing it is for: finishing a sign-in in the desk's browser while you are away from it.
+- **Use this Mac's apps.** Open a window on the phone, reshaped to its screen, and tap, type and scroll in it. The first thing it is for: finishing a sign-in in a browser on the Mac while you are away from it.
 
 <p align="center">
   <picture>
@@ -119,7 +119,7 @@ Pair a phone in Settings › Mobile by scanning a code. From the phone you can:
   </picture>
 </p>
 
-Mobile is off until you turn it on, and each phone needs its own permission to use apps. A phone on the same network pairs without an account; signing in to a HarnessDesk account lets it reach the desk from anywhere through an end-to-end encrypted relay. [Phone and apps →](docs/phone-screen.md) · [What is hosted →](docs/open-and-hosted.md)
+Mobile is off until you turn it on, and each phone needs its own permission to use apps. Using apps from a phone needs macOS 14, with Screen Recording and Accessibility allowed on the Mac. A phone on the same network pairs without an account; signing in to a HarnessDesk account lets it reach the desk from anywhere through an end-to-end encrypted relay. [Phone and apps →](docs/phone-screen.md) · [What is hosted →](docs/open-and-hosted.md)
 
 ## Agents that can see and click
 
