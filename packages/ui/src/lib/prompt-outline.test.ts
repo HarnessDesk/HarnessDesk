@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { itemId, turnId, type Turn } from '@harnessdesk/protocol'
 
-import { neighbourPrompt, OUTLINE_MIN, promptOutline, showsOutline } from './prompt-outline'
+import { LINE_MAX, neighbourPrompt, OUTLINE_MIN, promptOutline, showsOutline } from './prompt-outline'
 
 const turn = (id: string, text: string | null, startedAt?: number): Turn => ({
   id: turnId(id),
@@ -37,8 +37,22 @@ describe('promptOutline', () => {
     expect(promptOutline([only])[0]?.firstLine).toBe('README.md')
   })
 
-  it('cuts a very long first line', () => {
-    expect(promptOutline([turn('t1', 'x'.repeat(500))])[0]!.firstLine.length).toBeLessThanOrEqual(200)
+  it('cuts a long first line at a word with an ellipsis, and leaves a short one alone', () => {
+    const long = promptOutline([turn('t1', `${'word '.repeat(60)}end`)])[0]!.firstLine
+    expect(long.endsWith('…')).toBe(true)
+    expect(long.length).toBeLessThanOrEqual(LINE_MAX + 1)
+    expect(long).not.toMatch(/\s…$/)
+    expect(promptOutline([turn('t1', 'x'.repeat(500))])[0]!.firstLine.length).toBe(LINE_MAX + 1)
+    expect(promptOutline([turn('t1', 'short')])[0]!.firstLine).toBe('short')
+  })
+
+  it('lists only a message the transcript renders as the turn\'s prompt', () => {
+    // A user message that comes after the work started is not the prompt.
+    const late: Turn = { id: turnId('t1'), status: 'completed', items: [
+      { id: itemId('c'), type: 'command', command: 'ls', cwd: '/r', origin: 'agent', status: 'completed', actions: [], output: '', exitCode: 0 },
+      { id: itemId('u'), type: 'userMessage', content: [{ type: 'text', text: 'steer' }] },
+    ] } as unknown as Turn
+    expect(promptOutline([late])).toEqual([])
   })
 })
 

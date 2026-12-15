@@ -249,6 +249,6 @@ describe('stepping between the messages you sent', () => {
   it('is the window\'s only outside a text field', () => {
     expect(row('prompt-previous').outsideFields).toBe(true)
     expect(row('prompt-next').outsideFields).toBe(true)
-    expect(appSource).toMatch(/shortcut\.outsideFields && inTextField\(event\.target\)\) return/)
+    expect(appSource).toMatch(/!answersAt\(shortcut, event\.target\)\) return/)
   })
 })

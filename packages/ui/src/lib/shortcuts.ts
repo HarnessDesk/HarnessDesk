@@ -154,6 +154,10 @@ export const inTextField = (target: EventTarget | null): boolean =>
   && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable
     || target.closest('[contenteditable]:not([contenteditable="false"])') !== null)
 
+/** Whether the window answers this chord where it was typed. */
+export const answersAt = (shortcut: Shortcut, target: EventTarget | null): boolean =>
+  !(shortcut.outsideFields && inTextField(target))
+
 /** One part per keycap: modifier glyphs and a whole named key. */
 export const chordParts = (shortcut: Shortcut): readonly string[] => {
   const named: Readonly<Record<string, string>> = { enter: '↵', arrowup: '↑', arrowdown: '↓' }

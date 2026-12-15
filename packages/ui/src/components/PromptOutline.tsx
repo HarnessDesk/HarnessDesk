@@ -55,6 +55,9 @@ export const usePromptSteps = ({ scroll, turns, active, jump }: {
 }): void => {
   const latest = useRef({ turns, active, jump })
   latest.current = { turns, active, jump }
+  // The last message stepped to: near the end of the scroll it cannot reach the
+  // top, and would otherwise be the next message again, and again.
+  const lastStep = useRef<string | null>(null)
   useEffect(() => {
     const onStep = (event: Event): void => {
       const now = latest.current
@@ -67,8 +70,11 @@ export const usePromptSteps = ({ scroll, turns, active, jump }: {
         const found = promptElement(element, entry.turnId)
         return found ? [{ turnId: entry.turnId, top: found.getBoundingClientRect().top - edge }] : []
       })
-      const target = neighbourPrompt(tops, direction)
-      if (target) now.jump(target)
+      const atEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - 1
+      const from = lastStep.current === null ? -1 : tops.findIndex(one => one.turnId === lastStep.current)
+      const ahead = direction === 'next' && atEnd && from >= 0 ? tops.slice(from + 1) : tops
+      const target = neighbourPrompt(ahead, direction)
+      if (target) { lastStep.current = target; now.jump(target) }
     }
     window.addEventListener(PROMPT_STEP_EVENT, onStep)
     return () => window.removeEventListener(PROMPT_STEP_EVENT, onStep)

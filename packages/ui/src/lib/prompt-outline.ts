@@ -1,5 +1,7 @@
 import { typedUserText, type Turn } from '@harnessdesk/protocol'
 
+import { splitTurn } from './turn-view'
+
 /**
  * The person's own messages in a conversation, as a list to jump along.
  *
@@ -18,21 +20,30 @@ export interface OutlineEntry {
 /** Fewer messages than this and scrolling is as quick as a list. */
 export const OUTLINE_MIN = 6
 
-/** A first line is truncated on screen; this only keeps a pasted wall of text from being carried. */
-const LINE_MAX = 200
+/** A first line longer than this is cut at a word and ends in an ellipsis. */
+export const LINE_MAX = 100
+
+const cut = (line: string): string => {
+  if (line.length <= LINE_MAX) return line
+  const head = line.slice(0, LINE_MAX)
+  const space = head.lastIndexOf(' ')
+  return `${(space > LINE_MAX / 2 ? head.slice(0, space) : head).trimEnd()}…`
+}
 
 /** Within this many pixels of the top, a message is the one the reader is on. */
 const SLACK = 8
 
 const firstLineOf = (turn: Turn): string => {
-  for (const item of turn.items) {
+  // Only what the transcript renders as the turn's prompt carries the anchor a
+  // jump scrolls to, so only that can be listed.
+  for (const item of splitTurn(turn).prompt) {
     if (item.type !== 'userMessage') continue
     const words = item.content
       .map(part => part.type === 'text' ? typedUserText([part]) : part.type === 'mention' || part.type === 'skill' ? part.name : '')
       .filter(Boolean)
       .join(' ')
     const line = words.split('\n').map(one => one.trim()).find(Boolean)
-    if (line) return line.slice(0, LINE_MAX)
+    if (line) return cut(line)
   }
   return ''
 }
@@ -41,7 +52,7 @@ export const promptOutline = (turns: readonly Turn[]): readonly OutlineEntry[] =
   turns.flatMap(turn => {
     const firstLine = firstLineOf(turn)
     if (!firstLine) return []
-    const user = turn.items.find(item => item.type === 'userMessage')
+    const user = splitTurn(turn).prompt.find(item => item.type === 'userMessage')
     return [{ turnId: turn.id, firstLine, at: turn.startedAt ?? user?.startedAt ?? undefined }]
   })
 

@@ -18,7 +18,7 @@ import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
 import { conversationAt, stepConversation } from '../lib/conversation-order'
-import { inTextField, shortcutFor } from '../lib/shortcuts'
+import { answersAt, shortcutFor } from '../lib/shortcuts'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { PROMPT_STEP_EVENT } from '../lib/prompt-outline'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
@@ -453,7 +453,7 @@ export const App = () => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const shortcut = shortcutFor(event)
       if (!shortcut) return
-      if (shortcut.outsideFields && inTextField(event.target)) return
+      if (!answersAt(shortcut, event.target)) return
       if (shortcut.action === 'ask-in-chat') {
         if (requestAskInChat()) event.preventDefault()
         return

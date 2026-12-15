@@ -47,7 +47,7 @@ const session = (asked: number): Session => ({
 } as unknown as Session)
 
 const rig = (asked: number) => {
-  const snapshot = {
+  let snapshot = {
     ...emptySnapshot(),
     status: 'open',
     workspace: { path: '/repo', name: 'repo', lastOpenedAt: 1 },
@@ -55,8 +55,17 @@ const rig = (asked: number) => {
     sessions: new Map([[KEY, session(asked)], [OTHER, { ...session(asked), id: sessionId('s-2') }]]),
     activeSessionKey: KEY,
   } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
   return {
-    subscribe: () => () => {}, getSnapshot: () => snapshot, workSubject: () => `session:${KEY}`,
+    /** Streams a word into the last answer, as an agent writing would. */
+    stream: () => {
+      const current = snapshot.sessions.get(KEY)!
+      const turns = current.turns.map((one, index) => index === current.turns.length - 1
+        ? { ...one, items: [...one.items, { id: itemId(`s-${Math.random()}`), type: 'assistantMessage', text: 'more words' }] } : one)
+      snapshot = { ...snapshot, sessions: new Map(snapshot.sessions).set(KEY, { ...current, turns } as Session) } as AppSnapshot
+      listeners.forEach(one => one())
+    },
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }, getSnapshot: () => snapshot, workSubject: () => `session:${KEY}`,
     refreshWorkspaceGit: vi.fn(async () => {}), send: vi.fn(), setOption: vi.fn(), notice: vi.fn(),
     refreshTasks: vi.fn(), loadHistory: vi.fn(), resumeSession: vi.fn(), readSeatAgent: vi.fn(),
     seatRecord: vi.fn(async () => null), readSeatAttachments: vi.fn(async () => null), loadAccounts: vi.fn(),
@@ -67,10 +76,10 @@ const rig = (asked: number) => {
     grantView: vi.fn(async () => null),
     // Details reads the project's saved run command.
     transport: { request: vi.fn(async () => ({ commands: [] })) },
-  } as unknown as AppStore
+  } as unknown as AppStore & { stream: () => void }
 }
 
-const render = (store: AppStore, keyboardHere: boolean | null = true, key = KEY): void => {
+const render = (store: AppStore & { stream?: () => void }, keyboardHere: boolean | null = true, key = KEY): void => {
   act(() => {
     root.render(
       <StoreProvider store={store}>
@@ -164,4 +173,35 @@ it('does nothing at either end, and nothing when the keyboard is in another pane
   layOut(3)
   step('next')
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+})
+
+const jumpToLatest = () => [...container.querySelectorAll('button')].some(one => one.textContent === 'Jump to latest')
+
+it('releases auto-follow when a message is chosen, and a streaming update then moves nothing', () => {
+  const store = rig(6)
+  render(store)
+  expect(jumpToLatest()).toBe(false)
+  open()
+  act(() => { rows()[1]!.click() })
+  expect(jumpToLatest()).toBe(true)
+  const scrolled = vi.mocked(Element.prototype.scrollIntoView)
+  const scrollTo = vi.fn()
+  container.querySelector<HTMLElement>('[data-live-transcript]')!.scrollTo = scrollTo as never
+  const before = scrolled.mock.calls.length
+  act(() => { store.stream() })
+  act(() => { store.stream() })
+  expect(scrolled.mock.calls.length).toBe(before)
+  expect(scrollTo).not.toHaveBeenCalled()
+  expect(jumpToLatest()).toBe(true)
+  // The list is still there and still lists every message.
+  open()
+  expect(rows()).toHaveLength(6)
+})
+
+it('lists a message only when the transcript has a prompt to scroll to', () => {
+  render(rig(8))
+  open()
+  const entries = rows().length
+  expect(entries).toBe(8)
+  expect(container.querySelectorAll('[data-part="prompt"]')).toHaveLength(entries)
 })

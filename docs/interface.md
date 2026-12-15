@@ -447,8 +447,8 @@ choosing one scrolls the transcript so that message is at the top and paints
 it for a moment in the find highlight. Jumping releases the streaming tail the
 way scrolling up does, and a list that grows while an answer streams never moves
 the view. It is read from the conversation's turns, so it works in any pane or
-tile. **⇧⌘↑ and ⇧⌘↓** step to the previous and next message you sent from the
-one nearest the top of the transcript; they answer in the conversation the
+tile. **⇧⌘↑ and ⇧⌘↓** step to the start of the message you sent that is at the top of the
+transcript (or the one before it, when already at its start) and to the next one; they answer in the conversation the
 keyboard is in, and not while focus is in a text field, where they select to
 either end. ⌥⌘↑ and ⌥⌘↓ stay the sidebar's.
 
