@@ -252,6 +252,19 @@ describe('the browser pane', () => {
       expect(browser().view.person).toBe(true)
     })
 
+    // UX round 12-15: a tab sent to a running server kept the name of the page it had left until the new one said so.
+    it('lets a tab sent to a new address go by that address until its page names itself', () => {
+      store.openBrowser('https://a.test/')
+      const { id, view } = browser()
+      store.noteBrowserTitle(id, view.active, 'Page A')
+      store.navigateBrowserTab(id, view.active, 'http://127.0.0.1:5173/')
+      expect(browser().view.tabs[0]).toMatchObject({ url: 'http://127.0.0.1:5173/', title: '' })
+      store.noteBrowserTitle(id, view.active, 'Kite Run')
+      // The same address again is a reload, not a new page: its name stays.
+      store.navigateBrowserTab(id, view.active, 'http://127.0.0.1:5173/')
+      expect(browser().view.tabs[0]!.title).toBe('Kite Run')
+    })
+
     it('leaves a pane the agent’s when its page opens a tab on its own', () => {
       store.openBrowser('https://a.test/', { driven: true })
       store.newBrowserTab(browser().id, 'https://a.test/popup', { fromPage: true })

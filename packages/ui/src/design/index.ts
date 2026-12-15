@@ -291,7 +291,7 @@ export { InboxMenu } from './patterns/InboxMenu'
 export { MainDestination, DestinationBody } from './patterns/MainDestination'
 
 export { PageControls, ShortcutKeys, PageExplanation, PreservedText, InlineQualifier, PageNotes, type PageChoice } from './patterns/PageControls'
-export { PageOptions, type PageOption } from './patterns/PageOptions'
+export { PageOptions, PageOptionsMenus, type PageOption } from './patterns/PageOptions'
 export { PictureChoices, AccentChoices, RingChoices } from './patterns/SettingsChoices'
 export { RadioGroup, RadioGroupItem } from './ui/radio-group'
 

@@ -1332,9 +1332,18 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
             }}
           />
         ))}
+        {/* An image waiting in the box goes with the next message; it is the
+            restart in between that loses it. "Not saved for reload" left a
+            reader unsure whether the agent would miss it now (UX round 12-15).
+            Once a restart has lost it, the old sentence is the true one. */}
         {(imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')) && (
           <ComposerNotice
-            message={{
+            message={attachments.some((attachment) => attachment.kind === 'image') ? {
+              id: 'composer-image-reload-warning',
+              tone: 'warning',
+              title: 'Image goes with your next message.',
+              body: 'Not kept if the app restarts before you send.',
+            } : {
               id: 'composer-image-reload-warning',
               tone: 'warning',
               title: 'Image not saved for reload.',

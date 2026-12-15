@@ -330,6 +330,30 @@ it('lets the place go at once when the person puts the Dashboard forecast away',
   expect(container.querySelector('[data-slot="notice-strip"]')).toBeNull()
 })
 
+// UX round 12-15: putting the forecast away above a scrolled Spend view moved the tabs and the chart up by its height.
+it('keeps a scrolled view where it was when the person puts the strip above it away', () => {
+  const workbench = emptyWorkbench()
+  const store = makeStore({ usage: [racing('a')], workbench: { ...workbench, navigation: { ...workbench.navigation, current: { kind: 'dashboard', view: 'spend', scope: null } } } })
+  act(() => {
+    root.render(
+      <StoreProvider store={store}>
+        <StatusBanner onSignIn={() => {}} />
+        <div data-testid="screen"><div data-testid="view" /></div>
+      </StoreProvider>,
+    )
+  })
+  const view = container.querySelector<HTMLElement>('[data-testid="view"]')!
+  view.scrollTop = 300
+  // The view starts under the strip, and 26px higher once the strip has gone.
+  vi.spyOn(view, 'getBoundingClientRect').mockImplementation(() => {
+    const top = container.querySelector('[data-slot="notice-strip"]') ? 60 : 34
+    return { x: 0, y: top, left: 0, top, right: 120, bottom: top + 400, width: 120, height: 400, toJSON: () => ({}) } as DOMRect
+  })
+  act(() => dismiss()?.click())
+  expect(container.querySelector('[data-slot="notice-strip"]')).toBeNull()
+  expect(view.scrollTop).toBe(274)
+})
+
 it('puts the warning away and keeps it away', () => {
   const store = mount({ usage: [racing('a')] })
   act(() => dismiss()?.click())

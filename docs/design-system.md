@@ -1635,7 +1635,8 @@ Tables carry their shared account/reading/action column geometry in the system.
 
 `packages/ui/src/design/patterns/DashboardBands.tsx`
 
-Project names keep both ends. An ambiguous checkout earns a parent on a second line.
+Project names keep both ends. An ambiguous checkout earns a parent on a second line. The
+project open in the window says so in a chip on the name's line, since it leads out of rank.
 
 ### `DashboardStats`
 
@@ -2537,6 +2538,12 @@ A short qualifier beside the fact it belongs to.
 `packages/ui/src/design/patterns/PageControls.tsx`
 
 Complete supporting notes that belong to a page group.
+
+### `PageOptionsMenus`
+
+`packages/ui/src/design/patterns/PageOptions.tsx`
+
+Every page choice under it opens an in-page menu unless the choice names its own mode.
 
 ### `PageOptions`
 

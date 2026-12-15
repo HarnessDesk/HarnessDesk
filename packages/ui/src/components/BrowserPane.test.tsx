@@ -10,7 +10,7 @@ import { MountProvider } from '../panels/mount'
 import { BLANK, addBrowserTab, browserView, conversationPane, patchBrowserTab, show, type BrowserView, type PaneId } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
 import { dockViews } from '../state/workbench'
-import { BrowserPane, normaliseUrl, stepZoom, tabName, zoomPercent } from './BrowserPane'
+import { BrowserPane, normaliseUrl, shownScale, stepZoom, tabName, zoomPercent } from './BrowserPane'
 
 describe('normaliseUrl', () => {
   test('turns what a person types into something a browser loads', () => {
@@ -869,6 +869,22 @@ describe('BrowserPane', () => {
     expect(container.querySelector('[data-slot="sortable-announcer"]')?.getAttribute('aria-live')).toBe('polite')
   })
 
+  // UX round 12-15: a tab opened from its blank page could miss the title event and keep "New tab".
+  it('names a tab by its page once the page has loaded, but not by a bare address', () => {
+    const view = browserView('http://127.0.0.1:5173/')
+    const id = view.tabs[0]!.id
+    const harness = mount(view)
+    const guest = webviews()[0]!
+    let title = '127.0.0.1:5173/'
+    Object.assign(guest, { getURL: () => 'http://127.0.0.1:5173/', getTitle: () => title, getWebContentsId: () => 5 })
+    act(() => guest.dispatchEvent(new Event('dom-ready')))
+    act(() => guest.dispatchEvent(new Event('did-stop-loading')))
+    expect(harness.calls.noteBrowserTitle).not.toHaveBeenCalled()
+    title = 'Kite Run'
+    act(() => guest.dispatchEvent(new Event('did-stop-loading')))
+    expect(harness.calls.noteBrowserTitle).toHaveBeenCalledWith('p1', id, 'Kite Run')
+  })
+
   it('turns the reload button into a stop button while a page is loading', () => {
     const view = browserView('https://a.test/')
     mount(view)
@@ -1434,4 +1450,17 @@ it('reopening the default browser across Teams mounts one bridge subscriber and 
     .filter(tab => tab.url === 'https://example.com/target')).toHaveLength(1)
   expect(workbench.toolOwners[after[0]!.id]).toBe('team:fixture-a')
   expect(store.workSubject()).toBe('team:fixture-a')
+})
+
+// UX round 12-15: the overlay is told how far a fitted page is scaled, so its field keeps the interface's size.
+it('reads how far a page is shown scaled, and 1 when it is not', () => {
+  const page = document.createElement('div')
+  Object.defineProperty(page, 'offsetWidth', { configurable: true, value: 1280 })
+  const drawn = (width: number) => vi.spyOn(page, 'getBoundingClientRect').mockReturnValue({ width } as DOMRect)
+  drawn(512)
+  expect(shownScale(page)).toBe(0.4)
+  drawn(1280)
+  expect(shownScale(page)).toBe(1)
+  drawn(0)
+  expect(shownScale(page)).toBe(1)
 })

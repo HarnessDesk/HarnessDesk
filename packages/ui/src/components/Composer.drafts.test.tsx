@@ -490,8 +490,9 @@ describe('a draft belongs to its conversation, not to the composer drawing it', 
 
     restoreMessage('restore the image edit')
 
-    expect(container.textContent).toContain('Image not saved for reload.')
-    expect(container.textContent).toContain('Attach it again after reopening HarnessDesk.')
+    // The image is back in the box: it goes with the next message, unless the app restarts first.
+    expect(container.textContent).toContain('Image goes with your next message.')
+    expect(container.textContent).toContain('Not kept if the app restarts before you send.')
   })
 })
 
@@ -504,7 +505,7 @@ describe('the image reload warning belongs to the draft, not to the message sent
       attachments: [{ id: 'shot', name: 'page.png', path: 'data:image/png;base64,abc123', kind: 'image' }],
     })
     draw(one)
-    expect(container.textContent).toContain('Image not saved for reload.')
+    expect(container.textContent).toContain('Image goes with your next message.')
 
     act(() => {
       textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
@@ -514,9 +515,18 @@ describe('the image reload warning belongs to the draft, not to the message sent
     await act(async () => { settle(true) })
 
     expect(textarea().value).toBe('')
+    expect(container.textContent).not.toContain('Image goes with your next message.')
     expect(container.textContent).not.toContain('Image not saved for reload.')
     // Nor is the empty draft left marked, which a reload would warn about again.
     expect(draftsOf(store).live(one)?.imagesWillBeLostOnReload).not.toBe(true)
+  })
+
+  it('says to attach it again once a restart has lost it', () => {
+    draftsOf(store).setLive(one, { text: 'the HUD overlaps here', attachments: [], imagesWillBeLostOnReload: true })
+    draw(one)
+    expect(container.textContent).toContain('Image not saved for reload.')
+    expect(container.textContent).toContain('Attach it again after reopening HarnessDesk.')
+    expect(container.textContent).not.toContain('Image goes with your next message.')
   })
 })
 

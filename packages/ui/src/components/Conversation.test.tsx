@@ -1860,6 +1860,17 @@ it('opens loopback transcript links in the owning conversation browser', async (
   expect(open).toHaveBeenCalledTimes(urls.length)
 })
 
+// UX round 12-15: a bare `http://[::1]:5173/` in a reply was plain text, so clicking it opened nothing.
+it('opens a bare bracketed IPv6 address in a reply in the owning conversation browser', async () => {
+  const { store } = rig(session({ turns: [{ id: turnId('bare-local'), status: 'completed', items: [{ id: itemId('bare-message'), type: 'assistantMessage', text: 'Bloom runs at **http://[::1]:5173/**. Or try http://[::1]:5173/docs, then stop.' }] }] }))
+  const open = vi.fn(); store.openBrowser = open
+  render(store); await act(async () => {})
+  const links = [...container.querySelectorAll('a')].filter(a => a.textContent?.startsWith('http://[::1]'))
+  expect(links.map(a => a.textContent)).toEqual(['http://[::1]:5173/', 'http://[::1]:5173/docs'])
+  for (const link of links) act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
+  expect(open.mock.calls.map(([url]) => url)).toEqual(['http://[::1]:5173/', 'http://[::1]:5173/docs'])
+})
+
 describe('the first-run welcome (#2346)', () => {
   const welcome = () => container.querySelector('[data-first-run="welcome"]')
   const worked = { id: sessionId('done'), runtime: runtimeId('codex'), cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }

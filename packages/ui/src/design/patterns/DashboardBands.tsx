@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button } from '../ui/button'
-import { Rows, Row, Text } from './Settings'
+import { Chip, Rows, Row, Text } from './Settings'
 import { ChipLook } from '../ui/tone'
 import { Section } from '../ui/section'
 import { Card, CardContent } from '../ui/card'
@@ -52,13 +52,16 @@ export const DashboardTable = ({ kind, compact = false, children }: { readonly k
   <div data-slot={kind === 'plans' ? 'plans-table' : undefined} data-dashboard-table={kind} data-compact={compact || undefined} className={styles.table}>
     <Table variant="framed" inset="row" density={compact ? 'compact' : 'comfortable'}>{children}</Table>
   </div>
-/** Project names keep both ends. An ambiguous checkout earns a parent on a second line. */
-export const DashboardProjectName = ({ name, parent, path, open, controls, toggle }: {
-  name: string; parent?: string; path: string; open: boolean; controls?: string; toggle: () => void
+/** Project names keep both ends. An ambiguous checkout earns a parent on a second line. The
+ * project open in the window says so in a chip on the name's line, since it leads out of rank. */
+export const DashboardProjectName = ({ name, parent, path, open, controls, toggle, current = false }: {
+  name: string; parent?: string; path: string; open: boolean; controls?: string; toggle: () => void; current?: boolean
 }) => <Button variant="ghost" size="content-min" bordered={false} className="w-full min-w-0 justify-start gap-(--hd-space-2) text-start"
   title={path} aria-label={parent ? `${parent}/${name}` : name} aria-expanded={open} aria-controls={controls} onClick={toggle}>
   <DisclosureChevron open={open} size="sm" />
-  <span className={styles.projectIdentity}><MiddleTruncate>{name}</MiddleTruncate>
+  <span className={styles.projectIdentity}>{current
+    ? <span className={styles.projectCurrent}><MiddleTruncate>{name}</MiddleTruncate><Chip size="sm" tone="neutral">This project</Chip></span>
+    : <MiddleTruncate>{name}</MiddleTruncate>}
     {parent && <Text role="meta"><MiddleTruncate>{parent}</MiddleTruncate></Text>}
   </span>
 </Button>

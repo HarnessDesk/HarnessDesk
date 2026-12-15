@@ -208,6 +208,7 @@ export const HeatGrid = ({
           }}
           onPointerLeave={() => setActive(null)}
           data-calendar={calendar}
+          {...(hasHeaders && rows.some((row) => row.header === undefined) ? { 'data-sparse-headers': '' } : {})}
           className={styles.grid}
           style={{
             gridTemplateColumns: `${hasHeaders ? 'auto ' : ''}repeat(${columns}, ${track})`,

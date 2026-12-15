@@ -6769,9 +6769,15 @@ export class AppStore {
     this.#patchBrowser(paneId, (view) => claimBrowser(view))
   }
 
-  /** An address the person typed: the page goes there, and the browser is theirs. */
+  /**
+   * An address the person typed or a server they opened: the page goes there,
+   * and the browser is theirs. The last page's title goes with it, so the tab
+   * is called by the new address until the new page names itself, rather than
+   * "New tab" or the page it has left (UX round 12-15).
+   */
   navigateBrowserTab(paneId: PaneId, tabId: string, url: string): void {
-    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { url })))
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId,
+      view.tabs.find((tab) => tab.id === tabId)?.url === url ? { url } : { url, title: '' })))
   }
 
   /** Records what a page calls itself, which is what the tab strip shows. */

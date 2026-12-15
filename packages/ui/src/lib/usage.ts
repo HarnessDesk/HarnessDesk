@@ -1042,6 +1042,24 @@ export const costBasisWords = (provenance: SpendSummary['provenance']): string |
   }
 }
 
+/**
+ * The same basis in a word or two, for a tile where the figure has to stay on one line: "$11,539 list price". The
+ * full words (`costBasisWords`) go on its hover. The Overview's total said only "Usage cost" beside Paid, with
+ * nothing saying it was priced rather than billed (UX round 12-15).
+ */
+export const costBasisShort = (provenance: SpendSummary['provenance']): string | null => {
+  switch (provenance) {
+    case 'listPrice':
+      return 'list price'
+    case 'vendorMetered':
+      return 'recorded'
+    case 'mixed':
+      return 'mixed'
+    default:
+      return null
+  }
+}
+
 export const provenanceLabel = (spend: Pick<SpendSummary, 'provenance'>): string => {
   switch (spend.provenance) {
     case 'listPrice':

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { Button } from '../ui/button'
 import { NativeSelect } from '../ui/native-select'
 import { Menu, MenuItem } from './Menu'
@@ -16,6 +16,21 @@ export interface PageOption {
   /** Keep the selected section's size visible beside its label. */
   readonly showCount?: boolean
 }
+/*
+  How a page draws a choice that does not say. A native <select> is the
+  default: forms and tests can drive it. Its popup, though, is drawn by the
+  system outside the page, so no picture of the window ever shows it, and a
+  control driven through one (the phone's view of the desk, a test desk)
+  opens nothing visible: the Dashboard's range, measure and chart controls
+  looked dead (UX round 12-15). A page made of such controls says so once,
+  with `PageOptionsMenus`, and every choice on it opens an in-page menu.
+*/
+const ChoiceMode = createContext<'select' | 'menu'>('select')
+
+/** Every page choice under it opens an in-page menu unless the choice names its own mode. */
+export const PageOptionsMenus = ({ children }: { readonly children?: ReactNode }) =>
+  <ChoiceMode.Provider value="menu">{children}</ChoiceMode.Provider>
+
 /** Current choices, search and read actions in the first body block. A title
  * uses the page role on the content edge, with the primary choice and verb
  * on the right. Search and secondary choices follow at the page stack gap;
@@ -31,12 +46,13 @@ export const PageOptions = ({ title, choices = [], search, read, action, actionL
   readonly read?: ReactNode
   readonly action?: { readonly label: string; readonly icon?: ReactNode; readonly disabled?: boolean | string; readonly run: () => void }
 }) => {
+  const mode = useContext(ChoiceMode)
   const verb = action && <Button variant="outline" size="control" aria-label={action.label} disabled={Boolean(action.disabled)} title={typeof action.disabled === 'string' ? action.disabled : undefined} onClick={action.run}>{action.icon}{action.label}</Button>
   const controls = (items: readonly PageOption[], primary = true, filters = true) => <div data-slot={title ? undefined : 'page-options'} data-page-controls className={styles.options}>
   {primary && !actionLast && verb}
   {items.map(choice => {
     const current = choice.items.find(item => item.value === choice.value)
-    return choice.mode === 'menu'
+    return (choice.mode ?? mode) === 'menu'
     ? <Popover key={choice.id} title={choice.label} icons="none" label={<><span className={styles.current}>{current?.label ?? choice.value}</span>{choice.showCount && current?.count !== undefined && <Text role="meta">{current.count}</Text>}<CaretIcon /></>}
         triggerVariant={{ variant: 'outline', size: 'wrap' }}>{close => <Menu close={close}>
         {choice.items.map(item => <MenuItem key={item.value} label={item.label} value={item.count}
