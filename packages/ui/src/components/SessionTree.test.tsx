@@ -3555,3 +3555,30 @@ it('numbers a later conversation whose name repeats a sibling’s in the same pr
   const { container: tree } = treeWith([], [first, second, other])
   expect(rowTitles(tree)).toEqual(['session-sleep test (2)', 'session-sleep test', 'session-other'])
 })
+
+it('offers Mark as unread only on a conversation that finished a turn and is not already new', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const runtime = runtimeId('demo')
+  const info = { id: runtime, presentation: { name: 'Demo' }, capabilities: {} } as RuntimeInfo
+  const row = (id: string, extra: Partial<SessionSummary>) =>
+    ({ id: sessionId(id), runtime, title: `Title ${id}`, preview: null, cwd: '/project', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false, ...extra }) as SessionSummary
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: runtime, runtimes: [info], workspace: { path: '/project', name: 'project' },
+    history: [row('seen', { lastCompletedAt: 5, lastOpenedAt: 6 }), row('fresh', { lastCompletedAt: 7, lastOpenedAt: 6 }), row('never', {})] })
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async () => null) as never)
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={10} /></StoreProvider>))
+  const items = (title: string): string[] => {
+    const menu = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label')?.includes(title))!
+    act(() => menu.click())
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item => item.textContent?.trim() ?? '')
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    return labels
+  }
+  expect(items('Title fresh')).not.toContain('Mark as unread')
+  expect(items('Title never')).not.toContain('Mark as unread')
+  const labels = items('Title seen')
+  expect(labels).toContain('Mark as unread')
+  const menu = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label')?.includes('Title seen'))!
+  act(() => menu.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Mark as unread'))!.click())
+  expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'seen' })
+})

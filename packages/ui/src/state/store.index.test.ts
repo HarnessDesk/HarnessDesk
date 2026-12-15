@@ -725,3 +725,19 @@ it('a failed archived-work check is asked again rather than leaving the welcome 
     vi.useRealTimers()
   }
 })
+
+it('keeps a mark-as-unread on the conversation in view, leaves the Inbox alone, and clears on open', async () => {
+  change([row('one')])
+  const key = String(sessionKey(runtime, 'one'))
+  Object.assign(store.getSnapshot(), { activeSessionKey: key, inbox: [{ id: 'm1', read: false }] })
+  const inboxBefore = JSON.stringify(store.getSnapshot().inbox)
+  request.mockClear()
+  store.markSessionUnread(key)
+  expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'one' })
+  request.mockClear()
+  // The host publishes the mark while the conversation is still on screen: it is not opened again at once.
+  handlers().onNotification({ method: 'session/indexChanged', params: { upserted: [row('one', { lastCompletedAt: 5, lastOpenedAt: 4 })], removed: [] } } as WireNotification)
+  expect(request.mock.calls.some(([method]: [string, ...unknown[]]) => method === 'session/opened')).toBe(false)
+  expect(JSON.stringify(store.getSnapshot().inbox)).toBe(inboxBefore)
+  expect(request.mock.calls.some(([method]: [string, ...unknown[]]) => String(method).startsWith('inbox/'))).toBe(false)
+})

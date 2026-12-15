@@ -178,6 +178,7 @@ export interface HostContext {
     opened(runtime: RuntimeId, id: SessionId): void
     pins(): readonly string[]
     setPinned(runtime: RuntimeId, id: SessionId, pinned: boolean): void
+    markUnread(runtime: RuntimeId, id: SessionId): void
     setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void
     setArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
     remove(runtime: RuntimeId, id: SessionId): void

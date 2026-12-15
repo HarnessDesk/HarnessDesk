@@ -534,6 +534,33 @@ test('opening and completing a session publish unread facts without changing act
   } finally { index.close() }
 })
 
+test('marking a conversation unread stores an open time below its last finished turn, and opening clears it', async () => {
+  const changed: any[] = []
+  const index = new SessionIndex(':memory:', change => changed.push(change))
+  try {
+    index.upsert(row('one', 10))
+    index.upsert(row('fresh', 10))
+    index.completed(runtime, idOf('one'), 20, 'first')
+    index.opened(runtime, idOf('one'))
+    await tick()
+    changed.length = 0
+    index.markUnread(runtime, idOf('one'))
+    await tick()
+    const marked = index.get(runtime, idOf('one'))!
+    assert.equal(marked.lastOpenedAt, marked.lastCompletedAt! - 1)
+    assert.equal(marked.updatedAt, 10, 'the mark never touches activity')
+    assert.equal(changed.at(-1).upserted[0].lastOpenedAt, marked.lastOpenedAt, 'the summary goes out')
+    index.markUnread(runtime, idOf('one'))
+    assert.equal(index.get(runtime, idOf('one'))!.lastOpenedAt, marked.lastOpenedAt, 'marking twice changes nothing')
+    index.opened(runtime, idOf('one'))
+    const cleared = index.get(runtime, idOf('one'))!
+    assert.ok(cleared.lastOpenedAt! >= cleared.lastCompletedAt!)
+    assert.throws(() => index.markUnread(runtime, idOf('fresh')), /no finished turn/i)
+    assert.throws(() => index.markUnread(runtime, idOf('missing')), /not found|unknown/i)
+    assert.equal(index.get(runtime, idOf('missing')), null, 'nothing is written for an unknown conversation')
+  } finally { index.close() }
+})
+
 test('a turn that ran here is kept beside the row, moves forward only, and skips removed rows', () => {
   const index = new SessionIndex(':memory:')
   try {
