@@ -270,3 +270,23 @@ describe('stepping between the messages you sent', () => {
     expect(appSource).toMatch(/!answersAt\(shortcut, event\.target\)\) return/)
   })
 })
+
+describe('the recent conversation chord', () => {
+  const tab = (shiftKey = false) => ({ key: 'Tab', code: 'Tab', metaKey: false, ctrlKey: true, shiftKey, altKey: false })
+
+  it('is Control-Tab, and Control-Shift-Tab the other way', () => {
+    expect(shortcutFor(tab())?.action).toBe('recent-conversation')
+    expect(shortcutFor(tab(true))?.action).toBe('recent-conversation-forward')
+    expect(chordOf(row('recent-conversation'))).toBe('⌃Tab')
+    expect(row('recent-conversation').label).toBe('Recent conversation')
+  })
+
+  it('is Control even on macOS, and never Command-Tab', () => {
+    expect(shortcutFor({ ...tab(), ctrlKey: false, metaKey: true })).toBeNull()
+    expect(shortcutFor({ ...tab(), altKey: true })).toBeNull()
+  })
+
+  it('stays out of the way of a surface that handled the key', () => {
+    expect(shortcutFor({ ...tab(), defaultPrevented: true })).toBeNull()
+  })
+})

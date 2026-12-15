@@ -68,6 +68,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
   /* The next one waiting on you, then the unread ones (#2352's walk, filtered). */
   { action: 'conversation-needs-you', label: 'Next conversation that needs you', key: 'u', shift: true, group: 'Sessions' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), code: `Digit${n}`, group: 'Sessions' })),
+  /* The conversation you were just in (#2352's companion): Control-Tab returns to
+     it, and Tab again while Control stays held walks further back. Control on
+     every platform, as in an editor's tab switcher — ⌘Tab belongs to the
+     system, and Control-Tab has no meaning in a text field. ⇧ walks the other
+     way. */
+  { action: 'recent-conversation', label: 'Recent conversation', key: 'tab', code: 'Tab', controlOnly: true, group: 'Sessions' },
+  { action: 'recent-conversation-forward', label: 'Recent conversation, the other way', key: 'tab', code: 'Tab', controlOnly: true, shift: true, group: 'Sessions' },
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
   /* The way back to the message box from the terminal, or any panel, without the mouse. A
      terminal keeps Tab and a lone Escape for the shell, and passes a ⌘ chord through, so ⌘J
