@@ -456,7 +456,8 @@ back, opening each conversation on the way, and ⌃⇧Tab walks the other way.
 Letting go of ⌃ ends the walk, and the conversation it stopped on becomes the
 most recent. There is no on-screen marker: each step opens its conversation, so
 the open conversation is the indicator. The chord is left alone while a dialog,
-menu or popover is open, and in the terminal, which keeps Tab for its shell. It
+menu or popover is open (the floating sidebar does not count), and in the terminal,
+which keeps Tab for its shell. A held Tab is one step, not a spin. It
 is listed on Settings › Keyboard shortcuts as Recent conversation.
 
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a

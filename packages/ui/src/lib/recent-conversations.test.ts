@@ -69,4 +69,11 @@ describe('walking back with Control held', () => {
     const walk = beginWalk(recent, 'c', key => key !== 'b')!
     expect(stepWalk(walk, 1).key).toBe('a')
   })
+
+  it('lands on the most recent conversation first when none is open', () => {
+    const walk = beginWalk(recent, null, all)!
+    expect(stepWalk(walk, 1).key).toBe('c')
+    expect(stepWalk(walk, -1).key).toBe('a')
+    expect(beginWalk([], null, all)).toBeNull()
+  })
 })

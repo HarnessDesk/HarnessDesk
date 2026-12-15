@@ -28,7 +28,7 @@ export const liveRecent = (recent: readonly string[], exists: (key: string) => b
 export interface RecentWalk {
   /** The history when the walk began, the open conversation first. */
   readonly stops: readonly string[]
-  /** Where in `stops` the walk is standing; 0 is where it began. */
+  /** Where in `stops` the walk is standing; 0 is where it began, -1 before the first stop. */
   readonly at: number
 }
 
@@ -42,8 +42,10 @@ export const beginWalk = (
   exists: (key: string) => boolean,
 ): RecentWalk | null => {
   const live = liveRecent(recent, exists).filter(key => key !== active)
-  const stops = active === null ? live : [active, ...live]
-  return stops.length < 2 ? null : { stops, at: 0 }
+  // No open conversation (a Team, a page): the walk starts before the first
+  // stop, so the first Tab lands on the most recent one rather than skipping it.
+  if (active === null) return live.length === 0 ? null : { stops: live, at: -1 }
+  return live.length === 0 ? null : { stops: [active, ...live], at: 0 }
 }
 
 /**
@@ -51,6 +53,7 @@ export const beginWalk = (
  * either end. The key is the conversation to open.
  */
 export const stepWalk = (walk: RecentWalk, delta: 1 | -1): { readonly walk: RecentWalk; readonly key: string } => {
-  const at = (walk.at + delta + walk.stops.length) % walk.stops.length
+  const count = walk.stops.length
+  const at = walk.at === -1 && delta === -1 ? count - 1 : (walk.at + delta + count) % count
   return { walk: { stops: walk.stops, at }, key: walk.stops[at]! }
 }

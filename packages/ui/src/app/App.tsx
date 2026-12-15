@@ -20,6 +20,7 @@ import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
 import { conversationAt, stepConversation } from '../lib/conversation-order'
 import { beginWalk, recordRecent, stepWalk, type RecentWalk } from '../lib/recent-conversations'
 import { shortcutFor } from '../lib/shortcuts'
+import { overlayOpen } from '../lib/overlays'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
@@ -63,13 +64,13 @@ export const dashboardRouteFor = (
 ): { view: DashboardView; scope: RuntimeId | null } =>
   runtime ? { view: 'plans', scope: runtime } : { view: 'overview', scope: null }
 
-/**
- * Whether Control-Tab is somebody else's right now: the terminal sends Tab to
- * its shell, and an open dialog, menu or popover walks focus with it.
- */
-const recentChordBlocked = (event: KeyboardEvent): boolean =>
-  (event.target instanceof Element && event.target.closest('.xterm') !== null)
-  || document.querySelector('[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="menu"]:not([hidden])') !== null
+/** Control-Tab is the terminal's own while it has focus: the shell gets Tab. */
+const inTerminal = (event: KeyboardEvent): boolean =>
+  event.target instanceof Element && event.target.closest('.xterm') !== null
+
+const RECENT_ACTIONS: ReadonlySet<string> = new Set(['recent-conversation', 'recent-conversation-forward'])
+/** How long a landing is waited for before the next conversation is recorded regardless. */
+const LANDING_MS = 3000
 
 /**
  * The application shell.
@@ -166,9 +167,20 @@ export const App = () => {
   // it opens on the way do not reorder the list it is stepping through.
   const recent = useRef<readonly string[]>([])
   const walk = useRef<RecentWalk | null>(null)
+  // Where a finished walk is going. Each Tab's open is asynchronous, so the
+  // conversation it passed through can become the open one after Control is
+  // let go; until the one it stopped on arrives, nothing else is recorded.
+  const landing = useRef<{ readonly key: string; readonly until: number } | null>(null)
   const activeKey = snapshot.activeSessionKey
   useEffect(() => {
-    if (activeKey && !walk.current) recent.current = recordRecent(recent.current, activeKey)
+    if (!activeKey || walk.current) return
+    const pending = landing.current
+    if (pending && Date.now() < pending.until) {
+      if (activeKey === pending.key) landing.current = null
+      return
+    }
+    landing.current = null
+    recent.current = recordRecent(recent.current, activeKey)
   }, [activeKey])
   // Letting go of Control ends the walk, and the stop it ended on becomes the
   // most recent, so the next press goes back to where it began.
@@ -177,16 +189,25 @@ export const App = () => {
       const ended = walk.current
       if (!ended) return
       walk.current = null
-      recent.current = recordRecent(recent.current, ended.stops[ended.at]!)
+      const stop = ended.stops[ended.at]!
+      recent.current = recordRecent(recent.current, stop)
+      if (store.getSnapshot().activeSessionKey !== stop) landing.current = { key: stop, until: Date.now() + LANDING_MS }
     }
     const onKeyUp = (event: KeyboardEvent): void => { if (event.key === 'Control') finish() }
+    // A key without Control means Control is up, whatever swallowed its keyup.
+    const onKeyDown = (event: KeyboardEvent): void => { if (!event.ctrlKey) finish() }
+    const onHidden = (): void => { if (document.visibilityState === 'hidden') finish() }
     document.addEventListener('keyup', onKeyUp)
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('visibilitychange', onHidden)
     window.addEventListener('blur', finish)
     return () => {
       document.removeEventListener('keyup', onKeyUp)
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('visibilitychange', onHidden)
       window.removeEventListener('blur', finish)
     }
-  }, [])
+  }, [store])
   const stepRecent = useCallback((delta: 1 | -1): void => {
     const exists = (key: string): boolean => {
       const held = store.getSnapshot()
@@ -503,9 +524,13 @@ export const App = () => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const shortcut = shortcutFor(event)
       if (!shortcut) return
-      // Control-Tab is focus traversal wherever a dialog, menu or popover is
-      // open, and the terminal's own Tab. Neither is ours to take.
-      if (shortcut.action.startsWith('recent-conversation') && (!walk.current && recentChordBlocked(event))) return
+      // Control-Tab is focus traversal wherever a dialog or menu is open, and
+      // the terminal's own Tab. Neither is ours to take. A held key does not
+      // spin through the list: one press is one step.
+      if (RECENT_ACTIONS.has(shortcut.action)) {
+        if (!walk.current && (inTerminal(event) || overlayOpen())) return
+        if (event.repeat) { event.preventDefault(); return }
+      }
       if (shortcut.action === 'ask-in-chat') {
         if (requestAskInChat()) event.preventDefault()
         return
