@@ -336,10 +336,10 @@
   background: var(--hd-scrollbar-fill);
 }
 
-/* A table's plate carries the block gap, and a header row for the copy control
-   that sits at its right edge, as a code block's does. */
+/* A table's plate is a header row for the copy control at its right edge, as
+   a code block has; the table keeps the block gap below. */
 .tableBlock {
-  margin: 0 0 var(--prose-gap, 16px);
+  margin: 0;
 }
 
 .tableHeader {
@@ -359,7 +359,7 @@
  */
 .markdown table {
   width: 100%;
-  margin: 0;
+  margin: 0 0 var(--prose-gap, 16px); /* desk: 12 → 16, the block gap; see the rhythm note at the head of this file */
   border-collapse: collapse;
   font-size: var(--hd-text-sm);
   display: block;
