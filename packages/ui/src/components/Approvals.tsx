@@ -650,7 +650,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               onRemove={id => answerDraft.updateAttachments(current => current.filter(entry => entry.id !== id))}
             />
             {files.length > 0 && (
-              <ComposerChips className="px-0">
+              <ComposerChips flush>
                 {files.map(file => {
                   const name = sanitizeText(file.name)
                   return (

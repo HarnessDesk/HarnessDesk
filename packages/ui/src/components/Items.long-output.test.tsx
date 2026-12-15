@@ -79,7 +79,7 @@ describe('long transcript content stays inside the conversation column', () => {
 
   it('keeps code blocks and tables horizontally contained by their own boxes', () => {
     expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*overflow-x:\s*auto/s)
-    expect(markdownCss).toMatch(/\.markdown table\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(markdownCss).toMatch(/\.tableScroll\s*\{[^}]*overflow-x:\s*auto/s)
     expect(itemsCss).toMatch(/\.wire\s*\{[^}]*overflow-wrap:\s*anywhere/s)
     expect(itemsCss).toMatch(/\.argValue\s*\{[^}]*overflow-wrap:\s*anywhere/s)
   })

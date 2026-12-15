@@ -3,7 +3,6 @@ import { Attachment, AttachmentMedia } from '../ui/attachment'
 import { Button } from '../ui/button'
 import { ComposerChips, ComposerDropHint } from '../ui/composer'
 import { IconTile } from '../ui/icon-tile'
-import { cn } from '../../lib/utils'
 import { Lightbox } from './Lightbox'
 import styles from './ImageAttachmentStrip.module.css'
 
@@ -23,10 +22,9 @@ export const ImageAttachmentTiles = ({ images, acceptsImages, agentName, onPrevi
   agentName: string
   onPreview: (index: number) => void
   onRemove: (id: string) => void
-  /** Line up with the content around it, where there is no message box to be inset in. */
   flush?: boolean
 }) => images.length > 0 && (
-  <ComposerChips className={cn(styles.tiles, flush && 'px-0')} role="list" aria-label="Attached images">
+  <ComposerChips flush={flush} className={styles.tiles} role="list" aria-label="Attached images">
     {images.map((image, index) => (
       <Attachment
         key={image.id}
