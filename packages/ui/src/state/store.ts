@@ -7551,14 +7551,25 @@ export class AppStore {
     const refusal = cached && fixedToolRefusal(before, cached.id, this.#snapshot.contributions)
     if (refusal) { this.resultNotice('warning', refusal); return }
     const selected = cached && intent.open ? activateIn(before, 'right', cached.id) : before
-    this.#setWorkbench({ ...selected, right: { ...selected.right, collapsed: !intent.open },
+    const next: Workbench = { ...selected, right: { ...selected.right, collapsed: !intent.open },
       frameTools: { ...before.frameTools, [subject]: intent },
-      frameSubjects: { ...before.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } })
+      frameSubjects: { ...before.frameSubjects, [subject]: { paneId: pane.id, view: pane.view } } }
+    if (tool === 'terminal' && intent.open) this.#giveKeysToTerminal(next)
+    this.#setWorkbench(next)
   }
   selectWorkToolTab(tool: WorkTool): void {
     if (this.#snapshot.adjacentSession) this.closeAdjacentSession()
     const subject = this.workSubject()
-    if (subject) this.#setWorkbench(selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions))
+    if (!subject) return
+    const next = selectToolTab(this.#snapshot.workbench, subject, tool, this.#snapshot.contributions)
+    if (tool === 'terminal') this.#giveKeysToTerminal(next)
+    this.#setWorkbench(next)
+  }
+
+  /** Bringing a kept terminal back is asking for it, as opening a new one is: it takes the keyboard. */
+  #giveKeysToTerminal(shown: Workbench): void {
+    const shell = activeTerminal(shown)
+    if (shell) this.#terminalsAskedFor.set(shell.terminalId, Date.now() + TERMINAL_KEYS_MS)
   }
   closeWorkToolTab(): void {
     const subject = this.workSubject()

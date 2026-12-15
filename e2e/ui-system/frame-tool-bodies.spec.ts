@@ -75,7 +75,9 @@ for (const theme of ['light', 'dark'] as const) {
           const grid = panel.getByRole('grid', { name: 'Commits', exact: true })
           await expect(grid).toBeVisible()
           await expect(grid.getByRole('row')).not.toHaveCount(0)
-          const worktrees = (await panel.getByRole('button', { name: /^Worktrees/ }).boundingBox())!
+          // Below 560px the verbs fold into one menu; its button is the row's last.
+          const lastAction = panel.getByRole('button', { name: /^(Worktrees|More repository actions)/ })
+          const worktrees = (await lastAction.boundingBox())!
           const branches = (await panel.getByRole('radiogroup', { name: 'Which branches' }).boundingBox())!
           expect(worktrees.y + worktrees.height, `all Git actions clear the search row at ${width}`).toBeLessThanOrEqual(branches.y)
           const search = panel.getByPlaceholder('Search', { exact: true })

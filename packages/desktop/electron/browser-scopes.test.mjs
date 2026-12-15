@@ -266,7 +266,10 @@ test('global clear reaches a known persistent session before any browser guest a
   assert.equal(contents.size, 0)
 })
 
-test('a screenshot the hidden page never answers is drawn by Electron instead', async () => {
+test('a screenshot the hidden page never answers is drawn by Electron instead', async (t) => {
+  // The deadline's own timer never keeps a process up (deadline.mjs), so on its own this wait ends the run early.
+  const held = setInterval(() => {}, 1_000)
+  t.after(() => clearInterval(held))
   const { engine, contents } = rig()
   await engine.ensure(identity('lane-a'))
   const wc = [...contents.values()].at(-1)

@@ -43,3 +43,14 @@ test('only a terminal the person just asked for takes the keyboard when it attac
   expect(store.takeTerminalKeys('fixture-terminal')).toBe(true)
   expect(store.takeTerminalKeys('fixture-terminal')).toBe(false)
 })
+
+test('bringing a kept terminal back with its button, shortcut or menu gives it the keyboard, and putting it away does not', () => {
+  const { store } = withFocusedTerminal()
+  store.takeTerminalKeys('fixture-terminal')
+  store.chooseWorkTool('terminal')
+  expect(store.takeTerminalKeys('fixture-terminal')).toBe(true)
+  store.chooseWorkTool('terminal', 'terminal', true)
+  expect(store.takeTerminalKeys('fixture-terminal')).toBe(false)
+  store.selectWorkToolTab('terminal')
+  expect(store.takeTerminalKeys('fixture-terminal')).toBe(true)
+})
