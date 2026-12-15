@@ -284,7 +284,7 @@ test('an answer to a question that has moved on is refused with the current inci
   await assert.rejects(r.service.decide({ incidentId: view!.incidentId, choice: 'stop', always: false }),
     (error: Error & { wireCode?: string }) => error.wireCode === 'carryOnStale')
   assert.equal(r.marks.at(-1)?.item.phase, 'stopped')
-  assert.equal(r.marks.at(-1)?.item.note, 'stopped at your answer', 'the note speaks to the person, never about them')
+  assert.equal(r.marks.at(-1)?.item.note, 'You stopped it', 'the note speaks to the person, never about them')
 })
 
 test('the ledger keeps at most 64 incidents, oldest first out', async t => {

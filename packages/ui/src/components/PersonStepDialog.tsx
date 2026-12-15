@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
-import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowChoice, Rows, Textarea } from '../design'
+import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowChoice, Rows, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
 import { personAnswerWords, personMergeDestination } from '../lib/person-answer'
 import { stepDoor } from '../lib/needs-you'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { Markdown } from './Markdown'
+import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 
 const sameTarget = (a: ReviewCandidate['reviewTarget'], b: ReviewCandidate['reviewTarget']): boolean =>
@@ -126,15 +127,27 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   />
   // The diff is read against where the attempt would land: the destination's tip.
   const landsOn = destination && !destination.checkedOut ? refs?.branches.find(one => one.name === destination.branch)?.sha ?? null : refs?.headSha ?? null
+  /* Attempts that wrote an answer rather than a change: every one is the same commit, so the ids tell them apart not at
+     all, and a picked one already on the destination has nothing to merge. Choosing it records the answer as it is
+     (UX round 12-15, sam-46). */
+  const sameCommit = reviewDialog.candidates.length > 1 && !reviewDialog.candidates.some(one => one.reviewTarget) &&
+    new Set(reviewDialog.candidates.map(one => one.at)).size === 1
+  const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && landsOn !== null && selected?.at === landsOn
   if (gitDialog === 'diff' && root && selected && (selected.reviewTarget || landsOn)) return <DiffRangeDialog root={root} from={selected.reviewTarget?.baseTip ?? landsOn!} to={selected.at} onDone={() => setGitDialog(null)} />
 
   const disabled = (reviewDialog.mode === 'review' && !selected) || !reviewDialog.answer || reviewDialog.pending || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
   // A destination checked out here is merged in its working tree, behind the
   // Git merge question; a base branch that only moves forward needs no tree,
   // so approving merges it at once.
-  const mergeNow = (): void => { if (destination?.checkedOut) setGitDialog('merge'); else void confirmReview(true).catch(() => {}) }
-  const mergeLabel = selected && destination ? `Merge ${attemptLabel(selected.card)} into ${destination.branch}${destination.checkedOut ? '…' : ''}` : selected ? 'Merge' : 'Choose an attempt'
+  const mergeNow = (): void => {
+    if (nothingToMerge) void confirmReview().catch(() => {})
+    else if (destination?.checkedOut) setGitDialog('merge')
+    else void confirmReview(true).catch(() => {})
+  }
+  const mergeLabel = selected && nothingToMerge ? `Choose ${attemptLabel(selected.card)}`
+    : selected && destination ? `Merge ${attemptLabel(selected.card)} into ${destination.branch}${destination.checkedOut ? '…' : ''}` : selected ? 'Merge' : 'Choose an attempt'
   const mergeNote = gitError ?? (!root ? 'The merge destination is unavailable.' : !refs ? 'Reading the merge destination…'
+    : nothingToMerge && destination ? `${attemptLabel(selected!.card)} changed no files, so nothing merges: ${destination.branch} already has it. Choosing it records its answer.`
     : !destination ? `${selected?.branch ?? 'The attempt'} is the branch checked out here, and there is no base branch to merge it into. Check out the branch it merges into in Changes.`
     : destination.checkedOut ? `The answer is saved only after the picked commit is verified on ${destination.branch}.`
     : `${destination.branch} moves forward to the picked attempt; ${refs.branch ?? 'this checkout'} stays checked out. The answer is saved once that is verified.`)
@@ -149,7 +162,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             <Button variant="default" disabled={disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
               {reviewDialog.pending ? 'Saving…' : mergeAnswer ? mergeLabel : 'Record answer'}
             </Button>
-            {mergeAnswer && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
+            {mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
             {reviewDialog.mode === 'review' && selected?.unreviewed && (
               <Button variant="quiet" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
             )}
@@ -167,6 +180,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             <Markdown text={(one.handoff || one.note)!} />
           </Fieldset>
         ))}
+        {reviewDialog.mode === 'review' && sameCommit && <Note>Every attempt is the same commit, so none changed a file. Choose by what each one answered.</Note>}
         {reviewDialog.mode === 'review' && (reviewDialog.pending && reviewDialog.candidates.length === 0
           ? <Note>Loading attempts…</Note>
           : reviewDialog.candidates.length === 0
@@ -181,6 +195,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                       snapshot.runtimes.find((one) => one.id === attempt.claim?.runtime)?.presentation.name ??
                       'Unknown holder'
                     : 'No holder')
+                  // What the attempt answered, which is what the person compares; the commit and branch are on hover.
+                  const answered = attempt?.handoff || attempt?.note || null
+                  const live = attempt?.claim ? snapshot.sessions.get(sessionKey(attempt.claim.runtime, attempt.claim.sessionId as SessionId)) : undefined
+                  const model = live?.settings?.model
+                    ? snapshot.models.find(one => one.id === live.settings?.model)?.displayName ?? live.settings.model
+                    : null
+                  const where = `${candidate.at} · ${candidate.branch ?? 'detached'}`
                   const evidenceIds = new Set(candidate.evidence)
                   const checkFacts = (snapshot.boardEvidence.get(room)?.cards.flatMap((one) => one.facts) ?? [])
                     .filter((view) => evidenceIds.has(view.record.id) && view.record.fact.kind === 'check')
@@ -190,6 +211,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                       title={(
                         <span className="flex min-w-0 items-center gap-2">
                           <span className="truncate">{attemptLabel(candidate.card)} · {candidateHolder}</span>
+                          {model && <Chip tone="neutral">{sanitizeText(model)}</Chip>}
                           {checkFacts.map((view) => {
                             if (view.record.fact.kind !== 'check') return null
                             const result = view.record.fact.timedOut ? 'Timed out' : view.record.fact.exit === 0 ? 'Pass' : 'Fail'
@@ -199,8 +221,14 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                       )}
                       desc={candidate.reviewTarget
                         ? <span>{candidate.reviewTarget.repository} #{candidate.reviewTarget.number}: head {candidate.reviewTarget.head} against {candidate.reviewTarget.baseRef} at {candidate.reviewTarget.baseTip}; not an integrated merge tree</span>
-                        : <span title={candidate.at}>{shortSha(candidate.at)} · {candidate.branch ?? 'detached'}</span>}
-                      truncateDesc={!candidate.reviewTarget}
+                        : answered
+                          ? <>
+                            <Text as="div" role="muted" lines={3} data-attempt-answer="" title={where}>{sanitizeText(answered)}</Text>
+                            {/* Ids that tell attempts apart stay, after the answer; the same commit on every row tells nothing. */}
+                            {!sameCommit && <Text as="div" role="meta" truncate title={where}>{shortSha(candidate.at)} · {candidate.branch ?? 'detached'}</Text>}
+                          </>
+                          : <span title={where}>{shortSha(candidate.at)} · {candidate.branch ?? 'detached'}</span>}
+                      truncateDesc={!candidate.reviewTarget && !answered}
                       selected={reviewDialog.selected === candidate.id}
                       disabled={reviewDialog.pending}
                       onClick={() => setReviewDialog({ ...reviewDialog, selected: candidate.id, error: null })}
@@ -213,7 +241,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
           <Note tone="warn">{`The review approved ${shortSha(selected.unreviewed.approved)}, but ${selected.branch ?? 'the branch'} has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</Note>
         )}
         {selected?.reviewTarget && root && <Button variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>Compare reviewed commits</Button>}
-        {mergeAnswer && selected && !selected.reviewTarget && root && landsOn && <Button variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>Show diff</Button>}
+        {mergeAnswer && selected && !selected.reviewTarget && root && landsOn && !nothingToMerge && <Button variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>Show diff</Button>}
         {(reviewDialog.mode === 'answer' || role.outcomes.length > 1) && (
           <Rows role="radiogroup" aria-label="Answer">
             {role.outcomes.map((outcome) => {

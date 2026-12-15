@@ -6,6 +6,7 @@ import { Banner, Button, Chip, CodeText, Dialog, Fieldset, KeyValue, KeyValueRow
 import { openExternal } from '../lib/desktop'
 import { acceptedFindingEvidence, blockingWords, postWords } from '../lib/findings'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
+import { roundWords } from '../lib/team-run-facts'
 import { useSnapshotSelector, useStore } from '../state/context'
 import { Markdown } from './Markdown'
 import { SeatRecordView } from './SeatRecordBlock'
@@ -86,6 +87,15 @@ export const FindingDetail = ({
     .map(run => [run.id, acceptedFindingEvidence(run)] as const)
     .filter(([, evidence]) => evidence !== '[]')
     .sort(([left], [right]) => left.localeCompare(right))))
+  /* The round it was raised in, counted as the Run card, Recent activity and the Findings summary count it: the
+     origin records the engine round, which a write-and-review Flow takes two of per review round (S15/S17). */
+  const executions = useSnapshotSelector(snapshot => snapshot.flowExecutions)
+  const raisedIn = (() => {
+    if (read.kind !== 'ready') return null
+    const origin = read.page.finding.origin
+    const run = executions.get(origin.run)
+    return run?.document && run.rounds ? roundWords(run, origin.round) : `Round ${origin.round}`
+  })()
   /**
    * A person's still-unsent reason for "Decide it yourself" (#1089), held
    * here rather than beside the decision. The decision is only offered
@@ -169,7 +179,7 @@ export const FindingDetail = ({
               <KeyValueRow label="Id"><CodeText>{view.id}</CodeText></KeyValueRow>
               <KeyValueRow label="Category">{CATEGORY_WORDS[view.category] ?? view.category}</KeyValueRow>
               <KeyValueRow label="Weight"><Chip tone={(view.activeBlocking ?? view.blocking) ? 'warning' : 'neutral'}>{blockingWords(view)}</Chip></KeyValueRow>
-              <KeyValueRow label="Raised">{`Round ${view.origin.round}, at ${view.origin.at.slice(0, 12)}`}</KeyValueRow>
+              <KeyValueRow label="Raised">{`${raisedIn ?? `Round ${view.origin.round}`}, at ${view.origin.at.slice(0, 12)}`}</KeyValueRow>
               {view.restored && <KeyValueRow label="History">From a backup — history here, not live clearance.</KeyValueRow>}
               {view.anchor && (
                 <KeyValueRow label="Location" kind="path">{`${view.anchor.path}:${view.anchor.line}`}</KeyValueRow>

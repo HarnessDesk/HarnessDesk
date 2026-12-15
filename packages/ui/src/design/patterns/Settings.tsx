@@ -10,6 +10,7 @@ import { HarnessMark } from '../../components/BrandIcons'
 import { appIconSrc, avatarSrc, hasAppIconPlate, hasAvatarPlate } from '../../lib/avatars'
 import { toggleVariants } from '../ui/toggle-group'
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group'
+import { titleWords } from '../../lib/whole-tokens'
 import { cn } from '../../lib/utils'
 import { DisclosureChevron } from '../ui/disclosure-chevron'
 import { buttonVariants } from '../ui/button'
@@ -983,14 +984,17 @@ const RowDesc = ({ truncate, children }: { truncate: boolean; children: ReactNod
 )
 
 /* A title's chip keeps its own width; only the record name is clipped. */
-const RowTitle = ({ kind, title, chip }: { kind: 'setting' | 'record'; title: ReactNode; chip?: ReactNode }) => (
+const RowTitle = ({ kind, title: given, chip }: { kind: 'setting' | 'record'; title: ReactNode; chip?: ReactNode }) => {
+  const title = titleWords(given)
+  return (
   <span className={cx(styles.rowTitle, Boolean(chip) && styles.rowTitleWithChip)} data-slot="row-title">
     {kind === 'record'
       ? <Clipped data-slot={chip ? 'row-title-name' : undefined} className={cx(styles.rowClippedTitle, Boolean(chip) && styles.rowTitleName)}>{title}</Clipped>
       : chip ? <span data-slot="row-title-name" className={styles.rowTitleName}>{title}</span> : title}
     {chip ? <span className={styles.rowTitleChip} data-slot="row-title-chip"><ChipLook.Provider value="quiet">{chip}</ChipLook.Provider></span> : null}
   </span>
-)
+  )
+}
 
 /**
  * A named row with optional text below it. Keep the title scannable and put

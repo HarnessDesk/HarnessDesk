@@ -154,3 +154,18 @@ it('a Run the person stopped says what is left to do: run it again or wrap it', 
  const desk=teamBoardItem({...stopped,execution:{...stopped.execution,end:{kind:'stopped' as const,by:'desk' as const},reason:'The desk stopped this Run: spend unconfirmed.'}})
  expect(desk).toMatchObject({status:'Stopped by the desk',summary:'The desk stopped this Run: spend unconfirmed.'})
 })
+
+it('a plan the person declined reads as their decision on its Ready card, never as the host’s routing note', () => {
+ const done=input('done')
+ const flow=done.execution!.document.flow
+ const execution={...done.execution!,state:'settled' as const,end:{kind:'unrouted' as const,card:3,outcome:'disagree'},
+  reason:'"Agree the plan" (#3) answered disagree; no rule continues from it, so this waits for you',
+  rounds:[{n:1,role:'writer',cards:[1,2],seats:['seat-0'],state:'closed' as const,cause:'seed',evidence:[]},{n:2,role:'align',cards:[3],seats:[],state:'closed' as const,cause:'rule',evidence:[]}],
+  document:{...done.execution!.document,flow:{...flow,roles:[...flow.roles,{id:'align',kind:'person' as const,outcomes:['agreed','disagree']}]}}} as NonNullable<TeamListInput['execution']>
+ const item=teamBoardItem({...done,execution})
+ expect(item.column).toBe('ready')
+ expect(item.summary.startsWith('You answered disagree. The Run stopped at your answer on Align')).toBe(true)
+ expect(item.summary).not.toContain('no rule continues')
+ // A Run that finished still says so.
+ expect(teamBoardItem(done).summary).toBe('Run complete')
+})

@@ -208,7 +208,8 @@ it('edits the exact role policy from its local configuration and preserves autom
   const template = TEAM_START_POLICIES['fix-and-review']
   let current: FlowPolicy = template
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
-    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } }, { id: 'delta', presentation: { name: 'Delta' } }] as never })
+    // Both hold the read-only ceiling the seat needs, so either can be picked.
+    runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: {} } }, { id: 'delta', presentation: { name: 'Delta' }, ceilings: { read: {} } }] as never })
   vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'large', displayName: 'Large model', isDefault: true, hidden: false, reasoningLevels: [{ id: 'high', label: 'High' }], supportsImages: false }])
   const onPolicy = vi.fn((policy: FlowPolicy) => { current = policy; paint() })
   const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: current, template,
@@ -1379,6 +1380,53 @@ it('offers a refused attempt a runtime the other attempt is not already on', asy
     { id: 'unheld', presentation: { name: 'Runtime Alpha' } },
     { id: 'first', presentation: { name: 'First agent' }, ceilings: edit },
   ])).toEqual(['Use First agent'])
+})
+
+it('says when both attempts run one setup and gives the last attempt another model in one click', async () => {
+  const flow = TEAM_START_POLICIES.comparison
+  const competitor = flow.roles.find(role => role.id === 'competitor')!
+  const raced = { ...flow, roles: flow.roles.map(role => role === competitor && role.kind === 'agent' ? { ...role, seats: [{ runtime: 'first' }, { runtime: 'first' }] } : role) }
+  const slots = [0, 1].map(index => ({ ...seat('competitor', false), index }) as FlowPreviewSeat)
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'first', presentation: { name: 'First agent' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([
+    { id: 'large', displayName: 'Large model', isDefault: true, hidden: false, reasoningLevels: [], supportsImages: false },
+    { id: 'small', displayName: 'Small model', isDefault: false, hidden: false, reasoningLevels: [], supportsImages: false },
+  ])
+  const onPolicy = vi.fn()
+  const draw = (policy: FlowPolicy) => act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
+    flow: policy, template: flow, preview: { ...emptyPreview(), seats: slots }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+  }} /></StoreProvider>))
+  await draw(raced)
+  expect(container.textContent).toContain('Both attempts run the same agent with the same model, so this compares two samples of one setup.')
+  const vary = [...container.querySelectorAll('button')].find(button => button.textContent === 'Use another model for Attempt B')!
+  await act(async () => vary.click())
+  const next = onPolicy.mock.calls.at(-1)![0] as FlowPolicy
+  const seats = next.roles.find(role => role.id === 'competitor')
+  expect(seats?.kind === 'agent' && seats.seats).toEqual([{ runtime: 'first' }, { runtime: 'first', model: 'small' }])
+  // Two setups say nothing.
+  await draw(next)
+  expect(container.textContent).not.toContain('two samples of one setup')
+})
+
+it('marks in the Runtime menu an agent that cannot be held to the access its seat needs, with the reason, before it is picked', async () => {
+  const policy = TEAM_START_POLICIES['fix-and-review']
+  const writer = { ...seat('writer', false), plan: { ...seat('writer', false).plan, ceiling: { level: 'edit', hold: 'held' } } as SeatPlan }
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [
+    { id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: {}, edit: {} } } as never,
+    { id: 'delta', presentation: { name: 'Delta' }, ceilings: { read: {} } } as never,
+  ] })
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
+    flow: policy, template: policy, preview: { ...emptyPreview(), seats: [writer] },
+    roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+  }} /></StoreProvider>))
+  await openConfiguration('Writes')
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Writes"]')!.click())
+  const items = [...document.body.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]')]
+  const delta = items.find(item => item.textContent?.includes('Delta'))!
+  expect(delta.textContent).toContain('Cannot enforce editing and local commits without publishing')
+  expect(delta.getAttribute('aria-disabled') === 'true' || (delta as HTMLButtonElement).disabled).toBe(true)
+  const gamma = items.find(item => item.textContent?.includes('Gamma') && !item.textContent.includes('Automatic'))!
+  expect(gamma.textContent).not.toContain('Cannot enforce')
 })
 
 it('loads the automatic runtime models and offers menu choices before an agent is picked', async () => {

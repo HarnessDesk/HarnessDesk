@@ -41,10 +41,10 @@ const push = (next: CarryOnIncidentView | null): void => {
 beforeEach(() => {
   store = new AppStore('ws://localhost:0/')
   answers = {}
-  request = vi.fn(async (method: HostMethodName) => {
+  request = vi.fn(async (method: HostMethodName, params?: unknown) => {
     const answer = answers[method]
     if (answer instanceof Error) throw answer
-    if (typeof answer === 'function') return (answer as () => Promise<unknown>)()
+    if (typeof answer === 'function') return (answer as (params: unknown) => Promise<unknown>)(params)
     return answer ?? null
   })
   vi.spyOn(store.transport, 'request').mockImplementation(request as never)
@@ -266,6 +266,24 @@ describe('carry-on in the store', () => {
     answers['app/state/get'] = { inbox: [] }
     await store.loadPreferences()
     expect(store.getSnapshot().inbox.find(entry => entry.id === 'carry-on:incident-1:asked')).toMatchObject({ read: false })
+  })
+
+  it('re-reads a kept copy an older desk wrote: a billing refusal says billing, and a Stop says the person stopped it (sam-38)', async () => {
+    Object.assign(store.getSnapshot(), { preferencesLoaded: false })
+    const from = { runtime: RUNTIME, sessionId: SESSION, name: 'Alpha' }
+    answers['app/state/get'] = { inbox: [
+      { id: 'carry-on:old:stopped', kind: 'usage:carry-on', tone: 'warning', title: 'Alpha reached its usage limit. The conversation stopped.', body: 'stopped at your answer', at: 1, read: true, from },
+      { id: 'carry-on:limit:stopped', kind: 'usage:carry-on', tone: 'warning', title: 'Alpha reached its usage limit. The conversation stopped.', at: 2, read: false, from: { ...from, sessionId: 'thread-2' } },
+    ] }
+    // The first conversation's turn was refused for billing; the second's reached a real usage limit.
+    answers['session/read'] = (async (params: { sessionId: string }) => ({ turns: [{ id: 't1', status: 'failed', error: { code: 'credits',
+      message: params.sessionId === SESSION ? 'Alpha was refused for billing: Insufficient Balance.' : 'Alpha reached its usage limit.' } }] })) as never
+    await store.loadPreferences()
+    await vi.waitFor(() => expect(store.getSnapshot().inbox.find(entry => entry.id === 'carry-on:old:stopped')?.body).toBe('You stopped it'))
+    const old = store.getSnapshot().inbox.find(entry => entry.id === 'carry-on:old:stopped')!
+    expect(old).toMatchObject({ title: 'Alpha was refused for its account’s billing or balance. The conversation stopped.', read: true })
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith('session/read', { runtime: RUNTIME, sessionId: 'thread-2' }))
+    expect(store.getSnapshot().inbox.find(entry => entry.id === 'carry-on:limit:stopped')?.title).toBe('Alpha reached its usage limit. The conversation stopped.')
   })
 
   /** The host's preferences, as a write leaves them: what a read made after the write answers. */

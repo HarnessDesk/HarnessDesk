@@ -256,7 +256,7 @@ export const reasonWords = (reason: SeatReason, runtime: string, modelLabel?: Mo
       return `${runtime} opened it ${reason.differences.map((one) => differenceWords(one, modelLabel)).join(', and ')}`
     case 'unheld': {
       if (reason.required && reason.level === 'read') return `${runtime} can be asked to stay read-only here but cannot be held to it.${reason.detail ? ` ${reason.detail.replace(/[.!?]$/, '')}.` : ''} Choose another runtime, or start from /race.`
-      const access = { read: 'read-only access', edit: 'editing and local commits without publishing', publish: 'publishing changes', merge: 'merging changes' }[reason.level] ?? reason.level
+      const access = heldAccessWords(reason.level)
       const detail = reason.detail ? `: ${reason.detail.replace(/[.!?]$/, '')}` : ''
       return `${runtime} cannot enforce ${access}${detail}. Choose another runtime that supports this access.`
     }
@@ -266,6 +266,25 @@ export const reasonWords = (reason: SeatReason, runtime: string, modelLabel?: Mo
       return 'Can’t confirm a different provider from the writer'
   }
 }
+
+/** The access a seat must be held to, as a refusal says it. */
+export const heldAccessWords = (level: CeilingLevel): string =>
+  ({ read: 'read-only access', edit: 'editing and local commits without publishing', publish: 'publishing changes', merge: 'merging changes' }[level] ?? level)
+
+/**
+ * Why a runtime cannot take a seat that must be held to `level`, as its row in an agent menu says it before it is
+ * picked, or null when it can or it is not yet known: the host refuses a front-door seat whose runtime does not
+ * declare that ceiling held. A runtime that has not answered yet claims nothing at all — its ceilings, like its
+ * `attachments`, arrive once it has started — so it is left for the host's own check rather than marked.
+ */
+export const unheldChoice = (runtime: Pick<RuntimeInfo, 'ceilings' | 'attachments'>, level: CeilingLevel | null | undefined): string | null => {
+  const answered = runtime.ceilings !== undefined || runtime.attachments !== undefined
+  return level && answered && !Object.hasOwn(runtime.ceilings ?? {}, level) ? `Cannot enforce ${heldAccessWords(level)}` : null
+}
+
+/** The access a front-door seat must be held to: its plan's ceiling, or the level its refusal named. */
+export const seatNeeds = (plan: SeatPlan): CeilingLevel | null =>
+  plan.ceiling?.level ?? plan.candidates.flatMap(one => one.reason?.kind === 'unheld' ? [one.reason.level] : [])[0] ?? null
 
 /** The one thing that removes a reason, as the button that does it is labelled. */
 export const fixWords = (fix: SeatFix, runtime: string): string => {

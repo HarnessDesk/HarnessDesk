@@ -1,5 +1,6 @@
-import { narrower, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowSeat, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
+import { narrower, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreviewSeat, type FlowProblem, type FlowSeat, type ModelInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 import { raceRoleId } from './flows'
+import { stepName } from './flow-model'
 import { hasEveryWord, meaningfulWords } from './search-words'
 
 export const supportsComparisonJudge = (flow: FlowPolicy): boolean =>
@@ -122,6 +123,53 @@ export const firstUseDefaults = (policy: FlowPolicy, inputs: {
   return next
 }
 
+/** Two seats that would run the same agent, model, effort and thinking: one setup, sampled twice. */
+const sameSeat = (a: FlowSeat, b: FlowSeat): boolean =>
+  a.runtime === b.runtime && (a.model || null) === (b.model || null) && (a.effort || null) === (b.effort || null) && Boolean(a.thinking) === Boolean(b.thinking)
+
+/**
+ * A race whose attempts all run one setup: the same agent with the same model and effort. It still starts, but it
+ * compares two samples of one model, which the form says in words rather than racing it silently (UX round 12-15).
+ * `seats` are the attempts as they will run: the configured seat, else the one the dry run picked.
+ */
+export const identicalAttempts = (seats: readonly (FlowSeat | undefined)[]): boolean =>
+  seats.length > 1 && seats.every((one): one is FlowSeat => one !== undefined) && seats.every(one => sameSeat(one, seats[0]!))
+
+/**
+ * Another setup of the same agent for a race's later attempt: a model other than the catalogue's default, else the
+ * default model at an effort other than the first it offers. Null when the agent offers nothing to vary.
+ */
+export const variedAttempt = (seat: FlowSeat, models: readonly ModelInfo[]): FlowSeat | null => {
+  const shown = models.filter(one => !one.hidden)
+  const current = shown.find(one => one.id === seat.model) ?? shown.find(one => one.isDefault) ?? shown[0]
+  const other = shown.find(one => one !== current)
+  if (other) return { runtime: seat.runtime, model: other.id }
+  const levels = current?.reasoningLevels ?? []
+  const effort = levels.find(one => one.id !== (seat.effort || levels[0]?.id))
+  return current && effort ? { runtime: seat.runtime, model: current.id, effort: effort.id } : null
+}
+
+/** The one runtime a race's attempts all share with nothing else told apart, if they do: the agent whose models to read. */
+export const sharedAttemptRuntime = (policy: FlowPolicy): string | null => {
+  const role = policy.roles.find(one => one.id === raceRoleId(policy))
+  return role?.kind === 'agent' && identicalAttempts(role.seats) ? role.seats[0]!.runtime : null
+}
+
+/**
+ * First-use attempts that landed on one runtime (the only one able to hold the step) differ by model instead: the
+ * last attempt takes another model, or another effort, of that runtime. A policy whose attempts already differ, or
+ * whose agent offers nothing else, is returned unchanged.
+ */
+export const varySharedAttempts = (policy: FlowPolicy, models: readonly ModelInfo[]): FlowPolicy => {
+  const attemptRole = raceRoleId(policy)
+  const role = policy.roles.find(one => one.id === attemptRole)
+  if (role?.kind !== 'agent' || !identicalAttempts(role.seats)) return policy
+  const last = role.seats.at(-1)!
+  const varied = variedAttempt(last, models)
+  if (!varied) return policy
+  return { ...policy, roles: policy.roles.map(one => one === role ? { ...role, seats: [...role.seats.slice(0, -1), varied] } : one) }
+}
+
 /** A Team plan's card height: one shared measure keeps parallel steps aligned and leaves each seat editable. */
 export const teamPlanCardHeight = (mostSeats: number): number => Math.max(132, 32 + Math.max(1, mostSeats) * 76)
 
@@ -212,4 +260,25 @@ export const withReviewHandoff = (flow: FlowPolicy, value: string): FlowPolicy =
       },
     }),
   }
+}
+
+/** What the start form calls one seat of a step: the words of its row, its card and its refusal. */
+export const seatLabel = (flow: FlowPolicy, role: string, index: number): string => {
+  const hasReviewLoop = flow.rules.some(rule => rule.on === 'reviewer' && rule.then.role === flow.seed.role)
+  return role === flow.seed.role && hasReviewLoop ? 'Writes' : role === 'reviewer' ? 'Reviews'
+    : role === 'competitor' ? `Attempt ${String.fromCharCode(65 + index)}` : role === 'judge' ? 'Judge' : stepName(role)
+}
+
+/**
+ * The seat a refusal is about, when that seat's own row already says it: no runtime could be opened for it now, and
+ * the row lists why under its name. Such a refusal is said once, there, rather than again above the roles and in
+ * the footer (UX round 12-15); null for any other refusal.
+ */
+export const refusalAtSeat = (problem: FlowProblem, flow: FlowPolicy, seats: readonly FlowPreviewSeat[]): { readonly role: string; readonly index: number; readonly label: string } | null => {
+  const at = /^roles\.([^.[\]]+)\.seat\[(\d+)\]$/.exec(problem.at)
+  if (!problem.availability || !at) return null
+  const role = at[1]!, index = Number(at[2])
+  const seat = seats.find(one => one.role === role && one.index === index)
+  if (!seat || seat.plan.winner !== null || !flow.roles.some(one => one.id === role && one.kind === 'agent')) return null
+  return { role, index, label: seatLabel(flow, role, index) }
 }

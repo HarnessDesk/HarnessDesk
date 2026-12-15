@@ -86,7 +86,10 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamL
  const after = goal?.waitingOn?.length ? `After ${goal.waitingOn.map(one => one.sentence).join(' · ')}` : null
  // An ended Run tells its own story first: a review round's bookkeeping is not why it stopped.
  const story = execution ? teamRunStory(execution, team.intents, overview.run) : null
- const ended = story && execution?.state !== 'running' && story.from === 'run' && story.state === 'needs-you' ? story.detail : null
+ // The person's own answer ended it: the card says that decision in the Work view's words, never the host's
+ // routing note ("answered disagree; no rule continues from it"), so a declined plan never reads as a finished build.
+ const ended = story && execution?.state !== 'running' && story.from === 'run' && story.state === 'needs-you' ? story.detail
+  : story && execution && story.state === 'stopped' && endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}`.trim() : null
  const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? ended ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
   ? `Round ${(execution ? reviewRound(execution, null, round.round)?.now : null) ?? round.round}${round.role ? ` · ${stepName(round.role)}` : ''} · ${workingSeats.length} of ${seats.length} seats working` : null)
  const detail = rawDetail

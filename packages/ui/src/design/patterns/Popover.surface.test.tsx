@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
-import { PopoverSurface } from './Popover'
+import { popoverBoundary, PopoverSurface } from './Popover'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -42,4 +42,15 @@ it('positions an anchored picker outside its scrolling parent without taking typ
   expect(container.querySelector('[data-slot="popover-surface"]')).toBeNull()
   expect(document.body.querySelector('[data-slot="popover-surface"]')?.textContent).toBe('Recipients')
   expect(document.activeElement).toBe(input)
+})
+
+it('keeps a menu opened from a dialog’s body inside that body, so it never covers the footer, and any other menu inside the window', () => {
+  container.innerHTML = '<div data-slot="app-window"><div data-slot="dialog-content"><div data-slot="modal-dialog-body"><button id="in-body"></button></div>'
+    + '<div data-slot="dialog-footer"><button id="in-footer"></button></div></div><button id="in-window"></button></div>'
+  const body = container.querySelector('[data-slot="modal-dialog-body"]')
+  const window = container.querySelector('[data-slot="app-window"]')
+  expect(popoverBoundary(container.querySelector('#in-body'))).toBe(body)
+  expect(popoverBoundary(container.querySelector('#in-footer'))).toBe(window)
+  expect(popoverBoundary(container.querySelector('#in-window'))).toBe(window)
+  expect(popoverBoundary(null)).toBeUndefined()
 })

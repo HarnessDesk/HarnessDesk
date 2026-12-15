@@ -5,7 +5,7 @@ import { RuntimeMark } from './BrandIcons'
 
 import type { RuntimeId, Session } from '@harnessdesk/protocol'
 
-import { allItems, carryOnFor, isNoticeTurn, sessionKey, usageIsFresh, type CarryOnState, type SessionId } from '@harnessdesk/protocol'
+import { allItems, carryOnFor, isNoticeTurn, sessionKey, splitSessionKey, usageIsFresh, type CarryOnState, type SessionId, type SessionKey } from '@harnessdesk/protocol'
 
 import {
   useIsFocusedPane,
@@ -530,8 +530,16 @@ const chosenMount = (mounts: readonly ComposerMountRecord[]): ComposerMountRecor
   return focused ?? (visible.length === 1 ? visible[0]! : null)
 }
 
+/**
+ * Whose agent a composer speaks for. A Team's composer speaks to its members, not to the agent the window would
+ * start next: a Team whose seats all run one agent was given another agent's forecast above its message field (sam-47).
+ */
+const speaksFor = (mount: ComposerMountRecord, runtime: RuntimeId): boolean => mount.roomMembers.length > 0
+  ? mount.roomMembers.some((key) => splitSessionKey(key as SessionKey).runtime === runtime)
+  : mount.runtime === runtime
+
 const standingComposer = (mounts: readonly ComposerMountRecord[], runtime: RuntimeId): ComposerMountRecord | null =>
-  chosenMount(mounts.filter((mount) => mount.runtime === runtime))
+  chosenMount(mounts.filter((mount) => speaksFor(mount, runtime)))
 
 const agentComposer = (mounts: readonly ComposerMountRecord[], notice: AppSnapshot['agentNotices'][number]): ComposerMountRecord | null => {
   const session = sessionKey(notice.from.runtime, notice.from.sessionId as SessionId)

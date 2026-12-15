@@ -1620,13 +1620,14 @@ class PreviewStore {
       [owner, intent.tool === 'terminal' && (subject === undefined || owner === subject) ? { ...intent, open: false, expanded: false } : intent])) }
     this.#workbench(workbench)
   }
-  requestTeamFrame(room: string, page: 'board' | 'run', runView?: 'timeline' | 'flow'): void {
+  requestTeamFrame(room: string, page: 'board' | 'run', runView?: 'timeline' | 'flow', decision?: number): void {
     const before = this.#snapshot.workbench, pane = findPane(before.main, before.main.focused)!
     this.#workbench({ ...before, main: showPane(before.main, pane.id, { kind: 'room', room }) })
     this.#teamFrameSerial = Math.max(this.#teamFrameSerial, ...Object.values(this.#snapshot.teamFrameRequests).map(one => one.serial)) + 1
     this.patch({ teamFrameRequests: { ...this.#snapshot.teamFrameRequests,
-      [room]: { serial: this.#teamFrameSerial, page, ...(runView ? { runView } : {}) } } })
+      [room]: { serial: this.#teamFrameSerial, page, ...(runView ? { runView } : {}), ...(decision !== undefined ? { decision } : {}) } } })
   }
+  openTeamDecision(room: string, card: number): void { this.requestTeamFrame(room, 'board', undefined, card) }
   consumeTeamFrame(room: string, serial: number): boolean {
     if (this.#snapshot.teamFrameRequests[room]?.serial !== serial) return false
     const { [room]: _request, ...teamFrameRequests } = this.#snapshot.teamFrameRequests

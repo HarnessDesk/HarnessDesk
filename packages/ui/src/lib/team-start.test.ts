@@ -1,9 +1,10 @@
 import { EDIT_TEAM_START_POLICY } from '../preview/front-door-edit-fixture'
 import { expect, it } from 'vitest'
-import { runtimeId, type FlowEntry, type FlowPolicy, type RuntimeInfo } from '@harnessdesk/protocol'
+import { runtimeId, type FlowEntry, type FlowPolicy, type FlowPreviewSeat, type ModelInfo, type RuntimeInfo, type SeatPlan } from '@harnessdesk/protocol'
 import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
 import { CONTEST_START_POLICY } from './contest-start-fixture'
-import { defaultAttemptSeats, firstUseDefaults, teamPlanCardHeight, withReviewHandoff, pickerSections, quickFlowChoices, shapeSummary, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from './team-start'
+import { unheldChoice } from './agents'
+import { defaultAttemptSeats, firstUseDefaults, identicalAttempts, refusalAtSeat, sharedAttemptRuntime, variedAttempt, varySharedAttempts, teamPlanCardHeight, withReviewHandoff, pickerSections, quickFlowChoices, shapeSummary, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from './team-start'
 
 const entry = (id: string, over: Partial<FlowEntry> = {}): FlowEntry => ({
   id, name: id, origin: 'builtin', path: `${id}.yml`, description: 'First sentence. More details.',
@@ -210,4 +211,42 @@ it('draws the pending plan and the form from the same first-use defaults', () =>
   expect(checked.roles.filter(role => role.id !== 'verify')).toEqual(pending.roles)
   expect(teamPlanCardHeight(1)).toBe(132)
   expect(teamPlanCardHeight(2)).toBe(184)
+})
+
+it('gives the last of two attempts on one runtime another model, else another effort, and says when nothing can vary', () => {
+  const model = (id: string, over: Partial<ModelInfo> = {}): ModelInfo => ({ id, displayName: id, reasoningLevels: [], supportsImages: false, ...over })
+  const base = TEAM_START_POLICIES.comparison
+  const only = firstUseDefaults(base, { runtimes: [runtime('runtime-alpha', ['edit'])], signedIn: () => true, roster: new Map() })
+  expect(sharedAttemptRuntime(only)).toBe('runtime-alpha')
+  const varied = varySharedAttempts(only, [model('large', { isDefault: true }), model('hidden', { hidden: true }), model('small')])
+  const attempts = varied.roles.find(role => role.id === 'competitor')
+  expect(attempts?.kind === 'agent' && attempts.seats).toEqual([{ runtime: 'runtime-alpha' }, { runtime: 'runtime-alpha', model: 'small' }])
+  expect(sharedAttemptRuntime(varied)).toBeNull()
+  // One model with efforts: the default model at another effort.
+  expect(variedAttempt({ runtime: 'r' }, [model('one', { isDefault: true, reasoningLevels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }] })]))
+    .toEqual({ runtime: 'r', model: 'one', effort: 'high' })
+  // Nothing to vary: unchanged, and the form says so.
+  expect(variedAttempt({ runtime: 'r' }, [model('one')])).toBeNull()
+  expect(varySharedAttempts(only, [model('one')])).toBe(only)
+  expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', model: null }])).toBe(true)
+  expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', effort: 'high' }])).toBe(false)
+  expect(identicalAttempts([{ runtime: 'r' }, undefined])).toBe(false)
+})
+
+it('says a seat no runtime can take at that seat only, and marks a runtime that cannot hold the access it needs', () => {
+  const flow = TEAM_START_POLICIES.comparison
+  const plan = (winner: number | null) => ({ id: 'competitor', from: 'prefer', winner, blocked: null, ceiling: null, candidates: [] }) as unknown as SeatPlan
+  const seats = [0, 1].map(index => ({ role: 'competitor', index, agent: 'competitor', isolate: false, reviews: false, plan: plan(index === 1 ? null : 0) }) as FlowPreviewSeat)
+  const refusal = { level: 'error' as const, at: 'roles.competitor.seat[1]', text: 'No seat could be opened for “competitor”.\nDelta: Delta cannot enforce editing.', availability: true as const }
+  expect(refusalAtSeat(refusal, flow, seats)).toEqual({ role: 'competitor', index: 1, label: 'Attempt B' })
+  // A seat that can be taken, a refusal about the Flow itself, or one with no seat named stays in the list.
+  expect(refusalAtSeat({ ...refusal, at: 'roles.competitor.seat[0]' }, flow, seats)).toBeNull()
+  expect(refusalAtSeat({ level: 'error', at: 'roles.competitor.seat[1]', text: 'A tool problem' }, flow, seats)).toBeNull()
+  expect(refusalAtSeat({ ...refusal, at: 'roles.competitor' }, flow, seats)).toBeNull()
+  expect(unheldChoice({ ceilings: { read: {} as never } }, 'edit')).toBe('Cannot enforce editing and local commits without publishing')
+  expect(unheldChoice({ ceilings: { read: {} as never, edit: {} as never } }, 'edit')).toBeNull()
+  expect(unheldChoice({}, null)).toBeNull()
+  // A runtime that has not started yet has claimed nothing, so the host's own check decides.
+  expect(unheldChoice({}, 'edit')).toBeNull()
+  expect(unheldChoice({ attachments: {} as never }, 'edit')).toBe('Cannot enforce editing and local commits without publishing')
 })

@@ -833,7 +833,7 @@ export class CarryOnService {
         if (!pick || !pick.signedIn || pick.tier >= 3) throw stale(record)
       }
       if (decision.choice === 'wait' && !(record.resetsAt !== null && record.resetsAt > this.#now())) throw stale(record)
-      const action: CarryOnAction = decision.choice === 'stop' ? { kind: 'stop', phase: 'stopped', note: 'stopped at your answer' }
+      const action: CarryOnAction = decision.choice === 'stop' ? { kind: 'stop', phase: 'stopped', note: 'You stopped it' }
         : decide(await this.#inputFor(record, decision.choice, record.alwaysScope, otherAgents, decision.target), this.#now())
       const kind = action.kind === 'move' ? 'move' : action.kind === 'wait' ? 'wait' : action.kind === 'stop' ? 'stop' : undefined
       const reserved = kind ? await this.#reserve(record, kind === 'move' ? 2 : 1, kind) : record

@@ -9,17 +9,34 @@ export type WrapDraft = {
 /**
  * The same observed picks the Run shows seed an editable receipt, never a guessed merge.
  *
- * A Run that stopped short and waits on the person (an answer no rule follows,
- * a spent budget, a stall) has not accepted the work its cards did: the header
- * says Needs you, so its agents' done cards are not offered as Finished. They
+ * A Run that stopped short (an answer no rule follows, a spent budget, a
+ * stall, a stop, or the person's own answer ending it) has not accepted the
+ * work its cards did, so its done cards are not offered as Finished. They
  * start undecided, with `interrupted` saying why, and the person chooses.
+ * That is read per Run from the record: a Team run again after a stop keeps
+ * the earlier Run's cards, and those were not accepted either. The card whose
+ * answer ended a Run ("disagree" on a plan) is one of them.
  */
-export const wrapDraft = (view: GoalView, execution: FlowExecution | null, evidence: BoardEvidence | undefined): WrapDraft & { readonly notKept: ReadonlySet<number>; readonly interrupted: string | null } => {
+export const wrapDraft = (view: GoalView, execution: FlowExecution | null, evidence: BoardEvidence | undefined,
+  runs: readonly FlowExecution[] = []): WrapDraft & { readonly notKept: ReadonlySet<number>; readonly interrupted: string | null } => {
   const { rows, attempts, merged, notKept } = comparisonResults(execution, view.board.intents, evidence)
-  const story = execution && execution.state !== 'running' ? runStory({ execution, cards: view.board.intents }) : null
-  const interrupted = story?.state === 'needs-you' ? story.title : null
-  const people = new Set(execution?.document.format === 'agents' ? execution.document.flow.roles.filter(one => one.kind === 'person').map(one => one.id) : [])
-  const unaccepted = new Set(interrupted ? execution!.rounds.filter(round => !people.has(round.role)).flatMap(round => round.cards) : [])
+  const shortOf = (run: FlowExecution): string | null => {
+    if (run.state === 'running') return null
+    const story = runStory({ execution: run, cards: view.board.intents })
+    return story.state === 'needs-you' || story.state === 'stopped' ? story.title : null
+  }
+  const all = [...runs.filter(one => one.id !== execution?.id && one.goal === (execution?.goal ?? one.goal)), ...(execution ? [execution] : [])]
+  const unaccepted = new Set<number>()
+  let interrupted: string | null = null
+  for (const run of all) {
+    const title = shortOf(run)
+    if (!title) continue
+    // The latest Run's reason leads; an earlier one speaks only when the latest finished.
+    if (run === execution || interrupted === null) interrupted = title
+    const people = new Set(run.document.format === 'agents' ? run.document.flow.roles.filter(one => one.kind === 'person').map(one => one.id) : [])
+    for (const round of run.rounds) if (!people.has(round.role)) for (const card of round.cards) unaccepted.add(card)
+    if (run.end?.kind === 'unrouted') unaccepted.add(run.end.card)
+  }
   const cards = new Map(view.board.intents.map(intent => [intent.id, {
     resolution: notKept.has(intent.id) || intent.state === 'abandoned' ? 'dropped' as const
       // A verified merge is accepted work whatever the Run did after it.

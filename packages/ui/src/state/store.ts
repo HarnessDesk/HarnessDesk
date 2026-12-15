@@ -212,7 +212,7 @@ import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
 import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
 import { readyInsteadOf } from '../lib/readiness'
-import { carryOnInboxTitle } from '../lib/carry-on'
+import { carryOnInboxTitle, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
 import { isAvatarId } from '../lib/avatars'
 import { applyProfile, readAppIcon, readProfile, sameProfile, storedProfile, type ProfilePatch } from '../lib/profile'
@@ -812,6 +812,34 @@ export class AppStore {
       this.#carryOnChanged(next, { runtime: side.runtime, sessionId: side.sessionId }, stamp)
     }
     this.#carryOnInbox(() => this.#settleAnsweredCarryOn())
+  }
+
+  /** Kept carry-on copies already re-read in this window. */
+  readonly #rewordedCarryOn = new Set<string>()
+
+  /**
+   * Kept carry-on copies written by an older desk, re-read from their record (sam-38): a billing refusal kept as
+   * "reached its usage limit" before billing had words of its own reads its conversation's failed turn and says
+   * billing, and an older Stop's "stopped at your answer" says the person stopped it. Each copy is read once per
+   * window and keeps its read state.
+   */
+  async #rewordKeptCarryOn(): Promise<void> {
+    const stale = this.#snapshot.inbox.filter(entry => entry.kind === 'usage:carry-on' && !this.#rewordedCarryOn.has(entry.id) &&
+      (entry.title.includes(' reached its usage limit') || entry.body === CARRY_ON_STOPPED_BEFORE))
+    for (const entry of stale) {
+      this.#rewordedCarryOn.add(entry.id)
+      let billing = false
+      if (entry.from && entry.title.includes(' reached its usage limit')) {
+        try {
+          const session = await this.transport.request('session/read', { runtime: entry.from.runtime as RuntimeId, sessionId: entry.from.sessionId as SessionId })
+          billing = turnRefusedForBilling([...session.turns].reverse().find(turn => turn.error?.code === 'credits')?.error)
+        } catch { /* An unreadable conversation keeps the words it was kept with. */ }
+      }
+      const words = keptCarryOnWords(entry, billing)
+      const current = this.#snapshot.inbox.find(one => one.id === entry.id)
+      if (!current || (words.title === current.title && words.body === current.body)) continue
+      this.#setInbox(this.#snapshot.inbox.map(one => one.id === entry.id ? { ...one, ...words } : one))
+    }
   }
 
   /** Marks read every kept carry-on question this window no longer sees asked. */
@@ -6388,11 +6416,19 @@ export class AppStore {
    * pushes, so unlike `openGitHistory` there is nothing to resolve and no race
    * to guard.
    */
-  requestTeamFrame(room: string, page: 'board' | 'run', runView?: 'timeline' | 'flow'): void {
+  requestTeamFrame(room: string, page: 'board' | 'run', runView?: 'timeline' | 'flow', decision?: number): void {
     this.openTeamRoom(room)
     this.#teamFrameSerial = Math.max(this.#teamFrameSerial, ...Object.values(this.#snapshot.teamFrameRequests).map(one => one.serial)) + 1
     this.#patch({ teamFrameRequests: { ...this.#snapshot.teamFrameRequests,
-      [room]: { serial: this.#teamFrameSerial, page, ...(runView ? { runView } : {}) } } })
+      [room]: { serial: this.#teamFrameSerial, page, ...(runView ? { runView } : {}), ...(decision !== undefined ? { decision } : {}) } } })
+  }
+  /**
+   * A Team, opened at the decision it waits on: a Side by side choice opens its picker, any other card its place on
+   * the board, whose menu answers it. An Inbox alert naming a card used to open the Team's Chat and leave the person
+   * to find the card (UX round 12-15).
+   */
+  openTeamDecision(room: string, card: number): void {
+    this.requestTeamFrame(room, 'board', undefined, card)
   }
   /** Synchronous compare-and-consume: an old component cannot acknowledge a newer opener. */
   consumeTeamFrame(room: string, serial: number): boolean {
@@ -11049,6 +11085,7 @@ export class AppStore {
     const carryOn = this.#carryOnInboxPending
     this.#carryOnInboxPending = []
     for (const work of carryOn) work()
+    void this.#rewordKeptCarryOn()
     const info = this.#pendingInfo
     this.#pendingInfo = []
     for (const pending of info) this.#keepInfo(pending.event, pending.runtime)

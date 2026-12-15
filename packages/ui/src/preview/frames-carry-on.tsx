@@ -128,13 +128,13 @@ const PHASE_ITEMS: readonly CarryOnItem[] = CARRY_ON_PHASES.map((phase) => marke
   ...(phase === 'switched' ? { to: { ...PERSONAL, model: 'Model A Mini' }, note: 'Model A is not on this account; using Model A Mini' } : {}),
   ...(phase === 'left' || phase === 'arrived' ? { to: OTHER_AGENT, link: { runtime: phase === 'left' ? CLAUDE : CODEX, sessionId: 'carry-on-other' as SessionId } } : {}),
   // The notes as the host writes them: phrases, which the marker reads as sentences.
-  ...(phase === 'stopped' ? { note: 'stopped at your answer' } : { resetsAt: RESET }),
+  ...(phase === 'stopped' ? { note: 'You stopped it' } : { resetsAt: RESET }),
   ...(phase === 'exhausted' ? { note: 'no other account or agent has room' } : {}),
 }))
 
 /* The ways a stop reads: the person's answer, no reset known, and a move that found the conversation in use elsewhere. */
 const STOPPED_ITEMS: readonly CarryOnItem[] = [
-  marker('stopped-answer', { phase: 'stopped', cause: 'credits', from: WORK, resetsAt: RESET, note: 'stopped at your answer' }),
+  marker('stopped-answer', { phase: 'stopped', cause: 'credits', from: WORK, resetsAt: RESET, note: 'You stopped it' }),
   marker('stopped-no-reset', { phase: 'stopped', cause: 'credits', from: WORK, note: 'no reset time known' }),
   marker('stopped-open', {
     phase: 'stopped', cause: 'credits', mode: 'sameThread', from: WORK, to: PERSONAL, resetsAt: RESET,

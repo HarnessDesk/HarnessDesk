@@ -4159,6 +4159,25 @@ it.each([
   expect(header.querySelector('[data-slot="dot"]')?.getAttribute('aria-label')).toBe(label)
 })
 
+it('says Stopped, never a green Done, for a Run the person’s own answer ended, read from a record written before that rule', async () => {
+  // Recorded as `settled` with the host's routing note, as an older desk wrote it.
+  const document = { ...FLOW_DOCUMENT, flow: { ...FLOW_DOCUMENT.flow, name: 'Alignment', roles: [
+    { id: 'propose', kind: 'agent' as const, uses: ['requirements-analyst'], seats: [], isolate: false, grant: 'read' as const, independentOf: [] },
+    { id: 'align', kind: 'person' as const, outcomes: ['agreed', 'disagree'] },
+    { id: 'build', kind: 'agent' as const, uses: ['implementer'], seats: [], isolate: false, grant: 'edit' as const, independentOf: [] },
+  ] } }
+  const execution = { version: 2, id: 'declined-run', goal: ROOM, state: 'settled', startedAt: 1, legacyRun: null, operations: [], document,
+    end: { kind: 'unrouted', card: 2, outcome: 'disagree' },
+    reason: '"Agree the plan" (#2) answered disagree; no rule continues from it, so this waits for you',
+    rounds: [{ n: 1, role: 'propose', cards: [1], seats: [], evidence: [], state: 'closed', cause: 'seed' },
+      { n: 2, role: 'align', cards: [2], seats: [], evidence: [], state: 'closed', cause: 'rule' }] } as unknown as FlowExecution
+  const { store } = triggerRig([], {}, [], new Map([[execution.id, execution]]))
+  await render(store)
+  const dot = container.querySelector('header [data-slot="dot"]')
+  expect(dot?.getAttribute('aria-label')).toBe('Stopped')
+  expect(dot?.getAttribute('data-tone') ?? '').not.toBe('success')
+})
+
 it.each(['message', 'approval', 'question', 'budget'] as const)('keeps Needs you beside an Off trigger for a %s wait', async kind => {
   const { store } = triggerRig([], kind === 'budget' ? { stop: { reason: 'out of budget', detail: 'Round limit reached.', at: 1 } } : {}, [wait({ kind })])
   Object.assign(store, {
@@ -4786,6 +4805,19 @@ it('consumes Board beyond the Team component lifetime, accepts another room and 
   expect(row('Board').getAttribute('aria-selected')).toBe('false')
   act(() => actual.openTeamBoard(ROOM))
   await act(async () => {})
+  expect(row('Board').getAttribute('aria-selected')).toBe('true')
+  expect(actual.getSnapshot().teamFrameRequests[ROOM]).toBeUndefined()
+})
+
+it('opens a waiting decision from an Inbox alert at its card, not at the Team’s Chat', async () => {
+  const { store: dependencies } = rig()
+  const actual = previewStore(dependencies.getSnapshot())
+  const store = { ...dependencies, subscribe: actual.subscribe, getSnapshot: actual.getSnapshot,
+    consumeTeamFrame: (room: string, serial: number) => actual.consumeTeamFrame(room, serial),
+  } as unknown as AppStore
+  actual.openTeamDecision(ROOM, 3)
+  expect(actual.getSnapshot().teamFrameRequests[ROOM]).toMatchObject({ page: 'board', decision: 3 })
+  await render(store)
   expect(row('Board').getAttribute('aria-selected')).toBe('true')
   expect(actual.getSnapshot().teamFrameRequests[ROOM]).toBeUndefined()
 })

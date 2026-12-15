@@ -392,3 +392,20 @@ it('an old history page cannot overwrite the accepted comparison detail', async 
   await act(async () => { finish(page()) })
   expect(document.body.textContent).toContain('Not published')
 })
+
+it('says the round it was raised in as the Run card counts it, not the engine round', async () => {
+  // A write-and-review Flow: engine round 4 is the second review, review round 2 on the Run card.
+  const execution = {
+    id: 'run-1', goal: 'g1', state: 'complete',
+    document: { format: 'agents', flow: { seed: { role: 'fixer' }, roles: [{ id: 'fixer', kind: 'agent' }, { id: 'reviewer', kind: 'agent' }],
+      rules: [{ on: 'fixer', then: { role: 'reviewer' } }, { on: 'reviewer', then: { role: 'fixer' } }] } },
+    rounds: [1, 2, 3, 4].map(n => ({ n, role: n % 2 ? 'fixer' : 'reviewer', cards: [n], evidence: [] })),
+  }
+  const resolved = page()
+  const { store } = rig({ ...resolved, finding: { ...resolved.finding, origin: { ...resolved.finding.origin, round: 4 } } })
+  const snapshot = { ...emptySnapshot(), flowExecutions: new Map([['run-1', execution]]) }
+  Object.assign(store, { getSnapshot: () => snapshot })
+  await render(store)
+  expect(document.body.textContent).toContain(`Round 2, at ${A.slice(0, 12)}`)
+  expect(document.body.textContent).not.toContain('Round 4')
+})

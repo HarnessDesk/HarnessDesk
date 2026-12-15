@@ -33,7 +33,8 @@ export const choicesOf = (draft: WrapDraft, intents: GoalView['board']['intents'
 export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly onClose: () => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
-  const initial = useMemo(() => wrapDraft(view, goalRunOf(view.goal.id, view, snapshot.flowExecutions), snapshot.boardEvidence.get(view.board.id)), [view, snapshot.flowExecutions, snapshot.boardEvidence])
+  const initial = useMemo(() => wrapDraft(view, goalRunOf(view.goal.id, view, snapshot.flowExecutions), snapshot.boardEvidence.get(view.board.id),
+    [...snapshot.flowExecutions.values()].filter(one => one.goal === view.goal.id)), [view, snapshot.flowExecutions, snapshot.boardEvidence])
   /* A Run that ends wraps its Team too, even under a person who has the receipt open for review: wrapping a Team that
      is wrapped is not a decision left to make, so the question stays and says so (#1317). `view` is the live Goal. */
   const record = isRecord(view)
@@ -106,7 +107,7 @@ export const GoalWrap = ({ view, onClose }: { readonly view: GoalView; readonly 
     >
       {preview ? <GoalReceiptView receipt={preview.receipt} root={view.goal.root} /> : (
         <FormStack>
-          {initial.interrupted && <Note>{`The Run stopped short (${initial.interrupted}), so its agents’ cards are not marked Finished for you. Choose what each one became.`}</Note>}
+          {initial.interrupted && <Note>{`The Run stopped short (${initial.interrupted}), so the cards it did not accept are not marked Finished for you. Choose what each one became.`}</Note>}
           <Field label="What finished">
             {(control) => <Textarea {...control} aria-label="What finished" autoFocus disabled={busy} value={draft.summary} onChange={(event) => {
               const summary = event.target.value

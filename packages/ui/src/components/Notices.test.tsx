@@ -1524,3 +1524,33 @@ describe('the out-of-quota banner under the carry-on rule', () => {
     expect(wayOut()).toBeUndefined()
   })
 })
+
+it('keeps another agent’s quota forecast off a Team composer whose seats are not that agent', () => {
+  const renderRoom = (seatRuntime: string) => {
+    const member = sessionKey(seatRuntime as never, 'seat-1' as never)
+    const teams = new Map<string, TeamState>([['room-1', {
+      id: 'room-1', name: 'Room', updatedAt: 0, members: [member], root: '/repo', intents: [], channel: [], messaging: true,
+    } as unknown as TeamState]])
+    const store = makeStore({ usage: [racing('a')], teams, workbench: workbenchFocusedOn('room-pane', { kind: 'room', room: 'room-1' }) })
+    act(() => {
+      root.render(
+        <StoreProvider store={store}>
+          <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}>
+            <ComposerMountsProvider>
+              <MountProvider scope={{ area: 'main', id: 'room-pane', view: { kind: 'room', room: 'room-1' } }}>
+                <PaneProvider scope={{ paneId: 'room-pane' as never, view: { kind: 'room', room: 'room-1' }, sessionKey: null }}>
+                  <ComposerNotices />
+                </PaneProvider>
+              </MountProvider>
+            </ComposerMountsProvider>
+          </ShellProvider>
+        </StoreProvider>,
+      )
+    })
+  }
+  // The window's agent is A; the Team's seats are B, so A's forecast says nothing about whether they can keep working.
+  renderRoom('b')
+  expect(container.textContent).not.toContain('will run out before it refills')
+  renderRoom('a')
+  expect(container.querySelector('[data-slot="composer-notice"]')?.textContent).toContain('will run out before it refills')
+})

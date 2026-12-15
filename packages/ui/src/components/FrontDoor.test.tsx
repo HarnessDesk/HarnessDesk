@@ -379,6 +379,20 @@ it('reads the asked pair by each side\'s agent, never its model or effort', asyn
     .not.toBe(askedPair(writer, 'reviewer'))
 })
 
+it('reads an automatic seat as the agent the dry run chose, so choosing its model keeps the answer', () => {
+  const policy = {
+    roles: [{ id: 'writer', kind: 'agent', seats: [], independentOf: [] }, { id: 'reviewer', kind: 'agent', seats: [{ runtime: 'beta' }], independentOf: ['writer'] }],
+  } as unknown as import('@harnessdesk/protocol').FlowPolicy
+  const chosen = (runtime: string) => ({ role: 'writer', index: 0, plan: { candidates: [{ seat: { runtime }, label: runtime, reason: null, state: 'taken' }], winner: 0 } }) as never
+  const answered = askedPair(policy, 'reviewer', [chosen('alpha')])
+  // The person picks a model for the writer on the agent it already had: the pair is the same.
+  const modelled = { ...policy, roles: policy.roles.map(role => role.id === 'writer' ? { ...role, seats: [{ runtime: 'alpha', model: 'large' }] } : role) } as typeof policy
+  expect(askedPair(modelled, 'reviewer', [chosen('alpha')])).toBe(answered)
+  // Another agent for the writer is another pair.
+  const moved = { ...policy, roles: policy.roles.map(role => role.id === 'writer' ? { ...role, seats: [{ runtime: 'gamma' }] } : role) } as typeof policy
+  expect(askedPair(moved, 'reviewer', [chosen('alpha')])).not.toBe(answered)
+})
+
 it('reports a selected Flow as reading until delayed source resolves to its actual graph', async () => {
   const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
   const policy = TEAM_START_POLICIES.investigation
@@ -444,6 +458,31 @@ it('keeps optional completion and dry-run controls folded without adding another
   expect(details.hidden).toBe(false)
   expect(disclosure.getAttribute('aria-expanded')).toBe('true')
   expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+})
+
+it('says a seat no agent can take once, at that seat: not again above the roles, and the footer names the seat', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot enforce editing and local commits without publishing. Choose another agent that supports this access.'
+  const base = emptyFlow('token')
+  const document = { ...base.compiled.document, flow: { ...base.compiled.document.flow, roles: [{ id: 'reviewer', kind: 'agent', uses: [], seats: [], isolate: false, grant: 'edit', independentOf: [] }] } } as FlowPreview['compiled']['document']
+  const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document },
+    seats: [{ role: 'reviewer', index: 0, agent: 'reviewer', isolate: false, reviews: true, plan: { id: 'reviewer', from: 'prefer', winner: null, blocked: null, ceiling: null,
+      candidates: [{ seat: { runtime: 'delta' }, label: 'Delta', runtimeName: 'Delta', state: 'passed', reason: { kind: 'unheld', level: 'edit', detail: null, required: true }, fix: null }] } as never }],
+    problems: [{ level: 'error', at: 'roles.reviewer.seat[0]', text: refusal, availability: true }] }
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [],
+    'flow/source': () => JSON.stringify(flow.compiled.document.flow),
+    'authoring/start/preview': () => previewOf(flow),
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  expect([...globalThis.document.querySelectorAll('[data-slot="alert"]')].some(el => el.textContent?.includes('This will not run yet'))).toBe(false)
+  expect(globalThis.document.getElementById('team-start-reason')?.textContent).toBe('Choose another agent for Reviews.')
+  // The seat's own row says why.
+  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce editing and local commits without publishing.')
+  expect(button('Start Team').disabled).toBe(true)
 })
 
 it('keeps one pricing notice and warning when the optional dry run is opened', async () => {
@@ -2068,6 +2107,10 @@ it('draws a Side by side plan from the defaults the form will start with while i
   expect(plan.querySelector('[data-step="competitor"]')).not.toBeNull()
   // The judge is optional and starts off, so the drawing does not show one only to take it away.
   expect(plan.querySelector('[data-step="judge"]')).toBeNull()
+  // The rows the form will fill hold their place above the drawing, so it does not move down when they arrive.
+  const rows = [...plan.querySelectorAll('[data-slot="fieldset"] [data-slot="row"]')].map(row => row.textContent)
+  expect(rows.length).toBeGreaterThan(0)
+  for (const row of rows) expect(row).toContain('Choosing an agent…')
 })
 
 it('keeps placeholder rows visible until the chosen form has loaded and explains disabled Start', async () => {

@@ -59,6 +59,27 @@ export const carryOnResetLine = (incident: Pick<CarryOnIncidentView, 'resetsAt'>
 export const carryOnCauseText = (incident: Pick<CarryOnIncidentView, 'cause'>, who: string): string =>
   incident.cause === 'billing' ? `${who} was refused for its account’s billing or balance` : `${who} reached its usage limit`
 
+/**
+ * A failed turn the agent refused over the account's billing or balance, as its record says: the adapter's own flag,
+ * or, on a turn recorded before that flag existed, the adapter's own billing words at the head of its message.
+ */
+export const turnRefusedForBilling = (error: { readonly code?: string; readonly message?: string; readonly billing?: true } | null | undefined): boolean =>
+  error?.code === 'credits' && (error.billing === true || / was refused for billing\b/.test(error.message ?? ''))
+
+/** What an older desk wrote under a person's Stop; it read as though they had turned a prompt down. */
+export const CARRY_ON_STOPPED_BEFORE = 'stopped at your answer'
+/** What a Stop says now. */
+export const CARRY_ON_STOPPED_NOTE = 'You stopped it'
+
+/**
+ * A kept copy of a carry-on notice in today's words, re-read from its record: a billing refusal kept as a usage
+ * limit before billing had words of its own says billing, and an older Stop's note says the person stopped it.
+ */
+export const keptCarryOnWords = (entry: { readonly title: string; readonly body?: string }, billing: boolean): { readonly title: string; readonly body?: string } => ({
+  title: billing ? entry.title.replace(' reached its usage limit', ' was refused for its account’s billing or balance') : entry.title,
+  ...(entry.body !== undefined ? { body: entry.body === CARRY_ON_STOPPED_BEFORE ? CARRY_ON_STOPPED_NOTE : entry.body } : {}),
+})
+
 /** What the person can do about a billing refusal, said where a usage limit says when it resets. */
 export const CARRY_ON_BILLING_LINE = 'Add credit to that account, or carry on with another account or agent'
 

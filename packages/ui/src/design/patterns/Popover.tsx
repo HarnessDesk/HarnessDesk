@@ -95,6 +95,15 @@ const hasText = (node: ReactNode): boolean => {
   return false
 }
 
+/**
+ * What a menu must stay inside: the scrolling body of the dialog its trigger sits in, else the window. A menu opened
+ * from a dialog's form used to take the whole window as its room, so it opened over the dialog's footer — Start
+ * covered — and ran off the dialog's foot with its own last rows cut (UX round 12-15, a New Team seat). Inside the
+ * body it takes the side with room and, short of it, scrolls under `--available-height`, never over the footer.
+ */
+export const popoverBoundary = (trigger: Element | null | undefined): Element | undefined =>
+  trigger?.closest('[data-slot="modal-dialog-body"], [data-slot="app-window"], [data-slot="fixed-shell"]') ?? undefined
+
 export const Popover = ({
   label,
   title,
@@ -303,7 +312,7 @@ export const Popover = ({
             // Base UI nests this portal beside the window's popup. Its
             // clipping ancestors therefore miss the window itself: a menu
             // near the bottom can open beyond it, under another surface.
-            collisionBoundary={trigger.current?.closest('[data-slot="app-window"], [data-slot="fixed-shell"]') ?? undefined}
+            collisionBoundary={popoverBoundary(trigger.current)}
             /* A row unfolded may flip to the row's other side, never off to a
                third one: short of room it scrolls under `--available-height`,
                the way Base UI's own dropdowns do. */

@@ -1,13 +1,13 @@
 import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { runtimeId, DEFAULT_FLOW_BUDGET, type AgentEntry, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
+import { runtimeId, DEFAULT_FLOW_BUDGET, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
 import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, Switch, Text, Textarea } from '../design'
-import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatTaken } from '../lib/agents'
+import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatNeeds, seatTaken, unheldChoice } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
-import { supportsAttemptCheck, supportsComparisonJudge, teamPlanCardHeight, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
-import { evidenceGuardsWords, messagingWords } from '../lib/flows'
+import { identicalAttempts, seatLabel, supportsAttemptCheck, supportsComparisonJudge, teamPlanCardHeight, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
+import { evidenceGuardsWords, messagingWords, raceRoleId } from '../lib/flows'
 import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
@@ -65,10 +65,16 @@ export interface FlowStartProps {
  */
 export const TeamPlanPending = ({ policy }: { readonly policy: FlowPolicy }) => {
   const model = flowModel(policy)
-  const pending = new Map(model.steps.filter(step => step.kind === 'agent').map(step => [step.id,
+  const agents = model.steps.filter(step => step.kind === 'agent')
+  const pending = new Map(agents.map(step => [step.id,
     <Text key={step.id} role="meta">Choosing an agent…</Text>]))
+  // The rows the form will hold, each still choosing, so the drawing below them keeps its place when they fill in.
+  const rows = agents.flatMap(step => Array.from({ length: Math.max(1, step.count) }, (_, index) => seatLabel(policy, step.id, index)))
   return <section aria-label="Who does what" aria-busy="true" className={styles.flow}>
-    <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={pending} cardHeight={teamPlanCardHeight(Math.max(...model.steps.map(step => step.count)))} listPlacement="summary" showControls title="Who does what" inert />
+    {rows.length > 0 && <Fieldset legend="Who does what"><Rows>
+      {rows.map((title, index) => <Row key={`${title}-${index}`} mark={<AgentIcon size={16} />} title={title} control={<Text role="meta">Choosing an agent…</Text>} />)}
+    </Rows></Fieldset>}
+    <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={pending} cardHeight={teamPlanCardHeight(Math.max(...model.steps.map(step => step.count)))} listPlacement="summary" showControls title="How it runs" inert />
   </section>
 }
 
@@ -758,6 +764,7 @@ interface TeamFormProps {
 /** The compact start form composes the same input and dry-run contracts as a saved Run. */
 const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled, editingDisabled, done, details, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
   const snapshot = useSnapshot()
+  const store = useStore()
   const checkId = useId()
   const detailsId = useId()
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -838,10 +845,10 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const automaticName = automatic
       ? snapshot.runtimes.find(one => one.id === automatic.seat.runtime)?.presentation.name ?? automatic.runtimeName
       : null
-    const label = role.id === flow.seed.role && hasReviewLoop ? 'Writes' : role.id === 'reviewer' ? 'Reviews' : role.id === 'competitor' ? `Attempt ${String.fromCharCode(65 + seat.index)}` : role.id === 'judge' ? 'Judge' : stepName(role.id)
+    const label = seatLabel(flow, role.id, seat.index)
     const repeatsInReviewLoop = seat.reviews && flow.rules.some(rule => rule.on === seat.role && rule.then.role === flow.seed.role)
     const alternative = alternativeFor(seat)
-    const controls = { label, root, optional: hasJudge && role.id === 'judge', seat: configured, automaticSeat: automatic?.seat, automaticName }
+    const controls = { label, root, optional: hasJudge && role.id === 'judge', seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     return {
       key: `${role.id}-${seat.index}`,
@@ -859,6 +866,29 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     }
 
   }
+  /* A race whose attempts all run one agent, model and effort still starts, but it compares two samples of one
+     setup: said in words, with one click to give the last attempt another model of that agent (UX round 12-15). */
+  const raceRole = flow.roles.find(one => one.id === raceRoleId(flow) && one.kind === 'agent')
+  const raceSlots = raceRole?.kind === 'agent' ? preview.seats.filter(one => one.role === raceRole.id).sort((a, b) => a.index - b.index) : []
+  const raceSeats = raceRole?.kind === 'agent' ? raceSlots.map(one => raceRole.seats[one.index] ?? raceRole.seats[0] ?? seatTaken(one.plan)?.seat) : []
+  const sameRace = identicalAttempts(raceSeats)
+  const [varying, setVarying] = useState<'reading' | 'nothing' | null>(null)
+  const lastAttempt = `Attempt ${String.fromCharCode(64 + raceSlots.length)}`
+  const varyLast = async (): Promise<void> => {
+    const last = raceSeats.at(-1)
+    const slot = raceSlots.at(-1)
+    if (!last || !slot) return
+    setVarying('reading')
+    const models = await store.modelsFor(runtimeId(last.runtime)).catch(() => [])
+    const varied = variedAttempt(last, models)
+    setVarying(varied ? null : 'nothing')
+    if (varied) chooseSeat(slot, varied)
+  }
+  const sameRaceNote = sameRace && raceSeats[0] ? <Note action={varying !== 'nothing' && <Button variant="secondary" size="sm" disabled={disabled || varying === 'reading'} onClick={() => void varyLast()}>Use another model for {lastAttempt}</Button>}>
+    {varying === 'nothing'
+      ? `${snapshot.runtimes.find(one => one.id === raceSeats[0]!.runtime)?.presentation.name ?? 'This agent'} offers no other model or effort, so choose another agent for one attempt to compare two setups.`
+      : 'Both attempts run the same agent with the same model, so this compares two samples of one setup.'}
+  </Note> : null
   const model = flowModel(flow)
   /* Who takes each step, one row per step with its agent, above the drawing:
      the drawing's cards sat below the fold under the question and the cost
@@ -886,7 +916,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     <section aria-label="Who does what" className={styles.flow}>
       {assignments.length > 0 && <Fieldset legend="Who does what"><Rows>
         {assignments.map(one => <Row key={one.key} mark={one.mark} title={one.title} desc={one.problem ?? undefined} control={one.picker} />)}
-      </Rows></Fieldset>}
+      </Rows>{sameRaceNote}</Fieldset>}
       <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls title="How it runs" />
     </section>
     {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify')).map(role => role.kind === 'check' && <Field key={role.id} label={`Check · ${role.id}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
@@ -928,7 +958,7 @@ const TeamSeatPicker = ({ label, title, value, choices, disabled, onChange }: {
     label={choice.label} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
 </Popover>
 
-const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, onChange }: { readonly flowRole?: string; readonly label: string; readonly root?: string; readonly seat?: FlowSeat; readonly automaticSeat?: FlowSeat; readonly automaticName: string | null; readonly instructions?: ReactNode; readonly disabled?: boolean; readonly optional?: boolean; /** Only the agent and model, as words: where the choice is shown, not made. */ readonly display?: boolean; readonly onChange: (seat: FlowSeat | undefined) => void }) => {
+const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, onChange }: { readonly flowRole?: string; readonly label: string; /** The access this seat must be held to: a runtime that cannot hold it is marked in the menu before it is picked. */ readonly needs?: CeilingLevel | null; readonly root?: string; readonly seat?: FlowSeat; readonly automaticSeat?: FlowSeat; readonly automaticName: string | null; readonly instructions?: ReactNode; readonly disabled?: boolean; readonly optional?: boolean; /** Only the agent and model, as words: where the choice is shown, not made. */ readonly display?: boolean; readonly onChange: (seat: FlowSeat | undefined) => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const effectiveSeat = seat ?? automaticSeat
@@ -968,7 +998,12 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
   const agentChoices = [
     ...(optional ? [{ value: '', label: 'You' }] : !seat ? [{ value: '', label: automaticName ? `Automatic · ${automaticName}` : 'Automatic · Nothing can run' }] : []),
     ...(seat && !snapshot.runtimes.some(one => one.id === seat.runtime) ? [{ value: seat.runtime, label: 'Selected runtime' }] : []),
-    ...snapshot.runtimes.map(one => ({ value: one.id, label: one.presentation.name })),
+    // A runtime the host would refuse for this seat says why on its own row, rather than being taken and then
+    // refused above the roles, in the role and in the footer at once (UX round 12-15).
+    ...snapshot.runtimes.map(one => {
+      const refused = one.id === seat?.runtime ? null : unheldChoice(one, needs)
+      return { value: one.id, label: one.presentation.name, ...(refused ? { disabled: refused } : {}) }
+    }),
     ...installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
       title: addInstalledTitle(offer.name), ...(installed.busy !== null ? { disabled: 'An agent is being added.' } : {}) })),
   ]

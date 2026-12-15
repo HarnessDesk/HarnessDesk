@@ -873,3 +873,18 @@ it('lets every recorded Run information card fold with its summary and actions i
     expect([...run.querySelectorAll('button')].find(one => one.textContent === 'Open flow')?.closest('[data-slot="tool-section-body"]')).toBeNull()
   } finally { view.close() }
 })
+it('shows a person what they are answering: the round before theirs, and its round as the Run counts it', () => {
+  const fixture = runFixture('person')
+  const card = fixture.cards.find(one => one.id === 4)!
+  const own = fixture.execution.rounds.find(one => one.cards.includes(4))!
+  const before = fixture.execution.rounds.filter(one => one.n < own.n).sort((a, b) => b.n - a.n)[0]!
+  const view = render({ input: { ...fixture, cards: fixture.cards.map(one => ({ ...one,
+    dependsOn: one.id === card.id ? [] : one.dependsOn,
+    handoff: before.cards.includes(one.id) ? `The proposed plan from #${one.id}` : one.id === card.id ? null : 'Not this one',
+  })) }, selectedRow: `person-4-4` })
+  try {
+    const section = [...view.container.querySelectorAll('section, [data-slot="section"], div')].find(one => one.textContent?.startsWith('What you are answering'))
+    expect(section?.textContent).toContain(`The proposed plan from #${before.cards[0]}`)
+    expect(section?.textContent).not.toContain('Not this one')
+  } finally { view.close() }
+})

@@ -2650,6 +2650,15 @@ key. destination uses canonical dialog modality but explicitly delegates
 Escape here, retaining the window stack's ordering and approval boundary.
 Other dialogs consume Escape themselves; see `lib/overlays.ts`.
 
+### `popoverBoundary`
+
+`packages/ui/src/design/patterns/Popover.tsx`
+
+What a menu must stay inside: the scrolling body of the dialog its trigger sits in, else the window. A menu opened
+from a dialog's form used to take the whole window as its room, so it opened over the dialog's footer — Start
+covered — and ran off the dialog's foot with its own last rows cut (UX round 12-15, a New Team seat). Inside the
+body it takes the side with room and, short of it, scrolls under `--available-height`, never over the footer.
+
 ### `PopoverSurface`
 
 `packages/ui/src/design/patterns/Popover.tsx`

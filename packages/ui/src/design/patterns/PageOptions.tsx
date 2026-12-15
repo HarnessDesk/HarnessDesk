@@ -5,6 +5,7 @@ import { Menu, MenuItem } from './Menu'
 import { Popover } from './Popover'
 import { Search, Text } from './Settings'
 import { CaretIcon } from '../../components/Icons'
+import { titleWords } from '../../lib/whole-tokens'
 import styles from './PageOptions.module.css'
 /** Current page choices, search and read actions in the first body block, wrapping within the page. */
 export interface PageOption {
@@ -66,7 +67,7 @@ export const PageOptions = ({ title, choices = [], search, read, action, actionL
  * (`PaneTabsRow title`). */
 export const PageTitle = ({ title, children }: { readonly title: ReactNode; readonly children?: ReactNode }) => (
   <div data-page-head className={styles.head}>
-    <Text as="h1" role="page" className={styles.title}>{title}</Text>
+    <Text as="h1" role="page" className={styles.title}>{titleWords(title)}</Text>
     {children}
   </div>
 )

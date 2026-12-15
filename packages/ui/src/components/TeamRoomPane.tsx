@@ -489,7 +489,8 @@ export const TeamRoomPane = ({
   const [recordRequest, setRecordRequest] = useState(0)
   useEffect(() => {
     const request = snapshot.teamFrameRequests[room]
-    if (!request || !store.consumeTeamFrame(room, request.serial)) return
+    // A decision is opened below, where the Side by side choice it may be is known.
+    if (!request || request.decision !== undefined || !store.consumeTeamFrame(room, request.serial)) return
     destination.current.chosen = true
     selectedPage.current = request.page
     store.setTeamFramePage(room, request.page)
@@ -833,6 +834,21 @@ export const TeamRoomPane = ({
     return seat ? [[seat.key, selected === undefined ? keep : card === selected ? 'kept' as const : 'not-kept' as const] as const] : []
   }) : [])
   const [pickingComparison, setPickingComparison] = useState<string | null>(null)
+  /* Opened at a waiting decision (an Inbox alert): the Side by side choice opens its picker over the attempts; any
+     other card is shown on the board, where its menu answers it. */
+  const decisionRequest = snapshot.teamFrameRequests[room]
+  useEffect(() => {
+    if (decisionRequest?.decision === undefined || !store.consumeTeamFrame(room, decisionRequest.serial)) return
+    const card = decisionRequest.decision
+    destination.current.chosen = true
+    if (comparison?.kind === 'waiting' && comparison.card.id === card && grid.tiles.length > 0) {
+      show('side-by-side')
+      setPickingComparison(comparison.id)
+      return
+    }
+    show('board')
+    setBoardTarget({ room, card })
+  })
   useEffect(() => {
     if (open !== 'side-by-side' || !flowExecution) return
     void store.loadBoardEvidence(room)
@@ -1050,9 +1066,10 @@ export const TeamRoomPane = ({
     : record ? { label: 'Wrapped', tone: 'success', pulse: false }
     : pendingApproval || needsYou
       ? { label: 'Needs you', tone: 'warning', pulse: true }
-      : goal.goal.state === 'wrapped' || goal.goal.state === 'wrapping' || (goal.activity === 'ready-to-wrap' && !flowExecution) || flowExecution?.state === 'settled'
+      : goal.goal.state === 'wrapped' || goal.goal.state === 'wrapping' || (goal.activity === 'ready-to-wrap' && !flowExecution) || (flowExecution?.state === 'settled' && !endedOnPersonAnswer(flowExecution))
         ? { label: 'Done', tone: 'success', pulse: false }
-        : flowExecution?.state === 'stopped' || originStatus?.budget?.stop
+        // A Run the person's own answer ended ("disagree" on a plan) settled on the record, but it stopped there: not Done.
+        : flowExecution?.state === 'stopped' || (flowExecution && endedOnPersonAnswer(flowExecution)) || originStatus?.budget?.stop
           ? { label: flowExecution?.state === 'stopped' && stoppingSessions.size ? 'Stopping' : 'Stopped', tone: 'neutral', pulse: false }
           : { label: 'Running', tone: 'info', pulse: false }
   /* Matched on everything a person might type: the room name, the harness, the
@@ -1185,7 +1202,7 @@ export const TeamRoomPane = ({
   const filteredHistory = historicalSeats.filter(one => !needle || one.name.toLowerCase().includes(needle))
   const seatCount = earlierRun ? historicalSeats.length : seatRows.length
   const attention = !recorded && detailsRun && (pendingApproval || needsYou) ? attentionRows[0] : undefined
-  const detailState = detailsRun && ({ running: 'Running', stalled: 'Needs you', settled: 'Done', stopped: 'Stopped' } as const)[detailsRun.state]
+  const detailState = detailsRun && (endedOnPersonAnswer(detailsRun) ? 'Stopped' : ({ running: 'Running', stalled: 'Needs you', settled: 'Done', stopped: 'Stopped' } as const)[detailsRun.state])
   const sourceSubject = originStatus && originSubject(originStatus)
   const triggerState = triggerControl.view && (triggerControl.view.armed && triggerControl.prefs?.paused ? 'Paused'
     : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state])

@@ -11,7 +11,7 @@ import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { startWords, useWorktreeStart } from '../lib/worktree-start'
-import { sessionBranches, tellApart } from '../lib/session-branches'
+import { laneNames, sessionBranches, tellApart } from '../lib/session-branches'
 import { isAutomaticWorktreeDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
@@ -1867,15 +1867,27 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // is the first row, not one of these.
   const others = snapshot.worktrees.filter((entry) => entry.managed && entry.path !== workspace.path)
   // A race's worktrees share one title; each says what tells it apart, on its own label line.
+  // A Team's lane is named for its Team and attempt, not its `harnessdesk/lane-…` id.
+  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions)
+  const worktreeLabel = (entry: { readonly path: string; readonly branch: string | null }): string =>
+    lanes.get(entry.path)?.label ?? (entry.branch ? sessions.label(entry.branch) : '(detached)')
+  const worktreeAgent = (entry: { readonly path: string; readonly branch: string | null }): RuntimeId | null =>
+    lanes.get(entry.path)?.agent ?? (entry.branch ? sessions.agent(entry.branch) : null)
   const apart = new Map([...tellApart(others.map((entry) => {
-    const agent = entry.branch ? sessions.agent(entry.branch) : null
+    const agent = worktreeAgent(entry)
     return {
       path: entry.path,
-      label: entry.branch ? sessions.label(entry.branch) : '(detached)',
+      label: worktreeLabel(entry),
       agent: agent ? snapshot.runtimes.find((runtime) => runtime.id === agent)?.presentation.name ?? null : null,
       branch: entry.branch,
     }
   }))].map(([row, word]) => [row.path, word] as const))
+  // A lane says whose agent works in it, on the label's own line: attempts are compared by who made them.
+  for (const entry of others) {
+    const lane = lanes.get(entry.path)
+    const agent = lane ? snapshot.runtimes.find((runtime) => runtime.id === lane.agent)?.presentation.name : undefined
+    if (agent && !apart.has(entry.path)) apart.set(entry.path, agent)
+  }
   /**
    * The main checkout, offered only from a worktree of it.
    *
@@ -2046,7 +2058,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                   <MenuItem
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
-                    label={entry.branch ? sessions.label(entry.branch) : '(detached)'}
+                    label={worktreeLabel(entry)}
                     {...(apart.get(entry.path) ? { badge: apart.get(entry.path) } : {})}
                     title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}

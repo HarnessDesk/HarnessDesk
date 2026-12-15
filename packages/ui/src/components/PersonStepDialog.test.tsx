@@ -14,16 +14,18 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
     roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true } : one),
   } } }
   const intent = input.cards.find(one => one.id === 6)!
-  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
+  // Attempts that answered in words: each left its answer on its card and committed nothing, so both are main's tip.
+  const cards = answered ? input.cards.map(one => one.id === 1 || one.id === 2 ? { ...one, handoff: `Recommendation ${one.id}: pause on Escape.` } : one) : input.cards
+  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
-  const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: input.cards }]]), flowExecutions: new Map([[execution.id, execution]]) }
+  const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]) }
   const request = vi.fn(async (method: string) => {
     if (method === 'git/refs') return refs
     if (method === 'git/merge') return outcome
@@ -58,6 +60,25 @@ it('names attempts in comparison order and shows their short commits', async () 
   ]))
   expect(rows.find(one => one.textContent?.includes('Attempt A'))?.textContent).toContain(SHAPE_REV[0]!.slice(0, 7))
   expect(rows.find(one => one.textContent?.includes('Attempt B'))?.textContent).toContain(SHAPE_REV[1]!.slice(0, 7))
+})
+
+it('compares attempts that answered in words by their answers, and records the pick with nothing to merge', async () => {
+  const r = await rig(undefined, 'merged', false, REFS, true)
+  const rows = [...document.querySelectorAll('[role="radiogroup"][aria-label="Attempts"] [role="radio"]')]
+  expect(rows.find(one => one.textContent?.includes('Attempt A'))?.textContent).toContain('Recommendation 1: pause on Escape.')
+  expect(rows.find(one => one.textContent?.includes('Attempt B'))?.textContent).toContain('Recommendation 2: pause on Escape.')
+  // The commit is on hover, not the line the person compares.
+  expect(rows[0]?.textContent).not.toContain(REFS.headSha.slice(0, 7))
+  expect(rows[0]?.querySelector('[data-attempt-answer]')?.getAttribute('title')).toContain(REFS.headSha)
+  expect(document.body.textContent).toContain('Every attempt is the same commit, so none changed a file.')
+  await r.choose()
+  expect(button('Show diff')).toBeUndefined()
+  expect(button('I merged it')).toBeUndefined()
+  expect(document.body.textContent).toContain('Attempt B changed no files, so nothing merges: main already has it.')
+  await act(async () => button('Choose Attempt B').click())
+  expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
+  expect(r.onClose).toHaveBeenCalledOnce()
 })
 
 it('offers the selected attempt as a merge and answers only after Git succeeds', async () => {

@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import type { FlowExecution, GoalView } from '@harnessdesk/protocol'
+import { PREVIEW_GOAL } from '../preview/goal-fixture'
 import { wrapDraft } from './wrap-draft'
 import { teamWordsFixture } from '../preview/team-words-fixture'
 import { teamWordsRepairFixture } from '../preview/team-words-repairs-fixture'
@@ -63,4 +65,38 @@ it('does not offer an agent’s card as Finished when its Run stopped short and 
   const settled = wrapDraft(view, { ...input.execution, state: 'settled', end: { kind: 'complete' } }, undefined)
   expect(settled.interrupted).toBeNull()
   for (const card of agentDone) expect(settled.cards.get(card.id)?.resolution).toBe('finished')
+})
+
+/*
+ * Recorded on a desk before a person's answer ending a Run was its own story:
+ * Runs 1 and 2 ended on Propose answering disagree, and Run 3 on the person
+ * answering disagree at Align, so Build never ran. Nothing was accepted.
+ */
+it('starts every card of a declined plan and of the stopped Runs before it undecided', () => {
+  const roles = [
+    { id: 'propose', kind: 'agent' as const, uses: ['requirements-analyst'], seats: [], isolate: false, grant: 'read' as const, independentOf: [] },
+    { id: 'align', kind: 'person' as const, outcomes: ['agreed', 'disagree'] },
+    { id: 'build', kind: 'agent' as const, uses: ['implementer'], seats: [], isolate: false, grant: 'edit' as const, independentOf: [] },
+  ]
+  const run = (id: string, startedAt: number, rounds: [string, number][], card: number): FlowExecution => ({
+    version: 2, id, goal: PREVIEW_GOAL.goal.id, state: 'settled', startedAt, legacyRun: null, operations: [],
+    reason: `"Card" (#${card}) answered disagree; no rule continues from it, so this waits for you`,
+    end: { kind: 'unrouted', card, outcome: 'disagree' },
+    rounds: rounds.map(([role, one], index) => ({ n: index + 1, role, cards: [one], seats: [], evidence: [], state: 'closed', cause: index ? 'rule' : 'seed' })),
+    document: { format: 'agents', flow: { version: 2, name: 'Alignment', inputs: [], roles, rules: [], seed: { role: 'propose', title: 'Plan' }, messaging: 'board-only', wait: 1 } },
+  } as unknown as FlowExecution)
+  const runs = [run('run-1', 1, [['propose', 1]], 1), run('run-2', 2, [['propose', 2]], 2), run('run-3', 3, [['propose', 3], ['align', 4]], 4)]
+  const intents = [1, 2, 3, 4].map(id => ({ id, title: `Card ${id}`, state: 'done' as const, role: id === 4 ? 'align' : 'propose',
+    files: [], dependsOn: [], createdAt: 1, updatedAt: 1, claim: null }))
+  const view = { ...PREVIEW_GOAL, board: { ...PREVIEW_GOAL.board, intents } } as GoalView
+  const draft = wrapDraft(view, runs[2]!, undefined, runs)
+  expect(draft.interrupted).toBe('You answered disagree')
+  for (const id of [1, 2, 3, 4]) expect(draft.cards.get(id)?.resolution, `#${id}`).toBeNull()
+  // Without the earlier Runs, only the latest Run's own cards are read.
+  const latest = wrapDraft(view, runs[2]!, undefined)
+  expect([3, 4].map(id => latest.cards.get(id)?.resolution)).toEqual([null, null])
+  expect([1, 2].map(id => latest.cards.get(id)?.resolution)).toEqual(['finished', 'finished'])
+  // A completed Run accepts its cards.
+  const complete = { ...runs[2]!, end: { kind: 'complete' as const }, reason: null }
+  expect(wrapDraft(view, complete, undefined, [complete]).cards.get(3)?.resolution).toBe('finished')
 })

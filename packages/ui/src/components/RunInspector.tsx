@@ -65,6 +65,7 @@ import { useState, type ReactNode } from 'react'
 import { RunAgain } from './RetryCheck'
 import { isRecordState, RECORD_REASON } from '../lib/team-record'
 import { stepDoor } from '../lib/needs-you'
+import { roundWords } from '../lib/team-run-facts'
 import { AbandonCard } from './AbandonCard'
 import { StepAnswer } from './StepAnswer'
 
@@ -180,7 +181,16 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
   } else if (selected?.kind === 'person' && card) {
     // A card recorded without its role is still its round's: the round is what opened it.
     const door = onAnswer && onOpenBoard && round ? stepDoor({ ...card, role: card.role ?? round.role }, execution) : null
+    /* What the person is answering: the handoff of the cards this one waits on, else of the round just before it
+       (a plan's approval reads the proposal). The answer was asked with nothing to read but the step's name
+       (UX round 12-15, fresh Alignment run). */
+    const earlier = round ? execution.rounds.filter(one => one.n < round.n).sort((a, b) => b.n - a.n)[0] : undefined
+    const waitedOn = cards.filter(one => one.id !== card.id && card.dependsOn.includes(one.id) && (one.handoff || one.note))
+    const answering = waitedOn.length > 0 ? waitedOn : cards.filter(one => earlier?.cards.includes(one.id) && (one.handoff || one.note))
     body = <><Section title="Step"><Words>{detailWords(card.detail) ?? card.title}</Words></Section>
+      {answering.length > 0 && <Section title="What you are answering">{answering.map(one => answering.length === 1
+        ? <Words key={one.id} fold>{(one.handoff || one.note)!}</Words>
+        : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}
       {door && onAnswer && onOpenBoard
         ? <Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} onAnswer={onAnswer} onOpenBoard={onOpenBoard} /></Section>
         : <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(wordOf).join(' · ') : 'Not recorded'}</Words></Section>}
@@ -221,7 +231,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
   return <div data-slot="run-inspector" className="min-h-0 min-w-0 flex-1">
     <ToolSection key={selected?.id ?? selectedRow} label={sanitizeText(title)} fold value={selected?.status ? sanitizeText(selected.status) : undefined}><FormStack spacing="section">
       {card && selected?.status && <ToolProse>{sanitizeText(selected.status)}</ToolProse>}
-      {round && <Section title={`Round ${round.n}`}><Words>{model.rows.find(row => row.kind === 'round' && row.round === round.n)?.detail ?? 'Progress not recorded'}</Words></Section>}
+      {round && <Section title={roundWords(execution, round.n)}><Words>{model.rows.find(row => row.kind === 'round' && row.round === round.n)?.detail ?? 'Progress not recorded'}</Words></Section>}
       {round && onSelect && round.cards.length > 1 && <Section title="Recorded cards"><ListRows>
         {model.rows.filter(row => row.round === round.n && ['card', 'check', 'person'].includes(row.kind)).map(row => <ListRow key={row.id}
           as="button" size="sm" density="compact" interactive selected={row.id === selected?.id} onClick={() => onSelect(row.id)}

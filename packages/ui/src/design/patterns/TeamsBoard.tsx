@@ -8,6 +8,7 @@ import { SegmentMeter, type SegmentStepState } from '../ui/chart'
 import { IssueMark, issueSummary, Menu, MenuItem } from './Menu'
 import { Popover } from './Popover'
 import { PageOptions } from './PageOptions'
+import { wholeTokens } from '../../lib/whole-tokens'
 import { CaretIcon, PlusIcon } from '../../components/Icons'
 import styles from './TeamsBoard.module.css'
 
@@ -34,17 +35,6 @@ export const TeamsBoardColumn = ({label,tone,count,children}: {
  readonly label:string; readonly tone:'warning'|'brand'|'success'; readonly count:number; readonly children:ReactNode
 }) => <BoardColumn data-slot="teams-board-column" aria-label={label} className={styles.column} headingAs="h2" width="fluid"
  title={label} count={count} tint={tone === 'warning' ? 'amber' : tone === 'success' ? 'green' : 'blue'}>{children}</BoardColumn>
-
-/** A flag, a path or a code name (`--since`, `src/store.ts`, `max_rounds`) reads as one word. */
-const CODE_TOKEN = /^(?:-{1,2}\w|\S*\w[_./=]\w)\S*$/
-
-/**
- * A sentence whose code-like tokens never break inside: a title line broke
- * `--since` after its hyphens, leaving `--` on one line and `since` on the
- * next. A token too long for a line is left to break, so it never overflows.
- */
-const wholeTokens = (text: string): ReactNode =>
- text.split(/(\s+)/).map((part, index) => part.length <= 32 && CODE_TOKEN.test(part) ? <span key={index} data-slot="code-token" className={styles.token}>{part}</span> : part)
 
 /** One Team's work, observed Run path and faces, with a single keyboard opening. */
 export const TeamsBoardCard = ({id,title,brief,summary,issue,attention=false,unread=false,path,faces,project,age,open}: {

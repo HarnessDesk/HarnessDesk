@@ -85,7 +85,23 @@ export class TeamInbox {
   }
 }
 
-/** A kept destination is data; resolve it to the Team's ordinary door on use. */
-export const teamInboxAction = (entry: InboxEntry, store: Pick<AppStore, 'openTeamRoom'>) => entry.open?.startsWith('team:')
-  ? { go: () => store.openTeamRoom(entry.open!.slice('team:'.length)), goLabel: 'Open the Team' }
-  : {}
+/** The card a kept Needs-you alert waits on, read from its id; null for an approval, a question or any other entry. */
+const waitingCardOf = (entry: InboxEntry): number | null => {
+  if (entry.kind !== KIND) return null
+  try {
+    const [, , , kind, , card] = JSON.parse(entry.id) as unknown[]
+    return kind === 'card' && typeof card === 'number' ? card : null
+  } catch { return null }
+}
+
+/**
+ * A kept destination is data; resolve it to the Team's ordinary door on use. An alert about a decision opens that
+ * decision, not only the Team: Chat was where it left the person, to find the card themselves (UX round 12-15).
+ */
+export const teamInboxAction = (entry: InboxEntry, store: Pick<AppStore, 'openTeamRoom' | 'openTeamDecision'>) => {
+  if (!entry.open?.startsWith('team:')) return {}
+  const team = entry.open.slice('team:'.length), card = waitingCardOf(entry)
+  return card !== null
+    ? { go: () => store.openTeamDecision(team, card), goLabel: `Open #${card}` }
+    : { go: () => store.openTeamRoom(team), goLabel: 'Open the Team' }
+}

@@ -274,6 +274,8 @@ export interface TeamFrameRequest {
   readonly serial: number
   readonly page: 'board' | 'run'
   readonly runView?: 'timeline' | 'flow'
+  /** A card waiting on the person's decision: the room opens its answer, not only the Team. */
+  readonly decision?: number
 }
 
 export interface BrowserRunFailure {

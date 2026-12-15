@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { DEFAULT_FLOW_BUDGET } from '@harnessdesk/protocol'
-import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { DEFAULT_FLOW_BUDGET, runtimeId } from '@harnessdesk/protocol'
+import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, FlowPreviewSeat, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, Text, Textarea } from '../design'
-import { firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, shapeSummary } from '../lib/team-start'
+import { firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, shapeSummary, sharedAttemptRuntime, varySharedAttempts } from '../lib/team-start'
 import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
 import { shortSha } from '../lib/evidence'
@@ -64,14 +64,21 @@ const choiceKey = (entry: Chosen): string => JSON.stringify([entry.kind, entry.o
  * The agents an independence answer was about: the role's own and those of the steps it must be independent
  * of, by runtime alone. A model or effort is not part of it — the question is which company runs the model
  * behind each side, which this side of the wire cannot read, and an edit that keeps each side's agent keeps
- * the pair it was answered for. An automatic seat counts as itself, so choosing an agent for it asks again.
+ * the pair it was answered for. An automatic seat counts as the agent the dry run chose for it (`seats`), so
+ * choosing that same agent's model for it keeps the answer: a writer's model change on the agent already
+ * writing brought the question back (UX round 12-15, S4/S6). An automatic seat with no agent chosen counts as
+ * itself, so choosing one asks again.
  */
-export const askedPair = (policy: FlowPolicy, roleId: string): string => {
+export const askedPair = (policy: FlowPolicy, roleId: string, seats: readonly Pick<FlowPreviewSeat, 'role' | 'index' | 'plan'>[] = []): string => {
   const role = policy.roles.find(one => one.id === roleId)
   const ids = role?.kind === 'agent' ? [role.id, ...role.independentOf] : [roleId]
   return JSON.stringify(ids.map(id => {
     const one = policy.roles.find(candidate => candidate.id === id)
-    return one?.kind === 'agent' ? one.seats.map(seat => seat.runtime) : []
+    if (one?.kind !== 'agent') return []
+    const slots = seats.filter(seat => seat.role === id).sort((a, b) => a.index - b.index)
+    const count = Math.max(one.seats.length, slots.length)
+    return Array.from({ length: count }, (_, index) =>
+      one.seats[index]?.runtime ?? seatTaken(slots.find(slot => slot.index === index)?.plan)?.seat.runtime ?? null)
   }))
 }
 
@@ -325,6 +332,14 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           roster: rosterNow.current,
           checkCommand: learn.projectCheckCommand ?? null,
         }) : policy
+        // Only one agent can take the attempts: the last one runs another of its models, so the race is not one
+        // setup sampled twice without a word (UX round 12-15).
+        const shared = firstUse && defaultsPolicy ? sharedAttemptRuntime(defaultsPolicy) : null
+        if (shared && defaultsPolicy) {
+          const models = await store.modelsFor(runtimeId(shared)).catch(() => [])
+          if (mine !== sequence.current) return
+          defaultsPolicy = varySharedAttempts(defaultsPolicy, models)
+        }
         const inputs = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow.inputs : []
         const primary = inputs.find(input => input.id !== 'brief' && (!policy || !boundInputValues(policy).has(input.id)))
         if (!primary && context.kind === 'project' && taskRef.current && defaultsPolicy && defaultsPolicy.seed.title !== taskRef.current) {
@@ -425,13 +440,20 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   /** Which of `inputs` the shape's own layout fills from the resolved target — head, base, a pull request — rather than from a person typing. */
   const bound = compiled?.format === 'agents' ? boundInputValues(compiled.flow) : new Map<string, never>()
   const errors = (flow?.problems ?? []).filter((one) => one.level === 'error')
+  /* A seat no runtime can take now says why on its own row, with the way out beside it; the banner over the roles
+     and the footer do not say it again (UX round 12-15: one refusal read three times). */
+  const atSeat = compiled?.format === 'agents' && flow ? errors.flatMap(one => {
+    const seat = refusalAtSeat(one, compiled.flow, flow.seats)
+    return seat ? [{ problem: one, seat }] : []
+  }) : []
+  const listed = errors.filter(one => !atSeat.some(entry => entry.problem === one))
   /** Each unreadable role gets its own confirmation. */
   const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
   /** Every refusal is a question the person can answer here, so it reads as one, not as a failure. */
   const onlyAsks = errors.length > 0 && errors.every(one => one.confirm?.kind === 'independent')
   const confirmIndependent = (role: string): void => {
     const policy = compiled?.format === 'agents' ? compiled.flow : null
-    if (policy) answered.current.set(role, askedPair(policy, role))
+    if (policy) answered.current.set(role, askedPair(policy, role, flow?.seats))
     store.confirmFrontDoorIndependent(role)
     void runPreview(source, vars)
   }
@@ -474,7 +496,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     // A question is the exception: it sits right under the Flow, and
     // repeating its paragraph here took the dialog's height from the plan.
     : onlyAsks ? 'Answer “One question before it starts” first.'
-    : errors.length ? `${errors[0]!.text.split('\n').join(' ')}${errors.length > 1 ? ` (and ${errors.length - 1} more above)` : ''}`
+    // A refusal its seat's row already says is named by that seat, in a line that fits beside Start.
+    : listed.length ? `${listed[0]!.text.split('\n').join(' ')}${listed.length > 1 ? ` (and ${listed.length - 1} more above)` : ''}`
+    : atSeat.length ? `Choose another agent for ${[...new Set(atSeat.map(entry => entry.seat.label))].join(' and ')}.`
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
     if (created || starting) return
@@ -497,7 +521,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const editPolicy = async (policy: FlowPolicy, nextVars = vars): Promise<void> => {
     const mine = ++sequence.current
     const renderMine = ++policySequence.current
-    for (const [role, pair] of answered.current) if (askedPair(policy, role) !== pair) answered.current.delete(role)
+    for (const [role, pair] of answered.current) if (askedPair(policy, role, flow?.seats) !== pair) answered.current.delete(role)
     store.openFrontDoor(context, goal, [...answered.current.keys()])
     setPolicyPending(true)
     setProblem(null)
@@ -785,7 +809,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </Rows></section>}
           {problem && failure(problem)}
           {/* Refusals sit over the plan they are about, never under its graph. */}
-          {errors.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul></Banner>}
+          {listed.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(listed.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{listed.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             details: <>
