@@ -229,6 +229,26 @@ describe('the review workspace', () => {
     field.remove()
   })
 
+  it('takes the keyboard off a sidebar row still on screen, and again on each visit to a kept page (mara-40)', async () => {
+    const row = document.createElement('button')
+    row.textContent = 'A conversation'
+    document.body.appendChild(row)
+    try {
+      row.focus()
+      mount(() => true)
+      await flush()
+      const first = container.querySelector<HTMLElement>('[data-review-entry]')
+      expect(document.activeElement).toBe(first)
+      // The person goes back to the conversation and opens the same review again.
+      row.focus()
+      mount(() => true, false)
+      await flush()
+      mount(() => true, true)
+      await flush()
+      expect(document.activeElement).toBe(container.querySelector<HTMLElement>('[data-review-entry]'))
+    } finally { row.remove() }
+  })
+
   it('says each hunk header once, beside its action, and a lone folder once (V2, mara-38)', async () => {
     mount(() => true)
     await flush()

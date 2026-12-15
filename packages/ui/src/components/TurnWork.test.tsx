@@ -24,7 +24,7 @@ afterEach(() => {
   container.remove()
 })
 
-it('keeps a failed turn and its failed step closed until each is opened', () => {
+it('opens a failed turn on a fresh read, its failed step\'s output still behind its own row', () => {
   const command = {
     id: 'command-1',
     type: 'command',
@@ -58,10 +58,11 @@ it('keeps a failed turn and its failed step closed until each is opened', () => 
   })
 
   const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')
-  expect(fold?.getAttribute('aria-expanded')).toBe('false')
-  expect(fold?.title).toBe('Show what the runtime did')
-  expect(fold?.textContent).toContain('· 1 failed')
-  // A turn in trouble says so in the fold's label and its chevron, while closed.
+  // A turn reopened later shows the failure it summarises where it happened
+  // (blind test, 2026-12-15: a finished turn's "· 1 failed" sat folded on return).
+  expect(fold?.getAttribute('aria-expanded')).toBe('true')
+  expect(fold?.title).toBe('Fold the work away')
+  // A turn in trouble says so in the fold's label and its chevron.
   // The label composes the system's own `Text`, so its slot reads `text`
   // like every other one; `data-state` is the header label's own mark.
   expect(container.querySelector<HTMLElement>('[data-testid="turn-work"] [data-state]')?.dataset['state']).toBe('trouble')
@@ -70,7 +71,6 @@ it('keeps a failed turn and its failed step closed until each is opened', () => 
   expect(chevron?.getAttribute('class')).toContain('text-(--hd-warning-ink)')
   expect(container.textContent).not.toContain('one suite failed')
 
-  act(() => fold?.click())
   const step = [...container.querySelectorAll<HTMLButtonElement>('button')].find((entry) =>
     entry.textContent?.includes('pnpm test'),
   )
@@ -80,6 +80,11 @@ it('keeps a failed turn and its failed step closed until each is opened', () => 
 
   act(() => step?.click())
   expect(container.textContent).toContain('one suite failed')
+
+  // Its own chevron still folds it, and folded it keeps the count on the line.
+  act(() => fold?.click())
+  expect(fold?.getAttribute('aria-expanded')).toBe('false')
+  expect(fold?.textContent).toContain('· 1 failed')
 })
 
 it('draws a step the person\'s Stop cut as Stopped, never failed (#2370)', () => {
@@ -506,11 +511,11 @@ it('keeps a successful attempt neutral when one of its commands failed', () => {
   act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/work" /></StoreProvider>))
   const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')!
   expect(fold.textContent).toContain('Worked for 42s')
+  expect(container.textContent).toContain('failed')
+  act(() => fold.click())
   expect(fold.textContent).toContain('1 failed')
   expect(container.querySelector('[data-trouble]')).toBeNull()
   expect(fold.querySelector('[data-tone="danger"], [data-tone="warning"]')).toBeNull()
-  act(() => fold.click())
-  expect(container.textContent).toContain('failed')
 })
 
 it('keeps a watched turn open when it ends with a step that failed, and folds a clean one', () => {
@@ -590,23 +595,28 @@ describe('a turn of described steps', () => {
     for (const sentence of sentences.slice(0, -1)) expect(container.textContent).toContain(sentence)
   })
 
-  it('keeps the failed count on a long one folded', () => {
+  it('opens a long one with a failed step, even on a fresh read, and keeps the count when folded', () => {
     const items = [
       ...sentences.map((sentence, index) => shell(`s${index}`, sentence)),
       shell('f', 'Run the tests once more', { result: [{ type: 'json', value: { commandLine: 'npm test', combinedOutput: '1 failing', exitCode: 1 } }] }),
     ]
     draw({ id: turnId('failing'), status: 'completed', durationMs: 74_000, items })
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('Run the tests once more')
+    act(() => fold()?.click())
     expect(fold()?.getAttribute('aria-expanded')).toBe('false')
     expect(fold()?.textContent).toContain('· 1 failed')
     expect(container.textContent).not.toContain('Run the tests once more')
   })
 
-  it('folds a long failed one too, keeping its trouble ink and failed count on the line', () => {
+  it('opens a long failed one too, keeping its trouble ink, and its failed count on the folded line', () => {
     const items = [
       ...sentences.map((sentence, index) => shell(`s${index}`, sentence)),
       shell('f', 'Run the tests once more', { status: 'failed', result: [{ type: 'json', value: { commandLine: 'npm test', combinedOutput: '1 failing', exitCode: 1 } }] }),
     ]
     draw({ id: turnId('failed-turn'), status: 'failed', durationMs: 74_000, items })
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    act(() => fold()?.click())
     expect(fold()?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[data-testid="turn-work"]')?.hasAttribute('data-trouble')).toBe(true)
     expect(container.querySelector<HTMLElement>('[data-testid="turn-work"] [data-state]')?.dataset['state']).toBe('trouble')

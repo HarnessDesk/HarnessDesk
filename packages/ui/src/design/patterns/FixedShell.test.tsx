@@ -51,3 +51,12 @@ it('tells main how much of it a floating rail covers, and nothing when the rail 
   const cover = css.match(/\.shell\[data-rail-open='true'\]\[data-rail-floats='true'\]\[data-pane-expanded='false'\] \.main \{([^}]+)\}/)?.[1]
   expect(cover).toContain('--frame-rail-cover: calc(var(--frame-rail-width) + var(--hd-rail-inset))')
 })
+
+it('lets the right seam\'s grab reach past the pane\'s rule rather than clipping its outer half (K12)', () => {
+  // `.shell .right`, not `.right`: the panel's own overflow utility loads later and wins a tie.
+  const right = css.match(/\n\.shell \.right \{([^}]+)\}/)?.[1] ?? ''
+  expect(right).toMatch(/overflow:\s*clip/)
+  expect(right).toMatch(/overflow-clip-margin:\s*var\(--hd-space-1\)/)
+  // The seam sits on that rule, and its grab reaches a step either side of it.
+  expect(css).toMatch(/\.right \[data-slot='panel-seam'\] \{[^}]*left:\s*calc\(-1 \* var\(--hd-border-width\)\)/)
+})

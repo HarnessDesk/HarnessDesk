@@ -281,18 +281,27 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
    * conversation no longer shows, so the first Tab went to Toggle sidebar
    * and Search (blind test, 2026-12-15). The first file in the index takes
    * it once the page has files — Enter there reads that file — unless the
-   * person has already put the focus somewhere that is still on screen.
+   * person has already put the focus in the review itself or is typing in a
+   * field. A control of the window's own that is still on screen does not
+   * count as a choice: Review opened by keyboard from a conversation reached
+   * through its sidebar row left the focus on that row, which stayed in view,
+   * and the first file never took it (blind test, 2026-12-15).
+   * Each visit places it once: a review page kept while the person was away
+   * places it again when they come back to it.
    */
   const placed = useRef(false)
   useEffect(() => {
-    if (!active || placed.current || paths.length === 0) return
+    if (!active) { placed.current = false; return }
+    if (placed.current || paths.length === 0) return
+    const entry = [...document.querySelectorAll<HTMLElement>('[data-review-entry]')]
+      .find(node => node.closest('[inert], [hidden], [data-hidden]') === null)
+    if (!entry) return
     placed.current = true
     const held = document.activeElement
     const lost = !held || held === document.body || !held.isConnected || held.closest('[inert], [hidden], [data-hidden]') !== null
-    if (!lost) return
-    const entry = [...document.querySelectorAll<HTMLElement>('[data-review-entry]')]
-      .find(node => node.closest('[inert], [hidden], [data-hidden]') === null)
-    entry?.focus({ preventScroll: true })
+    const page = entry.closest('[data-page-destination]') ?? entry.closest('[data-slot="page-columns"]')
+    const chosen = !lost && (page?.contains(held) === true || held.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
+    if (!chosen) entry.focus({ preventScroll: true })
   }, [active, paths])
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)

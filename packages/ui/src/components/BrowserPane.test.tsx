@@ -409,8 +409,10 @@ describe('BrowserPane', () => {
   it('says what the agent is doing to the page, in the plugin’s own words', () => {
     mount(browserView('https://a.test/'), drivingStore('browser_click'))
     expect(container.textContent).toContain('Click at a point in the page')
-    expect(container.textContent).toContain('Being driven')
     expect(container.textContent).not.toContain('browser_click')
+    // Said once, by the activity card: no "Being driven" line repeats it under the card (K12).
+    expect(container.querySelectorAll('[data-slot="tool-pane-activity"]')).toHaveLength(1)
+    expect(container.textContent).not.toContain('Being driven')
   })
 
   it('keeps the activity to one line, with the whole of it on hover', () => {
@@ -430,7 +432,7 @@ describe('BrowserPane', () => {
 
   it('still notices a browser step when the host has reported no contributions', () => {
     mount(browserView('https://a.test/'), drivingStore('browser_click', false))
-    expect(container.textContent).toContain('Being driven')
+    expect(container.querySelector('[data-slot="tool-pane-activity"]')).not.toBeNull()
     expect(container.textContent).toContain('Browser click')
   })
 
@@ -446,7 +448,7 @@ describe('BrowserPane', () => {
    */
   it('names the agent driving it when the middle of the window is a Room', () => {
     mount(browserView('https://a.test/'), drivingStore('browser_click', true, false))
-    expect(container.textContent).toContain('Being driven')
+    expect(container.querySelector('[data-slot="tool-pane-activity"]')).not.toBeNull()
     expect(container.textContent).toContain('Click at a point in the page')
     expect(container.textContent).not.toContain('Idle')
   })
@@ -568,7 +570,7 @@ describe('BrowserPane', () => {
       const harness = twoDriving(order)
       mount(browserView('https://a.test/'), harness as unknown as ReturnType<typeof storeOf>)
       // It is still honest about the page being driven.
-      expect(container.textContent).toContain('Being driven')
+      expect(container.querySelector('[data-slot="tool-pane-activity"]')).not.toBeNull()
       // But it must not pick one by the order they happen to be stored in.
       const stop = [...container.querySelectorAll('button')].find((one) => one.textContent === 'Stop')
       expect(stop).toBeUndefined()

@@ -414,6 +414,10 @@ chosen folder, the command asks for one. Where the work already has a
 terminal, Show Terminal brings that one back and puts the keyboard in it
 rather than opening a second, and while it is showing the palette offers
 **Hide Terminal** in its place (⌃`, as the bar's terminal button does).
+Hiding the terminal, by that entry, its button or ⌘W with the keyboard in it,
+puts away the terminal alone: beside a Browser or Changes tab only the
+Terminal tab goes and the tools pane stays on its neighbour; a terminal alone
+in the pane takes the pane with it. Its shells are kept either way.
 
 The window has no status bar. The seat menu carries plan usage and scoped
 Open usage / Sign in actions; background tasks lead Activity, whose tool button
@@ -1254,8 +1258,12 @@ by what their labels carry:
   the question and the answer is scrolled past rather than read. Opening the
   fold shows every sentence exactly as a standing turn draws them. A running
   turn always shows its steps, and folds when it ends unless it was opened by
-  hand; a failed or stopped turn folds the same way, its warning and counts on
-  the line. A declined step is not counted as run; it is said as "declined".
+  hand; a stopped turn folds the same way, its warning and counts on the line.
+  A turn with a failed step stands open instead, when it ends and when it is
+  read again later, and so does the step group holding that step; the failed
+  row keeps its output behind its own click, and the fold's chevron still
+  closes it to "· 1 failed". A declined step is not counted as run; it is said
+  as "declined".
 
 **Browser work is one card per stretch.** Calls to the desk's browser tools
 that follow one another gather into a single card, whichever agent made them:
@@ -1566,7 +1574,10 @@ folder of its own, keeps its own conversations, and is removed on its own:
 removal asks it to sign out and moves its folder to the Trash.
 
 *The textarea carries intent; chips carry context and capability.* Full design
-in [extending.md](extending.md).
+in [extending.md](extending.md). A choice made in any of the composer's pickers
+— place, agent, model and effort, mode, permissions — is a step on the way to
+sending, so the keyboard goes back to the message when a row is chosen;
+Escape, Tab or a click outside leave it on the picker.
 
 - **Work in** says where a new conversation will run, while that is still a
   choice: **New worktree** by default in a committed repository, **Local** (the folder as it is), a worktree the project already has,
@@ -1707,9 +1718,14 @@ they were typed. ⌘↵ steers the running turn for runtimes that support mid-tu
 steering — the others state that they cannot, so the shortcut is offered by
 capability rather than tried and apologised for. Holding ⌘ for a beat over a
 message the running turn can take turns the send button into **Add to this
-turn**, so the steer is visible before the click; ⌘-clicking it steers. Escape
+turn**, so the steer is visible before the click; ⌘-clicking it steers. A
+pointer needs no chord: while the turn can take what is typed, a quiet **Add
+to this turn** button sits inboard of the queue button. Escape
 in the composer stops the running turn and keeps the draft — except in an
-expanded side-by-side tile, where Escape closes the tile. Stop ignores the
+expanded side-by-side tile, where Escape closes the tile, and while the find
+bar is open, which Escape closes first. Escape never ends background work the
+agent left running after its turn (a dev server, a watcher): only the Stop
+button does. Stop ignores the
 second click of a double-click and the tail of the click that sent the
 message, and reads **Stopping** — disabled — until the turn has actually
 stopped (a runtime's answer to the cancel is not that), while the placeholder

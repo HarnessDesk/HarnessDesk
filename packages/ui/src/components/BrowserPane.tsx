@@ -2194,9 +2194,11 @@ const BrowserPaneContent = () => {
           </ToolPaneActivity>
         )}
       </ToolPaneBody>
-      {/* What the pane is, said once at the bottom: whether a turn has the
-          wheel, and that the profile is never the one your own browser uses. */}
-      <ToolFooterPublisher left={loadFailures[view.active] ? 'Page failed to load' : handoff ? 'Yours until you return control' : driving ? <><Dot state="signin" pulse /> Being driven</> : ''}
+      {/* What the pane is, said once at the bottom. A turn with the wheel is
+          not said here: the activity card above already names who is driving
+          and what they are doing, and a "Being driven" line under it said it
+          twice (blind test, 2026-12-15). */}
+      <ToolFooterPublisher left={loadFailures[view.active] ? 'Page failed to load' : handoff ? 'Yours until you return control' : ''}
         right="" />
     </ToolPane>
   )

@@ -18,7 +18,7 @@ import own from './StepGroup.module.css'
  * Open while the work is happening, so the user can watch; collapsed once it
  * finishes, so scrollback reads as a conversation rather than a log — except
  * where that would take away what someone is reading: a group whose step
- * failed stays open with its output, and so does one on screen in a
+ * failed stands open with its output, watched or read later, and so does one on screen in a
  * transcript the person has scrolled back through (`useSettledHold`). Only
  * steps the app could merely template end up in here — a step the agent
  * described in its own words stands outside, see `groupItems` — so what
@@ -71,7 +71,9 @@ export const StepGroup = ({
   const box = useRef<HTMLDivElement>(null)
   const failed = items.some((item) => effectiveItemStatus(item) === 'failed')
   const held = useSettledHold(box, running, { auto: openWhileRunning && !pinned, keep: failed })
-  const expanded = revealed || (pinned ? open : (running && openWhileRunning) || held)
+  // On a fresh read too: a turn reopened later shows the failure it summarises
+  // where it happened, not folded into a count (blind test, 2026-12-15).
+  const expanded = revealed || (pinned ? open : (running && openWhileRunning) || held || (failed && !running))
 
   return (
     <TurnItem register={register} className={styles.item}>
