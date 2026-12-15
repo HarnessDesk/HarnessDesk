@@ -486,13 +486,12 @@ project the list has folded is skipped, and the order is the same with the sideb
 ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
 current name selected.
 
-<<<<<<< HEAD
 **⇧⌘U** goes to the next conversation that needs you: those waiting on an
 approval or a question first, then the unread ones, each group in that same
 order, starting after the open conversation and wrapping. Pressing it again
 moves on to the next. With nothing waiting it stays put and says "Nothing needs
 you right now." It is also in ⌘K as **Next conversation that needs you**.
-=======
+
 **⌃Tab goes back to the conversation you were just in.** The window keeps the
 conversations it has been in, newest first, in memory and per window, twenty at
 most; one that is gone or archived is skipped. Pressing ⌃Tab and letting go
@@ -504,7 +503,6 @@ the open conversation is the indicator. The chord is left alone while a dialog,
 menu or popover is open (the floating sidebar does not count), and in the terminal,
 which keeps Tab for its shell. A held Tab is one step, not a spin. It
 is listed on Settings › Keyboard shortcuts as Recent conversation.
->>>>>>> feat/recent-switch
 
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
 conversation or a room, in any project; a step to a conversation in another
