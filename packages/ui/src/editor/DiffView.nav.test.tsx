@@ -366,3 +366,13 @@ it('says what happened to each file in the list, as the working tree does (V1/K4
   const rows = [...container.querySelectorAll('nav [data-slot="chip"]')].map(chip => chip.textContent)
   expect(rows).toEqual(['modified', 'added', 'deleted'])
 })
+
+/* One file has no list above it, so its own header carries the chip: an
+   uncommitted README edited this turn read as a bare name (V1/K4, round 3). */
+it('says what happened to a lone file on its own header', () => {
+  const files = [{ path: 'README.md', diff: '@@ -18,3 +18,10 @@\n a\n+b' }]
+  act(() => root.render(<DiffFilesView files={files} />))
+  expect(container.querySelector('nav')).toBeNull()
+  const header = container.querySelector('button[title="README.md"]')!.parentElement!
+  expect([...header.querySelectorAll('[data-slot="chip"]')].map(chip => chip.textContent)).toEqual(['modified'])
+})

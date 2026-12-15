@@ -56,12 +56,13 @@ import styles from './TurnWork.module.css'
  * sentences. Opening or closing is remembered for as long as the transcript
  * is mounted; a fresh read starts in the posture the steps earn.
  *
- * Trouble does not change that posture: its count stays visible in the receipt,
- * and each failed row keeps its output behind one more click so a long failure
- * cannot take over the transcript. The one exception is a turn someone
- * watched: a fold that opened for the running work and saw a step fail stays
- * open as the turn ends, as a step group does (`useSettledHold`'s `keep`), so
- * the failure they saw happen is not folded away under them.
+ * A failed step is the exception: a finished turn with one stands open, on a
+ * fresh read as much as when it ends under someone watching, and so does the
+ * step group that holds it (`StepGroup`). A turn that summarises a failure
+ * folded that failure away on return while the same turn, watched, kept it
+ * (blind test, 2026-12-15). Each failed row still keeps its output behind
+ * one more click, so a long failure cannot take over the transcript, and the
+ * fold's own chevron still closes it.
  */
 
 /** A clock that only ticks while something is running. */
@@ -165,7 +166,7 @@ export const TurnWork = ({
   // long-running server folded into "· 1 failed" the moment the turn ended
   // (blind test, 2026-12-15), the same fold the step group already holds.
   const held = useSettledHold(box, running, { auto: choice === null, keep: line.failed > 0 })
-  const open = revealed || (choice ?? (running || held || line.stands || inlinePlan !== null))
+  const open = revealed || (choice ?? (running || held || line.failed > 0 || line.stands || inlinePlan !== null))
 
   // Text arriving this second wears its own caret; anything else, with no
   // step in progress, is the agent thinking between steps — including a

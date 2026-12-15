@@ -11,3 +11,9 @@
 
 /* Native work keeps its size and surface while the root clips it offscreen. */
 .work[data-hidden] { visibility: hidden; pointer-events: none; transform: translateX(-101%); }
+
+/* A page that opens hands its title the keyboard so the next Tab starts there.
+   The title is not a control, and a ring around it reads as a selected field. */
+:where([data-page-destination]) h1[tabindex='-1']:focus-visible {
+  outline: none;
+}

@@ -420,12 +420,57 @@ describe('Dashboard drill-downs and deferred reads', () => {
     expect(ledger.mock.calls.map(([query]) => query.days)).toEqual([30, 60])
     await act(async () => railButton('Activity').click())
     expect(ledger).toHaveBeenLastCalledWith({ days: 365, groupBy: 'runtime', runtime: low.id })
-    const select = () => document.querySelector<HTMLSelectElement>('select[aria-label="Show by"]')!
-    expect(select().value).toBe('recent')
-    await act(async () => { select().value = 'agent'; select().dispatchEvent(new Event('change', { bubbles: true })) })
+    // The Dashboard's choices are in-page menus: a native popup never shows in a view of the desk.
+    const showBy = () => document.querySelector<HTMLButtonElement>('button[title="Show by"]')!
+    expect(showBy().textContent).toContain('Recent weeks')
+    await act(async () => showBy().click())
+    const byRuntime = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent?.includes('By runtime'))!
+    await act(async () => byRuntime.click())
     await act(async () => railButton('Overview').click())
     await act(async () => railButton('Activity').click())
-    expect(select().value).toBe('agent')
+    expect(showBy().textContent).toContain('By runtime')
     expect(ledger).toHaveBeenCalledTimes(3)
+  })
+})
+
+// UX round 12-15: the Projects range and Spend's Measure, range and Bars controls opened nothing anyone could see —
+// a native popup is drawn outside the page. Each is now an in-page menu that opens and applies.
+describe('Dashboard choices open in the page and apply', () => {
+  const emptyLedger = async ({ days }: { days: number }) => ({
+    days, currency: 'USD', totalCost: null, totalTokens: 0, provenance: 'unknown' as const,
+    coverage: { priced: 0, unpriced: 0, unmetered: 0, estimated: 0, daysCovered: 0, daysRequested: days },
+    rows: [], daily: [], scannedAt: null,
+  })
+  const choose = async (control: string, option: string): Promise<void> => {
+    const trigger = document.querySelector<HTMLButtonElement>(`button[title="${control}"]`)
+    expect(trigger, `no menu control "${control}"`).not.toBeNull()
+    expect(document.querySelector(`select[aria-label="${control}"]`)).toBeNull()
+    await act(async () => trigger!.click())
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent?.trim().startsWith(option))
+    expect(item, `"${control}" offers no "${option}"`).toBeDefined()
+    await act(async () => item!.click())
+  }
+
+  it('lets the project table read another range', async () => {
+    const store = makeStore()
+    vi.mocked(store.ledger).mockImplementation(emptyLedger as never)
+    await render('projects', store)
+    await choose('Project ledger range', '7d')
+    expect(vi.mocked(store.ledger)).toHaveBeenLastCalledWith(expect.objectContaining({ days: 7, groupBy: 'project' }))
+  })
+
+  it('lets Spend change its measure, range and chart', async () => {
+    const store = makeStore()
+    vi.mocked(store.ledger).mockImplementation(emptyLedger as never)
+    await render('spend', store)
+    await choose('How far back', '90d')
+    expect(vi.mocked(store.ledger).mock.calls.some(([query]) => query.days === 90)).toBe(true)
+    const details = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('Usage details'))
+    if (details && details.getAttribute('aria-expanded') !== 'true') await act(async () => details.click())
+    await choose('Bars or line', 'Line')
+    expect(store.setSpendChartMode).toHaveBeenCalledWith('line')
+    const before = document.querySelector<HTMLButtonElement>('button[title="Measure"]')!.textContent
+    await choose('Measure', 'Cost')
+    expect(document.querySelector<HTMLButtonElement>('button[title="Measure"]')!.textContent).not.toBe(before)
   })
 })

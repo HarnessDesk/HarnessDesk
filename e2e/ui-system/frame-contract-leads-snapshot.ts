@@ -80,7 +80,7 @@ export const readLeadButtons = async (bar: Locator, settings: boolean, away: boo
   }
   const lead = bar.locator('[data-topbar="lead"]').getByRole('button')
   await settle(expect(lead).toHaveCount(!away ? 0 : settings ? 1 : 3))
-  return { returnToMain, leadButtons: await lead.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))) }
+  return { returnToMain, leadButtons: await lead.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent?.trim() ?? null)) }
 }
 
 /** The work conversation's place origin, which every non-work lead is held to. */

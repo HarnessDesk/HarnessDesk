@@ -56,7 +56,7 @@ test('the review scenes reopen the rail and open the folder actions menu', async
   const branch = page.locator('[aria-label="Workspace facts"] [data-slot="summary-item"]')
     .filter({ has: page.locator('dt', { hasText: /^Branch$/ }) })
   // A branch is said whole and wraps; its start and its end matter equally.
-  await expect(branch.locator('[data-slot="summary-value"]')).toHaveText('feat/worktrees')
+  await expect(branch.locator('[data-slot="summary-value"]')).toHaveText('main')
   await expect(branch.locator('[data-slot="middle-truncate"]')).toHaveCount(0)
   const trigger = page.locator(selectors[1]!)
   await expect(trigger).toHaveAccessibleName('Folder actions')

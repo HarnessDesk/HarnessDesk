@@ -606,6 +606,8 @@ const Changes = ({
    */
   const review = useChangesReveal(ownKey)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
+  /** Each group's heading, which says what its files are counted against. */
+  const groupHeads = useRef(new Map<'committed' | 'tree', HTMLSpanElement>())
   const [landOn, setLandOn] = useState<string | null>(null)
   useEffect(() => {
     if (!review || git === undefined || branch === undefined) return
@@ -625,10 +627,22 @@ const Changes = ({
     if (!landOn) return
     const row = rowRefs.current.get(landOn)
     if (!row) return
-    row.scrollIntoView?.({ block: 'start' })
+    /* The row lands under its group's heading, not above it: a Review from a
+       turn's card opened on a file whose figure was counted since the
+       conversation started, with the words saying so scrolled away, so the
+       pane read as a different set of edits than the card (kenji-57). */
+    const head = groupHeads.current.get(landOn.startsWith('committed:') ? 'committed' : 'tree')
+    if (head) {
+      head.scrollIntoView?.({ block: 'start' })
+      row.scrollIntoView?.({ block: 'nearest' })
+    } else row.scrollIntoView?.({ block: 'start' })
     row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
     setLandOn(null)
   }, [landOn, committedOpen, selected])
+  const groupHead = (group: 'committed' | 'tree') => (element: HTMLSpanElement | null): void => {
+    if (element) groupHeads.current.set(group, element)
+    else groupHeads.current.delete(group)
+  }
   const rowRef = (id: string) => (element: HTMLDivElement | null): void => {
     if (element) rowRefs.current.set(id, element)
     else rowRefs.current.delete(id)
@@ -726,7 +740,7 @@ const Changes = ({
       {!staged && committedFiles.length > 0 && (
         <>
           <GroupLine
-            left={`${COMMITTED_TITLE} · ${committedFiles.length}`}
+            left={<span ref={groupHead('committed')}>{`${COMMITTED_TITLE} · ${committedFiles.length}`}</span>}
             right={committedTotal.added + committedTotal.removed > 0 ? `+${committedTotal.added} −${committedTotal.removed}` : undefined}
           />
           {committedFiles.map((file) => {
@@ -764,7 +778,7 @@ const Changes = ({
       )}
 
       <GroupLine
-        left={`${staged ? 'Staged' : 'Not committed'} · ${files.length}`}
+        left={<span ref={groupHead('tree')}>{`${staged ? 'Staged' : 'Not committed'} · ${files.length}`}</span>}
         right={total.added + total.removed > 0 ? `+${total.added} −${total.removed}` : undefined}
         actions={shapeable.length > 0 ? (
           <>

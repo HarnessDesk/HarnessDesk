@@ -140,6 +140,20 @@ it('opens the committed file on Review, and takes a line note there', async () =
   expect(host.textContent).toContain('Send note to agent')
 })
 
+it('keeps the scope in view on Review: the committed heading, then its file (kenji-57)', async () => {
+  await rig()
+  const scrolled: Element[] = []
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this) }
+  try {
+    await act(async () => requestChangesReveal(KEY, ['README.md']))
+  } finally { Element.prototype.scrollIntoView = original }
+  // The words saying what the figure is counted against come into view first,
+  // so the file never reads as this turn's own edit.
+  expect(scrolled[0]?.textContent).toBe('Committed since this conversation started · 1')
+  expect(scrolled[1]?.textContent).toContain('README.md')
+})
+
 it('lands on the file in the tree when the turn left it uncommitted', async () => {
   await rig({ files: [{ path: 'README.md', status: 'modified', staged: false }] })
   await act(async () => requestChangesReveal(KEY, ['README.md']))

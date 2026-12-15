@@ -7,7 +7,7 @@ import { trackedUsage } from '@harnessdesk/protocol'
 import { byUrgency, runway, usageStandingOf, usageAskedOf, formatAge, describeHostReport } from '../lib/usage'
 import { useSnapshot, useStore } from '../state/context'
 import { HostTimeProvider } from '../state/host-time-context'
-import { Page, PageOptions, PageExplanation, EmptyState, Section } from '../design'
+import { Page, PageOptions, PageOptionsMenus, PageExplanation, EmptyState, Section } from '../design'
 import { DashboardBar } from '../panels/dashboard-bar'
 import { useDestinationPage } from '../panels/destination-page'
 import {
@@ -271,7 +271,9 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   // An unavailable route keeps its identity until the user chooses a scope.
   if (scope !== null && !scopeItems.some(item => item.value === scope)) scopeItems.push({ value: scope, label: 'Unavailable runtime' })
   const unreadHistory = <EmptyState tight title="Usage history unavailable" description="Refresh to try again." />
-  return <HostTimeProvider interval={hostTime}><Page width="wide">
+  // Every range, measure and chart choice here opens an in-page menu: a native popup is drawn outside the page,
+  // where a view of the desk never shows it (`PageOptionsMenus`).
+  return <HostTimeProvider interval={hostTime}><PageOptionsMenus><Page width="wide">
     <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', mode: 'menu',
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
       read={readNote}
@@ -378,7 +380,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
               onInsightRangeChange={days => setInsightRange({ root: projectRoot, days })}
             />
           )}
-  </Page></HostTimeProvider>
+  </Page></PageOptionsMenus></HostTimeProvider>
 }
 
 export const DashboardEntry = ({ page, visit, onSignIn }: MainPageInput) => {

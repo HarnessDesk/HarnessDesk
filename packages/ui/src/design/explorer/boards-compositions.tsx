@@ -963,8 +963,7 @@ const ToolPaneBoard = () => {
               <ToolPaneMessage>Waiting for the page.</ToolPaneMessage>
             </ToolPaneBody>
             <Bar rule="top">
-              <Dot state="signin" pulse />
-              <Text role="meta">Being driven</Text>
+              <Text role="meta">Yours until you return control</Text>
               <ToolbarGap />
               <Text role="meta" className="hidden @[18rem]/browser:inline">Framed pages only — the desktop app runs a real browser</Text>
             </Bar>

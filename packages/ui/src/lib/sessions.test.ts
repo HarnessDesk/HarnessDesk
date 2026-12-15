@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { wrapContext } from '@harnessdesk/protocol'
 
-import { repeatedLabelNumbers, sessionLabel, shortLabel } from './sessions'
+import { markOpeningCut, OPENING_CAP, repeatedLabelNumbers, sessionLabel, shortLabel } from './sessions'
 
 describe('sessionLabel', () => {
   it('keeps words that only start with <context as the name (review of #207)', () => {
@@ -100,5 +100,16 @@ describe('repeatedLabelNumbers', () => {
 
   it('leaves conversations with no name of their own unnumbered', () => {
     expect(repeatedLabelNumbers([{ key: 'a', label: '', createdAt: 1 }, { key: 'b', label: ' ', createdAt: 2 }]).size).toBe(0)
+  })
+})
+
+describe('markOpeningCut', () => {
+  it('ends a label cut at the preview cap at its last whole word, with an ellipsis (kenji-45)', () => {
+    const cut = `${'word '.repeat(23)}starting fr`.slice(0, OPENING_CAP)
+    expect(cut).toHaveLength(OPENING_CAP)
+    expect(markOpeningCut(cut)).toBe(`${'word '.repeat(23).trimEnd()}…`)
+  })
+  it('leaves a label shorter than the cap as it is', () => {
+    expect(markOpeningCut('Fix the login form')).toBe('Fix the login form')
   })
 })

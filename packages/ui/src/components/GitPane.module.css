@@ -330,7 +330,6 @@
    one line of text rather than a row of controls, and never wraps — its
    subject ellipsises instead. */
 .detailHead {
-  flex-wrap: nowrap;
   gap: var(--hd-space-2);
 }
 

@@ -1314,7 +1314,7 @@ export const TeamRoomPane = ({
         <WorkViewControlsOutlet owner={mainOwner} />
       </>}>
         <Tabs value={open === 'side-by-side' || singleMember ? 'room' : open === 'findings' ? 'board' : open === 'run' ? 'overview' : open}>
-          <TabsList aria-label="Team views" data-look="quiet" className="max-w-full justify-start overflow-x-auto">{teamTabs.map(tab => <TeamViewTab key={tab.value} tab={tab} title={tab.value === 'room' ? chatCountTitle : undefined} waiting={tab.value === 'room' && pendingReplies > 0}/>)}</TabsList>
+          <TabsList aria-label="Team views" data-look="quiet" scrollable className="justify-start">{teamTabs.map(tab => <TeamViewTab key={tab.value} tab={tab} title={tab.value === 'room' ? chatCountTitle : undefined} waiting={tab.value === 'room' && pendingReplies > 0}/>)}</TabsList>
         </Tabs>
       </PaneTabsRow>
       {workOpen && runs.length > 1 && <PaneColumn inset="reading"><NativeSelect aria-label="Choose a Run" value={timelineRun?.id ?? ''} onChange={event => setChosenRun(event.target.value)}>

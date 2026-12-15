@@ -78,9 +78,48 @@ const MemberOptionPopover = ({ identity, children }: { identity: OptionMenuIdent
     {children(close)}
   </Submenu>
 }
+/**
+ * A composer picker whose choice hands the keyboard back to the message.
+ *
+ * An agent, a model, an effort or a mode is chosen on the way to sending,
+ * never instead of it: left on the trigger, the next keys went nowhere and a
+ * person who picked a model and started typing found the field still empty
+ * (priya-04). Only a choice does this. The menu's close is also how Escape
+ * and Tab leave it, so a close asked for while one of those keys is being
+ * pressed is leaving, not choosing: the keyboard stays on the trigger (or
+ * goes where Tab sent it), and so it does after a click outside. The place
+ * picker does the same through its own rows.
+ */
+const HandingBackPopover = ({ children, onOpenChange, ...props }: ComponentProps<typeof Popover>) => {
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const chosen = useRef(false)
+  const leaving = useRef(false)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const key = (event: KeyboardEvent): void => { leaving.current = event.key === 'Escape' || event.key === 'Tab' }
+    const press = (): void => { leaving.current = false }
+    document.addEventListener('keydown', key, true)
+    document.addEventListener('pointerdown', press, true)
+    return () => {
+      document.removeEventListener('keydown', key, true)
+      document.removeEventListener('pointerdown', press, true)
+    }
+  }, [open])
+  const returnFocusTo = useCallback((): HTMLElement | null => {
+    if (!chosen.current) return null
+    chosen.current = false
+    const text = trigger.current?.closest('[data-slot="composer"]')?.querySelector<HTMLElement>('[data-slot="composer-text"]') ?? null
+    return text && text.closest('[inert], [hidden], [data-hidden]') === null ? text : null
+  }, [])
+  return <Popover {...props} triggerRef={trigger} returnFocusTo={returnFocusTo}
+    onOpenChange={(next) => { if (next) { chosen.current = false; leaving.current = false } setOpen(next); onOpenChange?.(next) }}>
+    {(close) => children(() => { if (!leaving.current) chosen.current = true; close() })}
+  </Popover>
+}
 const OptionPopover = (props: ComponentProps<typeof Popover>) => {
   const identity = useContext(OptionMenuContext)
-  return identity ? <MemberOptionPopover identity={identity}>{props.children}</MemberOptionPopover> : <Popover {...props} />
+  return identity ? <MemberOptionPopover identity={identity}>{props.children}</MemberOptionPopover> : <HandingBackPopover {...props} />
 }
 /**
  * The controls that live in the composer.
@@ -1574,7 +1613,7 @@ export const AgentControl = () => {
   return (
     <ComposerTrack name="agent" folded={folded} tight={tight} contentSized={fitted && !folded} fitted={fitted && !folded}>
       <InToolbar refer={ref}>
-        <Popover
+        <HandingBackPopover
           fullWidth
           tightTrigger={tight}
           title={folded
@@ -1679,7 +1718,7 @@ export const AgentControl = () => {
             <MenuItem icon={<PlusIcon size={16} />} label="Add a runtime…" title="Opens Settings › Runtimes" onSelect={shell.openRuntimes} />
           </Menu>
         )}
-        </Popover>
+        </HandingBackPopover>
       </InToolbar>
       {target && session && (
         <HandoffSheet

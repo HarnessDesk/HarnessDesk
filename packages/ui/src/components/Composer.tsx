@@ -50,9 +50,10 @@ import { HoldingMessagesChip, RoomMessagesHeld } from './RoomMessaging'
 import { ComposerNoticeStack } from '../design'
 import { mainNoticeHost } from '../state/workbench'
 import { draftIdOf } from '../state/snapshot'
-import { availableCommands, matchCommands, type CommandDefinition } from '../state/commands'
+import { availableCommands, matchCommands, typedCommand, type CommandDefinition } from '../state/commands'
 import { contributionsHere, scopeHere } from '../lib/contributions'
 import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-history'
+import { answerEscape } from '../lib/overlays'
 import { deskContextContent, opensEnvelope, splitContext, wrapContext } from '../lib/context-envelope'
 import { CARRY_LABEL } from '../lib/handoff'
 import { brandOf } from '../lib/identity'
@@ -802,12 +803,11 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // happens to start with a slash — and that holds however the draft is
     // submitted. The send button must not deliver to the agent what the
     // Enter key would have run locally.
-    const inline = /^\/(\S+)\s+(.*)$/s.exec(text.trim())
-    const inlineCommand = inline ? commands.find((entry) => entry.name === inline[1]) : undefined
-    if (inline && inlineCommand && inlineCommand.kind.type === 'action') {
+    const inline = typedCommand(text, commands)
+    if (inline) {
       setText('')
       setTrigger({ kind: 'none' })
-      void inlineCommand.kind.run(store, inline[2] ?? '')
+      void inline.run(store, inline.argument)
       return
     }
 
@@ -1156,7 +1156,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         }
         return
       }
-      // Escape stops what is running, the key the agents' own terminals
+      // Escape stops the running turn, the key the agents' own terminals
       // stop on, so a hand never has to leave the keyboard for the corner.
       // The draft stays where it is: stopping is not discarding.
       // In an expanded side-by-side tile, Escape is how a person leaves the
@@ -1164,12 +1164,23 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       // A composer a page now covers is not the one being typed in: its Escape
       // leaves the page, as it does everywhere else, rather than stopping a
       // turn nobody can see (a Review opened mid-turn ignored Escape).
-      if (event.key === 'Escape' && stoppable && key && !event.nativeEvent.isComposing
-        && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')
+      // A surface still open over the conversation — the find bar — takes the
+      // key first: one Escape closes one thing, the one on screen.
+      // And Escape stops a turn only. Work the agent left running after its
+      // turn — a dev server, a watcher — is ended by Stop itself, never by a
+      // key pressed while typing (an Escape meant for Find killed a preview).
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing
         && !event.currentTarget.closest('[inert], [hidden], [data-hidden]')) {
-        event.preventDefault()
-        stop()
-        return
+        if (answerEscape()) {
+          event.preventDefault()
+          return
+        }
+        if (turnStoppable && key
+          && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')) {
+          event.preventDefault()
+          stop()
+          return
+        }
       }
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault()
@@ -1179,7 +1190,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         void submit(event.metaKey || event.ctrlKey ? 'now' : 'auto')
       }
     },
-    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, stoppable, submit, trigger.kind],
+    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, submit, trigger.kind, turnStoppable],
   )
 
   // A review action elsewhere — "revise this file" in the changes panel, or
@@ -1274,6 +1285,12 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
 
   // ⌘ held over a message the running turn can take: the corner previews it.
   const steering = chord && busy && canSteer && canSend && !stopping
+  /* The pointer's own way to add a message to the running turn. ⌘↵ and the
+     ⌘-held coin were the only ones, so a person on the mouse queued first and
+     found Send now only afterwards, on the queued row (priya-05). Offered
+     only while the turn can take what is typed, and not while ⌘ already
+     turns the coin itself into it. */
+  const offerSteer = busy && canSteer && canSend && !stopping && !steering
   // Whether pressing send delivers now or hands the message to the queue.
   // A running turn is the usual reason; a queue held behind a stopped turn
   // is the other, and both put this message behind something.
@@ -1332,9 +1349,18 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
             }}
           />
         ))}
+        {/* An image waiting in the box goes with the next message; it is the
+            restart in between that loses it. "Not saved for reload" left a
+            reader unsure whether the agent would miss it now (UX round 12-15).
+            Once a restart has lost it, the old sentence is the true one. */}
         {(imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')) && (
           <ComposerNotice
-            message={{
+            message={attachments.some((attachment) => attachment.kind === 'image') ? {
+              id: 'composer-image-reload-warning',
+              tone: 'warning',
+              title: 'Image goes with your next message.',
+              body: 'Not kept if the app restarts before you send.',
+            } : {
               id: 'composer-image-reload-warning',
               tone: 'warning',
               title: 'Image not saved for reload.',
@@ -1572,6 +1598,12 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
               next to the Stop that works, and the placeholder already says
               why nothing can be sent. Two coins widen the corner
               (`ComposerTrack`), with Stop outboard. */}
+          {offerSteer && (
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Add to this turn"
+              title="Adds it to the running turn now (⌘↵)" onClick={() => void submit('now')}>
+              <SteerIcon size={15} />
+            </Button>
+          )}
           {(!stoppable || canSend) && (
             <ComposerSend
               type="button"
@@ -1599,7 +1631,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
                 stop()
               }}
               aria-label={stopping ? 'Stopping' : 'Stop'}
-              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : turnStoppable ? 'Stop the sub-agents still working (Esc)' : 'Stop the work still running in the background (Esc)'}
+              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : turnStoppable ? 'Stop the sub-agents still working (Esc)' : 'Stop the work still running in the background'}
             >
               <StopIcon size={12} />
             </ComposerSend>

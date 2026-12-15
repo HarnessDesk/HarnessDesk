@@ -313,14 +313,18 @@ the page hides the very thing it is about.
 | Comment | drag across empty space | the region's size and position |
 | Draw | drag to draw | the strokes, and where they were made |
 
-Each mark takes a comment inline — Enter commits it, Escape drops it — and
+Each mark takes a comment inline — Enter commits it, Shift+Enter starts a new
+line, Escape drops it — and
 wears a number. **Add to message** hands them to the composer as a **chip**,
 beside the page's own picture of them: the text box holds what you typed and
 nothing else, so a block of envelope is never pasted into it for you to scroll
-past or delete around. The chip names what it carries, offers its first lines on
-hover, and can be taken back off the message like any other attachment. On send
+past or delete around. The chip quotes the first comment and counts the rest
+(**Page comment: "…"**, **Page comments: "…" and 2 more**), offers its first
+lines on hover, and can be taken back off the message like any other attachment. On send
 it goes as a `<context source="Page annotations">` block — the transcript's
 folded "Context added · Page annotations" row beside the sentence you typed.
+While the picture waits in the composer, its notice says it goes with the next
+message and is not kept if the app restarts before then.
 The block is shaped the way models are already used to receiving this, because
 a familiar shape is read correctly more often than a better one nobody has
 seen. An agent that
@@ -347,6 +351,18 @@ Three things follow from that, and each is deliberate:
 - **Leaving takes it down.** Switching tabs, leaving the mode, or closing the
   pane removes the overlay in the page it was put up in — a page left dressed
   for annotating would swallow every click in a pane nobody is annotating in.
+- **What the overlay handles stays in it.** A key or a click that lands in
+  the overlay — the comment field, its save button, the layer over the page —
+  stops there, and so does the key-up of the Enter that saved a comment: a
+  page that starts on Enter or a click must not start under the comment.
+- **The comment reads back whole.** The field grows with what is typed, up
+  to five lines, then scrolls. Its button says **Add comment**: Enter keeps
+  the comment, Shift+Enter starts a new line. Nothing goes to the agent until
+  the person sends their message.
+- **The field keeps the interface's size.** A page fitted smaller than its
+  size (a device preset) is scaled whole; the pane tells the overlay how far,
+  and the comment field and the mark numbers grow by the inverse, so they read
+  like the toolbar above them. The marks themselves stay with the page.
 - **Any tab of the pane takes it.** The shell runs the overlay in a tab it can
   prove is the pane's — a `<webview>` of this window in a partition the pane
   attached — not only in the tab an agent drives. A person's own tab is the

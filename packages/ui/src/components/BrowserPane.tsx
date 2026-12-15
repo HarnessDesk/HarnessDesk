@@ -31,6 +31,7 @@ import {
   ANNOTATE_ALIVE,
   ANNOTATE_SOURCE,
   ANNOTATION_LABEL,
+  annotationChipName,
   annotateCall,
   annotationContext,
   annotationSummary,
@@ -207,6 +208,13 @@ const safely = <T,>(call: () => T): T | undefined => {
   } catch {
     return undefined
   }
+}
+
+/** How far the pane shows a page scaled: its drawn width over its own, 1 when it is not, to two places. */
+export const shownScale = (element: HTMLElement): number => {
+  const own = element.offsetWidth
+  const drawn = element.getBoundingClientRect().width
+  return own > 0 && drawn > 0 && drawn < own ? Math.round(drawn / own * 100) / 100 : 1
 }
 
 /**
@@ -451,6 +459,15 @@ const BrowserTabPage = ({
     const onStop = () => {
       onLoading(tab.id, false)
       report()
+      // The page's title as it stands once it has loaded. `page-title-updated`
+      // can come before this tab listens (a page opened from its blank page
+      // loads as the guest attaches), and the tab then kept "New tab" beside
+      // tabs of the same page wearing its name (UX round 12-15). A page with
+      // no title of its own reads as its address, which the tab already
+      // falls back to by itself.
+      const url = safely(() => element.getURL()) ?? ''
+      const title = safely(() => element.getTitle())?.trim()
+      if (title && url !== BLANK && title !== url && title !== url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')) onTitle(tab.id, title)
     }
     const failed = (event: Event) => {
       const detail = event as Event & { errorCode?: number; validatedURL?: string; isMainFrame?: boolean }
@@ -1352,6 +1369,7 @@ const BrowserPaneContent = () => {
     }
     const entry = elements.current.get(annotatedTab)
     let alive = true
+    let told: number | null = null
     const tick = async (): Promise<void> => {
       if (!entry?.ready()) return
       try {
@@ -1361,6 +1379,14 @@ const BrowserPaneContent = () => {
         if (!(await inOverlayWorld(entry.element, ANNOTATE_ALIVE))) {
           await inOverlayWorld(entry.element, ANNOTATE_SOURCE)
           await inOverlayWorld(entry.element, annotateCall('setMode', annotateMode.current))
+          told = null
+        }
+        // A page fitted smaller than its size (a device preset) is scaled
+        // whole; the overlay keeps its field at the interface's size.
+        const scale = shownScale(entry.element)
+        if (scale !== told) {
+          await inOverlayWorld(entry.element, annotateCall('setScale', String(scale)))
+          told = scale
         }
         const list = readAnnotations(await inOverlayWorld(entry.element, annotateCall('list')))
         if (alive) setMarks(list.length)
@@ -1439,7 +1465,7 @@ const BrowserPaneContent = () => {
         text: '',
         attachments: [
           {
-            name: `${ANNOTATION_LABEL} — ${annotationSummary(list)}`,
+            name: annotationChipName(list),
             path: noteKey(ANNOTATION_LABEL, block),
             kind: 'note' as const,
             text: block,
@@ -2168,9 +2194,11 @@ const BrowserPaneContent = () => {
           </ToolPaneActivity>
         )}
       </ToolPaneBody>
-      {/* What the pane is, said once at the bottom: whether a turn has the
-          wheel, and that the profile is never the one your own browser uses. */}
-      <ToolFooterPublisher left={loadFailures[view.active] ? 'Page failed to load' : handoff ? 'Yours until you return control' : driving ? <><Dot state="signin" pulse /> Being driven</> : ''}
+      {/* What the pane is, said once at the bottom. A turn with the wheel is
+          not said here: the activity card above already names who is driving
+          and what they are doing, and a "Being driven" line under it said it
+          twice (blind test, 2026-12-15). */}
+      <ToolFooterPublisher left={loadFailures[view.active] ? 'Page failed to load' : handoff ? 'Yours until you return control' : ''}
         right="" />
     </ToolPane>
   )

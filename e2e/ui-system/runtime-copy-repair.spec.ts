@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import { choosePage } from './page-choice'
 
 const capture = async (page: Page, scene: string, theme: string) => {
   if (!process.env.RUNTIME_COPY_REPAIR_FRAMES) return
@@ -53,7 +54,7 @@ for (const theme of ['light', 'dark'] as const) {
     await capture(page, 'usage-turns', theme)
     const turns = await page.locator('body').innerText()
     await open(page, 'usage-activity', theme)
-    await page.locator('select').filter({ has: page.locator('option', { hasText: /^By hour$/ }) }).selectOption({ label: 'By hour' })
+    await choosePage(page, 'Show by', 'By hour')
     await capture(page, 'usage-activity', theme)
     await expect(page.getByText('known for 1 of 2 runtimes', { exact: true })).toBeVisible()
     expect(overview).toContain('known for 1 of 2 runtimes')

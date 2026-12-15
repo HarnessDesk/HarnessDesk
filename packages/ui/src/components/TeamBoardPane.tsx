@@ -1079,7 +1079,8 @@ const IntentCard = ({
     </IconTile>
   ) : null
   const primaryButton = primary && !record ? (
-    <Button variant="outline" size="sm" onClick={() => 'answer' in primary ? openAnswerDialog() : primary.review ? openReviewDialog() : onAct(primary.verb, primary.outcome)}>
+    <Button variant="outline" size="sm" shorten title={primary.label} onClick={() => 'answer' in primary ? openAnswerDialog() : primary.review ? openReviewDialog() : onAct(primary.verb, primary.outcome)}>
+      {/* A long agent name shortens here: the button never leaves its card. */}
       {primary.label}
     </Button>
   ) : null

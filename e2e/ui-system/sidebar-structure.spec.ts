@@ -301,6 +301,9 @@ for (const theme of ['light', 'dark'] as const) test(`nested seats keep their ic
     await toggleDisclosure()
     await expect(team).toHaveAttribute('aria-expanded', 'true')
     await expect(seats).toHaveCount(3)
+    // At rest: under the pointer a row's mark steps aside for its ⋯, which is checked below.
+    await page.mouse.move(1000, 0)
+    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
     const before = await measure()
     const parent = before.find(row => row.name === 'Room Ship checkout retry')!
     const loose = before.find(row => row.name === 'Check build')!
@@ -325,6 +328,9 @@ for (const theme of ['light', 'dark'] as const) test(`nested seats keep their ic
     await expect(team.locator('..').locator('[data-left-disclosure]')).toHaveCSS('visibility', 'visible')
     const hovered = (await measure()).find(row => row.name === parent.name)!
     near(hovered.label.x, parent.label.x, 'no label shift on hover')
+    // A row with a fold arrow trades its mark for the ⋯: making room for both slid the arrow under the pointer.
+    await expect(team.locator('..').locator('[data-left-mark]')).toBeHidden()
+    near(hovered.label.w, parent.label.w, 'the name keeps its width on hover')
     near(hovered.row.h, parent.row.h, 'no height shift on hover')
     await page.mouse.move(1000, 0)
     for (const row of folded.filter(row => row.icon)) {

@@ -266,6 +266,17 @@ it('names the adjacent conversation by its first ask when it has no title, never
   render(bare.store)
   expect(row().textContent).toContain('Untitled conversation · Other agent')
   expect(row().textContent).not.toContain(String(id))
+
+  // A first ask cut at the preview's cap ends at a whole word with an ellipsis, never mid-word (kenji-45).
+  act(() => root.unmount())
+  root = createRoot(container)
+  const opening = "Add a day-to-night sky cycle and a particle trail behind the kite. Work in this session's isolated worktree, starting fr"
+  expect(opening).toHaveLength(120)
+  const cut = rig(undefined, { adjacentSession: { key, subject, loading: false, error: null }, sessions: new Map([[key, session]]), runtimes,
+    history: [{ ...session, preview: opening } as never] })
+  render(cut.store)
+  expect(row().textContent).toContain("isolated worktree, starting… · Other agent")
+  expect(row().textContent).not.toContain('starting fr')
 })
 
 it('closes the adjacent reader on Escape from its focused header button', () => {

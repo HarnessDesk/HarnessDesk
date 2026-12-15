@@ -161,6 +161,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const edits = landedEdits(turn)
   const read = useWorkingTree(root, staged, active, [busy, turn?.id, turn?.status, diffKey, edits], !busy)
   const git = read.git ?? null
+  /* Git has not answered yet. Until it does the page says it is reading, not
+     that the folder is no repository: the first paint called a worktree that
+     was being read a non-repository, then showed its diff (mara-46, kenji-48). */
+  const reading = read.git === undefined
   const treeDiff = read.diffStaged === staged ? read.treeDiff : ''
 
   /* What the conversation's checkout committed since it started (HEAD after its start) — only
@@ -281,18 +285,27 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
    * conversation no longer shows, so the first Tab went to Toggle sidebar
    * and Search (blind test, 2026-12-15). The first file in the index takes
    * it once the page has files — Enter there reads that file — unless the
-   * person has already put the focus somewhere that is still on screen.
+   * person has already put the focus in the review itself or is typing in a
+   * field. A control of the window's own that is still on screen does not
+   * count as a choice: Review opened by keyboard from a conversation reached
+   * through its sidebar row left the focus on that row, which stayed in view,
+   * and the first file never took it (blind test, 2026-12-15).
+   * Each visit places it once: a review page kept while the person was away
+   * places it again when they come back to it.
    */
   const placed = useRef(false)
   useEffect(() => {
-    if (!active || placed.current || paths.length === 0) return
+    if (!active) { placed.current = false; return }
+    if (placed.current || paths.length === 0) return
+    const entry = [...document.querySelectorAll<HTMLElement>('[data-review-entry]')]
+      .find(node => node.closest('[inert], [hidden], [data-hidden]') === null)
+    if (!entry) return
     placed.current = true
     const held = document.activeElement
     const lost = !held || held === document.body || !held.isConnected || held.closest('[inert], [hidden], [data-hidden]') !== null
-    if (!lost) return
-    const entry = [...document.querySelectorAll<HTMLElement>('[data-review-entry]')]
-      .find(node => node.closest('[inert], [hidden], [data-hidden]') === null)
-    entry?.focus({ preventScroll: true })
+    const page = entry.closest('[data-page-destination]') ?? entry.closest('[data-slot="page-columns"]')
+    const chosen = !lost && (page?.contains(held) === true || held.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
+    if (!chosen) entry.focus({ preventScroll: true })
   }, [active, paths])
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
@@ -389,15 +402,25 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
             change: value => setStaged(value === 'staged') }]} />
         {/* Nothing to review is a page with nothing on it, and says so. */}
-        {empty ? (
-          <EmptyState title="No changes yet" description="Nothing in this folder differs from its last commit." />
+        {reading ? (
+          <EmptyState role="status" title="Reading the working tree…" description="Its changes show here once Git has answered." />
+        ) : empty ? (
+          /* A clean tree while the agent works is not finished: the edits are on
+             their way, and the page says so here as it does over a list (mara-41). */
+          busy
+            ? <EmptyState role="status" title="No changes yet" description="The agent is working. Each edit it makes shows here as it lands." />
+            : <EmptyState title="No changes yet" description="Nothing in this folder differs from its last commit." />
         ) : (
           <PageColumns stuck aside={<>
             <ReviewFilter query={query} change={setQuery} />
             <SummaryList><SummaryItem label={git?.branch ? <>on <MiddleTruncate>{git.branch}</MiddleTruncate></> : null}>
+              {/* The count is the list's: every row in the index, committed and not. It counted the
+                  uncommitted files alone and said 0 files beside a list of committed ones (kenji-47). */}
               <span title={countTitle}>
-                {files.length} file{files.length === 1 ? '' : 's'}
-                {total.added + total.removed > 0 ? ` · +${total.added} −${total.removed} ${staged ? 'staged' : 'since the last commit'}` : ''}
+                {files.length + committed.length} file{files.length + committed.length === 1 ? '' : 's'}
+                {committed.length > 0
+                  ? ` · ${committed.length} committed, ${files.length} uncommitted`
+                  : total.added + total.removed > 0 ? ` · +${total.added} −${total.removed} ${staged ? 'staged' : 'since the last commit'}` : ''}
               </span>
             </SummaryItem></SummaryList>
             <ReviewIndex jump={jumpTo} groups={[...(committed.length > 0 ? [{

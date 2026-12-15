@@ -1635,7 +1635,8 @@ Tables carry their shared account/reading/action column geometry in the system.
 
 `packages/ui/src/design/patterns/DashboardBands.tsx`
 
-Project names keep both ends. An ambiguous checkout earns a parent on a second line.
+Project names keep both ends. An ambiguous checkout earns a parent on a second line. The
+project open in the window says so in a chip on the name's line, since it leads out of rank.
 
 ### `DashboardStats`
 
@@ -2538,6 +2539,12 @@ A short qualifier beside the fact it belongs to.
 
 Complete supporting notes that belong to a page group.
 
+### `PageOptionsMenus`
+
+`packages/ui/src/design/patterns/PageOptions.tsx`
+
+Every page choice under it opens an in-page menu unless the choice names its own mode.
+
 ### `PageOptions`
 
 `packages/ui/src/design/patterns/PageOptions.tsx`
@@ -3289,7 +3296,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1975 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1971 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3325,7 +3332,7 @@ before anyone edits the source.
 | `changes-review` | 9 | 1 | 0 |
 | `conversation-update` | 8 | 3 | 0 |
 | `conversation-disconnected` | 8 | 3 | 0 |
-| `conversation-status-tasks` | 8 | 3 | 0 |
+| `conversation-status-tasks` | 13 | 3 | 0 |
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
@@ -3396,4 +3403,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 714 | 162 | 10 |
+| **total** | 719 | 162 | 10 |

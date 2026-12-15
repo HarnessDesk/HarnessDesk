@@ -792,6 +792,7 @@ export const NoticeStripOutlet = ({
 }) => {
   const layout = useRegisterStripHost(host, area, hostId)
   const heldRef = useRef<readonly NoticeMessage[] | null>(null)
+  const place = useKeepPlaceBelow(layout.ref)
   const snapshot = useSnapshot()
   const registry = useContext(ComposerMountsContext)
   const standing = useStanding()
@@ -843,14 +844,56 @@ export const NoticeStripOutlet = ({
   const shown = layout.visible ? messages : []
   const held = heldStrip(heldRef, shown, currentDestination.kind === 'dashboard')
   return (
-    <div className="contents" ref={layout.ref}>
+    <div className="contents" ref={place.ref}>
       {shown.length > 0 ? <NoticeStrip
         messages={shown}
-        onDismiss={(id) => { heldRef.current = null; dismissals.get(id)?.() }}
+        onDismiss={(id) => { place.hold(); heldRef.current = null; dismissals.get(id)?.() }}
         onMute={(id) => (standing && id === standing.message.id ? standing.mute : undefined)}
       /> : held ? <NoticeStrip messages={held} held onDismiss={() => {}} /> : null}
     </div>
   )
+}
+
+/**
+ * Put away by the person, a strip above a scrolled view gave its height back to
+ * that view, and everything on screen moved up under the pointer by the
+ * strip's height (UX round 12-15). `hold` notes, just before the dismissal,
+ * where the first scrolled view after the strip begins; once the strip has
+ * gone, that view scrolls by however far its start moved, so what was on
+ * screen stays where it was. A view at its top has nothing above to bring in
+ * and moves as before; a view whose start did not move is left alone.
+ */
+const useKeepPlaceBelow = (probe: (element: HTMLElement | null) => void) => {
+  const box = useRef<HTMLElement | null>(null)
+  const pending = useRef<{ readonly view: HTMLElement; readonly top: number; readonly until: number } | null>(null)
+  const ref = useCallback((element: HTMLElement | null) => { box.current = element; probe(element) }, [probe])
+  useLayoutEffect(() => {
+    const held = pending.current
+    if (!held) return
+    const moved = held.view.getBoundingClientRect().top - held.top
+    if (moved === 0 && Date.now() < held.until) return
+    pending.current = null
+    if (moved !== 0 && held.view.isConnected) held.view.scrollTop += moved
+  })
+  const hold = useCallback(() => {
+    const view = box.current ? scrolledAfter(box.current) : null
+    pending.current = view ? { view, top: view.getBoundingClientRect().top, until: Date.now() + 1000 } : null
+  }, [])
+  return { ref, hold }
+}
+
+/** The outermost view scrolled away from its top that follows `box`, nearest first. */
+const scrolledAfter = (box: HTMLElement): HTMLElement | null => {
+  let node: Element | null = box
+  for (let level = 0; node && level < 4; level++, node = node.parentElement) {
+    for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
+      const walker = document.createTreeWalker(next, NodeFilter.SHOW_ELEMENT)
+      for (let at: Node | null = walker.currentNode; at; at = walker.nextNode()) {
+        if (at instanceof HTMLElement && at.scrollTop > 0) return at
+      }
+    }
+  }
+  return null
 }
 
 /**

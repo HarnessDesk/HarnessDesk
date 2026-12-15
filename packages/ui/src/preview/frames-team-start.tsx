@@ -63,7 +63,7 @@ export const teamStartStore = (): AppStore => {
   const base = previewStore({ theme: requestedTheme === 'light' || requestedTheme === 'dark' ? requestedTheme : 'system' })
   const mutable = base as unknown as { patch: (partial: Partial<AppSnapshot>) => void }
   const workspace = { ...base.getSnapshot().workspace!, path: TEAM_ROOT, checkoutRoot: TEAM_ROOT, name: 'storefront' }
-  const runtimes = [previewRuntime('codex', 'Runtime 1'), previewRuntime('claude-code', 'Runtime 2'), previewRuntime('windsurf', 'Runtime 3')].map(one => ({ ...one, ceilings: one.id === 'codex' ? { read: { settings: [], how: 'Native guard' } } : {} }))
+  const runtimes = [previewRuntime('codex', 'Runtime 1'), previewRuntime('claude-code', 'Runtime 2'), previewRuntime('windsurf', 'Runtime 3')].map(one => ({ ...one, ceilings: one.id === 'codex' || !new URLSearchParams(location.search).has('unheld-read') ? { read: { settings: [], how: 'Native guard' } } : {} }))
   mutable.patch({ workspace, workspaces: [workspace], runtimes, accountsByRuntime: Object.fromEntries(['codex', 'claude-code', 'windsurf'].map(id => [id, { accounts: [{ kind: 'opaque', label: 'Signed in', anonymous: true }], signInMethods: [] }])), sessions: new Map(), history: [], historyIdentity: [], teams: new Map(), goals: new Map(), lanes: [] })
   return new Proxy(base, { get(target, key, receiver) {
     if (key === 'flowCatalog') return async () => entries

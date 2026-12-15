@@ -16,9 +16,11 @@ import {
   CardContent,
   Chip,
   CodeText,
+  ConfirmDialog,
   Dialog,
   Field,
   Input,
+  MiddleTruncate,
   NativeSelect,
   Note,
   Switch,
@@ -324,6 +326,7 @@ export const WorktreeDialog = ({
                 busy={busy === entry.path}
                 anyBusy={busy !== null}
                 ask={ask?.path === entry.path ? ask.ask : null}
+                problem={ask?.path === entry.path ? error : null}
                 onAsk={(next) => setAsk(next ? { path: entry.path, ask: next } : null)}
                 onLook={() => look(entry.path)}
                 onOpen={() => open(entry.path)}
@@ -377,12 +380,76 @@ export const WorktreeDialog = ({
 
 // --------------------------------------------------------------------- rows
 
+/**
+ * Removing a row's checkout, asked over everything. It was asked inline in
+ * the row, inside the Worktrees dialog, and Tab walked out of the question to
+ * the dialog's close button and the main checkout's Open behind it (blind
+ * test, 2026-12-15). The confirm traps the keyboard however it is reached:
+ * Keep, the verb, then Close.
+ */
+const RemoveAsk = ({
+  entry,
+  held,
+  failed,
+  busy,
+  onRemove,
+  onKeep,
+}: {
+  entry: GitWorktree
+  held: GitWorktreeInventory | null
+  failed: string | null | undefined
+  busy: boolean
+  onRemove: (force: boolean, expect: string | undefined) => void
+  onKeep: () => void
+}) => {
+  const gone = entry.prunable !== null
+  const discards = (held?.changeCount ?? 0) > 0 || (held?.ignoredCount ?? 0) > 0
+  return (
+    <ConfirmDialog
+      title="Remove worktree"
+      icon={<BranchIcon size={15} />}
+      tone="destructive"
+      confirmLabel={discards ? 'Remove and discard' : 'Remove'}
+      busyLabel="Removing…"
+      busy={busy}
+      pending={held === null && !gone}
+      onConfirm={() => onRemove((held?.changeCount ?? 0) > 0, held?.stateId)}
+      onCancel={onKeep}
+    >
+      <p>
+        <Text as="span" role="subject">
+          <MiddleTruncate>{entry.path}</MiddleTruncate>
+        </Text>
+        <br />
+        {held === null && !gone
+          ? 'Reading what is in it…'
+          : gone
+            ? 'The folder is already gone; this drops git’s record of it.'
+            : held && held.changeCount === 0 && held.ignoredCount === 0
+              ? 'The folder goes, and there is nothing in it to lose.'
+              : held ? `${lost(held)} would be deleted.` : ''}
+        {entry.branch ? ` The branch ${entry.branch} is kept either way.` : ''}
+      </p>
+      {held && held.ignoredCount > 0 && (
+        <Text as="p" role="meta" tone="danger" className={styles.dangerCode} title={held.ignored.join('\n')}>
+          <CodeText>
+            {held.ignored.slice(0, 4).join(', ')}
+            {held.ignoredCount > 4 ? `, and ${held.ignoredCount - 4} more` : ''}
+          </CodeText>
+        </Text>
+      )}
+      {failed && <ActionError>{failed}</ActionError>}
+    </ConfirmDialog>
+  )
+}
+
 const WorktreeRow = ({
   entry,
   readOnly,
   busy,
   anyBusy,
   ask,
+  problem,
   onAsk,
   onLook,
   onOpen,
@@ -397,6 +464,8 @@ const WorktreeRow = ({
   busy: boolean
   anyBusy: boolean
   ask: RowAsk | null
+  /** The host's refusal of this row's last verb, said in its question when one is open. */
+  problem: string | null
   onAsk: (next: RowAsk | null) => void
   /** Reads what the removal would delete; the question waits on the answer. */
   onLook: () => void
@@ -457,7 +526,11 @@ const WorktreeRow = ({
         <CodeText>{gone ? <s>{ltr(entry.path)}</s> : ltr(entry.path)}</CodeText>
       </Text>
 
-      {ask === null ? (
+      {ask?.kind === 'remove' && (
+        <RemoveAsk entry={entry} held={ask.held} failed={ask.failed ?? problem} busy={busy}
+          onRemove={onRemove} onKeep={() => onAsk(null)} />
+      )}
+      {ask === null || ask.kind === 'remove' ? (
         <div className={styles.verbs}>
           {!gone && (
             <>
@@ -506,50 +579,6 @@ const WorktreeRow = ({
           )}
           {busy && <Text role="meta">Working…</Text>}
         </div>
-      ) : ask.kind === 'remove' ? (
-        <Alert tone="danger" className={styles.ask}>
-          <Text role="muted" className={styles.askWhat}>
-            {ask.failed ? (
-              ask.failed
-            ) : ask.held === null ? (
-              'Reading what is in it…'
-            ) : (
-              <>
-                {gone
-                  ? 'The folder is already gone; this drops git’s record of it.'
-                  : ask.held.changeCount === 0 && ask.held.ignoredCount === 0
-                    ? 'The folder goes, and there is nothing in it to lose.'
-                    : `${lost(ask.held)} would be deleted.`}
-                {entry.branch ? ` The branch ${entry.branch} is kept either way.` : ''}
-                {ask.held.ignoredCount > 0 && (
-                  <Text as="span" role="meta" tone="danger" className={styles.dangerCode} title={ask.held.ignored.join('\n')}>
-                    <CodeText>
-                    {ask.held.ignored.slice(0, 4).join(', ')}
-                    {ask.held.ignoredCount > 4 ? `, and ${ask.held.ignoredCount - 4} more` : ''}
-                    </CodeText>
-                  </Text>
-                )}
-              </>
-            )}
-          </Text>
-          <span className={styles.askDo}>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={busy || (ask.held === null && !gone)}
-              onClick={() => onRemove((ask.held?.changeCount ?? 0) > 0, ask.held?.stateId)}
-            >
-              {busy
-                ? 'Removing…'
-                : (ask.held?.changeCount ?? 0) > 0 || (ask.held?.ignoredCount ?? 0) > 0
-                  ? 'Remove and discard'
-                  : 'Remove'}
-            </Button>
-            <Button variant="secondary" size="sm" disabled={busy} onClick={() => onAsk(null)}>
-              Cancel
-            </Button>
-          </span>
-        </Alert>
       ) : ask.kind === 'move' ? (
         <Alert className={styles.ask}>
           <Input

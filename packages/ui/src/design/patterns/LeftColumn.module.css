@@ -27,9 +27,13 @@
    the ⋯ on hover, so a running, failed or waiting row lost its state just when
    it was being looked at. It steps in beside the ⋯ instead, and the label —
    and a mark's prefix — make room for both. */
-.row:is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action) .mark, .row:has(.action[aria-expanded='true']) .mark { translate: calc(-1 * var(--hd-icon-target)) 0; }
-.row:is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action):has(.mark) .button [data-slot='sidebar-menu-label'], .row:has(.action[aria-expanded='true']):has(.mark) .button [data-slot='sidebar-menu-label'] { padding-inline-end: calc(2 * var(--hd-icon-target)); }
-.row:is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action):has(.mark) .markPrefix, .row:has(.action[aria-expanded='true']):has(.mark) .markPrefix { margin-inline-end: var(--hd-space-1); }
+.row:not([data-left-disclosable]):is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action) .mark, .row:not([data-left-disclosable]):has(.action[aria-expanded='true']) .mark { translate: calc(-1 * var(--hd-icon-target)) 0; }
+/* A row with a fold arrow keeps the older trade: making room there slides the
+   arrow under the pointer, and a press on the name folds the row. Its state
+   stays in the row's own hover text. */
+.row[data-left-disclosable]:is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action) .mark, .row[data-left-disclosable]:has(.action[aria-expanded='true']) .mark { visibility: hidden; }
+.row:not([data-left-disclosable]):is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action):has(.mark) .button [data-slot='sidebar-menu-label'], .row:not([data-left-disclosable]):has(.action[aria-expanded='true']):has(.mark) .button [data-slot='sidebar-menu-label'] { padding-inline-end: calc(2 * var(--hd-icon-target)); }
+.row:not([data-left-disclosable]):is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action):has(.mark) .markPrefix, .row:not([data-left-disclosable]):has(.action[aria-expanded='true']):has(.mark) .markPrefix { margin-inline-end: var(--hd-space-1); }
 .head { display: flex; align-items: center; gap: var(--hd-space-2); min-height: var(--hd-left-row-h); }
 .headLabel { flex: 1; min-width: 0; }
 .headControls { display: flex; align-items: center; gap: var(--hd-space-0-5); min-width: 0; }

@@ -1,3 +1,4 @@
+import heatCss from './heat-grid.module.css?raw'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -186,4 +187,18 @@ it('keeps a tapped reading visible after touch leaves and reads the next cell fr
   expect(container.querySelector<HTMLSelectElement>('select')?.value).toBe('1')
   press('ArrowLeft')
   expect(container.querySelector('output')?.textContent).toBe('0 tokens')
+})
+
+// UX round 12-15: at a larger text size the Mon/Wed/Fri labels were taller
+// than a shrunken cell, every row took their height, and the calendar came
+// apart in stripes. A grid that labels only some rows says so, and its
+// stylesheet stops those labels from setting the row pitch.
+it('lets the cells, not a few row labels, set the row pitch', () => {
+  const week = (key: string, header?: string): HeatGridRow => ({ key, cells: [cell(0), cell(1)], ...(header ? { header } : {}) })
+  mount(<HeatGrid label="Weekdays" rows={[week('mon', 'Mon'), week('tue'), week('wed', 'Wed')]} columns={2} />)
+  expect(grid().hasAttribute('data-sparse-headers')).toBe(true)
+  mount(<HeatGrid label="Agents" rows={[week('a', 'Agent A'), week('b', 'Agent B')]} columns={2} />)
+  expect(grid().hasAttribute('data-sparse-headers')).toBe(false)
+  const sheet = heatCss
+  expect(sheet).toMatch(/\.grid\[data-sparse-headers\] \.header \{\s*height: 0;/)
 })

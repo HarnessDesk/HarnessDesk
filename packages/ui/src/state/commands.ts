@@ -38,6 +38,8 @@ export interface CommandDefinition {
   readonly kind: CommandKind
   /** Set for plugin-contributed commands, so the menu can attribute them. */
   readonly source?: string
+  /** The agent's own command: choosing it sends the agent a message, the app does nothing itself. */
+  readonly toAgent?: true
 }
 
 const hasSession = (snapshot: AppSnapshot): boolean => snapshot.activeSessionKey !== null
@@ -298,6 +300,7 @@ const skillCommand = (skill: AppSnapshot['skills'][number], agentName: string | 
   name: skill.name,
   description: skill.description,
   source: agentName,
+  toAgent: true,
   available: skillAvailable,
   kind: {
     type: 'action',
@@ -409,6 +412,28 @@ const pluginNameOf = (snapshot: AppSnapshot, owner: string): string | undefined 
  * only when no name matches — `folder` still finds `/workspace` — so a query that names commands is not padded with
  * every command whose description happens to mention it.
  */
+/**
+ * The app's command a sent draft names, with its argument, for the composer to
+ * run rather than send. `/open src/a.ts` is a command with an argument, not a
+ * message that happens to start with a slash. A bare `/history` — what the
+ * palette leaves in the box — is one too: the pattern wanted an argument, so
+ * it went to the agent as a message and started a turn (mara-48). An agent's
+ * own command with nothing after it is an ordinary message, and goes the
+ * ordinary way, attachments and all.
+ */
+export const typedCommand = (
+  text: string,
+  commands: readonly CommandDefinition[],
+): { readonly run: (store: AppStore, argument: string) => unknown; readonly argument: string } | null => {
+  const typed = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
+  if (!typed) return null
+  const command = commands.find((entry) => entry.name === typed[1])
+  const kind = command?.kind
+  if (!command || kind?.type !== 'action') return null
+  if (typed[2] === undefined && command.toAgent) return null
+  return { run: (store, argument) => kind.run(store, argument), argument: typed[2] ?? '' }
+}
+
 export const matchCommands = (
   commands: readonly CommandDefinition[],
   query: string,

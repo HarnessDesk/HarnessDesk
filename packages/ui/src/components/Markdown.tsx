@@ -6,7 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { Marked } from 'marked'
+import { Marked, type TokenizerAndRendererExtension } from 'marked'
 
 import { Button, copyButtonIconMarkup } from '../design'
 import { ensureHighlighter, highlight, onHighlighterReady } from '../lib/highlight'
@@ -40,10 +40,31 @@ import styles from './Markdown.module.css'
  * what the skill page showed the first time a real definition went through
  * it, and it reads as a bug in the document rather than in the renderer.
  */
-const marked = new Marked({ gfm: true, breaks: true, async: false })
+/**
+ * A bare address on a bracketed IPv6 host, as a link.
+ *
+ * GFM's autolink stops at the bracket, so the `http://[::1]:5173/` an agent
+ * gives for a dev server bound to IPv6 came out as plain text: clicking it
+ * did nothing, and the page had to be typed into the Browser pane by hand
+ * (UX round 12-15). Read as a link, it opens there like any local address
+ * (`loopbackUrl`). Trailing punctuation and emphasis marks stay text.
+ */
+export const bracketHostLink: TokenizerAndRendererExtension = {
+  name: 'bracketHostLink',
+  level: 'inline',
+  start: (source: string) => /https?:\/\/\[/i.exec(source)?.index,
+  tokenizer(source: string) {
+    const match = /^https?:\/\/\[[0-9a-f:.]+\](?::\d{1,5})?(?:[/?#][^\s<>"'`]*)?/i.exec(source)
+    if (!match) return undefined
+    const raw = match[0].replace(/[.,;:!?)*_~]+$/, '')
+    return { type: 'link', raw, href: raw, title: null, text: raw, tokens: [{ type: 'text', raw, text: raw, escaped: false }] }
+  },
+}
+
+const marked = new Marked({ gfm: true, breaks: true, async: false }).use({ extensions: [bracketHostLink] })
 
 /** The same GFM, reading newlines the way a Markdown file means them. */
-const markedDocument = new Marked({ gfm: true, breaks: false, async: false })
+const markedDocument = new Marked({ gfm: true, breaks: false, async: false }).use({ extensions: [bracketHostLink] })
 
 const copiedTimers = new WeakMap<HTMLButtonElement, number>()
 

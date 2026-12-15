@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test'
+import { choosePage } from './page-choice'
 
 test('the Spend model pivot keeps 8px dots in comfortable table leads', async ({ page }) => {
   await page.goto('/preview.html?view=spend')
   const dashboard = page.locator('[data-frame-id="dashboard-overview"] [data-page-destination="dashboard"]:visible')
-  await dashboard.getByRole('combobox', { name: 'Group spend by' }).selectOption('model')
+  await choosePage(dashboard, 'Group spend by', 'By model')
   const dots = dashboard.locator('[data-slot="table-cell-lead"] [data-slot="series-dot"]')
   await expect(dots.first()).toBeVisible()
   const sizes = await dots.evaluateAll(nodes => nodes.map(node => {
@@ -22,7 +23,7 @@ test('Spend keeps every ranked measure heading inside its column at 720px', asyn
   await page.setViewportSize({ width: 720, height: 900 })
   await page.goto('/preview.html?view=spend')
   const dashboard = page.locator('[data-frame-id="dashboard-overview"] [data-page-destination="dashboard"]:visible')
-  await dashboard.getByRole('combobox', { name: 'Measure' }).selectOption('turns')
+  await choosePage(dashboard, 'Measure', 'Turns')
   const table = dashboard.locator('[data-dashboard-table="ranked"]')
   await expect(table.getByRole('columnheader', { name: 'Known turns share' })).toBeVisible()
   const widths = await table.locator('th').evaluateAll(headings =>

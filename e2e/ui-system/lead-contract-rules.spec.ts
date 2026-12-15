@@ -16,7 +16,7 @@ const barTitled: LeadReading = {
   content: null, title: { attached: true, width: 120, intrinsic: 120, x: reference + 20 }, placeX: reference,
 }
 const settings: LeadReading = {
-  ...barTitled, destination: 'settings-general', settings: true, leadButtons: ['Show sidebar'], barTitles: 0,
+  ...barTitled, destination: 'settings-general', settings: true, leadButtons: ['Show sidebar', 'Back'], barTitles: 0,
   settingsHeadings: ['General'], barHeight: FRAME.bar.height,
   content: { canvas: false, headings: 1, headingX: 324, edge: 324 }, title: null, placeX: null,
 }

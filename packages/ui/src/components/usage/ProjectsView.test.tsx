@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { FIND_EVENT } from '../../lib/transcript-find'
 import type { LedgerReport, LedgerRow } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../../state/context'
@@ -16,12 +17,12 @@ afterEach(() => { act(() => root.unmount()) })
 const row = (name: string, tokens: number, cost: number | null, hasUnpriced = false): LedgerRow => ({
   key: name, label: name, runtime: null, tokens, cost, hasUnpriced,
 })
-const draw = (rows: LedgerRow[]) => {
+const draw = (rows: LedgerRow[], current: string | null = null) => {
   const ledger: LedgerReport = { rows, days: 30, daily: [], currency: 'USD', scannedAt: null, totalCost: null, totalTokens: null, provenance: 'mixed',
     coverage: { priced: 2, unpriced: 2, unmetered: 0, estimated: 0, daysRequested: 30, daysCovered: 3 } }
   const snapshot = emptySnapshot()
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
-  act(() => root.render(<StoreProvider store={store}><ProjectsView root={null} scope={null} ledger={ledger} range={30}
+  act(() => root.render(<StoreProvider store={store}><ProjectsView root={current} scope={null} ledger={ledger} range={30}
     onRangeChange={() => {}} insightView="goal" onInsightViewChange={() => {}} onGoal={() => {}}
     insightReport={null} insightProblem={null} rangeDays={30} onInsightRangeChange={() => {}} /></StoreProvider>))
   return host.querySelector('[data-dashboard-table="projects"]')!
@@ -60,4 +61,42 @@ it('discloses the full checkout path and exact counts for similar project names'
   expect(toggles[0]!.getAttribute('aria-expanded')).toBe('false')
   act(() => toggles[1]!.click())
   expect(detail()).toBeNull()
+})
+
+// UX round 12-15: 524 projects in one ranking, and no way to find one.
+const names = (table: Element) => [...table.querySelectorAll('tbody tr')].map(tr => tr.querySelector('button')?.getAttribute('aria-label'))
+const type = (value: string) => {
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Filter projects"]')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('narrows the projects by name or path and says how many of them match', () => {
+  const table = draw([{ ...row('storefront', 30, null), key: '/work/shop/storefront' }, { ...row('library', 20, null), key: '/work/books/library' }, { ...row('ledger', 10, null), key: '/work/shop/ledger' }])
+  type('SHOP')
+  expect(names(table)).toEqual(['storefront', 'ledger'])
+  expect(host.textContent).toContain('2 of 3 projects')
+  type('libr')
+  expect(names(table)).toEqual(['library'])
+  type('nothing like it')
+  expect(host.textContent).toContain('No project matches “nothing like it”')
+  type('')
+  expect(names(host.querySelector('[data-dashboard-table="projects"]')!)).toEqual(['storefront', 'library', 'ledger'])
+})
+
+it('leads with the project open in the window, out of rank, and says why', () => {
+  const table = draw([{ ...row('storefront', 30, null), key: '/work/storefront' }, { ...row('library', 5, null), key: '/work/library' }], '/work/library')
+  expect(names(table)).toEqual(['library', 'storefront'])
+  expect(table.querySelector('tbody tr')?.textContent).toContain('This project')
+  expect([...table.querySelectorAll('tbody tr')][1]?.textContent).not.toContain('This project')
+})
+
+it('takes ⌘F to the project filter', () => {
+  document.body.append(host)
+  draw([row('storefront', 30, null)])
+  act(() => { window.dispatchEvent(new CustomEvent(FIND_EVENT)) })
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Filter projects')
+  host.remove()
 })

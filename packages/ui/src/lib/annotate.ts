@@ -382,12 +382,20 @@ function overlay(): void {
     paint()
   }
 
+  /*
+    The comment is a few lines that grow as they are typed, up to five, and
+    the button says what it does. A one-line box showed only the tail of a
+    two-sentence comment, and a bare ↵ could as well have meant "send to the
+    agent" as "keep this comment" (UX round 12-15). Enter keeps it; Shift+Enter
+    starts a new line.
+  */
+  const FIELD_MAX = 96
   const bubble = make('div', {
     position: 'absolute',
     display: 'none',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: '6px',
-    maxWidth: '320px',
+    maxWidth: '360px',
     padding: '6px 6px 6px 10px',
     borderRadius: '10px',
     background: '#ffffff',
@@ -396,26 +404,39 @@ function overlay(): void {
     color: '#111111',
     pointerEvents: 'auto',
   })
-  const field = make('input', {
+  const field = make('textarea', {
     width: '220px',
+    maxHeight: FIELD_MAX + 'px',
+    padding: '3px 0',
     border: 'none',
     outline: 'none',
+    resize: 'none',
+    overflowY: 'auto',
     background: 'transparent',
     font: 'inherit',
     color: 'inherit',
-  }) as HTMLInputElement
+  }) as HTMLTextAreaElement
+  field.rows = 1
   field.placeholder = 'Add a comment…'
+  const grow = (): void => {
+    field.style.height = 'auto'
+    if (field.scrollHeight > 0) field.style.height = Math.min(field.scrollHeight, FIELD_MAX) + 'px'
+  }
+  field.addEventListener('input', grow)
   const accept = make('button', {
-    width: '24px',
-    height: '24px',
+    flex: 'none',
+    height: '26px',
+    padding: '0 10px',
     border: 'none',
-    borderRadius: '12px',
+    borderRadius: '13px',
     background: BLUE,
     color: '#fff',
-    font: '13px/1 ui-sans-serif, system-ui, sans-serif',
+    font: '600 12px/1 ui-sans-serif, system-ui, sans-serif',
+    whiteSpace: 'nowrap',
     cursor: 'pointer',
   }) as HTMLButtonElement
-  accept.textContent = '↵'
+  accept.textContent = 'Add comment'
+  accept.title = 'Add comment (Enter). Shift+Enter starts a new line.'
   accept.type = 'button'
   bubble.appendChild(field)
   bubble.appendChild(accept)
@@ -423,10 +444,26 @@ function overlay(): void {
 
   let pending: { kind: 'element' | 'region' | 'drawing'; element: Element | null; rect: DOMRect | { left: number; top: number; width: number; height: number } } | null = null
 
+  /*
+    A page shown smaller than its size (the Desktop preview fits 1280px into
+    a narrow pane) took the field and the numbers with it: a 13px comment
+    shrank to a few pixels under a toolbar that kept its size (UX round
+    12-15). The pane says how far the page is scaled, and what the overlay
+    puts in front of the person grows by the inverse, so on screen it stays at
+    the interface's size. Marks stay with the page: they outline its parts.
+  */
+  let ink = 1
+  const inked = (node: HTMLElement): void => {
+    node.style.transformOrigin = '0 0'
+    node.style.transform = ink === 1 ? '' : 'scale(' + ink + ')'
+  }
+  inked(bubble)
+
   const closeBubble = (): void => {
     pending = null
     bubble.style.display = 'none'
     field.value = ''
+    field.style.height = ''
   }
 
   /*
@@ -443,8 +480,8 @@ function overlay(): void {
       width: Math.min(window.innerWidth || Infinity, root.clientWidth || Infinity),
       height: Math.min(window.innerHeight || Infinity, root.clientHeight || Infinity),
     }
-    const width = bubble.offsetWidth || 300
-    const height = bubble.offsetHeight || 40
+    const width = (bubble.offsetWidth || 300) * ink
+    const height = (bubble.offsetHeight || 40) * ink
     const gap = 8
     const below = at.top + at.height + gap
     const above = at.top - height - gap
@@ -476,6 +513,7 @@ function overlay(): void {
     // in what the person already drew.
     if (pending.kind === 'drawing') shape.style.border = 'none'
     const number = badge(item.n)
+    inked(number)
     marks.appendChild(shape)
     marks.appendChild(number)
     placed.push({
@@ -495,18 +533,47 @@ function overlay(): void {
     reposition()
   }
 
+  /*
+    What the overlay handles is the overlay's alone. The page listens on its
+    window and document too — a game starts on Enter or a click anywhere — and
+    an event the overlay took for itself used to bubble on to it: saving a
+    comment with Enter started the run under the comment (UX round 12-15). So
+    every key and pointer event that lands in the overlay stops there, and
+    the key-up of an Enter or Escape the field used, which arrives after the
+    field has closed and focus has gone back to the page, is swallowed too.
+  */
+  let swallowUp: string | null = null
+  const KEYS = ['keydown', 'keypress', 'keyup']
+  const POINTER = ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'wheel']
+  const keep = (event: Event): void => event.stopPropagation()
+  for (const type of KEYS.concat(POINTER)) {
+    ui.addEventListener(type, keep)
+    layer.addEventListener(type, keep)
+  }
+  window.addEventListener('keyup', (event: KeyboardEvent) => {
+    if (swallowUp === null || event.key !== swallowUp) return
+    swallowUp = null
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }, true)
+
   field.addEventListener('keydown', (event: KeyboardEvent) => {
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()
+      swallowUp = 'Enter'
       commit()
       return
     }
     if (event.key === 'Escape') {
       event.preventDefault()
+      swallowUp = 'Escape'
       closeBubble()
     }
   })
-  accept.addEventListener('click', () => commit())
+  accept.addEventListener('click', (event: MouseEvent) => {
+    event.preventDefault()
+    commit()
+  })
 
   const onMove = (event: MouseEvent): void => {
     if (mode === 'draw') {
@@ -632,6 +699,13 @@ function overlay(): void {
     },
     clear,
     running: (): boolean => running,
+    /** How far the pane shows the page scaled: under 1 when it is fitted smaller. */
+    setScale: (value: string): void => {
+      const scale = Number(value)
+      ink = scale > 0 && scale < 1 ? 1 / scale : 1
+      inked(bubble)
+      for (const entry of placed) inked(entry.badge)
+    },
     setMode: (next: string): void => {
       mode = next === 'draw' ? 'draw' : 'comment'
       hover.style.display = 'none'
@@ -704,6 +778,22 @@ export const annotationContext = (
   }
 
   return lines.join('\n')
+}
+
+/**
+ * The chip the annotations ride in the composer, named by what was said.
+ *
+ * "Page annotations — 1 comment" beside the picture left the person to guess
+ * what the agent would read (UX round 12-15). The chip quotes the first
+ * comment and counts the rest; marks with nothing said are counted as before.
+ * The whole block is the chip's hover.
+ */
+export const annotationChipName = (annotations: readonly PageAnnotation[]): string => {
+  const said = annotations.map((entry) => entry.comment.replace(/\s+/g, ' ').trim()).filter(Boolean)
+  const first = said[0]
+  if (first === undefined) return `${ANNOTATION_LABEL} — ${annotationSummary(annotations)}`
+  const quoted = `“${first.length > 120 ? `${first.slice(0, 119)}…` : first}”`
+  return annotations.length === 1 ? `Page comment: ${quoted}` : `Page comments: ${quoted} and ${annotations.length - 1} more`
 }
 
 /** What the pane says when it hands the annotations over. */

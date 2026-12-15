@@ -156,6 +156,10 @@ const NO_MODELS = process.env.FAKE_ACP_NO_MODELS === '1'
 // and offers `session/resume`, which restores a conversation without replaying
 // it, and has no `session/load` at all.
 const RESUME_ONLY = process.env.FAKE_ACP_RESUME_ONLY === '1'
+// FAKE_ACP_LOAD_REPLAYS_NOTHING=1 plays the bridge whose transcript cannot be
+// read back (packages/cursor-acp): it declares `loadSession`, and a load opens
+// the conversation with its context intact and replays none of it.
+const LOAD_REPLAYS_NOTHING = process.env.FAKE_ACP_LOAD_REPLAYS_NOTHING === '1'
 const groupedValue = (model) => JSON.stringify(['house', model])
 const readStore = () => {
   if (!STORE) return {}
@@ -2041,7 +2045,7 @@ const handlers = {
     }
     // Replay: every content block of a stored turn as its own user chunk,
     // then an answer chunk — the shape Claude Code replays.
-    for (const blocks of entry.turns) {
+    for (const blocks of LOAD_REPLAYS_NOTHING ? [] : entry.turns) {
       const parts = Array.isArray(blocks) ? blocks : [blocks]
       for (const part of parts) {
         const content = typeof part === 'string' ? { type: 'text', text: part } : part

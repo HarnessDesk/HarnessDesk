@@ -17,7 +17,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(ready.locator('[data-team-row]')).toHaveCount(0)
       }else{
         await expect(ready.locator('[data-team-row="team-0"]')).toBeVisible()
-        await expect(needs.locator('[data-team-row="team-1"]')).toContainText('stopped')
+        await expect(needs.locator('[data-team-row="team-1"]')).toContainText('Stopped')
       }
       await frame.screenshot({ path: `output/playwright/finished-teams/${stage}-${theme}.png` })
 
