@@ -5,7 +5,7 @@ import {
   DropdownMenuItem, DropdownMenuTrigger, ListRow, ListRows, Progress, SectionBody, SummaryItem, SummaryList, Text,
   ToolBody, ToolBodySections, ToolFold, ToolFooterSuppressed, ToolProse, ToolSection,
 } from '../design'
-import { AgentIcon, BranchIcon, CheckIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
+import { AgentIcon, BranchIcon, CheckIcon, CommitIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
 import { countChanges, splitByFile } from '../editor'
 import { isAutomaticWorktreeDraft } from '../lib/draft-isolation'
 import { folderName, isWorktreePath } from '../lib/projects'
@@ -17,6 +17,7 @@ import { describeContext, formatTokens, formatTokensWithFloor } from '../lib/con
 import { rollupOf, rollupWords } from '../lib/subagent-flow'
 import { sessionPlan, todoState } from '../lib/todos'
 import { worktreeBranch } from '../lib/worktree-branch'
+import { startWords, useWorktreeStart } from '../lib/worktree-start'
 import { sanitizeText } from '../lib/sanitize'
 import { AccessFold } from '../components/AccessFold'
 import { AgentsView, TrajectoryCard } from '../components/Details'
@@ -66,7 +67,12 @@ export const ConversationDetails = ({ session, placeAction }: {
   const automaticWorktree = !session && isAutomaticWorktreeDraft(snapshot)
   const armed = !session && snapshot.draftPlace?.kind === 'worktree' ? snapshot.draftPlace : null
   const pointedAway = pointed != null && pointed !== snapshot.workspace?.path
-  const cwd = session?.cwd ?? pointed ?? armed?.root ?? snapshot.workspace?.path ?? null
+  /* A worktree still to be cut comes off the project's own repository, not
+     off whichever checkout is open: naming the open worktree here read as the
+     new one inheriting its work (M22). The source is the main
+     checkout, and the ref and commit it starts from are said before Send. */
+  const start = useWorktreeStart(!session)
+  const cwd = session?.cwd ?? pointed ?? (start ? start.source : null) ?? armed?.root ?? snapshot.workspace?.path ?? null
   const checkout = snapshot.worktrees.find(one => one.path === cwd)
   const indexed = session ? snapshot.history.find(one => one.id === session.id && one.runtime === session.runtime) : undefined
   /* The desk follows git live only for the project in front and its worktrees. A conversation in another project
@@ -76,6 +82,7 @@ export const ConversationDetails = ({ session, placeAction }: {
   const followed = cwd === snapshot.workspace?.path || checkout !== undefined
   const live = useFolderBranch(session && cwd && !followed ? cwd : null, indexed?.updatedAt ?? session?.updatedAt ?? 0)
   const branch = (armed ? worktreeBranch(armed.name) : null)
+    ?? (automaticWorktree ? 'harnessdesk/…' : null)
     ?? (pointedAway && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.branch : null)
     ?? (cwd === snapshot.workspace?.path ? snapshot.workspace?.git?.branch ?? null : null)
     ?? checkout?.branch ?? (live !== undefined ? live : session?.git?.branch ?? null)
@@ -145,13 +152,15 @@ export const ConversationDetails = ({ session, placeAction }: {
           {cwd ? automaticWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={NEW_WORKTREE_TITLE}>new worktree</Chip></>
             : inWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip></> : folderName(cwd) : 'Not chosen'}
         </SummaryItem>
-        {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed || automaticWorktree ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}>
-          {automaticWorktree ? `New branch from ${sanitizeText(branch)}` : sanitizeText(branch)}
+        {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed || automaticWorktree ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}
+          title={automaticWorktree ? 'Named from the first message when it goes' : undefined}>{automaticWorktree ? 'New branch' : sanitizeText(branch)}</SummaryItem>}
+        {start && start.from !== null && <SummaryItem label="From" icon={<CommitIcon />} title={start.from ? `The new worktree starts at ${start.from.name}, commit ${start.from.sha}` : undefined}>
+          {start.from ? sanitizeText(startWords(start.from)) : 'Reading Git…'}
         </SummaryItem>}
       </SummaryList>
       {(armed || automaticWorktree) && <ToolFold label="Details"><ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse></ToolFold>}
     </ToolSection>
-    {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? cwd} cwd={armed || automaticWorktree ? null : cwd} />}
+    {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? (automaticWorktree ? snapshot.workspace?.path ?? cwd : cwd)} cwd={armed || automaticWorktree ? null : cwd} />}
     <ToolSection label="Conversation" fold action={session && <DropdownMenu icons="none">
       <DropdownMenuTrigger render={<BoardMenuButton aria-label="Conversation actions" />} />
       <DropdownMenuContent align="end"><DropdownMenuItem label="Export as Markdown" onClick={() => {

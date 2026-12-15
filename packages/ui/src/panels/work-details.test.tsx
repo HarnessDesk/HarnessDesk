@@ -131,13 +131,17 @@ it('says a draft the composer sends into a new worktree starts in one, as the co
   const root = createRoot(container); roots.push(root)
   const draw = async () => act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={null} /></StoreProvider>))
   Object.assign(store.getSnapshot(), { workspace, draftPlace: null, draftHandoff: null, worktrees: [] })
+  Object.assign(store, { worktreeStartingPoint: vi.fn(async () => ({ name: 'main', sha: 'abc1234'.padEnd(40, '0') })) })
   await draw()
+  await act(async () => { await Promise.resolve() })
   const facts = container.querySelector('[aria-label="Workspace facts"]')!
   const chip = facts.querySelector<HTMLElement>('[data-slot="chip"]')
   expect(chip?.textContent).toBe('new worktree')
   expect(chip?.title).toBe(NEW_WORKTREE_TITLE)
   // Never the project's own branch, which is where it will not run.
-  expect(facts.textContent).toContain('New branch from main')
+  // A branch that does not exist yet, and the ref and commit it is cut from.
+  expect(facts.textContent).toContain('New branch')
+  expect(facts.textContent).toContain('main · abc1234')
   expect(facts.textContent).toContain('Planned')
   // Local in the composer: the folder itself, on its branch, with no plan.
   Object.assign(store.getSnapshot(), { draftPlace: { kind: 'existing', path: '/work/storefront', branch: 'main' } })
@@ -213,4 +217,31 @@ it('puts what the conversation may change beside its ceiling, only where the hos
   const shown = folds()
   expect(shown.findIndex(one => one?.startsWith('Access'))).toBe(shown.findIndex(one => one?.includes('Asked, not held')) + 1)
   expect(shown.find(one => one?.startsWith('Access'))).toBe('Access · Can change files in one folder · Asked, not held')
+})
+
+it('names the project’s own checkout and the commit a planned worktree starts from, not the worktree open now', async () => {
+  const seed = previewStore().getSnapshot()
+  const open = '/work/storefront-worktrees/first-playable'
+  const workspace = { path: open, name: 'first-playable', lastOpenedAt: 1, git: { branch: 'harnessdesk/first-playable', sha: 'f'.repeat(40) }, repo: { root: '/work/storefront', worktree: true } }
+  const store = previewStore({ ...seed, sessions: new Map(), workspace: workspace as never, draftHandoff: null,
+    draftPlace: { kind: 'worktree', root: open, name: 'smoke test', fromDefault: true },
+    worktrees: [
+      { path: '/work/storefront', branch: 'main', head: 'a'.repeat(40), isMain: true, managed: false },
+      { path: open, branch: 'harnessdesk/first-playable', head: 'f'.repeat(40), isMain: false, managed: true },
+    ] })
+  const asked: unknown[] = []
+  Object.assign(store, { worktreeStartingPoint: vi.fn(async (root: string, options: unknown) => {
+    asked.push({ root, ...(options as object) })
+    return { name: 'main', sha: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b' }
+  }) })
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container); roots.push(root)
+  await act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={null} /></StoreProvider>))
+  await act(async () => { await Promise.resolve() })
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
+  expect(asked).toEqual([{ root: open, fromDefault: true }])
+  expect(facts.textContent).toContain('storefront')
+  expect(facts.textContent).not.toContain('first-playable')
+  expect(facts.textContent).toContain('harnessdesk/smoke-test')
+  expect(facts.textContent).toContain('main · 1a2b3c4')
 })

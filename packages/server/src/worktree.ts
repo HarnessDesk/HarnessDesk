@@ -344,6 +344,10 @@ export class Worktrees {
     return changes(path)
   }
 
+  startingPoint(repoRoot: string, options: { readonly base?: string; readonly fromDefault?: boolean }): Promise<{ readonly name: string; readonly sha: string } | null> {
+    return startingPoint(repoRoot, options)
+  }
+
   remove(path: string, options: { readonly force?: boolean; readonly assertUnused?: (target: string) => void } = {}): Promise<{ readonly branch: string | null }> {
     return remove(path, { ...options, stateDir: this.stateDir })
   }
@@ -453,6 +457,43 @@ export const mainEntryFolder = async (listed: string, asked: string): Promise<st
 }
 
 /**
+ * The ref a new worktree starts from: `base` when named; with `fromDefault`,
+ * the known default branch, or HEAD for a local repository without one;
+ * otherwise the main checkout's HEAD. One answer for `create` and for
+ * `startingPoint`, so what a draft shows before sending is what it gets.
+ */
+const chooseBase = async (main: string, options: { readonly base?: string; readonly fromDefault?: boolean }): Promise<string> => {
+  if (options.base) return options.base
+  if (!options.fromDefault) return 'HEAD'
+  const remote = await git(main, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).then(out => out.trim(), () => '')
+  const candidates = [remote, 'refs/heads/main', 'refs/heads/master'].filter(Boolean)
+  for (const candidate of candidates) {
+    if (await git(main, ['rev-parse', '--verify', '--quiet', `${candidate}^{commit}`]).then(() => true, () => false)) return candidate
+  }
+  // A local repository can use any name for its only branch.
+  return 'HEAD'
+}
+
+/**
+ * Where `create` would start a worktree of `repoRoot` now: the ref by the
+ * name a person knows it by (`main`, `origin/main`) and its commit. Null for
+ * a folder outside git, or a repository with no commit to start from.
+ */
+export const startingPoint = async (
+  repoRoot: string,
+  options: { readonly base?: string; readonly fromDefault?: boolean },
+): Promise<{ readonly name: string; readonly sha: string } | null> => {
+  const main = await repositoryRoot(repoRoot)
+  if (!main) return null
+  const base = await chooseBase(main, options)
+  if (base.startsWith('-')) return null
+  const sha = await git(main, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`]).then(out => out.trim(), () => '')
+  if (!sha) return null
+  const named = await git(main, ['rev-parse', '--abbrev-ref', base]).then(out => out.trim(), () => '')
+  return { name: named && named !== 'HEAD' ? named : base === 'HEAD' ? 'HEAD' : base.replace(/^refs\/(heads|remotes)\//, ''), sha }
+}
+
+/**
  * Creates a worktree on a new branch from the repository's current HEAD (or
  * `base`). The branch is namespaced `harnessdesk/` so it is recognisable in
  * `git branch` and never collides with a person's own branch of the same name.
@@ -489,19 +530,7 @@ export const create = async (
   }
   const path = join(home, slug)
   const branch = `${SESSION_BRANCH_PREFIX}${slug}`
-  let base = options.base
-  if (!base && options.fromDefault) {
-    const remote = await git(main, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).then(out => out.trim(), () => '')
-    const candidates = [remote, 'refs/heads/main', 'refs/heads/master'].filter(Boolean)
-    for (const candidate of candidates) {
-      if (await git(main, ['rev-parse', '--verify', '--quiet', `${candidate}^{commit}`]).then(() => true, () => false)) {
-        base = candidate
-        break
-      }
-    }
-    // A local repository can use any name for its only branch.
-    base ??= 'HEAD'
-  }
+  const base = await chooseBase(main, options)
   const target = await automaticCheckout(main, base ?? 'HEAD')
   const upstream = await remoteTrackingBase(main, base ?? 'HEAD')
   await git(main, [...target.config, 'worktree', 'add', '--no-checkout', '-b', branch, path, target.at])

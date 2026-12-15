@@ -47,6 +47,15 @@ export const worktreeMethods = {
   // first, are held to repositories opened here (the projects the desk
   // remembers, the folders of live conversations, and what sits inside or
   // around them), as `worktree/create` is to its open roots.
+  'worktree/startingPoint': async (ctx, params) => {
+    assertAbsolute(params.root)
+    await confineToOpenRepository(params.root, await ctx.workspaces.openRoots(params.root, 'repository'))
+    return ctx.worktrees.startingPoint(params.root, {
+      ...(params.base ? { base: params.base } : {}),
+      ...(params.fromDefault ? { fromDefault: true } : {}),
+    })
+  },
+
   'worktree/changes': async (ctx, params) => {
     await confineToOpenRepository(params.path, await ctx.workspaces.openRoots(params.path, 'repository'))
     return ctx.worktrees.changes(params.path)

@@ -5,6 +5,7 @@ import { itemId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ItemView } from './Items'
+import { commitPrompt } from '../lib/merge-back'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let container: HTMLDivElement
@@ -103,4 +104,14 @@ it('does not fold a long normal reply or a person’s brief-like message', () =>
   render({ id: itemId('normal-reply'), type: 'assistantMessage', text })
   expect(container.textContent).toContain(text)
   expect(container.textContent).not.toContain('Recorded note')
+})
+
+// The prompt the commit button sends read as the person's own message.
+it('says a prompt a button sent as the act, not as the person’s bubble', () => {
+  render({ id: itemId('commit-ask'), type: 'userMessage', content: [{ type: 'text', text: commitPrompt('main') }] })
+  const marker = container.querySelector<HTMLElement>('[data-app-action]')
+  expect(marker?.textContent).toBe('Asked the agent to commit')
+  // The words the agent was given stay on hover.
+  expect(marker?.title).toBe(commitPrompt('main'))
+  expect(container.textContent).not.toContain('Do not push')
 })

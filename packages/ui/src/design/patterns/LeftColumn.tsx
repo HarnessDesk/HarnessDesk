@@ -62,10 +62,11 @@ export interface LeftColumnRowProps {
   readonly buttonProps?: Pick<ComponentProps<'button'>, 'aria-label' | 'aria-describedby' | 'onKeyDown' | 'onDragOver' | 'onDrop'>
 }
 /**
- * The row's own hover, with what its state mark means. Pointing at a row
- * swaps the mark for the row's ⋯ button, so the mark's own title could never
- * be read with the pointer: the orange and blue dots had no legend anywhere
- * (blind test round 19, G9). The row's hover now ends with the mark's.
+ * The row's own hover, with what its state mark means. The mark lets the
+ * pointer through to the row, so its own title can never be read with the
+ * pointer: the orange and blue dots had no legend anywhere (blind test round
+ * 19, G9). The row's hover now ends with the mark's. (Pointing at a row also
+ * shows its ⋯ button; the mark steps in beside it rather than giving way.)
  */
 const rowTitle = (props: LeftColumnRowProps): string => {
   const own = props.title ?? props.label

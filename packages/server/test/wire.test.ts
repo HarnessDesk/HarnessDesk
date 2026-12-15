@@ -2148,6 +2148,7 @@ const RELATIVE_WORKTREE_ASKS: {
 } = {
   'worktree/list': { names: 'repository', ask: (root) => ({ root }) },
   'worktree/create': { names: 'repository', ask: (root) => ({ root, name: 'made-relative', base: 'not-a-commit' }) },
+  'worktree/startingPoint': { names: 'repository', ask: (root) => ({ root }) },
   'worktree/changes': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/remove': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/bringHome': { names: 'worktree', ask: (path) => ({ path }) },

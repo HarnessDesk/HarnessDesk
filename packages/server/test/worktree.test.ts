@@ -127,6 +127,33 @@ test('a lane cut from the remote default keeps the upstream a remote start point
   assert.deepEqual((await git(tree.path, 'rev-list', '--left-right', '--count', '@{upstream}...HEAD')).trim().split(/\s+/), ['0', '0'])
 })
 
+test('the starting point a draft is shown is the commit a worktree is then cut from', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  const main = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  // The main checkout moves on to a feature branch, and a worktree of it
+  // carries the feature; asked from that worktree, the default still is main.
+  await git(repo, 'checkout', '-q', '-b', 'feature')
+  await writeFile(join(repo, 'feature.txt'), 'feature\n')
+  await git(repo, 'add', 'feature.txt')
+  await git(repo, 'commit', '-q', '-m', 'feature')
+  const feature = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  const inside = await worktrees.create(repo, { name: 'on-feature' })
+
+  assert.deepEqual(await worktrees.startingPoint(inside.path, { fromDefault: true }), { name: 'main', sha: main })
+  assert.deepEqual(await worktrees.startingPoint(inside.path, { base: 'feature' }), { name: 'feature', sha: feature })
+  assert.deepEqual(await worktrees.startingPoint(repo, {}), { name: 'feature', sha: feature })
+  const cut = await worktrees.create(inside.path, { name: 'smoke', fromDefault: true })
+  assert.equal(cut.head, main)
+})
+
+test('a remote default is named as a person knows it', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  const head = (await git(repo, 'rev-parse', 'HEAD')).trim()
+  await git(repo, 'update-ref', 'refs/remotes/origin/trunk', head)
+  await git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+  assert.deepEqual(await worktrees.startingPoint(repo, { fromDefault: true }), { name: 'origin/trunk', sha: head })
+})
+
 /**
  * What the session list groups on. Every checkout of a repository has to name
  * the same project — otherwise a conversation in a worktree becomes a project

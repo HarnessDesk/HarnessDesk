@@ -1,4 +1,4 @@
-import { WORKSPACE_TEXT_LIMIT_BYTES, type CapabilityContribution, type ConfigOption, type RuntimeId } from '@harnessdesk/protocol'
+import { WORKSPACE_TEXT_LIMIT_BYTES, splitSessionKey, type CapabilityContribution, type ConfigOption, type RuntimeId } from '@harnessdesk/protocol'
 
 import { offeredHere } from '../lib/contributions'
 import { isRecordConversation } from '../lib/team-record'
@@ -343,8 +343,17 @@ export const availableCommands = (snapshot: AppSnapshot): CommandDefinition[] =>
 
   const agentRuntime = snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime)
   const agentName = agentRuntime?.presentation.name
+  /* The skills read are the selected agent's — the one a new draft runs. A
+     conversation in front with another agent answers to its own commands,
+     not those: listing them showed one agent's commands over another's
+     conversation, and sending one would reach an agent that does not know it
+    . None is offered rather than the wrong agent's. */
+  const inFront = snapshot.activeSessionKey ? splitSessionKey(snapshot.activeSessionKey).runtime : null
+  const skillsHere = inFront === null || inFront === snapshot.activeRuntime
   // A command the runtime itself marks as retired is not offered (#2417).
-  const agentCommands: CommandDefinition[] = snapshot.skills.filter((skill) => !retiredSkill(skill)).map((skill) => skillCommand(skill, agentName))
+  const agentCommands: CommandDefinition[] = skillsHere
+    ? snapshot.skills.filter((skill) => !retiredSkill(skill)).map((skill) => skillCommand(skill, agentName))
+    : []
 
   // One row per name (#2417): where the app and the runtime both answer `/autocompact`, two identical rows left no way
   // to tell them apart. The first wins — the app's own, which is also the one an inline `/name argument` runs.

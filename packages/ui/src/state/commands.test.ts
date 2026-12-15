@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { sessionKey, type ConfigOption, type Session } from '@harnessdesk/protocol'
+import { sessionKey, type ConfigOption, type RuntimeId, type Session } from '@harnessdesk/protocol'
 
 import { emptyLayout } from './layout'
 
@@ -173,6 +173,17 @@ describe('availableCommands', () => {
     expect(commands.filter((command) => command.name === 'review')).toHaveLength(1)
   })
 
+  // One agent's commands were listed over another agent's conversation.
+  test('the agent’s commands are offered only over a conversation with that agent', () => {
+    const skills = [{ name: 'review', description: 'Review the diff', enabled: true }]
+    const over = (key: string | null) => availableCommands(snapshot({ activeRuntime: 'alpha', skills, activeSessionKey: key } as unknown as Partial<AppSnapshot>)).map((command) => command.name)
+    expect(over(null)).toContain('review')
+    expect(over(sessionKey('alpha', 's1'))).toContain('review')
+    expect(over(sessionKey('beta', 's2'))).not.toContain('review')
+    // The app's own commands stay.
+    expect(over(sessionKey('beta', 's2'))).toContain('new')
+  })
+
   test('a command the runtime lists as removed is not offered', () => {
     const withRetired = snapshot({
       skills: [
@@ -261,6 +272,8 @@ describe('availableCommands', () => {
   test('an agent skill is not offered in a conversation a wrapped Team keeps', () => {
     const open = {
       ...withOptions([]),
+      // The skills are this conversation's agent's.
+      activeRuntime: 'r' as RuntimeId,
       skills: [{ name: 'review', description: 'Review the diff', enabled: true }],
     } as AppSnapshot
     const wrapped = (sessionId: string) => new Map([['g1', {

@@ -41,6 +41,7 @@ import type {
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { waitsForApproval } from '../lib/approval-wait'
 import { stripAnsi } from '../lib/ansi'
+import { appAction } from '../lib/app-actions'
 import {
   ActionError,
   AttachmentMedia,
@@ -128,6 +129,7 @@ import {
   SparkIcon,
   TerminalIcon,
   ToolIcon,
+  MergeIcon,
 } from './Icons'
 import { transcriptToolTitle } from '../lib/transcript-tool-title'
 import { surfaceFor } from '../lib/notice-policy'
@@ -553,6 +555,10 @@ const UserMessage = ({ item, sentAt }: { item: UserMessageItem; sentAt?: number 
   const images = imagesOf(item)
   const singleImage = images.length === 1
   const [preview, setPreview] = useState<number | null>(null)
+
+  // A step a button handed the agent, said as that act rather than as the person's words (`lib/app-actions`).
+  const action = attachments.length === 0 && folded.length === 0 && agentContext.length === 0 && leadBlocks.length === 0 ? appAction(text) : null
+  if (action) return <TranscriptMarker icon={<MergeIcon size={14} />}><span data-app-action="" title={text}>{action}</span></TranscriptMarker>
 
   return (
     /* `Message`'s own transcript rhythm: 12px above, 4px below — an explicit

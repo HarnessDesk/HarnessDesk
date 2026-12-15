@@ -156,3 +156,38 @@ it('an arrowed-to row keeps the highlight through a reshuffle', async () => {
   // top — Enter did not open it.
   expect(openSession).not.toHaveBeenCalled()
 })
+
+const rows = (): HTMLElement[] => [...document.body.querySelectorAll<HTMLElement>('[aria-label="Command palette"] [role="option"]')]
+
+const pointerAt = (row: HTMLElement, x: number, y: number): void => {
+  act(() => {
+    row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, screenX: x, screenY: y }))
+    row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, screenX: x, screenY: y }))
+  })
+}
+
+it('a pointer parked where the palette opens does not take the highlight (M16)', async () => {
+  await mount()
+  const first = activeLabel()
+  expect(first).not.toBe('')
+  const parkedOver = rows()[2]!
+  // The palette opened under a still pointer: the browser reports it there,
+  // and again when the rows shift beneath it, without it moving.
+  pointerAt(parkedOver, 300, 200)
+  pointerAt(parkedOver, 300, 200)
+  expect(activeLabel()).toBe(first)
+
+  // A real move follows the pointer.
+  pointerAt(parkedOver, 304, 202)
+  expect(activeLabel()).toBe(parkedOver.textContent)
+})
+
+it('⌘A in the field selects the query (M11)', async () => {
+  await mount()
+  type('settings')
+  field().setSelectionRange(8, 8)
+  act(() => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true }))
+  })
+  expect([field().selectionStart, field().selectionEnd]).toEqual([0, 8])
+})

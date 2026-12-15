@@ -207,16 +207,16 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
   // Review first says where it leads, so it is not taken for the edit card's Review.
   expect(button('Review first')!.title).toContain('Open the Changes panel')
 
-  await act(async () => button('Commit and merge into main')!.click())
+  await act(async () => button('Ask the agent to commit, then merge into main')!.click())
   expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: commitPrompt('main') }], KEY)
   expect(store.armMergeBack).toHaveBeenCalledWith(KEY, 'main')
 
   // From the answer to the merge, one progress line: never the offer to commit again beside the agent's commit (M21).
   expect(text()).toContain('Merging into main when this turn ends.')
-  expect(button('Commit and merge into main')).toBeUndefined()
+  expect(button('Ask the agent to commit, then merge into main')).toBeUndefined()
   await settle({}, true)
   expect(text()).toContain('Merging into main when this turn ends.')
-  expect(button('Commit and merge into main')).toBeUndefined()
+  expect(button('Ask the agent to commit, then merge into main')).toBeUndefined()
   // The agent committed: the turn ends with one commit and nothing loose.
   await settle({ ahead: 1, uncommitted: [] }, false)
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
@@ -225,13 +225,13 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
 
 it('does not offer the commit again while the read after the agent’s commit is on its way (M21)', async () => {
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['a.ts', 'b.ts', 'c.ts', 'd.ts'] } })
-  await act(async () => button('Commit and merge into main')!.click())
+  await act(async () => button('Ask the agent to commit, then merge into main')!.click())
   await settle({}, true)
   let answer!: (state: WorktreeMergeState) => void
   ;(store.mergeState as ReturnType<typeof vi.fn>).mockImplementationOnce(() => new Promise<WorktreeMergeState>((resolve) => { answer = resolve }))
   await settle({}, false)
   expect(text()).not.toContain('4 files not committed')
-  expect(button('Commit and merge into main')).toBeUndefined()
+  expect(button('Ask the agent to commit, then merge into main')).toBeUndefined()
   expect(text()).toContain('Merging into main when this turn ends.')
   await act(async () => answer({ ...STATE, ahead: 1 }))
   expect(store.mergeWorktreeBack).toHaveBeenCalledWith(TREE.path, 'main')
@@ -292,7 +292,7 @@ it('stays dismissed until there is new work', async () => {
 
 it('drops an armed merge when the turn end cannot be read', async () => {
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
-  await act(async () => button('Commit and merge into main')!.click())
+  await act(async () => button('Ask the agent to commit, then merge into main')!.click())
   ;(store.mergeState as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('git is gone'))
   await settle({}, true)
   await settle({ ahead: 1, uncommitted: [] }, false)
@@ -306,7 +306,7 @@ it('drops an armed merge when the turn end cannot be read', async () => {
 
 it('does not carry an armed merge to a branch the main checkout switched to during the turn', async () => {
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
-  await act(async () => button('Commit and merge into main')!.click())
+  await act(async () => button('Ask the agent to commit, then merge into main')!.click())
   await settle({}, true)
   // The agent committed, and meanwhile the main checkout moved to another branch.
   await settle({ ahead: 1, uncommitted: [], base: 'release' }, false)
@@ -371,7 +371,7 @@ it('stops following the worktree while the notice is dismissed', async () => {
 
 it('a refresh while the turn-end read is on its way does not drop the armed merge', async () => {
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
-  await act(async () => button('Commit and merge into main')!.click())
+  await act(async () => button('Ask the agent to commit, then merge into main')!.click())
   await settle({}, true)
   // The turn ends; its read is slow, and the window comes back meanwhile.
   let answer!: () => void

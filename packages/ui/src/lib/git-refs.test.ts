@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { GitBranchRef } from '@harnessdesk/protocol'
 
-import { branchTree, commitDate, inFolder, refChips, shortSha } from './git-refs'
+import { branchTree, chipWords, commitDate, inFolder, refChips, shortSha } from './git-refs'
 
 const branch = (name: string): GitBranchRef => ({
   name,
@@ -70,5 +70,18 @@ describe('table text', () => {
     expect(today).toMatch(/9:30|09:30/)
     expect(commitDate(new Date('2026-03-02T09:30:00').getTime(), now)).toMatch(/Mar 2/)
     expect(commitDate(new Date('2025-03-02T09:30:00').getTime(), now)).toMatch(/2025/)
+  })
+})
+
+describe('chipWords', () => {
+  test('a branch in a folder keeps its leaf, so worktree branches read apart', () => {
+    expect(chipWords({ kind: 'branch', name: 'harnessdesk/build-the-landing-page' })).toBe('…/build-the-landing-page')
+    expect(chipWords({ kind: 'head', name: 'harnessdesk/fix-login' })).toBe('…/fix-login')
+  })
+  test('a plain branch, a remote branch and a tag are kept whole', () => {
+    expect(chipWords({ kind: 'branch', name: 'main' })).toBe('main')
+    expect(chipWords({ kind: 'remote', name: 'origin/main' })).toBe('origin/main')
+    expect(chipWords({ kind: 'tag', name: 'release/v1.2' })).toBe('release/v1.2')
+    expect(chipWords({ kind: 'branch', name: 'odd/' })).toBe('odd/')
   })
 })

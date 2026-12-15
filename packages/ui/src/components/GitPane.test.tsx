@@ -1760,6 +1760,43 @@ it('keeps branch context actions reachable from compact history', async () => {
   } finally { vi.stubGlobal('ResizeObserver', observer) }
 })
 
+const narrow = async (run: () => Promise<void>): Promise<void> => {
+  const observer = globalThis.ResizeObserver
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: (entries: unknown[]) => void) {}
+    observe(element: HTMLElement) {
+      if (element.querySelector('[role="grid"][aria-label="Commits"]')) this.callback([{ contentRect: { width: 320 } }])
+    }
+    unobserve() {}
+    disconnect() {}
+  })
+  try { await run() } finally { vi.stubGlobal('ResizeObserver', observer) }
+}
+
+it('a narrow pane keeps its chrome to one row: the folder by name, three verbs, the rest under More (H1)', async () => {
+  await narrow(async () => {
+    await mount({ root: '/srv/checkouts/build-the-landing-page', log: [commit('aaaa1111111', 'tip')] })
+    // No card of its own above the verbs.
+    expect(document.body.querySelector('[data-slot="tool-section"][aria-label="Repository history"]')).toBeNull()
+    const bar = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Repository actions"]')!
+    const name = [...bar.querySelectorAll<HTMLElement>('[title]')].find((node) => node.textContent === 'build-the-landing-page')
+    expect(name?.getAttribute('title')).toBe('/srv/checkouts/build-the-landing-page')
+    const labels = [...bar.querySelectorAll('button[aria-label]')].map((node) => node.getAttribute('aria-label'))
+    expect(labels).toEqual(expect.arrayContaining(['Commit', 'Pull', 'Push', 'More repository actions', 'Switch the refs rail', 'Refresh history']))
+    expect(labels).not.toContain('Fetch')
+    const more = bar.querySelector<HTMLButtonElement>('button[aria-label="More repository actions"]')!
+    await act(async () => more.click())
+    const menu = document.querySelector('[role="menu"]')?.textContent ?? ''
+    for (const verb of ['Fetch', 'Branch', 'Merge', 'Stash', 'Worktrees']) expect(menu).toContain(verb)
+  })
+})
+
+it('a branch pill in a row shows the part that tells it apart, the full name on hover (K21)', async () => {
+  await mount({ log: [{ ...commit('aaaa1111111', 'Build the landing page'), refs: ['HEAD -> harnessdesk/build-the-landing-page'] }] })
+  const pill = container.querySelector<HTMLElement>('[role="grid"] [title="harnessdesk/build-the-landing-page"]')
+  expect(pill?.textContent).toBe('…/build-the-landing-page')
+})
+
 it('leaves room for the Graph header before any column resize',async()=>{
  await mount({log:[commit('aaaa1111111','tip')]})
  const graph=head().querySelector<HTMLElement>('[role="columnheader"]')!

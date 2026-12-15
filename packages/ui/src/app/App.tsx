@@ -37,6 +37,7 @@ import { FrontDoor } from '../components/FrontDoor'
 import { CommitDialog } from '../components/GitDialogs'
 import { RepositoriesFound } from '../components/RepositoriesFound'
 import { NewWorktree } from '../components/NewWorktree'
+import { RemoveWorktree } from '../components/RemoveWorktree'
 import { SeatSheet } from '../components/SeatSheet'
 import { RaceStart } from '../components/RaceStart'
 import { projectRootOf } from '../lib/projects'
@@ -80,7 +81,7 @@ export const App = () => {
   // session map or active transcript owned by the external store.
   const { workspace, workbench, layout, settingsFor, settingsFocus, leadAvailable, seatFix,
     status, preferencesLoaded, runtimes, usage, accountsByRuntime, accountPrefs, health,
-    activeRuntime, hideAccountAddresses, commitFor, newWorktreeFor, raceStart, seatRefusal } = snapshot
+    activeRuntime, hideAccountAddresses, commitFor, newWorktreeFor, removeWorktreeFor, raceStart, seatRefusal } = snapshot
   // Joined to a string, so the menu bar is re-sent when an agent first proves
   // itself, not on every streamed token that changes the session map.
   const provenKey = runtimes.filter(info => hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(accountsByRuntime[info.id], usage, info.id))).map(info => info.id).join('\n')
@@ -89,6 +90,8 @@ export const App = () => {
   // than the drawn list, so the keys work with the sidebar folded away.
   const order = useConversationOrder()
   const titleSession = session ? { title: session.title, preview: session.preview } : null
+  // A worktree gone from the list since ⌘K asked has nothing left to confirm.
+  const removingWorktree = removeWorktreeFor ? snapshot.worktrees.find(entry => entry.path === removeWorktreeFor) ?? null : null
   const leadName = useLeadName()
   // The window's presence follows the person on every page, not only while the Lead is showing.
   useLeadPresence(leadAvailable)
@@ -530,6 +533,7 @@ export const App = () => {
           onClose={() => store.askNewWorktree(null)}
         />
       )}
+      {removingWorktree && <RemoveWorktree worktree={removingWorktree} onClose={() => store.askRemoveWorktree(null)} />}
       {/* /race opens dialog state only; the store no longer picks a second
           runtime or creates two drafts itself — see AppStore.raceAgents. */}
       {raceStart && projectRootOf(workspace) && (

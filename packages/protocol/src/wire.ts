@@ -2405,6 +2405,16 @@ export interface HostMethods {
     params: { readonly root: string; readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Worktree
   }
+  /**
+   * Where `worktree/create` with the same `base` and `fromDefault` would start
+   * a worktree of `root` now — the ref's everyday name and its commit — so a
+   * draft can say what it will contain before anything is made. Null outside
+   * git or before the first commit. Held to repositories opened here.
+   */
+  'worktree/startingPoint': {
+    params: { readonly root: string; readonly base?: string; readonly fromDefault?: boolean }
+    result: { readonly name: string; readonly sha: string } | null
+  }
   'worktree/changes': { params: { readonly path: string }; result: WorktreeChanges }
   /**
    * Refused with the list of what would be lost unless `force` is set. The

@@ -10,7 +10,8 @@ import { isChatFolder } from '../lib/chats'
 import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
-import { sessionBranches } from '../lib/session-branches'
+import { startWords, useWorktreeStart } from '../lib/worktree-start'
+import { sessionBranches, tellApart } from '../lib/session-branches'
 import { isAutomaticWorktreeDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
@@ -1828,6 +1829,8 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const carried = snapshot.draftPlace === null ? snapshot.draftHandoff?.cwd : undefined
   const onChooseProject = chooseProject && (() => chooseProjectForDraft(store, chooseProject))
   useEffect(() => { if (!session && workspace) void store.refreshWorkspaceGit(workspace.path) }, [store, workspace?.path, !!session])
+  // Where a worktree still to be cut starts, said on hover as Details says it.
+  const start = useWorktreeStart(!session)
   if (session) return null
   const folderPicker = <Popover title={carried ?? workspace?.path ?? `Starts in ${snapshot.chatsFolder}`} drop="up" align="left"
     triggerVariant={{ variant: 'ghost', size: 'content-min' }}
@@ -1855,10 +1858,21 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const armed = place?.kind === 'worktree' ? place : null
   const chosen = place?.kind === 'existing' ? place : null
   const armedBranch = armed ? worktreeBranch(armed.name) : null
+  const startsFrom = start?.from ? ` from ${startWords(start.from)}` : ''
   // HarnessDesk's own worktrees of this project, the ones a conversation is
   // started in from here and from the sidebar alike. The folder already open
   // is the first row, not one of these.
   const others = snapshot.worktrees.filter((entry) => entry.managed && entry.path !== workspace.path)
+  // A race's worktrees share one title; each says what tells it apart, on its own label line.
+  const apart = new Map([...tellApart(others.map((entry) => {
+    const agent = entry.branch ? sessions.agent(entry.branch) : null
+    return {
+      path: entry.path,
+      label: entry.branch ? sessions.label(entry.branch) : '(detached)',
+      agent: agent ? snapshot.runtimes.find((runtime) => runtime.id === agent)?.presentation.name ?? null : null,
+      branch: entry.branch,
+    }
+  }))].map(([row, word]) => [row.path, word] as const))
   /**
    * The main checkout, offered only from a worktree of it.
    *
@@ -1900,9 +1914,9 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     : checking
     ? 'Starts in a new worktree if Git confirms a committed repository; checking Git'
     : automatic
-    ? 'Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local.'
+    ? `Starts in a fresh worktree on its own branch${startsFrom}, made when you send; each session gets its own. To work in the folder itself, choose Local.`
     : armed
-    ? `Starts in a new worktree on ${armedBranch}, made when you send`
+    ? `Starts in a new worktree on ${armedBranch}${startsFrom}, made when you send`
     : chosenHere && !linked
       ? `Starts in ${folder}${branch ? `, on ${branch}` : ''}`
     : chosenMain
@@ -2030,6 +2044,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
                     label={entry.branch ? sessions.label(entry.branch) : '(detached)'}
+                    {...(apart.get(entry.path) ? { badge: apart.get(entry.path) } : {})}
                     title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}

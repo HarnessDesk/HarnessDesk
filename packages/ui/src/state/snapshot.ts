@@ -661,6 +661,11 @@ export interface AppSnapshot {
    */
   readonly newWorktreeFor: string | null
   /**
+   * The worktree whose removal is being confirmed, when ⌘K asked: the pane's
+   * own menu and the merge-back notice keep their dialog beside them.
+   */
+  readonly removeWorktreeFor: string | null
+  /**
    * A settings page something asked for by name, until the shell opens it.
    * The composer's model menu ends in "Manage models", and the page it means
    * is two components away from the state that opens windows.
@@ -1147,6 +1152,7 @@ const EMPTY: AppSnapshot = {
   seating: null,
   commitFor: null,
   newWorktreeFor: null,
+  removeWorktreeFor: null,
   settingsFor: null,
   settingsFocus: null,
   seatRefusal: null,

@@ -356,7 +356,7 @@ it('uses one fixed trailing slot for conversation state and actions', () => {
   expect(needsYou.length).toBeGreaterThan(0)
   for (const row of needsYou) {
     expect(row.querySelectorAll('[data-left-mark]')).toHaveLength(1)
-    expect(row.querySelector('[data-left-mark][aria-label="Needs you"]')?.getAttribute('aria-label')).toBe('Needs you')
+    expect(row.querySelector('[data-left-mark][aria-label="Waiting for your approval"]')?.getAttribute('aria-label')).toBe('Waiting for your approval')
   }
   const label = busy.querySelector('[data-slot="sidebar-menu-label"]')!
   const classes = label.className
@@ -2267,13 +2267,13 @@ it('keeps a pinned gone-folder row’s worktree and Needs you marks without dupl
   })
   const row = container.querySelector('[data-region="session-row"] [data-left-row]')!
   expect(row.querySelectorAll('[data-left-mark]')).toHaveLength(1)
-  expect(row.querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Needs you')
+  expect(row.querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Waiting for your approval')
   expect(row.querySelector('[data-slot="spinner"]')).toBeNull()
   const facts = row.querySelector('button')!.title
   expect(facts).toContain('Worktree')
   expect(facts).toContain('The folder no longer exists.')
   expect(facts).toContain('The transcript can be read; nothing more can be sent.')
-  expect(facts).toContain('Needs you')
+  expect(facts).toContain('Waiting for your approval')
 })
 
 
@@ -2342,7 +2342,7 @@ it('keeps working and waiting state on the conversation row inside its project',
   const project = view.container.querySelector('[data-project-root="/repo"]')!
   const rows = project.querySelectorAll('[data-region="session-row"]')
   expect(rows).toHaveLength(2)
-  expect(project.querySelector('[data-left-mark][aria-label="Needs you"]')?.getAttribute('aria-label')).toBe('Needs you')
+  expect(project.querySelector('[data-left-mark][aria-label="Waiting for your approval"]')?.getAttribute('aria-label')).toBe('Waiting for your approval')
   expect(project.querySelector('[data-left-mark][aria-label="Thinking"]')).toBeNull()
   expect(project.querySelector('[aria-label="busy-row"]')?.getAttribute('title')).toContain('Thinking')
   expect([...project.querySelectorAll('[data-region="session-row"] [data-slot="sidebar-menu-label"]')].map(one => one.textContent)).toEqual(['busy-row', 'waiting-row'])
@@ -2498,7 +2498,7 @@ it('keeps a running pinned conversation in Pinned and updates its wait there', (
   const pinned = view.container.querySelector('[data-sidebar-band="pinned"]')!
   expect(rowTitles(pinned as HTMLElement)).toEqual(['session-pinned-running'])
   view.update({ approvals: [{ key: sessionKey(live.runtime, live.id), approval: {} }] as unknown as AppSnapshot['approvals'] })
-  expect(pinned.querySelector('[data-left-mark][aria-label="Needs you"]')?.getAttribute('aria-label')).toBe('Needs you')
+  expect(pinned.querySelector('[data-left-mark][aria-label="Waiting for your approval"]')?.getAttribute('aria-label')).toBe('Waiting for your approval')
   expect(view.container.querySelectorAll('[data-region="session-row"]')).toHaveLength(1)
 })
 
@@ -2816,7 +2816,7 @@ it('spins on running rows while keeping attention priority and worktree facts in
   expect(row('calm-branch').querySelector('button')!.title).toContain('Worktree')
   expect(row('calm-failed').querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Failed')
   view.update({ approvals: [{ key: sessionKey(busy.runtime, busy.id), approval: {} }] as unknown as AppSnapshot['approvals'] })
-  expect(row('calm-busy').querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Needs you')
+  expect(row('calm-busy').querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Waiting for your approval')
 })
 
 it('keeps indexed and live session errors visible without a failed turn', () => {
@@ -3554,4 +3554,34 @@ it('numbers a later conversation whose name repeats a sibling’s in the same pr
   const other = summary({ id: 'session-c', title: 'session-other', createdAt: 5, updatedAt: 5 })
   const { container: tree } = treeWith([], [first, second, other])
   expect(rowTitles(tree)).toEqual(['session-sleep test (2)', 'session-sleep test', 'session-other'])
+})
+
+// A race's rows read the same, and the name is what clips.
+it('says which agent each of a race’s alike rows is, on the label’s own line', () => {
+  const alpha = { id: 'alpha', name: 'Alpha', capabilities: {}, presentation: { name: 'Alpha' } } as unknown as RuntimeInfo
+  const beta = { id: 'beta', name: 'Beta', capabilities: {}, presentation: { name: 'Beta' } } as unknown as RuntimeInfo
+  const raced = (id: string, runtime: RuntimeInfo, createdAt: number) => ({
+    id, runtime: runtime.id, title: null, preview: 'Add a day-to-night sky cycle',
+    cwd: `/repo/${id}`, repo: { root: '/repo', worktree: true }, status: { type: 'idle' }, createdAt, updatedAt: createdAt, archived: false,
+  } as unknown as SessionSummary)
+  const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: alpha.id, runtimes: [alpha, beta],
+    history: [raced('race-a', alpha, 1), raced('race-b', beta, 2)] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => { root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>) })
+  const rows = [...container.querySelectorAll<HTMLElement>('[data-region="session-row"] [data-left-row]')]
+  expect(rows).toHaveLength(2)
+  const badges = rows.map((row) => row.querySelector('[data-left-badge]')?.textContent)
+  expect(badges.sort()).toEqual(['Alpha', 'Beta'])
+  // The word replaces the number, which clipped away with the name.
+  expect(rows.some((row) => row.textContent?.includes('(2)'))).toBe(false)
+})
+
+// M25: the orange dot on a row waiting on an approval said nothing of what for.
+it('says a row waits for an approval, in words a screen reader hears', () => {
+  const one = summary({ id: 'asks' })
+  const { update } = treeWith([], [one], [one])
+  update({ approvals: [{ key: sessionKey(one.runtime, one.id), approval: {} }] as unknown as AppSnapshot['approvals'] })
+  const row = container.querySelector('[data-region="session-row"] [data-left-row]')!
+  expect(row.querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Waiting for your approval')
+  expect(row.querySelector('button')!.title).toContain('Waiting for your approval. Open it to allow or decline.')
 })

@@ -1735,6 +1735,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
 
   'worktree/list': shape({ root: isString, expectedFolder: optional(workspaceFolderBinding) }),
   'worktree/create': shape({ root: isString, name: isString, base: optional(isString), fromDefault: optional(isBoolean), expectedFolder: optional(workspaceFolderBinding) }),
+  'worktree/startingPoint': shape({ root: isString, base: optional(isString), fromDefault: optional(isBoolean) }),
   'worktree/changes': shape({ path: isString }),
   'worktree/remove': shape({ path: isString, force: optional(isBoolean) }),
   'worktree/bringHome': shape({ path: isString }),

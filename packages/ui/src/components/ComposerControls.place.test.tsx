@@ -59,6 +59,7 @@ const rig = (over: Partial<AppSnapshot> = {}, chooseFolder = false): AppStore =>
     askNewWorktree: vi.fn(),
     askCommit: vi.fn(),
     loadWorktrees: vi.fn(async () => {}),
+    worktreeStartingPoint: vi.fn(async () => null),
   } as unknown as AppStore
   act(() => {
     root.render(
@@ -210,6 +211,7 @@ it('hands the keyboard back to the message once a place is picked, so Enter send
     getSnapshot: () => snapshot,
     startDraftIn: vi.fn(),
     loadWorktrees: vi.fn(async () => {}),
+    worktreeStartingPoint: vi.fn(async () => null),
   } as unknown as AppStore
   act(() => {
     root.render(

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { runtimeId, sessionId, sessionKey, type SessionSummary } from '@harnessdesk/protocol'
 
-import { sessionBranches } from './session-branches'
+import { sessionBranches, tellApart } from './session-branches'
 
 const AGENT = runtimeId('sample-agent')
 const row = (id: string, title: string | null, branch: string | null, state: 'present' | 'removed' | 'kept' = 'present'): SessionSummary => ({
@@ -29,4 +29,31 @@ it('finds the focused conversation\'s branch, or nothing', () => {
   expect(sessionBranches(history, sessionKey(AGENT, 'b')).focused).toBe('harnessdesk/session-bbb')
   expect(sessionBranches(history, sessionKey(AGENT, 'd')).focused).toBeNull()
   expect(sessionBranches(history, null).focused).toBeNull()
+})
+
+it('names the agent a session branch was for', () => {
+  const { agent } = sessionBranches(history, null)
+  expect(agent('harnessdesk/session-aaa')).toBe(AGENT)
+  expect(agent('main')).toBeNull()
+})
+
+// Three worktrees of one race read the same in the picker.
+it('tells apart rows that read the same: by agent, else by the branch’s end', () => {
+  const race = [
+    { label: 'Read the README', agent: 'Alpha', branch: 'harnessdesk/readme-alpha' },
+    { label: 'Read the README', agent: 'Beta', branch: 'harnessdesk/readme-beta' },
+    { label: 'Fix the parser', agent: 'Alpha', branch: 'harnessdesk/parser' },
+  ]
+  const byAgent = tellApart(race)
+  expect(byAgent.get(race[0]!)).toBe('Alpha')
+  expect(byAgent.get(race[1]!)).toBe('Beta')
+  // A label of its own needs nothing.
+  expect(byAgent.has(race[2]!)).toBe(false)
+
+  const sameAgent = [
+    { label: 'Read the README', agent: 'Alpha', branch: 'harnessdesk/readme-1' },
+    { label: 'Read the README', agent: 'Alpha', branch: 'harnessdesk/readme-2' },
+  ]
+  const byBranch = tellApart(sameAgent)
+  expect([byBranch.get(sameAgent[0]!), byBranch.get(sameAgent[1]!)]).toEqual(['readme-1', 'readme-2'])
 })

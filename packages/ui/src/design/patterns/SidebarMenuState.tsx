@@ -21,6 +21,7 @@ export type SidebarMenuStateProps = {
  */
 export const ROW_STATE_TITLE = {
   needsYou: 'Needs you: waiting for your approval or answer. Open it to reply.',
+  approval: 'Waiting for your approval. Open it to allow or decline.',
   new: 'New: finished since you last opened it. Open it to read the result.',
   working: 'Working: the agent is running now.',
   failed: 'Failed: the last turn stopped with an error. Open it to see why.',

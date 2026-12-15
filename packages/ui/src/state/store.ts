@@ -7817,6 +7817,11 @@ export class AppStore {
     this.#patch({ newWorktreeFor: root })
   }
 
+  /** Asks to confirm removing the worktree at `path` (`RemoveWorktree`), or puts the question away. */
+  askRemoveWorktree(path: string | null): void {
+    this.#patch({ removeWorktreeFor: path })
+  }
+
   /**
    * Points a draft at a place — the one in front when it is a draft, or a
    * fresh one when a conversation or a tool has the pane.
@@ -9684,16 +9689,48 @@ export class AppStore {
   }
 
   /**
+   * Where a new worktree of `root` would start now, with the same `base` and
+   * `fromDefault` the draft will send — null when git cannot say.
+   */
+  async worktreeStartingPoint(root: string, options: { readonly base?: string; readonly fromDefault?: boolean } = {}): Promise<{ readonly name: string; readonly sha: string } | null> {
+    // A host from before this question refuses it; the draft then says nothing rather than something wrong.
+    const point = await this.transport.request('worktree/startingPoint', {
+      root,
+      ...(options.base ? { base: options.base } : {}),
+      ...(options.fromDefault ? { fromDefault: true } : {}),
+    }).catch(() => null)
+    return point && typeof point.name === 'string' && typeof point.sha === 'string' ? point : null
+  }
+
+  /**
    * Removes a worktree. Without `force` the host refuses when work would be
    * lost; the caller shows what would be lost and asks before sending force.
    */
   async removeWorktree(path: string, force = false): Promise<boolean> {
+    // Read before asking: once the folder is gone, the list read before it is
+    // the one place that still says where the project's own checkout is.
+    const main = this.#snapshot.worktrees.find((entry) => entry.isMain && !isPathInside(entry.path, path))?.path
+      ?? this.#snapshot.workspace?.repo?.root ?? null
     try {
       const { branch } = await this.transport.request('worktree/remove', {
         path,
         ...(force ? { force: true } : {}),
       })
       this.resultNotice('info', branch ? `Worktree removed. Branch ${branch} was kept.` : 'Worktree removed.')
+      // Nothing may go on pointing at the folder that just went. A worktree
+      // opened as the workspace falls back to the project's main checkout, as
+      // bringing it home does, so the draft left behind starts there; the
+      // removal toast and a draft saying "Starts in" the removed folder read
+      // as two contradicting answers.
+      const workspace = this.#snapshot.workspace
+      if (main && workspace && isPathInside(workspace.path, path)) await this.openWorkspace(main, { preserveDraft: true })
+      const place = this.#snapshot.draftPlace
+      if ((place?.kind === 'existing' && isPathInside(place.path, path)) || (place?.kind === 'worktree' && isPathInside(place.root, path))) {
+        this.#patch({ draftPlace: null })
+      }
+      const handoff = this.#snapshot.draftHandoff
+      if (handoff?.cwd && isPathInside(handoff.cwd, path)) this.#patch({ draftHandoff: { ...handoff, cwd: main } })
+      if (this.#parkedHandoff?.cwd && isPathInside(this.#parkedHandoff.cwd, path)) this.#parkedHandoff = { ...this.#parkedHandoff, cwd: main }
       // Panes living in the removed checkout point at a directory that no
       // longer exists; leaving them open invites edits into the void.
       for (const pane of panes(this.#snapshot.layout.root)) {

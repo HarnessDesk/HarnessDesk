@@ -80,7 +80,8 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
         ? `Conflicts resolved, ${state.uncommitted.length > 0 ? `${plural(state.uncommitted.length, 'file')} ` : ''}not committed`
         : `${plural(state.uncommitted.length, 'file')} not committed`,
       choices: [
-        { id: 'commit', label: `Commit and merge into ${base}`, primary: true },
+        // The button says the agent does it: it starts a turn, not a Git command.
+        { id: 'commit', label: `Ask the agent to commit, then merge into ${base}`, primary: true, title: `Starts a turn in which the agent writes the commit; the merge into ${base} runs when it ends` },
         { id: 'review', label: 'Review first', title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
         state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
       ],

@@ -863,6 +863,42 @@ describe('bringing a worktree back', () => {
   })
 })
 
+describe('removing a worktree', () => {
+  beforeEach(async () => {
+    answers['workspace/open'] = (params: { path: string }) =>
+      params.path === TREE ? TREE_WORKSPACE : params.path === OTHER.path ? OTHER : REPO
+    answers['worktree/list'] = [LISTED.main, LISTED.tree]
+    answers['worktree/remove'] = { branch: 'harnessdesk/parser-fix' }
+  })
+
+  it('leaves the draft starting in the main checkout when the removed worktree was the folder open', async () => {
+    answers['session/read'] = conversation('s-1', TREE)
+    answers['session/resume'] = conversation('s-1', TREE)
+    await store.openWorkspace(TREE)
+    await store.loadWorktrees()
+    await store.openSession(sessionId('s-1'), { runtime: AGENT })
+    answers['worktree/list'] = [LISTED.main]
+
+    expect(await store.removeWorktree(TREE)).toBe(true)
+
+    const snapshot = store.getSnapshot()
+    expect(snapshot.workspace?.path).toBe(REPO.path)
+    expect(panes(snapshot.layout.root).map(sessionOf)).not.toContain(sessionKey(AGENT, sessionId('s-1')))
+    expect(snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.path : null).not.toBe(TREE)
+  })
+
+  it('points a draft aimed at the removed worktree back at the project', async () => {
+    await store.loadWorktrees()
+    store.startDraftIn({ kind: 'existing', path: TREE, branch: 'harnessdesk/parser-fix' })
+    answers['worktree/list'] = [LISTED.main]
+
+    expect(await store.removeWorktree(TREE)).toBe(true)
+
+    expect(store.getSnapshot().draftPlace).toBeNull()
+    expect(store.getSnapshot().workspace?.path).toBe(REPO.path)
+  })
+})
+
 /**
  * Reopening the app on a layout with a conversation docked.
  *

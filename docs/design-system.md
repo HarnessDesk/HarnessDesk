@@ -1330,6 +1330,10 @@ whole request while the composer remains available below it. One filled
 button identifies the primary action. A reviewed result leads with the
 inspection action. Each visible choice retains its keyboard binding.
 
+`emphasis="even"` is for a grant of access, where no answer is the
+default: every answer is drawn alike, so a bright "Allow" never outweighs
+"Don't allow" (blind test K13).
+
 ### `BoardCard`
 
 `packages/ui/src/design/patterns/BoardCard.tsx`
@@ -3170,6 +3174,15 @@ keeps its own rhythm.
 
 Prose and a missing-fact note stand on the card's row edge; a note takes second-line type.
 
+### `ToolBodyControlsName`
+
+`packages/ui/src/design/patterns/ToolBody.tsx`
+
+What a row of a card's buttons acts on, named on the row itself: a folder by
+its name, the full path on hover. It takes the width the buttons leave and
+truncates there, so the row stays one row instead of the name taking one
+of its own.
+
 ### `ToolBodyControls`
 
 `packages/ui/src/design/patterns/ToolBody.tsx`
@@ -3248,7 +3261,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1981 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1976 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

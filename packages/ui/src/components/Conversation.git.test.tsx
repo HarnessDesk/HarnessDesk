@@ -108,6 +108,7 @@ const rig = (over: Partial<AppSnapshot>): void => {
     seatRecord: vi.fn(async () => null),
     refreshTasks: vi.fn(async () => {}),
     grantView: vi.fn(async () => null),
+    worktreeStartingPoint: vi.fn(async () => null),
   } as unknown as AppStore
   act(() => {
     root.render(

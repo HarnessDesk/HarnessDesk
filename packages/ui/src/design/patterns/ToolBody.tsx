@@ -130,6 +130,15 @@ export const ToolGroup = ({ label, heading, children, ...props }: { label: strin
 export const ToolProse = ({ children, variant = 'prose' }: { children: ReactNode; variant?: 'prose' | 'note' }) => <SectionBody data-slot="tool-prose" spacing={variant === 'note' ? 'inline' : 'tool-prose'}><Text role={variant === 'note' ? 'meta' : 'prose'} ink="secondary">{children}</Text></SectionBody>
 
 /**
+ * What a row of a card's buttons acts on, named on the row itself: a folder by
+ * its name, the full path on hover. It takes the width the buttons leave and
+ * truncates there, so the row stays one row instead of the name taking one
+ * of its own.
+ */
+export const ToolBodyControlsName = ({ children, title }: { children: ReactNode; title?: string }) =>
+  <Text role="meta" ink="secondary" truncate title={title} data-slot="tool-controls-name" className="min-w-0 flex-1">{children}</Text>
+
+/**
  * A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
  *
  * A strip of tabs takes the last line of its own. Beside a filter it would

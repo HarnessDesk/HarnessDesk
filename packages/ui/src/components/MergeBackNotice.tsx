@@ -3,6 +3,7 @@ import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeStat
 
 import { ActionError, ComposerNotice, DecisionNotice } from '../design'
 import { commitPrompt, mergeBackMark, mergeBackPendingView, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
+import { offerMergeBack, type MergeBackOffer } from '../lib/merge-back-offer'
 import { useTreeRefresh } from '../lib/tree-refresh'
 import { useSnapshot, useStore } from '../state/context'
 import { MergeIcon } from './Icons'
@@ -75,6 +76,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     if (path && state) store.rememberMergeBack(key, { path, state, merged, error })
   }, [store, key, path, state, merged, error])
   const reads = useRef(0)
+  const offered = useRef<MergeBackOffer | null>(null)
+  useEffect(() => { offerMergeBack(key, offered.current) })
+  useEffect(() => () => offerMergeBack(key, null), [key])
   /** The read a turn's end is waiting on, which a refresh must not supersede: it carries the armed merge. */
   const turnRead = useRef<number | null>(null)
 
@@ -165,6 +169,8 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
     }
   }, [store, key, path, busy, act, merge])
 
+  // The step on show, for ⌘K (`lib/merge-back-offer`): set below once there is one, and taken away otherwise.
+  offered.current = null
   if (!path || !state) return null
   // An answer handed to the agent is under way, with a merge armed behind it:
   // one progress line, through the turn and until its end has been read —
@@ -235,6 +241,9 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
         return
     }
   }
+
+  const primary = working ? undefined : view.choices.find((choice) => choice.primary)
+  if (primary) offered.current = { label: primary.label, ...(primary.title ? { title: primary.title } : {}), run: () => choose(primary.id) }
 
   return (
     <>

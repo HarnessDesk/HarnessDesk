@@ -32,7 +32,7 @@ import { laneWindow, layoutGraph, type GraphRow, type LaneWindow } from '../lib/
 import { CommitProvenance, CommitSeatLabels, useProvenanceBatch } from './CommitProvenance'
 import { GitGraph } from './GitGraph'
 import { clampColumn, GIT_COLUMNS, type GitColumnName } from '../lib/git-columns'
-import { branchTree, commitDate, inFolder, refChips, shortSha, type RefChip as RefChipData } from '../lib/git-refs'
+import { branchTree, chipWords, commitDate, inFolder, refChips, shortSha, type RefChip as RefChipData } from '../lib/git-refs'
 import { openExternal } from '../lib/desktop'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
@@ -54,6 +54,7 @@ import {
   FolderIcon,
   LockIcon,
   MergeIcon,
+  MoreIcon,
   MoveFolderIcon,
   PencilIcon,
   PullIcon,
@@ -69,10 +70,10 @@ import {
   UnlockIcon,
   WorktreeIcon,
 } from './Icons'
-import { ContextMenu, MenuItem, MenuLabel, MenuSeparator, MiddleTruncate, useContextMenu } from '../design'
+import { ContextMenu, Menu, MenuItem, MenuLabel, MenuSeparator, MiddleTruncate, useContextMenu } from '../design'
 import { FrontDoor } from './FrontDoor'
 import { ltr } from '../lib/projects'
-import { ToolBodyControls, ToolSection, SummaryList, SummaryItem } from '../design'
+import { ToolBodyControls, ToolBodyControlsName, ToolSection, SummaryList, SummaryItem } from '../design'
 import {
   CommitDialog,
   ConfirmDialog,
@@ -127,7 +128,7 @@ const OVERSCAN = 12
 /** Padding between the last lane and the description. */
 const GUTTER_PAD = 10
 
-const RefChip = ({ chip }: { chip: RefChipData }) => {
+const RefChip = ({ chip, short = false }: { chip: RefChipData; short?: boolean }) => {
   const appearance = chip.kind === 'head'
     ? { tone: 'brand' as const, emphasis: true as const }
     : chip.kind === 'branch'
@@ -139,7 +140,7 @@ const RefChip = ({ chip }: { chip: RefChipData }) => {
   return (
     <Chip size="sm" {...appearance} className={styles.chip} title={chip.name}>
       {chip.kind === 'tag' ? <TagIcon size={10} /> : <BranchIcon size={10} />}
-      <span className={styles.chipName}>{chip.name}</span>
+      <span className={styles.chipName}>{short ? chipWords(chip) : chip.name}</span>
     </Chip>
   )
 }
@@ -864,121 +865,110 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     )
   }
 
+  const verbBusy = working !== null
+  const compact = !fit.labels
+  const folderName = shown.split('/').filter(Boolean).at(-1) ?? shown
+  const verbs: readonly GitVerb[] = [
+    { label: 'Commit', icon: <CommitIcon size={15} />, badge: dirtyCount, disabled: dirtyCount === 0 ? 'The working tree is clean.' : false, title: 'Commit the working tree…', onClick: () => setDialog({ kind: 'commit' }) },
+    { label: 'Pull', icon: <PullIcon size={15} />, badge: currentRef?.behind ?? 0, disabled: pullRefusal(currentRef), title: currentRef?.upstream ? `Pull ${currentRef.upstream}` : 'Pull', onClick: doPull },
+    {
+      label: 'Push', icon: <PushIcon size={15} />, badge: currentRef?.ahead ?? 0,
+      disabled: branchName ? false : 'HEAD is detached; there is no branch to push.',
+      title: currentRef?.upstream ? `Push to ${currentRef.upstream}` : 'Push — a first push sets the upstream',
+      onClick: doPush,
+    },
+    { label: 'Fetch', icon: <FetchIcon size={15} />, title: 'Fetch every remote', onClick: doFetch },
+    { label: 'Branch', icon: <BranchIcon size={15} />, disabled: headSha ? false : 'No commits yet.', title: 'New branch at HEAD…', onClick: () => { if (headSha) setBranchAt(headSha) } },
+    { label: 'Merge', icon: <MergeIcon size={15} />, disabled: branchName ? false : 'HEAD is detached; there is nothing to merge into.', title: 'Merge into the current branch…', onClick: () => setDialog({ kind: 'merge' }) },
+    { label: 'Stash', icon: <StashIcon size={15} />, badge: refsSummary?.stashes.length ?? 0, disabled: dirtyCount === 0 ? 'There is nothing to stash.' : false, title: 'Stash the working tree…', onClick: () => setDialog({ kind: 'stash' }) },
+    { label: 'Worktrees', icon: <WorktreeIcon size={15} />, badge: Math.max(0, worktrees.length - 1), title: 'Every folder this repository is checked out in…', onClick: () => setDialog({ kind: 'worktrees' }) },
+  ]
+  const verbButton = (verb: GitVerb) => (
+    <ActionBtn key={verb.label} icon={verb.icon} label={verb.label} {...(verb.badge !== undefined ? { badge: verb.badge } : {})} words={fit.labels} busy={verbBusy}
+      {...(verb.disabled !== undefined ? { disabled: verb.disabled } : {})} title={verb.title} onClick={verb.onClick} />
+  )
+  const railControl = (
+    <>
+      {!fit.rail && refsSummary && <Popover label={<SidebarIcon size={14} />} title="Switch the refs rail">
+        {close => <RefsRail refs={refsSummary} worktrees={worktrees} error={railError}
+          onJump={sha => { jumpTo(sha); close() }}
+          onCheckout={branch => { void checkout(branch); close() }}
+          onSelectSha={sha => { select(sha); close() }}
+          onMenu={(target, event) => { close(); onRailMenu(target, event) }} />}
+      </Popover>}
+      {fit.rail && (
+        <Button
+          variant={railOpen ? 'secondary' : 'ghost'}
+          size="icon-sm"
+          {...(railOpen ? { 'data-on': '' } : {})}
+          onClick={() => setRailOpen((value) => !value)}
+          title={railOpen ? 'Hide branches, tags and stashes' : 'Show branches, tags and stashes'}
+          aria-label="Switch the refs rail"
+        >
+          <SidebarIcon size={14} />
+        </Button>
+      )}
+    </>
+  )
+  const refreshButton = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      onClick={() => setTick((value) => value + 1)}
+      title="Read the repository again"
+      aria-label="Refresh history"
+    >
+      <RefreshIcon size={13} />
+    </Button>
+  )
+
   return (
     <div className={styles.frame} ref={frame}>
-      <ToolSection label="Repository history"><SummaryList surface="panel"><SummaryItem label="Folder" kind="path" title={sanitizeText(shown)}>{sanitizeText(shown)}</SummaryItem></SummaryList><ToolBodyControls>
-        {!fit.rail && refsSummary && <Popover label={<SidebarIcon size={14} />} title="Switch the refs rail">
-          {close => <RefsRail refs={refsSummary} worktrees={worktrees} error={railError}
-            onJump={sha => { jumpTo(sha); close() }}
-            onCheckout={branch => { void checkout(branch); close() }}
-            onSelectSha={sha => { select(sha); close() }}
-            onMenu={(target, event) => { close(); onRailMenu(target, event) }} />}
-        </Popover>}
-        {fit.rail && (
-          <Button
-            variant={railOpen ? 'secondary' : 'ghost'}
-            size="icon-sm"
-            {...(railOpen ? { 'data-on': '' } : {})}
-            onClick={() => setRailOpen((value) => !value)}
-            title={railOpen ? 'Hide branches, tags and stashes' : 'Show branches, tags and stashes'}
-            aria-label="Switch the refs rail"
-          >
-            <SidebarIcon size={14} />
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setTick((value) => value + 1)}
-          title="Read the repository again"
-          aria-label="Refresh history"
-        >
-          <RefreshIcon size={13} />
-        </Button>
-      </ToolBodyControls></ToolSection>
+      {compact ? (
+        /* A narrow pane — the side panel beside a conversation — had five
+           rows of chrome above the first commit: the card's title, the folder,
+           the rail and refresh buttons, the verbs wrapping onto a second row,
+           and the search. Narrow, they are one row: the folder by its name
+           (the path on hover), the three verbs that carry counts, the rest
+           behind More, then the rail and refresh. */
+        <ToolBodyControls role="toolbar" aria-label="Repository actions">
+          <ToolBodyControlsName title={sanitizeText(shown)}>{sanitizeText(folderName)}</ToolBodyControlsName>
+          {verbs.slice(0, 3).map(verbButton)}
+          <Popover label={<MoreIcon size={14} />} title="More repository actions" aria-label="More repository actions" align="right">
+            {close => <Menu close={close}>
+              {verbs.slice(3).map((verb) => (
+                <MenuItem
+                  key={verb.label}
+                  icon={verb.icon}
+                  label={verb.label}
+                  title={verb.title}
+                  {...(verb.badge ? { badge: <Badge>{verb.badge > 99 ? '99+' : verb.badge}</Badge> } : {})}
+                  disabled={verbBusy || verb.disabled || false}
+                  onSelect={() => { close(); verb.onClick() }}
+                />
+              ))}
+            </Menu>}
+          </Popover>
+          {railControl}
+          {refreshButton}
+          {working && <Text role="meta">{working}</Text>}
+        </ToolBodyControls>
+      ) : (
+        <>
+          <ToolSection label="Repository history"><SummaryList surface="panel"><SummaryItem label="Folder" kind="path" title={sanitizeText(shown)}>{sanitizeText(shown)}</SummaryItem></SummaryList><ToolBodyControls>
+            {railControl}
+            {refreshButton}
+          </ToolBodyControls></ToolSection>
 
-      <ToolBodyControls role="toolbar" aria-label="Repository actions">
-        <ActionBtn
-          icon={<CommitIcon size={15} />}
-          label="Commit"
-          badge={dirtyCount}
-          words={fit.labels}
-          busy={working !== null}
-          disabled={dirtyCount === 0 ? 'The working tree is clean.' : false}
-          title="Commit the working tree…"
-          onClick={() => setDialog({ kind: 'commit' })}
-        />
-        <ActionBtn
-          icon={<PullIcon size={15} />}
-          label="Pull"
-          badge={currentRef?.behind ?? 0}
-          words={fit.labels}
-          busy={working !== null}
-          disabled={pullRefusal(currentRef)}
-          title={currentRef?.upstream ? `Pull ${currentRef.upstream}` : 'Pull'}
-          onClick={doPull}
-        />
-        <ActionBtn
-          icon={<PushIcon size={15} />}
-          label="Push"
-          badge={currentRef?.ahead ?? 0}
-          words={fit.labels}
-          busy={working !== null}
-          disabled={branchName ? false : 'HEAD is detached; there is no branch to push.'}
-          title={
-            currentRef?.upstream ? `Push to ${currentRef.upstream}` : 'Push — a first push sets the upstream'
-          }
-          onClick={doPush}
-        />
-        <ActionBtn
-          icon={<FetchIcon size={15} />}
-          label="Fetch"
-          words={fit.labels}
-          busy={working !== null}
-          title="Fetch every remote"
-          onClick={doFetch}
-        />
-        <Separator orientation="vertical" length="bar" className={styles.actionSep} />
-        <ActionBtn
-          icon={<BranchIcon size={15} />}
-          label="Branch"
-          words={fit.labels}
-          busy={working !== null}
-          disabled={headSha ? false : 'No commits yet.'}
-          title="New branch at HEAD…"
-          onClick={() => headSha && setBranchAt(headSha)}
-        />
-        <ActionBtn
-          icon={<MergeIcon size={15} />}
-          label="Merge"
-          words={fit.labels}
-          busy={working !== null}
-          disabled={branchName ? false : 'HEAD is detached; there is nothing to merge into.'}
-          title="Merge into the current branch…"
-          onClick={() => setDialog({ kind: 'merge' })}
-        />
-        <ActionBtn
-          icon={<StashIcon size={15} />}
-          label="Stash"
-          badge={refsSummary?.stashes.length ?? 0}
-          words={fit.labels}
-          busy={working !== null}
-          disabled={dirtyCount === 0 ? 'There is nothing to stash.' : false}
-          title="Stash the working tree…"
-          onClick={() => setDialog({ kind: 'stash' })}
-        />
-        <ActionBtn
-          icon={<WorktreeIcon size={15} />}
-          label="Worktrees"
-          badge={Math.max(0, worktrees.length - 1)}
-          words={fit.labels}
-          busy={working !== null}
-          title="Every folder this repository is checked out in…"
-          onClick={() => setDialog({ kind: 'worktrees' })}
-        />
-        <ToolbarGap />
-        {working && <Text role="meta">{working}</Text>}
-      </ToolBodyControls>
+          <ToolBodyControls role="toolbar" aria-label="Repository actions">
+            {verbs.slice(0, 4).map(verbButton)}
+            <Separator orientation="vertical" length="bar" className={styles.actionSep} />
+            {verbs.slice(4).map(verbButton)}
+            <ToolbarGap />
+            {working && <Text role="meta">{working}</Text>}
+          </ToolBodyControls>
+        </>
+      )}
 
       {conflicted && (
         <Alert tone="warning" className={styles.troubleBar} role="status">
@@ -1747,6 +1737,15 @@ const pullRefusal = (branch: GitBranchRef | null | undefined): string | false =>
       : false
 
 /** One toolbar verb: a glyph, its word when the pane is wide, and a count. */
+interface GitVerb {
+  readonly label: string
+  readonly icon: ReactNode
+  readonly badge?: number
+  readonly disabled?: string | false
+  readonly title: string
+  readonly onClick: () => void
+}
+
 const ActionBtn = ({
   icon,
   label,
@@ -1948,7 +1947,7 @@ const CommitRow = ({
         {row && gutter > 0 && <GitGraph row={row} lanes={lanes} rowHeight={ROW} laneWidth={LANE_W} className={styles.graph} />}
       </span>}
       <span role="gridcell" className={styles.subject}>
-        {chips.map((chip) => <RefChip key={`${chip.kind}-${chip.name}`} chip={chip} />)}
+        {chips.map((chip) => <RefChip key={`${chip.kind}-${chip.name}`} chip={chip} short />)}
         {/* desk: tertiary/medium → secondary/normal, restore merge subjects as sentences */}
         <Text role="row" ink={merge ? 'secondary' : undefined} weight={merge ? 'normal' : undefined} className={styles.subjectText} title={commit.subject}>
           {commit.subject}

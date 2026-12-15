@@ -30,6 +30,7 @@ import { askFindIn } from '../lib/transcript-find'
 import { firstAsk, indexedSessionLabel } from '../lib/sessions'
 import { projectNamer, seatProjectsOf } from '../lib/projects'
 import { handOverToComposer } from '../lib/compose'
+import { mergeBackOffer } from '../lib/merge-back-offer'
 import { availableCommands } from '../state/commands'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
@@ -58,6 +59,8 @@ import {
   UsageIcon,
   UserIcon,
   MobileIcon,
+  MergeIcon,
+  TrashIcon,
 } from './Icons'
 import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
@@ -355,6 +358,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     const skillsLabel = snapshot.runtimes.find((one) => one.id === snapshot.activeRuntime)?.presentation.skillsLabel ?? null
     const close = host.close
     const workspace = workspaceForActions(snapshot)
+    const inFront = snapshot.activeSessionKey ? snapshot.sessions.get(snapshot.activeSessionKey) : undefined
+    const here = inFront ? snapshot.worktrees.find((entry) => entry.managed && !entry.isMain && entry.path === inFront.cwd) : undefined
+    const mergeBack = mergeBackOffer(snapshot.activeSessionKey)
     const actions: Entry[] = [
       {
         id: 'new',
@@ -379,6 +385,36 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           else store.askNewWorktree(workspace?.path ?? null)
         },
       },
+      /*
+       * The two worktree steps the conversation in front already offers —
+       * its git menu's "Remove this worktree…" and the merge-back notice's
+       * primary button, "Ask the agent to commit, then merge into main" — reachable by name. Each
+       * is the same act as its button: the same confirm, the same prompt.
+       */
+      ...(here ? [{
+        id: 'remove-worktree',
+        group: 'Actions' as const,
+        label: 'Remove this worktree…',
+        title: 'Lists what would be lost first. The branch stays.',
+        keywords: 'delete worktree clean up discard',
+        icon: <TrashIcon size={14} />,
+        run: () => {
+          close()
+          store.askRemoveWorktree(here.path)
+        },
+      }] : []),
+      ...(mergeBack ? [{
+        id: 'merge-back',
+        group: 'Actions' as const,
+        label: mergeBack.label,
+        ...(mergeBack.title ? { title: mergeBack.title } : {}),
+        keywords: 'merge worktree commit main branch bring back',
+        icon: <MergeIcon size={14} />,
+        run: () => {
+          close()
+          mergeBack.run()
+        },
+      }] : []),
       /*
        * A project is what the front door reads a catalogue from, so this row
        * has nothing to open without one — left out entirely rather than
@@ -794,6 +830,24 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     list.current?.querySelector<HTMLElement>('[data-active]')?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
+  /*
+   * The highlight follows the pointer only once the pointer moves. Following
+   * it on entering a row meant a pointer parked where the palette opens, or
+   * one a list re-drawn under it lands on, took the highlight off the first
+   * result without anyone touching the mouse, and Enter ran whatever row it
+   * happened to rest on (M16). The browser also sends a move with no
+   * movement when the rows shift under a still pointer; the first position
+   * seen is where it was parked, and only a different one is a move.
+   */
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const follow = (event: React.MouseEvent, id: string): void => {
+    const at = { x: event.screenX, y: event.screenY }
+    const before = pointer.current
+    pointer.current = at
+    if (before === null || (before.x === at.x && before.y === at.y)) return
+    if (id !== activeId) setActiveId(id)
+  }
+
   const moveActive = (delta: number): void => {
     const next = Math.max(0, Math.min(active + delta, shown.length - 1))
     setActiveId(shown[next]?.id ?? null)
@@ -847,6 +901,11 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                 event.preventDefault()
                 moveFilter(event.key === 'ArrowLeft' ? -1 : 1)
               }
+            } else if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+              // Select the query, said here rather than left to the app menu's
+              // Select All, which a key sent past the menu never reaches (M11).
+              event.preventDefault()
+              event.currentTarget.select()
             } else if (event.key === 'Enter') {
               event.preventDefault()
               run(active)
@@ -898,7 +957,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   role="option"
                   aria-selected={index === active}
                   {...(index === active ? { 'data-active': '' } : {})}
-                  onMouseEnter={() => setActiveId(entry.id)}
+                  onMouseMove={(event) => follow(event, entry.id)}
                   onClick={() => run(index)}
                   icon={entry.icon}
                   title={entry.disabled ?? entry.title ?? entry.where}

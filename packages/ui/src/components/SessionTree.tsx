@@ -89,6 +89,7 @@ import { useTeamActions } from './TeamActions'
 import { useProjectRepositories } from './useProjectRepositories'
 import { useFolderWhereabouts } from './useFolderWhereabouts'
 import { absentFolder, absentFolderChip } from '../lib/folder-whereabouts'
+import { tellApart } from '../lib/session-branches'
 
 /**
  * The session list, grouped by the folder each session belongs to.
@@ -125,6 +126,8 @@ type SessionRowSlice = {
   active: boolean
   visible: boolean
   needsYou: boolean
+  /** An approval is what it waits on, rather than a question or a paused queue. */
+  approval: boolean
   busy: boolean
   /** What a seat nobody typed to is called: its job and its Team. */
   seatLabel: string | null
@@ -138,7 +141,7 @@ const sameSessionRowSlice = (left: SessionRowSlice, right: SessionRowSlice): boo
   left.liveTitle === right.liveTitle && left.livePreview === right.livePreview &&
   left.deskCopy === right.deskCopy && left.trace === right.trace &&
   left.backgrounded === right.backgrounded && left.error === right.error && left.folderGone === right.folderGone &&
-  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.busy === right.busy &&
+  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.approval === right.approval && left.busy === right.busy &&
   left.seatLabel === right.seatLabel && left.workingChildren === right.workingChildren
 
 /** How many working sub-agents a row shows before it says how many more. */
@@ -186,11 +189,18 @@ const SessionRow = memo(({
   virtualIndex,
   virtualCount,
   repeat,
+  tell,
 }: {
   summary: SessionSummary
   now: number
   /** This row's number among siblings named alike (`repeatedLabelNumbers`), from 2. */
   repeat?: number
+  /**
+   * What tells this row apart from siblings named alike — its agent, else its
+   * branch's end (`tellApart`). Said as a word on the label's own line, where
+   * a clipped name cannot take it with it; the number is then not needed.
+   */
+  tell?: string
   multiSelected?: boolean
   onSelectionMenu?: (event: ReactMouseEvent) => void
   onPick?: (summary: SessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
@@ -208,13 +218,13 @@ const SessionRow = memo(({
   const key = sessionKey(summary.runtime, summary.id)
   const {
     runtime, pinned, liveTitle, livePreview, deskCopy, trace, backgrounded, error,
-    folderGone, active, visible, needsYou, busy, seatLabel, workingChildren,
+    folderGone, active, visible, needsYou, approval, busy, seatLabel, workingChildren,
   } = useSnapshotSelector((snapshot): SessionRowSlice => {
     const currentKey = activeSegmentKey(snapshot.conversationLineages, key)
     const live = snapshot.sessions.get(currentKey)
     const status = live?.status ?? summary.status
-    const needsYou = snapshot.approvals.some((entry) => entry.key === currentKey) ||
-      snapshot.queues.get(currentKey)?.status === 'paused'
+    const approval = snapshot.approvals.some((entry) => entry.key === currentKey)
+    const needsYou = approval || snapshot.queues.get(currentKey)?.status === 'paused'
     const trace = live ? traceOf(live, needsYou) : null
     return {
       runtime: snapshot.runtimes.find((entry) => entry.id === (summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime)),
@@ -229,6 +239,7 @@ const SessionRow = memo(({
       active: snapshot.activeSessionKey === currentKey,
       visible: sessionVisible(snapshot, currentKey),
       needsYou: needsYou || trace === 'waiting',
+      approval,
       busy: live ? isBusy(live) : summary.status.type === 'active',
       seatLabel: seatLabelsOf(snapshot).get(String(key)) ?? null,
       // A background child can outlive its conversation's turn, so this is
@@ -251,7 +262,7 @@ const SessionRow = memo(({
   /* A Seat without a person's first message is named by its job and Team. */
   const named = indexedSessionLabel(summary, { title: liveTitle, preview: livePreview }, seatLabel ?? undefined)
   const display = summary.fromPhone ? `Phone · ${named}` : named
-  const label = repeat ? `${display} (${repeat})` : display
+  const label = repeat && !tell ? `${display} (${repeat})` : display
   const traceShown = trace !== null && (ACTIVE_STATES.has(trace) || trace === 'waiting' || trace === 'failed')
   const worktree = isWorktreeSession(summary)
   const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
@@ -295,9 +306,13 @@ const SessionRow = memo(({
     void store.renameSession(title, key)
   }, [draft, key, store, summary.title])
 
+  /* An approval is said as one (M25): the orange dot alone named no reason,
+     and "Needs you" did not say what for. */
+  const waitingWords = approval ? 'Waiting for your approval' : 'Needs you'
+  const waitingTitle = approval ? ROW_STATE_TITLE.approval : ROW_STATE_TITLE.needsYou
   const facts = [
     label, agentName,
-    needsYou ? 'Needs you' : error ?? (traceShown ? TRACE_LABEL[trace] : running ? 'Running' : 'Idle'),
+    needsYou ? waitingWords : error ?? (traceShown ? TRACE_LABEL[trace] : running ? 'Running' : 'Idle'),
     relativeTime(summary.updatedAt, now),
     summary.git?.branch,
     worktree ? `Worktree ${folderName(summary.cwd)}` : null,
@@ -307,7 +322,7 @@ const SessionRow = memo(({
   ].filter(Boolean).join(' · ')
   const unread = !visible && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
   const trailing: LeftColumnTrail | undefined = needsYou
-    ? { kind: 'mark', icon: <SidebarMenuState label="Needs you" title={ROW_STATE_TITLE.needsYou} tone="warning" state="limit" compact />, label: 'Needs you', title: ROW_STATE_TITLE.needsYou }
+    ? { kind: 'mark', icon: <SidebarMenuState label={waitingWords} title={waitingTitle} tone="warning" state="limit" compact />, label: waitingWords, title: waitingTitle }
     : error !== null || trace === 'failed'
       ? { kind: 'mark', icon: <Dot state="broken" variant="navigation" />, label: error ?? 'Failed', title: error === null ? ROW_STATE_TITLE.failed : `Failed: ${error}` }
       : folderGone
@@ -324,6 +339,7 @@ const SessionRow = memo(({
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
       }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} selected={active && !suppressSelection} multiSelected={multiSelected}
       onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime }) }}
+      {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={tell} /> } : {})}
       icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
       trailing={trailing} action={{ label: `Actions for ${label}`, expanded: menu.at !== null,
         onClick: event => { rowRef.current?.focus({ preventScroll: true }); if (multiSelected && onSelectionMenu) onSelectionMenu(event); else menu.open(event) } }} />}
@@ -1825,6 +1841,20 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
         createdAt: summary.createdAt,
       }
     }))
+    // A race: one prompt, several agents, each in its own worktree. Its rows
+    // read the same and the name is what clips, so each says what tells it
+    // apart on its own line.
+    const tells = new Map([...tellApart(loose.map((summary) => {
+      const key = sessionKey(summary.runtime, summary.id)
+      const live = snapshot.sessions.get(key)
+      const runtime = summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime
+      return {
+        key: String(key),
+        label: indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, '').trim().toLocaleLowerCase(),
+        agent: snapshot.runtimes.find((entry) => entry.id === runtime)?.presentation.name ?? null,
+        branch: summary.worktree?.branch ?? summary.git?.branch ?? null,
+      }
+    }).filter((row) => row.label !== ''))].map(([row, word]) => [row.key, word] as const))
     const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
     const rows = expanded ? allRows : allRows.slice(0, COLLAPSED_LIMIT)
@@ -1867,7 +1897,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                 })
               }} /> : undefined}
             renderRow={(row, index) => {
-              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} />
+              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))} />
               const selected = activeTeam?.id === row.room.id || panes(snapshot.layout.root).some(pane => pane.view.kind === 'room' && pane.view.room === row.room.id)
               const matchingMembers = searching || snapshot.listPrefs.agent !== null
                 ? roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey)

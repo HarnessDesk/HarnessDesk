@@ -69,6 +69,21 @@ export const refChips = (refs: readonly string[], remotes: ReadonlySet<string>):
 export const shortSha = (sha: string): string => sha.slice(0, 7)
 
 /**
+ * A branch pill's words in a history row, where the row's width belongs to
+ * the commit's subject. Branches made for worktrees share their folder —
+ * `harnessdesk/…` — so a pill cut from the end read the same on every row
+ * and hid the one part that tells them apart. The folder gives way to an
+ * ellipsis instead and the leaf stays: `…/fix-login`. A remote branch keeps
+ * its remote, which is what it says, and a name with no folder is kept whole.
+ * The full name stays the pill's hover.
+ */
+export const chipWords = (chip: RefChip): string => {
+  if (chip.kind === 'remote' || chip.kind === 'tag') return chip.name
+  const cut = chip.name.lastIndexOf('/')
+  return cut > 0 && cut < chip.name.length - 1 ? `…/${chip.name.slice(cut + 1)}` : chip.name
+}
+
+/**
  * A commit's date the way a history column reads: the time alone while the
  * day is today, the day and month within the year, the year once it matters.
  */
