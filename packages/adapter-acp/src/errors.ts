@@ -43,6 +43,27 @@ export const isAuthRefusal = (error: unknown): boolean => {
 const authRefusalWords = (text: string): boolean =>
   AUTH_REQUIRED_WORDS.test(text) || MISSING_API_KEY.test(text) || INVALID_API_KEY.test(text)
 
+/** ACP's code for a request that names a session the agent does not have open. */
+const UNKNOWN_SESSION = -32002
+const SESSION_NOT_FOUND = /\bsession\b[^\n]{0,120}?\bnot found\b|\b(?:unknown|no such) session\b/i
+
+/**
+ * Whether an agent's refusal of `session/close` says the session is already
+ * gone, which ACP counts as closed: closing is idempotent, an agent should
+ * answer a close of an unknown session with an empty result, and a client
+ * should take `-32002` as a successful close.
+ *
+ * Gemini CLI 0.73.0 — the first release with `session/close` — answers a
+ * second close of the same session with `-32602 Session not found: <id>`
+ * instead (measured). -32602 is every other invalid-params refusal too, so
+ * there the words decide.
+ */
+export const isAlreadyClosed = (error: unknown): boolean => {
+  if (!(error instanceof AcpError)) return false
+  if (error.code === UNKNOWN_SESSION) return true
+  return error.code === -32602 && SESSION_NOT_FOUND.test(said(error))
+}
+
 /** JSON-RPC's codes for a request the agent could not read or does not serve. */
 const PROTOCOL_CODES = new Set([-32700, -32600, -32601, -32602])
 /** ACP's code for a request the client cancelled. */

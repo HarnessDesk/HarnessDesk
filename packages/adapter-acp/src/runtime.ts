@@ -140,7 +140,7 @@ import {
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -3355,9 +3355,12 @@ export class AcpRuntime implements AgentRuntime {
           await this.#stopWorker(connection, session)
         }
       } catch (error) {
-        this.#config.logger?.warn?.('the agent refused to close a session', {
-          agent: this.#config.id, error: describeAcp(error),
-        })
+        // A session the agent no longer has is closed, which is what was asked.
+        if (!isAlreadyClosed(error)) {
+          this.#config.logger?.warn?.('the agent refused to close a session', {
+            agent: this.#config.id, error: describeAcp(error),
+          })
+        }
       }
       if (this.#sessions.get(session.id) !== session) return
       this.#sessions.delete(session.id)
