@@ -1750,6 +1750,30 @@ stopped would spend money on a guess. The queue lives in the host, so it
 survives a reload and a second window; it does not survive the host, because a
 session that is no longer live could not deliver it anyway.
 
+**Send later.** Beside Send, in an open conversation with something typed, the
+clock button times the message instead of sending it: **In 1 hour** (its clock
+time shown beside it), **Tomorrow at 9:00** (local time) or **At a time…**,
+which asks for a date and time up to 7 days ahead. The menu says, in one line,
+*Sent only while HarnessDesk is running.* — timed messages wait in the host's
+queue, which is in memory, so one whose time comes while the app is closed is
+not sent. The message joins the strip with its time on the row (*Sends at 2:00
+AM*, *Sends tomorrow, 9:00 AM*, *Sends Fri, 9:00 AM*, and the date from six
+days out: *Sends Dec 22, 9:00 AM*); a strip of only timed
+messages reads *N messages scheduled*. It can be edited, removed or sent with
+**Send now** like any waiting message; Send now drops its time. At its time it
+goes as soon as the conversation can take it: at once when nothing is running,
+otherwise when the turn ends. A timed message holds only itself: Enter still
+sends at once past one, an untimed message queued behind one goes at the next
+turn's end, and a turn that fails holds only what was already due. Closing the
+conversation keeps its timed messages, as it keeps any queued message: at their
+time the conversation is reopened and they are sent. Deleting it takes them
+with it. A computer asleep at the time sends the message within a minute of
+waking. What the message carries — context chips, a hand-off, images — is
+gathered when it is scheduled, not when it goes. A draft that is a local
+command with an argument (`/run ls`) runs at once, so Send later is not offered
+for it. A waiting timed message is not work: it keeps no agent running, and a
+quit with *Keep agents running* on does not wait for it.
+
 ### Prompt links
 
 `harnessdesk://new?repo=<owner/name, host/owner/name or absolute path>&prompt=<text>`,

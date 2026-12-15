@@ -1229,6 +1229,8 @@ const QUEUE_BOARD_QUEUE: SessionQueue = {
     { id: 'queue-board-1', state: 'queued', queuedAt: 0, input: [{ type: 'text', text: 'Run the focused tests again' }] },
     { id: 'queue-board-2', state: 'queued', queuedAt: 1, input: [{ type: 'text', text: 'Then write the release note' }] },
     { id: 'queue-board-3', state: 'queued', queuedAt: 2, input: [{ type: 'text', text: 'Open a pull request' }] },
+    // Send later: a fixed morning far ahead, so the row reads the same on every day the board is drawn.
+    { id: 'queue-board-4', state: 'queued', queuedAt: 3, sendAt: new Date(2099, 0, 1, 9).getTime(), input: [{ type: 'text', text: 'Summarise what changed today' }] },
   ],
 } as unknown as SessionQueue
 type QueueBoardStore = Pick<AppStore,

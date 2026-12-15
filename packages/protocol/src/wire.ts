@@ -2104,12 +2104,16 @@ export interface HostMethods {
    *
    * The result says which happened, so the caller does not have to guess from
    * the events.
+   *
+   * `sendAt` (epoch ms, at most a week out) holds it until then even on an
+   * idle conversation; from then it goes when the conversation can take it.
    */
   'turn/queue': {
     params: {
       readonly runtime: RuntimeId
       readonly sessionId: SessionId
       readonly input: readonly UserContent[]
+      readonly sendAt?: number
     }
     result: { readonly queuedId: string | null; readonly sent: boolean }
   }

@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from 'react'
 
-import { currentTurn, isBusy, isStoppable, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
+import { currentTurn, isBusy, isDueQueued, isStoppable, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
 
 import {
   Attachment as AttachmentTile,
@@ -100,6 +100,7 @@ import {
 } from './Icons'
 import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl, chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { ContextUsage } from './ContextUsage'
+import { SendLater } from './SendLater'
 import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
 import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
 import styles from './Composer.module.css'
@@ -226,6 +227,12 @@ const useComposerScope = (snapshot: ReturnType<typeof useSnapshot>, key: ReturnT
 
 const useComposerCommands = (snapshot: ReturnType<typeof useSnapshot>) =>
   useMemo(() => availableCommands(snapshot), [snapshot])
+
+/** `/open src/a.ts`: a command named with an argument, and what follows its name. */
+const inlineCommandOf = (text: string, commands: ReturnType<typeof availableCommands>) => {
+  const inline = /^\/(\S+)\s+(.*)$/s.exec(text.trim())
+  return inline ? { command: commands.find((entry) => entry.name === inline[1]), argument: inline[2] ?? '' } : null
+}
 
 const useComposerItems = (
   snapshot: ReturnType<typeof useSnapshot>, trigger: Trigger,
@@ -483,7 +490,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   // than starting a turn. Saying so beats a keystroke that appears to do
   // nothing because the queue is held.
   const queue = useQueue()
-  const waiting = queue?.messages.length ?? 0
+  // A message timed for later is not in this one's way: Enter goes past it.
+  const waiting = queue?.messages.filter((message) => isDueQueued(message, Date.now())).length ?? 0
   // No session yet is not a locked composer: typing is how a session starts.
   // A folder is chosen when sending; it never blocks typing.
   const ready = health?.state === 'ready' || health?.state === 'idle'
@@ -797,17 +805,17 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     )
   }, [store, key, text, attachments, imageReloadWarning])
 
-  const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', release: () => void = () => {}) => {
+  const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', release: () => void = () => {}, sendAt?: number) => {
     // `/open src/a.ts` is a command with an argument, not a message that
     // happens to start with a slash — and that holds however the draft is
     // submitted. The send button must not deliver to the agent what the
     // Enter key would have run locally.
-    const inline = /^\/(\S+)\s+(.*)$/s.exec(text.trim())
-    const inlineCommand = inline ? commands.find((entry) => entry.name === inline[1]) : undefined
+    const inline = inlineCommandOf(text, commands)
+    const inlineCommand = inline?.command
     if (inline && inlineCommand && inlineCommand.kind.type === 'action') {
       setText('')
       setTrigger({ kind: 'none' })
-      void inlineCommand.kind.run(store, inline[2] ?? '')
+      void inlineCommand.kind.run(store, inline.argument)
       return
     }
 
@@ -951,7 +959,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // holds until the first is through.
     if (key) release()
 
-    if (mode === 'now' && busy && canSteer) {
+    if (sendAt === undefined && mode === 'now' && busy && canSteer) {
       let failure: string | undefined
       const accepted = await store.steer(content, key, (message) => { failure = message })
       if (!accepted) recoverDraft(draft, key, failure)
@@ -960,7 +968,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // A message that did not get anywhere goes back in the box. Losing what
     // was typed is the failure this whole feature exists to prevent, so the
     // one path that can fail has to put it back.
-    const delivered = await store.queue(content, key)
+    const delivered = sendAt === undefined ? await store.queue(content, key) : await store.queue(content, key, sendAt)
     if (!delivered) recoverDraft(draft, key)
   }, [
     acceptsImages,
@@ -993,7 +1001,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      opens another draft, whose first message must go, not vanish. */
   const sending = useRef<SendHold | null>(null)
   const submit = useCallback(
-    async (mode: 'auto' | 'now' = 'auto') => {
+    async (mode: 'auto' | 'now' = 'auto', sendAt?: number) => {
       const epoch = draftIdOf(store.getSnapshot(), pane?.paneId.split(':')[0])
       const holds = (hold: SendHold | null | undefined): boolean => Boolean(hold) && (hold!.draft === null || hold!.draft === epoch)
       if (holds(sending.current) || (key === null && holds(draftSubmissions.get(store)))) return
@@ -1008,7 +1016,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         // While Stopping, ⌘↵ and ⌘-click queue like a plain send: a message
         // added to the turn being cancelled would go down with it, after the
         // box had already let go of it.
-        await deliver(stopping ? 'auto' : mode, release)
+        await deliver(stopping ? 'auto' : mode, release, sendAt)
       } finally {
         release()
       }
@@ -1572,6 +1580,14 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
               next to the Stop that works, and the placeholder already says
               why nothing can be sent. Two coins widen the corner
               (`ComposerTrack`), with Stop outboard. */}
+          {/* Send later times the message rather than sending it: the host
+              holds it in this conversation's queue until then. Offered for a
+              conversation that exists, with something to send. */}
+          {/* A draft that is a local command with an argument runs here and
+              now, so there is nothing to time. */}
+          {key && canSend && !record && !steering && inlineCommandOf(text, commands)?.command?.kind.type !== 'action' && (
+            <SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} />
+          )}
           {(!stoppable || canSend) && (
             <ComposerSend
               type="button"

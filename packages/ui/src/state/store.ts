@@ -10608,8 +10608,11 @@ export class AppStore {
    * Returns false when the message did not get anywhere, so the composer can
    * put the draft back rather than losing what was typed — the whole reason
    * the queue exists.
+   *
+   * `sendAt` times it: the host holds it until then, even on an idle
+   * conversation (Send later).
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input)
       if (!key) return false
@@ -10619,7 +10622,7 @@ export class AppStore {
       return false
     }
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
       return true
     } catch (error) {
       this.#dropFirstSend(key)
