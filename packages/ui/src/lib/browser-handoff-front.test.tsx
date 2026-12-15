@@ -35,7 +35,7 @@ const handoff = (id: string) => ({
   approval: { id, sessionId: 'session-1', requestedAt: 0, type: 'permission', summary: 'Agent A needs you', reason: 'Sign in', browser: { kind: 'handoff', reason: 'Sign in' }, options: [] } as unknown as Approval,
 })
 
-const Probe = (props: { approvals: AppSnapshot['approvals']; placement: AppSnapshot['browserPrefs']['placement']; focus: (profile: string) => void }) => {
+const Probe = (props: { approvals: AppSnapshot['approvals']; placement: AppSnapshot['browserPrefs']['placement']; focus: (profile: string, options?: { force?: boolean }) => void }) => {
   useFrontBrowserHandoffs(props.approvals, props.placement, { focusDrivenBrowserTab: props.focus })
   return null
 }
@@ -51,7 +51,7 @@ it('brings the conversation\'s page forward once per hand-off in the in-app pane
   act(() => root.render(<Stable approvals={first} />))
   act(() => root.render(<Stable approvals={[...first]} />))
   expect(focus).toHaveBeenCalledTimes(1)
-  expect(focus).toHaveBeenCalledWith(sessionBrowserProfile(RUNTIME, 'session-1'))
+  expect(focus).toHaveBeenCalledWith(sessionBrowserProfile(RUNTIME, 'session-1'), { force: true })
   act(() => root.render(<Stable approvals={[handoff('one'), handoff('two')]} />))
   expect(focus).toHaveBeenCalledTimes(2)
 })

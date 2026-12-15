@@ -25,3 +25,27 @@ it('opens and stops only the explicit owning conversation and gates on its capab
     expect(host.textContent).toBe('')
   } finally { act(() => root.unmount()); host.remove() }
 })
+
+it('opens a running server where it is asked to, and offers the fallback only while nothing runs', () => {
+  const owner = sessionKey('alpha', 'owned')
+  // No output carried while it runs: the command's own port is the address.
+  const task: BackgroundTask = { id: 'task', label: 'Preview', kind: 'command', state: 'running', command: 'npm exec -- vite preview --host 127.0.0.1 --port 4178 --strictPort', stoppable: true }
+  const snapshot = { ...emptySnapshot(), runtimes: [{ id: 'alpha', capabilities: { backgroundTasks: true } }], tasks: new Map([[owner, [task]]]) }
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, refreshTasks: vi.fn(), stopTask: vi.fn(), openBrowser: vi.fn() } as unknown as AppStore
+  const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
+  const onOpen = vi.fn()
+  const paint = () => act(() => root.render(<StoreProvider store={store}>
+    <ConversationServers sessionKey={owner} compact onOpen={onOpen} otherwise={<button type="button">Run the project</button>} />
+  </StoreProvider>))
+  try {
+    paint()
+    expect(host.textContent).not.toContain('Run the project')
+    const open = [...host.querySelectorAll('button')].find(one => one.textContent === 'http://127.0.0.1:4178/')!
+    expect(open.title).toBe('Open in this tab')
+    act(() => open.click())
+    expect(onOpen).toHaveBeenCalledWith('http://127.0.0.1:4178/')
+    expect(store.openBrowser).not.toHaveBeenCalled()
+    snapshot.tasks = new Map([[owner, [{ ...task, state: 'completed' }]]]); paint()
+    expect(host.textContent).toBe('Run the project')
+  } finally { act(() => root.unmount()); host.remove() }
+})

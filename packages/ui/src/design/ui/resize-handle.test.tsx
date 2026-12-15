@@ -37,3 +37,11 @@ it('offers a full-line seam without changing separator semantics', () => {
   expect(handle?.className).toContain('hover:bg-(--hd-accent)')
   expect(handle?.querySelector('[aria-hidden="true"]')).toBeNull()
 })
+
+it('takes a press as a grab, not as the start of a text selection', () => {
+  act(() => root.render(<ResizeHandle appearance="line" orientation="vertical" value={0.5} onChange={vi.fn()} />))
+  const handle = container.querySelector<HTMLElement>('[data-slot="resize-handle"]')!
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+  handle.dispatchEvent(press)
+  expect(press.defaultPrevented).toBe(true)
+})

@@ -142,6 +142,11 @@ it('grounds a guest page on the white a page assumes, whatever the theme', () =>
   expect(framed).toContain('data-framed')
   expect(framed).toContain('rounded-(--hd-radius-sm)')
   expect(framed).toContain('shadow-(--hd-hairline)')
+  // A device keeps its own width: a guest the stage may shrink renders a
+  // desktop preset as a narrow portrait page.
+  expect(framed).toContain('flex-none')
+  expect(framed).not.toContain('flex-1')
+  expect(framed).not.toContain('size-full')
 })
 
 it('sets a device-sized guest on the muted stage, and leaves an unframed stage bare', () => {

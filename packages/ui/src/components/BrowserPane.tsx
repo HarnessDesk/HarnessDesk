@@ -305,6 +305,7 @@ const useStageScale = (size: { width: number; height: number } | null) => {
 const BrowserTabPage = ({
   tab,
   active,
+  driven = false,
   partition,
   onReady,
   onNavigate,
@@ -322,8 +323,11 @@ const BrowserTabPage = ({
   emptyAction,
   serverSession,
   runProject,
+  onOpenServer,
 }: {
   serverSession?: SessionKey | null
+  /** Loads a running server's address into this tab, from its blank page. */
+  onOpenServer?: (tabId: string, url: string) => void
   /** Where the project this browser serves lives, for the blank page's run button. */
   runProject?: { readonly cwd: string; readonly session?: SessionKey; readonly paneId: string }
   agentPages?: boolean
@@ -331,6 +335,13 @@ const BrowserTabPage = ({
   emptyAction?: { readonly label: string; readonly run: () => void }
   tab: BrowserTab
   active: boolean
+  /**
+   * The tab the agent drives, when it is not the one on screen. It stays
+   * painted behind the person's tab — a guest nobody lays out stops
+   * rasterising and screenshots blank — so the agent can work in it without
+   * taking the selection.
+   */
+  driven?: boolean
   partition: string
   zoom: number
   onReady: (tabId: string, webContentsId: number) => void
@@ -577,6 +588,7 @@ const BrowserTabPage = ({
       aria-labelledby={`browser-tab-${tab.id}`}
       aria-hidden={!active}
       {...(active ? { 'data-active': '' } : {})}
+      {...(driven && !active ? { 'data-driven': '' } : {})}
     >
       <ToolPaneStage ref={stage} framed={Boolean(spec.size)}>
         {inline
@@ -627,8 +639,15 @@ const BrowserTabPage = ({
             ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the tab marked with its name happens here, in front of you.'
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
         >
-          <ConversationServers sessionKey={serverSession ?? null} compact />
-          {inline && !agentPages && runProject && <BrowserRunCommand cwd={runProject.cwd} session={runProject.session} paneId={runProject.paneId} tabId={tab.id} />}
+          {/* A running server opens here; the run button is for when none is. */}
+          <ConversationServers
+            sessionKey={serverSession ?? null}
+            compact
+            {...(onOpenServer ? { onOpen: (url: string) => onOpenServer(tab.id, url) } : {})}
+            otherwise={inline && !agentPages && runProject
+              ? <BrowserRunCommand cwd={runProject.cwd} session={runProject.session} paneId={runProject.paneId} tabId={tab.id} />
+              : null}
+          />
           {emptyAction && <Button type="button" variant="secondary" onClick={emptyAction.run}>{emptyAction.label}</Button>}
         </ToolPaneEmptyState>
       )}
@@ -1030,6 +1049,13 @@ const BrowserPaneContent = () => {
   const onNavigate = useCallback(
     (tabId: string, url: string) => {
       if (paneId) store.noteBrowserUrl(paneId, tabId, url)
+    },
+    [paneId, store],
+  )
+  /** A running server's address, pressed on a blank page: that tab goes there. */
+  const openServer = useCallback(
+    (tabId: string, url: string) => {
+      if (paneId) store.navigateBrowserTab(paneId, tabId, url)
     },
     [paneId, store],
   )
@@ -1636,7 +1662,9 @@ const BrowserPaneContent = () => {
                         and Claude Code read "Codex". */}
                     {entry.id === view.driven && canDrive && (
                       <Chip tone="brand" emphasis size="sm" title={`${namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}. When a turn uses the browser, the agent reads this page and clicks, types and navigates here; you can still use it yourself.`}>
-                        <Dot state="signin" />
+                        {/* Pulses while a turn is acting here, so work in a
+                            tab behind the person's still shows. */}
+                        <Dot state="signin" pulse={Boolean(driving)} />
                         {namedDriver?.presentation.name ?? 'Driven'}
                       </Chip>
                     )}
@@ -2090,8 +2118,10 @@ const BrowserPaneContent = () => {
             agentPages={mount.embedded}
             emptyAction={blankAction}
             runProject={runProject}
+            {...(paneId && !mount.embedded ? { onOpenServer: openServer } : {})}
             serverSession={profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId) : sessionKey}
             active={entry.id === view.active}
+            driven={entry.id === view.driven}
             partition={partition}
             onReady={onReady}
             onNavigate={onNavigate}
@@ -2108,15 +2138,19 @@ const BrowserPaneContent = () => {
           />
         ))}
         {driving && (
-          <ToolPaneActivity className={styles.doing}>
+          /* One line, so a narrow pane keeps its page: who and what, cut to
+             the width, and the whole of it — the full tool description and
+             the step — on hover. */
+          <ToolPaneActivity
+            className={styles.doing}
+            title={`${driving.what}\n${driving.key ? `${driving.who} — step ${driving.step} of this turn` : driving.who}`}
+          >
             <ToolPaneActivityMark>
               {driving.info ? <RuntimeMark runtime={driving.info} size={13} /> : <GlobeIcon size={13} />}
             </ToolPaneActivityMark>
-            <Text as="div" role="muted" ink="primary" className="min-w-0 flex-1">
+            <Text as="div" role="muted" ink="primary" truncate className="min-w-0 flex-1">
+              {driving.key && <Text role="muted" ink="muted">{driving.who} · </Text>}
               {driving.what}
-              <Text as="span" role="muted" ink="muted" className="block">
-                {driving.key ? `${driving.who} — step ${driving.step} of this turn` : driving.who}
-              </Text>
             </Text>
             {/* Offered only where it can be aimed. With two turns in the page
                 at once there is no "the" turn to stop, and a button that

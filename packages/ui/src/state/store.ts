@@ -281,6 +281,7 @@ import {
   sameView,
   addBrowserTab,
   claimBrowser,
+  frontDrivenTab,
   browserView,
   duplicateBrowserTab,
   keepBrowserTabs,
@@ -6579,10 +6580,12 @@ export class AppStore {
       throw new Error('Invalid browser profile.')
     }
     const existing = this.#browserPane(profile)
+    // The page goes to the driven tab. A person's open shows it; an agent's
+    // leaves the person on the tab they chose (`frontDrivenTab`).
     const sendDriven = (view: BrowserView): BrowserView => {
       if (!url) return view
       const driven = drivenBrowserTab(view)
-      return { ...patchBrowserTab(view, driven.id, { url }), active: driven.id }
+      return frontDrivenTab(patchBrowserTab(view, driven.id, { url }), !options.driven)
     }
     // An open the person made — the globe, a link, a command — makes the
     // browser theirs; only the shell's own opens (`driven`) leave it the agent's.
@@ -6646,12 +6649,18 @@ export class AppStore {
     this.#showOnly(view)
   }
 
-  /** Selects the driven tab before tools act, without changing unrelated work. */
-  focusDrivenBrowserTab(profile: string | null = null): void {
+  /**
+   * Readies the driven tab before tools act, without changing unrelated work.
+   * The tab is selected only while the browser is not the person's, or when
+   * `force` says the person is meant to look (a hand-off): a person reading
+   * another tab keeps it, and the driven one paints behind it.
+   */
+  focusDrivenBrowserTab(profile: string | null = null, options: { readonly force?: boolean } = {}): void {
+    const front = (view: BrowserView): BrowserView => frontDrivenTab(view, options.force)
     const pane = this.#browserPane(profile)
     if (!pane) return
     if (this.#snapshot.workbench.navigation.current.kind === 'work' && this.#frontBrowserTile(profile)) {
-      this.#patchBrowser(pane.id, view => view.active === view.driven ? view : { ...view, active: view.driven })
+      this.#patchBrowser(pane.id, front)
       return
     }
     const workbench = this.#snapshot.workbench
@@ -6659,7 +6668,7 @@ export class AppStore {
     if (workbench.navigation.current.kind !== 'work' || (owner && owner !== fixedSubject(workbench.main))) {
       // Retained native layers keep their layout box offscreen. An agent
       // can select its driven tab without changing the person's destination.
-      this.#patchBrowser(pane.id, view => view.active === view.driven ? view : { ...view, active: view.driven })
+      this.#patchBrowser(pane.id, front)
       return
     }
     this.revealView(pane.id)
@@ -6675,7 +6684,7 @@ export class AppStore {
     if (zoom && !areaVisibleIn(this.#snapshot.workbench, areaOfMount(this.#snapshot.workbench, pane.id))) {
       this.unzoomPanel()
     }
-    this.#patchBrowser(pane.id, (view) => (view.active === view.driven ? view : { ...view, active: view.driven }))
+    this.#patchBrowser(pane.id, front)
   }
 
   /** Records where a tab is now, so the layout restores there. */

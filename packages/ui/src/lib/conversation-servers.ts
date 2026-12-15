@@ -50,6 +50,28 @@ export const lastPrintedLine = (output: string): string => {
   return last.length > LAST_LINE_CHARS ? `${last.slice(0, LAST_LINE_CHARS - 1)}…` : last
 }
 
+/**
+ * The address a serve command names on its own line, for a server whose
+ * printed address is not in hand — a runtime that carries no output while a
+ * task runs, or a tail cut after the ready line. Only an explicit port
+ * (`--port 4178`, `--port=4178`, `python -m http.server 8000`) counts, and
+ * only on a loopback or all-interfaces host: a port the command never named
+ * would be a guess.
+ */
+export const commandLocalUrl = (command: string): string | null => {
+  const text = sanitizeText(command)
+  const port = /(?:^|\s)--port(?:=|\s+)(\d{2,5})(?=\s|$)/.exec(text)?.[1]
+    ?? /(?:^|\s)python[\d.]*\s+-m\s+http\.server\s+(\d{2,5})(?=\s|$)/.exec(text)?.[1]
+  if (!port || Number(port) > 65535) return null
+  // A bare `--host` (the next word a flag) means every interface, as `0.0.0.0` does.
+  const given = /(?:^|\s)--(?:host|bind)(?:=|\s+)(\S+)/.exec(text)?.[1]
+  const host = given === undefined || given.startsWith('-') ? null : given
+  const everywhere = host === null || host === '0.0.0.0' || host === '::' || host === '[::]'
+  if (everywhere) return `http://localhost:${port}/`
+  if (host === '::1' || host === '[::1]') return `http://[::1]:${port}/`
+  return host === 'localhost' || /^127\.\d+\.\d+\.\d+$/.test(host) ? `http://${host}:${port}/` : null
+}
+
 /** A projection of the agent's registry only; never an OS process or port scan. */
 export const conversationServers = (tasks: readonly BackgroundTask[]): readonly { task: BackgroundTask; urls: readonly string[] }[] => tasks.flatMap(task => {
   if (task.state !== 'running' || task.kind !== 'command' || !task.command) return []
@@ -63,5 +85,8 @@ export const conversationServers = (tasks: readonly BackgroundTask[]): readonly 
   // A known serve command can be shown before its first ready message. The
   // registry's live state is the only liveness evidence; no port is invented.
   const serving = /(?:^|\s)(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|serve|start)(?:\s|$)|vite(?:\s|$)|(?:next|nuxt)\s+dev(?:\s|$)|python[\d.]*\s+-m\s+http\.server(?:\s|$))/.test(task.command)
+  // Nothing printed yet (or cut away): the port the command itself names.
+  const named = urls.size ? null : commandLocalUrl(task.command)
+  if (named) urls.add(named)
   return urls.size || serving ? [{ task, urls: [...urls] }] : []
 })

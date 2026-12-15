@@ -108,28 +108,49 @@ describe('the browser pane', () => {
   })
 
   /** This is the invariant an agent's turn depends on. */
-  it('sends an agent’s page to the driven tab and brings it to the front', () => {
+  it('sends an agent’s page to the driven tab and leaves the person on the tab they chose', () => {
     store.openBrowser('http://localhost:3000/')
     const first = browser()
     const agentTab = first.view.driven
     // The person opens a tab of their own and reads it.
     store.newBrowserTab(first.id, 'https://docs.test/')
-    expect(browser().view.active).not.toBe(agentTab)
+    const personTab = browser().view.active
+    expect(personTab).not.toBe(agentTab)
     expect(browser().view.driven).toBe(agentTab)
 
-    // The agent navigates. Its own tab moves, and comes to the front.
-    store.openBrowser('http://localhost:3000/game')
+    // The agent navigates. Its own tab moves; the person's stays in front.
+    store.openBrowser('http://localhost:3000/game', { driven: true })
     const after = browser().view
-    expect(after.active).toBe(agentTab)
+    expect(after.active).toBe(personTab)
     expect(drivenBrowserTab(after).url).toBe('http://localhost:3000/game')
     // The person's tab is untouched.
     expect(after.tabs.find((tab) => tab.id !== agentTab)?.url).toBe('https://docs.test/')
+
+    // A page the person asks for shows, in the driven tab as always.
+    store.openBrowser('http://localhost:3000/scores')
+    expect(browser().view.active).toBe(agentTab)
   })
 
-  it('brings the driven tab forward on request, and does nothing when it is already there', () => {
+  it('keeps the person on their own tab while the agent drives another', () => {
     store.openBrowser('http://localhost:3000/')
     const { id, view } = browser()
-    store.newBrowserTab(id, 'https://docs.test/')
+    store.newBrowserTab(id, 'about:blank')
+    const personTab = browser().view.active
+    const before = browser().view
+    store.focusDrivenBrowserTab()
+    // Same object: the agent's commands neither move the selection nor churn the layout.
+    expect(browser().view).toBe(before)
+    expect(browser().view.active).toBe(personTab)
+    // A hand-off is the agent's page for the person to use: that one comes forward.
+    store.focusDrivenBrowserTab(null, { force: true })
+    expect(browser().view.active).toBe(view.driven)
+  })
+
+  it('brings the driven tab forward in a browser that is the agent’s own, and does nothing when it is already there', () => {
+    store.openBrowser('http://localhost:3000/', { driven: true })
+    const { id, view } = browser()
+    store.newBrowserTab(id, 'http://localhost:3000/popup', { fromPage: true })
+    expect(browser().view.active).not.toBe(view.driven)
     store.focusDrivenBrowserTab()
     expect(browser().view.active).toBe(view.driven)
     const before = browser().view
@@ -476,7 +497,7 @@ it('an explicit browser reveal returns to its recorded Team and keeps its driven
   const after = viewAt(store.getSnapshot().workbench, id) as BrowserView
   expect(after.tabs).toEqual(before.tabs)
   expect(after.driven).toBe(before.driven)
-  expect(after.active).toBe(before.driven)
+  expect(after.active).toBe(before.active)
 })
 
 it('opening the default browser from another Team reuses its resource and reveals its recorded owner', () => {
@@ -496,7 +517,7 @@ it('opening the default browser from another Team reuses its resource and reveal
   expect(workbench.frameTools['team:fixture-b']).toEqual(otherIntent)
   store.focusDrivenBrowserTab()
   expect(browser().view.tabs).toEqual(before.tabs)
-  expect(browser().view.active).toBe(before.driven)
+  expect(browser().view.active).toBe(before.active)
 })
 
 it('recorded Browser reveal restores the current remembered Team page and tile payload', () => {
@@ -569,7 +590,7 @@ for (const page of [false, true]) it(`agent-driven browser commands preserve the
   expect(store.getSnapshot().workbench.main).toBe(before.main)
   expect(store.getSnapshot().workbench.navigation).toBe(before.navigation)
   expect(store.getSnapshot().workbench.focus).toBe(before.focus)
-  expect((viewAt(store.getSnapshot().workbench, first.mounted.id) as BrowserView).active).toBe(beforeBrowser.driven)
+  expect((viewAt(store.getSnapshot().workbench, first.mounted.id) as BrowserView).active).toBe(beforeBrowser.active)
 })
 
 it('an agent reopening its retained browser does not replace another work destination', () => {

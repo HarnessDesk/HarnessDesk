@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { BackgroundTask } from '@harnessdesk/protocol'
-import { conversationServers, firstLocalUrl } from './conversation-servers'
+import { commandLocalUrl, conversationServers, firstLocalUrl } from './conversation-servers'
 
 const task = (extra: Partial<BackgroundTask> = {}): BackgroundTask => ({ id: 'owned', label: 'Serve app', kind: 'command', state: 'running', stoppable: true, command: 'pnpm dev', ...extra })
 it('offers only running command tasks with a server command or a printed loopback URL', () => {
@@ -24,4 +24,19 @@ it('reads the first loopback address a dev server printed, once it is printed wh
   expect(firstLocalUrl('  Local: https://evil.com/localhost:80\n')).toBeNull()
   expect(firstLocalUrl('open https://evil.com/?next=127.0.0.1:8080 now\n')).toBeNull()
   expect(firstLocalUrl('(http://[::1]:5734/)\n')).toBe('http://[::1]:5734/')
+})
+it('reads the address a serve command names when none was printed', () => {
+  // The runtime carried no output while the server ran: the command's own port opens it.
+  const command = 'npm exec -- vite preview --host 127.0.0.1 --port 4178 --strictPort'
+  expect(conversationServers([task({ command })])[0]?.urls).toEqual(['http://127.0.0.1:4178/'])
+  // A printed address wins over the one the command names.
+  expect(conversationServers([task({ command, output: 'Local: http://127.0.0.1:4179/\n' })])[0]?.urls).toEqual(['http://127.0.0.1:4179/'])
+  expect(commandLocalUrl('vite --port=5174')).toBe('http://localhost:5174/')
+  expect(commandLocalUrl('vite --host --port 5174')).toBe('http://localhost:5174/')
+  expect(commandLocalUrl('next dev --host 0.0.0.0 --port 3001')).toBe('http://localhost:3001/')
+  expect(commandLocalUrl('python3 -m http.server 8000')).toBe('http://localhost:8000/')
+  // No named port is no address, and nothing off this machine is ever one.
+  expect(commandLocalUrl('pnpm dev')).toBeNull()
+  expect(commandLocalUrl('vite --host 192.168.1.20 --port 5173')).toBeNull()
+  expect(commandLocalUrl('vite --port 99999')).toBeNull()
 })

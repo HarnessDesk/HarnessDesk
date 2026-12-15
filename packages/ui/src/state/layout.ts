@@ -112,6 +112,17 @@ export interface BrowserView {
 /** Marks a browser as the person's. The same object when it already is. */
 export const claimBrowser = (view: BrowserView): BrowserView => (view.person ? view : { ...view, person: true })
 
+/**
+ * Puts the driven tab on screen for the agent — unless the person has a tab
+ * of their own in front. Their selection is theirs: the agent keeps working
+ * in its own tab, which paints behind theirs and carries its badge, rather
+ * than snapping the strip back under their cursor. `force` is for the one
+ * case the agent's page is the point of looking: a hand-off to the person.
+ * The same object when nothing changes.
+ */
+export const frontDrivenTab = (view: BrowserView, force = false): BrowserView =>
+  view.active === view.driven || (!force && view.person) ? view : { ...view, active: view.driven }
+
 export const BLANK = 'about:blank'
 
 export const TEAM_FRAME_PAGES = ['overview', 'run', 'board', 'room', 'findings', 'runs', 'receipt'] as const

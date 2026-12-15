@@ -31,7 +31,9 @@ test('profile switching, close and reopen preserve independent tab sets and the 
   expect(a.id).not.toBe(b.id)
   store.newBrowserTab(a.id, 'https://example.com/a2')
   store.focusDrivenBrowserTab('lane-a')
-  expect(locate(store, 'lane-a')!.view.active).toBe(a.view.driven)
+  // The person's new tab stays in front; the agent drives its own behind it.
+  expect(locate(store, 'lane-a')!.view.active).not.toBe(a.view.driven)
+  expect(locate(store, 'lane-a')!.view.driven).toBe(a.view.driven)
   store.closeBrowser('lane-b')
   expect(locate(store, 'lane-b')).toBeNull()
   expect(locate(store, 'lane-a')!.view.tabs).toHaveLength(2)

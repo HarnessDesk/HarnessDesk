@@ -317,7 +317,11 @@ const ToolPaneStage = ({
  * Its ground is the one a web page assumes when it paints none of its own —
  * white, whatever the app's theme (`--hd-external-canvas`) — because a page
  * with no background of its own set in dark ink on the app's dark card is a
- * page nobody can read. `framed` gives it the device's corner and hairline.
+ * page nobody can read. `framed` gives it the device's corner and hairline,
+ * and holds it at the size the caller sets: a flex item that may shrink was
+ * squeezed to the pane's width while keeping the device's height, so a
+ * 1280 × 800 desktop rendered as a narrow portrait page in its compact
+ * layout. The caller scales the whole box down to fit instead.
  * `as="webview"` is Electron's guest tag, which JSX has no type for; the
  * attributes it takes (`partition`, `allowpopups`, `useragent`) pass through.
  */
@@ -339,7 +343,9 @@ const ToolPaneGuest = ({
     'data-slot': 'tool-pane-guest',
     ...(framed ? { 'data-framed': '' } : {}),
     className: cn(
-      as === 'img' ? 'min-h-0 max-h-full max-w-full object-contain' : 'size-full flex-1 border-0 bg-(--hd-external-canvas)',
+      as === 'img' ? 'min-h-0 max-h-full max-w-full object-contain'
+        : framed ? 'flex-none border-0 bg-(--hd-external-canvas)'
+        : 'size-full flex-1 border-0 bg-(--hd-external-canvas)',
       framed && 'rounded-(--hd-radius-sm) shadow-(--hd-hairline)',
       className,
     ),

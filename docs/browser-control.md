@@ -254,17 +254,23 @@ apart, and the failure is not theoretical: Chromium suspends timers and stops
 rasterising a `<webview>` that is not on screen, so a tool that screenshots a
 hidden tab gets a frozen or blank frame.
 
-So the rule is kept rather than dropped:
+So the agent's tab is named, and it keeps painting:
 
-> **The driven tab is a named tab, and acting on it brings it to the front.**
+> **The driven tab is a named tab. The agent works in it without taking the
+> person's selection.**
 
-One tab carries a `driven` mark (a dot on its tab, `Browser tools drive this tab`
-in its menu). `browser_open` navigates *that* tab and makes it active; before any
-tool command the shell asks the pane to front it. You can browse in the other
-tabs all you like — the next tool call snaps back to the agent's page, which is
-both correct for the agent and honest for you, because you see it happen.
-Closing the driven tab moves the mark to its neighbour; there is always exactly
-one.
+One tab carries a `driven` mark (its agent's chip on the tab, `Browser tools
+drive this tab` in its menu); the chip's light pulses while a turn is acting
+there. `browser_open` navigates *that* tab. While the browser is the agent's
+own — nobody has selected, added or typed into a tab — the tab comes to the
+front before each tool command, as it always did. Once you have a tab of your
+own in front, it stays in front: the driven tab is laid out and painting
+*behind* yours (`data-driven`: visible, under the active page, out of the
+pointer's reach), so its screenshots stay live and nothing snaps away under
+your cursor. A hand-off is the one exception — the agent's page is the one you
+are asked to use, so it comes forward. A page you open yourself (the globe, a
+link) goes to the driven tab and shows it. Closing the driven tab moves the
+mark to its neighbour; there is always exactly one.
 
 The alternative — driving whichever tab happens to be active — was rejected: it
 makes an agent's turn depend on where your attention was three seconds ago.

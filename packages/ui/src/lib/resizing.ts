@@ -17,7 +17,9 @@
  *                  behind — which is what a resize that felt like treacle was.
  *   Selection      A pointer dragged across a transcript selects it: the
  *                  cursor becomes a caret, text turns blue, and letting go
- *                  leaves a selection nobody asked for.
+ *                  leaves a selection nobody asked for. A selection the press
+ *                  itself began, or one left from before, is cleared when the
+ *                  drag starts, as a press anywhere else would clear it.
  *   Guest frames   An `<iframe>` and Electron's `<webview>` hit-test in their
  *                  own process, and pointer capture does not reach in there.
  *                  A seam dragged over the browser pane stopped getting moves
@@ -49,7 +51,9 @@ let depth = 0
 /** Marks the window as mid-resize, and says which way the pointer is going. */
 export const beginResize = (orientation: 'vertical' | 'horizontal'): void => {
   depth += 1
-  if (depth === 1) document.documentElement.setAttribute(FLAG, orientation)
+  if (depth !== 1) return
+  document.documentElement.setAttribute(FLAG, orientation)
+  document.getSelection()?.removeAllRanges()
 }
 
 /**

@@ -81,8 +81,16 @@
 
 .tabPage[data-active] {
   z-index: 1;
-  visibility: visible;
   pointer-events: auto;
+}
+
+/* The agent's tab while the person reads another is visible too: laid out
+   and painting, so its screenshots are live, but under the person's tab
+   (z-index 0, no pointer events) and out of reach. The active page covers
+   it: its stage, guest and empty state are all opaque. */
+.tabPage[data-active],
+.tabPage[data-driven] {
+  visibility: visible;
 }
 
 .annotateTool {

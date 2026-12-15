@@ -98,6 +98,38 @@ describe('the overlay, as source', () => {
     expect(window.eval(ANNOTATE_ALIVE)).toBe(false)
   })
 
+  it('opens the comment field above a mark near the bottom edge, inside the window', () => {
+    const height = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 })
+    // A page can size its root past the window; what is visible is the window.
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 900 })
+    try {
+      window.eval(ANNOTATE_SOURCE)
+      window.eval(annotateCall('setMode', 'comment'))
+      const layer = [...document.body.children].find((node) => node.hasAttribute('data-hd-annotate')) as HTMLElement
+      const at = (type: string, x: number, y: number) =>
+        layer.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+      // A region dragged just above the bottom edge: no room below for the field.
+      at('mousedown', 40, 556)
+      at('mouseup', 160, 590)
+      const field = document.querySelector<HTMLInputElement>('input[placeholder="Add a comment…"]')!
+      const bubble = field.parentElement!
+      expect(bubble.style.display).toBe('flex')
+      const top = parseFloat(bubble.style.top)
+      expect(top).toBeLessThan(556)
+      expect(top).toBeGreaterThanOrEqual(8)
+      // A region with room under it still gets the field below.
+      window.eval(annotateCall('clear'))
+      at('mousedown', 40, 100)
+      at('mouseup', 160, 140)
+      expect(parseFloat(bubble.style.top)).toBe(148)
+    } finally {
+      window.eval(annotateCall('stop'))
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
+      delete (document.documentElement as unknown as Record<string, unknown>)['clientHeight']
+    }
+  })
+
   it('reaches for nothing this module holds', () => {
     // It is stringified, so anything it did not bring with it is a reference
     // to nothing once it lands in the guest. Read the identifiers, not the

@@ -495,6 +495,31 @@ describe('a draft belongs to its conversation, not to the composer drawing it', 
   })
 })
 
+describe('the image reload warning belongs to the draft, not to the message sent', () => {
+  it('goes once the message carrying the image has been sent', async () => {
+    const seeing = { ...runtime, capabilities: { imageInput: true } as RuntimeInfo['capabilities'] }
+    currentSnapshot = { ...snapshot, runtimes: [seeing] }
+    draftsOf(store).setLive(one, {
+      text: 'the HUD overlaps here',
+      attachments: [{ id: 'shot', name: 'page.png', path: 'data:image/png;base64,abc123', kind: 'image' }],
+    })
+    draw(one)
+    expect(container.textContent).toContain('Image not saved for reload.')
+
+    act(() => {
+      textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    await act(async () => {})
+    expect(store.queue).toHaveBeenCalledTimes(1)
+    await act(async () => { settle(true) })
+
+    expect(textarea().value).toBe('')
+    expect(container.textContent).not.toContain('Image not saved for reload.')
+    // Nor is the empty draft left marked, which a reload would warn about again.
+    expect(draftsOf(store).live(one)?.imagesWillBeLostOnReload).not.toBe(true)
+  })
+})
+
 describe('a message whose send fails goes back to the conversation it was written for', () => {
   const send = (): void => {
     act(() => {

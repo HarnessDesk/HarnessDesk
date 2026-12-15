@@ -30,7 +30,9 @@ export const useFrontBrowserHandoffs = (
       if (fronted.current.has(id)) continue
       fronted.current.add(id)
       const { runtime, id: session } = splitSessionKey(key)
-      store.focusDrivenBrowserTab(sessionBrowserProfile(runtime, session))
+      // The agent's page is the one to use, so it comes forward even over a
+      // tab the person chose.
+      store.focusDrivenBrowserTab(sessionBrowserProfile(runtime, session), { force: true })
     }
   }, [handoffs, inPane, store])
 }

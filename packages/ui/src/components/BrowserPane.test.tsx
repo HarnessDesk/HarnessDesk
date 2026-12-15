@@ -368,6 +368,18 @@ describe('BrowserPane', () => {
     expect(pages().filter((page) => page.getAttribute('aria-hidden') === 'true')).toHaveLength(1)
   })
 
+  it('keeps the agent’s tab painting behind the person’s, without selecting it', () => {
+    // `addBrowserTab` shows the new tab; the first stays the driven one.
+    const view = addBrowserTab(browserView('https://a.test/'), 'https://b.test/')
+    mount(view)
+    const [agent, person] = pages()
+    expect(person!.hasAttribute('data-active')).toBe(true)
+    expect(agent!.hasAttribute('data-active')).toBe(false)
+    expect(agent!.hasAttribute('data-driven')).toBe(true)
+    expect(agent!.getAttribute('aria-hidden')).toBe('true')
+    expect(person!.hasAttribute('data-driven')).toBe(false)
+  })
+
   it('marks the tab the browser tools drive, and only that one', () => {
     const view = addBrowserTab(browserView('https://a.test/'), 'https://b.test/')
     const base = storeOf()
@@ -399,6 +411,16 @@ describe('BrowserPane', () => {
     expect(container.textContent).toContain('Click at a point in the page')
     expect(container.textContent).toContain('Being driven')
     expect(container.textContent).not.toContain('browser_click')
+  })
+
+  it('keeps the activity to one line, with the whole of it on hover', () => {
+    mount(browserView('https://a.test/'), drivingStore('browser_click'))
+    const activity = container.querySelector<HTMLElement>('[data-slot="tool-pane-activity"]')!
+    const line = activity.querySelector<HTMLElement>('[data-slot="text"]')!
+    expect(line.className).toContain('truncate')
+    expect(line.textContent).toMatch(/^\S.* · Click at a point in the page/)
+    // The whole description and the step live in the hover text, not in a second line.
+    expect(activity.title).toMatch(/^Click at a point in the page.*\n\S.* — step \d+ of this turn$/)
   })
 
   it('recognises the same tool under the name another agent gives it', () => {

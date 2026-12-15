@@ -109,6 +109,10 @@ const ResizeHandle = ({
       aria-valuemin={Math.round(min * 100)}
       aria-valuemax={Math.round(max * 100)}
       onKeyDown={onKeyDown}
+      /* A press on the seam is a grab, never the start of a text selection:
+         left to its default, a mousedown at the seam's edge anchored a
+         selection that the drag then dragged across the transcript. */
+      onMouseDown={(event) => event.preventDefault()}
       className={cn(
         'group/resize relative flex shrink-0 items-center justify-center',
         /* A line seam is invisible at rest unless its frame gives it ink

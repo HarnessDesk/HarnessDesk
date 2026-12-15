@@ -429,12 +429,28 @@ function overlay(): void {
     field.value = ''
   }
 
+  /*
+    The field opens under what it is about, or above it when there is no room
+    below, and always whole inside what the person can see. It measures itself
+    (it is shown first) and the visible window rather than the root element,
+    which a page can size past the window: near the bottom edge the field used
+    to drop below the pane and sit on the very thing being commented on.
+  */
   const openBubble = (at: { left: number; top: number; width: number; height: number }): void => {
     bubble.style.display = 'flex'
-    const size = viewport()
-    const width = 300
-    bubble.style.left = Math.max(8, Math.min(at.left, size.width - width - 8)) + 'px'
-    bubble.style.top = Math.max(8, Math.min(at.top + at.height + 8, size.height - 52)) + 'px'
+    const root = document.documentElement
+    const seen = {
+      width: Math.min(window.innerWidth || Infinity, root.clientWidth || Infinity),
+      height: Math.min(window.innerHeight || Infinity, root.clientHeight || Infinity),
+    }
+    const width = bubble.offsetWidth || 300
+    const height = bubble.offsetHeight || 40
+    const gap = 8
+    const below = at.top + at.height + gap
+    const above = at.top - height - gap
+    const top = below + height + gap <= seen.height ? below : above >= gap ? above : seen.height - height - gap
+    bubble.style.left = Math.max(gap, Math.min(at.left, seen.width - width - gap)) + 'px'
+    bubble.style.top = Math.max(gap, Math.min(top, seen.height - height - gap)) + 'px'
     field.focus()
   }
 

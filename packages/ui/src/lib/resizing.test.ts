@@ -91,3 +91,20 @@ it('two begins and one end leave nothing suppressed once the pointers are gone (
   expect(flag()).toBeNull()
   seam.remove()
 })
+
+it('clears a text selection when a drag starts, and keeps none from forming', () => {
+  const text = document.body.appendChild(document.createElement('p'))
+  text.textContent = 'The flight tests pass for lantern scoring.'
+  const range = document.createRange()
+  range.selectNodeContents(text)
+  document.getSelection()!.addRange(range)
+  expect(document.getSelection()!.toString()).not.toBe('')
+  beginResize('vertical')
+  try {
+    expect(document.getSelection()!.toString()).toBe('')
+    expect(flag()).toBe('vertical')
+  } finally {
+    endResize()
+    text.remove()
+  }
+})

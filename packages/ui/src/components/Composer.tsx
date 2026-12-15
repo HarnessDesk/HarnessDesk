@@ -940,6 +940,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       if (mounted.current && draftOf.current === key) {
         setText('')
         setAttachments([])
+        // The image went with the message: nothing is left to lose on reload.
+        setImageReloadWarning(false)
         setTrigger({ kind: 'none' })
       }
     }
