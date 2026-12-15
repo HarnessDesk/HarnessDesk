@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { focusComposer, handOverToComposer } from './compose'
+import { focusComposer, handOverToComposer, joinBlock } from './compose'
 
 describe('handing a message to the composer', () => {
   it('is acknowledged the moment a composer is listening', async () => {
@@ -79,4 +79,11 @@ describe('going back to the message box (⌘J)', () => {
     expect(focusComposer(null)).toBe(false)
     document.body.innerHTML = ''
   })
+})
+
+it('joins a block after a blank line however the draft ends', () => {
+  expect(joinBlock('', '> a\n\n')).toBe('> a\n\n')
+  expect(joinBlock('hi', '> a\n\n')).toBe('hi\n\n> a\n\n')
+  expect(joinBlock('hi\n', '> a\n\n')).toBe('hi\n\n> a\n\n')
+  expect(joinBlock('hi\n\n', '> a\n\n')).toBe('hi\n\n> a\n\n')
 })

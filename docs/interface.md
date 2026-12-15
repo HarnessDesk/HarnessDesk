@@ -229,6 +229,15 @@ unsaved file offers **Compare**, **Reload** and **Keep mine**. Closing a dirty
 tab asks **Save**, **Don't save** or **Cancel**. **Minimap**, off initially,
 is an editor setting in Settings › Appearance.
 
+Selecting text inside an answer, or one of your own messages, in a conversation
+offers the same **Quote in message ⌘L**. It adds the selection to that
+conversation's draft as a Markdown blockquote after a blank line, whatever the
+draft already holds, and leaves the cursor at its end. The words are plain text
+with zero-width and control characters removed, and a long selection is kept
+whole. A selection that is empty or reaches outside the messages offers nothing,
+and Escape dismisses the action. In a pane showing several conversations the
+quote goes to the one the selection is in.
+
 The right panel adds **Conversation** first in its tool row and selects it
 on entry, with the same transcript and composer. Details, Changes, Activity
 and Browser continue to follow that conversation. The conversation title in
