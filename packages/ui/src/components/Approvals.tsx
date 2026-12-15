@@ -642,6 +642,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
             />}
             {imageInput && imageAttachments.dragging && <ImageAttachmentDropHint inline acceptsImages agentName={runtime.presentation.name} />}
             <ImageAttachmentTiles
+              flush
               images={images}
               acceptsImages={imageInput}
               agentName={runtime.presentation.name}
@@ -649,7 +650,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               onRemove={id => answerDraft.updateAttachments(current => current.filter(entry => entry.id !== id))}
             />
             {files.length > 0 && (
-              <ComposerChips>
+              <ComposerChips className="px-0">
                 {files.map(file => {
                   const name = sanitizeText(file.name)
                   return (
