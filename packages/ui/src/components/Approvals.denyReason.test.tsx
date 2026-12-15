@@ -116,12 +116,15 @@ it('offers the action only where the approval has a deny option', () => {
   expect(reasonButton()).toBeUndefined()
 })
 
-it('denies, then queues the reason as the person\'s own words, once', async () => {
-  const store = mount(command)
+it('denies, then queues the reason as the person\'s own words, once, only after the deny resolves', async () => {
+  let resolve!: (value: { ok: boolean }) => void
+  const store = mount(command, () => new Promise(done => { resolve = done }))
   reveal()
   type('  run only npm run build  ')
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenCalledTimes(1)
+  expect(store.queue).not.toHaveBeenCalled()
+  await act(async () => { resolve({ ok: true }) })
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
   expect(store.queue).toHaveBeenCalledTimes(1)
   expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: run only npm run build' }], KEY)
@@ -184,4 +187,37 @@ it('keeps the reason for the person when it could not be queued', async () => {
   type('use the cache')
   await key('Enter')
   expect(store.addRecoverableDraft).toHaveBeenCalledWith(KEY, expect.objectContaining({ text: 'I declined that: use the cache' }))
+})
+
+it('sends the reason once when Enter arrives twice', async () => {
+  const store = mount(command)
+  reveal()
+  type('once')
+  const input = field()!
+  await act(async () => {
+    for (let press = 0; press < 2; press++) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  expect(store.respondToApproval).toHaveBeenCalledTimes(1)
+  expect(store.queue).toHaveBeenCalledTimes(1)
+})
+
+it('lets a failed deny be tried again with its reason', async () => {
+  const store = mount(command, async () => ({ ok: false }))
+  reveal()
+  type('first try')
+  await key('Enter')
+  expect(store.queue).not.toHaveBeenCalled()
+  store.respondToApproval.mockResolvedValueOnce({ ok: true })
+  reveal()
+  type('second try')
+  await key('Enter')
+  expect(store.respondToApproval).toHaveBeenCalledTimes(2)
+  expect(store.queue).toHaveBeenCalledTimes(1)
+  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: second try' }], KEY)
+})
+
+it('still denies on Escape when the reason field is not open', async () => {
+  const store = mount(command)
+  await key('Escape', window)
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
 })

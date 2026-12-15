@@ -451,7 +451,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     if (!store.getSnapshot().approvals.some(entry => entry.key === key && entry.approval.id === approval.id)) return
     reasonSent.current = approval.id
     const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: denyOption.id })
-    if (result?.ok !== true) return
+    if (result?.ok !== true) { reasonSent.current = null; return }
     const content = [{ type: 'text' as const, text: `I declined that: ${text}` }]
     const delivered = await store.queue(content, key)
     // A message that went nowhere is not lost: it waits to be restored.
@@ -520,7 +520,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               ref={reasonField}
               data-slot="approval-deny-reason"
               aria-label="Why you are denying this"
-              placeholder="Why not? Enter sends it, Escape cancels"
+              placeholder="Why not?"
               maxLength={TYPED_ANSWER_MAX}
               spellCheck
               value={reason}
