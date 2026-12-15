@@ -7,7 +7,7 @@ import type { AgentEntry, FlowEntry, FlowExecution, FlowPreview, FrontDoorPrevie
 
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
-import { FrontDoor } from './FrontDoor'
+import { askedPair, FrontDoor } from './FrontDoor'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
 import { canvasDOM } from '../test/flow-canvas-dom'
 
@@ -322,6 +322,61 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   await settle()
   expect(asked.at(-1)).toEqual([])
   expect(document.body.textContent).toContain(question)
+})
+
+// 2026-12-15: an edit that keeps both sides' agents kept bringing the question back and disabling Start.
+it('keeps the answer through an edit that leaves the asked pair of agents as they were', async () => {
+  const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
+  const policy = TEAM_START_POLICIES['fix-and-review']
+  const question = 'Does the agent on the reviewer step run a model from a different company?'
+  const store = new AppStore('ws://localhost:0/')
+  const asked: (readonly string[] | undefined)[] = []
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('fix-and-review', 'Write and review')], 'agent/list': () => [], 'flow/source': () => JSON.stringify(policy),
+    'authoring/shape/render': params => ({ source: JSON.stringify((params as { policy: unknown }).policy), issues: [] }),
+    'authoring/start/preview': params => {
+      const input = params as { source: string; independent?: readonly string[] }
+      asked.push(input.independent)
+      const base = emptyFlow(input.independent?.includes('reviewer') ? 'token' : null)
+      const flow = { ...base, compiled: { ...base.compiled, document: { format: 'agents' as const, flow: JSON.parse(input.source) } },
+        problems: input.independent?.includes('reviewer') ? [] : [{ level: 'error' as const, at: 'roles.reviewer', text: question, confirm: { kind: 'independent' as const, role: 'reviewer' } }] }
+      return previewOf(flow, { source: input.source })
+    },
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Write and review').click())
+  await settle()
+  expect(document.body.textContent).toContain(question)
+  await act(async () => button('Yes, a different kind').click())
+  await settle()
+  expect(document.body.textContent).not.toContain(question)
+  // An edit on the same agents — here the review rounds — keeps the answer.
+  await act(async () => button('Details').click())
+  const before = asked.length
+  await act(async () => [...document.body.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent === '2')!.click())
+  await settle()
+  await settle()
+  expect(asked.length).toBeGreaterThan(before)
+  expect(asked.at(-1)).toEqual(['reviewer'])
+  expect(document.body.textContent).not.toContain(question)
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('token')
+})
+
+it('reads the asked pair by each side\'s agent, never its model or effort', async () => {
+  const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
+  const policy = TEAM_START_POLICIES['fix-and-review'] as import('@harnessdesk/protocol').FlowPolicy
+  const seat = (id: string, seats: readonly { runtime: string; model?: string; effort?: string }[]) => ({
+    ...policy, roles: policy.roles.map(role => role.id === id && role.kind === 'agent' ? { ...role, seats } : role) })
+  // The step the reviewer answers about, read from the shipped Flow rather than named here.
+  const reviewer = policy.roles.find(role => role.id === 'reviewer')
+  const other = reviewer?.kind === 'agent' ? reviewer.independentOf[0]! : ''
+  expect(other).not.toBe('')
+  const writer = seat(other, [{ runtime: 'alpha' }])
+  expect(askedPair(seat(other, [{ runtime: 'alpha', model: 'large', effort: 'high' }]), 'reviewer')).toBe(askedPair(writer, 'reviewer'))
+  expect(askedPair(seat(other, [{ runtime: 'beta' }]), 'reviewer')).not.toBe(askedPair(writer, 'reviewer'))
+  expect(askedPair({ ...writer, roles: writer.roles.map(role => role.id === 'reviewer' && role.kind === 'agent' ? { ...role, seats: [{ runtime: 'gamma' }] } : role) }, 'reviewer'))
+    .not.toBe(askedPair(writer, 'reviewer'))
 })
 
 it('reports a selected Flow as reading until delayed source resolves to its actual graph', async () => {

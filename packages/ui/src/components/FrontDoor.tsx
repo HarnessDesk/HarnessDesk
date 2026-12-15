@@ -59,6 +59,21 @@ const EMPTY_ROSTER: ReadonlyMap<string, AgentEntry> = new Map()
 const choiceKey = (entry: Chosen): string => JSON.stringify([entry.kind, entry.origin, entry.id])
 
 /**
+ * The agents an independence answer was about: the role's own and those of the steps it must be independent
+ * of, by runtime alone. A model or effort is not part of it — the question is which company runs the model
+ * behind each side, which this side of the wire cannot read, and an edit that keeps each side's agent keeps
+ * the pair it was answered for. An automatic seat counts as itself, so choosing an agent for it asks again.
+ */
+export const askedPair = (policy: FlowPolicy, roleId: string): string => {
+  const role = policy.roles.find(one => one.id === roleId)
+  const ids = role?.kind === 'agent' ? [role.id, ...role.independentOf] : [roleId]
+  return JSON.stringify(ids.map(id => {
+    const one = policy.roles.find(candidate => candidate.id === id)
+    return one?.kind === 'agent' ? one.seats.map(seat => seat.runtime) : []
+  }))
+}
+
+/**
  * A shape whose own `layout.frontDoor.contexts` names starts and excludes
  * this one refuses it the moment it is chosen (`previewStart`'s own check) —
  * so it is left off a context-specific list rather than shown only to error
@@ -179,6 +194,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   }, [startProblem])
   const sequence = useRef(0)
   const initialTried = useRef(false)
+  /** Each answered role and the pair of agents it was answered about (`askedPair`). */
+  const answered = useRef(new Map<string, string>())
 
   // The one open request this dialog is for. Closing — an unmount, same as
   // choosing a different shape mid-flight elsewhere — retires whatever
@@ -257,6 +274,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       // shape's `flow/source` is still in flight — the gap a plain
       // `previewFrontDoor` call (which only clears on its own call) leaves
       // open until this shape's request is actually sent.
+      answered.current.clear()
       store.openFrontDoor(context, goal)
       setChosen(entry)
       setSource('')
@@ -411,9 +429,15 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   /** Every refusal is a question the person can answer here, so it reads as one, not as a failure. */
   const onlyAsks = errors.length > 0 && errors.every(one => one.confirm?.kind === 'independent')
   const confirmIndependent = (role: string): void => {
+    const policy = compiled?.format === 'agents' ? compiled.flow : null
+    if (policy) answered.current.set(role, askedPair(policy, role))
     store.confirmFrontDoorIndependent(role)
     void runPreview(source, vars)
   }
+  /* The question is about the agents on the two sides of a review, so its answer stands while they do: a model
+     or effort change on the same agents kept bringing it back, disabling Start and moving the roles below
+     (2026-12-15). It is not asked while a shape is first being set up, before its defaults are in. */
+  const asksShown = !initializingChoice
   /* The catalogue already holds a saved Flow's steps, so its graph shows at
      once; the host's preview, which reads every agent's account and models,
      replaces it when it answers (blind test, round 10: seconds of "Reading Flow…"). */
@@ -449,6 +473,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     if (chosen && source) drafts.current.set(choiceKey(chosen), { source, vars, template: templates.current })
     sequence.current += 1
     policySequence.current += 1
+    answered.current.clear()
     store.openFrontDoor(context, goal)
     setChosen(null)
     setPlainTeam(true)
@@ -462,7 +487,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const editPolicy = async (policy: FlowPolicy, nextVars = vars): Promise<void> => {
     const mine = ++sequence.current
     const renderMine = ++policySequence.current
-    store.openFrontDoor(context, goal)
+    for (const [role, pair] of answered.current) if (askedPair(policy, role) !== pair) answered.current.delete(role)
+    store.openFrontDoor(context, goal, [...answered.current.keys()])
     setPolicyPending(true)
     setProblem(null)
     if (flow) setDisplayPreview({ ...(preview ?? displayPreview)!, flow: { ...flow, compiled: { ...flow.compiled, document: { format: 'agents', flow: policy } } } })
@@ -749,7 +775,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </Rows></section>}
           {problem && failure(problem)}
           {/* Refusals sit over the plan they are about, never under its graph. */}
-          {errors.length > 0 && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul></Banner>}
+          {errors.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(errors.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{errors.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             details: <>

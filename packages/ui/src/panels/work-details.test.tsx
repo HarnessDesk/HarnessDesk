@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { itemId, NO_LIMITS, sessionKey, turnId, type Session } from '@harnessdesk/protocol'
 import { StoreProvider, PaneProvider } from '../state/context'
 import { previewStore, PREVIEW_SESSION_KEY } from '../preview/harness'
-import { ConversationDetails, WORKTREE_TITLE } from './work-details'
+import { ConversationDetails, NEW_WORKTREE_TITLE, WORKTREE_TITLE } from './work-details'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const roots: ReturnType<typeof createRoot>[] = []
@@ -121,6 +121,31 @@ it('uses the carried folder for a handoff draft and leaves choosing an unplaced 
   await draw()
   expect(container.querySelector('[aria-label="Workspace facts"]')?.textContent).toContain('Not chosen')
   expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Open folder…')).toBe(false)
+})
+
+it('says a draft the composer sends into a new worktree starts in one, as the composer’s chip does', async () => {
+  const store = previewStore()
+  const workspace = { path: '/work/storefront', name: 'storefront', repo: { root: '/work/storefront', worktree: false },
+    git: { branch: 'main', sha: 'abc1234', dirty: false } }
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container); roots.push(root)
+  const draw = async () => act(async () => root.render(<StoreProvider store={store}><ConversationDetails session={null} /></StoreProvider>))
+  Object.assign(store.getSnapshot(), { workspace, draftPlace: null, draftHandoff: null, worktrees: [] })
+  await draw()
+  const facts = container.querySelector('[aria-label="Workspace facts"]')!
+  const chip = facts.querySelector<HTMLElement>('[data-slot="chip"]')
+  expect(chip?.textContent).toBe('new worktree')
+  expect(chip?.title).toBe(NEW_WORKTREE_TITLE)
+  // Never the project's own branch, which is where it will not run.
+  expect(facts.textContent).toContain('New branch from main')
+  expect(facts.textContent).toContain('Planned')
+  // Local in the composer: the folder itself, on its branch, with no plan.
+  Object.assign(store.getSnapshot(), { draftPlace: { kind: 'existing', path: '/work/storefront', branch: 'main' } })
+  await draw()
+  const local = container.querySelector('[aria-label="Workspace facts"]')!
+  expect(local.querySelectorAll('[data-slot="chip"]')).toHaveLength(0)
+  expect(local.textContent).toContain('main')
+  expect(local.textContent).not.toContain('New branch')
 })
 
 it('says a conversation in a worktree runs in one, and leaves the project folder plain', async () => {

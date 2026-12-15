@@ -3,7 +3,7 @@ import type { CapabilityGrant, GrantView, RuntimeInfo, Session } from '@harnessd
 
 import { Row, Switch, ToolFold, ToolGroup, ToolProse } from '../design'
 import { ShieldIcon } from './Icons'
-import { accessModel, limited, withFolder } from '../lib/grants'
+import { accessModel, limited, ON_TOP_OF_PERMISSIONS, withFolder } from '../lib/grants'
 import { folderName } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
@@ -56,6 +56,7 @@ export const AccessFold = ({ session, runtime }: { session: Session; runtime: Ru
   const consequence = model.folders.find((folder) => folder.consequence)?.consequence
   return <ToolFold icon={<ShieldIcon />} title={detail} label={`Access · ${model.summary}${model.hold ? ` · ${model.hold.label}` : ''}`}>
     {model.from && <ToolProse>{model.from}</ToolProse>}
+    {!model.limited && <ToolProse>{ON_TOP_OF_PERMISSIONS}</ToolProse>}
     <Row title="Limit what this conversation may change" tooltip={reason} control={
       <Switch checked={model.limited} disabled={!model.editable} aria-label="Limit what this conversation may change" onCheckedChange={(on: boolean) => set(limited(on, offered))} />
     } />

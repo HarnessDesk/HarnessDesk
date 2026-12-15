@@ -134,6 +134,11 @@ for(const scene of ['empty','not-repository'] as const)test(`E8 review preserves
   const review=page.locator('[data-page-destination="changes-review"]:visible')
   await expect(review.getByText(scene==='empty'?'No changes yet':'This folder is not a git repository, so there is nothing to compare against.',{exact:true})).toBeVisible()
   if(scene==='empty')await expect(review.getByRole('searchbox',{name:'Filter files',exact:true})).toHaveCount(0)
+  if(scene==='empty'){
+    // Never a dead end: the way back is on the page, and is the one Escape takes.
+    await review.getByRole('button',{name:'Back to the conversation',exact:true}).click()
+    await expect(page.locator('[data-page-destination="changes-review"]:visible')).toHaveCount(0)
+  }
 })
 test('E8 bracket history crosses destinations and preserves the editor draft',async({page})=>{
   await openFrame(page,'frame-wall=navigation','dark')

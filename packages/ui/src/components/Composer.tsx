@@ -1159,8 +1159,12 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       // The draft stays where it is: stopping is not discarding.
       // In an expanded side-by-side tile, Escape is how a person leaves the
       // tile; it never also ends the run they were reading.
+      // A composer a page now covers is not the one being typed in: its Escape
+      // leaves the page, as it does everywhere else, rather than stopping a
+      // turn nobody can see (a Review opened mid-turn ignored Escape).
       if (event.key === 'Escape' && stoppable && key && !event.nativeEvent.isComposing
-        && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')) {
+        && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')
+        && !event.currentTarget.closest('[inert], [hidden], [data-hidden]')) {
         event.preventDefault()
         stop()
         return

@@ -25,9 +25,9 @@ vi.mock('../design',async original=>{
  return {...actual,Page:(props:Parameters<typeof actual.Page>[0])=>React.createElement(drawn.context!.Provider,{value:true},
   React.createElement(actual.Page,props))}
 })
-const TestPage = ({initialFilter='active',filter:controlled,onFilter:change,onNew=()=>{}}: {initialFilter?:TeamFilter;filter?:TeamFilter;onFilter?:(filter:TeamFilter)=>void;onNew?:(root?:string)=>void}) => {
+const TestPage = ({initialFilter='active',filter:controlled,onFilter:change,onNew=()=>{},onChooseFolder}: {initialFilter?:TeamFilter;filter?:TeamFilter;onFilter?:(filter:TeamFilter)=>void;onNew?:(root?:string)=>void;onChooseFolder?:()=>void}) => {
  const [filter,setFilter]=useState<TeamFilter>(initialFilter)
- return <TeamsWindow filter={controlled??filter} onFilter={change??setFilter} onNew={onNew}/>
+ return <TeamsWindow filter={controlled??filter} onFilter={change??setFilter} onNew={onNew} onChooseFolder={onChooseFolder}/>
 }
 const PageScope = ({children}: {children:import('react').ReactNode}) => <TopBarProvider><DestinationPageScope owner="destination:teams" active>{children}</DestinationPageScope></TopBarProvider>
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -130,6 +130,16 @@ it('shows the empty desk and keeps New Team in the body',async()=>{
  expect(container.querySelector('[data-team-row]')).toBeNull()
  await act(async()=>button('New Team').click())
  expect(onNew).toHaveBeenCalledOnce()
+})
+it('says why a first launch cannot make a Team yet, and offers the folder it needs right there',async()=>{
+ const {teamsPageStore}=await import('../preview/teams-page-fixture')
+ const fixture=teamsPageStore('empty')
+ Object.assign(fixture.getSnapshot(),{workspace:null})
+ const onChooseFolder=vi.fn()
+ await act(async()=>root.render(<StoreProvider store={fixture}><PageScope><TestPage onChooseFolder={onChooseFolder}/></PageScope></StoreProvider>))
+ expect(container.textContent).toContain('A Team works in a project folder. Choose one to create the first.')
+ await act(async()=>button('Choose folder…').click())
+ expect(onChooseFolder).toHaveBeenCalledOnce()
 })
 it('points an empty Teams page at Flows, where a Team with set roles starts',async()=>{
  const {teamsPageStore}=await import('../preview/teams-page-fixture')

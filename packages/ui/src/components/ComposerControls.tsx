@@ -11,7 +11,7 @@ import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { sessionBranches } from '../lib/session-branches'
-import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
+import { isAutomaticWorktreeDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
@@ -1848,7 +1848,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const place = snapshot.draftPlace
   const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey)
   const checking = place === null && !carried && workspace.repo !== null && workspace.git == null && !keepsWorkspacePlace(workspace)
-  const automatic = place === null && !carried && canIsolateDraft(workspace)
+  const automatic = isAutomaticWorktreeDraft(snapshot)
   const folder = workspace.path.split('/').filter(Boolean).at(-1) ?? workspace.path
   const branch = workspace.git?.branch ?? null
   const linked = workspace.repo?.worktree === true

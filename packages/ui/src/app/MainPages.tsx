@@ -7,8 +7,10 @@ import type { PageDestination } from '../state/destinations'
 import { MAIN_PAGE_ENTRIES } from './main-page-entries'
 export const MIGRATED_PAGE_KINDS = Object.keys(MAIN_PAGE_ENTRIES) as PageDestination['kind'][]
 export const isMainPage = (kind: string, leadAvailable = false): boolean => (kind !== 'lead' || leadAvailable) && Object.hasOwn(MAIN_PAGE_ENTRIES, kind)
-export const MainPages = ({onSignIn,onNewTeam,libraryImportIntent,suspended=false}: {
+export const MainPages = ({onSignIn,onNewTeam,onChooseFolder=()=>{},libraryImportIntent,suspended=false}: {
   readonly onSignIn:(runtime:RuntimeId)=>void;readonly onNewTeam:(root?:string)=>void;readonly libraryImportIntent:number;readonly suspended?:boolean
+  /** The app's one folder chooser, offered where a page needs a project and none is open. */
+  readonly onChooseFolder?:()=>void
 }) => {
   // Retained page callbacks need only these fields, not the full session map.
   const store=useStore(), snapshot=useSnapshot(), current=snapshot.workbench.navigation.current, leadAvailable=snapshot.leadAvailable
@@ -27,7 +29,7 @@ export const MainPages = ({onSignIn,onNewTeam,libraryImportIntent,suspended=fals
     return <DestinationBody key={page.kind} id={page.kind} active={active} stableGutter={page.kind === 'settings'}>
       <DestinationPageScope owner={`destination:${page.kind}`} active={active}>
         <Suspense fallback={active ? <Page width="reading"><Text as="p" role="meta"><span role="status">Loading page…</span></Text></Page> : null}>
-          {MAIN_PAGE_ENTRIES[page.kind]?.({page,visit,replace,onSignIn,onNewTeam,libraryImportIntent})}
+          {MAIN_PAGE_ENTRIES[page.kind]?.({page,visit,replace,onSignIn,onNewTeam,onChooseFolder,libraryImportIntent})}
         </Suspense>
       </DestinationPageScope>
     </DestinationBody>

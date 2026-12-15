@@ -647,7 +647,7 @@ test('the Access fold preview says whether a limit is held or only asked, leaves
   const held = frame.getByRole('button', { name: 'Access · Can change files in one folder · Held', exact: true })
   const asked = frame.getByRole('button', { name: 'Access · Can change files in one folder · Asked, not held', exact: true })
   const seat = frame.getByRole('button', { name: 'Access · Can change files in one folder', exact: true })
-  const none = frame.getByRole('button', { name: 'Access · No limits', exact: true })
+  const none = frame.getByRole('button', { name: 'Access · No extra limits', exact: true })
   await expect(held).toBeVisible()
   await expect(asked).toBeVisible()
   await expect(seat).toBeVisible()

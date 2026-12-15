@@ -79,9 +79,13 @@ const useReadOnce = (scope: string, read: (keys: readonly string[]) => Promise<r
  },[scope,read,retry,active])
 }
 /** Every Team on the desk; no per-project or runtime-specific reader. */
-interface TeamsPageProps { readonly filter: TeamFilter; readonly onFilter: (filter: TeamFilter) => void; readonly onNew: (root?: string) => void }
+interface TeamsPageProps {
+ readonly filter: TeamFilter; readonly onFilter: (filter: TeamFilter) => void; readonly onNew: (root?: string) => void
+ /** The app's folder chooser, offered where New Team waits on a project. */
+ readonly onChooseFolder?: () => void
+}
 export const TeamsWindow = (props: TeamsPageProps) => <TeamsList {...props} />
-const TeamsList = ({onNew}: TeamsPageProps) => {
+const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
  const store=useStore(); const snapshot=useSnapshot()
  const [expanded,setExpanded]=useState(false)
  const [project,setProject]=useState('')
@@ -158,10 +162,16 @@ const TeamsList = ({onNew}: TeamsPageProps) => {
   {problem !== null && <Banner tone="warning" title={items.length?'Teams could not be refreshed':'Could not load Teams'}
    actions={<Button variant="secondary" onClick={refresh}>Retry</Button>}>{words(problem)}</Banner>}
   {items.length===0 && problem===null && snapshot.goalList.status==='loading' && <Note role="status">Loading Teams…</Note>}
-  {items.length===0 && problem===null && snapshot.goalList.status==='ready' && <EmptyState fill icon={<TeamIcon/>} title="No Teams yet" description="Create a Team to bring agents together on a project."
+  {/* With no project open, New Team cannot start: the page says why where the button is, and
+      offers the folder it needs right there, rather than a disabled button whose reason only a
+      hover could find (2026-12-15, a first launch). */}
+  {items.length===0 && problem===null && snapshot.goalList.status==='ready' && <EmptyState fill icon={<TeamIcon/>} title="No Teams yet"
+   description={snapshot.workspace?'Create a Team to bring agents together on a project.':'A Team works in a project folder. Choose one to create the first.'}
    footer={<>Want set roles, such as one agent writing and another reviewing?{' '}
     <Button variant="quiet" size="inline-link" onClick={()=>store.openDestination({kind:'flows',root:snapshot.workspace?.path ?? null,id:null,origin:null})}>Start from a Flow</Button></>}>
-   <Button variant="outline" disabled={!snapshot.workspace} title={!snapshot.workspace?'Open a project folder first.':undefined} onClick={create}>New Team</Button>
+   {snapshot.workspace || !onChooseFolder
+    ? <Button variant="outline" disabled={!snapshot.workspace} title={!snapshot.workspace?'Open a project folder first.':undefined} onClick={create}>New Team</Button>
+    : <Button variant="outline" onClick={onChooseFolder}>Choose folder…</Button>}
   </EmptyState>}
   {items.length>0 && <>
    {matching.length===0 && <Text role="meta">No Teams match this search and project.</Text>}

@@ -211,6 +211,26 @@ export const Popover = ({
   const triggerId = useId()
   const panel = useRef<HTMLDivElement>(null)
   const lastPanel = useRef<HTMLDivElement | null>(null)
+  /*
+    The side the panel first opened on, kept until it closes. Collision
+    handling decides it once; a panel that re-measured itself while open —
+    a choice checked, a row growing in the surface around its trigger — used
+    to flip from above its trigger to below it mid-choice, landing over the
+    footer it had been clear of (2026-12-15, New Team's Model menu). Short of
+    room after that, it scrolls under `--available-height` on the side it
+    took, rather than moving.
+  */
+  const [heldSide, setHeldSide] = useState<'top' | 'right' | 'bottom' | 'left' | null>(null)
+  useLayoutEffect(() => {
+    if (!open) { setHeldSide(null); return }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const placed = panel.current?.getAttribute('data-side')
+        if (placed === 'top' || placed === 'right' || placed === 'bottom' || placed === 'left') setHeldSide(placed)
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open])
 
   /*
     A dialog opening is also a way of leaving. Menus have to outrank the
@@ -276,7 +296,7 @@ export const Popover = ({
         <PopoverPortal container={trigger.current?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}>
           <PopoverPositioner
             positionMethod="fixed"
-            side={side ?? (drop === 'up' ? 'top' : 'bottom')}
+            side={heldSide ?? side ?? (drop === 'up' ? 'top' : 'bottom')}
             align={sideAlign ?? (align === 'left' ? 'start' : 'end')}
             sideOffset={sideOffset}
             collisionPadding={8}
@@ -287,7 +307,8 @@ export const Popover = ({
             /* A row unfolded may flip to the row's other side, never off to a
                third one: short of room it scrolls under `--available-height`,
                the way Base UI's own dropdowns do. */
-            {...(panelWidth !== 'content' ? { collisionAvoidance: { fallbackAxisSide: 'none' as const } } : {})}
+            {...(heldSide ? { collisionAvoidance: { side: 'none' as const, fallbackAxisSide: 'none' as const } }
+              : panelWidth !== 'content' ? { collisionAvoidance: { fallbackAxisSide: 'none' as const } } : {})}
             className={styles.positioner}
           >
             <PopoverPopup

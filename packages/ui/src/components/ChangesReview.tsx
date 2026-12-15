@@ -333,7 +333,15 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
         {!empty && <PageOptions choices={[{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
           items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
           change: value => setStaged(value === 'staged') }]} />}
-        {empty ? <EmptyState variant="inline" title="No changes yet" /> : (
+        {/* Nothing to review is a page with nothing on it: it says so, and offers the way back that
+            Escape takes, so a page opened mid-turn is never a dead end (2026-12-15). */}
+        {empty ? (
+          <EmptyState title="No changes yet" description="Nothing in this folder differs from its last commit.">
+            <Button variant="outline" size="sm" onClick={() => store.returnToWork()} title="Back to where you opened this review (Escape)">
+              {returnTo.kind === 'room' ? 'Back to the Team' : 'Back to the conversation'}
+            </Button>
+          </EmptyState>
+        ) : (
           <PageColumns stuck aside={<>
             <ReviewFilter query={query} change={setQuery} />
             <SummaryList><SummaryItem label={git?.branch ? <>on <MiddleTruncate>{git.branch}</MiddleTruncate></> : null}>

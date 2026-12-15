@@ -207,7 +207,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
           to fit its rows and columns is exactly the room it has. */}
       <ToolPaneBody className={styles.terminalBody}>
         <span id={terminalHintId} className="sr-only">
-          Press Escape, then Tab within 1.5 seconds to focus the panel controls. A single Escape is sent to the shell immediately.
+          Press Escape, then Tab within 1.5 seconds to focus the panel controls. A single Escape is sent to the shell immediately. Command-J goes back to the message box.
         </span>
         <div className={styles.terminalHost} ref={host} onKeyDownCapture={onKeyDownCapture} />
       </ToolPaneBody>

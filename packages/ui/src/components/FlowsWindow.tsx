@@ -11,9 +11,11 @@ import { TriggerSettings } from './TriggerSettings'
 import { ClockIcon } from './Icons'
 import { BranchReviewPicker } from './BranchReviewPicker'
 
-export const FlowsWindow = ({ onOpen, onNew }: {
+export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
   readonly onOpen: (root: string, id: string, origin: FlowOrigin) => void
   readonly onNew: (root: string) => void
+  /** The app's folder chooser: a first run with no project gets the folder it is asked for right here. */
+  readonly onChooseFolder?: () => void
 }) => {
   const active = useDestinationActive(), store = useStore(), snapshot = useSnapshot()
   const { rows, roots, loading, problems, retry } = useFlowCatalogue(active)
@@ -69,7 +71,9 @@ export const FlowsWindow = ({ onOpen, onNew }: {
         <ToolFold label="Folder details"><Rows>{problems.map(problem => <Row key={problem.root} title={projectName(problem.root)} tooltip={problem.root} desc={problem.message} />)}</Rows></ToolFold>
       </Banner>}
       {loading && <Note role="status">Reading Flows…</Note>}
-      {!loading && !roots.length && !problems.length && <Note>Open a project folder to build or start a Flow.</Note>}
+      {!loading && !roots.length && !problems.length && <Note action={onChooseFolder && <Button variant="outline" size="sm" onClick={onChooseFolder}>Choose folder…</Button>}>
+        Open a project folder to build or start a Flow.
+      </Note>}
       {selected && <section ref={detailRef} tabIndex={-1} aria-label={selected.entry.name}>
         <SectionHead name={selected.entry.name} action={<>
             <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem || (!wholeProject && !fromBranch)} title={wholeProject || fromBranch ? undefined : changeStart} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>

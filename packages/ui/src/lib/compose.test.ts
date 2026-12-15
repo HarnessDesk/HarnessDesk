@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { handOverToComposer } from './compose'
+import { focusComposer, handOverToComposer } from './compose'
 
 describe('handing a message to the composer', () => {
   it('is acknowledged the moment a composer is listening', async () => {
@@ -59,5 +59,24 @@ describe('handing a message to the composer', () => {
     } finally {
       window.removeEventListener('harnessdesk:compose', counter)
     }
+  })
+})
+
+describe('going back to the message box (⌘J)', () => {
+  it('focuses the focused pane’s composer, never one a page or a hidden layer covers', () => {
+    document.body.innerHTML = `
+      <div data-hidden=""><div data-pane-id="a"><textarea data-slot="composer-text" id="covered"></textarea></div></div>
+      <div data-pane-id="b"><textarea data-slot="composer-text" id="other"></textarea></div>
+      <div data-pane-id="c"><textarea data-slot="composer-text" id="focused"></textarea></div>
+      <div data-terminal-frame=""><textarea id="shell"></textarea></div>`
+    document.getElementById('shell')!.focus()
+    expect(focusComposer('c')).toBe(true)
+    expect(document.activeElement?.id).toBe('focused')
+    // The focused pane is covered: the first composer on screen takes it.
+    expect(focusComposer('a')).toBe(true)
+    expect(document.activeElement?.id).toBe('other')
+    document.body.innerHTML = '<div inert=""><textarea data-slot="composer-text"></textarea></div>'
+    expect(focusComposer(null)).toBe(false)
+    document.body.innerHTML = ''
   })
 })

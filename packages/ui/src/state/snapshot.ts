@@ -694,7 +694,8 @@ export interface AppSnapshot {
      * independent of the work they review although a provider cannot be read.
      * Every dry run of this front door carries them, and the token carries
      * them to the run. Choosing another shape opens the door afresh, so it
-     * asks again.
+     * asks again; an edit of the same shape keeps an answer while the agents
+     * on both sides of its question stay (`askedPair` in FrontDoor).
      */
     readonly independent?: readonly string[]
   } | null

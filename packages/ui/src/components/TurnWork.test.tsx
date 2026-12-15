@@ -595,6 +595,26 @@ describe('a turn of described steps', () => {
     expect(fold()?.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('keeps a long turn open as it finishes when the person scrolled back and is reading it', () => {
+    const running = (): Turn => ({
+      id: turnId('read'), status: 'inProgress', startedAt: Date.now() - 20_000,
+      items: sentences.map((sentence, index) => shell(`s${index}`, sentence, index === sentences.length - 1 ? { status: 'inProgress' } : {})),
+    } as Turn)
+    const finished = (): Turn => ({ id: turnId('read'), status: 'completed', durationMs: 74_000, items: sentences.map((sentence, index) => shell(`s${index}`, sentence)) })
+    const scroll = (turn: Turn) =>
+      act(() => root.render(<StoreProvider store={store}><div data-live-transcript=""><TurnWork turn={turn} work={turn.items} root="/shop" /></div></StoreProvider>))
+    scroll(running())
+    const scroller = container.querySelector<HTMLElement>('[data-live-transcript]')!
+    // Scrolled back from the end, with the turn in view.
+    Object.defineProperties(scroller, { scrollHeight: { value: 4000 }, scrollTop: { value: 1000 }, clientHeight: { value: 800 } })
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 600, width: 600, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+    container.querySelector<HTMLElement>('[data-testid="turn-work"]')!.getBoundingClientRect =
+      () => ({ top: 200, bottom: 700, left: 0, right: 600, width: 600, height: 500, x: 0, y: 200, toJSON: () => ({}) })
+    scroll(finished())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    for (const sentence of sentences) expect(container.textContent).toContain(sentence)
+  })
+
   it('keeps a long turn open after it finishes when it was opened by hand while running', () => {
     const running: Turn = {
       id: turnId('held'), status: 'inProgress', startedAt: Date.now() - 20_000,

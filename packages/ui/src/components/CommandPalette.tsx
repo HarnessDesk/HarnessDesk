@@ -61,9 +61,13 @@ import {
 } from './Icons'
 import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
+import { showTerminal, terminalShown, toggleTerminal } from './TerminalToggle'
+import { chordOf, SHORTCUTS } from '../lib/shortcuts'
 import type { Section } from './Settings'
 import { useProjectList } from './SessionTree'
 import { hasEveryWord, meaningfulWords } from '../lib/search-words'
+
+const TERMINAL_CHORD = chordOf(SHORTCUTS.find(one => one.action === 'toggle-terminal')!)
 
 /**
  * Every settings page ⌘K can open, by the name on its nav row, except the
@@ -344,6 +348,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   }, [query, snapshot.workspace?.path, snapshot.activeRuntime, store])
 
   const entries = useMemo((): Entry[] => {
+    const terminalOn = terminalShown(snapshot)
     /* The Skills page is headed with the runtime's own word for it, "Skills &
        commands" on an ACP agent, and so is its row in the Settings nav. Offered
        under the fixed word alone, typing what the nav says found nothing (#219). */
@@ -427,14 +432,18 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           id: definition.kind,
           group: 'Actions',
           ...(definition.kind === 'room' ? { filter: 'Teams' as const } : {}),
-          label: `Show ${definition.kind === 'room' ? 'Teams' : definition.kind === 'trajectory' ? 'Details' : definition.label}`,
-          hint: definition.kind === 'changes' ? '⇧⌘D' : undefined,
+          /* The terminal's row names what it will do, as Show or hide sidebar does: with the terminal
+             showing it is "Hide Terminal", so the palette is a way to put it away as well as a way in. */
+          label: definition.kind === 'terminal' && terminalOn ? 'Hide Terminal'
+            : `Show ${definition.kind === 'room' ? 'Teams' : definition.kind === 'trajectory' ? 'Details' : definition.label}`,
+          hint: definition.kind === 'changes' ? '⇧⌘D' : definition.kind === 'terminal' ? TERMINAL_CHORD : undefined,
           /* The view's own sentence, so "tokens" still finds Trajectory. */
           keywords: definition.hint,
           icon: definition.kind === 'agents' ? <AgentIcon size={14} /> : <definition.icon size={14} />,
           run: () => {
             close()
             if (definition.kind === 'room') host.openTeams?.()
+            else if (definition.kind === 'terminal') { if (terminalOn) toggleTerminal(store); else showTerminal(store) }
             else store.showView(definition.kind)
           },
         }),

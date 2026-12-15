@@ -615,6 +615,12 @@ ends 16px from the right edge, with at least 12px between it and the row body.
 Trailing values stay on one line. Names and paths can truncate; a path keeps
 its complete value in `title`.
 
+A menu opens on its trigger's preferred side, or the other one when that side
+has no room, and stays on the side it took until it closes. Short of room
+later — the surface around its trigger grew, a choice re-measured it — it
+scrolls under `--available-height` where it is, rather than jumping over its
+trigger onto whatever is on the other side (`Popover`).
+
 An action menu is consistent: every row has an icon, including destructive
 rows, whose icon and label use destructive ink. A choice menu has no row icons;
 the selected value gets a check at the trailing edge. This applies to model,

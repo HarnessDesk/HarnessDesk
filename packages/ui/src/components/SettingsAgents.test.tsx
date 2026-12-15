@@ -155,6 +155,19 @@ it('adds a template and re-reads the catalogue', async () => {
   expect(agentCatalog).toHaveBeenCalledTimes(2)
 })
 
+it('keeps a row\'s sentence as it was when it is added, so nothing under it moves', async () => {
+  const found = { ...CATALOG[0]!, requires: { command: 'one', found: true, version: '1.2.3' } }
+  const { agentCatalog } = await mount([found])
+  const sentence = () => [...container.querySelectorAll('[data-kind="record"]')].find(row => row.textContent?.includes('Agent One'))!
+    .textContent!.replace(/Added|Adding…|Add/g, '')
+  const before = sentence()
+  expect(before).toContain('Found one 1.2.3.')
+  agentCatalog.mockResolvedValue([{ ...found, registered: true }])
+  await act(async () => { button('Add')?.click() })
+  expect(document.body.textContent).toContain('Added')
+  expect(sentence()).toBe(before)
+})
+
 it('a template that cannot be added has no live button', async () => {
   await mount()
   const buttons = [...document.body.querySelectorAll('button')].filter(

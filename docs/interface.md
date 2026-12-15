@@ -255,7 +255,11 @@ name says "since this conversation started" rather than "on this branch"
 because in a shared folder the person's own commits land there too. A read
 that fails says **Could not read the committed changes** instead of
 "No changes yet". The review page and the Explorer's Changed filter show the
-committed files too, and each of those diffs takes line notes. Its hover title, like those of **Review first** on the merge card and
+committed files too, and each of those diffs takes line notes. A review page
+with nothing to show says **No changes yet** with a **Back to the conversation**
+(or **Back to the Team**) button beside it, the same way out Escape takes, and
+Escape leaves it even mid-turn: a composer the page covers never takes the key
+to stop a turn nobody can see. Its hover title, like those of **Review first** on the merge card and
 **Revise…** on a Changes row, says where it leads. A transcript file link opens Source:
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
@@ -381,7 +385,8 @@ back.
 
 In the terminal, Tab belongs to shell completion. Press Escape, then Tab within
 1.5 seconds to move focus to the panel controls; Tab without Escape stays in
-the terminal. A lone Escape is sent to the shell immediately. Because the
+the terminal. **⌘J** goes straight back to the message box, from the terminal
+or any panel: a shell passes a Command chord through, and none binds this one. A lone Escape is sent to the shell immediately. Because the
 Escape-then-Tab chord is reserved briefly, a shell binding for Escape-Tab
 (such as readline's completion binding) cannot use that chord during the
 window.
@@ -396,7 +401,10 @@ Zed on the way.
 **Show Terminal**, from the palette or a menu, opens in the chosen project
 folder, including while a page is open. A conversation uses its own checkout;
 Project settings and Changes review use the project they name. Without a
-chosen folder, the command asks for one.
+chosen folder, the command asks for one. Where the work already has a
+terminal, Show Terminal brings that one back and puts the keyboard in it
+rather than opening a second, and while it is showing the palette offers
+**Hide Terminal** in its place (⌃`, as the bar's terminal button does).
 
 The window has no status bar. The seat menu carries plan usage and scoped
 Open usage / Sign in actions; background tasks lead Activity, whose tool button
@@ -477,6 +485,10 @@ and a repeat gets `-2`). **Local** and an existing worktree are explicit choices
 non-Git folders and repositories before their first commit keep their folder.
 An explicitly opened linked worktree or repository subfolder also keeps its
 selected location. Unread Git facts show **Checking Git…** until the place is known.
+The details panel's **Starts in** reads the same choice: on the default it names
+the folder the worktree is cut from with a **new worktree** chip and the branch
+as **New branch from main** (Planned), never the project's own branch, so the
+panel and the composer's chip cannot disagree about where the work lands.
 The always-visible ⌄ beside it opens **More ways to
 start**: Open folder…, New Team… (⌘⇧N), New worktree… and any existing worktree. A
 worktree choice points the draft at that checkout; nothing is made on disk
@@ -1076,10 +1088,12 @@ stays beside the model in the composer, with its own usage card.
 - Under **⋮** sit conversation actions (remember conversation, compact context,
   or undo turn, according to what the agent supports) and a **View** group
   carrying every summonable panel: Browser, Terminal, Repository, Trajectory,
-  Agents, Activity, and Background tasks. Changes is the exception — it belongs
+  Sub-agents, Activity, and Background tasks. Changes is the exception — it belongs
   to the git control right beside this menu, where it carries the file count, and
   a second copy would duplicate it. The open view wears a check in the accent
-  gutter instead of its icon. ⌘K offers the same views as *Show …* commands.
+  gutter instead of its icon. ⌘K offers the same views as *Show …* commands;
+  the sub-agent panel is *Show Sub-agents*, so it never reads like the left
+  menu's Agents page, which ⌘K lists as *Agents*.
 - **Save as an Agent…** is in ⋮ too: a name, what it is for and a ceiling,
   with the seat this conversation is on as the Agent's first; it is written to
   you or to the project and its brief opens in the editor
@@ -2139,6 +2153,9 @@ for new sessions, then its options, update and processes;
 reveals ACP registry entries with one group note: “Third-party entries from the
 ACP registry. HarnessDesk has not reviewed them.” Adding or downloading an entry
 works as before; a custom command remains under **Something else**.
+Adding a runtime changes its row's control to **Added** and nothing else: the
+sentence under the name, with the copy it found, stays as it was, so the rows
+below do not move.
 Runtime brand tiles keep the same colour here, in Runtimes, in Customize's
 **Loaded by** column and wherever that runtime is drawn. Account ring colours
 remain a separate preference. In Usage, runtime rows, legend dots, share segments
@@ -2741,6 +2758,11 @@ with each role's runtime, model, effort and instruction choices in **Configure**
 A role that names no model shows the model the agent's own configuration starts
 it with in the project, read from the agent's new-session defaults, and the
 agent's note on that model under **Model** when it gives one.
+**Runtime** also lists each agent installed on this Mac but not yet added, as
+**Add …**: choosing one registers it the way Settings › Runtimes › Add a
+runtime does and seats the role on it, with the rest of the draft kept, so a
+reviewer that would otherwise read **Nothing can run** gets its agent without
+leaving the dialog.
 A door only pre-fills the same form with a Flow, project, branch, pull request
 or current source. Changing Flow preserves the task and each Flow's edits.
 Just a Team uses the same dialog and keeps partial creation and seating
@@ -2782,7 +2804,12 @@ other ways out: sign the agent in, or choose a different agent for the role in
 the answer. Answering checks the
 seats again and lets the Team start; the Run keeps the answer, so it is not
 asked again on a restart. A failed start refreshes its token and keeps these
-confirmations for a retry; changing the source or Seat choices asks again.
+confirmations for a retry; choosing another Flow, or another agent for
+either side of the question, asks again. An edit that keeps both sides'
+agents — a model, an effort, the review rounds — keeps the answer: it was
+about which company runs each side, and bringing it back on a model change
+disabled Start and moved the roles under it. Nor is it asked while a chosen
+Flow is first set up, before its defaults are in.
 **Run again** asks the same way. A writer and reviewer
 known to share a provider are still refused.
 
@@ -2876,6 +2903,10 @@ columns: **Needs you**, **Working**, and **Ready to wrap**. Each heading carries
 its tone dot and count. Narrow panes stack the columns in that order.
 The bar holds Teams and More; **New Team**, **All projects** and **Search Teams**
 live in the first body row. Search and project scope apply to every column.
+With no project folder open, New Team waits on one, and the empty page says
+so in its own words and offers **Choose folder…** in New Team's place; the
+Flows page, where **Start from a Flow** leads, offers the same button beside
+its ask for a folder.
 
 Each card shows the brief's first sentence, with the whole brief on hover;
 the ask, current step and observed activity, or recorded outcome; the frozen

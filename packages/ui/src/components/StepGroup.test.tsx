@@ -72,3 +72,50 @@ it('hangs an open group’s steps under its words in the light register, each ke
   expect(container.querySelector('[data-slot="disclosure-chevron"]')?.hasAttribute('data-open')).toBe(true)
   expect(container.querySelector('[data-slot="spinner"]')?.getAttribute('data-size')).toBe('sm')
 })
+
+const command = (id: string, status: string, exitCode: number | null): AgentItem =>
+  ({ id, type: 'command', command: 'python -m venv .venv', cwd: '/work', origin: 'agent', actions: [], status, output: 'Error: no module named venv', exitCode }) as unknown as AgentItem
+
+const draw = (items: readonly AgentItem[], running: boolean, read = false): void => {
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => {
+    root.render(
+      <StoreProvider store={store}>
+        <div data-live-transcript="">
+          <StepGroup items={items} running={running} root="/work" register="light" />
+        </div>
+      </StoreProvider>,
+    )
+  })
+}
+const isOpen = (): boolean => container.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded') === 'true'
+
+it('folds a group whose work went well once it finishes, for a transcript riding its end', () => {
+  draw([command('a', 'inProgress', null)], true)
+  expect(isOpen()).toBe(true)
+  draw([command('a', 'completed', 0)], false)
+  expect(isOpen()).toBe(false)
+})
+
+it('keeps a group open over the output of a command that failed', () => {
+  draw([command('a', 'inProgress', null)], true)
+  draw([command('a', 'failed', 1)], false)
+  expect(isOpen()).toBe(true)
+  expect(container.textContent).toContain('python -m venv .venv')
+  // Its own chevron still closes it.
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+  expect(isOpen()).toBe(false)
+})
+
+it('keeps a group open that the person scrolled back to and is reading as it finishes', () => {
+  draw([command('a', 'inProgress', null)], true, true)
+  const scroller = container.querySelector<HTMLElement>('[data-live-transcript]')!
+  // Scrolled back from the end, with the group in view.
+  Object.defineProperties(scroller, { scrollHeight: { value: 4000 }, scrollTop: { value: 1000 }, clientHeight: { value: 800 } })
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 600, width: 600, height: 800, x: 0, y: 0, toJSON: () => ({}) })
+  const group = scroller.querySelector<HTMLElement>('[data-slot="turn-item"] > div')!
+  group.getBoundingClientRect = () => ({ top: 300, bottom: 500, left: 0, right: 600, width: 600, height: 200, x: 0, y: 300, toJSON: () => ({}) })
+  draw([command('a', 'completed', 0)], false, true)
+  expect(isOpen()).toBe(true)
+})

@@ -11,6 +11,26 @@ export const toggleTerminal = (store: AppStore): void => {
   if (!terminalCwdForSnapshot(store.getSnapshot())) return
   store.chooseWorkTool('terminal', 'terminal', true)
 }
+/** Whether the work in front has its terminal showing: what the palette's one entry says it will do. */
+export const terminalShown = (snapshot: ReturnType<AppStore['getSnapshot']>): boolean => {
+  const subject = fixedSubject(snapshot.workbench.main)
+  const intent = subject ? snapshot.workbench.frameTools[subject] : undefined
+  return snapshot.workbench.navigation.current.kind === 'work' && intent?.tool === 'terminal' && intent.open === true
+}
+
+/**
+ * Shows the terminal and puts the keyboard in it: the one already there when the work has one,
+ * a new one only when it has none. The palette's "Show Terminal".
+ */
+export const showTerminal = (store: AppStore): void => {
+  store.showView('terminal')
+  requestAnimationFrame(() => {
+    const input = [...document.querySelectorAll<HTMLElement>('[data-terminal-frame] .xterm-helper-textarea')]
+      .find(node => !node.closest('[inert], [hidden], [data-hidden]'))
+    input?.focus()
+  })
+}
+
 const useTerminalToggle = () => {
   const store = useStore(), snapshot = useSnapshot()
   const subject = fixedSubject(snapshot.workbench.main)

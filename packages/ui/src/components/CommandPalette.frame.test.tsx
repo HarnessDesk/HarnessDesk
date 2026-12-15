@@ -6,6 +6,7 @@ import { runtimeId, sessionId, type SessionSummary } from '@harnessdesk/protocol
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { fixedSubject } from '../state/workbench'
 import '../panels/builtins'
 import { CommandPalette } from './CommandPalette'
 
@@ -108,7 +109,10 @@ it('shows Recents before Actions and names the current panel actions', async () 
   expect(labels).toContain('Show Terminal')
   expect(labels).toContain('Show Repository')
   expect(labels).toContain('Show Changes')
-  expect(labels).toContain('Show Agents')
+  // The session's sub-agent panel, named apart from the Agents page below it.
+  expect(labels).toContain('Show Sub-agents')
+  expect(labels).not.toContain('Show Agents')
+  expect(labels).toContain('Agents')
   expect(labels).not.toContain('Teams')
   expect(labels).not.toContain('Activity')
   expect(labels).not.toContain('Trajectory')
@@ -125,7 +129,7 @@ it('shows Recents before Actions and names the current panel actions', async () 
 it('uses the Agents door line glyph for the Agents panel action', async () => {
   await mount()
   const row = [...palette().querySelectorAll<HTMLElement>('[role="option"]')].find((candidate) =>
-    candidate.querySelector('[data-palette-result-title]')?.textContent?.toLowerCase() === 'show agents',
+    candidate.querySelector('[data-palette-result-title]')?.textContent?.toLowerCase() === 'show sub-agents',
   )
   expect(row).toBeTruthy()
   expect(row!.querySelector('[data-palette-result-icon] [data-slot="icon-tile"]')).toBeNull()
@@ -200,4 +204,13 @@ it('lists Teams results under the Teams type and opens the selected team', async
   expect(result).toBeTruthy()
   act(() => result!.click())
   expect(store.openTeamRoom).toHaveBeenCalledWith('team-retry')
+})
+
+it('offers Hide Terminal while the terminal shows, and never a second Show beside it', async () => {
+  const base = emptySnapshot().workbench
+  const subject = fixedSubject(base.main)!
+  await mount({ workbench: { ...base, frameTools: { ...base.frameTools, [subject]: { tool: 'terminal', mode: 'terminal', open: true } } } } as Partial<AppSnapshot>)
+  const labels = [...palette().querySelectorAll<HTMLElement>('[role="option"] [data-palette-result-title]')].map((title) => title.textContent)
+  expect(labels).toContain('Hide Terminal')
+  expect(labels).not.toContain('Show Terminal')
 })

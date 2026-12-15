@@ -639,3 +639,26 @@ it('Open terminal brings the terminal forward where no conversation holds the fr
   store.showTerminal('pty-1')
   expect(active()).toMatchObject({ terminalId: 'pty-1' })
 })
+
+it('Show Terminal brings back the terminal the conversation has, never a second one beside it', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 800)
+  await store.openTerminal()
+  const subject = store.workSubject()!
+  const opens = () => vi.mocked(store.transport.request).mock.calls.filter(([method]) => method === 'terminal/open')
+  expect(opens()).toHaveLength(1)
+  // Showing while it shows: nothing new, and it stays open.
+  store.showView('terminal')
+  expect(opens()).toHaveLength(1)
+  expect(terminalsIn(store.getSnapshot().workbench)).toHaveLength(1)
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'terminal', open: true })
+  // Put away, then shown again: the same terminal comes back.
+  store.chooseWorkTool('terminal', 'terminal', true)
+  expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(false)
+  store.showView('terminal')
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ tool: 'terminal', open: true })
+  expect(opens()).toHaveLength(1)
+  expect(terminalsIn(store.getSnapshot().workbench)).toHaveLength(1)
+})

@@ -60,3 +60,18 @@ export const handOverToComposer = async (
   }
   return received
 }
+
+/**
+ * Puts the keyboard in the message box of the pane being worked in: from the
+ * terminal, a panel, anywhere. The focused pane's composer first, else the
+ * first one on screen; never one a page or a hidden layer covers. Answers
+ * whether there was one to go to.
+ */
+export const focusComposer = (focusedPane: string | null): boolean => {
+  const shown = (node: HTMLElement): boolean => !node.closest('[inert], [hidden], [data-hidden]') && !(node as HTMLTextAreaElement).disabled
+  const boxes = [...document.querySelectorAll<HTMLElement>('[data-slot="composer-text"]')].filter(shown)
+  const target = boxes.find((box) => focusedPane !== null && box.closest<HTMLElement>('[data-pane-id]')?.dataset.paneId === focusedPane) ?? boxes[0]
+  if (!target) return false
+  target.focus()
+  return true
+}

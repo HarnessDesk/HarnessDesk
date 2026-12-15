@@ -116,3 +116,26 @@ it('marks only a narrowed shared trigger and clears the marker when the view is 
   act(() => root.render(draw(false)))
   expect(container.querySelector('button')?.hasAttribute('data-filtered')).toBe(false)
 })
+
+// 2026-12-15: New Team's Model menu opened above its trigger, then moved below it while open and
+// covered the footer. The side it first took is kept until it closes; reopened, it is decided afresh.
+it('keeps the side it opened on until it closes', async () => {
+  const frames = () => act(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))))
+  })
+  const Placed = ({ drop }: { drop: 'up' | 'down' }) => <Popover label="Open" drop={drop}>{() => <span>Inside</span>}</Popover>
+  act(() => root.render(<Placed drop="up" />))
+  const trigger = container.querySelector('button')!
+  click(trigger)
+  await frames()
+  const side = () => document.querySelector('[data-popup-kind="menu"]')?.getAttribute('data-side')
+  expect(side()).toBe('top')
+  act(() => root.render(<Placed drop="down" />))
+  await frames()
+  expect(side()).toBe('top')
+  click(trigger)
+  await frames()
+  click(trigger)
+  await frames()
+  expect(side()).toBe('bottom')
+})

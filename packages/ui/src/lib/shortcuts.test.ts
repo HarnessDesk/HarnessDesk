@@ -47,6 +47,13 @@ describe('the shortcut table', () => {
     expect(shortcutFor({ ...chord('g'), shiftKey: true })).toBeNull()
     expect(chordOf(row('toggle-editor-mode'))).toBe('⌘G')
   })
+  it('goes back to the message box on Command-J, from a terminal that passed the chord through', () => {
+    expect(shortcutFor(chord('j'))?.action).toBe('focus-composer')
+    expect(chordOf(row('focus-composer'))).toBe('⌘J')
+    // A shell that spent the key (Control-J is a newline there) keeps it.
+    expect(shortcutFor({ ...chord('j'), metaKey: false, ctrlKey: true, defaultPrevented: true })).toBeNull()
+    expect(shortcutFor({ ...chord('j'), shiftKey: true })).toBeNull()
+  })
   it('opens New Team with Shift while the plain chord still starts a session', () => {
     expect(shortcutFor({ ...chord('N'), shiftKey: true })?.action).toBe('new-team')
     expect(shortcutFor(chord('n'))?.action).toBe('new-session')

@@ -1460,8 +1460,10 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
             }
             title={template.name}
             titleChip={template.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${template.alias}`}>{template.alias}</Chip> : undefined}
+            /* Adding changes the control, never the sentence: the row once dropped its "Found …" line
+               on Add, went from two lines to one, and every row below it moved (2026-12-15). */
             desc={
-              template.registered ? (
+              template.registered && !template.available ? (
                 template.tagline
               ) : template.available ? (
                 <>

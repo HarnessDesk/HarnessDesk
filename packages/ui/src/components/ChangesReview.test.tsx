@@ -84,6 +84,7 @@ const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w", sess
     notice: vi.fn(),
     selectWork,
     focusView: vi.fn(),
+    returnToWork: vi.fn(),
   } as unknown as AppStore
   mountedStore = store
   act(() => {
@@ -131,6 +132,11 @@ describe('the review workspace', () => {
       await flush()
 
       expect(container.textContent).toContain('No changes yet')
+      // Never a dead end: the way back Escape takes is a button on the page too.
+      const back = [...container.querySelectorAll('button')].find(button => button.textContent === 'Back to the conversation')!
+      expect(back).toBeTruthy()
+      act(() => back.click())
+      expect(mountedStore!.returnToWork).toHaveBeenCalledTimes(1)
       expect(container.querySelector('[aria-label="Filter files"]')).toBeNull()
       expect(container.querySelector('[role="tab"]')).toBeNull()
       expect(container.querySelector('[data-slot="summary-list"]')).toBeNull()

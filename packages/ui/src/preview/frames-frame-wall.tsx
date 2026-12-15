@@ -662,6 +662,12 @@ export const FrameWall = () => {
     if (destination === 'draft' && detailsCase === 'armed') {
       Object.assign(snapshot, { draftPlace: { kind: 'worktree', root: snapshot.workspace?.path ?? '/work/storefront', name: 'checkout retry', base: 'main' } })
     }
+    // The composer's own default: nothing picked, so the first message goes to a fresh worktree.
+    // "Starts in" says that, as the composer's New worktree chip does, rather than the project's branch.
+    if (destination === 'draft' && detailsCase === 'automatic' && snapshot.workspace) {
+      Object.assign(snapshot, { draftPlace: null, draftHandoff: null,
+        workspace: { ...snapshot.workspace, repo: { root: snapshot.workspace.path, worktree: false }, git: { ...snapshot.workspace.git, branch: 'main', sha: 'abc1234', dirty: false } } })
+    }
     if (destination === 'draft' && query.get('frame-work-in') === 'linked') {
       const workspace = snapshot.workspace
       const worktrees = gitWorktrees()

@@ -4,11 +4,12 @@ import { WALL_THEMES, WALL_TIME } from './frame-wall-destinations'
 
 // Step 6 supplements the destination wall with real Details edge states.
 for (const theme of WALL_THEMES) {
-  for (const state of ['active', 'complete', 'cleared', 'asked', 'armed'] as const) {
+  for (const state of ['active', 'complete', 'cleared', 'asked', 'armed', 'automatic'] as const) {
     test(`Details preserves ${state} evidence in ${theme}`, async ({ page }) => {
       await page.clock.setFixedTime(WALL_TIME)
       await page.emulateMedia({ colorScheme: theme })
-      const destination = state === 'armed' ? 'draft' : 'conversation'
+      const draft = state === 'armed' || state === 'automatic'
+      const destination = draft ? 'draft' : 'conversation'
       await page.goto(`/preview.html?frame-wall=${destination}&frame-details-case=${state}&theme=${theme}`)
       const toggle = page.getByRole('button', { name: 'Toggle rail', exact: true })
       if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
@@ -22,6 +23,11 @@ for (const theme of WALL_THEMES) {
         await expect(details).toHaveAttribute('aria-expanded', 'true')
         await expect(body).toContainText('Source folder; the worktree is made when the message goes')
         await expect(body).toContainText('harnessdesk/checkout-retry')
+      } else if (state === 'automatic') {
+        // The composer's New worktree, said the same way here: never the project's own branch.
+        const facts = body.getByLabel('Workspace facts', { exact: true })
+        await expect(facts.locator('[data-slot="chip"]').first()).toHaveText('new worktree')
+        await expect(facts).toContainText('New branch from main')
       } else {
         await expect(body.getByRole('region', { name: 'Sub-agents', exact: true })).toContainText(state === 'active' ? '1 working · 2 done' : '3 done')
         const plan = body.locator('[data-slot="checklist-item"]')
@@ -43,8 +49,8 @@ for (const theme of WALL_THEMES) {
       const workspaceFacts = body.getByLabel('Workspace facts', { exact: true })
       await expect(workspaceFacts.locator('dt')).toHaveText(['Folder', 'Branch'])
       const conversation = body.getByRole('region', { name: 'Conversation', exact: true })
-      await expect(conversation.getByLabel('Conversation facts', { exact: true }).locator('dt')).toHaveText([state === 'armed' ? 'Runtime' : 'Agent'])
-      if (state !== 'armed') await expect(conversation.getByRole('button', { name: /Held/i })).toBeVisible()
+      await expect(conversation.getByLabel('Conversation facts', { exact: true }).locator('dt')).toHaveText([draft ? 'Runtime' : 'Agent'])
+      if (!draft) await expect(conversation.getByRole('button', { name: /Held/i })).toBeVisible()
       const keyWidths = await workspaceFacts.locator('dt').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width))
       for (const width of keyWidths) expect(width).toBe(FRAME.summaryKey.icon)
       await page.evaluate(async () => { await document.fonts.ready })

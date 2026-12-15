@@ -25,13 +25,13 @@ const entry = (id: string, origin: FlowEntry['origin']): FlowEntry => ({
   format: 'agents', description: 'One round', summary: null, shadows: [], problem: null,
   policy: { ...emptyShapePolicy(), name: id },
 })
-const mount = async (prepare?: (store: AppStore) => void) => {
-  const store = previewStore({ workspaces: [{ path: '/work/demo', name: 'Demo', lastOpenedAt: 1 }], workspace: { path: '/work/demo', name: 'Demo', lastOpenedAt: 1 } })
+const mount = async (prepare?: (store: AppStore) => void, onChooseFolder?: () => void, folderless = false) => {
+  const store = previewStore(folderless ? { workspaces: [], workspace: null } : { workspaces: [{ path: '/work/demo', name: 'Demo', lastOpenedAt: 1 }], workspace: { path: '/work/demo', name: 'Demo', lastOpenedAt: 1 } })
   const catalog = vi.spyOn(store, 'flowCatalog').mockImplementation(async () => [entry('review', 'builtin'), entry('release', 'project')])
   prepare?.(store)
   const open = vi.fn(), create = vi.fn()
   await act(async () => root.render(<StoreProvider store={store}><TopBarProvider>
-    <DestinationPageScope owner="destination:flows" active><FlowsWindow onOpen={open} onNew={create} /></DestinationPageScope>
+    <DestinationPageScope owner="destination:flows" active><FlowsWindow onOpen={open} onNew={create} onChooseFolder={onChooseFolder} /></DestinationPageScope>
     <TopBarOutlet owner="destination:flows" fallback={{place:'Flows',more:()=>null}} />
   </TopBarProvider></StoreProvider>))
   return { open, create, store, catalog }
@@ -622,4 +622,13 @@ it('says a branch read failed instead of an empty project, and retries it', asyn
   expect(branches).toHaveBeenCalledTimes(2)
   expect(dialog().textContent).toContain('Base unknown')
   expect(dialog().querySelector<HTMLButtonElement>('button[aria-label="Review feat/retry"]')!.disabled).toBe(false)
+})
+
+it('offers the folder a first run is asked for right beside the ask', async () => {
+  const choose = vi.fn()
+  await mount(undefined, choose, true)
+  expect(container.textContent).toContain('Open a project folder to build or start a Flow.')
+  const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Choose folder…')!
+  await act(async () => button.click())
+  expect(choose).toHaveBeenCalledOnce()
 })

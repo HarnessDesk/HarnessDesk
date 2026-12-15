@@ -384,7 +384,10 @@ registerView({
   kind: 'agents',
   command: 'agents',
   menu: true,
-  label: 'Agents',
+  /* "Sub-agents", as the details panel's own section says: "Agents" is the
+     Agents page in the left menu, and ⌘K listed "Show Agents" beside
+     "Agents" with nothing to tell the panel from the page. */
+  label: 'Sub-agents',
   hint: 'Every sub-agent this session started, and what it was asked.',
   icon: AgentIcon,
   mounts: ['right', 'bottom', 'sidebar'],

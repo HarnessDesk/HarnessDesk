@@ -681,6 +681,16 @@ describe('stopping a running turn', () => {
     expect(calls.interrupt).not.toHaveBeenCalled()
   })
 
+  it('leaves Escape to the page that covers a hidden composer, never stopping a turn nobody can see', () => {
+    // A Review opened mid-turn: the work layer is hidden under it, and its Escape leaves the page.
+    container.setAttribute('data-hidden', '')
+    mount({ busy: true })
+    const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    act(() => { textarea().dispatchEvent(press) })
+    expect(calls.interrupt).not.toHaveBeenCalled()
+    expect(press.defaultPrevented).toBe(false)
+  })
+
   it('keeps one conversation’s Stopping out of the next, whose Stop is pressable at once', () => {
     // Neither host answers while the test runs: one pending stop each.
     const never = () => new Promise<boolean>(() => {})

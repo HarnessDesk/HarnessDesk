@@ -19,6 +19,7 @@ import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
 import { conversationAt, stepConversation } from '../lib/conversation-order'
 import { shortcutFor } from '../lib/shortcuts'
+import { focusComposer } from '../lib/compose'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
 import { fixedSubject } from '../state/workbench'
@@ -193,6 +194,9 @@ export const App = () => {
           return
         case 'toggle-terminal':
           toggleTerminal(store)
+          return
+        case 'focus-composer':
+          focusComposer(store.getSnapshot().layout.focused)
           return
         case 'ask-in-chat':
           requestAskInChat()
@@ -496,7 +500,7 @@ export const App = () => {
       <div className="hd-shellBody">
           <Workbench sidebar={renderLeftColumn()} pageActive={pageActive}
             pages={<MainPages key={workspace?.path??'unscoped'}
-              onSignIn={runtime=>setSignInOpen(runtime)} onNewTeam={chosen=>{const root=chosen??projectRootOf(workspace);if(root)openFrontDoor(root)}} libraryImportIntent={libraryImportIntent}/>} />
+              onSignIn={runtime=>setSignInOpen(runtime)} onNewTeam={chosen=>{const root=chosen??projectRootOf(workspace);if(root)openFrontDoor(root)}} onChooseFolder={()=>{void chooseFolder()}} libraryImportIntent={libraryImportIntent}/>} />
       </div>
       {/* Results, and failures the store could not say in place, as toasts:
           `Notices` hands the store's queue to the one toaster. Standing

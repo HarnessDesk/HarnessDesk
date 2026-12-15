@@ -6789,7 +6789,14 @@ found the transcript busier than one folded to a single line.
   its steps earn the moment it ends, so a long one folds under the person's
   eyes — as a templated turn always has, because the answer arriving below it
   is what they were waiting for. One they opened by hand while it ran stays
-  open: the open or closed choice is remembered, as before.
+  open: the open or closed choice is remembered, as before. One that is on
+  screen while the person has scrolled back from the end also stays open
+  (2026-12-15): there it is being read, and folding it took the lines they
+  were reading and moved everything below. A transcript riding its end still
+  folds it. Inside a turn, a group of templated steps follows the same rule,
+  and one whose own command failed stays open over its output: a tester's
+  failed install folded away the moment it ended. The browser's scroll
+  anchoring keeps what is above the viewport from moving either way.
 - **Trouble does not hold a long turn open.** A failed or stopped turn with more
   than three described steps folds too. Its warning ink, chevron and "1 failed"
   or "1 declined" stay on the folded line, and each failed step keeps its
@@ -8588,7 +8595,14 @@ them when it creates, reopens or forks a conversation. A person changes them
 through `session/grant/set`. A conversation nothing limits is sent no view,
 since the host lays one over its settings only where a limit stands, so the fold
 asks the host for it (`session/grant`), and when the host says that the
-conversation may be limited it reads "Access · No limits" and offers the switch.
+conversation may be limited it reads "Access · No extra limits" and offers the switch.
+It said "No limits" until a tester read it beside a composer chip saying
+"Workspace write" for the same conversation and took one for a contradiction
+of the other (2026-12-15). They are two layers: the chip is the agent's own
+permission setting, the sandbox it runs under, and this fold is what
+HarnessDesk lays over it, which can only narrow it. So the line says "extra",
+and the open fold says once that the agent's own setting still applies and
+that a limit here never widens it.
 It asks again whenever the limits it was shown are gone or the conversation's
 settings change, and never shows what it was told before it asked again, so a
 conversation whose limits a person cleared can be limited again, and one that

@@ -236,6 +236,40 @@ it('edits the exact role policy from its local configuration and preserves autom
   expect(current.roles.find(role => role.id === 'writer')).toMatchObject({ uses: ['tester'], seats: [{ runtime: 'delta' }] })
 })
 
+it('offers an agent installed on this Mac but not added as "Add …" in a step\'s Runtime, and the step takes it in place', async () => {
+  const template = TEAM_START_POLICIES['fix-and-review']
+  let current: FlowPolicy = template
+  const runtimes: { id: string; presentation: { name: string } }[] = [{ id: 'gamma', presentation: { name: 'Gamma' } }]
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: runtimes as never })
+  const snapshot = theStore.getSnapshot()
+  const added = vi.fn(async () => { runtimes.push({ id: 'delta', presentation: { name: 'Delta' } }); Object.assign(snapshot, { runtimes: [...runtimes] }); return 'delta' })
+  Object.assign(theStore, {
+    agentCatalog: vi.fn(async () => [{ key: 'delta', name: 'Delta', available: true, registered: false, requires: { found: true } }]),
+    acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
+    addAgent: added,
+    // Adding asks the new runtime for its state at once (useInstalledAgents).
+    checkRuntime: vi.fn(async () => {}),
+    selectRuntime: vi.fn(),
+  })
+  const onPolicy = vi.fn((policy: FlowPolicy) => { current = policy; paint() })
+  const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: current, template,
+    preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+  }} /></StoreProvider>)
+  await act(async () => paint())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!.click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Runtime for Writes"]')!.click())
+  const offer = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Add Delta')!
+  expect(offer).toBeDefined()
+  expect(offer.getAttribute('title')).toContain('already installed on this Mac')
+  await act(async () => offer.click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(added).toHaveBeenCalledWith({ template: 'delta' })
+  // The rest of the draft is as it was; only the step's runtime changed.
+  expect(current.roles.find(role => role.id === 'writer')).toMatchObject({ seats: [{ runtime: 'delta' }] })
+  expect(current.roles.find(role => role.id === 'reviewer')).toEqual(template.roles.find(role => role.id === 'reviewer'))
+})
+
 it('names the model the agent’s own configuration starts a Seat with, not the catalogue default (#2323)', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,

@@ -7629,9 +7629,19 @@ export class AppStore {
       case 'browser':
         this.openBrowser()
         return
-      case 'terminal':
+      case 'terminal': {
+        // The terminal this work already has is shown again, never a second one opened beside it:
+        // "Show Terminal" with one open made a duplicate tab (2026-12-15).
+        const subject = this.workSubject(), before = this.#snapshot.workbench
+        if (subject && before.navigation.current.kind === 'work' && dockViews(before.bottom)
+          .some(one => one.view.kind === 'terminal' && (!before.toolOwners[one.id] || before.toolOwners[one.id] === subject))) {
+          const intent = before.frameTools[subject]
+          if (intent?.tool !== 'terminal' || !intent.open) this.chooseWorkTool('terminal', 'terminal')
+          return
+        }
         void this.openTerminal()
         return
+      }
       case 'changes':
       case 'trajectory':
       case 'agents':
@@ -8827,10 +8837,14 @@ export class AppStore {
    */
   #frontDoorGen = 0
 
-  /** Opens the front door for one context, and — to reuse it — one empty Goal at the revision it was seen at. */
-  openFrontDoor(context: StartContext, goal?: { readonly id: string; readonly revision: number }): void {
+  /**
+   * Opens the front door for one context, and — to reuse it — one empty Goal at the revision it was seen at.
+   * `independent` carries answers to the dry run's one question that still stand: an edit of the same shape
+   * that leaves the asked pair of agents as they were keeps them, where choosing another shape asks again.
+   */
+  openFrontDoor(context: StartContext, goal?: { readonly id: string; readonly revision: number }, independent?: readonly string[]): void {
     this.#frontDoorGen += 1
-    this.#patch({ frontDoor: { context, goal: goal ?? null, preview: null } })
+    this.#patch({ frontDoor: { context, goal: goal ?? null, preview: null, ...(independent?.length ? { independent } : {}) } })
   }
 
   /**

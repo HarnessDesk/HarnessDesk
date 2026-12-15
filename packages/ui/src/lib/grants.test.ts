@@ -17,7 +17,7 @@ describe('the Access fold model', () => {
 
   it('a chat with no limits offers to limit it, and lists no folders', () => {
     const model = accessModel(view(), control, names)
-    expect(model).toMatchObject({ limited: false, editable: true, summary: 'No limits', folders: [] })
+    expect(model).toMatchObject({ limited: false, editable: true, summary: 'No extra limits', folders: [] })
   })
 
   it('a write list shows one switch per folder the host offers, with the adapter\'s own consequence, and the hold in plain words', () => {

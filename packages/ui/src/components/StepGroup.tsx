@@ -1,9 +1,11 @@
 import { Button, DisclosureChevron, Separator, Spinner, Text, TurnItem } from '../design'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 import type { AgentItem } from '@harnessdesk/protocol'
 
 import { describeGroup } from '../lib/group-items'
+import { useSettledHold } from '../lib/fold-hold'
+import { effectiveItemStatus } from '../lib/turn-view'
 import { useFindReveal } from '../lib/transcript-find'
 import { ToolIcon } from './Icons'
 import { ItemView } from './Items'
@@ -14,7 +16,10 @@ import own from './StepGroup.module.css'
  * A collapsed burst of agent steps.
  *
  * Open while the work is happening, so the user can watch; collapsed once it
- * finishes, so scrollback reads as a conversation rather than a log. Only
+ * finishes, so scrollback reads as a conversation rather than a log — except
+ * where that would take away what someone is reading: a group whose step
+ * failed stays open with its output, and so does one on screen in a
+ * transcript the person has scrolled back through (`useSettledHold`). Only
  * steps the app could merely template end up in here — a step the agent
  * described in its own words stands outside, see `groupItems` — so what
  * folds away is "Read 2 files, searched 1 time", and the count is the whole
@@ -60,11 +65,17 @@ export const StepGroup = ({
   // other folded.
   // A find in the conversation opens the group that holds its match.
   const revealed = useFindReveal(items)
-  const expanded = revealed || (pinned ? open : running && openWhileRunning)
+  // A command that just failed is what the person was watching for: its group
+  // does not close over the output (blind test, 2026-12-15: a failed pip
+  // install folded away and the view jumped).
+  const box = useRef<HTMLDivElement>(null)
+  const failed = items.some((item) => effectiveItemStatus(item) === 'failed')
+  const held = useSettledHold(box, running, { auto: openWhileRunning && !pinned, keep: failed })
+  const expanded = revealed || (pinned ? open : (running && openWhileRunning) || held)
 
   return (
     <TurnItem register={register} className={styles.item}>
-      <div className={styles.group}>
+      <div ref={box} className={styles.group}>
         <Button
           type="button"
           variant="quiet" size="row" className={styles.groupHeader}

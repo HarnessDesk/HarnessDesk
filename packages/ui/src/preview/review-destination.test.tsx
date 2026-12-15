@@ -92,6 +92,7 @@ for (const scene of ['empty','not-repository'] as const) it(`preserves the exist
   await mount(scene)
   expect(container.textContent).toContain(scene==='empty'?'No changes yet':'This folder is not a git repository, so there is nothing to compare against.')
   if (scene === 'empty') expect(container.querySelector('[aria-label="Filter files"]')).toBeNull()
+  if (scene === 'empty') expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Back to the conversation')).toBe(true)
 })
 it('the shared More menu offers only Terminal and opens the reviewed folder', async () => {
   const {store,review} = await mount('tree')

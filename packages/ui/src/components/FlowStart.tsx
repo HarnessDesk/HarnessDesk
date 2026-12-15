@@ -5,6 +5,7 @@ import { runtimeId, DEFAULT_FLOW_BUDGET, type AgentEntry, type FlowAgentRole, ty
 import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatTaken } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
+import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
 import { supportsAttemptCheck, supportsComparisonJudge, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords } from '../lib/flows'
 import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
@@ -907,12 +908,12 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
 }
 
 const TeamSeatPicker = ({ label, title, value, choices, disabled, onChange }: {
-  readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly { value: string; label: string }[]
+  readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly { value: string; label: string; title?: string; disabled?: string }[]
   readonly disabled?: boolean; readonly onChange: (value: string) => void
 }) => <Popover fullWidth aria-label={label} title={title ?? label} disabled={disabled} focusableWhenDisabled align="left"
   triggerVariant={{ variant: 'outline', size: 'sm' }}
   label={<><Text role="row" truncate>{choices.find(one => one.value === value)?.label ?? value}</Text><CaretIcon size={13} /></>}>
-  {close => <Menu close={close}>{choices.map(choice => <MenuItem key={choice.value}
+  {close => <Menu close={close}>{choices.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
     label={choice.label} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
 </Popover>
 
@@ -947,11 +948,24 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
   const model = effectiveSeat?.model || startModel ? models.find(one => one.id === (effectiveSeat?.model ?? startModel))
     : started ? models.find(one => one.isDefault) : undefined
   const selectedRuntime = snapshot.runtimes.find(one => one.id === seat?.runtime)
+  // An agent installed on this Mac but not yet added is offered here too, as "Add …": a second step
+  // otherwise offered only the writer's runtime and "Nothing can run", and the way to another agent
+  // was to leave the dialog for Settings. Adding it uses the Add a runtime page's own registration,
+  // in place, and the seat takes it; the draft stays as it was (2026-12-15).
+  const installed = useInstalledAgents(store, snapshot.runtimes)
+  const ADD = 'add:'
   const agentChoices = [
     ...(optional ? [{ value: '', label: 'You' }] : !seat ? [{ value: '', label: automaticName ? `Automatic · ${automaticName}` : 'Automatic · Nothing can run' }] : []),
     ...(seat && !snapshot.runtimes.some(one => one.id === seat.runtime) ? [{ value: seat.runtime, label: 'Selected runtime' }] : []),
     ...snapshot.runtimes.map(one => ({ value: one.id, label: one.presentation.name })),
+    ...installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
+      title: addInstalledTitle(offer.name), ...(installed.busy !== null ? { disabled: 'An agent is being added.' } : {}) })),
   ]
+  const chooseRuntime = (value: string) => {
+    setEffortDropped(null)
+    if (!value.startsWith(ADD)) { onChange(value ? { runtime: value } : undefined); return }
+    void installed.add(value.slice(ADD.length)).then(added => { if (added) onChange({ runtime: added }) })
+  }
   const runtimeName = selectedRuntime?.presentation.name ?? automaticName ?? (seat ? 'Selected runtime' : optional ? 'You' : 'Nothing can run')
   const modelName = effectiveSeat?.model
     ? models.find(one => one.id === effectiveSeat.model)?.displayName ?? effectiveSeat.model
@@ -985,7 +999,7 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
     {() => <div role="group" aria-label={`${label} configuration`}>
       <Rows>
         <Row title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices}
-          onChange={value => { setEffortDropped(null); onChange(value ? { runtime: value } : undefined) }} />} />
+          onChange={chooseRuntime} />} />
         {effectiveSeat && <>
           <Row title="Model" desc={!effectiveSeat.model && started?.note ? started.note : undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
             choices={[{ value: '', label: 'Default model' },

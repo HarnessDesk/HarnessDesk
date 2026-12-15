@@ -7,7 +7,7 @@ import {
 } from '../design'
 import { AgentIcon, BranchIcon, CheckIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
 import { countChanges, splitByFile } from '../editor'
-import { canIsolateDraft } from '../lib/draft-isolation'
+import { isAutomaticWorktreeDraft } from '../lib/draft-isolation'
 import { folderName, isWorktreePath } from '../lib/projects'
 import { useSnapshot, useRuntime, useStore } from '../state/context'
 import { useSeatAgent } from '../state/seat-agent'
@@ -52,6 +52,9 @@ const useFolderBranch = (folder: string | null, freshness: number): string | nul
 
 export const WORKTREE_TITLE = 'Runs in a worktree: a checkout of its own, on a branch of its own. The project folder is left as it is.'
 
+/** The same chip on a draft the composer will send into a fresh worktree: nothing exists on disk until then. */
+export const NEW_WORKTREE_TITLE = 'Starts in a fresh worktree on its own branch, made when you send; each session gets its own. To work in the folder itself, choose Local in the composer.'
+
 export const ConversationDetails = ({ session, placeAction }: {
   session: Session | null
   placeAction?: ReactNode
@@ -60,7 +63,7 @@ export const ConversationDetails = ({ session, placeAction }: {
   const leave = useRailLeave()
   const carried = !session && snapshot.draftPlace === null ? snapshot.draftHandoff?.cwd : null
   const pointed = !session && snapshot.draftPlace?.kind === 'existing' ? snapshot.draftPlace.path : carried
-  const automaticWorktree = !session && snapshot.draftPlace === null && !carried && canIsolateDraft(snapshot.workspace)
+  const automaticWorktree = !session && isAutomaticWorktreeDraft(snapshot)
   const armed = !session && snapshot.draftPlace?.kind === 'worktree' ? snapshot.draftPlace : null
   const pointedAway = pointed != null && pointed !== snapshot.workspace?.path
   const cwd = session?.cwd ?? pointed ?? armed?.root ?? snapshot.workspace?.path ?? null
@@ -134,12 +137,19 @@ export const ConversationDetails = ({ session, placeAction }: {
         {/* A draft with no folder says so and offers nothing more here: the
             composer's folder chip and the page's own Choose folder… already
             ask, and a third button for the same dialog read as a different one. */}
+        {/* A draft the composer will send into a fresh worktree says so here
+            too — the folder it is cut from, and a branch that does not exist
+            yet — rather than the project folder and its branch, which is
+            where it will *not* run (the composer's chip said New worktree). */}
         <SummaryItem label="Folder" icon={<FolderIcon />} action={cwd ? placeAction : undefined} title={cwd ?? undefined}>
-          {cwd ? inWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip></> : folderName(cwd) : 'Not chosen'}
+          {cwd ? automaticWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={NEW_WORKTREE_TITLE}>new worktree</Chip></>
+            : inWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip></> : folderName(cwd) : 'Not chosen'}
         </SummaryItem>
-        {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}>{sanitizeText(branch)}</SummaryItem>}
+        {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed || automaticWorktree ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}>
+          {automaticWorktree ? `New branch from ${sanitizeText(branch)}` : sanitizeText(branch)}
+        </SummaryItem>}
       </SummaryList>
-      {armed && <ToolFold label="Details"><ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse></ToolFold>}
+      {(armed || automaticWorktree) && <ToolFold label="Details"><ToolProse>Source folder; the worktree is made when the message goes or you choose Run setup.</ToolProse></ToolFold>}
     </ToolSection>
     {(automaticWorktree || armed || (checkout && !checkout.isMain)) && cwd && <WorktreeSetup root={armed?.root ?? cwd} cwd={armed || automaticWorktree ? null : cwd} />}
     <ToolSection label="Conversation" fold action={session && <DropdownMenu icons="none">

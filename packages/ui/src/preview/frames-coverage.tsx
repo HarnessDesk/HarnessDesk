@@ -97,7 +97,7 @@ const accessViews: readonly (readonly [string, GrantView])[] = [
     dims: { write: { hold: 'asked', how: null, why: 'A permission profile is active, and this agent does not report which folders it may change under one.' } } }],
   ['A seat\'s limits', { grant: accessGrant, source: 'seat', editable: false, pending: false, dims: {} }],
   // Last, so a seat's stays the third fold the spec reads.
-  ['No limits', { grant: null, source: 'none', editable: true, folders: [active.cwd], pending: false, dims: {} }],
+  ['No extra limits', { grant: null, source: 'none', editable: true, folders: [active.cwd], pending: false, dims: {} }],
 ]
 const accessSession = (view: GrantView): Session => ({
   ...active,

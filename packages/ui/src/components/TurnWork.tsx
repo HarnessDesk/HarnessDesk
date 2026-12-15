@@ -7,7 +7,7 @@ import {
   TurnWorkHeaderLabel,
   TurnWorkLive,
 } from '../design'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { AgentItem, Turn } from '@harnessdesk/protocol'
 
@@ -16,6 +16,7 @@ import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
 import { useFindReveal } from '../lib/transcript-find'
+import { useSettledHold } from '../lib/fold-hold'
 import { useWriting } from '../lib/use-writing'
 import { elapsedSince } from '../lib/clock'
 import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince, stripsCommand } from '../lib/turn-view'
@@ -153,7 +154,12 @@ export const TurnWork = ({
   const inlinePlan = plan && plan.length > 0 && !planShownByAToolCall ? plan : null
   // A find in the conversation opens the fold that holds its match.
   const revealed = useFindReveal(work)
-  const open = revealed || (choice ?? (running || line.stands || inlinePlan !== null))
+  // A turn ending folds its work, as decided — but not out from under someone
+  // who scrolled back to read it: that fold took the output they were reading
+  // and moved everything below it (blind test, 2026-12-15).
+  const box = useRef<HTMLElement>(null)
+  const held = useSettledHold(box, running, { auto: choice === null })
+  const open = revealed || (choice ?? (running || held || line.stands || inlinePlan !== null))
 
   // Text arriving this second wears its own caret; anything else, with no
   // step in progress, is the agent thinking between steps — including a
@@ -185,6 +191,7 @@ export const TurnWork = ({
 
   return (
     <section
+      ref={box}
       className={styles.work}
       data-testid="turn-work"
       {...(running ? { 'data-running': '' } : {})}

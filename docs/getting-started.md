@@ -191,6 +191,7 @@ desktop app) and passes them to the agent environment at startup.
 | `⌘P` | Go to file, in Editor mode |
 | `⌘L` | Quote in message |
 | `` ⌃` `` | Show or hide Terminal |
+| `⌘J` | Go to the message box, from the terminal or a panel |
 | `⌥⌘↑` / `⌥⌘↓` | Previous or next conversation, in the sidebar's order |
 | `⌘1`–`⌘9` | Go to the nth conversation in the sidebar's order |
 | `⌥⌘1`–`⌥⌘4` | Focus tile 1–4 |
