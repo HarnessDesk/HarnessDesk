@@ -145,7 +145,7 @@ test('without an agent judge the referee offers both attempts and records the pe
   assert.equal((await board(d, run.goal)).find(one => one.id === referee.id)?.state, 'open')
   assert.equal((await execution(d, run.id)).state, 'running')
   await d.host.call('git/merge', { root: d.root, ref: chosen.at, expectedBranch: destination })
-  await assert.rejects(d.host.call('flow/review/decide', onWrongBranch), /branch changed/i)
+  await assert.rejects(d.host.call('flow/review/decide', onWrongBranch), /no branch another-branch here/i)
   await d.host.call('flow/review/decide', onDestination)
   const receipt = JSON.parse((await board(d, run.goal)).find(one => one.id === referee.id)!.handoff!).comparisonMerge
   assert.equal(receipt.card, chosen.card)

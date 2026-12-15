@@ -1531,7 +1531,8 @@ export function closeRound(input: {
     limit: roundLimit(state),
     idle: state.idleRounds,
     idleLimit: state.budget.withoutProgress,
-    newProgress: progress.newProgress,
+    // A person's answer moves the run on by itself: a plan sent back for revision is not a round without progress.
+    newProgress: progress.newProgress || round.decided === true,
     unresolvedRepairs: active.map((one) => rejectedRepairs(ledger.records, one.id)),
     unresolved: active.length,
     // The flow's own rules route a ready round; this decides only whether to stop.

@@ -638,7 +638,11 @@ export interface FindingRunSnapshot {
   /** Why the run itself is in that state — set when it stopped or settled; null while it is still live. */
   readonly reason: string | null
   readonly findings: FindingRunState | null
-  readonly rounds: readonly (FlowRoundState & { readonly reviews: boolean })[]
+  /**
+   * `decided`: a person's step. Their answer is new information however the
+   * evidence reads, so closing it is progress (a requested revision is not idle).
+   */
+  readonly rounds: readonly (FlowRoundState & { readonly reviews: boolean; readonly decided?: boolean })[]
   /** A review's Seat as its role, its place in the round and its Agent: the same slot however often it is seated. */
   readonly slots: Readonly<Record<string, string>>
   /** Finding commands a stop left part-way: no round closes over one. */
@@ -1117,7 +1121,7 @@ export class FlowExecutions {
         const seat = this.#seatForCard(run, card).seat
         if (seat) slots[String(seat.id)] = `${round.role}:${index}:${bindings[index]?.agent.id ?? seat.seat.runtime}`
       }
-      return { ...round, reviews: bindings.some(reviewsIn) }
+      return { ...round, reviews: bindings.some(reviewsIn), decided: role?.kind === 'person' }
     })
     const pendingFindings = Object.values(run.findingOps ?? {}).filter((entry) => entry.state === 'prepared').length
     const pinned = Object.fromEntries(Object.entries(run.reviewPackets ?? {}).map(([round, pin]) => [round, pin.pinned]))
