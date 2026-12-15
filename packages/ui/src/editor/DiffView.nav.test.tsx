@@ -355,3 +355,14 @@ it('labels classified paths in navigation and headings, even when navigation is 
   act(() => root.render(<DiffFilesView files={files} />))
   expect(container.textContent).not.toContain('Outside')
 })
+
+it('says what happened to each file in the list, as the working tree does (V1/K4)', () => {
+  const files = [
+    { path: 'README.md', diff: 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-a\n+b' },
+    { path: 'notes.md', diff: 'diff --git a/notes.md b/notes.md\nnew file mode 100644\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+hi' },
+    { path: 'old.md', diff: '--- a/old.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye' },
+  ]
+  act(() => root.render(<DiffFilesView files={files} />))
+  const rows = [...container.querySelectorAll('nav [data-slot="chip"]')].map(chip => chip.textContent)
+  expect(rows).toEqual(['modified', 'added', 'deleted'])
+})

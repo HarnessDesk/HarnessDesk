@@ -133,8 +133,10 @@ describe('the review workspace', () => {
       await flush()
 
       expect(container.textContent).toContain('No changes yet')
-      // Never a dead end: the way back Escape takes is a button on the page too.
-      const back = [...container.querySelectorAll('button')].find(button => button.textContent === 'Back to the conversation')!
+      // Never a dead end: the way back Escape takes is a button on the page too, once.
+      const backs = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Back to the conversation')
+      expect(backs).toHaveLength(1)
+      const back = backs[0]!
       expect(back).toBeTruthy()
       act(() => back.click())
       expect(mountedStore!.returnToWork).toHaveBeenCalledTimes(1)
@@ -164,6 +166,12 @@ describe('the review workspace', () => {
       expect(container.textContent).toContain('Committed since this conversation started')
       expect(container.textContent).toContain('README.md')
       expect(request).toHaveBeenCalledWith('git/diffRange', { root: '/w', from: base, to: head })
+      // A clean tree under committed work offers the way back too, at the page's head (M8).
+      expect(container.textContent).toContain('No uncommitted changes.')
+      const back = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(button => button.textContent === 'Back to the conversation')
+      expect(back).toBeTruthy()
+      act(() => back!.click())
+      expect(mountedStore!.returnToWork).toHaveBeenCalledTimes(1)
     } finally { request.mockImplementation(answer) }
   })
 
@@ -200,6 +208,50 @@ describe('the review workspace', () => {
     expect(text).toContain('+3 −1')
     expect(text).toContain('on main')
     expect(container.querySelector('[data-slot="toolbar-gap"]')).not.toBeNull()
+  })
+
+  it('starts the keyboard on the first file in the index, not on the window chrome (mara-40)', async () => {
+    (document.activeElement as HTMLElement | null)?.blur()
+    mount(() => true)
+    await flush()
+    const first = container.querySelector<HTMLElement>('[data-review-entry]')
+    expect(first).not.toBeNull()
+    expect(document.activeElement).toBe(first)
+  })
+
+  it('leaves the keyboard where the person put it if that is still on screen', async () => {
+    const field = document.createElement('input')
+    document.body.appendChild(field)
+    field.focus()
+    mount(() => true)
+    await flush()
+    expect(document.activeElement).toBe(field)
+    field.remove()
+  })
+
+  it('says each hunk header once, beside its action, and a lone folder once (V2, mara-38)', async () => {
+    mount(() => true)
+    await flush()
+    // src/a.ts's two hunks and docs/guide.md's one: one header each, on the action's line.
+    const ranges = (container.textContent ?? '').match(/@@ -\d/g) ?? []
+    expect(ranges).toHaveLength(3)
+    const header = [...container.querySelectorAll('[data-review-file="src/a.ts"] button')].filter(button => button.textContent === 'Revise this hunk…').at(-1)!.parentElement!
+    expect(header.textContent).toContain('@@ -10,1 +10,2 @@')
+    expect(header.querySelector('[title="@@ -10,1 +10,2 @@"]')).not.toBeNull()
+
+    // Every change in one folder: the index names it, and the diffs follow with no second heading.
+    request.mockImplementation(async (method: string) => method === 'git/status'
+      ? { ...STATUS, files: [{ path: 'README.md', status: 'modified', staged: false }, { path: 'tally.py', status: 'modified', staged: false }] }
+      : { diff: ['diff --git a/README.md b/README.md', '--- a/README.md', '+++ b/README.md', '@@ -3 +3 @@', '-a', '+b',
+        'diff --git a/tally.py b/tally.py', '--- a/tally.py', '+++ b/tally.py', '@@ -3 +3 @@', '-c', '+d'].join('\n') })
+    try {
+      act(() => root.unmount())
+      root = createRoot(container)
+      mount(() => true)
+      await flush()
+      expect(container.querySelectorAll('[data-review-file]')).toHaveLength(2)
+      expect(container.textContent?.match(/in this folder/g) ?? []).toHaveLength(1)
+    } finally { request.mockImplementation(answer) }
   })
 
   it('parts one hunk from the next with the app\u2019s hairline, and never above the first', async () => {
@@ -258,6 +310,8 @@ describe('the review workspace', () => {
     expect(container.textContent).not.toContain(['Back', 'to', 'app'].join(' '))
     expect(container.querySelector('[data-slot="section-head"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-review-file]')).toHaveLength(2)
+    // A long review keeps the way back at its head, after the view it chooses (mara-39).
+    expect([...container.querySelectorAll('[data-slot="page-options"] button')].map(button => button.textContent).at(-1)).toBe('Back to the conversation')
     expect(container.querySelector('[data-slot="summary-list"]')?.textContent).toContain('2 files · +3 −1 since the last commit')
     // The scope, and why a turn's card can read the same file differently, on hover (UX round 12-15).
     const scope = container.querySelector('[data-slot="summary-list"] span[title]')?.getAttribute('title')
@@ -679,13 +733,17 @@ it('follows an amended commit when the conversation’s turn ends', async () => 
   })
   await flush(); await flush()
   expect(container.textContent).toContain('New — beta')
+  expect(container.textContent).not.toContain('The agent is working')
   await act(async () => publish({ status: { type: 'active' }, turns: [turn('t1', 'completed'), turn('t2', 'inProgress')] } as unknown as Partial<Session>))
   await flush()
+  // While it works the page says so, and that what it shows will move (mara-41).
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('The agent is working. Each edit it makes shows here as it lands.')
   head = amended
   await act(async () => publish({ status: { type: 'idle' }, turns: [turn('t1', 'completed'), turn('t2', 'completed')] } as unknown as Partial<Session>))
   await flush(); await flush()
   expect(container.textContent).toContain('New - beta')
   expect(container.textContent).not.toContain('New — beta')
+  expect(container.textContent).not.toContain('The agent is working')
 })
 
 describe('a review over a conversation waiting on the person', () => {

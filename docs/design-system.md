@@ -386,6 +386,7 @@ The values below are Desk's, and they are the app's own: a hard 2px ring in the 
 | --- | --- |
 | `--hd-ring-width` | `2px` |
 | `--hd-ring-offset` | `2px` |
+| `--hd-ring-reach` | `4px` |
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |
 | `--hd-focus-ring` | `0 0 0 2px rgb(52, 88, 240)` |
 | `--hd-press` | `none` |
@@ -586,6 +587,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-press` | `none` |
 | `--hd-ring-width` | `2px` |
 | `--hd-ring-offset` | `2px` |
+| `--hd-ring-reach` | `4px` |
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |

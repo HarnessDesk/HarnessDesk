@@ -274,6 +274,17 @@ export const StoppedStepsScope = ({ turn, children }: { turn: Turn; children: Re
 }
 const useStopped = (id: string): boolean => useContext(StoppedSteps).has(id)
 
+/**
+ * Which running steps the conversation's command strip (`JobsBar`) already
+ * names, with its clock. Such a command's row keeps its live output but not
+ * its name: the strip below says what is running, the row shows what it
+ * printed, and the command is said once (blind test, 2026-12-15: the row's
+ * "Running npm run dev …" sat right above the strip's own line for it).
+ */
+const StripNamed = createContext<((item: AgentItem) => boolean) | undefined>(undefined)
+export const StripNamedScope = ({ named, children }: { named: ((item: AgentItem) => boolean) | undefined; children: ReactNode }) =>
+  <StripNamed.Provider value={named}>{children}</StripNamed.Provider>
+
 const StatusMark = ({ status, stopped = false }: { status: ItemStatus; stopped?: boolean }) => {
   if (stopped && status !== 'completed') return <Chip tone="neutral" size="sm">Stopped</Chip>
   if (status === 'inProgress') return <Spinner size="sm" tone="brand" />
@@ -861,10 +872,13 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const waiting = item.status === 'inProgress' && waitsForApproval(snapshot.approvals, key, [item])
   const folder = folderShown(item.cwd, snapshot.home, item.cwd)
   const listing = item.actions.length === 1 && item.actions[0]?.type === 'listFiles'
+  const stripNamed = useContext(StripNamed)
+  const stripped = !waiting && (stripNamed?.(item) ?? false)
   // A command the person declined never ran, so it never reads "Ran …" (#2440).
   const sentence = waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
     : item.status === 'declined' ? `Declined ${listing ? `to list files in ${folder}` : shellCommandOf(item.command)}`
     : listing ? `${item.status === 'completed' ? 'Listed' : item.status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
+      : stripped ? 'Running a command'
       : item.status === 'inProgress' ? activityLabel(item) : described.sentence
   return (
     <Row
@@ -883,7 +897,7 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
       bareBody
     >
       <CodeBlock
-        command={shellCommandOf(item.command)}
+        {...(stripped ? {} : { command: shellCommandOf(item.command) })}
         output={item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : item.status === 'declined' ? '(not run)' : '(no output)'}
         exitCode={item.exitCode}
         onCopyError={copyFailed}

@@ -20,6 +20,7 @@ import {
 import { MainDestination, FRAME, FixedShell, ShellNoticeHost, FixedPanelFrame, FixedPanelBody, FixedToolLayer, TerminalShellTabs, Button, EmptyState, ToolBody, ToolBodySections, ToolFooterProvider, ToolFooterScope, ToolFooterOutlet, WorkbenchRail, WorkbenchScrim, useEscapeSurface } from '../design'
 import { CrossIcon, ExpandIcon, PanelRightIcon, SettingsIcon, SwapIcon, TerminalIcon } from '../components/Icons'
 import { Chip, DockPanel, DockPanelBody, PanelSeam } from '../design'
+import { indexedSessionLabel } from '../lib/sessions'
 import { dismissOverlays } from '../design'
 import { ComposerMountsProvider, NoticeStripFallback, NoticeStripOutlet } from '../components/Notices'
 import { Panes } from '../components/Panes'
@@ -467,8 +468,13 @@ const AdjacentPanel = () => {
   const session = snapshot.sessions.get(target.key)
   const { runtime, id } = splitSessionKey(target.key)
   const name = snapshot.runtimes.find(one => one.id === runtime)?.presentation.name ?? 'Agent unavailable'
-  return <FixedPanelBody role="region" aria-label={`Adjacent conversation: ${session?.title || id} — ${name}`} subject={<>
-      <span>{session?.title || String(id)} · {name}</span><Chip tone="neutral" size="sm">Read only</Chip>
+  /* The conversation's name, as the sidebar gives it: its title, else its
+     first ask. Its id said nothing a person could use and filled the bar
+     (blind test, 2026-12-15); it stays on hover for whoever needs it. */
+  const indexed = [...snapshot.history, ...snapshot.historyIdentity].find(row => row.runtime === runtime && row.id === id)
+  const label = indexedSessionLabel(indexed ?? session ?? {}, session, 'Untitled conversation')
+  return <FixedPanelBody role="region" aria-label={`Adjacent conversation: ${label} — ${name}`} subject={<>
+      <span title={String(id)}>{label} · {name}</span><Chip tone="neutral" size="sm">Read only</Chip>
       {target.loading && <p role="status">Loading conversation…</p>}
       {target.error && <div role="alert">{target.error} <Button variant="quiet" size="sm" onClick={() => void store.openAdjacentSession(id, runtime)}>Retry</Button></div>}
     </>}>

@@ -1793,8 +1793,21 @@ it('a narrow pane keeps its chrome to one row: the folder by name, three verbs, 
 
 it('a branch pill in a row shows the part that tells it apart, the full name on hover (K21)', async () => {
   await mount({ log: [{ ...commit('aaaa1111111', 'Build the landing page'), refs: ['HEAD -> harnessdesk/build-the-landing-page'] }] })
-  const pill = container.querySelector<HTMLElement>('[role="grid"] [title="harnessdesk/build-the-landing-page"]')
-  expect(pill?.textContent).toBe('…/build-the-landing-page')
+  const pill = container.querySelector<HTMLElement>('[role="grid"] [data-slot="chip"][title="harnessdesk/build-the-landing-page"]')!
+  const name = pill.querySelector<HTMLElement>('[data-slot="middle-truncate"]')!
+  // Read once, whole, by a screen reader and a copy.
+  expect(name.querySelector('.sr-only')?.textContent).toBe('…/build-the-landing-page')
+  // Squeezed, it gives up its middle: the head wraps away to one clamped
+  // line, and the last word — what tells the worktrees apart — stays whole
+  // (kenji-21 round 2: pills read "…/sky-…" before the agent's name).
+  const head = name.querySelector<HTMLElement>('[data-part="head"]')!
+  const tail = name.querySelector<HTMLElement>('[data-part="tail"]')!
+  expect(head.textContent).toBe('…/build-the-landing')
+  expect(head.className).toContain('line-clamp-1')
+  expect(head.className).not.toContain('truncate')
+  expect(tail.textContent).toBe('-page')
+  expect(tail.className).toContain('shrink-0')
+  expect(name.getAttribute('title')).toBe('harnessdesk/build-the-landing-page')
 })
 
 it('leaves room for the Graph header before any column resize',async()=>{

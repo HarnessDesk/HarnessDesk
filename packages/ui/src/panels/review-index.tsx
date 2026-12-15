@@ -15,7 +15,7 @@ export const ReviewIndex = ({ groups, jump }: {
   readonly groups: readonly ReviewIndexGroup[]; readonly jump: (path: string) => void
 }) => <>
   {groups.map(group => <Section key={group.folder || '.'} title={group.folder || 'in this folder'}>
-    <Rows>{group.files.map(file => <RowButton key={file.path} title={file.name}
+    <Rows>{group.files.map(file => <RowButton key={file.path} title={file.name} data-review-entry={file.path}
       control={file.added + file.removed > 0 ? <ChangeStats added={file.added} removed={file.removed} {...(group.countTitle ? { title: group.countTitle } : {})} /> : undefined}
       onClick={() => jump(file.path)} />)}</Rows>
   </Section>)}

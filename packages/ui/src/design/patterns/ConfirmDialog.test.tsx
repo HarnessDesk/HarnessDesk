@@ -278,7 +278,7 @@ it('holds the action in its place while it waits', () => {
   expect(paintedLeftToRight(go.parentElement as HTMLElement)).toEqual([keep, go])
 })
 
-it('hands Tab from the surface to Keep, then cycles through Close and the proceeding action', async () => {
+it('hands Tab from the surface to Keep, then goes left to right to the proceeding action and round to Close', async () => {
   const { surface } = await openFromOpener()
   const go = button(surface, 'Delete')
   const keep = button(surface, 'Keep')
@@ -292,15 +292,23 @@ it('hands Tab from the surface to Keep, then cycles through Close and the procee
   expect([go, keep]).toContain(document.activeElement)
   expect(document.activeElement).toBe(keep)
 
-  await pressTab()
-  expect(document.activeElement).toBe(close)
-
+  // The safe verb before the one that proceeds, as they are painted (mara-44).
   await pressTab()
   expect(document.activeElement).toBe(go)
 
   await pressTab()
+  expect(document.activeElement).toBe(close)
+
+  await pressTab()
   expect(document.activeElement).toBe(keep)
   await pressTab()
+  expect(document.activeElement).toBe(go)
+
+  // And back the same way.
+  const shiftTab = () => act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })) })
+  shiftTab()
+  expect(document.activeElement).toBe(keep)
+  shiftTab()
   expect(document.activeElement).toBe(close)
 })
 
@@ -361,6 +369,25 @@ it('keeps Tab inside the confirm when its opener closed behind it', async () => 
   for (const each of visited) expect(surface.contains(each)).toBe(true)
 })
 
+it('keeps its answers where they were drawn when its body grows (mara-35)', async () => {
+  const observers: (() => void)[] = []
+  const original = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class { constructor(private readonly tell: () => void) { observers.push(() => this.tell()) } observe() { this.tell() } disconnect() {} unobserve() {} } as unknown as typeof ResizeObserver
+  let height = 200
+  const spy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height)
+  try {
+    const surface = open({ pending: true })
+    expect(surface.style.translate).toBe('')
+    // The check comes back with a warning: 114px more. Centred, the footer would drop 57px.
+    height = 314
+    act(() => { for (const tell of observers) tell() })
+    expect(surface.style.translate).toBe('0 -57px')
+  } finally {
+    spy.mockRestore()
+    globalThis.ResizeObserver = original
+  }
+})
+
 it('a confirm holds whatever it is asked to confirm: the popup is bounded by the window, its body scrolls between a fixed header and footer, and code in it wraps', () => {
   act(() =>
     root.render(
@@ -388,12 +415,20 @@ it('a confirm holds whatever it is asked to confirm: the popup is bounded by the
   }
 })
 
-it('offers an independent middle action while keeping Cancel last in keyboard order', () => {
+it('offers an independent middle action, tabbed to in the order it is painted', async () => {
   const discard = vi.fn(), save = vi.fn(), cancel = vi.fn()
   const surface = open({ confirmLabel: 'Save', cancelLabel: 'Cancel', onConfirm: save, onCancel: cancel,
     alternative: { label: "Don't save", onClick: discard } })
-  const answers = [...surface.querySelectorAll('[data-slot="dialog-footer"] button')]
+  const answers = [...surface.querySelectorAll<HTMLElement>('[data-slot="dialog-footer"] button')]
   expect(answers.map(node => node.textContent)).toEqual(['Save', "Don't save", 'Cancel'])
+  expect(paintedLeftToRight(answers[0]!.parentElement!).map(node => node.textContent)).toEqual(['Cancel', "Don't save", 'Save'])
+  await frame()
+  const visited: (string | null)[] = []
+  for (let step = 0; step < 3; step += 1) {
+    await pressTab()
+    visited.push(document.activeElement?.textContent ?? null)
+  }
+  expect(visited).toEqual(['Cancel', "Don't save", 'Save'])
   act(() => button(surface, "Don't save").click())
   expect(discard).toHaveBeenCalledOnce(); expect(save).not.toHaveBeenCalled(); expect(cancel).not.toHaveBeenCalled()
 })

@@ -140,7 +140,9 @@ const RefChip = ({ chip, short = false }: { chip: RefChipData; short?: boolean }
   return (
     <Chip size="sm" {...appearance} className={styles.chip} title={chip.name}>
       {chip.kind === 'tag' ? <TagIcon size={10} /> : <BranchIcon size={10} />}
-      <span className={styles.chipName}>{short ? chipWords(chip) : chip.name}</span>
+      {/* In a row, the name gives up its middle, never its end: the end is
+          what tells one worktree's branch from the next (`…/sky-night`). */}
+      {short ? <MiddleTruncate at="word" title={chip.name}>{chipWords(chip)}</MiddleTruncate> : <span className={styles.chipName}>{chip.name}</span>}
     </Chip>
   )
 }

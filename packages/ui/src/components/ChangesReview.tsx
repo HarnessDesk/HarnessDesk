@@ -275,6 +275,26 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     return () => document.removeEventListener('keydown', step)
   }, [active, paths])
 
+  /*
+   * The keyboard starts on the review, not on the window's chrome. Opened
+   * from a turn's card, the page left the focus on a control the
+   * conversation no longer shows, so the first Tab went to Toggle sidebar
+   * and Search (blind test, 2026-12-15). The first file in the index takes
+   * it once the page has files — Enter there reads that file — unless the
+   * person has already put the focus somewhere that is still on screen.
+   */
+  const placed = useRef(false)
+  useEffect(() => {
+    if (!active || placed.current || paths.length === 0) return
+    placed.current = true
+    const held = document.activeElement
+    const lost = !held || held === document.body || !held.isConnected || held.closest('[inert], [hidden], [data-hidden]') !== null
+    if (!lost) return
+    const entry = [...document.querySelectorAll<HTMLElement>('[data-review-entry]')]
+      .find(node => node.closest('[inert], [hidden], [data-hidden]') === null)
+    entry?.focus({ preventScroll: true })
+  }, [active, paths])
+
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
   const empty = git !== null && git.files.length === 0 && branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
   const noteTo = useLineNoteTarget(noteKey)
@@ -334,8 +354,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               /* Hunks are told apart by the app's one hairline. */
               <section key={`${id}-${index}`}>
                 {index > 0 && <Separator />}
+                {/* The hunk's one header: its range and context beside its action, on one line.
+                    The diff below leaves out its own copy of it (V2, mara-38). */}
                 <PatchHeader level="hunk">
-                  <Text role="meta"><CodeText as="code">{hunk.header}</CodeText></Text>
+                  <Text role="meta" truncate title={hunk.header}><CodeText as="code">{hunk.header}</CodeText></Text>
                   <ToolbarGap />
                   <Button
                     variant="quiet" size="content"
@@ -345,7 +367,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                     Revise this hunk…
                   </Button>
                 </PatchHeader>
-                <DiffView diff={hunk.text} options={false} unfolded quote={{ path, send: toComposer, ...noteTo }} />
+                <DiffView diff={hunk.text} options={false} unfolded hunkHeader={false} quote={{ path, send: toComposer, ...noteTo }} />
               </section>
             ))
           )}
@@ -359,17 +381,16 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
       <DestinationBar place="Changes" />
       <Page width="canvas" measure="wide" topInset="page">
         <WaitingApproval returnTo={returnTo} />
-        {!empty && <PageOptions choices={[{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
-          items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
-          change: value => setStaged(value === 'staged') }]} />}
-        {/* Nothing to review is a page with nothing on it: it says so, and offers the way back that
-            Escape takes, so a page opened mid-turn is never a dead end (2026-12-15). */}
+        {/* The way back Escape and ⌘W take is a button at the head of the page, whatever the page holds:
+            a review that is empty, clean or long is never a dead end, and the way out does not depend on
+            where the keyboard is — a terminal that has the focus keeps Escape for its shell (2026-12-15). */}
+        <PageOptions actionLast action={{ label: returnTo.kind === 'room' ? 'Back to the Team' : 'Back to the conversation', run: () => store.returnToWork() }}
+          choices={empty ? [] : [{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
+            items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
+            change: value => setStaged(value === 'staged') }]} />
+        {/* Nothing to review is a page with nothing on it, and says so. */}
         {empty ? (
-          <EmptyState title="No changes yet" description="Nothing in this folder differs from its last commit.">
-            <Button variant="outline" size="sm" onClick={() => store.returnToWork()} title="Back to where you opened this review (Escape)">
-              {returnTo.kind === 'room' ? 'Back to the Team' : 'Back to the conversation'}
-            </Button>
-          </EmptyState>
+          <EmptyState title="No changes yet" description="Nothing in this folder differs from its last commit." />
         ) : (
           <PageColumns stuck aside={<>
             <ReviewFilter query={query} change={setQuery} />
@@ -388,6 +409,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
           </>}>
             <PageStack>
               <LineNotes sessionKey={noteKey} />
+              {/* A note sent from here left only a spinner in the sidebar to say the agent took it, and
+                  the page gave no word that what it showed would move (blind test, 2026-12-15). While the
+                  conversation works, the page says so, and reads the files again as each edit lands. */}
+              {busy && <Note role="status">The agent is working. Each edit it makes shows here as it lands.</Note>}
               {!staged && branchFailed(branch) && (
                 <Section level="heading" title={COMMITTED_TITLE}><EmptyState variant="inline" title={COMMITTED_FAILED} /></Section>
               )}
@@ -409,11 +434,15 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                   {...(!staged && stagedOnly > 0 ? { description: `${stagedOnly} file${stagedOnly === 1 ? ' is' : 's are'} staged. Choose Staged above to read ${stagedOnly === 1 ? 'it' : 'them'}.` } : {})}
                 />
               )}
-              {groups.map((group) => (
-                <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
-                  {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status, file.origin))}
-                </Section>
-              ))}
+              {/* One folder and nothing beside it: the index above already names it, and the same
+                  heading again over the first diff said it twice (blind test, 2026-12-15). */}
+              {groups.length === 1 && committed.length === 0 && !(!staged && branchFailed(branch))
+                ? groups[0]!.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status, file.origin))
+                : groups.map((group) => (
+                  <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
+                    {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status, file.origin))}
+                  </Section>
+                ))}
             </PageStack>
           </PageColumns>
         )}

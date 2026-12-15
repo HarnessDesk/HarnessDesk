@@ -20,13 +20,16 @@ export const terminalShown = (snapshot: ReturnType<AppStore['getSnapshot']>): bo
 
 /**
  * Shows the terminal and puts the keyboard in it: the one already there when the work has one,
- * a new one only when it has none. The palette's "Show Terminal".
+ * a new one only when it has none. The palette's "Show Terminal". A terminal that has ended
+ * takes the keyboard on its New shell instead, not on a cursor in a screen nothing reads.
  */
 export const showTerminal = (store: AppStore): void => {
   store.showView('terminal')
   requestAnimationFrame(() => {
-    const input = [...document.querySelectorAll<HTMLElement>('[data-terminal-frame] .xterm-helper-textarea')]
-      .find(node => !node.closest('[inert], [hidden], [data-hidden]'))
+    const visible = (node: HTMLElement) => !node.closest('[inert], [hidden], [data-hidden]')
+    const frame = [...document.querySelectorAll<HTMLElement>('[data-terminal-frame]')].find(visible)
+    const input = frame?.querySelector<HTMLElement>('[data-terminal-restart]')
+      ?? frame?.querySelector<HTMLElement>('.xterm-helper-textarea')
     input?.focus()
   })
 }

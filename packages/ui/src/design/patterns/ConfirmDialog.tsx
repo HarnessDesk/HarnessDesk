@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
 
 import { Button } from '../ui/button'
 import { cn } from '../../lib/utils'
@@ -10,6 +10,35 @@ import {
 } from '../ui/alert-dialog'
 import styles from './ConfirmDialog.module.css'
 import { DIALOG_WIDTH, DialogBody, DialogFooter, DialogHead } from './ModalDialog'
+
+/** What sequential navigation stops on, inside a confirm. */
+const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]'
+
+/** The margin a lifted confirm keeps from the window's edges: the viewport's own `p-6`. */
+const EDGE = 24
+
+/**
+ * How far to move a centred surface so its bottom edge stays where it was
+ * first drawn while its content grows or shrinks, bounded by the window.
+ */
+const useFooterHold = (node: HTMLElement | null): number => {
+  const [lift, setLift] = useState(0)
+  useLayoutEffect(() => {
+    if (!node || typeof ResizeObserver !== 'function') return
+    let first: number | null = null
+    const observer = new ResizeObserver(() => {
+      const height = node.offsetHeight
+      if (first === null) { first = height; return }
+      // Centred, the bottom moves by half of what the height changed.
+      const wanted = -(height - first) / 2
+      const room = Math.max(0, (window.innerHeight - height) / 2 - EDGE)
+      setLift(Math.round(Math.max(-room, Math.min(room, wanted))))
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [node])
+  return lift
+}
 
 /**
  * "Are you sure?" — asked the same way every time.
@@ -85,18 +114,52 @@ export const ConfirmDialog = ({
   const cancel = useRef<HTMLButtonElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   const descriptionId = useId()
-  // The surface holds the focus until the person moves it, and the first Tab
-  // from it goes to the verb for keeping things as they are.
-  const tabFromSurface = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== 'Tab' || event.shiftKey || event.target !== event.currentTarget) return
-    const keep = cancel.current
-    if (!keep || keep.disabled) return
+  /*
+   * Tab goes the way the eye does: the close control and the body, then the
+   * answers left to right — the verb for keeping things as they are before
+   * the one that proceeds. The footer is painted `row-reverse` (the
+   * proceeding verb is written first), so document order alone tabbed to
+   * Discard before Keep (blind test, 2026-12-15). The surface holds the focus
+   * until the person moves it, and stands just before Keep: the first Tab
+   * from it goes there.
+   */
+  const tabInOrder = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return
+    const box = surface.current
+    if (!box) return
+    const stops = [...box.querySelectorAll<HTMLElement>(TABBABLE)]
+      .filter(each => each.tabIndex >= 0 && !(each as HTMLButtonElement).disabled && !each.closest('[inert], [hidden]'))
+    const answers = stops.filter(each => each.closest('[data-slot="dialog-footer-actions"]'))
+    const order = [...stops.filter(each => !answers.includes(each)), ...answers.reverse()]
+    if (order.length === 0) return
+    const from = event.target as HTMLElement
+    const keep = cancel.current && order.includes(cancel.current) ? order.indexOf(cancel.current) : -1
+    if (from === box && keep < 0) return
+    const at = from === box ? (event.shiftKey ? keep : keep - 1) : order.indexOf(from)
+    if (from !== box && at < 0) return
+    const next = order[(at + (event.shiftKey ? -1 : 1) + order.length) % order.length]
+    if (!next) return
     event.preventDefault()
-    keep.focus()
+    next.focus()
   }
   useEffect(() => {
     if (focusCancel && !busy) cancel.current?.focus()
   }, [focusCancel, busy])
+  /*
+   * The answers stay where they were drawn. A confirm is centred, so a body
+   * that grows once its check comes back (Remove worktree's ignored files)
+   * moved the footer down by half of it and the head up by the other half,
+   * under a pointer already on its way to Keep (blind test, 2026-12-15). The
+   * surface is lifted by what it grew, so it grows upward and its footer
+   * holds still, as far as the window allows.
+   */
+  // The popup mounts after this component does, so the hold follows the node.
+  const [node, setNode] = useState<HTMLDivElement | null>(null)
+  const surfaceRef = useCallback((each: HTMLDivElement | null) => {
+    surface.current = each
+    setNode(each)
+  }, [])
+  const lift = useFooterHold(node)
   return (
   /*
    * Base UI's alert dialog, wearing the app's dialog classes.
@@ -124,12 +187,13 @@ export const ConfirmDialog = ({
          them, and which won depended on the order a build loaded the sheets:
          the preview drew every confirm with a second 16px frame. */
       className={cn(DIALOG_WIDTH.sm, 'flex max-h-(--hd-dialog-max-height) flex-col gap-0 overflow-hidden p-0')}
-      ref={surface}
+      ref={surfaceRef}
       tabIndex={-1}
       initialFocus={focusCancel ? cancel : () => surface.current}
       finalFocus={finalFocus}
       aria-describedby={descriptionId}
-      onKeyDown={tabFromSurface}
+      onKeyDown={tabInOrder}
+      {...(lift !== 0 ? { style: { translate: `0 ${lift}px` } } : {})}
     >
       <DialogHead
         title={title}
@@ -145,12 +209,11 @@ export const ConfirmDialog = ({
       </DialogBody>
       {/* The proceeding action is written first. The footer is `row-reverse`,
           so first in the markup paints rightmost &mdash; the first rule above.
-          The order decides the keyboard too: the surface holds the focus on
-          open, and the first Tab from it goes to Keep (`tabFromSurface`), as
-          a Shift+Tab does through Base UI's guard before the popup. A Tab
-          and a Return keep things as they are. Written the other way round,
-          every confirm in the app put the verb for leaving things alone where
-          the pointer goes to proceed, and a Tab and a Return confirmed. */}
+          The keyboard goes by the painted order instead (`tabInOrder`): the
+          surface holds the focus on open, and the first Tab from it goes to
+          Keep, so a Tab and a Return keep things as they are. Written the
+          other way round, every confirm in the app put the verb for leaving
+          things alone where the pointer goes to proceed. */}
       <DialogFooter actions={
         <>
           {/* One filled button: the act, red when it destroys. The way to keep

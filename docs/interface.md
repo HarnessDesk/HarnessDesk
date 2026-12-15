@@ -261,12 +261,15 @@ name says "since this conversation started" rather than "on this branch"
 because in a shared folder the person's own commits land there too. A read
 that fails says **Could not read the committed changes** instead of
 "No changes yet". The review page and the Explorer's Changed filter show the
-committed files too, and each of those diffs takes line notes. A review page
-with nothing to show says **No changes yet** with a **Back to the conversation**
-(or **Back to the Team**) button beside it, the same way out Escape takes, and
+committed files too, and each of those diffs takes line notes. Every review
+page carries **Back to the conversation** (or **Back to the Team**) at its head,
+after the view it chooses, whether it holds a long diff, a clean tree under
+committed work, or nothing at all (**No changes yet**). It is the same way out
+Escape and ⌘W take, and it does not depend on where the keyboard is: a terminal
+holding the focus keeps Escape for its shell, while ⌘W still leaves the page.
 Escape leaves it even mid-turn: a composer the page covers never takes the key
-to stop a turn nobody can see. Its hover title, like those of **Review first** on the merge card and
-**Revise…** on a Changes row, says where it leads. A transcript file link opens Source:
+to stop a turn nobody can see. The hover titles of **Review first** on the merge card and
+**Revise…** on a Changes row say where they lead. A transcript file link opens Source:
 `path:12`, `path:12:4` and `path#L12` at line 12, a range (`path:12-20`,
 `path#L12-L20`) at its first line, and a bare `path` at the top of the file.
 **Pop out** from the Changes tool's file view transfers the

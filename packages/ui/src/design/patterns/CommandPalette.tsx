@@ -92,6 +92,7 @@ export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
       size="navigation-edge"
       className={cn(styles.result, className)}
       data-palette-result=""
+      data-follows-highlight=""
     >
       <Text role="meta" className={styles.resultIcon} data-palette-result-icon="">{icon}</Text>
       <Text as="span" role="subject" ink="primary" className={styles.resultTitle} data-palette-result-title="">{label}</Text>

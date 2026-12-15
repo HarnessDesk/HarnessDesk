@@ -488,6 +488,17 @@ export interface FileDiff {
   readonly diff: string
 }
 
+/**
+ * What one file's patch did to it, in the words a Changes row uses: git's own
+ * header says so (`new file mode`, `deleted file mode`, `rename from`), and a
+ * patch without one — an agent's — by its `/dev/null` side.
+ */
+export const fileDiffState = (diff: string): 'added' | 'deleted' | 'renamed' | 'modified' =>
+  /^new file mode /m.test(diff) || /^--- \/dev\/null$/m.test(diff) ? 'added'
+    : /^deleted file mode /m.test(diff) || /^\+\+\+ \/dev\/null$/m.test(diff) ? 'deleted'
+      : /^rename from /m.test(diff) ? 'renamed'
+        : 'modified'
+
 /** A combined header names one path, `diff --cc <path>`, quoted the way git quotes one. */
 const combinedPath = (line: string, header: string): string => {
   const rest = line.slice(header.length).replace(/\r$/, '')

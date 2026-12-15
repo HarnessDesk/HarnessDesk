@@ -2,11 +2,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, type SessionSummary } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type SessionSummary } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { fixedSubject } from '../state/workbench'
+import { destinationOf } from '../state/destinations'
 import '../panels/builtins'
 import { CommandPalette } from './CommandPalette'
 
@@ -213,4 +214,25 @@ it('offers Hide Terminal while the terminal shows, and never a second Show besid
   const labels = [...palette().querySelectorAll<HTMLElement>('[role="option"] [data-palette-result-title]')].map((title) => title.textContent)
   expect(labels).toContain('Hide Terminal')
   expect(labels).not.toContain('Show Terminal')
+})
+
+/* A removed worktree's conversation has no folder for a shell: Show Terminal
+   failed there with a general refusal that then followed the person into a
+   healthy conversation (mara-45). */
+it('offers no Show Terminal in a conversation whose folder is gone', async () => {
+  const key = sessionKey(RECENT.runtime, RECENT.id)
+  const live = { ...RECENT, turns: [], itemsLoaded: true }
+  const at = (gone: boolean) => ({
+    activeSessionKey: key,
+    sessions: new Map([[key, live]]),
+    workbench: { ...emptySnapshot().workbench, navigation: { ...emptySnapshot().workbench.navigation, current: destinationOf({ kind: 'conversation', session: key }) } },
+    foldersGone: new Map(gone ? [[RECENT.cwd, 'This worktree folder is no longer available.']] : []),
+  }) as Partial<AppSnapshot>
+  const labels = () => [...palette().querySelectorAll<HTMLElement>('[role="option"] [data-palette-result-title]')].map((title) => title.textContent)
+  await mount(at(false))
+  expect(labels()).toContain('Show Terminal')
+  act(() => root.unmount()); root = createRoot(container)
+  await mount(at(true))
+  expect(labels()).not.toContain('Show Terminal')
+  expect(labels()).toContain('Show Browser')
 })

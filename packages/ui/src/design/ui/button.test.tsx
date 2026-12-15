@@ -1,3 +1,6 @@
+import { compile } from 'tailwindcss'
+import themeSheet from 'tailwindcss/theme.css?raw'
+import utilitiesSheet from 'tailwindcss/utilities.css?raw'
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
@@ -371,4 +374,19 @@ it('allows a labelled Back button to align its text while preserving its target'
   const html = renderToStaticMarkup(<Button variant="ghost" size="sm" textEdge="start">Back</Button>)
   expect(html).toContain('data-text-edge="start"')
   expect(html).toContain('ms-[calc(-1*(var(--hd-btn-padding-inline-sm)+1px))]')
+})
+
+/*
+ * The command palette moves its highlight with a moving pointer, so a hover
+ * fill of the row's own only lit the row a parked pointer rested on: two
+ * rows lit, one of them Enter's (mara-42). Read from the compiled utility,
+ * not the class string, so a variant Tailwind does not know fails here.
+ */
+it('gives a row that follows its list’s highlight no hover fill of its own, except the highlight itself', async () => {
+  const row = buttonVariants({ variant: 'row' }).split(/\s+/)
+  const quiet = row.find(name => name.startsWith('data-[follows-highlight]:'))
+  expect(quiet).toBeDefined()
+  const compiler = await compile([themeSheet, utilitiesSheet].join('\n'), { base: '/' })
+  const css = compiler.build([quiet!])
+  expect(css).toMatch(/\[data-follows-highlight\][^{]*:not\(\*?\[data-active\]\)[^{]*:hover[^{]*\{[^}]*background-color: transparent/s)
 })

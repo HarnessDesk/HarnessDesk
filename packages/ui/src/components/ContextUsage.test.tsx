@@ -115,16 +115,9 @@ const ring = (): HTMLElement | null => container.querySelector('button [data-slo
 const open = (): void => {
   const trigger = container.querySelector('button')
   if (!trigger) throw new Error('no trigger')
-  // Focus opens the card after the pointer's rest, not at once.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  try {
-    act(() => {
-      trigger.focus()
-    })
-    act(() => { vi.advanceTimersByTime(HOVER_CARD_OPEN_DELAY) })
-  } finally {
-    vi.useRealTimers()
-  }
+  // From the keyboard the card opens on Enter, never on focus alone.
+  act(() => { trigger.focus() })
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
 }
 const panelText = (): string => document.querySelector('[data-popup-kind="info-card"]')?.textContent ?? ''
 
@@ -457,4 +450,38 @@ it('does not open its card when Tab only passes through the ring', () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+/* A focus that rests on the ring still opens nothing: the card covered the
+   transcript and the merge controls whenever Tab stopped there (mara-27).
+   Enter opens it, and Escape and Enter again close it. */
+it('opens its card on Enter, never on a focus that rests', () => {
+  mount({})
+  const trigger = container.querySelector<HTMLButtonElement>('button')!
+  const card = () => document.querySelector('[data-popup-kind="info-card"]')
+  const press = (key: string) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    act(() => { trigger.dispatchEvent(event) })
+    return event
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    act(() => { trigger.focus() })
+    act(() => { vi.advanceTimersByTime(HOVER_CARD_OPEN_DELAY * 4) })
+    expect(card()).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  } finally {
+    vi.useRealTimers()
+  }
+  press('Enter')
+  expect(card()).not.toBeNull()
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(press('Escape').defaultPrevented).toBe(true)
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  press(' ')
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  press('Enter')
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  // With the card closed, Escape is not the card's to take.
+  expect(press('Escape').defaultPrevented).toBe(false)
 })

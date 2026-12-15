@@ -50,7 +50,22 @@ it('recovers only the current window’s matching project folder and keeps a con
   expect(terminalCwdForSnapshot({ ...verified,
     workbench: snapshotAt(destinationOf({ kind: 'conversation', session: key })).workbench,
     activeSessionKey: key, sessions: new Map([[key, { ...row, turns: [], itemsLoaded: true }]]),
-  })).toBe(alias)
+  })).toBeNull()
+})
+
+/* A removed worktree: the conversation says so, and its terminal is not offered
+   anywhere else either — it failed with a general refusal that then followed
+   the person into a healthy conversation (mara-45). */
+it('offers no terminal for a conversation whose folder is gone, and one again once it is back', () => {
+  const row: SessionSummary = { id: sessionId('chat'), runtime: runtimeId('demo'), createdAt: 1, updatedAt: 1,
+    status: { type: 'idle' }, cwd: '/synthetic/project/.worktrees/removed' }
+  const key = sessionKey(row.runtime, row.id)
+  const at = {
+    ...snapshotAt(destinationOf({ kind: 'conversation', session: key })),
+    activeSessionKey: key, sessions: new Map([[key, { ...row, turns: [], itemsLoaded: true }]]),
+  }
+  expect(terminalCwdForSnapshot(at)).toBe(row.cwd)
+  expect(terminalCwdForSnapshot({ ...at, foldersGone: new Map([[row.cwd, 'This worktree folder is no longer available.']]) })).toBeNull()
 })
 
 it('refuses when no project is chosen on a page, even with a retained conversation', () => {

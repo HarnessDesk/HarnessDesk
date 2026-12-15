@@ -33,28 +33,40 @@ const graphemes = (text: string): string[] =>
     ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment)
     : Array.from(text)
 
-/** Where a path gives way: before its last separator, or before its last twelve graphemes. */
-export const splitPath = (text: string): readonly [head: string, tail: string] => {
+/** Where each kind of name breaks: a path between its folders, a name between its words too. */
+const BREAKS = { path: ['/', '\\'], word: ['/', '\\', '-', '_', '.', ' '] } as const
+
+/**
+ * Where a path gives way: before its last separator, or before its last
+ * twelve graphemes. `at="word"` breaks a name before its last word instead,
+ * so `…/sky-night` keeps `-night`: for names that share their start and
+ * differ at their end — branches cut for worktrees, `sky-night` beside
+ * `sky-dawn` — where the last folder is itself the shared part.
+ */
+export const splitPath = (text: string, at: keyof typeof BREAKS = 'path'): readonly [head: string, tail: string] => {
   const parts = graphemes(text)
-  let at = -1
+  const breaks: readonly string[] = BREAKS[at]
+  let cut = -1
   for (let index = parts.length - 1; index > 0; index -= 1) {
-    if (parts[index] === '/' || parts[index] === '\\') {
-      at = index
+    if (breaks.includes(parts[index]!)) {
+      cut = index
       break
     }
   }
-  if (at < 0) at = Math.max(0, parts.length - 12)
-  return [parts.slice(0, at).join(''), parts.slice(at).join('')]
+  if (cut < 0) cut = Math.max(0, parts.length - 12)
+  return [parts.slice(0, cut).join(''), parts.slice(cut).join('')]
 }
 
 type MiddleTruncateProps = Omit<React.ComponentProps<'span'>, 'children'> & {
   children: string
   /** A short visible label that shares the available line width with the path. */
   prefix?: React.ReactNode
+  /** Where the kept end starts: the last folder (a path), or the last word (a name). */
+  at?: 'path' | 'word'
 }
 
-const MiddleTruncate = ({ children, className, prefix, title: suppliedTitle, ...props }: MiddleTruncateProps) => {
-  const [head, tail] = splitPath(children)
+const MiddleTruncate = ({ children, className, prefix, at = 'path', title: suppliedTitle, ...props }: MiddleTruncateProps) => {
+  const [head, tail] = splitPath(children, at)
   const long = graphemes(head).length > 3
   return (
     <span
@@ -92,8 +104,12 @@ const MiddleTruncate = ({ children, className, prefix, title: suppliedTitle, ...
           one case where the tail ellipsises too. */}
       {/* Flex text trims edge spaces. Keep a name's word boundary visible;
           accessible text and copying still use the original string. */}
+      {/* A name (`at="word"`) wraps its head anywhere and shows one line of
+          it: drawn the same, but its narrowest is a character rather than all
+          of it, so a box sized by its content — a chip in a row — can shrink
+          the head away before it ever reaches the end the name is told by. */}
       {head !== '' && (
-        <span aria-hidden="true" data-part="head" className={cn('truncate', long ? 'min-w-6' : 'min-w-0')}>{head.replace(/ +$/, spaces => '\u00a0'.repeat(spaces.length))}</span>
+        <span aria-hidden="true" data-part="head" className={cn(at === 'word' ? 'line-clamp-1 whitespace-normal wrap-anywhere' : 'truncate', long ? 'min-w-6' : 'min-w-0')}>{head.replace(/ +$/, spaces => '\u00a0'.repeat(spaces.length))}</span>
       )}
       <span aria-hidden="true" data-part="tail" className={cn('shrink-0 truncate', long ? 'max-w-[calc(100%-1.5rem)]' : 'max-w-full')}>{tail.replace(/^ +/, spaces => '\u00a0'.repeat(spaces.length))}</span>
     </span>

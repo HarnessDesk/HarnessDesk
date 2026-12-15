@@ -288,6 +288,7 @@
 --hd-ring = rgb(52, 88, 240)
 --hd-ring-muted = rgb(52, 88, 240)
 --hd-ring-offset = 2px
+--hd-ring-reach = 4px
 --hd-ring-width = 2px
 --hd-row-h = calc(20px + 4px * 2 + 2px)
 --hd-scrim = rgba(7, 9, 14, 0.28)
@@ -905,6 +906,7 @@
 --hd-ring = rgb(112, 142, 250)
 --hd-ring-muted = rgb(112, 142, 250)
 --hd-ring-offset = 2px
+--hd-ring-reach = 4px
 --hd-ring-width = 2px
 --hd-row-h = calc(20px + 4px * 2 + 2px)
 --hd-scrim = rgba(7, 9, 14, 0.56)
@@ -1525,6 +1527,7 @@
 --hd-ring = rgb(52, 88, 240)
 --hd-ring-muted = color-mix(in srgb, rgb(52, 88, 240) 45%, transparent)
 --hd-ring-offset = 0px
+--hd-ring-reach = 3px
 --hd-ring-width = 3px
 --hd-row-h = 32px
 --hd-scrim = rgba(7, 9, 14, 0.28)
@@ -2147,6 +2150,7 @@
 --hd-ring = rgb(112, 142, 250)
 --hd-ring-muted = color-mix(in srgb, rgb(112, 142, 250) 55%, transparent)
 --hd-ring-offset = 0px
+--hd-ring-reach = 3px
 --hd-ring-width = 3px
 --hd-row-h = 32px
 --hd-scrim = rgba(7, 9, 14, 0.56)

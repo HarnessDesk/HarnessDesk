@@ -462,15 +462,20 @@ it('leaves a running command to the command strip instead of saying it twice', (
   // Where no strip is drawn, the line still says the command.
   draw(false)
   expect(live()?.textContent).toContain('Running node -p')
-  // The strip lists it, with its clock: the line says nothing for it.
+  // The strip lists it, with its clock: the line says nothing for it, and
+  // its row keeps the output it prints but not its name.
   draw(true)
   expect(live()).toBeNull()
+  expect(container.textContent).not.toContain('git commit')
+  expect(container.textContent).toContain('Running a command')
+  expect(container.querySelector('[data-slot="code-block-command"]')).toBeNull()
   expect(container.querySelector('[data-testid="turn-work"]')?.hasAttribute('data-running')).toBe(true)
   // A command a background task took over is not in the strip, so the line says it.
   const withTask = { ...snapshot, tasks: new Map([[key, [{ id: 'task-1', itemId: command.id, label: 'commit', kind: 'command', state: 'running' }]]]) }
   const taskStore = { subscribe: () => () => {}, getSnapshot: () => withTask } as unknown as AppStore
   act(() => root.render(<StoreProvider store={taskStore}><TurnWork turn={turn} work={[command]} root="/work/storefront" commandStrip /></StoreProvider>))
   expect(live()?.textContent).toContain('Running node -p')
+  expect(container.querySelector('[data-slot="code-block-command"]')?.textContent).toContain('git commit')
 })
 
 it('an ACP permission waits in both the live line and its tool row, scoped by runtime', () => {
@@ -506,6 +511,35 @@ it('keeps a successful attempt neutral when one of its commands failed', () => {
   expect(fold.querySelector('[data-tone="danger"], [data-tone="warning"]')).toBeNull()
   act(() => fold.click())
   expect(container.textContent).toContain('failed')
+})
+
+it('keeps a watched turn open when it ends with a step that failed, and folds a clean one', () => {
+  const search = (status: string) => ({ id: 'search', type: 'command', command: 'rg kite.run MEMORY.md', cwd: '/work', origin: 'agent',
+    actions: [{ type: 'search', command: 'rg kite.run MEMORY.md', query: 'kite.run', path: 'MEMORY.md' }], status, exitCode: status === 'failed' ? 2 : 0, output: 'MEMORY.md: No such file' }) as unknown as AgentItem
+  const serve = (status: string) => ({ id: 'serve', type: 'command', command: 'npm run dev', cwd: '/work', origin: 'agent', actions: [], status, output: 'ready' }) as unknown as AgentItem
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const draw = (turn: Turn) => act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={turn.items} root="/work" /></StoreProvider>))
+  const fold = () => container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')
+  const watch = (id: string, searched: string) => {
+    draw({ id: turnId(id), status: 'inProgress', startedAt: Date.now() - 9_000, items: [search(searched), serve('inProgress')] } as Turn)
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    draw({ id: turnId(id), status: 'completed', durationMs: 13_000, items: [search(searched), serve('completed')] })
+  }
+  // The failure the person saw happen stays on screen as the turn ends.
+  watch('watched-failure', 'failed')
+  expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+  expect(container.textContent).toContain('Searched for kite.run in MEMORY.md')
+  // Its own chevron still closes it.
+  act(() => fold()?.click())
+  expect(fold()?.getAttribute('aria-expanded')).toBe('false')
+  expect(fold()?.textContent).toContain('· 1 failed')
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  // A turn whose work went well folds, as it always has.
+  watch('watched-clean', 'completed')
+  expect(fold()?.getAttribute('aria-expanded')).toBe('false')
 })
 
 describe('a turn of described steps', () => {

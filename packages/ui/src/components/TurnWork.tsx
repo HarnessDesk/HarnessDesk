@@ -20,7 +20,7 @@ import { useSettledHold } from '../lib/fold-hold'
 import { useWriting } from '../lib/use-writing'
 import { elapsedSince } from '../lib/clock'
 import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince, stripsCommand } from '../lib/turn-view'
-import { ItemView, PlanSteps, StepNameScope, StoppedStepsScope } from './Items'
+import { ItemView, PlanSteps, StepNameScope, StoppedStepsScope, StripNamedScope } from './Items'
 import { StepGroup } from './StepGroup'
 import { BrowserStretch } from './BrowserStretch'
 import { SubagentCard } from './SubagentFlow'
@@ -58,7 +58,10 @@ import styles from './TurnWork.module.css'
  *
  * Trouble does not change that posture: its count stays visible in the receipt,
  * and each failed row keeps its output behind one more click so a long failure
- * cannot take over the transcript.
+ * cannot take over the transcript. The one exception is a turn someone
+ * watched: a fold that opened for the running work and saw a step fail stays
+ * open as the turn ends, as a step group does (`useSettledHold`'s `keep`), so
+ * the failure they saw happen is not folded away under them.
  */
 
 /** A clock that only ticks while something is running. */
@@ -158,7 +161,10 @@ export const TurnWork = ({
   // who scrolled back to read it: that fold took the output they were reading
   // and moved everything below it (blind test, 2026-12-15).
   const box = useRef<HTMLElement>(null)
-  const held = useSettledHold(box, running, { auto: choice === null })
+  // So does a failure the person watched happen: a failed search above a
+  // long-running server folded into "· 1 failed" the moment the turn ended
+  // (blind test, 2026-12-15), the same fold the step group already holds.
+  const held = useSettledHold(box, running, { auto: choice === null, keep: line.failed > 0 })
   const open = revealed || (choice ?? (running || held || line.stands || inlinePlan !== null))
 
   // Text arriving this second wears its own caret; anything else, with no
@@ -224,6 +230,7 @@ export const TurnWork = ({
         <TurnWorkBody reveal={choice === true} className={styles.body} data-register="light">
           {inlinePlan && <PlanSteps todos={inlinePlan} />}
           <StoppedStepsScope turn={turn}>
+          <StripNamedScope named={running ? shownElsewhere : undefined}>
           <StepNameScope items={shown} root={root}>
             {groupItems(shown).map((node) =>
               node.kind === 'group' ? (
@@ -246,6 +253,7 @@ export const TurnWork = ({
                 a status rather than a record — faint, and moving. */}
             {running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
           </StepNameScope>
+          </StripNamedScope>
           </StoppedStepsScope>
         </TurnWorkBody>
       )}

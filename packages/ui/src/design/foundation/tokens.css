@@ -741,6 +741,11 @@ body {
    */
   --hd-ring-width: 2px;
   --hd-ring-offset: 2px;
+  /* How far the ring reaches past its control: width plus offset, written
+     as one length because `overflow-clip-margin` takes no calc(). A box that
+     clips its content keeps this much room, so a control's ring is not cut
+     at the box's edge. Change it with the two above. */
+  --hd-ring-reach: 4px;
   --hd-ring-muted: var(--hd-ring);
   --hd-focus-ring: 0 0 0 var(--hd-ring-width) var(--hd-ring-muted);
 
@@ -1563,6 +1568,7 @@ body[data-hd-interface='studio'] {
      the control rather than as the control being live. */
   --hd-ring-width: 3px;
   --hd-ring-offset: 0px;
+  --hd-ring-reach: 3px;
   --hd-ring-muted: color-mix(in srgb, var(--hd-ring) 45%, transparent);
 }
 

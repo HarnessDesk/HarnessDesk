@@ -3,7 +3,7 @@ import { Button, Chip, PatchHeader, Text, ToolbarGap } from '../design'
 import { ChevronIcon } from '../components/Icons'
 import type { ReportedLocation } from '../lib/paths'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
-import { countChanges, type FileDiff } from './diff'
+import { countChanges, fileDiffState, type FileDiff } from './diff'
 import { DiffOptions, useDiffPreferences } from './DiffOptions'
 import { DiffView } from './DiffView'
 import type { DiffPrefs } from './diff-prefs'
@@ -47,7 +47,8 @@ export const DiffFilesView = ({ files, wrap, preferences, locationForPath }: { f
     {files.length > 1 && prefs.showFiles && <nav aria-label="Changed files" className={styles.list}>
       {groups.map(([folder, entries]) => <div key={folder}>
         {folder && <Text role="meta" data-diff-folder="">{folder}</Text>}
-        {entries.map(file => <div key={file.path} className={locationForPath ? styles.entry : undefined}><Button variant="ghost" size="sm" className={`${styles.path} ${locationForPath ? styles.constrained : ''}`} onClick={() => reveal(file.path)}><span className={styles.pathText}>{file.path || 'Patch'}</span></Button>{locationChip(file.path)}</div>)}
+        {/* Each row says what happened to its file, as the working tree's rows do (V1/K4). */}
+        {entries.map(file => <div key={file.path} className={styles.entry}><Button variant="ghost" size="sm" className={`${styles.path} ${styles.constrained}`} onClick={() => reveal(file.path)}><span className={styles.pathText}>{file.path || 'Patch'}</span></Button><Chip className={styles.location} tone="neutral" size="sm">{fileDiffState(file.diff)}</Chip>{locationChip(file.path)}</div>)}
       </div>)}
     </nav>}
     {groups.flatMap(([, entries]) => entries).map((file, index) => {

@@ -107,6 +107,12 @@ export interface DiffViewProps {
    * second one here (#2525).
    */
   readonly unfolded?: boolean
+  /**
+   * Off where the container draws the hunk's header itself, beside the hunk's
+   * own action (the review page): the `@@` line is said once, there, rather
+   * than again as the diff's first row.
+   */
+  readonly hunkHeader?: boolean
   readonly preferences?: DiffPrefs
   /**
    * The file's own actions (Open, Revise…), set on the diff's one tool strip
@@ -159,7 +165,7 @@ const withoutIntroductions = (lines: readonly PresentedDiffLine[]): PresentedDif
   return shown
 }
 
-const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, preferences, actions, quote }: DiffViewProps) => {
+const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, hunkHeader = true, preferences, actions, quote }: DiffViewProps) => {
   const { prefs: saved, set } = useDiffPreferences()
   const prefs = preferences ?? saved
   const shouldWrap = wrap ?? prefs.wrap
@@ -190,11 +196,12 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     // of git's file introduction, so it keeps the quiet metadata treatment.
     const withoutHeaders = withoutIntroductions(presentDiffLines(lines, prefs.hideWhitespace, prefs.highlightWords))
     const hunks = withoutHeaders.filter((line) => line.kind === 'hunk')
+    if (!hunkHeader) return withoutHeaders.filter((line) => line.kind !== 'hunk')
     if (hunks.length === 1 && startsAtFirstNewLine(hunks[0]!.text)) {
       return withoutHeaders.filter((line) => line !== hunks[0])
     }
     return withoutHeaders
-  }, [lines, prefs.hideWhitespace, prefs.highlightWords])
+  }, [lines, prefs.hideWhitespace, prefs.highlightWords, hunkHeader])
   const hunkRows = useMemo(
     () => displayLines.flatMap((line, index) => (line.kind === 'hunk' ? [index] : [])),
     [displayLines],

@@ -220,9 +220,11 @@
   white-space: nowrap;
 }
 
+/* A row's pill gives way to the subject down to its narrowest, which its
+   name (`MiddleTruncate at="word"`) sets at the end it is told by. */
 .chip {
   flex: 0 1 auto;
-  min-width: 56px;
+  min-width: min-content; /* desk: 56px → min-content, the pill name middle-truncates and keeps its last word whole */
 }
 
 /* The ellipsis has to live on the text itself: an inline-flex box clips its

@@ -7,7 +7,7 @@
      around the control inside it: `hidden` cut the ring off at the track's
      edge, so a focused toolbar control showed a broken or missing mark. */
   overflow: clip; /* desk: hidden → clip, clipped with a margin (overflow-clip-margin) so a control focus ring shows whole */
-  overflow-clip-margin: calc(var(--hd-ring-width) + var(--hd-ring-offset));
+  overflow-clip-margin: var(--hd-ring-reach); /* desk: calc(ring width + offset), which the browser refused, so the margin stayed 0 → --hd-ring-reach, the same 4px as one length */
 }
 
 /* The folder name may yield, but its glyphs retain their measured size. */

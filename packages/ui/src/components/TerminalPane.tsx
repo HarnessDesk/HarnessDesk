@@ -82,8 +82,17 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const terminalId = view.terminalId
   const terminalHintId = useId()
   const escapeToTabDeadline = useRef(0)
+  const restart = useRef<HTMLButtonElement>(null)
+  const ended = exitCode !== null || error !== null
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // An ended terminal has no shell to take a Tab: it goes to the notice's New shell.
+    if (ended && event.key === 'Tab' && !event.shiftKey && restart.current) {
+      event.preventDefault()
+      event.stopPropagation()
+      restart.current.focus()
+      return
+    }
     if (event.key === 'Escape') {
       escapeToTabDeadline.current = Date.now() + 1500
       return
@@ -186,6 +195,18 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     }
   }, [store, terminalHintId, terminalId])
 
+  /* A terminal that has ended — its process exited, or it ended with an
+     earlier run of the app — answers the keyboard from its notice. Show
+     Terminal put the keyboard on a blinking cursor in a dead screen, and Tab
+     went into that screen rather than to New shell (blind test, 2026-12-15).
+     The keyboard moves only when it was in this terminal, or was asked for it. */
+  useEffect(() => {
+    if (!ended) return
+    const asked = store.takeTerminalKeys(terminalId)
+    const inside = host.current?.contains(document.activeElement) ?? false
+    if (asked || inside) restart.current?.focus()
+  }, [ended, store, terminalId])
+
   /* xterm cannot read CSS variables, so its theme is copied out of them. It
      is copied again whenever the body's theme attributes change, not only on
      light/dark: a palette or accent switch moves the surface too, and the
@@ -227,8 +248,8 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
                   ? 'The process ended with the runtime.'
                   : `Exited with code ${exitCode}.`}
           </span>
-          <span style={{ flex: 1 }} />
-          <Button variant="outline" size="sm" onClick={() => void store.restartTerminal(view.terminalId)}>
+          <Button ref={restart} variant="outline" size="sm" data-terminal-restart
+            onClick={() => void store.restartTerminal(view.terminalId)}>
             {view.command ? 'Run again' : 'New shell'}
           </Button>
           <Button variant="outline" size="sm" onClick={() => store.closeTerminal(view.terminalId)}>

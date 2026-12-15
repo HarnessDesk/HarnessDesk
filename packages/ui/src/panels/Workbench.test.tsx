@@ -247,6 +247,27 @@ it('draws a named secondary transcript without replacing the main work', () => {
   expect(store.closeAdjacentSession).toHaveBeenCalledOnce()
 })
 
+it('names the adjacent conversation by its first ask when it has no title, never by its id (kenji-34)', () => {
+  const runtime = runtimeId('secondary'), id = sessionId('0f3c9a2e-5b1d-4e8a-9c7f-2a6b8d4e1f00'), key = sessionKey(runtime, id)
+  const session = { runtime, id, cwd: '/project', createdAt: 1, updatedAt: 2, status: { type: 'idle' }, itemsLoaded: true, turns: [] } as unknown as Session
+  const subject = fixedSubject(emptySnapshot().workbench.main)!
+  const runtimes = [{ id: runtime, presentation: { name: 'Other agent' }, capabilities: {} } as never]
+  const asked = rig(undefined, { adjacentSession: { key, subject, loading: false, error: null }, sessions: new Map([[key, session]]), runtimes,
+    history: [{ ...session, preview: 'Add a day-to-night sky cycle' } as never] })
+  render(asked.store)
+  const row = () => container.querySelector<HTMLElement>('[data-slot="fixed-panel-subject"]')!
+  expect(row().textContent).toContain('Add a day-to-night sky cycle · Other agent')
+  expect(row().textContent).not.toContain(String(id))
+  expect(row().querySelector(`[title="${String(id)}"]`)).not.toBeNull()
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  const bare = rig(undefined, { adjacentSession: { key, subject, loading: false, error: null }, sessions: new Map([[key, session]]), runtimes })
+  render(bare.store)
+  expect(row().textContent).toContain('Untitled conversation · Other agent')
+  expect(row().textContent).not.toContain(String(id))
+})
+
 it('closes the adjacent reader on Escape from its focused header button', () => {
   const runtime = runtimeId('secondary'), id = sessionId('b'), key = sessionKey(runtime, id)
   const subject = fixedSubject(emptySnapshot().workbench.main)!

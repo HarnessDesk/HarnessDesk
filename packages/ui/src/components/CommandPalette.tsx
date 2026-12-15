@@ -65,6 +65,7 @@ import {
 import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
 import { showTerminal, terminalShown, toggleTerminal } from './TerminalToggle'
+import { workFolderGone } from '../lib/terminal-scope'
 import { chordOf, SHORTCUTS } from '../lib/shortcuts'
 import type { Section } from './Settings'
 import { useProjectList } from './SessionTree'
@@ -463,7 +464,9 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
        * "/trajectory · Show Trajectory", and only one of them answered a second
        * press by putting the panel away. One door, one verb.
        */
-      ...summonable().filter((definition) => definition.kind !== 'tasks').map(
+      ...summonable().filter((definition) => definition.kind !== 'tasks'
+        // No terminal where there is no folder for one: a removed worktree's conversation.
+        && (definition.kind !== 'terminal' || terminalOn || !workFolderGone(snapshot))).map(
         (definition): Entry => ({
           id: definition.kind,
           group: 'Actions',

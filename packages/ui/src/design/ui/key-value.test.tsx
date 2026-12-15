@@ -178,6 +178,10 @@ it('splits on graphemes and on either separator', () => {
   // A file name longer than the twelve-grapheme fallback, so only the separator can place the cut.
   expect(splitPath('C:\\Users\\shane\\review-every-pull-request.json')).toEqual(['C:\\Users\\shane', '\\review-every-pull-request.json'])
   expect(splitPath('~/work/a/b.json')).toEqual(['~/work/a', '/b.json'])
+  // A name keeps its last word, where names that share a start differ.
+  expect(splitPath('…/sky-night', 'word')).toEqual(['…/sky', '-night'])
+  expect(splitPath('team/fix_login', 'word')).toEqual(['team/fix', '_login'])
+  expect(splitPath('main', 'word')).toEqual(['', 'main'])
   // No separator: the last twelve graphemes, and a family emoji is one of them, never half of one.
   const family = '👨‍👩‍👧'
   const [head, tail] = splitPath(`notes-for-the-release-${family}-final`)
