@@ -122,6 +122,7 @@ import {
   type SeatCeiling,
   flowStepOf,
   isBusy,
+  isDueQueued,
   isStoppable,
   isNoticeTurn,
   isSessionBusy,
@@ -283,6 +284,7 @@ import { LibraryUsageReader } from './library-usage.js'
 import { McpConnectionTests } from './mcp-test.js'
 import type { Logger } from './log.js'
 import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
+import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
@@ -1397,6 +1399,8 @@ export class Host {
     this.registry.onDeleted(record => {
       this.#transcripts.unbindBase(record.session, record.bodyGeneration)
       this.#forgetRecoveredBody(record.runtime, record.session.id, true)
+      // Its timed messages went with it; the alarm is set for what is left.
+      this.#armSendLater()
     })
     this.registry.onReconciled((record, previous) => this.#recordRegistryMutation(record, previous))
     this.registry.onDetached((record, previous) => this.#recordRegistryMutation(record, previous))
@@ -4423,6 +4427,7 @@ export class Host {
   dispose(): Promise<void> {
     if (this.#shutdown) return this.#shutdown
     this.#disposed = true
+    this.#sendLater.clear()
     this.#shutdown = this.#finishShutdown()
     return this.#shutdown
   }
@@ -12845,6 +12850,43 @@ export class Host {
         event: { type: 'session/queue', sessionId: record.session.id, queue: record.queue },
       },
     })
+    // Every change to a queue passes here, so the one alarm follows them all.
+    this.#armSendLater()
+    this.#sendDueTimed(record)
+  }
+
+  /**
+   * Messages timed to send later. One alarm for the host, at the earliest
+   * waiting time (`SendLaterAlarm`); it lives in memory with the queue, so a
+   * timed message is sent only while the host is running.
+   */
+  readonly #sendLater = new SendLaterAlarm(() => this.#sendLaterRang())
+
+  /** When the alarm rings next, or null while nothing is timed. For tests and diagnostics. */
+  get sendLaterAt(): number | null { return this.#sendLater.at }
+
+  #armSendLater(): void {
+    if (this.#disposed) { this.#sendLater.clear(); return }
+    this.#sendLater.arm(this.registry.queuedTimes())
+  }
+
+  #sendLaterRang(): void {
+    if (this.#disposed) return
+    for (const record of this.registry.all()) this.#sendDueTimed(record)
+    this.#armSendLater()
+  }
+
+  /**
+   * A timed message whose time has come goes as soon as its conversation can
+   * take it: now, when nothing is running and the queue is not held; otherwise
+   * at the turn's end, like any queued message.
+   */
+  #sendDueTimed(record: SessionRecord): void {
+    if (this.#disposed || record.queue.status === 'paused') return
+    if (this.#queueBusy(record) || this.#draining.has(recordKey(record))) return
+    const now = Date.now()
+    if (!record.queue.messages.some((message) => message.state === 'queued' && message.sendAt !== undefined && message.sendAt <= now)) return
+    void this.#drain(record)
   }
 
   /**
@@ -12990,6 +13032,8 @@ export class Host {
     const waiting = record.queue.messages.find((message) => message.id === id)
     // Gone or already going: either way it is on its way or out of reach.
     if (!waiting || waiting.state === 'sending') return
+    // Now means now: a message timed for later loses its time.
+    this.registry.untimeQueued(record, id)
     this.registry.moveQueued(record, id, 0)
     // A turn that is actually running, or a send on its way — not the status,
     // which trails a finished turn: steering then would reach no turn at all.
@@ -13052,7 +13096,9 @@ export class Host {
     let cancelled = false
     if (this.#draining.has(key)) return
     if (record.queue.status === 'paused') return
-    if (record.queue.messages.length === 0) return
+    // Nothing that may go yet: a message timed for later waits for its alarm.
+    const now = Date.now()
+    if (!record.queue.messages.some((message) => isDueQueued(message, now))) return
     // The lock goes on before the first await, or two drains triggered in
     // the same breath — a flush and a turn ending, say — both pass the check
     // above while the first is still waiting for a live conversation, and
@@ -15256,7 +15302,8 @@ export class Host {
         agent: runtime.info.presentation.name,
         busy: isBusy(record.session),
         canSteer: runtime.info.capabilities.steer,
-        queuedByUser: record.queue.messages.length,
+        // A message timed for later holds only itself, not what other agents left.
+        queuedByUser: record.queue.messages.filter((message) => isDueQueued(message, Date.now())).length,
         /* The room names a new member after what it runs, so three
            conversations on one agent and one account are told apart by the one
            thing that actually differs between them. */

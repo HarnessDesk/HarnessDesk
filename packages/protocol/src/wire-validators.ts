@@ -1,4 +1,5 @@
 import { validPhonePhotos } from './phone.js'
+import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
 import { parseLeadApprovalRevoke, parseLeadRepeatControl, parseLeadBudgetRaise, parseLeadSpendLimitSet, parseLeadActionInput, parseLeadCardDecision, parseLeadEmpty, parseLeadResume, parseLeadSettingsUpdate, parseLeadSteerInput, parseLeadScheduleUpdate, parseLeadMemoryUpdate, parseLeadThreadSend } from './lead.js'
@@ -61,6 +62,14 @@ import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch }
  * The host trusts nothing off the socket: even though the renderer is our own
  * code, the socket is a loopback port that other local processes can reach.
  */
+
+/** A time to send a queued message at: in the future (allowing a little clock slack), at most a week out. */
+const queueSendAt: Validator<number> = (value, path = '') => {
+  const at = isNumber(value, path)
+  const problem = sendAtProblem(at, Date.now())
+  if (problem) throw new ValidationError(path, problem)
+  return at
+}
 
 /** Exact native application identities; these are never shell text or launch paths. */
 const simulatorUdid: Validator<string> = (value, path = '') => {
@@ -1621,7 +1630,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/send': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
   'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
   'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
-  'turn/queue': shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent }),
+  'turn/queue': shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt) }),
   'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),

@@ -1,4 +1,6 @@
-import type { QueuedMessage, UserContent } from '@harnessdesk/protocol'
+import { sendAtProblem, type QueuedMessage, type UserContent } from '@harnessdesk/protocol'
+
+import { clockFormat } from './limits'
 
 import { splitContextContent, type ContextBlock } from './context-envelope'
 
@@ -67,4 +69,37 @@ export const queuedLabel = (message: QueuedMessage): string => {
     return view.attachments.map((attachment) => attachment.name).join(', ')
   }
   return view.context.length > 0 ? 'Context only' : 'Empty message'
+}
+
+/** The two times Send later offers without asking: an hour from now, and 9:00 tomorrow, local time. */
+export const sendLaterTimes = (now: number): { readonly inAnHour: number; readonly tomorrowAtNine: number } => {
+  const today = new Date(now)
+  return {
+    inAnHour: now + 60 * 60_000,
+    tomorrowAtNine: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 9, 0, 0, 0).getTime(),
+  }
+}
+
+/**
+ * When a timed row goes, in the fewest words: "Sends at 2:00 AM" today,
+ * "Sends tomorrow, 9:00 AM", "Sends Fri, 9:00 AM" later in the week. Days are
+ * counted on the calendar, as `shortWhen` does. A time already reached is a
+ * message waiting for the turn to end, so it says that instead.
+ */
+export const sendAtLabel = (sendAt: number, now: number): string => {
+  if (sendAt <= now) return 'Due now'
+  const date = new Date(sendAt), today = new Date(now)
+  const midnight = (days: number): number => new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).getTime()
+  const time = clockFormat('time', date)
+  if (sendAt < midnight(1)) return `Sends at ${time}`
+  if (sendAt < midnight(2)) return `Sends tomorrow, ${time}`
+  return `Sends ${clockFormat('weekday', date)}, ${time}`
+}
+
+/** A `datetime-local` value read as local time, checked by the same rule the host applies. */
+export const pickedSendAt = (value: string, now: number): { readonly sendAt: number } | { readonly problem: string } => {
+  if (!value) return { problem: 'Pick a date and time.' }
+  const sendAt = new Date(value).getTime()
+  const problem = sendAtProblem(sendAt, now)
+  return problem ? { problem } : { sendAt }
 }

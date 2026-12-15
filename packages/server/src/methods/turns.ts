@@ -1,5 +1,5 @@
 import type { DispatchAdmission } from '../dispatch-admission.js'
-import { recordDeskInput, approvalId as makeApprovalId, sessionId as makeSessionId } from '@harnessdesk/protocol'
+import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId as makeSessionId } from '@harnessdesk/protocol'
 
 import type { AgentSession, HostParams, HostResult } from '@harnessdesk/protocol'
 import type { HostContext, MethodsUnder } from './context.js'
@@ -55,12 +55,15 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   // `busy` counts a send still on its way to the agent, so two messages
   // typed in the same breath cannot both go straight out — the second
   // waits behind the first, which is what the person meant by typing it.
-  if (!ctx.queue.busy(record) && record.queue.messages.length === 0) {
+  // A message timed for later always waits, and one already waiting for its
+  // time holds only itself: an untimed message behind it still goes now.
+  const now = Date.now()
+  if (params.sendAt === undefined && !ctx.queue.busy(record) && !record.queue.messages.some(message => isDueQueued(message, now))) {
     await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat)
     return { queuedId: null, sent: true }
   }
   admitLive?.assertDispatch?.()
-  const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined)
+  const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt)
   ctx.queue.push(record)
   return { queuedId: message.id, sent: false }
 }

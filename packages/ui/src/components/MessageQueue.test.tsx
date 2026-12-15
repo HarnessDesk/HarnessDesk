@@ -647,8 +647,10 @@ describe('dragging a queued message', () => {
     store.subscribe(listener)
 
     expect(store.getSnapshot().queues.get(boardKey)?.messages.map(({ id }) => id)).toEqual([
-      'queue-board-1', 'queue-board-2', 'queue-board-3',
+      'queue-board-1', 'queue-board-2', 'queue-board-3', 'queue-board-4',
     ])
+    expect(store.getSnapshot().queues.get(boardKey)?.messages[3]?.sendAt).toBe(new Date(2099, 0, 1, 9).getTime())
+    await store.unqueue('queue-board-4', boardKey)
     await store.moveQueued('queue-board-3', 0, boardKey)
     await store.updateQueued('queue-board-1', [{ type: 'text', text: 'Edited message' }], boardKey)
     expect(store.getSnapshot().queues.get(boardKey)?.messages.map(({ id }) => id)).toEqual([
@@ -663,7 +665,7 @@ describe('dragging a queued message', () => {
     ])
     await store.clearQueue(boardKey)
     expect(store.getSnapshot().queues.get(boardKey)?.messages).toEqual([])
-    expect(listener).toHaveBeenCalledTimes(4)
+    expect(listener).toHaveBeenCalledTimes(5)
 
     const untouched = createQueueBoardStore()
     const untouchedSnapshot = untouched.getSnapshot()
@@ -672,14 +674,53 @@ describe('dragging a queued message', () => {
     await untouched.updateQueued('missing', [{ type: 'text', text: 'ignored' }], boardKey)
     await untouched.unqueue('missing', boardKey)
     await untouched.moveQueued('missing', 0, boardKey)
-    await untouched.moveQueued('queue-board-1', 3, boardKey)
+    await untouched.moveQueued('queue-board-1', 4, boardKey)
     await untouched.updateQueued('queue-board-1', [], sessionKey(runtimeId('codex'), sessionId('other')))
     expect(untouched.getSnapshot()).toBe(untouchedSnapshot)
     expect(untouchedListener).not.toHaveBeenCalled()
 
     const remounted = createQueueBoardStore()
     expect(remounted.getSnapshot().queues.get(boardKey)?.messages.map(({ id }) => id)).toEqual([
-      'queue-board-1', 'queue-board-2', 'queue-board-3',
+      'queue-board-1', 'queue-board-2', 'queue-board-3', 'queue-board-4',
     ])
+  })
+})
+
+describe('a message timed to send later', () => {
+  const NOW = new Date(2026, 11, 15, 23, 10).getTime()
+  const plain = (text: string | null | undefined): string => (text ?? '').replace(/\s/g, ' ')
+  const timed = (line: string, sendAt: number, id = 'q0'): SessionQueue['messages'][number] =>
+    ({ id, input: [{ type: 'text', text: line }], queuedAt: 0, state: 'queued', sendAt })
+
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: NOW }))
+  afterEach(() => vi.useRealTimers())
+
+  it('says on its row when it goes, and the strip says it is scheduled', () => {
+    mount({ status: 'waiting', reason: null, messages: [
+      timed('summarise what changed today', new Date(2026, 11, 16, 2, 0).getTime()),
+      timed('start the long review', new Date(2026, 11, 16, 9, 0).getTime(), 'q1'),
+    ] })
+    expect(plain(rows()[0]?.textContent)).toContain('Sends tomorrow, 2:00 AM')
+    expect(plain(rows()[1]?.textContent)).toContain('Sends tomorrow, 9:00 AM')
+    expect(container.textContent).toContain('2 messages scheduled')
+  })
+
+  it('beside untimed ones, keeps the usual header and marks only the timed row', () => {
+    mount({ status: 'waiting', reason: null, messages: [
+      { id: 'q0', input: [{ type: 'text', text: 'run the tests' }], queuedAt: 0, state: 'queued' },
+      timed('later', new Date(2026, 11, 15, 23, 40).getTime(), 'q1'),
+    ] })
+    expect(container.textContent).toContain('2 messages waiting — sent when this turn ends')
+    expect(rows()[0]?.textContent).not.toContain('Sends')
+    expect(plain(rows()[1]?.textContent)).toContain('Sends at 11:40 PM')
+  })
+
+  it('can be sent now, edited and removed like any waiting message', () => {
+    mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 60 * 60_000)] })
+    click(button('Send now'))
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY)
+    click(button('Remove'))
+    expect(calls.unqueue).toHaveBeenCalledWith('q0', KEY)
+    expect(button('Edit').disabled).toBe(false)
   })
 })

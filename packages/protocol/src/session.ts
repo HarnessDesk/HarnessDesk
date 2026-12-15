@@ -204,7 +204,30 @@ export interface QueuedMessage {
   readonly queuedAt: number
   /** `sending` while the host is handing it to the runtime, so the row can say so. */
   readonly state: 'queued' | 'sending'
+  /**
+   * When the person asked for it to go (epoch ms): never before then, and at
+   * then only once the conversation can take it. Absent, it goes in turn as
+   * usual. A timed message holds only itself; untimed ones behind it go past.
+   */
+  readonly sendAt?: number
 }
+
+/** How far ahead a message can be timed: a week. */
+export const SEND_LATER_MAX_MS = 7 * 24 * 60 * 60_000
+/** A time picked a moment ago, on a clock a little behind the host's, is still now. */
+export const SEND_LATER_SLACK_MS = 5_000
+
+/** Why `sendAt` cannot be accepted at `now`, or null when it can. */
+export const sendAtProblem = (sendAt: number, now: number): string | null => {
+  if (!Number.isFinite(sendAt)) return 'The time to send at is not a time.'
+  if (sendAt < now - SEND_LATER_SLACK_MS) return 'That time has already passed. Pick a later one.'
+  if (sendAt > now + SEND_LATER_MAX_MS) return 'A message can be scheduled at most 7 days ahead.'
+  return null
+}
+
+/** Whether a waiting message may go at `now`: untimed ones always, timed ones from their time on. */
+export const isDueQueued = (message: { readonly sendAt?: number | undefined }, now: number): boolean =>
+  message.sendAt === undefined || message.sendAt <= now
 
 /**
  * What is waiting to be said next, and whether it will be.
