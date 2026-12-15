@@ -1,7 +1,7 @@
 import { sessionKey, type CarryOnIncidentView, type SessionKey } from '@harnessdesk/protocol'
 
 import { Banner, BannerAction, PageStack } from '../design'
-import { carryOnName } from '../lib/carry-on'
+import { carryOnCauseText, carryOnName } from '../lib/carry-on'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import { CarryOnDecisionCard } from './CarryOnNotice'
@@ -15,7 +15,7 @@ export interface CarryOnSeat {
 
 /** What a seat that stopped says while its move is asked: the reason the Agents table shows too. */
 export const seatStuckReason = (incident: CarryOnIncidentView): string =>
-  `${carryOnName(incident.from)} reached its usage limit`
+  carryOnCauseText(incident, carryOnName(incident.from))
 
 /** A seat row's stuck state while its move is asked, for the Agents table; null otherwise. */
 export const stuckOf = (incident: CarryOnIncidentView | undefined): { reason: string; since: number } | null =>

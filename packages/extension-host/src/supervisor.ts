@@ -57,6 +57,7 @@ import {
   browserFramedRequests,
   browserHistoryAddress,
   browserPageAddress,
+  browserWholeAddress,
   browserSiteEvents,
   currentDocumentEvents,
   type BrowserAccessRequest,
@@ -1384,12 +1385,13 @@ export class PluginHostProcess {
         try {
           const signal = this.#browserInvocations.signal(invocation)
           if (request.method === 'browser/access') {
-            const { kind, url } = request.params as { kind?: unknown; url?: unknown }
-            if (!['site', 'download', 'upload', 'devtools', 'browser'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384) {
+            const { kind, url, method } = request.params as { kind?: unknown; url?: unknown; method?: unknown }
+            if (!['site', 'download', 'upload', 'devtools', 'browser'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384 ||
+              (method !== undefined && (typeof method !== 'string' || method.length > 200))) {
               refuse('An access request names its kind and the address it acts on.')
               return
             }
-            await this.#admitBrowser(String(invocation), identity, [{ kind: kind as 'site', url }])
+            await this.#admitBrowser(String(invocation), identity, [{ kind: kind as 'site', url, ...(kind === 'browser' && method ? { method } : {}) }])
             reply({ response: request.request, result: null })
             return
           }
@@ -1487,10 +1489,12 @@ export class PluginHostProcess {
           const sender = await engine.ensure(identity)
           const reaches = browserCdpAccess(method, params as Record<string, unknown> | undefined)
           await this.#admitBrowser(String(invocation), identity, async () => {
+            const whole = reaches.kinds.every((kind) => kind === 'browser')
+            // The whole browser's address only names it on the person's card.
             const url = reaches.url ??
               (reaches.historyEntry !== undefined ? await browserHistoryAddress(sender, reaches.historyEntry)
-                : reaches.kinds.every((kind) => kind === 'browser') ? '' : await browserPageAddress(sender))
-            const own = reaches.kinds.map((kind) => ({ kind, url }))
+                : whole ? await browserWholeAddress(sender, params as Record<string, unknown> | undefined) : await browserPageAddress(sender))
+            const own = reaches.kinds.map((kind) => ({ kind, url, ...(kind === 'browser' ? { method } : {}) }))
             // Code, files and document reads reach every frame the page
             // holds, so each site framed in it is asked about as well.
             return reaches.frames ? [...own, ...(await browserFramedRequests(sender, reaches.kinds, url))] : own

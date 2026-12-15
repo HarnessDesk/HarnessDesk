@@ -134,6 +134,9 @@ test('15: three hops is the cap', () => {
 test('16: a rate limit the meter does not confirm is a throttle, not an incident', () => {
   assert.equal(limitCauseOf({ code: 'rateLimit' }, { reached: false, blocked: false }), 'throttle')
   assert.equal(limitCauseOf({ code: 'rateLimit' }, null), 'throttle')
+  // A refusal the adapter read as the account's billing is its own cause: no reset to wait for (blind test sam-26).
+  assert.equal(limitCauseOf({ code: 'credits', billing: true }, null), 'billing')
+  assert.equal(limitCauseOf({ code: 'credits' }, null), 'credits')
   assert.equal(limitCauseOf({ code: 'rateLimit' }, { reached: true, blocked: false }), 'rateLimit')
   assert.equal(limitCauseOf({ code: 'credits' }, null), 'credits')
   assert.equal(limitCauseOf({ code: 'credits', retrying: true }, null), null)

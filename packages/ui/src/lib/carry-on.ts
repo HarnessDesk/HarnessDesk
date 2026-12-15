@@ -52,23 +52,34 @@ export const carryOnResetLine = (incident: Pick<CarryOnIncidentView, 'resetsAt'>
   incident.resetsAt === undefined ? 'No reset time known' : `Resets at ${formatReset(incident.resetsAt, now)}`
 
 /**
+ * What happened, in a sentence that names who: a usage limit, or a refusal
+ * over the account's billing, which is credit to add rather than a reset to
+ * wait for (blind tests sam-26, kenji-18).
+ */
+export const carryOnCauseText = (incident: Pick<CarryOnIncidentView, 'cause'>, who: string): string =>
+  incident.cause === 'billing' ? `${who} was refused for its account’s billing or balance` : `${who} reached its usage limit`
+
+/** What the person can do about a billing refusal, said where a usage limit says when it resets. */
+export const CARRY_ON_BILLING_LINE = 'Add credit to that account, or carry on with another account or agent'
+
+/**
  * The kept copy of one state of an incident, or nothing for a state that is
  * not news (`deciding`, `sending`, `cleared`): the card and the transcript's
  * marker are where those show.
  */
 export const carryOnInboxTitle = (incident: CarryOnIncidentView, now = Date.now()): string | null => {
-  const from = carryOnName(incident.from)
+  const what = carryOnCauseText(incident, carryOnName(incident.from))
   switch (incident.state) {
     case 'asked':
-      return `${from} reached its usage limit. Choose how to carry on.`
+      return `${what}. Choose how to carry on.`
     case 'moved':
-      return incident.to ? `${from} reached its usage limit. Continued on ${carryOnName(incident.to)}.` : `${from} reached its usage limit. Continued elsewhere.`
+      return incident.to ? `${what}. Continued on ${carryOnName(incident.to)}.` : `${what}. Continued elsewhere.`
     case 'waiting-reset':
       return incident.resetsAt === undefined
-        ? `${from} reached its usage limit. Waiting for it to reset.`
-        : `${from} reached its usage limit. Waiting for it to reset at ${formatReset(incident.resetsAt, now)}.`
+        ? `${what}. Waiting for it to reset.`
+        : `${what}. Waiting for it to reset at ${formatReset(incident.resetsAt, now)}.`
     case 'stopped':
-      return `${from} reached its usage limit. The conversation stopped.`
+      return `${what}. The conversation stopped.`
     default:
       return null
   }

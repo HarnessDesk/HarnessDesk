@@ -1,0 +1,147 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
+
+import { PaneProvider, StoreProvider } from '../state/context'
+import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { Approvals } from './Approvals'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const RUNTIME = 'agent-a' as unknown as RuntimeId
+const SESSION = 'session-1'
+const KEY = sessionKey(RUNTIME, SESSION)
+
+const info = {
+  id: RUNTIME,
+  name: 'Agent A',
+  capabilities: {},
+  presentation: { name: 'Agent A' },
+} as unknown as RuntimeInfo
+
+const PANE = 'pane-1' as never
+
+const mount = (approval: Approval, extra: Partial<AppSnapshot> = {}) => {
+  const snapshot: AppSnapshot = {
+    ...emptySnapshot(),
+    ...extra,
+    status: 'open',
+    activeRuntime: RUNTIME,
+    runtimes: [info],
+    approvals: [{ key: KEY, approval }],
+    layout: { ...emptySnapshot().layout, focused: PANE },
+    workbench: { ...emptySnapshot().workbench, main: { ...emptySnapshot().workbench.main, focused: PANE }, focus: null },
+  }
+  const store = {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    respondToApproval: vi.fn(async () => undefined),
+  } as unknown as AppStore & { respondToApproval: ReturnType<typeof vi.fn> }
+  act(() => {
+    root.render(
+      <StoreProvider store={store}>
+        <PaneProvider
+          scope={{ paneId: PANE, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}
+        >
+          <Approvals />
+        </PaneProvider>
+      </StoreProvider>,
+    )
+  })
+  return store
+}
+
+const ask = (approval: Partial<Approval> & Pick<Approval, 'type'>): Approval =>
+  ({ id: 'ask-1', sessionId: SESSION, requestedAt: 1, options: [], ...approval }) as Approval
+
+const BROWSER_OPTIONS = [
+  { id: 'browser-turn', label: 'Allow once', intent: 'approve', once: true },
+  { id: 'browser-conversation', label: 'Allow in this conversation', intent: 'approveAlways' },
+  { id: 'browser-refuse', label: "Don't allow", intent: 'deny' },
+] as const
+
+// Blind tests K13 and S22: an access card named neither the page nor the
+// file, and a bright one-time Allow outweighed Don't allow.
+describe('an access card names what it lets in', () => {
+  it('shows the page and the call of a full-access question, with every answer drawn alike', () => {
+    mount(ask({
+      type: 'permission',
+      summary: "Allow Agent A full developer access to this conversation's browser?",
+      reason: 'It can read and change every site open in it, including sign-ins.',
+      facts: [{ label: 'Page', value: 'http://127.0.0.1:8000/' }, { label: 'Call', value: 'Target.createTarget' }],
+      browser: { kind: 'browser' },
+      options: BROWSER_OPTIONS,
+    }))
+    const meta = [...document.querySelectorAll('[data-slot="approval-meta"]')].map(node => node.textContent)
+    expect(meta).toEqual(['Pagehttp://127.0.0.1:8000/', 'CallTarget.createTarget'])
+    const answers = [...document.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
+    expect(answers.map(button => button.getAttribute('aria-label'))).toEqual(["Don't allow", 'Allow in this conversation', 'Allow once'])
+    expect(answers.every(button => button.dataset.variant === 'outline')).toBe(true)
+  })
+
+  it('names the file a file request opens', () => {
+    mount(ask({
+      type: 'permission',
+      summary: 'Allow Agent A to open files on this computer?',
+      reason: 'It will be able to open and read files in the browser, this one and any other.',
+      facts: [{ label: 'File', value: 'dist/index.html' }],
+      browser: { kind: 'site', site: 'Files on this computer' },
+      options: [...BROWSER_OPTIONS, { id: 'browser-always', label: 'Always allow files on this computer', intent: 'approveAlways', grant: 'permanent' }],
+    }))
+    expect(document.querySelector('[data-slot="approval-meta"]')?.textContent).toBe('Filedist/index.html')
+    expect(document.body.textContent).toContain('Always allow files on this computer')
+  })
+
+  it('keeps one filled answer on a command, which has a default', () => {
+    mount(ask({ type: 'command', command: 'ls', cwd: '/work', actions: [], options: [
+      { id: 'deny', label: 'Cancel', intent: 'deny' },
+      { id: 'yes', label: 'Allow', intent: 'approve' },
+    ] }))
+    const filled = [...document.querySelectorAll('[data-part="decision-actions"] button[data-filled]')]
+    expect(filled.map(button => button.getAttribute('aria-label'))).toEqual(['Allow'])
+  })
+})
+
+// Blind tests K27 and K28: an edit card's title and body both carried the
+// whole path, and an external tool's card read as its wire name alone.
+describe('a permission card is titled in words', () => {
+  it('names the file relative to the conversation folder in the title, with the full path once below', () => {
+    mount(ask({
+      type: 'permission',
+      summary: 'Edit `/work/app/src/scenery/sky.ts`',
+      facts: [{ label: 'File', value: '/work/app/src/scenery/sky.ts' }],
+      options: [{ id: 'no', label: 'No', intent: 'deny' }, { id: 'yes', label: 'Yes', intent: 'approve' }],
+    }), { workspace: { path: '/work/app' } as AppSnapshot['workspace'] })
+    expect(document.body.textContent).toContain('Edit `src/scenery/sky.ts`')
+    expect(document.body.textContent?.split('/work/app/src/scenery/sky.ts').length).toBe(2)
+    expect(document.querySelector('[data-slot="approval-meta"]')?.textContent).toBe('File/work/app/src/scenery/sky.ts')
+  })
+
+  it('reads another server\'s tool as words, with what it was asked to open', () => {
+    mount(ask({
+      type: 'permission',
+      summary: 'page-tools__new_page',
+      facts: [{ label: 'Address', value: 'http://127.0.0.1:5173/' }],
+      options: [{ id: 'deny', label: 'Deny', intent: 'deny' }, { id: 'allow', label: 'Allow', intent: 'approve' }],
+    }))
+    expect(document.body.textContent).toContain("Use the page-tools server's New page tool")
+    expect(document.body.textContent).not.toContain('page-tools__new_page')
+    expect(document.querySelector('[data-slot="approval-meta"]')?.textContent).toBe('Addresshttp://127.0.0.1:5173/')
+  })
+})

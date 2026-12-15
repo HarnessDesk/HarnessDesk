@@ -211,9 +211,24 @@ const accountLabel = (account: string | undefined): string | undefined => {
   return label && !label.includes('@') ? label : undefined
 }
 
+/**
+ * A model as a person reads it. Some agents name a model by a list — the
+ * provider, then the model — which reached the transcript as its JSON
+ * (`["provider","model-name"]`); the last name in it is the model's.
+ */
+export const carryOnModelText = (model: string | undefined): string | undefined => {
+  const text = model?.trim()
+  if (!text?.startsWith('[')) return text || undefined
+  try {
+    const names = JSON.parse(text) as unknown
+    if (Array.isArray(names)) return names.filter((name): name is string => typeof name === 'string' && name.trim() !== '').at(-1)?.trim()
+  } catch { /* not a list after all */ }
+  return text
+}
+
 /** One side, as "Agent · account · model", with what is unknown left out. */
 export const carryOnSideText = (side: CarryOnSide, options: { readonly model?: boolean } = {}): string =>
-  [side.name, accountLabel(side.account), options.model === false ? undefined : side.model].filter(Boolean).join(' · ')
+  [side.name, accountLabel(side.account), options.model === false ? undefined : carryOnModelText(side.model)].filter(Boolean).join(' · ')
 
 /**
  * Who ran out, named as the headline names a side: "Agent · account", or the
@@ -225,6 +240,7 @@ const CAUSE: Readonly<Record<CarryOnCause, (who: string) => string>> = {
   credits: (who) => `${who} reached its usage limit`,
   rateLimit: (who) => `${who} stayed rate limited after retrying`,
   blocked: (who) => `${who} has no usage left`,
+  billing: (who) => `${who} was refused for billing`,
 }
 
 /** The cause in a sentence, and the reset time when one is known. */

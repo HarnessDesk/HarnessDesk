@@ -39,6 +39,8 @@ export interface PacketMeta {
   readonly blind?: boolean
   /** A person selected a new agent in an idle conversation. */
   readonly manualSwitch?: boolean
+  /** The account was refused for its billing or balance, not a usage window (`CarryOnCause`). */
+  readonly billing?: boolean
 }
 
 const quote = (text: string): string => text.split('\n').map(line => `> ${line}`).join('\n')
@@ -90,7 +92,8 @@ export const buildCarryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap
   let first = origin?.request ?? said[0] ?? ''
   let last = said.length > (origin ? 0 : 1) && said.at(-1) !== first ? said.at(-1)! : null
   const from = meta.fromAccount ? `${meta.fromName} · ${meta.fromAccount}` : meta.fromName
-  const why = meta.manualSwitch ? `The person switched from ${from} to another agent in this conversation.` : `Continued here because ${from} reached its usage limit at ${new Date(meta.at).toISOString()}.`
+  const why = meta.manualSwitch ? `The person switched from ${from} to another agent in this conversation.`
+    : `Continued here because ${from} ${meta.billing ? 'was refused for its account’s billing or balance' : 'reached its usage limit'} at ${new Date(meta.at).toISOString()}.`
   const back = `Full history: “${meta.title}” on ${meta.fromName}.`
   const instruction = meta.manualSwitch ? 'Use this as background for the person’s next message. Check the working tree before repeating any action.' : 'Continue the request above from where it stopped. Check the working tree before redoing anything.'
 

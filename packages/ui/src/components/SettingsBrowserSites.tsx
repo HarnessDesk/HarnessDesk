@@ -25,7 +25,7 @@ const ruleWords = (decision: BrowserSiteRule['decision'], kind: BrowserAccessKin
 
 /**
  * Settings › Browser › Sites. The first time an agent's browser tool acts on
- * a site, the person is asked once; "Always allow this site" lands here, and
+ * a site, the person is asked once; "Always allow <site>" lands here, and
  * so does a site the person blocks. The host keeps these, so every window and
  * every conversation reads the same list (`docs/browser-control.md`).
  */

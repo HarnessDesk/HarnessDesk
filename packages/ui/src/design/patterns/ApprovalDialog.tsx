@@ -101,6 +101,10 @@ export const ApprovalChoiceHint = ({ className, ...props }: ComponentProps<'span
  * whole request while the composer remains available below it. One filled
  * button identifies the primary action. A reviewed result leads with the
  * inspection action. Each visible choice retains its keyboard binding.
+ *
+ * `emphasis="even"` is for a grant of access, where no answer is the
+ * default: every answer is drawn alike, so a bright "Allow" never outweighs
+ * "Don't allow" (blind test K13).
  */
 export const ApprovalDialog = forwardRef<HTMLDivElement, {
   title: string
@@ -113,6 +117,8 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   dockPrimaryAction?: string
   review?: { disclosure: string; actionId: string; expanded: boolean; toggle: () => void }
   placement?: 'overlay' | 'docked'
+  /** `even`: no answer is filled; a grant of access has no default answer. */
+  emphasis?: 'primary' | 'even'
   children: ReactNode
 }>(({
   title,
@@ -122,6 +128,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   focusKey,
   actions,
   placement = 'overlay',
+  emphasis = 'primary',
   dockPrimaryAction,
   review,
   children,
@@ -130,7 +137,8 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   const [surface, setSurface] = useState<HTMLElement | null>(null)
   const safe = actions.filter((action) => action.placement === 'safe')
   const proceed = actions.filter((action) => action.placement === 'proceed')
-  const primaryProceed = proceed.at(-1)?.id
+  const primaryProceed = emphasis === 'even' ? undefined : proceed.at(-1)?.id
+  const even = emphasis === 'even'
 
   useLayoutEffect(() => {
     if (!focused || !surface) return
@@ -145,7 +153,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   }, [focused, focusKey, surface, placement])
 
   if (placement === 'docked') {
-    const act = actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed
+    const act = even ? undefined : actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed
     const disclosedAction = review && actions.find(action => action.id === review.actionId)
     const visibleActions = review ? actions.filter(action => action !== disclosedAction) : [...safe, ...proceed]
     return (
@@ -165,7 +173,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
         choicesSlot="approval-choices"
         actions={visibleActions.map(action => (
           <Action key={action.id} action={action} size="sm"
-            variant={action.id === act ? 'default' : action.placement === 'proceed' ? 'outline' : 'quiet'} />
+            variant={action.id === act ? 'default' : even || action.placement === 'proceed' ? 'outline' : 'quiet'} />
         ))}
         options={review && disclosedAction && <div className={styles.disclosure}>
           <Button variant="ghost" size="sm" aria-expanded={review.expanded} onClick={review.toggle}><DisclosureChevron open={review.expanded} />{review.disclosure}</Button>
@@ -216,8 +224,8 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
                 mark={icon && <span className={styles.icon}>{icon}</span>}
                 aside={queue && <span className={styles.queue}>{queue}</span>}
                 actions={<>
-                  {safe.map(action => <Action key={action.id} action={action} />)}
-                  {proceed.map(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'quiet'} />)}
+                  {safe.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : undefined} />)}
+                  {proceed.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : action.id === primaryProceed ? 'default' : 'quiet'} />)}
                 </>}>
                 {children}
               </DecisionCardContent>

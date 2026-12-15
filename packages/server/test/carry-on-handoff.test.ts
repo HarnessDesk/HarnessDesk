@@ -19,6 +19,12 @@ const command = (line: string, output: string): AgentItem => ({
 const turn = (...items: AgentItem[]): Turn => ({ id: `t${next++}`, items, status: 'completed' }) as unknown as Turn
 const META = { fromName: 'Codex', fromAccount: 'work', title: 'Fix the build', at: Date.UTC(2026, 10, 11, 9) }
 
+test('a move after a billing refusal tells the next agent it was billing, not a usage limit (blind tests sam-26, kenji-18)', () => {
+  const body = splitContext(carryOnPacket([turn(user('Fix the build.'))], { fromName: 'Alpha', title: 'Fix the build', at: Date.UTC(2026, 10, 11, 9), billing: true })).injections[0]!.text
+  assert.match(body, /Continued here because Alpha was refused for its account’s billing or balance at 2026-11-11T09:00:00\.000Z\./)
+  assert.doesNotMatch(body, /usage limit/)
+})
+
 test('the packet carries the request, the last message, the turns, the commands and the files, inside one envelope', () => {
   const packet = carryOnPacket([
     turn(user('Fix the failing build on main.'), agent('Looking at the CI log.'), command('pnpm build', 'error TS2322\nfailed')),

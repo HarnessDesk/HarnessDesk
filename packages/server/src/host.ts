@@ -10450,7 +10450,7 @@ export class Host {
     if (!record?.live || this.#disposed || signal.aborted) return null
     const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
     const turnId = [...record.running].at(-1)
-    const words = browserQuestionWords(this.#agentName(caller.runtime, caller.sessionId), question)
+    const words = browserQuestionWords(this.#agentName(caller.runtime, caller.sessionId), question, record.session.cwd)
     const approval: Approval = {
       id,
       sessionId: record.session.id,
@@ -10459,6 +10459,7 @@ export class Host {
       type: 'permission',
       summary: words.summary,
       reason: words.reason,
+      ...(words.facts.length ? { facts: words.facts } : {}),
       browser: question.kind === 'handoff'
         ? { kind: 'handoff', reason: question.reason }
         : question.kind === 'browser'
@@ -10518,10 +10519,10 @@ export class Host {
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
   readonly browserAccess: BrowserAccess = {
-    admit: async ({ kind, url }, identity, signal) => {
+    admit: async ({ kind, url, method }, identity, signal) => {
       const caller = this.#browserCaller(identity)
       if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
-      await this.#browserSites.admit(caller, kind, url, signal)
+      await this.#browserSites.admit(caller, kind, url, signal, method)
     },
     handoff: async (reason, identity, signal) => {
       const caller = this.#browserCaller(identity)

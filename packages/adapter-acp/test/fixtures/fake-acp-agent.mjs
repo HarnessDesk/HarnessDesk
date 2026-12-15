@@ -791,6 +791,26 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  if (text.includes('ask for the browser')) {
+    // A tool from another MCP server, titled by its wire name; this agent ends its whole turn on a refusal.
+    const { outcome } = await request('session/request_permission', {
+      sessionId: state.id,
+      toolCall: {
+        toolCallId: 'browser-call-1',
+        title: 'page-tools__new_page',
+        kind: 'other',
+        rawInput: { url: 'http://127.0.0.1:5173/', isolatedContext: 'preview', timeout: 5000, pages: ['a'] },
+      },
+      options: [
+        { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+        { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+      ],
+    })
+    if (outcome.outcome === 'selected' && outcome.optionId === 'deny') return reply(id, { stopReason: 'cancelled' })
+    say('opened the page.')
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask after the turn')) {
     // A permission request sent between turns, as a background task might.
     setTimeout(() => {

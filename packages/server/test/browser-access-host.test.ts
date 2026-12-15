@@ -79,7 +79,9 @@ test('a site is asked about once, on the approval path; the turn ending takes a 
   assert.equal(ask.type === 'permission' && ask.browser?.kind === 'site' ? ask.browser.site : null, 'example.com')
   assert.ok(ask.type === 'permission')
   assert.match(ask.summary, /^Allow .+ to use example\.com\?$/)
-  assert.deepEqual(ask.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', 'Always allow this site', "Don't allow"])
+  assert.deepEqual(ask.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', 'Always allow example.com', "Don't allow"])
+  // The card names the page the call acts on, not only its host (S22).
+  assert.deepEqual(ask.facts, [{ label: 'Address', value: 'https://example.com/login' }])
   await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
   await first
   assert.equal(pending(harness, params).length, 0, 'the answered question is gone')

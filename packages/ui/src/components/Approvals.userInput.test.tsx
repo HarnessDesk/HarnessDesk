@@ -220,9 +220,10 @@ it.each([
   ['harnessdesk_git_log', 'harnessdesk_git_log'],
   ['harnessdesk__not_a_desk_tool', 'harnessdesk__not_a_desk_tool'],
   ['find_files (harnessdesk MCP Server)', "Use the harnessdesk server's Find files tool"],
-  ['mcp__other__git_log', 'mcp__other__git_log'],
+  // Another server's tool is worded too, under its own server's name (blind test K28).
+  ['mcp__other__git_log', "Use the other server's Git log tool"],
   ['mcp__harnessdesk__edit_file', 'mcp__harnessdesk__edit_file'],
-])('words a desk tool the agent names by its wire name, and leaves any other title as sent: %s', (summary, shown) => {
+])('words a tool the agent names by its wire name, and leaves an unknown desk name as sent: %s', (summary, shown) => {
   mount(boardApproval(summary, SESSION_SET), info)
   expect(container.textContent).toContain(shown)
   if (shown !== summary) expect(container.textContent).not.toContain(summary)

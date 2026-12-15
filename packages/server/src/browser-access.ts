@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, open, readFile, rename, rm } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, isAbsolute, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   BROWSER_ACCESS_KINDS,
@@ -54,12 +55,30 @@ export interface BrowserCaller {
 export interface BrowserSiteQuestion {
   readonly kind: BrowserAccessKind
   readonly site: BrowserSite
+  /**
+   * The address the call that asks acts on, for the card only: the grant is
+   * the site's, but a person deciding reads the page or the file they are
+   * letting it reach, not just its host (blind test S22).
+   */
+  readonly address?: string
+}
+
+/**
+ * Full developer access to the whole browser, with the protocol method the
+ * call that asks would send and the address it opens or acts on. Neither
+ * decides the grant, which is the browser's; both name what is being let in
+ * (blind test K13).
+ */
+export interface BrowserWholeQuestion {
+  readonly kind: 'browser'
+  readonly address?: string
+  readonly method?: string
 }
 
 /** What the person is asked. */
 export type BrowserQuestion =
   | BrowserSiteQuestion
-  | { readonly kind: 'browser' }
+  | BrowserWholeQuestion
   | { readonly kind: 'handoff'; readonly reason: string }
 
 /**
@@ -131,7 +150,7 @@ interface Conversation {
 }
 
 /** What can be asked about through `admit`: a kind on a site, or the whole browser. */
-type AccessQuestion = BrowserSiteQuestion | { readonly kind: 'browser' }
+type AccessQuestion = BrowserSiteQuestion | BrowserWholeQuestion
 
 const SITE_ASK_WAIT_MS = 10 * 60_000
 const HANDED_OVER = 'The person has the browser right now. Wait for browser_handoff to return before using the browser again.'
@@ -169,15 +188,58 @@ const ASK_IN_CHAT = 'If the task needs it, ask them in chat; do not look for ano
 /** A page that reaches no site has nobody to answer for anything past using it. */
 const NO_SITE = 'Open a site first: developer access, uploads and downloads need a site the person can answer for.'
 
-const SITE_OPTIONS: readonly ApprovalOption[] = [
+/** The answers to a question a site can keep: "always" names what it keeps (blind test S22). */
+const siteOptions = (site: BrowserSite): readonly ApprovalOption[] => [
   { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
   { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
-  { id: BROWSER_ALLOW_ALWAYS, label: 'Always allow this site', intent: 'approveAlways', grant: 'permanent' },
+  { id: BROWSER_ALLOW_ALWAYS, label: site.key === 'file:' ? 'Always allow files on this computer' : `Always allow ${site.label}`, intent: 'approveAlways', grant: 'permanent' },
   { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },
 ]
 
 /** No "always": the question has no site to keep the answer for. */
-const CONVERSATION_OPTIONS: readonly ApprovalOption[] = SITE_OPTIONS.filter((option) => option.id !== BROWSER_ALLOW_ALWAYS)
+const CONVERSATION_OPTIONS: readonly ApprovalOption[] = [
+  { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+  { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
+  { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },
+]
+
+/** The longest address a card shows whole; a longer one is cut, since a page can make one any length. */
+const ADDRESS_SHOWN_MAX = 2_000
+
+/**
+ * A file the question names, by its path: relative to the conversation's
+ * folder when it is inside it, since that is how the agent and the person
+ * name it, and whole when it is not.
+ */
+const fileShown = (address: string, cwd: string | undefined): string | null => {
+  let path: string
+  try {
+    path = fileURLToPath(address)
+  } catch {
+    return null
+  }
+  if (cwd) {
+    const inside = relative(cwd, path)
+    if (inside && !inside.startsWith('..') && !isAbsolute(inside)) return inside
+  }
+  return path
+}
+
+/**
+ * What a question's address reads as on its card, as label and value: the
+ * file by its path, a web page by its whole address. A page that reaches no
+ * site (data:, about:) is no place to name, and a `blob:` is named by the
+ * site that made it, which the question already says.
+ */
+const addressFacts = (address: string | undefined, cwd: string | undefined, label = 'Address'): { readonly label: string; readonly value: string }[] => {
+  if (!address) return []
+  if (address.startsWith('file:')) {
+    const file = fileShown(address, cwd)
+    return file ? [{ label: 'File', value: file }] : []
+  }
+  if (!/^https?:/i.test(address)) return []
+  return [{ label, value: address.length > ADDRESS_SHOWN_MAX ? `${address.slice(0, ADDRESS_SHOWN_MAX)}\u2026` : address }]
+}
 
 const HANDOFF_OPTIONS: readonly ApprovalOption[] = [
   { id: BROWSER_RETURNED, label: 'Return control', intent: 'approve' },
@@ -186,41 +248,56 @@ const HANDOFF_OPTIONS: readonly ApprovalOption[] = [
 
 /**
  * How a browser question reads to the person: the question itself, the one
- * line under it, and the answers. `agent` is what the conversation's agent is
- * called; a hand-off's reason is the agent's own words, shown as untrusted text.
+ * line under it, what it names (the page, the file, the protocol method) and
+ * the answers. `agent` is what the conversation's agent is called; a
+ * hand-off's reason is the agent's own words, shown as untrusted text. `cwd`
+ * is the conversation's folder, which a file is named relative to.
  */
 export const browserQuestionWords = (
   agent: string,
   question: BrowserQuestion,
-): { readonly summary: string; readonly reason: string; readonly options: readonly ApprovalOption[] } => {
-  if (question.kind === 'handoff') return { summary: `${agent} needs you`, reason: question.reason, options: HANDOFF_OPTIONS }
+  cwd?: string,
+): {
+  readonly summary: string
+  readonly reason: string
+  readonly facts: readonly { readonly label: string; readonly value: string }[]
+  readonly options: readonly ApprovalOption[]
+} => {
+  if (question.kind === 'handoff') return { summary: `${agent} needs you`, reason: question.reason, facts: [], options: HANDOFF_OPTIONS }
   if (question.kind === 'browser') {
     return {
       summary: `Allow ${agent} full developer access to this conversation's browser?`,
       reason: 'It can read and change every site open in it, including sign-ins.',
+      facts: [
+        ...addressFacts(question.address, cwd, 'Page'),
+        ...(question.method ? [{ label: 'Call', value: question.method }] : []),
+      ],
       options: CONVERSATION_OPTIONS,
     }
   }
   const { site } = question
   const files = site.key === 'file:'
+  const facts = site === PAGE_MADE_FILE ? [] : addressFacts(question.address, cwd)
   switch (question.kind) {
     case 'site':
       return {
         summary: files ? `Allow ${agent} to open files on this computer?` : `Allow ${agent} to use ${site.label}?`,
-        reason: files ? 'It will be able to open and read files in the browser.' : 'It will be able to open, read and act in pages on this site.',
-        options: SITE_OPTIONS,
+        reason: files ? 'It will be able to open and read files in the browser, this one and any other.' : 'It will be able to open, read and act in pages on this site.',
+        facts,
+        options: siteOptions(site),
       }
     case 'download':
       return site === PAGE_MADE_FILE
-        ? { summary: `Allow ${agent} to download a file the page made?`, reason: 'The file is saved to your Downloads folder.', options: CONVERSATION_OPTIONS }
-        : { summary: `Allow ${agent} to download files from ${site.label}?`, reason: 'Files are saved to your Downloads folder.', options: SITE_OPTIONS }
+        ? { summary: `Allow ${agent} to download a file the page made?`, reason: 'The file is saved to your Downloads folder.', facts, options: CONVERSATION_OPTIONS }
+        : { summary: `Allow ${agent} to download files from ${site.label}?`, reason: 'Files are saved to your Downloads folder.', facts, options: siteOptions(site) }
     case 'upload':
-      return { summary: `Allow ${agent} to upload files to ${site.label}?`, reason: 'It will be able to send files from this computer to the site.', options: SITE_OPTIONS }
+      return { summary: `Allow ${agent} to upload files to ${site.label}?`, reason: 'It will be able to send files from this computer to the site.', facts, options: siteOptions(site) }
     case 'devtools':
       return {
         summary: `Allow ${agent} developer access on ${site.label}?`,
         reason: "It will be able to run its own code in this site's pages and read what they hold, including a signed-in session.",
-        options: SITE_OPTIONS,
+        facts,
+        options: siteOptions(site),
       }
   }
 }
@@ -281,14 +358,15 @@ export class BrowserAccessGate {
   /**
    * Resolves when a conversation's agent may act on this address in this
    * way; rejects with a sentence it can read when it may not. `browser` is
-   * the whole browser, and its address is not read.
+   * the whole browser: its address, and the `method` the call sends, only
+   * name on the card what the person is letting in, and decide nothing.
    */
-  async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal): Promise<void> {
+  async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal, method?: string): Promise<void> {
     const conversation = this.#conversation(caller)
     if (conversation.handoff) throw new BrowserRefusal(HANDED_OVER)
     let question: AccessQuestion
     if (kind === 'browser') {
-      question = { kind }
+      question = { kind, ...(url ? { address: url } : {}), ...(method ? { method } : {}) }
     } else {
       const refused = browserAddressRefusal(url)
       if (refused) throw new BrowserRefusal(refused)
@@ -298,7 +376,7 @@ export class BrowserAccessGate {
         if (kind === 'site') return
         throw new BrowserRefusal(NO_SITE)
       }
-      question = { kind, site }
+      question = { kind, site, ...(url ? { address: url } : {}) }
     }
     const pending = await this.#ask(caller, conversation, question)
     if (pending) {
@@ -389,7 +467,7 @@ export class BrowserAccessGate {
     if (browserAddressRefusal(url)) return false
     const site = browserSiteOf(url) ?? PAGE_MADE_FILE
     try {
-      const pending = await this.#ask(caller, conversation, { kind: 'download', site })
+      const pending = await this.#ask(caller, conversation, { kind: 'download', site, address: url })
       if (!pending) return true
       if (signal?.aborted) return false
       let onAbort: (() => void) | undefined

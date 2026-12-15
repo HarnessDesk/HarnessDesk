@@ -174,17 +174,18 @@ export interface MeterReading {
  * own codes and the meter, never by the error's words.
  *
  * - `retrying`: the backend is handling it; nothing.
- * - `credits`: exhausted.
+ * - `credits`: exhausted; `billing` when the adapter read it as the account's billing or balance.
  * - `rateLimit`: exhausted when the meter says reached or blocked; otherwise a
  *   throttle, which backs off on the same account before it becomes a limit.
  * - no code: a limit only when a fresh meter reads blocked.
  */
 export const limitCauseOf = (
-  error: { readonly code?: string; readonly retrying?: boolean } | null | undefined,
+  error: { readonly code?: string; readonly retrying?: boolean; readonly billing?: true } | null | undefined,
   meter: MeterReading | null,
 ): CarryOnCause | 'throttle' | null => {
   if (!error || error.retrying) return null
-  if (error.code === 'credits') return 'credits'
+  // The adapter read the refusal as the account's billing: money to add, never a reset to wait for.
+  if (error.code === 'credits') return error.billing ? 'billing' : 'credits'
   if (error.code === 'rateLimit') return meter && (meter.reached || meter.blocked) ? 'rateLimit' : 'throttle'
   if (error.code === undefined || error.code === null || error.code === '' || error.code === 'unknown') return meter?.blocked ? 'blocked' : null
   return null

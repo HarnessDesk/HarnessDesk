@@ -106,8 +106,22 @@ it('cannot wait for a reset nobody knows, and says so once', () => {
   mount(view)
   const wait = button('Wait until reset')!
   expect(wait.disabled).toBe(true)
-  expect(wait.title).toBe('No reset time')
-  expect(container.textContent).toContain('No reset time known')
+  expect(wait.title).toBe('No reset time known')
+  // Once: the detail says it, and no second line under the dimmed button repeats it (blind test kenji-18).
+  expect(container.textContent?.split(/No reset time/).length).toBe(2)
+})
+
+it('a billing refusal says what to do, and offers no wait for a reset that is not coming (blind tests sam-26, kenji-18)', () => {
+  const view = incident({ cause: 'billing', choices: { target: incident().choices.target!, wait: false } })
+  delete (view as { resetsAt?: number }).resetsAt
+  mount(view)
+  expect(container.textContent).toContain('Alpha · work was refused for its account’s billing or balance.')
+  expect(container.textContent).toContain('Add credit to that account, or carry on with another account or agent')
+  expect(container.textContent).not.toContain('usage limit')
+  expect(container.textContent).not.toContain('reset')
+  expect(button('Wait until reset')).toBeUndefined()
+  expect(button('Switch to Alpha · personal')).toBeDefined()
+  expect(button('Stop')).toBeDefined()
 })
 
 it('"Switch to B" sends B, with the box as ticked, and says a refusal beside the buttons', async () => {

@@ -194,3 +194,50 @@ it('wraps a labelled path after its separators, never inside a word', async () =
   await act(async () => root.unmount())
   host.remove()
 })
+
+// Blind test S35: a long command scrolled the whole request, Allow and Cancel
+// went out of view, and Allow wrapped alone onto a second row. Only the
+// evidence scrolls now; the answers stay under it, on one row, equal widths.
+it('scrolls a long request inside its evidence and keeps the answers in view on one row', async () => {
+  const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
+  const rule = (selector: string) => sheet.split(`${selector} {`)[1]?.split('}')[0] ?? ''
+  expect(rule('\n.dialog')).toContain('overflow: hidden')
+  expect(rule('\n.dialog')).not.toContain('overflow-y: auto')
+  expect(rule(".dialog [data-part='decision-evidence']")).toContain('overflow-y: auto')
+  expect(rule(".dialog [data-part='decision-evidence']")).toContain('min-height: 0')
+  expect(rule(".dialog [data-part='decision-actions']")).toContain('flex: none')
+  expect(rule(".dialog [data-part='decision-actions']")).toContain('flex-wrap: nowrap')
+  expect(rule('.dialog .action')).toContain('flex: 1 1 0')
+  expect(rule('\n.code')).toContain('max-height:')
+  expect(rule('\n.code')).toContain('overflow-y: auto')
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(() => root.render(
+    <ApprovalDialog title="Run this command?" icon={null} focused focusKey="k" actions={actions}>
+      <ApprovalCode>{Array.from({ length: 80 }, (_, line) => `echo ${line}`).join('\n')}</ApprovalCode>
+    </ApprovalDialog>,
+  ))
+  const evidence = document.querySelector('[data-part="decision-evidence"]')!
+  const answers = document.querySelector('[data-part="decision-actions"]')!
+  expect(evidence.contains(answers), 'the answers are not part of what scrolls').toBe(false)
+  expect(evidence.parentElement).toBe(answers.parentElement)
+  await act(() => root.unmount())
+})
+
+// Blind test K13: a grant of access drew a bright one-time Allow that
+// outweighed Don't allow. `emphasis="even"` fills no answer.
+it('draws every answer alike when a grant of access has no default answer', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(() => root.render(
+    <ApprovalDialog title="Allow access?" icon={null} focused focusKey="k" actions={actions} emphasis="even">Review.</ApprovalDialog>,
+  ))
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
+  expect(buttons).toHaveLength(2)
+  expect(buttons.every(button => button.dataset.variant === 'outline')).toBe(true)
+  expect(buttons.some(button => button.hasAttribute('data-filled'))).toBe(false)
+  await act(() => root.unmount())
+})

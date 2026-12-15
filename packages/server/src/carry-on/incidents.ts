@@ -215,6 +215,9 @@ export const carryOnTurnKey = (runtime: string, sessionId: string, turnId: strin
 /** How many answered turns a record remembers: more than the hops it may take. */
 export const HANDLED_LIMIT = 8
 
+/** Every cause a record may carry; `billing` is the account's money (`CarryOnCause`). */
+const CARRY_ON_CAUSES: readonly unknown[] = ['credits', 'rateLimit', 'blocked', 'billing'] satisfies readonly CarryOnCause[]
+
 const short = (value: unknown, limit = 300): boolean => typeof value === 'string' && value.length > 0 && value.length <= limit
 const optionalShort = (value: unknown, limit = 300): boolean => value === undefined || short(value, limit)
 const side = (value: unknown): boolean => {
@@ -245,7 +248,7 @@ const anchorOk = (value: unknown): boolean => {
 const snapshotOk = (value: unknown): boolean => {
   if (value === undefined) return true
   const v = value as Record<string, unknown> | null
-  return !!v && typeof v === 'object' && ['credits', 'rateLimit', 'blocked'].includes(v['cause'] as string) &&
+  return !!v && typeof v === 'object' && CARRY_ON_CAUSES.includes(v['cause'] as string) &&
     side(v['from']) && (v['resetsAt'] === null || isTimestamp(v['resetsAt']))
 }
 const receiptOk = (value: unknown): boolean => {
@@ -272,7 +275,7 @@ export const validCarryOnRecord = (value: unknown): value is CarryOnRecord => {
   return !!v && typeof v === 'object' &&
     short(v['incidentId'], 100) && short(v['runtime']) && short(v['sessionId']) && short(v['turnId']) && short(v['agent']) &&
     (CARRY_ON_OWNERS as readonly unknown[]).includes(v['owner']) && (CARRY_ON_STATES as readonly unknown[]).includes(v['state']) &&
-    ['credits', 'rateLimit', 'blocked'].includes(v['cause'] as string) && side(v['from']) && optionalShort(v['model'], 200) &&
+    CARRY_ON_CAUSES.includes(v['cause'] as string) && side(v['from']) && optionalShort(v['model'], 200) &&
     (v['resetsAt'] === null || isTimestamp(v['resetsAt'])) && (v['nextAt'] === null || isTimestamp(v['nextAt'])) &&
     isTimestamp(v['openedAt']) && isTimestamp(v['lastAt']) &&
     Array.isArray(v['tried']) && (v['tried'] as unknown[]).length <= 16 && (v['tried'] as unknown[]).every(entry => short(entry)) &&

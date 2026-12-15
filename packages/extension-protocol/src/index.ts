@@ -353,7 +353,13 @@ export interface ChildToHostMethods {
    * the conversation its own lease names, and answers null or refuses.
    */
   'browser/access': {
-    params: { readonly invocation: string; readonly kind: 'site' | 'download' | 'upload' | 'devtools' | 'browser'; readonly url: string }
+    params: {
+      readonly invocation: string
+      readonly kind: 'site' | 'download' | 'upload' | 'devtools' | 'browser'
+      readonly url: string
+      /** For `browser`: the protocol method the call sends, named on the person's card. */
+      readonly method?: string
+    }
     result: null
   }
   /** The browser handed to the person until they return it: what the agent is told, or a refusal. */

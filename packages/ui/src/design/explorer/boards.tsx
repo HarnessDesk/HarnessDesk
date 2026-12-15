@@ -969,7 +969,7 @@ const LegacyNoticeHosts = () => {
           <DecisionNotice
             message="Alpha reached its usage limit."
             detail="No reset time known"
-            choices={[{ id: 'switch', label: 'Continue in Beta', primary: true }, { id: 'wait', label: 'Wait until reset', disabled: true, hint: 'No reset time' }, { id: 'stop', label: 'Stop' }]}
+            choices={[{ id: 'switch', label: 'Continue in Beta', primary: true }, { id: 'wait', label: 'Wait until reset', disabled: true, title: 'No reset time known' }, { id: 'stop', label: 'Stop' }]}
             always={{ label: 'Always do this for Alpha' }}
             onChoose={() => {}}
           />

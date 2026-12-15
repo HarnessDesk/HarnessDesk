@@ -5,6 +5,8 @@ import {
   CARRY_ON_PREFERENCE,
   DEFAULT_CARRY_ON,
   carryOnFor,
+  carryOnMarker,
+  carryOnModelText,
   carryOnPolicyOf,
   parseClientMessage,
   whenOutForChoice,
@@ -65,4 +67,14 @@ test('carryOn/decide takes an incident, a choice, an optional target and always'
   ]) {
     assert.throws(() => request('carryOn/decide', bad), ValidationError, JSON.stringify(bad))
   }
+})
+
+test('a stop after a billing refusal names the model in words and says billing, not a usage limit (blind test kenji-18)', () => {
+  // Some agents name a model by a list, provider first; its JSON once reached the transcript whole.
+  assert.equal(carryOnModelText('["provider-official","model-flash"]'), 'model-flash')
+  assert.equal(carryOnModelText('model-large'), 'model-large')
+  assert.equal(carryOnModelText('[not json'), '[not json')
+  const text = carryOnMarker({ phase: 'stopped', cause: 'billing', from: { name: 'Alpha', model: '["provider-official","model-flash"]' } }, () => '')
+  assert.equal(text.headline, 'Stopped on Alpha · model-flash')
+  assert.equal(text.detail, 'Alpha was refused for billing.')
 })

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isBillingRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
 
 const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   // Structured signals first.
@@ -91,6 +91,13 @@ test('limitRefusalWords says a spent window in the host’s words, and keeps a b
   assert.equal(limitRefusalWords('Alpha', 'credits', new Error('You are out of credits: {"plan":"free"}')), 'Alpha was refused for billing: You are out of credits.')
   // Nothing readable left after the record is cut: the host's own sentence, never the JSON.
   assert.equal(limitRefusalWords('Alpha', 'credits', new AcpError('Internal error', -32603, '{"code":"billing"}')), 'Alpha was refused for its account’s billing or credit balance.')
+})
+
+test('isBillingRefusal tells a balance refusal from a spent usage window (blind tests sam-26, kenji-18)', () => {
+  assert.equal(isBillingRefusal('credits', new Error('turn failed: Insufficient Balance (request_id: 0000)')), true)
+  assert.equal(isBillingRefusal('credits', new Error('Your credit balance is too low to access the API.')), true)
+  assert.equal(isBillingRefusal('credits', new Error('5 hour usage limit reached. It resets in 1h 54m.')), false)
+  assert.equal(isBillingRefusal('rateLimit', new Error('Insufficient Balance')), false)
 })
 
 test('isAlreadyClosed takes an agent saying the session is gone as a close, and nothing else', () => {

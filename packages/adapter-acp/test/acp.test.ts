@@ -1424,6 +1424,34 @@ test('an edit the person declined stays declined when the agent then reports it 
   assert.equal((edit as { status?: string }).status, 'declined')
 })
 
+test('a tool titled by its wire name shows its input, and a decline that ends the turn is not read as the person\'s Stop', async t => {
+  // Blind test K28: an external browser request read as its identifier alone,
+  // and declining it ended the turn under a line that said the person stopped it.
+  const runtime = make()
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = record(runtime)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'ask for the browser' }])
+  const event = await tape.until(e => e.type === 'approval/requested')
+  assert.equal(event.type, 'approval/requested')
+  assert.equal(event.approval.type, 'permission')
+  if (event.approval.type !== 'permission') return
+  assert.equal(event.approval.summary, 'page-tools__new_page')
+  assert.deepEqual(event.approval.facts, [
+    { label: 'Address', value: 'http://127.0.0.1:5173/' },
+    { label: 'Isolated context', value: 'preview' },
+    { label: 'Timeout', value: '5000' },
+  ])
+  await session.respondToApproval(event.approval.id, { type: 'option', optionId: 'deny' })
+  const end = await tape.until(e => e.type === 'turn/completed')
+  assert.equal(end.type, 'turn/completed')
+  if (end.type !== 'turn/completed') return
+  assert.equal(end.turn.status, 'failed')
+  assert.equal(end.turn.error?.code, 'interrupted')
+  assert.match(end.turn.error?.message ?? '', /ended its turn when a request was declined\. Send a message to continue\.$/)
+})
+
 test('the per-tool MCP adapter presents the session label and preserves each Gemini approval scope', async () => {
   const runtime = new AcpRuntime({
     id: 'gemini',

@@ -166,10 +166,17 @@ export const statedLimitReset = (error: unknown, code: AgentError['code'], now =
  * travels on the turn beside this sentence, for the transcript to say.
  */
 export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit', error?: unknown): string => {
-  const text = error === undefined ? '' : error instanceof Error ? said(error) : String(error)
   // A billing or balance refusal is not a window that comes back: its own reason says what to do (#2511).
-  if (code === 'credits' && BILLING.test(text) && !SPENT_WINDOW.test(text)) return billingWords(agent, text)
+  if (isBillingRefusal(code, error)) return billingWords(agent, refusalText(error))
   return code === 'credits' ? `${agent} reached its usage limit.` : `${agent} reached a rate limit.`
+}
+
+const refusalText = (error: unknown): string => error === undefined ? '' : error instanceof Error ? said(error) : String(error)
+
+/** Whether a `credits` refusal is about the account's money rather than a usage window: credit to add, no reset to wait for. */
+export const isBillingRefusal = (code: string, error: unknown): boolean => {
+  const text = refusalText(error)
+  return code === 'credits' && BILLING.test(text) && !SPENT_WINDOW.test(text)
 }
 
 /** A `credits` failure that is about the account's money, not a usage window. */

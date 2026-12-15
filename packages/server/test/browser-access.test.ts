@@ -15,6 +15,7 @@ import {
 import {
   BrowserAccessGate,
   BrowserRefusal,
+  PAGE_MADE_FILE,
   browserQuestionWords,
   type BrowserCaller,
   type BrowserQuestion,
@@ -157,7 +158,7 @@ test('the first call on a site asks once; parallel calls share the question', as
   const first = gate.admit(jane, 'site', 'https://example.com/a')
   const second = gate.admit(jane, 'site', 'https://example.com/b')
   const question = await next()
-  assert.deepEqual(question.question, { kind: 'site', site: { key: 'example.com', label: 'example.com', local: false } })
+  assert.deepEqual(question.question, { kind: 'site', site: { key: 'example.com', label: 'example.com', local: false }, address: 'https://example.com/a' })
   assert.equal(question.waitMs, 10 * 60_000)
   question.answer(BROWSER_ALLOW_TURN)
   await Promise.all([first, second])
@@ -187,7 +188,7 @@ test('the local default does not cover files, uploads, downloads or the whole br
   // Files on this computer are asked about once, as files.
   const files = gate.admit(jane, 'site', 'file:///tmp/a.html')
   const filesQuestion = await next()
-  assert.deepEqual(filesQuestion.question, { kind: 'site', site: { key: 'file:', label: 'Files on this computer', local: false } })
+  assert.deepEqual(filesQuestion.question, { kind: 'site', site: { key: 'file:', label: 'Files on this computer', local: false }, address: 'file:///tmp/a.html' })
   filesQuestion.answer(BROWSER_ALLOW_CONVERSATION)
   await files
   await gate.admit(jane, 'site', 'file:///tmp/other/b.html')
@@ -207,7 +208,7 @@ test('the local default does not cover files, uploads, downloads or the whole br
   // Full developer access to the browser, on a local page, still asks.
   const cdp = gate.admit(jane, 'browser', 'http://localhost:5173/')
   const question = await next(4)
-  assert.deepEqual(question.question, { kind: 'browser' })
+  assert.deepEqual(question.question, { kind: 'browser', address: 'http://localhost:5173/' })
   question.answer(BROWSER_ALLOW_TURN)
   await cdp
 })
@@ -384,7 +385,7 @@ test('a download is asked about only while a turn of its conversation is running
   const decided = gate.download(jane, 'https://example.com/file.zip')
   assert.ok(decided)
   const question = await next()
-  assert.deepEqual(question.question, { kind: 'download', site: { key: 'example.com', label: 'example.com', local: false } })
+  assert.deepEqual(question.question, { kind: 'download', site: { key: 'example.com', label: 'example.com', local: false }, address: 'https://example.com/file.zip' })
   question.answer(BROWSER_REFUSE)
   assert.equal(await decided, false)
   // While the person has the browser, a download is theirs too.
@@ -399,7 +400,7 @@ test('a download names where it comes from: the address, the site that made a bl
   const { gate, next } = rig({ turnRunning: () => true })
   const blob = gate.download(jane, 'blob:https://acme.dev/7d1c-55')!
   const blobQuestion = await next()
-  assert.deepEqual(blobQuestion.question, { kind: 'download', site: { key: 'acme.dev', label: 'acme.dev', local: false } })
+  assert.deepEqual(blobQuestion.question, { kind: 'download', site: { key: 'acme.dev', label: 'acme.dev', local: false }, address: 'blob:https://acme.dev/7d1c-55' })
   blobQuestion.answer(BROWSER_ALLOW_TURN)
   assert.equal(await blob, true)
   const made = gate.download(jane, 'data:text/csv;base64,YSxi')!
@@ -571,7 +572,7 @@ test('an unreadable rules file is set aside, said, and never read as the default
     // A local site is asked about like any other until the switch is turned back on.
     const local = gate.admit(jane, 'site', 'http://localhost:5173/')
     const question = await next()
-    assert.deepEqual(question.question, { kind: 'site', site: { key: 'localhost:5173', label: 'localhost:5173', local: true } })
+    assert.deepEqual(question.question, { kind: 'site', site: { key: 'localhost:5173', label: 'localhost:5173', local: true }, address: 'http://localhost:5173/' })
     question.answer(BROWSER_REFUSE)
     await assert.rejects(local, refusal(/did not allow/))
     // Said until the person dismisses it; dismissing keeps what they chose since.
@@ -608,7 +609,7 @@ test('the question reads as the person will see it', () => {
   assert.equal(browserQuestionWords('Jane Doe', { kind: 'site', site }).summary, 'Allow Jane Doe to use example.com?')
   assert.deepEqual(
     browserQuestionWords('Jane Doe', { kind: 'site', site }).options.map((option) => option.label),
-    ['Allow once', 'Allow in this conversation', 'Always allow this site', "Don't allow"],
+    ['Allow once', 'Allow in this conversation', 'Always allow example.com', "Don't allow"],
   )
   assert.equal(browserQuestionWords('Jane Doe', { kind: 'devtools', site }).summary, 'Allow Jane Doe developer access on example.com?')
   assert.equal(
@@ -619,4 +620,38 @@ test('the question reads as the person will see it', () => {
   const handoff = browserQuestionWords('Jane Doe', { kind: 'handoff', reason: 'Sign in' })
   assert.equal(handoff.summary, 'Jane Doe needs you')
   assert.deepEqual(handoff.options.map((option) => option.label), ['Return control', 'Cancel'])
+})
+
+// Blind tests K13 and S22: the full-access card warned about every site
+// without naming the page, a file request named no file, and "Always allow
+// this site" named no site. Each card now names what it lets in.
+test('a question names the page, the file or the protocol call it is asked for', () => {
+  const site = { key: 'example.com', label: 'example.com', local: false }
+  const files = { key: 'file:', label: 'Files on this computer', local: false }
+  const whole = browserQuestionWords('Jane Doe', { kind: 'browser', address: 'http://127.0.0.1:8000/', method: 'Target.createTarget' })
+  assert.deepEqual(whole.facts, [{ label: 'Page', value: 'http://127.0.0.1:8000/' }, { label: 'Call', value: 'Target.createTarget' }])
+  assert.deepEqual(whole.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
+  assert.deepEqual(browserQuestionWords('Jane Doe', { kind: 'browser' }).facts, [])
+
+  // A file inside the conversation's folder by its relative path; outside it, whole.
+  const inside = browserQuestionWords('Jane Doe', { kind: 'site', site: files, address: 'file:///work/kite-run/dist/index.html' }, '/work/kite-run')
+  assert.deepEqual(inside.facts, [{ label: 'File', value: 'dist/index.html' }])
+  assert.equal(inside.options.find((option) => option.id === BROWSER_ALLOW_ALWAYS)?.label, 'Always allow files on this computer')
+  const outside = browserQuestionWords('Jane Doe', { kind: 'site', site: files, address: 'file:///notes/plan.html' }, '/work/kite-run')
+  assert.deepEqual(outside.facts, [{ label: 'File', value: '/notes/plan.html' }])
+
+  const page = browserQuestionWords('Jane Doe', { kind: 'devtools', site, address: 'https://example.com/account' })
+  assert.deepEqual(page.facts, [{ label: 'Address', value: 'https://example.com/account' }])
+  assert.equal(page.options.find((option) => option.id === BROWSER_ALLOW_ALWAYS)?.label, 'Always allow example.com')
+  // A page that reaches no site names nothing.
+  assert.deepEqual(browserQuestionWords('Jane Doe', { kind: 'download', site: PAGE_MADE_FILE, address: 'data:text/plain,hi' }).facts, [])
+})
+
+test('the gate carries the whole browser call\'s page and method onto its question', async () => {
+  const { gate, next } = rig()
+  const admitted = gate.admit(jane, 'browser', 'http://127.0.0.1:8000/', undefined, 'Target.createTarget')
+  const question = await next()
+  assert.deepEqual(question.question, { kind: 'browser', address: 'http://127.0.0.1:8000/', method: 'Target.createTarget' })
+  question.answer(BROWSER_ALLOW_TURN)
+  await admitted
 })

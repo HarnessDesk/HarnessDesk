@@ -140,7 +140,7 @@ import {
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -632,6 +632,39 @@ export const toolNameOf = (
   const kept = already?.trim()
   if (kept && !GENERIC_TITLES.has(kept.toLowerCase())) return kept
   return title ?? kept ?? update.kind ?? 'tool'
+}
+
+/** A tool titled by its wire name — `server__tool`, `mcp__server__tool` or `tool (server MCP Server)` — and nothing else. */
+const WIRE_TOOL_TITLE = /^(?:mcp__)?[A-Za-z0-9][A-Za-z0-9._-]*?__[A-Za-z0-9][A-Za-z0-9_-]*$|^[A-Za-z0-9][A-Za-z0-9_-]* \([^()]+ MCP Server\)$/
+
+/** The most of a tool's input a permission card shows, and the longest value it shows whole. */
+const INPUT_FACTS_MAX = 6
+const INPUT_FACT_CHARS = 500
+
+/**
+ * What a tool titled only by its wire name was asked to do, from its own
+ * input: the plain values (an address, a name, a number), as label and
+ * value, for the card to show. An external browser request read
+ * `<server>__new_page` and nothing else, with the address it would
+ * open behind the dimmed transcript (blind test K28). Display facts only:
+ * they grant nothing.
+ */
+export const permissionInputFacts = (title: string | undefined, rawInput: unknown): { label: string; value: string }[] => {
+  if (!title || !WIRE_TOOL_TITLE.test(title.trim()) || typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return []
+  const facts: { label: string; value: string }[] = []
+  for (const [key, value] of Object.entries(rawInput as Record<string, unknown>)) {
+    if (facts.length === INPUT_FACTS_MAX) break
+    const text = typeof value === 'string' ? value.trim() : typeof value === 'number' || typeof value === 'boolean' ? String(value) : ''
+    if (!text) continue
+    const label = /^(url|uri|href)$/i.test(key) ? 'Address' : key
+      .replace(/[_-]+/g, ' ')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .trim()
+      .toLowerCase()
+      .replace(/^./, (first) => first.toUpperCase())
+    facts.push({ label, value: text.length > INPUT_FACT_CHARS ? `${text.slice(0, INPUT_FACT_CHARS)}\u2026` : text })
+  }
+  return facts
 }
 
 export const permissionReason = (toolCall: AcpToolCallUpdate): string | null => {
@@ -6612,7 +6645,7 @@ class AcpSession implements AgentSession {
         const code = classifyAcpError(error)
         // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
         const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error) : describeAcp(error)
-        this.#failTurn(turn, message, code, statedLimitReset(error, code))
+        this.#failTurn(turn, message, code, statedLimitReset(error, code), isBillingRefusal(code, error))
         if (control) throw error
       })
     // A control's result is internal turn bookkeeping, not setter acceptance.
@@ -6833,7 +6866,10 @@ class AcpSession implements AgentSession {
     this.#pendingPermissionAsks.delete(id)
     const asked = this.#permissionCalls.get(id)
     this.#permissionCalls.delete(id)
-    if (asked && decision.type === 'option' && asked.refusals.has(decision.optionId)) this.#refusedCalls.add(asked.toolCallId)
+    if (asked && decision.type === 'option' && asked.refusals.has(decision.optionId)) {
+      this.#refusedCalls.add(asked.toolCallId)
+      if (this.#currentTurn) this.#currentTurn.declined = true
+    }
     resolve(decision)
     this.#host.emit({
       type: 'approval/resolved',
@@ -7595,6 +7631,9 @@ class AcpSession implements AgentSession {
     // Leaving plan mode with the plan the agent wrote is a review of that
     // plan, not a grant of access (#2383): the card is titled as such.
     const plan = !command && !flowBoardTool && !skillShell && !files.length && permissionSwitchesMode(request.toolCall, pendingTool)
+    const inputFacts = !command && !plan && !flowBoardTool && !skillShell && !files.length
+      ? permissionInputFacts(request.toolCall.title ?? undefined, request.toolCall.rawInput ?? earlier?.rawInput)
+      : []
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -7610,6 +7649,7 @@ class AcpSession implements AgentSession {
       // reaches the model: which skill, and the exact command it would run.
       ...(skillShell ? { facts: [{ label: 'Skill', value: skillShell.skill }, { label: 'Command', value: skillShell.command }] } : {}),
       ...(files.length ? { facts: files.map((value, index) => ({ label: files.length === 1 ? 'File' : `File ${index + 1}`, value })) } : {}),
+      ...(inputFacts.length ? { facts: inputFacts } : {}),
       ...(command ? { asks: 'command' as const, ...(command.line.length <= COMMAND_SHOWN_CHARS ? { command: command.line } : {}) } : plan ? { asks: 'plan' as const } : {}),
       // Why the agent is asking, when the agent said. ACP carries that on the
       // request's own tool call, and reading only the title threw it away:
@@ -7799,13 +7839,20 @@ class AcpSession implements AgentSession {
     const completedAt = Date.now()
     const reason = typeof stopReason === 'string' ? stopReason : stopReason == null ? 'end_turn' : String(stopReason)
     this.#finishToolDelegations(turn, reason)
+    // A decline is sent to the agent as its own refusal option, never as a
+    // cancel; an agent that answers one by ending the whole turn did so
+    // itself, and the line under the turn says so rather than "Stopped", which
+    // reads as the person's Stop (blind test K28).
+    const endedOnDecline = reason === 'cancelled' && turn.declined === true && !turn.interruptRequested
     const status =
-      reason === 'cancelled' ? 'interrupted' : reason === 'end_turn' ? 'completed' : 'failed'
+      endedOnDecline ? 'failed' : reason === 'cancelled' ? 'interrupted' : reason === 'end_turn' ? 'completed' : 'failed'
     const finished: Turn = {
       id: turn.id,
       items: [...turn.items],
       status,
-      ...(status === 'failed'
+      ...(endedOnDecline
+        ? { error: { message: `${this.#host.agentName} ended its turn when a request was declined. Send a message to continue.`, code: 'interrupted' as const } }
+        : status === 'failed'
         ? { error: { message: `The agent stopped: ${reason.replace(/_/g, ' ')}.` } }
         : {}),
       // The steps the person's Stop cut: stopped, not failed (#2370).
@@ -7849,7 +7896,7 @@ class AcpSession implements AgentSession {
     this.#emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
   }
 
-  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number): void {
+  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number, billing = false): void {
     if (this.#currentTurn?.id !== turn.id) return
     this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
     const completedAt = Date.now()
@@ -7861,7 +7908,7 @@ class AcpSession implements AgentSession {
       status: 'failed',
       // The code goes on the turn as well as the event: the turn is what the
       // transcript keeps, and what it reads to offer the one fix that helps.
-      error: { message, code, ...(resetsAt !== undefined ? { resetsAt } : {}) },
+      error: { message, code, ...(resetsAt !== undefined && !billing ? { resetsAt } : {}), ...(billing ? { billing: true as const } : {}) },
       startedAt: turn.startedAt,
       completedAt,
       durationMs: turn.startedAt === null ? null : completedAt - turn.startedAt,
@@ -7891,6 +7938,8 @@ interface MutableTurn {
   /** What each permission request said about its call (`rememberPermissionInput`); never a transcript row. */
   permissionInputs?: Map<string, PermissionInput>
   interruptRequested?: boolean
+  /** The person declined one of this turn's requests (a refusal the agent was sent, never a stop). */
+  declined?: true
   /** Steps that failed after Stop was pressed: cut by it (`interruptedItems`). */
   stoppedSteps?: Set<string>
   goalControlled?: boolean

@@ -47,7 +47,7 @@ const rig = async (t: TestContext, options: {
   readonly reached?: boolean
   readonly dir?: string
   readonly seat?: CarryOnSeatPorts
-  readonly packets?: { blind?: boolean }[]
+  readonly packets?: { blind?: boolean; billing?: boolean }[]
 } = {}): Promise<Rig> => {
   const dir = options.dir ?? await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
   const file = join(dir, 'carry-on', 'incidents.json')
@@ -86,7 +86,7 @@ const rig = async (t: TestContext, options: {
       accepted?.('continuation-turn', 'fixture-owner')
     },
     create: async runtime => { created += 1; state.calls.push(`create ${runtime}`); return { sessionId: `new-${created}`, handle: `handle ${runtime} new-${created}` } },
-    packet: async (_from, meta) => { options.packets?.push({ ...(meta.blind ? { blind: meta.blind } : {}) }); return 'packet' },
+    packet: async (_from, meta) => { options.packets?.push({ ...(meta.blind ? { blind: meta.blind } : {}), ...(meta.billing ? { billing: meta.billing } : {}) }); return 'packet' },
     record: (runtime, id, item) => {
       const at = `${runtime} ${id}`
       if (!state.marks.some(mark => mark.at === at && mark.item.id === item.id)) state.marks.push({ at, item })
@@ -203,6 +203,15 @@ test('a fresh meter’s reset still wins over the words, and a stated reset alre
   const past = await rig(t, { choice: 'ask', resetsAt: null })
   await past.service.ended('claude', 's1', { id: 't1', status: 'failed', error: { message: 'limit', code: 'credits', resetsAt: 1 } })
   assert.equal(past.service.list()[0]?.resetsAt, undefined)
+})
+
+test('a billing refusal opens a billing incident with no reset, whatever the meter knows (blind tests sam-26, kenji-18)', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  await r.service.ended('claude', 's1', { id: 't1', status: 'failed', error: { message: 'Alpha was refused for billing: Insufficient Balance.', code: 'credits', billing: true } })
+  const view = r.service.list()[0]
+  assert.equal(view?.cause, 'billing')
+  assert.equal(view?.resetsAt, undefined)
+  assert.equal(view?.choices.wait, false)
 })
 
 test('a restart while sending asks again and never resends', async t => {
@@ -918,6 +927,15 @@ test('no candidate passes: the seat stays stopped on its limit, and its own reco
   assert.equal(r.marks.at(-1)?.item.phase, 'exhausted')
   assert.match(r.marks.at(-1)?.item.note ?? '', /skipped Codex · personal: it would leave/)
   assert.equal(r.marks.at(-1)?.item.cause, 'credits')
+})
+
+test('a handoff after a billing refusal tells the packet it was billing (blind tests sam-26, kenji-18)', async t => {
+  const seat = seatPorts()
+  const packets: { blind?: boolean; billing?: boolean }[] = []
+  const r = await rig(t, { owner: 'seat', seat: seat.ports, packets, available: ['codex', 'claude'] })
+  await r.service.ended('codex', 's1', { ...LIMIT, error: { message: 'Refused for billing: Insufficient Balance.', code: 'credits', billing: true } })
+  assert.deepEqual(seat.log, ['replace codex s1 -> claude handoff'])
+  assert.deepEqual(packets, [{ billing: true }])
 })
 
 test('a blind reviewer’s handoff carries the request and the instruction only', async t => {

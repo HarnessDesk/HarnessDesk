@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { sessionKey, type CarryOnDecision, type CarryOnDecisionChoice, type CarryOnIncidentView, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 import { ActionError, DecisionNotice, type DecisionChoice } from '../design'
-import { carryOnCanTake, carryOnName, carryOnOthersGroup, carryOnOthersLabel, carryOnResetLine, carryOnSwitchLabel, CARRY_ON_TARGET_CHIP } from '../lib/carry-on'
+import { CARRY_ON_BILLING_LINE, carryOnCanTake, carryOnCauseText, carryOnName, carryOnOthersGroup, carryOnOthersLabel, carryOnResetLine, carryOnSwitchLabel, CARRY_ON_TARGET_CHIP } from '../lib/carry-on'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
 
@@ -55,23 +55,27 @@ export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
   }
 
   const target = incident.choices.target
+  // A billing refusal has no reset to wait for, so it offers no wait at all;
+  // a limit with no reset time known says so once, in the detail, not again
+  // under a dimmed button (blind tests sam-26, kenji-18).
+  const billing = incident.cause === 'billing'
   const choices: DecisionChoice[] = [
     target
       ? { id: 'switch', label: carryOnSwitchLabel(target), primary: true }
       : { id: 'switch', label: 'Switch now', disabled: true, hint: 'No other account or agent has room' },
-    incident.choices.wait
+    ...(billing ? [] : [incident.choices.wait
       ? { id: 'wait', label: 'Wait until reset', ...(target ? {} : { primary: true }) }
-      : { id: 'wait', label: 'Wait until reset', disabled: true, hint: 'No reset time' },
+      : { id: 'wait', label: 'Wait until reset', disabled: true, title: 'No reset time known' }]),
     { id: 'stop', label: 'Stop' },
   ]
   // Only somewhere the work could go now: a signed-out account or one with
   // no room would only be refused, so neither is offered.
   const others = incident.others.filter(carryOnCanTake)
   const info = snapshot.runtimes.find(entry => entry.id === incident.runtime)
-  const detail = [carryOnResetLine(incident), incident.note].filter(Boolean).join(' · ')
+  const detail = [billing ? CARRY_ON_BILLING_LINE : carryOnResetLine(incident), incident.note].filter(Boolean).join(' · ')
   return (
     <DecisionNotice
-      message={message ?? `${carryOnName(incident.from)} reached its usage limit.`}
+      message={message ?? `${carryOnCauseText(incident, carryOnName(incident.from))}.`}
       detail={detail}
       {...(info ? { mark: <RuntimeMark runtime={info} size={14} /> } : {})}
       choices={choices}

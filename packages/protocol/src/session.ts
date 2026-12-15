@@ -500,6 +500,11 @@ export interface TurnError {
    * failure. Absent when nothing believable was said; the meter is still read.
    */
   readonly resetsAt?: number
+  /**
+   * A `credits` failure about the account's billing or balance, by the
+   * adapter's reading of the refusal: credit to add, never a reset to wait for.
+   */
+  readonly billing?: true
 }
 
 export type PlanStepStatus = 'pending' | 'inProgress' | 'completed'

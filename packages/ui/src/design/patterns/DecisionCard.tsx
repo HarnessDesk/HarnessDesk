@@ -18,9 +18,9 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
   headingId?: string
   titleAs?: 'h2' | typeof DialogTitle
 }) => {
-  return <div className="flex min-w-0 items-start gap-2 wrap-anywhere">
+  return <div data-part="decision" className="flex min-w-0 items-start gap-2 wrap-anywhere">
     {mark && <span className="flex h-(--hd-line-lg) shrink-0 items-center">{mark}</span>}
-    <div className="flex min-w-0 flex-1 flex-col gap-2">
+    <div data-part="decision-body" className="flex min-w-0 flex-1 flex-col gap-2">
       <header className="flex min-w-0 items-start gap-2">
         <Title id={headingId} className="min-w-0 flex-1 text-lg leading-(--hd-line-lg) font-semibold">{heading}</Title>
         {aside}

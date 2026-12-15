@@ -171,7 +171,7 @@ export interface CarryOnPorts {
    */
   readonly create: (runtime: string, from: { readonly runtime: string; readonly sessionId: string }, model?: string) => Promise<{ readonly sessionId: string; readonly handle: string | null }>
   /** The handoff packet, built on the host from the kept transcript. */
-  readonly packet: (from: { readonly runtime: string; readonly sessionId: string }, meta: { readonly fromName: string; readonly fromAccount?: string; readonly at: number; readonly blind?: boolean }) => Promise<string>
+  readonly packet: (from: { readonly runtime: string; readonly sessionId: string }, meta: { readonly fromName: string; readonly fromAccount?: string; readonly at: number; readonly blind?: boolean; readonly billing?: boolean }) => Promise<string>
   readonly record: (runtime: string, sessionId: string, item: CarryOnItem, turnId: string) => boolean | Promise<boolean>
   readonly publish: (key: CarryOnKey, incident: CarryOnIncidentView | null) => void
   /** "Always do this": the choice written at the level the rule was read from. */
@@ -918,7 +918,8 @@ export class CarryOnService {
     const model = this.ports.modelOf(runtime, sessionId)
     const rule = this.ports.policy(agent)
     const now = this.#now()
-    const resetsAt = firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
+    // A billing refusal has no window that comes back: a meter's reset would offer a wait that ends refused again.
+    const resetsAt = cause === 'billing' ? null : firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
     // Markers an earlier incident here still waits to write go on with this one.
     const previous = this.#incidents.get(runtime, sessionId)
     const waiting = previous?.unwritten
@@ -943,7 +944,7 @@ export class CarryOnService {
     const rule = this.ports.policy(agent)
     const now = this.#now()
     const model = this.ports.modelOf(runtime, sessionId)
-    const resetsAt = firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
+    const resetsAt = cause === 'billing' ? null : firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
     const tried = [...new Set([...prior.tried, prior.runtime, runtime])].slice(-16)
     const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, ...kept } = prior
     const moved = runtime !== prior.runtime || sessionId !== prior.sessionId
@@ -1118,7 +1119,7 @@ export class CarryOnService {
     }
     let opened: Opened | undefined
     try {
-      const text = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt })
+      const text = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt, ...(record.cause === 'billing' ? { billing: true } : {}) })
       if (!fence()) return yieldTo()
       const made = await this.ports.create(target.runtime, from, chosen.model)
       const created = made.sessionId
@@ -1225,7 +1226,7 @@ export class CarryOnService {
         await this.ports.send(moved.runtime, moved.sessionId, CONTINUE_TEXT, 'continue', fence, mark, true, receipt, this.#unconfirmedReceipt(current.incidentId, reservation.id, marker.id!, watch))
         return this.#settleReserved(current, { state: 'moved', runtime: moved.runtime, sessionId: moved.sessionId, mode, watch, ...(note ? { note } : {}) }, from)
       }
-      const text = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt, ...(blind ? { blind } : {}) })
+      const text = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt, ...(blind ? { blind } : {}), ...(record.cause === 'billing' ? { billing: true } : {}) })
       current = await this.#settle(current, { mode: 'handoff', link: moved, ...(note ? { note } : {}) })
       const leaving = { to, mode: 'handoff' as const, link: moved, ...(note ? { note } : {}) }
       const staged = await this.#stage(current, [

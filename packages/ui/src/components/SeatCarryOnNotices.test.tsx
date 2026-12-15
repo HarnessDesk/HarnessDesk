@@ -112,6 +112,8 @@ it('shows nothing for a seat whose incident is not asking or moved, or that is n
 
 it('gives the Agents table a reason and a time only while the move is asked', () => {
   expect(stuckOf(incident())).toEqual({ reason: 'Alpha · work reached its usage limit', since: 1_000 })
+  // A billing refusal is said as billing, as the card says it (blind tests sam-26, kenji-18).
+  expect(stuckOf(incident({ cause: 'billing' }))?.reason).toBe('Alpha · work was refused for its account’s billing or balance')
   expect(stuckOf(incident({ state: 'moved' }))).toBeNull()
   expect(stuckOf(undefined)).toBeNull()
 })

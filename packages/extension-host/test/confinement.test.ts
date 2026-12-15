@@ -354,11 +354,11 @@ const recordingGate = (
   refuse: (request: BrowserAccessRequest) => string | null = () => null,
   holdsBrowser?: () => boolean,
 ) => {
-  const asked: { kind: string; url: string; caller?: string }[] = []
+  const asked: { kind: string; url: string; method?: string; caller?: string }[] = []
   const gate: BrowserAccess = {
     ...(holdsBrowser ? { holdsBrowser } : {}),
     async admit(request, identity) {
-      asked.push({ kind: request.kind, url: request.url, ...(identity.caller ? { caller: identity.caller.sessionId } : {}) })
+      asked.push({ kind: request.kind, url: request.url, ...(request.method ? { method: request.method } : {}), ...(identity.caller ? { caller: identity.caller.sessionId } : {}) })
       const refused = refuse(request)
       if (refused) throw new Error(refused)
     },
@@ -391,7 +391,8 @@ test('a confined process that sends straight to the page, without asking first, 
   // A method that reaches past the page is the whole browser.
   asked.length = 0
   await invoke('send', { method: 'Network.getAllCookies' })
-  assert.deepEqual(asked, [{ kind: 'browser', url: '', caller: 's1' }])
+  // The page it acts on and its method only name it on the person's card.
+  assert.deepEqual(asked, [{ kind: 'browser', url: 'https://acme.dev/start', method: 'Network.getAllCookies', caller: 's1' }])
   asked.length = 0
   await invoke('send', { method: 'DOM.setFileInputFiles', params: { files: ['/tmp/a'], objectId: 'input-1' } })
   assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])

@@ -1331,10 +1331,15 @@ A site the agent has not been allowed to use opens the ordinary docked
 approval, titled with the question itself: **Allow *agent* to use
 example.com?**, where the name is the runtime's presentation name. The answers
 are **Allow once**, which lasts for the turn, **Allow in this conversation**,
-**Always allow this site**, which is saved and listed in Settings › Browser ›
-Sites, and **Don't allow**, which lasts for the turn and reaches the agent as a
-sentence it can read, so it can ask in chat instead. Files on this computer
-are asked as **Allow *agent* to open files on this computer?**. A download, a
+**Always allow example.com** (the site by name), which is saved and listed in
+Settings › Browser › Sites, and **Don't allow**, which lasts for the turn and
+reaches the agent as a sentence it can read, so it can ask in chat instead.
+The card names the page the call acts on (**Address**), and for files on this
+computer, asked as **Allow *agent* to open files on this computer?**, the
+**File**, relative to the conversation's folder when it is inside it; full
+developer access names the **Page** and the protocol **Call**. Every answer to
+a browser question is drawn alike, at one width on one row: a grant of access
+has no default answer. A download, a
 file upload and developer access on the site (**Allow *agent* developer access
 on example.com?**, for running its own code in the site's pages) each ask their
 own question in the same card, with the same four answers. A download that
@@ -2132,7 +2137,11 @@ menu, Sign in and Setup from such a stated time until that time passes, then
 clears; a refusal that states no time changes no reading. A Seat's card that
 waits for its answer makes its Team read **Needs you**, and the Seat's row
 too, like any card that needs the person. Wait until
-reset is not offered when no reset time is known. A same-agent switch keeps the thread where the accounts share their
+reset is not offered when no reset time is known. A refusal over the
+account's billing or balance is not a limit that resets: the card says the agent
+was refused for its account's billing, says to add credit or carry on with
+another account or agent, and offers no wait; its mark says billing too. A
+same-agent switch keeps the thread where the accounts share their
 history; otherwise the work continues in a new conversation that takes the
 place of the old one in the list. Every switch, wait and stop is marked in the
 conversation, with a link between the two conversations of a handoff, and a

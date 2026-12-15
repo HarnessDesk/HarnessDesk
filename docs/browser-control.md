@@ -414,7 +414,7 @@ taking a screenshot. The answers:
 | --- | --- |
 | Allow once | until this turn ends |
 | Allow in this conversation | until the conversation closes |
-| Always allow this site | until the person removes it in Settings |
+| Always allow *site* (named, e.g. "Always allow example.com") | until the person removes it in Settings |
 | Don't allow | this turn; the call fails with "The person did not allow example.com." |
 
 Later calls on an allowed site go straight through. Two calls that reach a new
@@ -476,7 +476,10 @@ debugger, where downloads go. So it is not asked about per site. The question
 is **"Allow *agent* full developer access to this conversation's browser? It
 can read and change every site open in it, including sign-ins."**, and its
 answers are *Allow once*, *Allow in this conversation* and *Don't allow*.
-There is no *Always*: the answer lasts the conversation at most and is never
+The card names the **Page** — the address the call opens, when its params
+carry one, or the page in front, read from the tab's history and never by
+code in it — and the protocol **Call**; neither decides the grant, which is
+the browser's. There is no *Always*: the answer lasts the conversation at most and is never
 written down, so Settings never lists it. The raw event stream
 (`browser_cdp {events: true}`) is the same access. Developer access on a site
 does not reach it, and it is refused while the person has the browser. Without

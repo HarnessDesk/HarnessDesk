@@ -377,8 +377,12 @@ export interface CarryOnSide {
   readonly account?: string
 }
 
-/** Why the conversation had to move: out of credits, a rate limit that outlasted its backoff, or a meter that reads blocked. */
-export type CarryOnCause = 'credits' | 'rateLimit' | 'blocked'
+/**
+ * Why the conversation had to move: out of credits, a rate limit that
+ * outlasted its backoff, a meter that reads blocked, or a refusal over the
+ * account's billing or balance — money to add, not a window that resets.
+ */
+export type CarryOnCause = 'credits' | 'rateLimit' | 'blocked' | 'billing'
 
 /** The same thread resumed on a sibling account, or a new conversation given a handoff packet. */
 export type CarryOnMode = 'sameThread' | 'handoff'

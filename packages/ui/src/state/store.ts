@@ -2674,6 +2674,8 @@ export class AppStore {
     }
     this.#patch({
       activeRuntime: runtime,
+      // A toast about the options of an agent no longer chosen is about nothing on screen.
+      notices: this.#snapshot.notices.filter(notice => !notice.subject?.startsWith(DRAFT_OPTIONS_SUBJECT) || notice.subject === draftOptionsSubject(runtime)),
       // A hand-off's agent, or a draft's own pick, is in use for that
       // conversation, not the default.
       ...(!keepsDefault ? { defaultRuntime: runtime } : {}),
@@ -2884,6 +2886,27 @@ export class AppStore {
   /** The failure last told for each agent's new-session options, so the same one is told once. */
   readonly #draftOptionsFailure = new Map<RuntimeId, string>()
 
+  /**
+   * Tells a failed read of an agent's new-session options, once, as a toast
+   * about that agent: choosing another agent takes it down. A read the agent's
+   * own stop cut short is not news — the agent was restarted or set to rest
+   * under it, and the next read asks again — so it is not told (blind test
+   * sam-27: choosing Local raised "Couldn't load …'s options: The agent was
+   * stopped", and it stayed over the next agent's draft).
+   */
+  #tellDraftOptionsFailure(runtime: RuntimeId, error: unknown, from: 'draft' | 'live'): void {
+    const failure = describe(error)
+    if (STOPPED_UNDER_IT.test(failure)) return
+    // The draft's own read speaks only for the agent chosen, and once per failure (#2332); a live
+    // option change re-reads for the conversation that changed, and says every refusal it meets.
+    if (from === 'draft') {
+      if (this.#snapshot.activeRuntime !== runtime || explainedBySignIn(error, this.#snapshot.accountsByRuntime[runtime])
+        || this.#draftOptionsFailure.get(runtime) === failure) return
+      this.#draftOptionsFailure.set(runtime, failure)
+    }
+    this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${failure}`, undefined, undefined, draftOptionsSubject(runtime))
+  }
+
   /** The agent a failure belongs to, as a possessive from its presentation name. */
   #agentPossessive(runtime: RuntimeId | null): string {
     const name = this.#snapshot.runtimes.find(entry => entry.id === runtime)?.presentation.name
@@ -2904,12 +2927,7 @@ export class AppStore {
       failed = true
       // Said once for a failure, not again each time something re-reads the same options: a health change, a
       // folder switch or a settings load would otherwise bring the same toast back over any conversation (#2332).
-      const failure = describe(error)
-      if (this.#snapshot.activeRuntime === runtime && !explainedBySignIn(error, this.#snapshot.accountsByRuntime[runtime])
-        && this.#draftOptionsFailure.get(runtime) !== failure) {
-        this.#draftOptionsFailure.set(runtime, failure)
-        this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${failure}`)
-      }
+      this.#tellDraftOptionsFailure(runtime, error, 'draft')
       return []
     })
     if (!failed) this.#draftOptionsFailure.delete(runtime)
@@ -12518,7 +12536,7 @@ export class AppStore {
     if (next !== existing) this.#setSession(next)
     if (event.type === 'turn/completed') this.#noteModelOutcome(runtime, next, event.turn)
     if (event.type === 'session/options' && Object.keys(this.#draftsByRuntime[runtime] ?? {}).length > 0) {
-      void this.newSessionDefaultsFor(runtime).catch(error => this.resultNotice('warning', `Couldn't load ${this.#agentPossessive(runtime)} options: ${describe(error)}`))
+      void this.newSessionDefaultsFor(runtime).catch(error => this.#tellDraftOptionsFailure(runtime, error, 'live'))
     }
   }
 
@@ -12883,6 +12901,13 @@ export interface TurnUndo {
   readonly unrecoverable: boolean
   readonly partial: boolean
 }
+
+/** The subject of a toast about one agent's new-session options (`#tellDraftOptionsFailure`). */
+const DRAFT_OPTIONS_SUBJECT = 'draft-options:'
+const draftOptionsSubject = (runtime: RuntimeId): string => `${DRAFT_OPTIONS_SUBJECT}${runtime}`
+
+/** The transport's word for a request cut short because the agent under it was stopped: abandoned, not failed. */
+const STOPPED_UNDER_IT = /^The agent was stopped\.?$/
 
 const describe = (error: unknown): string => {
   const said = error instanceof Error ? error.message : String(error)

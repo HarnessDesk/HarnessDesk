@@ -9,6 +9,7 @@ import { boardToolPhrase, toolSentences } from '../lib/tool-names'
 import { approvalChoiceOrder } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
+import { relativeTo } from '../lib/paths'
 import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon } from './Icons'
 import {
   ApprovalChoiceHint,
@@ -101,6 +102,28 @@ const PermissionCommand = ({ line }: { line: string }) => {
       {shown !== line && <ApprovalReason className={styles.reason}>Control and invisible characters are shown as escapes.</ApprovalReason>}
     </>
   )
+}
+
+/**
+ * A permission's title, when its facts or its browser question carry the
+ * detail: a tool's wire name in words, and a file it names relative to the
+ * conversation's folder. The file's full path is in the card once, as its
+ * File fact; four edits to one file under four whole paths read alike and
+ * buried the name that tells them apart (blind test K27).
+ */
+const permissionTitle = (
+  approval: Extract<Approval, { type: 'permission' }>,
+  folder: string | null,
+  sentences: ReadonlyMap<string, string>,
+): string => {
+  if (approval.browser) return approval.summary
+  let title = permissionSummary(approval.summary, sentences)
+  for (const fact of approval.facts ?? []) {
+    if (!folder || !/^File( \d+)?$/.test(fact.label)) continue
+    const shown = relativeTo(fact.value, folder)
+    if (shown !== fact.value) title = title.split(fact.value).join(shown)
+  }
+  return title
 }
 
 /** A summary that is only the line again — Claude Code's is the line in backticks — says nothing the code does not. */
@@ -327,9 +350,10 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   )
   const approval = mine[0]?.approval
   const TITLES = titles(runtime.presentation.name)
+  const folder = (key && sessions.get(key)?.cwd) || workspace?.path || null
   const title = approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
-    : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? approval.summary
+    : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [typed, setTyped] = useState<Record<string, string>>({})
@@ -460,6 +484,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       focusKey={approval.id}
       actions={actions}
       placement={placement}
+      /* A grant of browser access has no default answer: every answer is drawn alike (blind test K13). */
+      emphasis={approval.type === 'permission' && approval.browser && approval.browser.kind !== 'handoff' ? 'even' : 'primary'}
     >
           {requester && <ApprovalMeta label={requester.mark ? <>{requester.mark}<span className="sr-only">From</span></> : 'From'} kind="person"><Text>{sanitizeText(requester.name)}</Text><Button variant="link" size="inline-link" onClick={requester.open}>Open conversation</Button></ApprovalMeta>}
           {approval.extraGrants?.map((fact, index) => <div key={`grant-${index}`}><ApprovalReason>{sanitizeText(fact.label)}</ApprovalReason><ApprovalCode>{sanitizeText(fact.value)}</ApprovalCode></div>)}
@@ -467,7 +493,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
             <CommandBody
               approval={approval}
               home={home ?? null}
-              project={(key && sessions.get(key)?.cwd) || workspace?.path || null}
+              project={folder}
             />
           )}
           {approval.type === 'fileChange' && <FileChangeBody approval={approval} />}
@@ -477,7 +503,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
               hideSummary={explainBoardTool}
               sentences={sentences}
               home={home ?? null}
-              project={(key && sessions.get(key)?.cwd) || workspace?.path || null}
+              project={folder}
             />
             {approvalNote && <ApprovalReason className={styles.reason} title={approvalNote.title}>{approvalNote.text}</ApprovalReason>}
           </>}

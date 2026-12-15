@@ -12,6 +12,12 @@ const DESK_TOOL_TITLES = [
   /^([a-z0-9_]+) \(harnessdesk MCP Server\)$/,
 ]
 
+/** The same spellings for any server's tool. Two underscores part the server from the tool; one does not. */
+const SERVER_TOOL_TITLES = [
+  /^(?:mcp__)?(?<server>[A-Za-z0-9][A-Za-z0-9.-]*(?:_[A-Za-z0-9.-]+)*?)__(?<tool>[A-Za-z0-9][A-Za-z0-9_-]*)$/,
+  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_-]*) \((?<server>[^()]+) MCP Server\)$/,
+]
+
 /**
  * A permission summary that names one of the desk's own tools, in words. Agents title the request with the wire
  * name — `mcp__harnessdesk__git_log`, `git_log (harnessdesk MCP Server)`, `harnessdesk__browser_open` — which is how
@@ -21,7 +27,18 @@ const DESK_TOOL_TITLES = [
  */
 export const permissionSummary = (summary: string, sentences?: ReadonlyMap<string, string>): string => {
   const tool = DESK_TOOL_TITLES.map((title) => title.exec(summary)?.[1]).find((name) => name !== undefined && DESK_TOOLS.has(name))
-  if (!tool) return summary
+  if (!tool) {
+    // Another server's tool, titled by its wire name, reads as that server's
+    // tool in words: the identifier alone was the whole description of an
+    // external browser request (blind test K28).
+    // The desk's own server name on a tool it does not have stays as sent:
+    // worded, it would read as one of the desk's tools.
+    const other = SERVER_TOOL_TITLES.map((title) => title.exec(summary)).find((match) => match !== null)
+    const server = other?.groups?.['server']
+    return other && server && server.toLowerCase() !== 'harnessdesk'
+      ? `Use the ${server} server's ${toolWords(other.groups!['tool']!)} tool`
+      : summary
+  }
   const sentence = sentences?.get(tool)?.trim().replace(/[.!?]+$/, '')
   return sentence
     ? `Use the harnessdesk server to ${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}`

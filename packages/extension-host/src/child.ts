@@ -463,8 +463,8 @@ const handlers: Handlers = {
     // Which sites an agent's call may act on is the parent's to ask, for the
     // conversation its own lease names; this process never learns which.
     setBrowserAccess({
-      admit: async ({ kind, url }, identity) => {
-        await askHost('browser/access', { invocation: identity.invocation, kind, url })
+      admit: async ({ kind, url, method }, identity) => {
+        await askHost('browser/access', { invocation: identity.invocation, kind, url, ...(method ? { method } : {}) })
       },
       handoff: (reason, identity) => askHost('browser/takeover', { invocation: identity.invocation, reason }),
     })

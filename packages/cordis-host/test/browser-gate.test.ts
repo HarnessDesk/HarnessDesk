@@ -74,10 +74,10 @@ const pageEngine = (start: string) => {
 
 /** A gate that records what it was asked and refuses what `refuse` says. */
 const fakeGate = (refuse: (request: BrowserAccessRequest) => string | null = () => null) => {
-  const asked: { kind: string; url: string; caller?: string }[] = []
+  const asked: { kind: string; url: string; method?: string; caller?: string }[] = []
   const access: BrowserAccess = {
     async admit(request, identity) {
-      asked.push({ kind: request.kind, url: request.url, ...(identity.caller ? { caller: identity.caller.sessionId } : {}) })
+      asked.push({ kind: request.kind, url: request.url, ...(request.method ? { method: request.method } : {}), ...(identity.caller ? { caller: identity.caller.sessionId } : {}) })
       const refused = refuse(request)
       if (refused) throw new Error(refused)
     },
@@ -151,12 +151,18 @@ test('an agent call is asked about by what it does, for the page it acts in', as
   assert.equal((await call('run')).ok, true)
   assert.deepEqual(asked, [{ kind: 'devtools', url: 'https://example.com/a', caller: 'jane' }], 'running code is developer access on the site')
 
-  // A raw protocol call is the whole browser, asked about without reading where the page is.
+  // A raw protocol call is the whole browser. Where the page is, read from its
+  // history and never by code in it, and the method only name it on the card.
   asked.length = 0
   calls.length = 0
   assert.equal((await call('raw', { method: 'Target.getTargets' })).ok, true)
-  assert.deepEqual(asked, [{ kind: 'browser', url: '', caller: 'jane' }])
-  assert.deepEqual(calls.map((entry) => entry.method), ['Target.getTargets'])
+  assert.deepEqual(asked, [{ kind: 'browser', url: 'https://example.com/a', method: 'Target.getTargets', caller: 'jane' }])
+  assert.deepEqual(calls.map((entry) => entry.method).filter((method) => method !== 'Page.getNavigationHistory'), ['Target.getTargets'])
+  assert.equal(calls.some((entry) => entry.method === 'Runtime.evaluate'), false, 'nothing ran in the page to name it')
+  // A call that opens an address names that one.
+  asked.length = 0
+  await call('raw', { method: 'Target.createTarget', params: { url: 'http://127.0.0.1:8000/' } })
+  assert.deepEqual(asked, [{ kind: 'browser', url: 'http://127.0.0.1:8000/', method: 'Target.createTarget', caller: 'jane' }])
 
   asked.length = 0
   assert.equal((await call('stream')).ok, true)

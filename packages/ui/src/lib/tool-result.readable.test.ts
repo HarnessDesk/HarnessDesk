@@ -20,4 +20,16 @@ describe('readableJson', () => {
     ].join('\n'))
     expect(readableJson({ type: 'ReadFile', FileContent: 'line one\n"quoted"\n' })).toBe('type: ReadFile\nFileContent:\n  line one\n  "quoted"')
   })
+
+  it('reads output handed over as raw bytes as the text it is (blind test kenji-22)', () => {
+    const bytes = [...new TextEncoder().encode('On branch main\nnothing to commit\n')]
+    expect(readableJson({ type: 'Bash', output: bytes })).toBe('type: Bash\noutput:\n  On branch main\n  nothing to commit')
+    expect(readableJson({ type: 'Buffer', data: [...new TextEncoder().encode('ready on port 5173')] })).toBe('"ready on port 5173"')
+  })
+
+  it('leaves numbers that are not text as numbers', () => {
+    expect(readableJson({ scores: [1, 2, 3] })).toBe(JSON.stringify({ scores: [1, 2, 3] }, null, 2))
+    expect(readableJson({ bytes: [0, 1, 2, 3, 4, 5, 6, 7, 8] })).toBe(JSON.stringify({ bytes: [0, 1, 2, 3, 4, 5, 6, 7, 8] }, null, 2))
+    expect(readableJson({ values: [300, 2, 3, 4, 5, 6, 7, 8] })).toBe(JSON.stringify({ values: [300, 2, 3, 4, 5, 6, 7, 8] }, null, 2))
+  })
 })

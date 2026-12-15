@@ -412,7 +412,7 @@ it('reports a defaults resolver rejection from a live option update', async () =
   vi.spyOn(store, 'newSessionDefaultsFor').mockRejectedValue(new Error('Recommendation unavailable.'))
   const notice = vi.spyOn(store, 'resultNotice')
   ;(store.transport as unknown as { handlers: TransportEvents }).handlers.onEvent(runtime, { type: 'session/options', sessionId: id, options: declared })
-  await vi.waitFor(() => expect(notice).toHaveBeenCalledWith('warning', "Couldn't load the agent's options: Recommendation unavailable."))
+  await vi.waitFor(() => expect(notice).toHaveBeenCalledWith('warning', "Couldn't load the agent's options: Recommendation unavailable.", undefined, undefined, 'draft-options:test-agent'))
 })
 
 it('validates saved picks again at session creation before sending any start options', async () => {
@@ -490,7 +490,7 @@ it('reports a refused recommendation during composer refresh without rejecting t
   vi.spyOn(store, 'newSessionDefaultsFor').mockRejectedValue(new Error('The runtime refused its recommendation.'))
   const notice = vi.spyOn(store, 'resultNotice')
   await expect(store.loadDraftOptions()).resolves.toBeUndefined()
-  expect(notice).toHaveBeenCalledWith('warning', "Couldn't load the agent's options: The runtime refused its recommendation.")
+  expect(notice).toHaveBeenCalledWith('warning', "Couldn't load the agent's options: The runtime refused its recommendation.", undefined, undefined, 'draft-options:test-agent')
 })
 
 /* An agent that is signed out refuses this read in so many words, and its
@@ -519,7 +519,7 @@ it('still raises a sign-in refusal from an agent the desk shows as signed in', a
   vi.spyOn(store, 'newSessionDefaultsFor').mockRejectedValue(new Error(refusal))
   const notice = vi.spyOn(store, 'resultNotice')
   await store.loadDraftOptions()
-  expect(notice).toHaveBeenCalledWith('warning', `Couldn't load the agent's options: ${refusal}`)
+  expect(notice).toHaveBeenCalledWith('warning', `Couldn't load the agent's options: ${refusal}`, undefined, undefined, 'draft-options:test-agent')
 })
 
 
@@ -606,6 +606,27 @@ it('names the agent and the action when loading its new-session options fails (#
   await store.loadDraftOptions()
   expect(store.getSnapshot().notices.at(-1)?.message)
     .toBe("Couldn't load Test Agent's options: Internal service failure — LocationNotFoundError")
+})
+
+it('tells nothing of a read the agent\'s stop cut short, and takes a toast down when another agent is chosen (blind test sam-27)', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const other = 'runtime-other' as typeof runtime
+  Object.assign(store.getSnapshot(), {
+    activeRuntime: runtime,
+    runtimes: [{ id: runtime, name: 'Test Agent', presentation: { name: 'Test Agent' } }, { id: other, name: 'Other', presentation: { name: 'Other' } }],
+  })
+  let refusal = 'The agent was stopped.'
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+    if (method === 'runtime/sessionDefaults') throw new Error(refusal)
+    return {}
+  }) as never)
+  await store.loadDraftOptions()
+  expect(store.getSnapshot().notices).toEqual([])
+  refusal = 'Internal service failure'
+  await store.loadDraftOptions()
+  expect(store.getSnapshot().notices.map(notice => notice.message)).toEqual(["Couldn't load Test Agent's options: Internal service failure"])
+  await store.selectRuntime(other).catch(() => {})
+  expect(store.getSnapshot().notices).toEqual([])
 })
 
 it('reads the Team start model from a fresh probe and takes its note from the selected choice', async () => {

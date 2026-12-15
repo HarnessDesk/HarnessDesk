@@ -56,9 +56,46 @@
   border-radius: var(--hd-surface-radius);
   background: var(--hd-surface-fill);
   box-shadow: var(--hd-surface-shadow);
-  overflow-y: auto;
+  /* The surface never scrolls as a whole: its evidence does (below), so a
+     long command cannot push the answers out of view (blind test S35). */
+  overflow: hidden;
   outline: none;
   pointer-events: auto;
+}
+
+/* The question stays at the top and the answers stay at the bottom, on one
+   row; only what is between them scrolls, inside the surface's height. */
+.dialog > [data-part='decision'] {
+  flex: 0 1 auto;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.dialog [data-part='decision-body'] {
+  min-height: 0;
+}
+
+.dialog [data-part='decision-evidence'] {
+  flex: 0 1 auto;
+  min-height: 0;
+  /* Room for a focus ring on the edge of what scrolls. */
+  margin: calc(-1 * var(--hd-space-1));
+  padding: var(--hd-space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog [data-part='decision-actions'] {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+/* Equal widths: no answer outweighs another by its length, and none is left
+   alone on a second row. A long label wraps inside its own button. */
+.dialog .action {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
 }
 
 /* An inline request belongs to the chat's scrolling column. Its full footer
@@ -106,6 +143,10 @@
   line-height: var(--hd-line-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* A long command is a bounded block that scrolls by itself, so where it
+     runs and the answers under it stay in view. */
+  max-height: calc(12 * var(--hd-line-sm));
+  overflow-y: auto;
 }
 
 .meta {

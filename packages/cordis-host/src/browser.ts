@@ -304,7 +304,14 @@ export interface BrowserAccess {
 /** One thing the person's say covers: a kind of access to an address, or the whole browser. */
 export interface BrowserAccessRequest {
   readonly kind: BrowserCallKind
+  /**
+   * The address the call acts on. For `browser`, the address it opens or the
+   * page it acts on, read only to name it on the person's card: the whole
+   * browser's grant is no site's (`browserWholeAddress`).
+   */
   readonly url: string
+  /** For `browser`: the protocol method the call sends, named on the card the same way. */
+  readonly method?: string
 }
 
 let access: BrowserAccess | null = null
@@ -384,6 +391,27 @@ const committedPage = async (cdp: CdpSender): Promise<BrowserPage> => {
 
 /** The address of the page a call is about to act in; see `committedPage`. */
 export const browserPageAddress = async (cdp: CdpSender): Promise<string> => (await committedPage(cdp)).url
+
+/**
+ * What a raw protocol call that takes the whole browser is about, for the
+ * person's card: the address its own params open (a new tab's, a
+ * navigation's), else the page in front, read from the tab's history and
+ * never by running code in it before the person has answered. Never decides
+ * the grant, and a page that cannot be read names nothing rather than
+ * failing the call.
+ */
+export const browserWholeAddress = async (cdp: CdpSender, params: Readonly<Record<string, unknown>> | undefined): Promise<string> => {
+  if (typeof params?.['url'] === 'string') return params['url']
+  try {
+    const history = (await cdp.send('Page.getNavigationHistory')) as
+      | { currentIndex?: number; entries?: readonly { url?: unknown }[] }
+      | undefined
+    const url = history?.entries?.[history.currentIndex ?? -1]?.url
+    return typeof url === 'string' ? url : ''
+  } catch {
+    return ''
+  }
+}
 
 /**
  * Where a history entry goes, read from the browser's own history: going back
@@ -885,9 +913,9 @@ export class BrowserService extends Service {
   }
 
   /** The person's say over one kind of access to an address, for an agent's call. */
-  private async admit(kind: BrowserCallKind, url: string): Promise<void> {
+  private async admit(kind: BrowserCallKind, url: string, method?: string): Promise<void> {
     if (!access || currentActor() !== 'agent') return
-    await access.admit({ kind, url }, currentBrowserIdentity(true)!, currentInvocationSignal())
+    await access.admit({ kind, url, ...(method ? { method } : {}) }, currentBrowserIdentity(true)!, currentInvocationSignal())
   }
 
   /**
@@ -1425,8 +1453,10 @@ export class BrowserService extends Service {
    */
   async cdp(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     // A raw protocol call can reach every tab, cookie and download in this
-    // browser, so it is asked about as the whole browser.
-    const cdp = await this.acting('browser')
+    // browser, so it is asked about as the whole browser — naming the method
+    // and the page it opens or acts on, so the person reads what that is.
+    const cdp = await this.reach()
+    if (access && currentActor() === 'agent') await this.admit('browser', await browserWholeAddress(cdp, params), method)
     const result = await cdp.send(method, params)
     await pump(cdp)
     return result ?? null
