@@ -467,10 +467,11 @@ const AdjacentPanel = () => {
   const session = snapshot.sessions.get(target.key)
   const { runtime, id } = splitSessionKey(target.key)
   const name = snapshot.runtimes.find(one => one.id === runtime)?.presentation.name ?? 'Agent unavailable'
-  return <FixedPanelBody role="region" aria-label={`Adjacent conversation: ${session?.title || id} — ${name}`}>
-      <div>{session?.title || String(id)} · {name} <Chip tone="neutral" size="sm">Read only</Chip></div>
+  return <FixedPanelBody role="region" aria-label={`Adjacent conversation: ${session?.title || id} — ${name}`} subject={<>
+      <span>{session?.title || String(id)} · {name}</span><Chip tone="neutral" size="sm">Read only</Chip>
       {target.loading && <p role="status">Loading conversation…</p>}
       {target.error && <div role="alert">{target.error} <Button variant="quiet" size="sm" onClick={() => void store.openAdjacentSession(id, runtime)}>Retry</Button></div>}
+    </>}>
       {session && (session.itemsLoaded || session.turns.length > 0) && <KeyboardHereContext.Provider value={false}><PaneProvider scope={{ paneId: 'adjacent-reader', view: { kind: 'conversation', session: target.key }, sessionKey: target.key }}><AdjacentTranscript session={session} /></PaneProvider></KeyboardHereContext.Provider>}
   </FixedPanelBody>
 }

@@ -277,6 +277,11 @@ it('labels the reader as read only without exposing a missing runtime id', () =>
   expect(region.textContent).toContain('Read only')
   expect(region.textContent).toContain('Agent unavailable')
   expect(region.outerHTML).not.toContain('private-backend-id')
+  // The title sits on the bar's inset in its own row, ruled off from the transcript below it.
+  const row = region.querySelector<HTMLElement>('[data-slot="fixed-panel-subject"]')!
+  expect(row.textContent).toContain('Read only')
+  expect(row.className).toContain('pl-(--hd-inset-dense)')
+  expect(row.className).toContain('border-b')
 })
 
 const panels = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('[data-slot="dock-panel"]')]

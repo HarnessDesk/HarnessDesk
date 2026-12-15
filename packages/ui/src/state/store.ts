@@ -6193,14 +6193,25 @@ export class AppStore {
    * transcript stays on disk and in the sidebar; a terminal's process is
    * killed, because nothing else would ever see its output again.
    */
-  closePane(paneId: PaneId, options: { readonly endWork?: boolean } = {}): void {
+  closePane(paneId: PaneId, options: { readonly endWork?: boolean; readonly returnToPrevious?: boolean } = {}): void {
     const pane = findPane(this.#snapshot.layout, paneId)
     if (pane) this.#release(pane.view, options)
     this.#setLayout(closePaneIn(this.#snapshot.layout, paneId))
-    // Closing the last conversation leaves a fresh draft in its place, which
-    // is a new session like any other: it starts on the default (#2421).
     const focused = findPane(this.#snapshot.layout, this.#snapshot.layout.focused)
-    if (pane?.view.kind === 'conversation' && focused?.view.kind === 'conversation' && !focused.view.session) this.#returnToDefault()
+    if (pane?.view.kind !== 'conversation' || focused?.view.kind !== 'conversation' || focused.view.session) return
+    // The person's own close (⌘W) of the last conversation goes back to the
+    // work they were in before it, as Back would, rather than to a blank
+    // draft. The draft is where history runs out.
+    const previous = this.#snapshot.workbench.navigation.back.at(-1)
+    const closed = pane.view.session
+    if (options.returnToPrevious && closed && previous?.kind === 'work'
+      && (previous.view.kind === 'room' || (previous.view.session !== null && previous.view.session !== closed))) {
+      void this.navigateBack()
+      return
+    }
+    // Otherwise the fresh draft left in its place is a new session like any
+    // other: it starts on the default (#2421).
+    this.#returnToDefault()
   }
 
   /**

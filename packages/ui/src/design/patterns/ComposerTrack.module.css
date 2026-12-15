@@ -3,7 +3,11 @@
   min-width: 0;
   flex: 0 0 auto;
   align-items: center;
-  overflow: hidden;
+  /* A track clips what does not fit its width, but not the focus ring drawn
+     around the control inside it: `hidden` cut the ring off at the track's
+     edge, so a focused toolbar control showed a broken or missing mark. */
+  overflow: clip; /* desk: hidden → clip, clipped with a margin (overflow-clip-margin) so a control focus ring shows whole */
+  overflow-clip-margin: calc(var(--hd-ring-width) + var(--hd-ring-offset));
 }
 
 /* The folder name may yield, but its glyphs retain their measured size. */

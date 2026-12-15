@@ -70,3 +70,21 @@ it('folds history into real menu actions while preserving navigation refusals', 
   expect(forward).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalled()
 })
+
+it('keeps a labelled Back out of Settings on the row while the category column is put away', () => {
+  const settings = { kind: 'settings', route: { kind: 'section', section: 'appearance', focus: null } } as const
+  const base = emptySnapshot()
+  let snapshot: AppSnapshot = { ...base, sidebarCollapsed: true, workbench: { ...base.workbench, navigation: { current: settings, back: [], forward: [] } } }
+  const leaveSettings = vi.fn(async () => undefined)
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, toggleSidebar: () => undefined, leaveSettings } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><WindowControls history={false} /></StoreProvider>))
+  const back = [...container.querySelectorAll('button')].find(button => button.textContent === 'Back')
+  expect(back).toBeDefined()
+  act(() => back!.click())
+  expect(leaveSettings).toHaveBeenCalledOnce()
+
+  // With the column standing, its own Back row is the way out; the window row does not repeat it.
+  snapshot = { ...snapshot, sidebarCollapsed: false }
+  act(() => root.render(<StoreProvider store={store}><WindowControls sidebarRow /></StoreProvider>))
+  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Back')).toBe(false)
+})

@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useDismissOverlays } from './Popover'
 import { useMenusOpen } from '../ui/popup-state'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/hover-card'
+import { HOVER_CARD_OPEN_DELAY, HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/hover-card'
 import { MiddleTruncate } from '../ui/key-value'
 import { Progress, ProgressStack, type ProgressStackPart } from '../ui/progress'
 import { Text } from './Settings'
@@ -47,13 +47,21 @@ export const InfoCard = ({ trigger, side = 'bottom', align = 'start', ...data }:
 }) => {
   const [open, setOpen] = useState(false)
   const blocked = useMenusOpen()
-  useEffect(() => { if (blocked) setOpen(false) }, [blocked])
+  // Focus opens the card after the same rest a pointer takes, so Tab passing
+  // through a toolbar does not stack a card over each control on its way.
+  const resting = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const stopResting = () => { if (resting.current !== null) { clearTimeout(resting.current); resting.current = null } }
+  useEffect(() => stopResting, [])
+  useEffect(() => { if (blocked) { stopResting(); setOpen(false) } }, [blocked])
   useDismissOverlays(open, () => setOpen(false))
   return <HoverCard open={open} onOpenChange={next => setOpen(next)}>
     <HoverCardTrigger render={trigger} aria-label={data.title}
-      onFocus={() => { if (!blocked) setOpen(true) }}
-      onBlur={() => setOpen(false)}
-      onKeyDown={event => { if (event.key === 'Escape') setOpen(false) }}>
+      onFocus={() => {
+        stopResting()
+        if (!blocked) resting.current = setTimeout(() => { resting.current = null; setOpen(true) }, HOVER_CARD_OPEN_DELAY)
+      }}
+      onBlur={() => { stopResting(); setOpen(false) }}
+      onKeyDown={event => { if (event.key === 'Escape') { stopResting(); setOpen(false) } }}>
     </HoverCardTrigger>
     <HoverCardContent data-popup-kind="info-card" side={side} align={align}><InfoCardBody {...data} /></HoverCardContent>
   </HoverCard>

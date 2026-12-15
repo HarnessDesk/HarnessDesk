@@ -789,9 +789,19 @@ export const FixedPanelFrame = ({ open, edge, style, className, heading, actions
 /** The retained frame's containing block, shared by standing and floating modes. */
 export const FixedPanelRow = ({ className, ...props }: React.ComponentProps<'div'>) => <div className={cn('relative', className)} {...props} />
 
-export const FixedPanelBody = ({ className, heading, actions, children, ...props }: React.ComponentProps<'div'> & { heading?: ReactNode; actions?: ReactNode }) => <div
+/**
+ * `subject` names what the body shows, under the panel's bar: a row on the
+ * bar's own inset, closed by the app's hairline so a scrolled body below is
+ * cut at a rule rather than under the words. A bare line here started against
+ * the divider and read as part of the transcript (2026-12-15). Its parts
+ * wrap as words do; a status or an alert in it takes a line of its own.
+ */
+export const FixedPanelBody = ({ className, heading, actions, subject, children, ...props }: React.ComponentProps<'div'> & { heading?: ReactNode; actions?: ReactNode; subject?: ReactNode }) => <div
   className={cn('flex min-h-0 min-w-0 flex-1 flex-col', className)} {...props}>
-  {heading !== undefined && <DockPanelBar contentInset="canvas" data-shell-main-header heading={heading} actions={actions} />}{children}
+  {heading !== undefined && <DockPanelBar contentInset="canvas" data-shell-main-header heading={heading} actions={actions} />}
+  {subject !== undefined && <div data-slot="fixed-panel-subject"
+    className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-(--hd-space-2) gap-y-(--hd-space-1) border-b border-(--hd-border) py-(--hd-space-2) pl-(--hd-inset-dense) pr-(--hd-bar-pad) text-sm [overflow-wrap:anywhere] [&>[role=alert]]:basis-full [&>[role=status]]:basis-full">{subject}</div>}
+  {children}
   </div>
 /** Plugin sections join Details' flow; hidden native layers keep their existing boxes. */
 export const FixedToolLayer = ({ section, className, ...props }: React.ComponentProps<'div'> & { section?: boolean }) => <div

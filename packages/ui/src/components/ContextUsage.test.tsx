@@ -9,6 +9,7 @@ import { formatReset } from '../lib/limits'
 import { formatResetCountdown } from '../lib/usage'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { ContextUsage } from './ContextUsage'
+import { HOVER_CARD_OPEN_DELAY } from '../design/ui/hover-card'
 
 const toolbarStep = vi.hoisted(() => ({ folded: false, tight: false }))
 vi.mock('./ComposerControls', async (importOriginal) => ({
@@ -114,9 +115,16 @@ const ring = (): HTMLElement | null => container.querySelector('button [data-slo
 const open = (): void => {
   const trigger = container.querySelector('button')
   if (!trigger) throw new Error('no trigger')
-  act(() => {
-    trigger.focus()
-  })
+  // Focus opens the card after the pointer's rest, not at once.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    act(() => {
+      trigger.focus()
+    })
+    act(() => { vi.advanceTimersByTime(HOVER_CARD_OPEN_DELAY) })
+  } finally {
+    vi.useRealTimers()
+  }
 }
 const panelText = (): string => document.querySelector('[data-popup-kind="info-card"]')?.textContent ?? ''
 
@@ -434,4 +442,19 @@ describe('ContextUsage', () => {
     expect(context?.querySelector('dd')?.textContent).toBe('171K of 258K tokens')
     expect(context?.querySelector('[data-info-pair-note]')).toBeNull()
   })
+})
+
+it('does not open its card when Tab only passes through the ring', () => {
+  mount({})
+  const trigger = container.querySelector<HTMLButtonElement>('button')!
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    act(() => { trigger.focus() })
+    act(() => { vi.advanceTimersByTime(HOVER_CARD_OPEN_DELAY / 2) })
+    act(() => { trigger.blur() })
+    act(() => { vi.advanceTimersByTime(HOVER_CARD_OPEN_DELAY) })
+    expect(document.querySelector('[data-popup-kind="info-card"]')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
 })

@@ -15,6 +15,11 @@ import styles from './WindowControls.module.css'
  * never leave the row the eye expects them on.
  *
  * When the standing sidebar's own history folds, main carries the arrows alone.
+ *
+ * Settings keeps its way out on this row too. Its Back lives at the top of
+ * the category list, and when that column is put away — a raised text size
+ * folds it — a labelled Back stands here, so leaving Settings never depends on
+ * finding the list behind an unlabelled pane icon.
  */
 export const WindowControls = ({ sidebarRow = false, history = true, menu = false, close }: { sidebarRow?: boolean; history?: boolean; menu?: boolean; close?: () => void } = {}) => {
   const store = useStore()
@@ -26,6 +31,7 @@ export const WindowControls = ({ sidebarRow = false, history = true, menu = fals
   if (!sidebarRow && placement === 'column' && !historyInMain) return null
   const historyOnly = !sidebarRow && placement === 'column'
   const navigation = history && !settings
+  const leaveSettings = settings && !sidebarRow && placement !== 'column'
   if (menu) return navigation ? <>
     <MenuItem icon={<ArrowLeftIcon size={16} />} label="Back" disabled={!snapshot.navCanBack} onSelect={() => { void store.navigateBack(); close?.() }} />
     <MenuItem icon={<ArrowRightIcon size={16} />} label="Forward" disabled={!snapshot.navCanForward} onSelect={() => { void store.navigateForward(); close?.() }} />
@@ -39,6 +45,10 @@ export const WindowControls = ({ sidebarRow = false, history = true, menu = fals
         aria-label={shown ? 'Hide sidebar' : 'Show sidebar'}
       >
         <SidebarIcon size={14} />
+      </Button>}
+      {leaveSettings && <Button variant="ghost" size="sm" className="hd-no-drag"
+        onClick={() => void store.leaveSettings()} title="Leave Settings">
+        <ArrowLeftIcon size={13} />Back
       </Button>}
       {navigation && <span>
         <Button

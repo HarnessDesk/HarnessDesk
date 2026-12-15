@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 import { FindBar } from '../design'
+import { escapeSurface } from '../lib/overlays'
 import { FIND_EVENT, findRanges, takeFindRequestFor, type FindRequest } from '../lib/transcript-find'
 
 interface FindState {
@@ -176,6 +177,20 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, segmentKeys, ac
   }, [focusTick])
 
   const close = useCallback(() => { owed.current = false; owedSegment.current = null; setDestination(null); setFind(null) }, [])
+  // Escape closes the bar wherever the focus is in the window — on its arrows,
+  // in the transcript, on the page — not only in its field. Menus and dialogs
+  // still take the key first (`lib/overlays.ts`), and a bar on a page that is
+  // out of sight passes it on.
+  useEffect(() => {
+    if (!open) return
+    return escapeSurface(() => {
+      const field = box.current
+      if (!field?.isConnected || field.closest('[inert], [hidden], [data-hidden]')) return false
+      close()
+      return true
+    })
+  }, [open, close])
+
   const step = useCallback((delta: 1 | -1) => {
     const total = ranges.current.length
     if (total === 0) return

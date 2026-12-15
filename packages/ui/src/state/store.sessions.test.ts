@@ -1192,3 +1192,32 @@ it('reads a closed segment afresh without resuming it or moving the current chat
   expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(RUNTIME, next.id))
   expect(request.mock.calls).toEqual([['session/read', { runtime: RUNTIME, sessionId: ID }, { signal }]])
 })
+
+describe('⌘W on the last conversation', () => {
+  const OTHER = sessionId('s-2')
+  const both = () => vi.mocked(store.transport.request).mockImplementation((async (method: HostMethodName, params?: { id?: string }) =>
+    method === 'session/read' || method === 'session/resume' ? session({ id: (params?.id ?? ID) as never }) : answers[method] ?? null) as never)
+
+  it('goes back to the conversation viewed before it, not to a blank draft', async () => {
+    both()
+    await store.openSession(ID, { runtime: RUNTIME })
+    await store.openSession(OTHER, { runtime: RUNTIME })
+    expect(panesOf().map(sessionOf)).toEqual([sessionKey(RUNTIME, OTHER)])
+    store.closePane(store.getSnapshot().layout.focused, { returnToPrevious: true })
+    await vi.waitFor(() => expect(panesOf().map(sessionOf)).toEqual([KEY]))
+  })
+
+  it('leaves a draft when nothing was viewed before it, or when the close was not the person’s', async () => {
+    both()
+    await store.openSession(ID, { runtime: RUNTIME })
+    store.closePane(store.getSnapshot().layout.focused, { returnToPrevious: true })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(panesOf().map(sessionOf)).toEqual([null])
+
+    await store.openSession(ID, { runtime: RUNTIME })
+    await store.openSession(OTHER, { runtime: RUNTIME })
+    store.closePane(store.getSnapshot().layout.focused)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(panesOf().map(sessionOf)).toEqual([null])
+  })
+})

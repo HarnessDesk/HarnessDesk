@@ -63,7 +63,10 @@ export const PageStack = ({ spacing = 'page', children, ...props }: Omit<HTMLAtt
 }) => <div data-slot="page-stack" data-spacing={spacing} {...props} className={`flex min-w-0 flex-col *:my-0 ${spacing === 'compact' ? 'gap-(--hd-space-3)' : spacing === 'caption' ? 'gap-(--hd-space-1-5)' : 'gap-(--hd-page-stack)'}`}>{children}</div>
 
 /**
- * A detail's reading body and its fact column (`--hd-page-aside`) become one column below the large breakpoint.
+ * A detail's reading body and its fact column (`--hd-page-aside`) become one column when the page itself is
+ * narrower than 56rem — measured on the page, not the window, so a sidebar and a docked terminal that leave the
+ * page narrow in a wide window fold it too, instead of leaving the body a sliver beside the aside (a review once
+ * read its code in a 185px column).
  * `stuck` is for an aside the reader navigates by — a file list beside a long diff: it stays in view while the
  * body scrolls (taller than the scrolling box under the bar, it scrolls on its own), and when the columns fold it leads rather than trails.
  * Its height also gives back the toast clearance the scroll owner loses while a result toast shows (#2561).
@@ -73,9 +76,11 @@ export const PageColumns = ({ children, aside, asideProps, stuck = false, ...pro
   readonly aside: ReactNode
   readonly asideProps?: Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & { 'data-slot'?: string }
   readonly stuck?: boolean
-}) => <div data-slot="page-columns" {...props} className="grid min-w-0 grid-cols-1 items-start gap-(--hd-space-4) lg:grid-cols-[minmax(0,1fr)_var(--hd-page-aside)]">
-  {children}
-  {stuck
-    ? <div data-slot="page-aside" className="min-w-0 max-lg:order-first lg:sticky lg:top-(--hd-space-4) lg:max-h-[calc(100dvh-var(--hd-bar-h)-var(--hd-space-8)-var(--hd-toast-clearance))] lg:overflow-y-auto"><PageStack spacing="compact" {...asideProps}>{aside}</PageStack></div>
-    : <PageStack spacing="compact" {...asideProps}>{aside}</PageStack>}
+}) => <div data-slot="page-columns-frame" className="@container min-w-0">
+  <div data-slot="page-columns" {...props} className="grid min-w-0 grid-cols-1 items-start gap-(--hd-space-4) @4xl:grid-cols-[minmax(0,1fr)_var(--hd-page-aside)]">
+    {children}
+    {stuck
+      ? <div data-slot="page-aside" className="min-w-0 @max-4xl:order-first @4xl:sticky @4xl:top-(--hd-space-4) @4xl:max-h-[calc(100dvh-var(--hd-bar-h)-var(--hd-space-8)-var(--hd-toast-clearance))] @4xl:overflow-y-auto"><PageStack spacing="compact" {...asideProps}>{aside}</PageStack></div>
+      : <PageStack spacing="compact" {...asideProps}>{aside}</PageStack>}
+  </div>
 </div>

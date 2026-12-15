@@ -145,6 +145,24 @@ it('says so when nothing matches, and closes on Escape', () => {
   expect(box()).toBeNull()
 })
 
+it.each(['the bar\'s arrows', 'the page'])('closes on Escape with the focus on %s, not only in its field', where => {
+  render(rig())
+  openFind()
+  type('zebra')
+  const target = where === 'the page' ? document.body : container.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!
+  act(() => { target.focus(); target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  expect(box()).toBeNull()
+})
+
+it('passes Escape on once the bar is closed', () => {
+  render(rig())
+  openFind()
+  press('Escape')
+  const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => { document.body.dispatchEvent(key) })
+  expect(key.defaultPrevented).toBe(false)
+})
+
 it('puts the fold back when the bar closes', () => {
   render(rig())
   openFind()

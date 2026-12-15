@@ -8926,6 +8926,18 @@ Rejected: a `Command` fact (#2278's design, from before `asks` existed), which
 would have meant a second way of telling a command apart, and patches to the
 Lead and the phone to tell such a fact from the others.
 
+## Escape closes the find bar from anywhere, and ⌘W goes back — 2026-12-15
+
+A tester driving the desk found Escape closed a conversation's find bar only from its field, and ⌘W on the last conversation, or with the keyboard in the terminal under it, left a blank draft where the conversation had been.
+
+- **The find bar is a surface on the window's Escape stack** (`lib/overlays.ts`), so the key closes it wherever the focus sits — its arrows, the transcript, the page. Menus and dialogs still take the key first, a bar on a page out of sight passes it on, and a terminal keeps its own Escape, which the shell needs.
+- **⌘W on the last conversation goes back to the work viewed before it**, the way Back would, when history holds one; the blank draft is where history runs out. Only the person's ⌘W asks for this: the desk's own closes (a folder gone, a removal) still leave a draft.
+- **⌘W in the terminal under the conversation puts that terminal away**, as its toggle does, keeping the shells. It used to close the conversation the person was not pointing at.
+
+## A page's columns fold by the page's width, not the window's — 2026-12-15
+
+A tester opened Review with the sidebar, its file list and a docked terminal all showing, in a 1024px window, and read the diff in a 185px column: `PageColumns` split at the window's large breakpoint, so a page squeezed by everything beside it still drew the 320px aside. The columns now fold by the page's own width (a container query, 56rem), so the file list leads the diffs when the page is narrow, whatever the window is. Rejected: closing the terminal or the sidebar when Review opens (the person put them there, and restoring them afterwards is a second state to get wrong), and opening Review over the whole window (it would hide the terminal the person was reading the tests in). The skill page, the other `PageColumns` page, folds the same way.
+
 ## Agents finish after Quit in the same process, not a separate host daemon — 2026-12-05
 
 The goal was that Quit during a running Codex or Claude Code turn no longer

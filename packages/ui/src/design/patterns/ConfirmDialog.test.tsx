@@ -22,13 +22,13 @@ import { ConfirmDialog } from './ConfirmDialog'
  * real stylesheet — rather than from either alone: a swap in the markup and a
  * change to the sheet each fail here on their own.
  *
- * The same order decides the keyboard, through Base UI. Nothing is focused on
- * open, so focus stays on the opener, outside the popup, and the popup is
- * bracketed by focus guards: the one before it hands focus to the popup's last
- * control, the one after it to the first. So the first Tab from the opener
- * lands on whichever button is written last. That path runs through the real
- * guards here, from a real opener. Reading the markup alone misses it, and an
- * earlier version of this file did.
+ * The same order decides the keyboard. The surface takes the focus on open —
+ * no control, so a held Return confirms nothing — and the first Tab from it
+ * goes to Keep. Focus once stayed on the opener, outside the popup, and that
+ * only worked while the opener sat right before the popup's focus guards:
+ * opened from a menu row that closed behind it, Tab walked through the page
+ * under the scrim. That path runs through the real guards here, from a real
+ * opener, and from one that is gone.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -170,9 +170,9 @@ const openFromOpener = async (props: Partial<Props> = {}) => {
   return { opener, surface }
 }
 
-it.each(['opener', 'confirm'])('can move focus from %s to Keep when confirmation becomes unavailable', async focused => {
-  const { opener, surface } = await openFromOpener()
-  expect(document.activeElement).toBe(opener)
+it.each(['surface', 'confirm'])('can move focus from %s to Keep when confirmation becomes unavailable', async focused => {
+  const { surface } = await openFromOpener()
+  expect(document.activeElement).toBe(surface)
   if (focused === 'confirm') act(() => button(surface, 'Delete').focus())
   act(() => root.render(<Harness pending focusCancel />))
   await frame()
@@ -189,6 +189,12 @@ it.each(['opener', 'confirm'])('can move focus from %s to Keep when confirmation
  * Nothing here sets a positive `tabindex`, so document order is the order.
  */
 const pressTab = async (): Promise<void> => {
+  const key = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+  act(() => { document.activeElement?.dispatchEvent(key) })
+  if (key.defaultPrevented) {
+    await frame()
+    return
+  }
   const stops = [
     ...document.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]'),
   ].filter((each) => each.tabIndex >= 0 && !(each as HTMLButtonElement).disabled)
@@ -272,12 +278,12 @@ it('holds the action in its place while it waits', () => {
   expect(paintedLeftToRight(go.parentElement as HTMLElement)).toEqual([keep, go])
 })
 
-it('hands Tab from the opener to Keep, then cycles through Close and the proceeding action', async () => {
-  const { opener, surface } = await openFromOpener()
+it('hands Tab from the surface to Keep, then cycles through Close and the proceeding action', async () => {
+  const { surface } = await openFromOpener()
   const go = button(surface, 'Delete')
   const keep = button(surface, 'Keep')
   const close = button(surface, 'Close')
-  expect(document.activeElement).toBe(opener)
+  expect(document.activeElement).toBe(surface)
 
   await pressTab()
   // Control: whichever order the footer is written in, the first Tab lands on
@@ -308,14 +314,51 @@ it('never hands Tab to an action that is waiting', async () => {
   expect(document.activeElement).toBe(button(surface, 'Close'))
 })
 
-it('focuses nothing when it opens, so a held Return confirms nothing', async () => {
+it('focuses no control when it opens, so a held Return confirms nothing', async () => {
   const surface = open()
   // Base UI places its initial focus a frame after opening. Wait that frame,
   // or this would pass before it had any chance to fail.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
   })
-  expect(surface.contains(document.activeElement)).toBe(false)
+  expect(document.activeElement).toBe(surface)
+  expect(document.activeElement?.closest('button')).toBeNull()
+})
+
+/** A menu row opens the confirm and closes behind it, as the Workspace menu does. */
+const MenuHarness = () => {
+  const [shown, setShown] = useState(false)
+  return (
+    <>
+      {!shown && <button type="button" onClick={() => setShown(true)}>Remove this worktree</button>}
+      <button type="button">Worktree setup</button>
+      <button type="button">Conversation</button>
+      {shown && (
+        <ConfirmDialog title="Remove worktree" confirmLabel="Discard and remove" tone="destructive"
+          onConfirm={() => {}} onCancel={() => setShown(false)}>
+          Two files are not committed.
+        </ConfirmDialog>
+      )}
+    </>
+  )
+}
+
+it('keeps Tab inside the confirm when its opener closed behind it', async () => {
+  act(() => root.render(<MenuHarness />))
+  const opener = container.querySelector('button') as HTMLButtonElement
+  opener.focus()
+  act(() => opener.click())
+  await frame()
+  const surface = document.querySelector<HTMLElement>('[role="alertdialog"]')!
+  expect(surface.contains(document.activeElement)).toBe(true)
+
+  const visited: Element[] = []
+  for (let step = 0; step < 4; step += 1) {
+    await pressTab()
+    visited.push(document.activeElement!)
+  }
+  expect(visited[0]).toBe(button(surface, 'Keep'))
+  for (const each of visited) expect(surface.contains(each)).toBe(true)
 })
 
 it('a confirm holds whatever it is asked to confirm: the popup is bounded by the window, its body scrolls between a fixed header and footer, and code in it wraps', () => {

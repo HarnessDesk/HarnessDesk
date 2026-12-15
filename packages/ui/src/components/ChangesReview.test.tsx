@@ -2,7 +2,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, type Session } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type Session, type SessionKey } from '@harnessdesk/protocol'
+import type { WorkView } from '../state/destinations'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -681,4 +682,48 @@ it('follows an amended commit when the conversation’s turn ends', async () => 
   await flush(); await flush()
   expect(container.textContent).toContain('New - beta')
   expect(container.textContent).not.toContain('New — beta')
+})
+
+describe('a review over a conversation waiting on the person', () => {
+  const key = sessionKey(runtimeId('agent'), sessionId('chat'))
+  const draw = (approvals: AppSnapshot['approvals'], returnTo: WorkView) => {
+    const snapshot: AppSnapshot = {
+      ...emptySnapshot(),
+      workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'],
+      runtimes: [{ id: runtimeId('agent'), presentation: { name: 'Agent One' } }] as unknown as AppSnapshot['runtimes'],
+      approvals,
+    }
+    const returnToWork = vi.fn()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, openFile: vi.fn(), notice: vi.fn(),
+      selectWork: () => true, focusView: vi.fn(), returnToWork } as unknown as AppStore
+    act(() => {
+      root.render(
+        <StoreProvider store={store}>
+          <TopBarProvider>
+            <DestinationPageScope owner="destination:changes-review" active>
+              <ChangesReview root="/w" returnTo={returnTo} />
+            </DestinationPageScope>
+          </TopBarProvider>
+        </StoreProvider>,
+      )
+    })
+    return returnToWork
+  }
+  const pending = (forKey: SessionKey) => ({ key: forKey, approval: { id: 'a-1', type: 'permission' } }) as unknown as AppSnapshot['approvals'][number]
+
+  it('says the conversation is waiting and goes back to answer it', async () => {
+    const returnToWork = draw([pending(key)], { kind: 'conversation', session: key })
+    await flush()
+    const banner = container.querySelector('[role="alert"]')!
+    expect(banner.textContent).toContain('Agent One is waiting for your answer')
+    const answer = [...banner.querySelectorAll('button')].find(button => button.textContent === 'Answer it')!
+    act(() => { answer.click() })
+    expect(returnToWork).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays quiet when only another conversation is waiting', async () => {
+    draw([pending(sessionKey(runtimeId('agent'), sessionId('other')))], { kind: 'conversation', session: key })
+    await flush()
+    expect(container.textContent).not.toContain('waiting for your answer')
+  })
 })

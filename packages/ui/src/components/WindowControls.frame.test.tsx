@@ -34,9 +34,9 @@ it('keeps navigation beside the sidebar toggle when the narrow column is hidden'
   expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['Show sidebar', 'Back', 'Forward'])
 })
 
-it.each([720, 1440])('keeps only the sidebar toggle in the Settings lead at %i', width => {
+it.each([720, 1440])('keeps the sidebar toggle and a labelled way out of Settings, not history, in the Settings lead at %i', width => {
   const { container } = draw(width, false, true)
-  expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['Show sidebar'])
+  expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Show sidebar', 'Back'])
 })
 
 it('keeps navigation in the window lead while a wide column is hidden', () => {

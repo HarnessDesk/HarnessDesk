@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { currentTurn, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
+import { currentTurn, splitSessionKey, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
 
 import { COLLAPSE_AFTER, countChanges, DiffOptions, isBinaryDiff, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { inView } from '../lib/git-view'
-import { Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
-import { useActiveSession, useSessionKey, useStore } from '../state/context'
+import { Banner, Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
+import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
@@ -100,6 +100,28 @@ const diffFingerprint = (diff: string | null | undefined): string | null => {
   let hash = 0x811c9dc5
   for (let index = 0; index < diff.length; index++) hash = Math.imul(hash ^ diff.charCodeAt(index), 0x01000193)
   return `${diff.length}:${(hash >>> 0).toString(36)}`
+}
+
+/**
+ * The conversation this review was opened from is waiting on the person: its
+ * question is answered there, so the page says so and offers the way back.
+ * Without it the only sign was a dot in the sidebar (2026-12-15).
+ */
+const WaitingApproval = ({ returnTo }: { returnTo: WorkView }) => {
+  const store = useStore()
+  const { approvals, runtimes } = useSnapshot()
+  const key = returnTo.kind === 'conversation' ? returnTo.session : null
+  const count = key ? approvals.filter(entry => entry.key === key).length : 0
+  if (!key || count === 0) return null
+  const agent = runtimes.find(entry => entry.id === splitSessionKey(key).runtime)?.presentation.name ?? 'The agent'
+  return (
+    <Banner tone="warning" role="alert" title={`${agent} is waiting for your answer`}
+      actions={<Button variant="outline" size="sm" onClick={() => store.returnToWork()}>
+        {count === 1 ? 'Answer it' : `Answer ${count} questions`}
+      </Button>}>
+      The conversation stops until you answer, and the answer is given there.
+    </Banner>
+  )
 }
 
 export const ChangesReview = (props: ReviewProps) => <ReviewBody key={JSON.stringify([props.root, props.returnTo])} {...props} />
@@ -330,6 +352,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     <>
       <DestinationBar place="Changes" />
       <Page width="canvas" measure="wide" topInset="page">
+        <WaitingApproval returnTo={returnTo} />
         {!empty && <PageOptions choices={[{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
           items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
           change: value => setStaged(value === 'staged') }]} />}

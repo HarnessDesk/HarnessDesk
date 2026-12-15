@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
 
 import { Button } from '../ui/button'
 import { cn } from '../../lib/utils'
@@ -83,7 +83,17 @@ export const ConfirmDialog = ({
   children: ReactNode
 }) => {
   const cancel = useRef<HTMLButtonElement>(null)
+  const surface = useRef<HTMLDivElement>(null)
   const descriptionId = useId()
+  // The surface holds the focus until the person moves it, and the first Tab
+  // from it goes to the verb for keeping things as they are.
+  const tabFromSurface = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Tab' || event.shiftKey || event.target !== event.currentTarget) return
+    const keep = cancel.current
+    if (!keep || keep.disabled) return
+    event.preventDefault()
+    keep.focus()
+  }
   useEffect(() => {
     if (focusCancel && !busy) cancel.current?.focus()
   }, [focusCancel, busy])
@@ -97,11 +107,13 @@ export const ConfirmDialog = ({
    * by a stray click without either verb being chosen. `role="alertdialog"`
    * also tells a screen reader this one is not passive.
    *
-   * `initialFocus={false}` keeps the third rule above: nothing is focused, so
-   * a held Return does not delete anything. Left to itself, Base UI focuses
-   * the popup when a touch opened it and the first control otherwise, and the
-   * first control here is the proceeding one &mdash; in a destructive confirm,
-   * the one that deletes.
+   * The surface itself takes the focus on open, which keeps the third rule
+   * above: no control is focused, so a held Return does not delete anything.
+   * Left to itself, Base UI focuses the first control, and the first control
+   * here is the proceeding one &mdash; in a destructive confirm, the one that
+   * deletes. Focus must still land inside: the confirm once moved it nowhere,
+   * and when its opener was a menu row that closed behind it, Tab walked on
+   * through the page under the scrim instead of reaching Keep.
    */
   <AlertDialog open onOpenChange={(next) => { if (!next) onCancel() }}>
     <AlertDialogContent
@@ -112,9 +124,12 @@ export const ConfirmDialog = ({
          them, and which won depended on the order a build loaded the sheets:
          the preview drew every confirm with a second 16px frame. */
       className={cn(DIALOG_WIDTH.sm, 'flex max-h-(--hd-dialog-max-height) flex-col gap-0 overflow-hidden p-0')}
-      initialFocus={focusCancel ? cancel : false}
+      ref={surface}
+      tabIndex={-1}
+      initialFocus={focusCancel ? cancel : () => surface.current}
       finalFocus={finalFocus}
       aria-describedby={descriptionId}
+      onKeyDown={tabFromSurface}
     >
       <DialogHead
         title={title}
@@ -130,9 +145,9 @@ export const ConfirmDialog = ({
       </DialogBody>
       {/* The proceeding action is written first. The footer is `row-reverse`,
           so first in the markup paints rightmost &mdash; the first rule above.
-          The order decides the keyboard too: nothing is focused on open, so
-          focus is still on the opener, and Base UI's guard before the popup
-          hands the first Tab to the popup's last control, which is Keep. A Tab
+          The order decides the keyboard too: the surface holds the focus on
+          open, and the first Tab from it goes to Keep (`tabFromSurface`), as
+          a Shift+Tab does through Base UI's guard before the popup. A Tab
           and a Return keep things as they are. Written the other way round,
           every confirm in the app put the verb for leaving things alone where
           the pointer goes to proceed, and a Tab and a Return confirmed. */}

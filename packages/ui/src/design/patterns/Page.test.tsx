@@ -101,13 +101,16 @@ it('lets a canvas page use the shared page top inset without changing its frame'
 })
 
 
-it('keeps a detail body beside a facts rail of the --hd-page-aside measure and stacks below the large breakpoint', () => {
+it('keeps a detail body beside a facts rail of the --hd-page-aside measure and stacks when the page itself is narrow', () => {
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
     act(() => root.render(<PageStack><PageColumns aside={<PageStack spacing="compact">Facts</PageStack>}>Definition</PageColumns></PageStack>))
     expect(host.querySelector('[data-slot="page-columns"]')?.textContent).toBe('DefinitionFacts')
-    expect(host.querySelector('[data-slot="page-columns"]')?.className).toContain('lg:grid-cols-[minmax(0,1fr)_var(--hd-page-aside)]')
+    // Measured on the page, not the window: a sidebar and a docked terminal narrow it in a wide window.
+    expect(host.querySelector('[data-slot="page-columns-frame"]')?.className).toContain('@container')
+    expect(host.querySelector('[data-slot="page-columns"]')?.className).toContain('@4xl:grid-cols-[minmax(0,1fr)_var(--hd-page-aside)]')
+    expect(host.querySelector('[data-slot="page-columns"]')?.className).not.toMatch(/(^|\s)lg:/)
     expect(tokens).toMatch(/--hd-page-aside:\s*320px;/)
     expect(host.querySelector('[data-slot="page-columns"]')?.className).toContain('grid-cols-1')
     expect(host.querySelector('[data-spacing="compact"]')).not.toBeNull()
@@ -122,12 +125,12 @@ it('keeps a stuck aside in view while the body scrolls, and leads with it when t
     act(() => root.render(<PageColumns stuck aside={<span>Files</span>}>Diffs</PageColumns>))
     const aside = host.querySelector('[data-slot="page-aside"]') as HTMLElement
     expect(aside.textContent).toBe('Files')
-    expect(aside.className).toContain('lg:sticky')
-    expect(aside.className).toContain('lg:top-(--hd-space-4)')
-    expect(aside.className).toContain('lg:overflow-y-auto')
+    expect(aside.className).toContain('@4xl:sticky')
+    expect(aside.className).toContain('@4xl:top-(--hd-space-4)')
+    expect(aside.className).toContain('@4xl:overflow-y-auto')
     // Bounded to the scrolling box under the bar, not to the window.
-    expect(aside.className).toContain('lg:max-h-[calc(100dvh-var(--hd-bar-h)-var(--hd-space-8)-var(--hd-toast-clearance))]')
-    expect(aside.className).toContain('max-lg:order-first')
+    expect(aside.className).toContain('@4xl:max-h-[calc(100dvh-var(--hd-bar-h)-var(--hd-space-8)-var(--hd-toast-clearance))]')
+    expect(aside.className).toContain('@max-4xl:order-first')
     // Without it the aside stays a plain column.
     act(() => root.render(<PageColumns aside={<span>Facts</span>}>Definition</PageColumns>))
     expect(host.querySelector('[data-slot="page-aside"]')).toBeNull()

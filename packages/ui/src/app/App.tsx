@@ -263,7 +263,7 @@ export const App = () => {
           return
         case 'close-pane':
           if(workbench.navigation.current.kind!=='work')store.returnToWork()
-          else closeFocused(store, document.activeElement)
+          else closeFocused(store, document.activeElement, () => toggleTerminal(store))
           return
         case 'go-to-file': {
           // Editor mode's sidebar tree claims it first; otherwise a Files pane on screen answers, as its button says.

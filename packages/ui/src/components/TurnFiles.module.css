@@ -33,13 +33,15 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
 }
 
+/* The verdict's chips wrap under its words in a narrow column: on one line
+   they ran past the title's box and the commit hash printed under Review. */
 .titleLine {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--hd-space-1) var(--hd-space-2); /* desk: 8px → 4px 8px, the title line wraps and its chips go under the words with a row gap */
 }
 
 .actions {
