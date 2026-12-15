@@ -155,7 +155,9 @@ test('the front-door scene reveals completion controls before filling Done when'
   const fixtureStore = { openWorkspace: () => {} }
   const document = {
     querySelector: () => ({}),
-    querySelectorAll: () => [{ textContent: 'Start Team', disabled: false }],
+    querySelectorAll: selector => selector.includes('Completion and dry run')
+      ? [{ getAttribute: () => String(completionOpen), click: () => { completionOpen = true } }]
+      : [{ textContent: 'Start Team', disabled: false }],
     body: { innerText: 'Ship it once every specialist approves' },
   }
   const cdp = { eval: async expression => new Function('fixtureStore', 'document', `return ${expression}`)(fixtureStore, document) }
@@ -163,9 +165,12 @@ test('the front-door scene reveals completion controls before filling Done when'
     `return ({${shoot.slice(from, to)}})['front-door']`)(cdp, 'fixtureStore', JSON.stringify, '/workspace/storefront', async () => {},
     async () => '[role="dialog"][aria-label="New Team"]', async label => {
       if (label === 'Independent review') return true
-      if (label === 'Completion and dry run') { completionOpen = true; return true }
       return false
-    }, async (read, accept) => assert.equal(accept(await read()), true), async (label, value) => {
+    }, async (read, accept) => {
+      // It polls, as the real one does: opening a disclosure is seen on the next read.
+      for (let turn = 0; turn < 3; turn += 1) if (accept(await read())) return
+      assert.fail('the scene waited for something that never came')
+    }, async (label, value) => {
       if (label === 'What should they do?') return true
       if (label === 'Done when · optional' && completionOpen) { done = value; return true }
       return false
