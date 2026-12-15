@@ -1402,6 +1402,15 @@ the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
 
+**Attach** on the question card lets you choose an image or find a workspace
+file where the conversation supports it. You can also paste or drop images
+onto the card, preview them and remove them before sending. Choose or type an
+answer first. The attachments follow in one message naming the question,
+added to the running turn where possible and queued otherwise. If the answer
+fails, the attachments stay on the card. If the follow-up fails, use
+**Restore** in that conversation’s composer to get the message and its
+attachments back.
+
 ### The browser's questions
 
 A site the agent has not been allowed to use opens the ordinary docked

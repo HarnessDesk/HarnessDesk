@@ -1,0 +1,17 @@
+.tiles {
+  gap: var(--hd-space-2-5);
+}
+
+.tileRemove {
+  position: absolute;
+  top: calc(-1 * var(--hd-space-1-5));
+  right: calc(-1 * var(--hd-space-1-5));
+  display: grid;
+  place-items: center;
+}
+
+.tileBadge {
+  position: absolute;
+  right: var(--hd-space-1);
+  bottom: var(--hd-space-1);
+}

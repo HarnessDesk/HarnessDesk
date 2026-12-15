@@ -1,7 +1,7 @@
 import { useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
+import { splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
 import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
@@ -10,7 +10,7 @@ import { approvalChoiceOrder } from '../lib/approval-order'
 import { boardToolLabel, boardToolNamedBy, boardToolNote, boardToolPlacement, offersPermanentGrant, permissionSummary } from '../lib/board-tool-note'
 import { folderShown } from '../lib/projects'
 import { relativeTo } from '../lib/paths'
-import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon } from './Icons'
+import { AlertIcon, CheckAllIcon, CheckIcon, CrossIcon, FileIcon, PaperclipIcon } from './Icons'
 import {
   ApprovalChoiceHint,
   ApprovalCode,
@@ -21,6 +21,11 @@ import {
   ApprovalQuestionText,
   ApprovalReason,
   Button,
+  ComposerChip,
+  ComposerChips,
+  ImageAttachmentDropHint,
+  ImageAttachmentPreview,
+  ImageAttachmentTiles,
   Input,
   Text,
   type ApprovalDialogAction,
@@ -28,6 +33,9 @@ import {
 import styles from './Approvals.module.css'
 import { sanitizeText } from '../lib/sanitize'
 import { useBrowserHandoffsShown } from '../lib/browser-handoff-shown'
+import { AnswerFilePicker } from './AnswerFilePicker'
+import { answerSendBlocked, submitQuestionAnswer, useAnswerDraft } from './answer-draft'
+import { ImageAttachmentPicker, useImageAttachments, workspaceFileAttachment } from './ImageAttachments'
 
 /** The glyph for an answer: yes, yes-and-keep-saying-yes, no. */
 const INTENT_ICON = {
@@ -292,19 +300,6 @@ const UserInputBody = ({
   </>
 )
 
-/** The typed answers worth sending: none blank, and only for questions that take one. */
-const typedToSend = (
-  approval: Extract<Approval, { type: 'userInput' }>,
-  typed: Record<string, string>,
-): Record<string, string> | null => {
-  const out: Record<string, string> = {}
-  for (const question of approval.questions) {
-    const text = typed[question.id]?.trim()
-    if (question.text && text) out[question.id] = text
-  }
-  return Object.keys(out).length > 0 ? out : null
-}
-
 /**
  * Rendered inside a pane, for that pane's conversation only: an approval
  * belongs to the agent that asked, and the dialog sits over its transcript so
@@ -348,15 +343,36 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     }),
     [approvals, key, gatewayOnly, placement, handoffsShown],
   )
-  const approval = mine[0]?.approval
+  const request = mine[0]
+  const approval = request?.approval
   const TITLES = titles(runtime.presentation.name)
   const folder = (key && sessions.get(key)?.cwd) || workspace?.path || null
   const title = approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
-  const [answers, setAnswers] = useState<Record<string, string[]>>({})
-  const [typed, setTyped] = useState<Record<string, string>>({})
+  const [answerDraft, pendingAnswer] = useAnswerDraft(request)
+  const { answers, typed, attachments, reading, submitting } = pendingAnswer
+  const isQuestion = approval?.type === 'userInput'
+  const questionRuntime = isQuestion && key && runtime.id === splitSessionKey(key).runtime ? runtime : null
+  const imageInput = questionRuntime?.capabilities.imageInput === true
+  const steerAnswer = questionRuntime?.capabilities.steer === true
+  const fileRoot = isQuestion && key ? sessions.get(key)?.cwd : null
+  const [attachmentView, setAttachmentView] = useState<{
+    draft: typeof answerDraft
+    view: 'files' | number
+  } | null>(null)
+  const attachmentModal = attachmentView?.draft === answerDraft ? attachmentView.view : null
+  const imageAttachments = useImageAttachments({
+    acceptsImages: imageInput,
+    agentName: runtime.presentation.name,
+    update: answerDraft.updateAttachments,
+    onReading: answerDraft.changeReading,
+    emptyDropMessage: fileRoot ? 'Only images can be dropped here. Use Attach to find a workspace file.' : 'Only images can be dropped here.',
+  })
+  const images = attachments.filter(entry => entry.kind === 'image')
+  const files = attachments.filter(entry => entry.kind === 'file')
+  const sendBlocked = isQuestion && answerSendBlocked(approval, pendingAnswer, imageInput)
   const scope = useRef<HTMLDivElement>(null)
   const docked = placement === 'docked'
   /* Until when a key reaching a card that took the focus mid-sentence is
@@ -383,8 +399,6 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const reasonSent = useRef<string | null>(null)
 
   useEffect(() => {
-    setAnswers({})
-    setTyped({})
     setReasoning(false)
     setReason('')
   }, [approval?.id])
@@ -419,12 +433,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     (option: ApprovalOption) => {
       if (!approval || !key) return
       if (approval.type === 'userInput') {
-        if (option.intent === 'cancel') {
-          void store.respondToApproval(key, approval.id, { type: 'cancel' })
-          return
-        }
-        const text = typedToSend(approval, typed)
-        void store.respondToApproval(key, approval.id, { type: 'answers', answers, ...(text ? { text } : {}) })
+        if (request) void submitQuestionAnswer(store, key, request, approval, answerDraft, {
+          cancel: option.intent === 'cancel', imageInput, steer: steerAnswer,
+        })
         return
       }
       if (approval.type === 'elicitation') {
@@ -441,7 +452,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       }
       void store.respondToApproval(key, approval.id, { type: 'option', optionId: option.id })
     },
-    [answers, typed, approval, key, store],
+    [approval, key, store, request, answerDraft, imageInput, steerAnswer],
   )
 
   /* The choices are numbered in the order they are drawn (#2388): the card puts
@@ -491,7 +502,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     () => actionOptions.map((option, index) => ({ shortcut: index + 1, onSelect: () => choose(option) })),
     [actionOptions, choose],
   )
-  useApprovalKeys(scope, Boolean(approval), docked, keyActions,
+  useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, docked, keyActions,
     () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny) choose(deny) }, typedThrough,
     !docked && focused)
 
@@ -510,6 +521,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     shortcut: actionOptions.indexOf(option) + 1,
     placement: placementOf(option),
     tone: option.intent === 'deny' ? 'destructive' : 'default',
+    disabled: isQuestion && (submitting || (option.intent !== 'cancel' && sendBlocked)),
     onSelect: () => choose(option),
   }, ...(option === denyOption && !reasoning ? [{
     id: 'deny-with-reason',
@@ -520,6 +532,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   }] : [])])
 
   return (
+    <>
     <ApprovalDialog
       ref={scope}
       title={title}
@@ -529,6 +542,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       focusKey={approval.id}
       actions={actions}
       placement={placement}
+      surfaceEvents={imageInput ? { ...imageAttachments.dragHandlers, onPaste: imageAttachments.onPaste } : undefined}
       /* A grant of browser access has no default answer: every answer is drawn alike (blind test K13). */
       emphasis={approval.type === 'permission' && approval.browser && approval.browser.kind !== 'handoff' ? 'even' : 'primary'}
     >
@@ -578,33 +592,65 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
             {approvalNote && <ApprovalReason className={styles.reason} title={approvalNote.title}>{approvalNote.text}</ApprovalReason>}
           </>}
           {approval.type === 'userInput' && (
+            <>
             <UserInputBody
               approval={approval}
               answers={answers}
               typed={typed}
               onAnswer={(questionId, optionId) => {
                 const question = approval.questions.find((q) => q.id === questionId)
-                setAnswers((current) => {
-                  const existing = current[questionId] ?? []
-                  if (question?.multiSelect) {
-                    const next = existing.includes(optionId)
-                      ? existing.filter((id) => id !== optionId)
-                      : [...existing, optionId]
-                    return { ...current, [questionId]: next }
-                  }
-                  return { ...current, [questionId]: [optionId] }
+                const current = answerDraft.getSnapshot()
+                const existing = current.answers[questionId] ?? []
+                const picked = question?.multiSelect
+                  ? existing.includes(optionId) ? existing.filter(id => id !== optionId) : [...existing, optionId]
+                  : [optionId]
+                const { [questionId]: _, ...otherText } = current.typed
+                answerDraft.update({
+                  answers: { ...current.answers, [questionId]: picked },
+                  typed: question?.multiSelect ? current.typed : otherText,
                 })
-                // One answer: a choice replaces whatever was typed.
-                if (!question?.multiSelect) setTyped(({ [questionId]: _, ...rest }) => rest)
               }}
               onType={(questionId, text) => {
                 const question = approval.questions.find((q) => q.id === questionId)
-                setTyped((current) => ({ ...current, [questionId]: text }))
-                // One answer: typing replaces the choice.
-                if (!question?.multiSelect && text.trim() !== '') setAnswers(({ [questionId]: _, ...rest }) => rest)
+                const current = answerDraft.getSnapshot()
+                const { [questionId]: _, ...otherAnswers } = current.answers
+                answerDraft.update({
+                  typed: { ...current.typed, [questionId]: text },
+                  answers: !question?.multiSelect && text.trim() !== '' ? otherAnswers : current.answers,
+                })
               }}
               onSend={() => { const send = options.find((option) => option.intent !== 'cancel'); if (send) choose(send) }}
             />
+            {(imageInput || fileRoot) && (
+              <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => {
+                if (fileRoot) setAttachmentView({ draft: answerDraft, view: 'files' })
+                else imageAttachments.picker.current?.click()
+              }}>
+                <PaperclipIcon size={14} />Attach
+              </Button>
+            )}
+            {imageInput && <ImageAttachmentPicker picker={imageAttachments.picker} attach={imageAttachments.attach} />}
+            {imageInput && imageAttachments.dragging && <ImageAttachmentDropHint inline acceptsImages agentName={runtime.presentation.name} />}
+            <ImageAttachmentTiles
+              images={images}
+              acceptsImages={imageInput}
+              agentName={runtime.presentation.name}
+              onPreview={index => setAttachmentView({ draft: answerDraft, view: index })}
+              onRemove={id => answerDraft.updateAttachments(current => current.filter(entry => entry.id !== id))}
+            />
+            {files.length > 0 && (
+              <ComposerChips>
+                {files.map(file => (
+                  <ComposerChip key={file.id} title={file.path} removeLabel={`Remove ${file.name}`}
+                    onRemove={() => answerDraft.updateAttachments(current => current.filter(entry => entry.id !== file.id))}>
+                    <FileIcon size={14} /><span className="min-w-0 truncate">{file.name}</span>
+                  </ComposerChip>
+                ))}
+              </ComposerChips>
+            )}
+            {reading > 0 && <Text role="meta" as="div" aria-live="polite">Reading images…</Text>}
+            {attachments.length > 0 && <Text role="meta" as="div">Sent right after your answer.</Text>}
+            </>
           )}
           {approval.type === 'elicitation' && (
             <>
@@ -613,5 +659,27 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
             </>
           )}
     </ApprovalDialog>
+    {attachmentModal === 'files' && fileRoot && (
+      <AnswerFilePicker
+        root={fileRoot}
+        runtime={splitSessionKey(request.key).runtime}
+        onClose={() => setAttachmentView(null)}
+        onImages={imageInput ? () => {
+          imageAttachments.picker.current?.click()
+          setAttachmentView(null)
+        } : undefined}
+        onFile={file => {
+          answerDraft.updateAttachments(current => current.some(entry => entry.path === file.path)
+            ? current : [...current, workspaceFileAttachment(file)])
+          setAttachmentView(null)
+        }}
+      />
+    )}
+    <ImageAttachmentPreview
+      images={images}
+      index={typeof attachmentModal === 'number' ? attachmentModal : null}
+      onClose={() => setAttachmentView(null)}
+    />
+    </>
   )
 }

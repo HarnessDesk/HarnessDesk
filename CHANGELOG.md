@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Attach a screenshot or workspace file to an answer.** Use **Attach** on the question card, or paste or drop an image onto it. The files follow your answer in one message. If that message fails, you can restore it from the conversation’s composer.
 - **Deny an approval and say why.** A command or permission request has **Deny with a reason…** beside Deny. Enter refuses it as Deny does and sends "I declined that: <your reason>" as your next message, queued if the agent is still working. An empty field is plain Deny, and Escape cancels.
 - **One key to the next conversation that needs you.** **⇧⌘U**, or **Next conversation that needs you** in the command palette, opens the next conversation waiting on an approval or a question, then the unread ones, in the sidebar's order, starting after the one you are in. Press it again for the one after. With nothing waiting it says "Nothing needs you right now."
 - **A table in a reply can be copied as cells.** Each table has a Copy table button like a code block's: it pastes into a spreadsheet as rows and columns, and into a document or an issue as a table.

@@ -86,6 +86,9 @@ import {
   Field,
   Fieldset,
   FileState,
+  ImageAttachmentDropHint,
+  ImageAttachmentPreview,
+  ImageAttachmentTiles,
   Input,
   Keycap,
   Dialog,
@@ -1344,6 +1347,25 @@ const QueueBoardQueue = () => {
   )
 }
 
+const QUEUE_BOARD_IMAGE = {
+  id: 'layout',
+  name: 'layout.png',
+  path: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRVkAAAAASUVORK5CYII=',
+}
+
+const QueueBoardImage = () => {
+  const [images, setImages] = useState([QUEUE_BOARD_IMAGE])
+  const [index, setIndex] = useState<number | null>(null)
+  return (
+    <Case label="image attachments">
+      <ImageAttachmentDropHint inline acceptsImages agentName="Agent A" />
+      <ImageAttachmentTiles images={images} acceptsImages agentName="Agent A" onPreview={setIndex}
+        onRemove={id => setImages(current => current.filter(image => image.id !== id))} />
+      <ImageAttachmentPreview images={images} index={index} onClose={() => setIndex(null)} />
+    </Case>
+  )
+}
+
 const QueueBoard = () => (
   <>
     <Specimen caption="The shipped queue, its row editor, and recovery notices">
@@ -1360,6 +1382,7 @@ const QueueBoard = () => (
           </ComposerNoticeStack>
         </div>
       </Case>
+      <QueueBoardImage />
       <MenuPresentation icons="none" wide>
         <PopoverSurface limit="trigger" role="listbox" aria-label="Command suggestions">
           <MenuLabel>Commands</MenuLabel>

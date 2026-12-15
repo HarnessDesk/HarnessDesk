@@ -1,21 +1,3 @@
-.tiles {
-  gap: var(--hd-space-2-5);
-}
-
-.tileRemove {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  display: grid;
-  place-items: center;
-}
-
-.tileBadge {
-  position: absolute;
-  right: var(--hd-space-1);
-  bottom: var(--hd-space-1);
-}
-
 .chipText {
   max-width: 360px;
   overflow: hidden;

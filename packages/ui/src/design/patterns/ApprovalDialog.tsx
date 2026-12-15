@@ -120,6 +120,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   placement?: 'overlay' | 'docked'
   /** `even`: no answer is filled; a grant of access has no default answer. */
   emphasis?: 'primary' | 'even'
+  surfaceEvents?: Pick<ComponentProps<'div'>, 'onPaste' | 'onDragEnter' | 'onDragOver' | 'onDragLeave' | 'onDrop'>
   children: ReactNode
 }>(({
   title,
@@ -132,6 +133,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   emphasis = 'primary',
   dockPrimaryAction,
   review,
+  surfaceEvents,
   children,
 }, forwardedRef) => {
   const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null)
@@ -159,6 +161,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
     const visibleActions = review ? actions.filter(action => action !== disclosedAction) : [...safe, ...proceed]
     return (
       <DecisionCard
+        {...surfaceEvents}
         ref={(node) => {
           setSurface(node)
           if (typeof forwardedRef === 'function') forwardedRef(node as HTMLDivElement | null)
@@ -214,6 +217,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
           <DialogOverlay className={`absolute ${styles.backdrop}`} />
           <DialogViewport className={styles.viewport}>
             <DialogPopup
+              {...surfaceEvents}
               ref={setSurface}
               className={styles.dialog}
               initialFocus={false}
