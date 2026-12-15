@@ -60,3 +60,23 @@ export const stepConversation = (order: readonly string[], active: string | null
 
 /** The nth conversation, counting from one. */
 export const conversationAt = (order: readonly string[], n: number): string | null => order[n - 1] ?? null
+
+/** What makes a conversation worth jumping to: it is waiting on you, or finished with news you have not read. */
+export type ConversationAttention = 'needs-you' | 'unread'
+
+/**
+ * The next conversation waiting on you, walking the same order the other keys
+ * walk. Those that need you come first, then the unread ones; within each
+ * group the walk starts after the open conversation and wraps, and never
+ * answers with the open one. When the open page is not in the list the walk
+ * starts from the top. Null when nothing is waiting.
+ */
+export const nextNeedingYou = (
+  order: readonly string[],
+  states: ReadonlyMap<string, ConversationAttention>,
+  active: string | null,
+): string | null => {
+  const at = active === null ? -1 : order.indexOf(active)
+  const walk = [...order.slice(at + 1), ...order.slice(0, Math.max(at, 0))]
+  return walk.find(key => states.get(key) === 'needs-you') ?? walk.find(key => states.get(key) === 'unread') ?? null
+}

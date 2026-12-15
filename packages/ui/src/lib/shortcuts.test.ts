@@ -124,6 +124,17 @@ describe('moving between conversations (#2352)', () => {
     expect(shortcutFor(arrow('ArrowUp', false))).toBeNull()
   })
 
+  it('jumps to the next conversation that needs you on ⇧⌘U, leaving ⌘U to the dashboard', () => {
+    const shifted = { ...chord('u'), shiftKey: true }
+    expect(shortcutFor(shifted)?.action).toBe('conversation-needs-you')
+    expect(shortcutFor(chord('u'))?.action).toBe('usage')
+    expect(chordOf(row('conversation-needs-you'))).toBe('⇧⌘U')
+    expect(row('conversation-needs-you').label).toBe('Next conversation that needs you')
+    expect(row('conversation-needs-you').group).toBe('Sessions')
+    expect(appSource).toMatch(/case 'conversation-needs-you':\s*\n\s*goToNeedsYou\(\)/)
+    expect(appSource).toMatch(/Nothing needs you right now\./)
+  })
+
   it('jumps to the nth conversation on ⌘1 to ⌘9, apart from ⌥⌘1 to ⌥⌘4 which focus a tile', () => {
     for (let n = 1; n <= 9; n += 1) {
       expect(shortcutFor(chord(String(n)))?.action).toBe(`conversation-${n}`)

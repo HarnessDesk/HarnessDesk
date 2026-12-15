@@ -60,6 +60,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
      beside the ⌥⌘1–4 tile focus rows without sharing a chord with them. */
   { action: 'conversation-previous', label: 'Previous conversation', key: 'arrowup', code: 'ArrowUp', alt: true, group: 'Sessions' },
   { action: 'conversation-next', label: 'Next conversation', key: 'arrowdown', code: 'ArrowDown', alt: true, group: 'Sessions' },
+  /* The next one waiting on you, then the unread ones (#2352's walk, filtered). */
+  { action: 'conversation-needs-you', label: 'Next conversation that needs you', key: 'u', shift: true, group: 'Sessions' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), code: `Digit${n}`, group: 'Sessions' })),
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
   /* The way back to the message box from the terminal, or any panel, without the mouse. A

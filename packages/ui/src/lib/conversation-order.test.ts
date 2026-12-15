@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { sessionKey, type SessionSummary } from '@harnessdesk/protocol'
 
-import { conversationAt, conversationOrder, stepConversation } from './conversation-order'
+import { conversationAt, conversationOrder, nextNeedingYou, stepConversation } from './conversation-order'
 
 const one = (id: string, updatedAt: number): SessionSummary => ({
   id, runtime: 'codex', title: id, preview: '', cwd: '/work', status: { type: 'notLoaded' },
@@ -66,5 +66,45 @@ describe('stepping through it', () => {
     expect(conversationAt(order, 3)).toBe(key('c'))
     expect(conversationAt(order, 4)).toBeNull()
     expect(conversationAt(order, 0)).toBeNull()
+  })
+})
+
+describe('the next conversation that needs you', () => {
+  const order = ['a', 'b', 'c', 'd', 'e'].map(key)
+  const states = (entries: Record<string, 'needs-you' | 'unread'>): ReadonlyMap<string, 'needs-you' | 'unread'> =>
+    new Map(Object.entries(entries).map(([id, state]) => [key(id), state]))
+
+  it('picks a conversation that needs you before an unread one, whatever the order', () => {
+    expect(nextNeedingYou(order, states({ b: 'unread', d: 'needs-you' }), key('a'))).toBe(key('d'))
+  })
+
+  it('walks the sidebar order from after the open conversation, within a group', () => {
+    const waiting = states({ b: 'needs-you', d: 'needs-you' })
+    expect(nextNeedingYou(order, waiting, key('a'))).toBe(key('b'))
+    expect(nextNeedingYou(order, waiting, key('b'))).toBe(key('d'))
+    expect(nextNeedingYou(order, states({ b: 'unread', d: 'unread' }), key('b'))).toBe(key('d'))
+  })
+
+  it('wraps past the end of the list', () => {
+    expect(nextNeedingYou(order, states({ b: 'needs-you', d: 'needs-you' }), key('d'))).toBe(key('b'))
+  })
+
+  it('never answers with the open conversation, even when it is the only one waiting', () => {
+    expect(nextNeedingYou(order, states({ c: 'needs-you' }), key('c'))).toBeNull()
+    expect(nextNeedingYou(order, states({ c: 'needs-you', e: 'unread' }), key('c'))).toBe(key('e'))
+  })
+
+  it('starts from the top when the open page is not in the list', () => {
+    expect(nextNeedingYou(order, states({ b: 'needs-you', d: 'needs-you' }), null)).toBe(key('b'))
+    expect(nextNeedingYou(order, states({ b: 'needs-you', d: 'needs-you' }), key('gone'))).toBe(key('b'))
+  })
+
+  it('has nowhere to go when nothing waits or the list is empty', () => {
+    expect(nextNeedingYou(order, new Map(), key('a'))).toBeNull()
+    expect(nextNeedingYou([], states({ b: 'needs-you' }), null)).toBeNull()
+  })
+
+  it('ignores a state for a conversation the order does not hold', () => {
+    expect(nextNeedingYou(order, states({ zzz: 'needs-you' }), key('a'))).toBeNull()
   })
 })
