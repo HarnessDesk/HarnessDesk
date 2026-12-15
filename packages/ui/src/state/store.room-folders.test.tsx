@@ -83,11 +83,13 @@ it('refreshes folder facts from room events and list reloads without extra reque
   await paint()
   expect(store.getSnapshot().foldersGone.has(gone)).toBe(true)
   expect(store.getSnapshot().goals.size).toBe(views.length)
-  // A project's heading asks which repositories it links, once, when it is drawn; that is the only thing besides the reload.
-  const calls = vi.mocked(store.transport.request).mock.calls as unknown as readonly (readonly [HostMethodName, { root?: string }?])[]
+  // A project's heading asks which repositories it links, once, when it is drawn, and the drawn folders are asked
+  // where they are now, in one request per list of recent folders; those are the only things besides the reload.
+  const calls = vi.mocked(store.transport.request).mock.calls as unknown as readonly (readonly [HostMethodName, { root?: string; paths?: readonly string[] }?])[]
   const linked = calls.filter(([method]) => method === 'workspace/repositories/read').map(([, params]) => params?.root)
   expect(new Set(linked).size).toBe(linked.length)
-  expect(calls.every(([method]) => method === 'goal/list' || method === 'workspace/repositories/read')).toBe(true)
+  for (const [, params] of calls.filter(([method]) => method === 'workspace/locate')) expect(new Set(params?.paths).size).toBe(params?.paths?.length)
+  expect(calls.map(([method]) => method).filter(method => method !== 'goal/list' && method !== 'workspace/repositories/read' && method !== 'workspace/locate')).toEqual([])
 })
 
 it('keeps a gone alias out of an existing project even when recent folders remember its resolved path', async () => {

@@ -304,7 +304,7 @@ it('keeps a saved effort available to clear after a model stops offering effort 
 
 it('keeps a seat\'s effort across a model change when the new model offers it, and says so when it does not (#2437)', async () => {
   const base = TEAM_START_POLICIES['fix-and-review']
-  const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'fixer' && role.kind === 'agent'
+  const policy: FlowPolicy = { ...base, roles: base.roles.map(role => role.id === 'writer' && role.kind === 'agent'
     ? { ...role, seats: [{ runtime: 'gamma', model: 'one', effort: 'low' }] } : role) }
   const onPolicy = vi.fn()
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
@@ -316,7 +316,7 @@ it('keeps a seat\'s effort across a model change when the new model offers it, a
     { id: 'flat', displayName: 'Flat', hidden: false, reasoningLevels: [{ id: 'high', label: 'High' }], supportsImages: false },
   ])
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: policy, template: policy,
-    preview: { ...emptyPreview(), seats: [seat('fixer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+    preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>))
   // The chip carries the effort, not only the runtime and model.
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · One · Low')
@@ -325,7 +325,7 @@ it('keeps a seat\'s effort across a model change when the new model offers it, a
     await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${control} for Writes"]`)!.click())
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!.click())
   }
-  const fixer = () => onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'fixer')
+  const fixer = () => onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'writer')
   await pick('Model', 'Two')
   expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: 'two', effort: 'low' }] })
   await pick('Model', 'Flat')
