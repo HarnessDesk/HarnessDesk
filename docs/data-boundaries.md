@@ -182,6 +182,21 @@ runs nothing, and the work goes on when it wakes. A shutdown, logout, update
 install, **Quit Now** or a termination signal stops the agents as Quit always
 did.
 
+### Optional Machines access over SSH
+
+Machines connects to a computer you name, through your system SSH client and
+SSH configuration. A status command reads the remote host's version, protocol
+version, loopback port and launch token. **Start** sends a start command only
+after you ask. Once open, the window's HTTP and WebSocket traffic follows the
+SSH forward. HarnessDesk services receive no Machines traffic.
+
+This Mac saves the names and SSH destinations you add. Launch tokens stay
+in the connection and the remote host's owner-only state file. The other
+computer runs the host, holds its files and conversations, and makes requests
+its agents and tools normally make from that computer. The window has no
+desktop bridge and uses an isolated browser session. Closing the window,
+removing a saved machine or quitting closes the connection.
+
 ### Optional local phone access
 
 Settings › Mobile › Enable Mobile enables a LAN WebSocket listener.

@@ -32,6 +32,13 @@ export const plainCipher: CredentialCipher = {
   decrypt: (blob) => blob.toString('utf8'),
 }
 
+/** Background hosts have no desktop keystore. Do not read or write clear bytes. */
+export const unavailableCipher: CredentialCipher = {
+  protection: 'Encrypted storage unavailable',
+  encrypt: () => { throw new Error('Encrypted credential storage is not available on this machine.') },
+  decrypt: () => { throw new Error('Encrypted credential storage is not available on this machine.') },
+}
+
 /**
  * Who is writing a secret, said by the writer at the moment it writes.
  *
@@ -211,6 +218,7 @@ export class CredentialBroker {
   }
 
   #leadProtection(): void {
+    if (this.#cipher === unavailableCipher) throw new Error('Encrypted credential storage is not available on this machine.')
     if (this.#cipher.protection === plainCipher.protection) throw new Error('Lead key protection is unavailable. Configure the credential cipher.')
   }
 

@@ -1,7 +1,7 @@
 import type { HostContext, MethodsUnder } from './context.js'
 
 const computer = (ctx: HostContext) => {
-  if (!ctx.computer) throw new Error('Computer use is unavailable on this host.')
+  if (!ctx.computer) throw new Error('Computer use is not available on this machine.')
   return ctx.computer
 }
 

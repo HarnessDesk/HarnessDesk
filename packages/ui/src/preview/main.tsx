@@ -164,6 +164,7 @@ import { IdleStopFrames } from './frames-idle-stop'
 import { QuietRunFrames } from './frames-quiet-runs'
 import { TypedAnswerFrames } from './frames-typed-answers'
 import { EndCardFrames } from './frames-end-card'
+import { MachinesFrames } from './frames-machines'
 import { EmptyBrowserFrames } from './frames-empty-browser'
 import { SubagentFlowFrames } from './frames-subagent-flow'
 import { TurnErrorFrames } from './frames-turn-errors'
@@ -245,7 +246,7 @@ const sidebarOpenSearchStore = previewStore(sidebarOpenSearchFixture(store.getSn
 const previewProvenance = commitProvenance({ seats: [{ ...provenanceSeat(7), runtime: 'codex', session: { runtime: 'codex', sessionId: 'conversation-7' } }] })
 const previewMutable = store as unknown as { patch(partial: Partial<AppSnapshot>): void }
 // The focused finding specimen has no theme dial of its own.
-if (new URLSearchParams(window.location.search).get('findings') === 'seat' || new URLSearchParams(window.location.search).has('merge-back') || new URLSearchParams(window.location.search).has('conflict-view') || new URLSearchParams(window.location.search).has('session-worktrees') || new URLSearchParams(window.location.search).has('walkthrough')) {
+if (new URLSearchParams(window.location.search).get('findings') === 'seat' || new URLSearchParams(window.location.search).has('merge-back') || new URLSearchParams(window.location.search).has('conflict-view') || new URLSearchParams(window.location.search).has('session-worktrees') || new URLSearchParams(window.location.search).has('walkthrough')) || new URLSearchParams(window.location.search).has('machines')) {
   previewMutable.patch({ theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light' })
 }
 /**
@@ -641,6 +642,7 @@ const SETTINGS_SECTIONS = [
   'permissions',
   'browser',
   'computer',
+  'machines',
 ] as const satisfies readonly Section[]
 
 /** Keep appearance subscriptions off the catalogue parent: its independent
@@ -1566,6 +1568,8 @@ createRoot(container).render(
           ? <IdleStopFrames />
           : new URLSearchParams(window.location.search).has('quiet-runs')
           ? <QuietRunFrames />
+          : previewQuery.has('machines')
+          ? <MachinesFrames />
           : new URLSearchParams(window.location.search).has('computer-use')
           ? <ComputerUseFrames />
           : new URLSearchParams(window.location.search).has('typed-answers')

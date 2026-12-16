@@ -19,6 +19,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 
 import { PreviewFileTooLargeError, type Host } from './host.js'
 import type { Logger } from './log.js'
+import type { ManagedDoor } from './managed-host.js'
 
 /**
  * The loopback host server.
@@ -38,6 +39,7 @@ export interface ServeOptions {
   readonly token?: string
   /** Additional renderer origins explicitly supplied by the desktop shell. */
   readonly allowedOrigins?: readonly string[]
+  readonly management?: ManagedDoor
 }
 
 export interface RunningServer {
@@ -58,6 +60,9 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.map': 'application/json; charset=utf-8',
 }
+
+/** How long a closing host waits for its windows to say goodbye. */
+const closeGraceMs = 2_000
 
 /**
  * Constant-time comparison so a caller cannot recover the token by timing
@@ -96,6 +101,14 @@ export const serve = async (options: ServeOptions): Promise<RunningServer> => {
     if (!hostMatches(request, port) ||
       (!['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? '') && !originMatches(request, port, allowedOrigins))) {
       response.writeHead(403).end('Forbidden')
+      return
+    }
+    if (options.management && request.url?.startsWith('/__managed/')) {
+      const authorized = options.management.authorize(request.headers['x-harnessdesk-control'] as string | undefined)
+      const status = request.method === 'HEAD' && request.url === '/__managed/status'
+      const stop = request.method === 'POST' && request.url === '/__managed/stop'
+      if (!authorized || (!status && !stop)) { response.writeHead(404).end(); return }
+      response.writeHead(204).end(() => { if (stop) options.management?.stop() })
       return
     }
     void handleHttp(request, response, { uiRoot, token, logger, host: options.host }).catch((error: unknown) => {
@@ -146,8 +159,16 @@ export const serve = async (options: ServeOptions): Promise<RunningServer> => {
     token,
     close: async () => {
       for (const client of sockets.clients) client.close(1001, 'host shutting down')
-      await new Promise<void>((done) => sockets.close(() => done()))
-      await new Promise<void>((done) => http.close(() => done()))
+      // A window that dropped off the network never answers the close, and
+      // waiting for it would hold the shutdown for half a minute.
+      const drop = setTimeout(() => {
+        for (const client of sockets.clients) client.terminate()
+        http.closeAllConnections()
+      }, closeGraceMs)
+      try {
+        await new Promise<void>((done) => sockets.close(() => done()))
+        await new Promise<void>((done) => http.close(() => done()))
+      } finally { clearTimeout(drop) }
     },
   }
 }

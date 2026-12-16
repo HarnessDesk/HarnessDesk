@@ -2462,6 +2462,27 @@ the settings and window Codex reports back, not the values the draft expected.
 Which pages actually carry anything varies by runtime, and the audit of that —
 along with what Settings still does not do — is recorded with the audit.
 
+### Machines
+
+Settings › Machines lists **This Mac** first. **Add machine** takes a name and
+the SSH alias or destination, with an optional port. **Check connection**
+reports whether the host can be reached before **Save machine** becomes
+available. A host that answers reads **Ready**. A saved row shows
+**Connected** while its window is open, otherwise **Not connected**, **Host
+not running**, **Host not installed**, or **Different version**. A connection
+that drops shows **Reconnecting…** while the window tries again.
+
+**Open** uses an existing connection or opens the machine's desk in its own
+window. An installed host that is stopped offers **Start** instead. A missing
+host shows an install command to copy after you extract the archive yourself.
+If SSH cannot verify the host or sign in, connect once in Terminal using the
+command shown, then try again. Use a matching release if versions differ.
+**Remove** asks first and closes the connection. It leaves work and data on
+the other machine. See [Machines setup](machines.md).
+
+The settings specimens are at `preview.html?machines&theme=light` and
+`preview.html?machines&theme=dark`.
+
 ## What the desk observed
 
 **On a card.** A room's board draws one compact observation status in each card's foot.

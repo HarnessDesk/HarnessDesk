@@ -705,6 +705,32 @@ when it is this server's HTTP origin or one explicitly supplied through
 token gates. The packaged window, development window and native rigs load
 the server's own origin; the UI's standalone dev server has no host proxy.
 
+A Machines window runs the same host and UI on the other machine. The
+background entry point takes a SQLite write lock for its data directory and
+publishes its loopback port, version, wire version and launch token in an
+owner-only state file after startup. An authenticated loopback control request
+proves the state is live and lets the local launcher ask the process to stop.
+The OS releases the lock if the host exits unexpectedly.
+
+The desktop main process reads status through the system SSH client and
+checks both versions before opening a forward. The forward uses a Unix
+socket in a private directory on this Mac. A loopback HTTP listener assigns
+the window a stable origin and accepts WebSocket upgrades from that exact
+origin. It translates Host and Origin to the remote server's own loopback
+origin so the existing server checks still run. Reconnecting replaces the
+forward under the same listener. A host restart also reloads the window with
+the new launch token. Closing the window ends the forward.
+
+The Machines window has a fresh in-memory session partition, no preload, no
+Node integration and no webview. Its session restricts network requests to
+the tunnel, denies device and browser permissions, and cancels downloads.
+The normal browser fallback handles the missing bridge. The remote host
+uses its own filesystem, Git, terminal and agent processes. Background mode
+has no desktop keystore, native computer controls, simulator controls, or
+Mobile listener. The managed host adapter refuses writes that require a
+credential cipher.
+
+
 Managed chat roots are host-owned in-memory state. `app/state/get` and
 `app/state/set` include a `chatsFolderRootsSnapshot` with an opaque StateStore
 lifetime epoch and monotonic revision; `chats/rootsChanged` broadcasts only that

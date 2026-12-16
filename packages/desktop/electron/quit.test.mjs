@@ -10,7 +10,7 @@ const handler = `${source.slice(source.indexOf('const disposeAndQuit = async () 
 globalThis.quit = disposeAndQuit`
 const run = sandbox => { sandbox.finisher = null; vm.runInNewContext(handler, sandbox); return sandbox.quit }
 
-for (const failing of ['client door', 'server', 'host', 'extensions', 'log flush', 'tray']) {
+for (const failing of ['machines', 'client door', 'server', 'host', 'extensions', 'log flush', 'tray']) {
   test(`quit finishes without a rejected handler when ${failing} fails`, async () => {
     const calls = [], failures = []
     const step = name => () => {
@@ -19,6 +19,7 @@ for (const failing of ['client door', 'server', 'host', 'extensions', 'log flush
     }
     const sandbox = {
       app: { quit: step('quit') },
+      machines: { close: step('machines') },
       clientDoor: { close: step('client door') },
       running: { close: step('server') }, host: { dispose: step('host') },
       extensions: { dispose: step('extensions') }, tray: { destroy: step('tray') },
@@ -26,7 +27,7 @@ for (const failing of ['client door', 'server', 'host', 'extensions', 'log flush
     }
     const quit = run(sandbox)
     await assert.doesNotReject(() => quit())
-    assert.deepEqual(calls, ['client door', 'server', 'host', 'extensions', 'tray', 'log flush', 'quit'])
+    assert.deepEqual(calls, ['machines', 'client door', 'server', 'host', 'extensions', 'tray', 'log flush', 'quit'])
     assert.equal(failures.length, 1)
     assert.match(failures[0].message, new RegExp(failing))
     assert.match(failures[0].detail.error, /failed: unsaved history/)
@@ -43,6 +44,7 @@ test('quit waits for host drain before disposing extensions and quitting', async
   const hostDrain = new Promise(resolve => { releaseHostDrain = resolve })
   const sandbox = {
     app: { quit: () => calls.push('quit') },
+    machines: { close: () => calls.push('machines') },
     clientDoor: { close: () => calls.push('client door') },
     running: { close: () => calls.push('server') },
     host: { dispose: () => { calls.push('host'); enteredHostDrain(); return hostDrain } },
@@ -52,11 +54,11 @@ test('quit waits for host drain before disposing extensions and quitting', async
   }
   const quitting = run(sandbox)()
   await hostDrainEntered
-  assert.deepEqual(calls, ['client door', 'server', 'host'])
+  assert.deepEqual(calls, ['machines', 'client door', 'server', 'host'])
 
   releaseHostDrain()
   await quitting
-  assert.deepEqual(calls, ['client door', 'server', 'host', 'extensions', 'tray', 'log flush', 'quit'])
+  assert.deepEqual(calls, ['machines', 'client door', 'server', 'host', 'extensions', 'tray', 'log flush', 'quit'])
 })
 
 
@@ -64,6 +66,7 @@ test('flush includes a tray shutdown failure before the app quits', async () => 
   const entries = [], flushed = []
   const sandbox = {
     app: { quit() {} },
+    machines: { close() {} },
     clientDoor: null, running: { close() {} }, host: null, extensions: null,
     tray: { destroy() { throw new Error('Tray unavailable') } },
     logger: { error(message) { entries.push(message) }, flush() { flushed.push(...entries) } },
