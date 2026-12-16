@@ -1,4 +1,4 @@
-import type { GitRefsSummary } from '@harnessdesk/protocol'
+import { mergeBranchFor, type GitRefsSummary } from '@harnessdesk/protocol'
 
 /**
  * Where a person's merge answer merges: the branch checked out in the Team's
@@ -14,13 +14,9 @@ export interface MergeDestination {
   readonly checkedOut: boolean
 }
 
-const BASE_NAMES = ['main', 'master', 'trunk', 'development', 'develop'] as const
-
 export const personMergeDestination = (refs: GitRefsSummary, attemptBranch: string | null | undefined): MergeDestination | null => {
-  if (refs.branch && refs.branch !== attemptBranch) return { branch: refs.branch, checkedOut: true }
-  const local = new Set(refs.branches.map(branch => branch.name))
-  const base = BASE_NAMES.find(name => local.has(name) && name !== attemptBranch && name !== refs.branch)
-  return base ? { branch: base, checkedOut: false } : null
+  const branch = mergeBranchFor(refs.branch, refs.branches.map(one => one.name), attemptBranch)
+  return branch === null ? null : { branch, checkedOut: branch === refs.branch }
 }
 
 /**

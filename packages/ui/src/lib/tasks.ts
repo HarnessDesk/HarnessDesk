@@ -18,6 +18,11 @@ export const splitTasks = (tasks: readonly BackgroundTask[]): TaskSplit => ({
   finished: tasks.filter(isFinishedTask),
 })
 
+export const backgroundFailureLabel = (tasks: readonly BackgroundTask[]): string | null => {
+  const count = tasks.filter(task => task.state === 'failed').length
+  return count === 0 ? null : count === 1 ? 'Background task failed' : `${count} background tasks failed`
+}
+
 /**
  * The panel's count line: "1 running · 2 finished". Only the halves that are
  * non-zero, so an idle panel does not read "0 running" about nothing.

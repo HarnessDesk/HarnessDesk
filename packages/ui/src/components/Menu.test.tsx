@@ -961,3 +961,17 @@ it('an empty contextual menu states that no actions apply and still dismisses wi
   key(menu,'Escape'); await frame()
   expect(document.querySelector('[role="menu"]')).toBeNull()
 })
+
+it('focuses the checked radio item when a Popover menu is opened by the keyboard', async () => {
+  act(() => root.render(<Popover label="Choose size">{close => <Menu close={close}>
+    <MenuItem label="Small" selected={false} onSelect={close} />
+    <MenuItem label="Default" selected onSelect={close} />
+    <MenuItem label="Large" selected={false} onSelect={close} />
+  </Menu>}</Popover>))
+  const trigger = row('Choose size')
+  trigger.focus()
+  // The native click dispatched by keyboard activation has no click count.
+  click(trigger)
+  await frame()
+  expect(document.activeElement).toBe(row('Default'))
+})

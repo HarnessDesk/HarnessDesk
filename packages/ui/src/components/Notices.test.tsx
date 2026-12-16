@@ -218,6 +218,8 @@ it('keeps the verified active warning when an unrelated report is stale', () => 
   const other = { ...racing('b'), fetchedAt: active.fetchedAt - 120_000 }
   mount({ usage: [active, other], carryOnPolicy: { onLimit: 'stop', otherAgents: false } })
   expect(container.textContent).toContain('will run out before it refills')
+  expect(container.textContent).toContain('% left')
+  expect(container.textContent).toContain('View quota')
 })
 
 it('does not assert fallback limits without Host time', () => {

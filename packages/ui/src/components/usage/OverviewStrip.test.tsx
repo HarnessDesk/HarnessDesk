@@ -208,6 +208,8 @@ describe('OverviewStrip during a first read of the transcripts', () => {
     )
     const text = host.textContent ?? ''
     expect(text).toContain('Reading transcripts… 3 of 40 files')
+    expect(host.querySelectorAll('[data-slot="stat"]')).toHaveLength(4)
+    expect(host.querySelector('button[title^="Turns"]')?.textContent).toContain('—')
     expect(text).not.toContain('for the first time')
   })
 

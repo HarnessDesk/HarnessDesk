@@ -18,6 +18,8 @@ export interface FlowCanvasNode<Data extends FlowCanvasStep = FlowCanvasStep> {
   readonly state?: FlowStepState | 'failed' | 'skipped'
   /** A Run can supply its own state, duration, faces or doing line here. */
   readonly stateSlot?: ReactNode
+  /** The step keeps a line of its own under its card; route words stay clear of it. */
+  readonly lineBelow?: boolean
 }
 export interface FlowCanvasEdge {
   readonly id: string
@@ -50,6 +52,11 @@ export interface FlowCanvasProps<Data extends FlowCanvasStep = FlowCanvasStep> {
   readonly readOnly?: boolean
   /** A still poster: no selection, panning or zooming; page gestures pass through. */
   readonly inert?: boolean
+  /**
+   * False keeps a drawing that only illustrates what a form beside it sets out of the Tab order: its steps, links,
+   * tools and attribution answer the pointer, and the keyboard goes from the form's last setting to its next one.
+   */
+  readonly tabStops?: boolean
   /** The ordered shape editor can arrange existing steps, but cannot change the graph. */
   readonly positionOnly?: boolean
   /** Posters keep the plan and attribution, without navigation tools or a minimap. */

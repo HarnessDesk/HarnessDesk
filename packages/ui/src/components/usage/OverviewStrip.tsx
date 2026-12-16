@@ -19,7 +19,7 @@ import { cycleStartFromLanes, paidSummary, periodBounds } from '../../lib/paid'
 import { ledgerCountedSoFar, countingProgress, windowMeasure, type ChartMetric } from '../../lib/ledger'
 import { formatTokens } from '../../lib/context-usage'
 import { costBasisShort, costBasisWords, formatMoney, provenanceLabel } from '../../lib/usage'
-import { Button, DashboardOverviewStats, Chip, Delta, Text } from '../../design'
+import { Button, DashboardOverviewStats, Delta, Text } from '../../design'
 
 /** Which day-series the toggle picks — see `ChartMetric`. */
 export type StripMetric = Exclude<ChartMetric, 'cost'> | 'value'
@@ -121,6 +121,7 @@ export const OverviewStrip = ({
   }, [ledger, turnsCoverage])
   const tokensCoverage = useMemo(() => tokenCoverage(ledger), [ledger])
   const cacheHit = cacheHitRate(ledger?.totals)
+  const tokenSplit = tokenSplitCaption(ledger?.totals)
   // The basis in Spend's and Activity's words on hover; a word of it beside the figure, so the total never stands
   // beside Paid as if it were billed.
   const valuePricing = ledger ? costBasisWords(ledger.provenance) ?? provenanceLabel(ledger).replace(/^./, (letter) => letter.toLowerCase()) : null
@@ -180,14 +181,14 @@ export const OverviewStrip = ({
     // stalled, and nobody could tell it would not happen every time. With no
     // report yet nothing says which read this is, so it claims nothing.
     const first = ledger !== null && ledger.scannedAt === null
-    const pending = (id: 'value' | 'tokens', label: string) => ({ id, label, value: '—',
+    const pending = (id: StripMetric, label: string) => ({ id, label, value: '—',
       caption: <Text role="meta">{first ? 'Reading transcripts for the first time…' : 'Reading transcripts…'}{progress && progress.filesTotal > 0 ? ` ${progress.filesDone.toLocaleString()} of ${progress.filesTotal.toLocaleString()} files` : ''}</Text>,
       title: `${label} — still reading the transcripts; the last ${range} days show as soon as they are read, newest first${first ? '. Only this first read takes long: after it, only what is new is read' : ''}`,
       selected: metric === id, run: () => onMetricChange(id) })
     return <DashboardOverviewStats paid={{
       value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
       caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
-    }} measures={[pending('value', 'Usage cost'), pending('tokens', 'Tokens')]} />
+    }} measures={[pending('value', 'Usage cost'), pending('turns', 'Turns'), pending('tokens', 'Tokens')]} />
   }
 
   const measures = [
@@ -197,19 +198,22 @@ export const OverviewStrip = ({
       trend:valueChange !== null ? <Delta value={Math.round(valueChange)} better="down" tone="neutral" /> : undefined,
       title:valuePricing ? `Usage cost (${valuePricing}). Switch the chart below to cost per day` : 'Usage cost. Switch the chart below to cost per day',
       selected:metric === 'value',run:()=>onMetricChange('value')},
-    ...(currentTurns !== null || turnsCoverage.known > 0 ? [{id:'turns',label:'Turns',value:(turnsCoverage.partial ? knownTurns : currentTurns)?.toLocaleString() ?? '—',
+    ...(counting || currentTurns !== null || turnsCoverage.known > 0 ? [{id:'turns',label:'Turns',value:(turnsCoverage.partial ? knownTurns : currentTurns)?.toLocaleString() ?? '—',
       caption:turnsCoverage.partial ? `known for ${turnsCoverage.known} of ${turnsCoverage.total} runtimes` : perTurn !== null ? `${formatMoney(perTurn,currentPaid.currency ?? 'USD')} paid a turn` : '',
       trend:!turnsCoverage.partial && turnsChange !== null ? <Delta value={Math.round(turnsChange)} better="down" tone="neutral" /> : undefined,
       title:'Turns — switch the chart below to turns per day',selected:metric === 'turns',run:()=>onMetricChange('turns')}] : []),
     {id:'tokens',label:'Tokens',value:currentTokens !== null ? formatTokens(currentTokens) : '—',
-      caption:tokensCoverage.partial ? `known for ${tokensCoverage.known} of ${tokensCoverage.total} runtimes` : tokenSplitCaption(ledger?.totals) ?? '',
-      trend:<>{cacheHit !== null && <Chip size="sm" tone="neutral">{percentWords(cacheHit)} cached</Chip>}{tokensChange !== null && <Delta value={Math.round(tokensChange)} better="down" tone="neutral" />}</>,
-      title:`Tokens${tokenCountsWords(ledger?.totals)} — switch the chart below to tokens per day`,selected:metric === 'tokens',run:()=>onMetricChange('tokens')},
+      caption:ledger?.accounting === 'unreported' ? 'Tokens not reported'
+        : ledger?.accounting === 'partial' ? 'Known subtotal'
+          : tokensCoverage.partial ? `known for ${tokensCoverage.known} of ${tokensCoverage.total} runtimes` : undefined,
+      captionParts: ledger?.accounting === undefined && !tokensCoverage.partial ? tokenSplit?.split(' · ') : undefined,
+      trend:tokensChange !== null ? <Delta value={Math.round(tokensChange)} better="down" tone="neutral" /> : undefined,
+      title:`Tokens${ledger?.accounting === 'unreported' ? ' not reported' : tokenCountsWords(ledger?.totals)}${cacheHit === null ? '' : `. ${percentWords(cacheHit)} of input came from cache`} — switch the chart below to tokens per day`,selected:metric === 'tokens',run:()=>onMetricChange('tokens')},
   ]
   return <DashboardOverviewStats paid={{
     value:currentPaid.amount === null ? '—' : formatMoney(currentPaid.amount, currentPaid.currency ?? 'USD'),
     caption:currentPaid.amount === null ? <CaptionLink onClick={linkFor(reports[0]?.runtime)}>Set plan prices</CaptionLink> : paidCaption,
-  }} measures={counting ? measures.map(measure => ({ ...measure, trend: undefined,
+  }} measures={counting ? measures.map(measure => ({ ...measure, trend: undefined, captionParts: undefined,
     ...(measure.value === '—' ? {} : { qualifier: 'so far' }),
     caption: <Text role="meta">{countingProgress(progress) ?? 'Still counting'}</Text>,
     title: `${measure.label} so far — still reading the transcripts, newest first; the figure grows until the last ${range} days are read` })) : measures} />
@@ -225,7 +229,7 @@ const tokenCountsWords = (totals: LedgerReport['totals']): string => {
 /** A caption's own actionable half — plain text everywhere else, an inline link only where it does something. */
 const CaptionLink = ({ onClick, children }: { onClick?: () => void; children: ReactNode }) =>
   onClick ? (
-    <Button variant="link" size="content-min" onClick={onClick}>
+    <Button variant="link" size="inline-link" onClick={onClick}>
       {children}
     </Button>
   ) : (

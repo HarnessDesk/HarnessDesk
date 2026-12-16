@@ -407,8 +407,8 @@ export const TEAM_START_POLICIES = {
         },
         "then": {
           "role": "referee",
-          "title": "Approve publishing the reviewed change",
-          "detail": "Review and approve publishing revision {{evidence.review.short}} on {{evidence.review.branch}}. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge."
+          "title": "Merge the reviewed change into {{merge.into}}",
+          "detail": "Merge revision {{evidence.review.short}} on {{evidence.review.branch}} into {{merge.into}}, or drop it. Findings still open: {{findings.open}}. Nothing leaves this computer, and no agent in this Team may merge it."
         }
       }
     ],
@@ -421,7 +421,7 @@ export const TEAM_START_POLICIES = {
     "seed": {
       "role": "writer",
       "title": "{{work}}",
-      "detail": "Commit the finished work on your own branch and hand over its branch and revision for review. Do not push or open a pull request."
+      "detail": "Commit the finished work with commit_work on the branch your checkout is on, and hand over that branch and revision for review. Do not create or switch branches, push, or open a pull request."
     },
     "messaging": "board-only",
     "wait": 240,

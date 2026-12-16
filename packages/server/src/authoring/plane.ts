@@ -850,10 +850,11 @@ export class AuthoringPlane {
    * what a save would actually write. Never throws: a policy that would not
    * read back exactly as itself (`writeShape`'s own round-trip check) comes
    * back as an issue, with the source empty rather than a guess at one.
+   * Over an existing file, only the lines the policy changes are rewritten.
    */
-  async renderShape(policy: FlowPolicy): Promise<{ readonly source: string; readonly issues: readonly AuthoringIssue[] }> {
+  async renderShape(policy: FlowPolicy, over?: string): Promise<{ readonly source: string; readonly issues: readonly AuthoringIssue[] }> {
     try {
-      return { source: writeShape(policy), issues: [] }
+      return { source: writeShape(policy, over), issues: [] }
     } catch (error) {
       return { source: '', issues: [error instanceof ShapeUnreadable ? unreadableIssue(error) : issue('file', error instanceof Error ? error.message : String(error), 'Change the value that could not be written exactly.')] }
     }

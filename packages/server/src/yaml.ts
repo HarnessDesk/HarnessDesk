@@ -49,7 +49,7 @@ export class YamlError extends Error {
 }
 
 /** Where a `#` turns into a comment: at the start, or after a space, outside quotes. */
-const stripComment = (text: string): string => {
+export const stripComment = (text: string): string => {
   let quote: string | null = null
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i] as string

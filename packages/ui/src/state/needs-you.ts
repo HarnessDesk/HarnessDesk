@@ -30,11 +30,11 @@ export const answerStep = (
  * answer through them. An approval is answered through the store call the
  * docked card makes, so whichever door answers first wins as it does today.
  */
-export const useNeedsYouAnswers = ({ room, execution, cards, openBoard }: {
+export const useNeedsYouAnswers = ({ room, execution, cards, pickAttempt }: {
   room: string
   execution: FlowExecution | null
   cards: readonly Intent[]
-  openBoard: () => void
+  pickAttempt: (card: number) => void
 }): NeedsYouAnswers => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -65,6 +65,6 @@ export const useNeedsYouAnswers = ({ room, execution, cards, openBoard }: {
         return result.ok ? other : [...other, { key, approval, choiceId, message: result.message }]
       })
     },
-    openBoard,
-  }), [store, snapshot.approvals, snapshot.runtimes, room, execution, cards, openBoard, refusals])
+    pickAttempt,
+  }), [store, snapshot.approvals, snapshot.runtimes, room, execution, cards, pickAttempt, refusals])
 }

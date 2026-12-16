@@ -56,6 +56,7 @@ import {
   Maximize2,
   MessageCircleQuestionMark,
   MessageSquare,
+  MessageSquareMore,
   MessageSquarePlus,
   Plus,
   RefreshCw,
@@ -115,7 +116,6 @@ import {
   LayoutGrid,
   LayoutPanelLeft,
   ListPlus,
-  CornerDownRight,
   FastForward,
   ListTodo,
   KeyRound,
@@ -278,7 +278,7 @@ export const HandoffIcon = icon(Forward, 'HandoffIcon')
 /** A message written while the agent was busy, waiting for its turn. */
 export const QueueIcon = icon(ListPlus, 'QueueIcon')
 /** A message added to the turn that is running, not queued behind it. */
-export const SteerIcon = icon(CornerDownRight, 'SteerIcon')
+export const AddToTurnIcon = icon(MessageSquareMore, 'AddToTurnIcon')
 /** How fast a model is served — its faster, dearer lane. */
 export const SpeedIcon = icon(FastForward, 'SpeedIcon')
 /** Move a queued message earlier or later. Ordering, never navigation. */

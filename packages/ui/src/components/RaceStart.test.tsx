@@ -79,9 +79,22 @@ const mountRace = async () => {
     expect(starts[0]![1]).toMatchObject({ root: '/repo', token: 'fresh-preview', vars: { task: 'Fix the cart total' }, source })
     expect(open).toHaveBeenCalledExactlyOnceWith('race-team')
     expect(close).toHaveBeenCalledOnce()
+    // A start is not a cancel: the composer is not handed the draft back.
+    expect(close).toHaveBeenCalledWith()
   }
-  return { chosen, chooseJudge, configureJudge, startTeam }
+  const cancel = async () => {
+    const button = [...document.querySelectorAll('button')].find(one => one.textContent === 'Cancel')!
+    await act(async () => button.click())
+    expect(close).toHaveBeenCalledExactlyOnceWith(true)
+  }
+  return { chosen, chooseJudge, configureJudge, startTeam, cancel }
 }
+
+// UX round 12-15: a cancel says so, and the app gives the composer its /race draft back.
+it('closes as cancelled when the person cancels the /race dialog', async () => {
+  const race = await mountRace()
+  await race.cancel()
+})
 
 it('takes /race through New Team with its task and ordinary preview token, then opens the Team', async () => {
   const race = await mountRace()

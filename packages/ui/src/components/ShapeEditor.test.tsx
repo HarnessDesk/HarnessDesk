@@ -215,7 +215,9 @@ it('adding an Agent, a check and a person step, then a rule, renders through the
 
   const renders = spy.mock.calls.filter((call) => call[0] === 'authoring/shape/render')
   expect(renders.length).toBeGreaterThan(0)
-  const last = renders.at(-1)![1] as { policy: FlowPolicy }
+  const last = renders.at(-1)![1] as { policy: FlowPolicy; over?: string }
+  // The file being edited goes with the edit, so the host rewrites only the lines it changes.
+  expect((JSON.parse(last.over!) as FlowPolicy).roles.map((role) => role.id)).toEqual(last.policy.roles.map((role) => role.id))
   // Every step kind landed on the one policy object, and a rule was added —
   // exactly what the ordered editor is for, with no engine special case.
   const kinds = last.policy.roles.map((role) => role.kind).sort()
@@ -942,15 +944,21 @@ it('offers the same editor as a page with canvas tools and a current-source New 
   expect(document.querySelector('[role="dialog"][aria-label="Dry run"]')).not.toBeNull()
 })
 
-it('saving a built-in Flow creates a writable copy without asserting the built-in digest', async () => {
+it('saving a built-in Flow creates a named, writable copy without asserting the built-in digest', async () => {
   const store = new AppStore('ws://localhost:0/')
   const spy = fakeHost(store)
   const policy: FlowPolicy = { version: 2, name: 'Review', inputs: [], messaging: 'board-only', wait: 240, roles: [{ id: 'review', kind: 'person', outcomes: ['done'] }], rules: [], seed: { role: 'review', title: 'Review' } }
   act(() => root.render(<StoreProvider store={store}><DestinationPageScope owner="flows" active><ShapeEditor root="/repo" context={{ kind: 'project', root: '/repo' }} presentation="page" document={{ target: { kind: 'flow', root: '/repo', origin: 'builtin', id: 'review' }, source: JSON.stringify(policy), digest: 'builtin-digest', exists: true, writable: false, displayPath: 'Built in', issues: [] }} onClose={vi.fn()} onStarted={vi.fn()} /></DestinationPageScope></StoreProvider>))
   await settle()
-  act(() => button('Save…').click())
+  // Nothing is saved yet: the page says so, and says what saving does.
+  expect(document.querySelector('[aria-label="Flow actions"] [title]')?.textContent).toBe('Built in')
+  expect(document.body.textContent).toContain('Saving makes your own copy')
+  act(() => button('Save a copy…').click())
   await settle()
-  expect(spy.mock.calls.find(call => call[0] === 'authoring/save/preview')?.[1]).toEqual(expect.objectContaining({ expected: null, target: { kind: 'flow', root: '/repo', origin: 'user', id: 'review' } }))
+  expect(document.querySelector<HTMLInputElement>('[role="dialog"] input')?.value).toBe('Review (copy)')
+  const asked = spy.mock.calls.find(call => call[0] === 'authoring/save/preview')?.[1] as { source: string }
+  expect(asked).toEqual(expect.objectContaining({ expected: null, target: { kind: 'flow', root: '/repo', origin: 'user', id: 'review-copy' } }))
+  expect((JSON.parse(asked.source) as FlowPolicy).name).toBe('Review (copy)')
 })
 
 it('closes page-owned save and dry-run dialogs when another destination becomes active', async () => {
@@ -1073,7 +1081,7 @@ it('refuses an unseen post-save file revision as an overwrite or Delete target u
 it('an older save readback cannot replace the document adopted by a newer duplicate', async () => {
   const fixture = savedPageFixture()
   let first!: (document: AuthoringDocument) => void
-  const copy: AuthoringDocument = { ...fixture.document, target: { kind: 'flow', root: '/repo', origin: 'project', id: 'race-copy' }, digest: 'copy', displayPath: '.harnessdesk/flows/race-copy.yml' }
+  const copy: AuthoringDocument = { ...fixture.document, source: JSON.stringify({ ...fixture.policy, name: 'Race (copy)' }), target: { kind: 'flow', root: '/repo', origin: 'project', id: 'race-copy' }, digest: 'copy', displayPath: '.harnessdesk/flows/race-copy.yml' }
   vi.spyOn(fixture.store, 'readAuthoring').mockImplementationOnce(() => new Promise(resolve => { first = resolve })).mockResolvedValueOnce(copy)
   fixture.mount()
   await settle()
@@ -1220,4 +1228,58 @@ it('draws the dialog’s Rules head as the legend of its own group, declared as 
 
   // What the editor says it is: a dialog group is a label by the headings rule.
   expect(levelsAsked.get('Rules')).toBe('label')
+})
+
+it('opening a saved Flow shows it being read under its own name — never a blank New Flow that says Saved', async () => {
+  const policy: FlowPolicy = { version: 2, name: 'Write and review', inputs: [], roles: [{ id: 'review', kind: 'person', outcomes: ['done'] }], rules: [], seed: { role: 'review', title: 'Review' }, messaging: 'board-only', wait: 240 }
+  const source = 'version: 2\nname: Write and review\n'
+  const saved: AuthoringDocument = { target: { kind: 'flow', root: '/repo', origin: 'builtin', id: 'fix-and-review' }, source, digest: 'd', displayPath: 'Built in', exists: true, writable: false, issues: [] }
+  const store = new AppStore('ws://localhost:0/')
+  let answer!: (preview: FrontDoorPreview) => void
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
+    if (method === 'agent/list') return []
+    if (method === 'authoring/start/preview') return new Promise<FrontDoorPreview>(resolve => { answer = resolve })
+    return null
+  }) as never)
+  act(() => root.render(<StoreProvider store={store}><TopBarProvider><DestinationPageScope owner="flows" active><TopBarOutlet owner="flows" fallback={{ place: 'Flows', more: () => null }} /><ShapeEditor root="/repo" context={{ kind: 'project', root: '/repo' }} presentation="page" document={saved} onClose={vi.fn()} onStarted={vi.fn()} /></DestinationPageScope></TopBarProvider></StoreProvider>))
+  await settle()
+  expect(document.body.textContent).not.toContain('New Flow')
+  expect([...document.querySelectorAll('[role="status"]')].some(one => one.textContent === 'Reading Write and review…')).toBe(true)
+  const chip = () => document.querySelector('[aria-label="Flow actions"] [title]')?.textContent
+  expect(chip()).toBe('Reading…')
+  expect(button('Save a copy…').disabled).toBe(true)
+  await act(async () => answer(previewFor(policy, { source })))
+  expect(document.body.textContent).not.toContain('Reading Write and review…')
+  expect(chip()).not.toBe('Reading…')
+})
+
+it('the page’s Steps view is a list of what each step does, with one form — the selected step’s, in the rail', async () => {
+  const policy: FlowPolicy = {
+    version: 2, name: 'Write and review', inputs: [{ id: 'work', label: 'Task' }], messaging: 'board-only', wait: 240,
+    roles: [
+      { id: 'writer', kind: 'agent', uses: ['reviewer'], seats: [], isolate: false, grant: 'edit', independentOf: [] },
+      { id: 'referee', kind: 'person', outcomes: ['merged', 'dropped'] },
+    ],
+    rules: [{ id: 'fix-again', on: 'referee', then: { role: 'writer', title: 'Answer the reviews', detail: 'Answer every finding.' } }],
+    seed: { role: 'writer', title: '{{work}}', detail: 'Commit the finished work.' },
+  }
+  const store = new AppStore('ws://localhost:0/')
+  fakeHost(store)
+  act(() => root.render(<StoreProvider store={store}><DestinationPageScope owner="flows" active><ShapeEditor root="/repo" context={{ kind: 'project', root: '/repo' }} presentation="page" initialSource={JSON.stringify(policy)} onClose={vi.fn()} onStarted={vi.fn()} /></DestinationPageScope></StoreProvider>))
+  await settle()
+  act(() => button('Steps').click())
+  await settle()
+  const list = document.querySelector('[role="radiogroup"][aria-label="Steps"]')!
+  const rows = [...list.querySelectorAll('[role="radio"]')]
+  expect(rows.map(one => one.textContent)).toEqual(['1. writerAgent · Reviewer · Task', '2. refereePerson · reports merged, dropped'])
+  // The form is drawn once, in the rail: never a copy of it in the list as well.
+  expect([...document.querySelectorAll('label')].filter(one => one.textContent === 'Step name')).toHaveLength(1)
+  const asked = document.querySelector('section[aria-label="What writer is asked to do"]')!
+  expect(asked.textContent).toContain('Task')
+  expect(asked.textContent).toContain('When the Flow starts · Commit the finished work.')
+  expect(asked.textContent).toContain('After referee · Answer every finding.')
+  act(() => (rows[1] as HTMLElement).click())
+  await settle()
+  expect(rows[1]!.getAttribute('aria-checked')).toBe('true')
+  expect(document.querySelector('[aria-label="Kind for referee"]')).not.toBeNull()
 })

@@ -156,11 +156,19 @@ it('keeps the worktree and team chooser explanations on hover', async () => {
   expect(team.getAttribute('title')).toBe('Choose a shape this project ships')
 })
 
+// UX round 12-15: a command's description is cut to fit its row, and hover gave nothing more.
+it('gives a command its whole description on hover', async () => {
+  await mount({ workspace: { path: '/repo/storefront', git: { branch: 'main' } } as AppSnapshot['workspace'] })
+  type('/race')
+  const row = [...palette().querySelectorAll<HTMLElement>('[role="option"]')].find(one => one.querySelector('[data-palette-result-title]')?.textContent === '/race')!
+  expect(row.getAttribute('title')).toBe('Open Side by side: two attempts at one task, with agents you choose there')
+})
+
 it('filters by type and presents session titles before their secondary agent and project', async () => {
   await mount()
   const panel = palette()
   expect([...panel.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual([
-    'All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Commands',
+    'All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Files', 'Commands',
   ])
   type('flaky')
   const sessionTab = [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === 'Sessions')

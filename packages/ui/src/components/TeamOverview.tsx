@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Button, Card, Chip, DisclosureChevron, EmptyState, Section, SectionBody,
   IconTile, MiddleTruncate, ListRow, ListRows, Page, Table, TableBody, TableCell,
-  TableHead, TableHeader, TableRow, Text,
+  TableHead, TableHeader, TableRow, Text, ReadingMeasure,
 } from '../design'
 import { useNarrowLayout } from '../lib/use-narrow-layout'
 import { elapsedSince } from '../lib/clock'
@@ -138,9 +138,16 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
     : row.kind === 'stranded' ? onBoardCard ? () => onBoardCard(row.card) : onBoard
     : row.kind === 'findings' || row.kind === 'publication' ? onFindings
       : row.kind === 'board' ? onBoard : onRun
+  const wrapRow = (uncheckedDone > 0 || wrapAction) && <ListRow endInset={compact ? 'none' : undefined}
+    data-unchecked-done={uncheckedDone > 0 ? '' : undefined}
+    title={uncheckedDone > 0 ? <Text role="meta">{uncheckedDone} {uncheckedDone === 1 ? 'card' : 'cards'} finished without a check</Text> : null}
+    trail={<>
+      {uncheckedDone > 0 && onBoard && <Button variant="link" size="inline-link" onClick={onBoard}>Open Board</Button>}
+      {wrapAction && <Button variant="outline" onClick={wrapAction}>Wrap</Button>}
+    </>} />
   return (
     <div data-slot="team-overview" data-layout={narrow === null ? 'unmeasured' : narrow ? 'narrow' : 'table'} className={compact ? undefined : "min-w-0 overflow-y-auto"}>
-      <Page width="wide" gutter={compact ? "none" : "page"}>
+      <Page width={compact ? "canvas" : "wide"} gutter={compact ? "none" : "page"}>
         {compact && pendingRequests === 0 && <section aria-label="Run">{statusLine?.(now, !reasonInWait && !timeline?.header.end)}</section>}
         {!compact && run && (
           <Card spacing="compact">
@@ -191,12 +198,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
             </ListRows>
           </Section>
         )}
-        {(uncheckedDone > 0 || wrapAction) && <ListRow data-unchecked-done={uncheckedDone > 0 ? '' : undefined}
-          title={uncheckedDone > 0 ? <Text role="meta">{uncheckedDone} {uncheckedDone === 1 ? 'card' : 'cards'} finished without a check</Text> : null}
-          trail={<>
-            {uncheckedDone > 0 && onBoard && <Button variant="link" size="inline-link" onClick={onBoard}>Open Board</Button>}
-            {wrapAction && <Button variant="outline" onClick={wrapAction}>Wrap</Button>}
-          </>} />}
+        {wrapRow && (compact ? <ReadingMeasure align="start">{wrapRow}</ReadingMeasure> : wrapRow)}
         {!compact && <Section level="heading" ref={box} title={`Agents · ${model.seats.length}`} aria-label="Seats" inset="row" className="mt-0"
           action={done.length > 0 && <Button variant="outline" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             <DisclosureChevron open={expanded} />{done.length} done

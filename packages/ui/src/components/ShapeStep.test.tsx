@@ -70,6 +70,24 @@ it('an existing seat’s model and effort are kept and shown, never dropped by t
   expect(document.body.textContent).toContain('high')
 })
 
+it('a runtime that cannot hold the step’s access says so in the picker and cannot be added', async () => {
+  const onChange = vi.fn()
+  const runtimes = [
+    { id: 'codex', presentation: { name: 'Codex' }, ceilings: { read: {}, edit: {} } } as unknown as RuntimeInfo,
+    { id: 'cursor', presentation: { name: 'Cursor' }, ceilings: {} } as unknown as RuntimeInfo,
+  ]
+  act(() => root.render(<ShapeStep role={ROLE()} agents={[]} runtimes={runtimes} onChange={onChange} />))
+  act(() => menuButton('Add a seat').click())
+  await settle()
+  const refused = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent?.startsWith('Cursor'))!
+  expect(refused.getAttribute('aria-disabled')).toBe('true')
+  expect(refused.textContent).toContain('Cannot enforce read-only access')
+  act(() => refused.click())
+  await settle()
+  expect(onChange).not.toHaveBeenCalled()
+  expect(menuItem('Codex').getAttribute('aria-disabled')).not.toBe('true')
+})
+
 it('adding a seat keeps the existing seat and its model, never replacing the list', async () => {
   const onChange = render(ROLE({ seats: [{ runtime: 'codex', model: 'gpt-5.6', effort: 'high' }] }))
   act(() => menuButton('Add a seat').click())

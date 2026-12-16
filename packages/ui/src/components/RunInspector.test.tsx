@@ -500,7 +500,7 @@ it.each(['person', 'check'] as const)('offers to abandon an unfinished %s card f
 it('answers a person’s step from its inspector with the words its role declares', async () => {
   const fixture = runFixture('person')
   const onAnswer = vi.fn().mockResolvedValue(undefined)
-  const view = render({ input: fixture, selectedRow: 'person-4-4', onAnswer, onOpenBoard: () => {} })
+  const view = render({ input: fixture, selectedRow: 'person-4-4', onAnswer, onPickAttempt: () => {} })
   try {
     expect(view.container.textContent).toContain('Answer the review')
     expect(view.container.textContent).toContain('Approved finishes the Run.')
@@ -510,26 +510,60 @@ it('answers a person’s step from its inspector with the words its role declare
     expect(onAnswer).toHaveBeenCalledWith(4, 'approved', '')
   } finally { view.close() }
 })
+it('pins a person’s answer, note and Abandon below what they are answering, so a long proposal scrolls above them', () => {
+  const fixture = runFixture('person')
+  const long = 'Plan: one importer, one parser, and a fixture for each.'
+  const input = { ...fixture, cards: fixture.cards.map(card => card.id === 4 ? { ...card, dependsOn: [3] } : card.id === 3 ? { ...card, handoff: long } : card) }
+  const view = render({ input, selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt: () => {}, onAbandon: vi.fn() })
+  try {
+    const foot = view.container.querySelector<HTMLElement>('[data-slot="tool-pinned-foot"]')!
+    expect(foot.className).toContain('sticky')
+    expect(foot.className).toContain('bottom-0')
+    expect(foot.querySelector('[data-slot="step-answer"]')).not.toBeNull()
+    expect(foot.querySelector('textarea')).not.toBeNull()
+    expect([...foot.querySelectorAll('button')].map(one => one.textContent)).toContain('Abandon card…')
+    // The proposal is above the foot, outside it, and the foot is the step's last block.
+    expect(view.container.textContent).toContain('What you are answering')
+    expect(view.container.textContent).toContain('one importer')
+    expect(foot.textContent).not.toContain('one importer')
+    expect(foot.nextElementSibling).toBeNull()
+  } finally { view.close() }
+})
+it('takes a note that wraps and grows, and shows the revision asked for on the answered step', () => {
+  const fixture = runFixture('person')
+  const open = render({ input: fixture, selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt: () => {} })
+  try {
+    const field = open.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]')!
+    expect(field.className).toContain('max-h-')
+    expect(field.className).toContain('overflow-y-auto')
+  } finally { open.close() }
+  const request = 'Split the importer into two steps.\nKeep the parser as it is.'
+  const answered = { ...fixture, cards: fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'revise', handoff: request } : card) }
+  const view = render({ input: answered, selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt: () => {} })
+  try {
+    expect(view.container.textContent).toContain(`You asked for a revision: ${request}`)
+  } finally { view.close() }
+})
 it('keeps a person’s answered step as text, with the answer it was given', () => {
   const fixture = runFixture('person')
   const answered = { ...fixture, cards: fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'approved' } : card) }
-  const view = render({ input: answered, selectedRow: 'person-4-4', onAnswer: vi.fn(), onOpenBoard: () => {} })
+  const view = render({ input: answered, selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt: () => {} })
   try {
     expect(view.container.textContent).toContain('Outcomes')
     expect(view.container.textContent).toContain('Answer')
     expect(view.container.querySelector('button:not([data-slot="tool-section-fold"])')).toBeNull()
   } finally { view.close() }
 })
-it('sends a person’s review step to the board', async () => {
+it('opens the picker over a person’s review step', async () => {
   const fixture = runFixture('person')
   const review = { ...fixture, execution: { ...fixture.execution, document: { ...fixture.execution.document, flow: { ...fixture.execution.document.flow,
     rules: [{ id: 'land', on: 'person', when: { every: ['approved'], evidence: [{ review: 'approved' }] }, then: { role: 'writer', title: 'Merge' } }] } } } } as unknown as typeof fixture
-  const onOpenBoard = vi.fn()
-  const view = render({ input: review, selectedRow: 'person-4-4', onAnswer: vi.fn(), onOpenBoard })
+  const onPickAttempt = vi.fn()
+  const view = render({ input: review, selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt })
   try {
-    expect(buttonsOf(view.container)).toEqual(['Pick an attempt on the board'])
+    expect(buttonsOf(view.container)).toEqual(['Pick an attempt…'])
     await act(async () => view.container.querySelector<HTMLButtonElement>('button:not([data-slot="tool-section-fold"])')!.click())
-    expect(onOpenBoard).toHaveBeenCalledOnce()
+    expect(onPickAttempt).toHaveBeenCalledExactlyOnceWith(4)
   } finally { view.close() }
 })
 
@@ -542,17 +576,17 @@ it('isolates answer state when selection changes while the previous card is wait
   }
   let refuse!: (error: Error) => void
   const onAnswer = vi.fn((card: number) => card === 4 ? new Promise<void>((_resolve, reject) => { refuse = reject }) : Promise.resolve())
-  const view = render({ input, selectedRow: 'person-4-4', onAnswer, onOpenBoard: () => {} })
+  const view = render({ input, selectedRow: 'person-4-4', onAnswer, onPickAttempt: () => {} })
   try {
-    const note = () => view.container.querySelector<HTMLInputElement>('input[aria-label="Note"]')!
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    const note = () => view.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
     if (!setter) throw new Error('no value setter — typing would be a no-op')
     act(() => { setter.call(note(), 'first card note'); note().dispatchEvent(new Event('input', { bubbles: true })) })
     const firstAnswer = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Approved')!
     act(() => firstAnswer.click())
     expect(onAnswer).toHaveBeenCalledWith(4, 'approved', 'first card note')
 
-    act(() => view.root.render(<RunInspector input={input} selectedRow="person-4-5" seats={[]} onAnswer={onAnswer} onOpenBoard={() => {}} />))
+    act(() => view.root.render(<RunInspector input={input} selectedRow="person-4-5" seats={[]} onAnswer={onAnswer} onPickAttempt={() => {}} />))
     const secondAnswer = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Approved')!
     expect(note().value).toBe('')
     expect(secondAnswer.disabled).toBe(false)
@@ -694,7 +728,7 @@ it.each([
 ])('inspects the frozen unreached %s step without inventing a recorded result or answer action', (id, kind, detail) => {
   const fixture = runFixture('empty')
   const onAnswer = vi.fn(async () => {}), onAbandon = vi.fn(async () => {})
-  const view = render({ input: fixture, inspectionOnly: true, selectedRow: `step:${id}`, onAnswer, onAbandon, onOpenBoard: vi.fn() })
+  const view = render({ input: fixture, inspectionOnly: true, selectedRow: `step:${id}`, onAnswer, onAbandon, onPickAttempt: vi.fn() })
   try {
     const inspector = view.container.querySelector('[data-slot="run-inspector"]')
     expect(inspector).not.toBeNull()
@@ -718,7 +752,7 @@ it.each([
   ['verify', 'running', 'Verify the change', 'Latest result'],
   ['writer', 'running', 'Answer the review', 'Cost'],
 ] as const)('keeps the selected %s step inspectable when its first recorded round arrives', (id, scene, title, section) => {
-  const props = { seats: [], inspectionOnly: true, selectedRow: `step:${id}`, onAnswer: vi.fn(async () => {}), onOpenBoard: vi.fn() }
+  const props = { seats: [], inspectionOnly: true, selectedRow: `step:${id}`, onAnswer: vi.fn(async () => {}), onPickAttempt: vi.fn() }
   const view = render({ ...props, input: runFixture('empty') })
   try {
     expect(view.container.textContent).toContain('Not reached')

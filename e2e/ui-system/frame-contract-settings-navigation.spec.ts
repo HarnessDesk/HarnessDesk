@@ -78,7 +78,7 @@ for (const theme of WALL_THEMES) {
     const search = nav.getByRole('searchbox', { name: 'Search settings' })
     await search.focus()
     await page.keyboard.press('ArrowDown')
-    await expect(search).toBeFocused()
+    await expect(account).toBeFocused()
     const field = (await nav.locator('[data-slot="search"]').boundingBox())!
     const middle = (await nav.boundingBox())!
     const inset = await nav.evaluate(node => parseFloat(getComputedStyle(node).paddingInlineStart))

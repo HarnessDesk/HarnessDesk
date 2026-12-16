@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 
-import type { FlowPolicy } from '@harnessdesk/protocol'
+import { ruleTitleWords, type FlowPolicy } from '@harnessdesk/protocol'
 
 import { Button, Card, Field, Input, Note, Row, RowButton, Rows, SectionHead, FlowCanvas, FlowCanvasSurface, FLOW_CANVAS_RUN_CARD_HEIGHT, type FlowCanvasNodeChange } from '../design'
 import { boundedPosition, defaultGraphPosition, readGraphPositions, roleRemovable, ROLE_KIND_WORDS, type GraphPoint } from '../lib/shapes'
@@ -119,7 +119,7 @@ export const ShapeGraph = ({ policy, selected, selectedRule, onSelect, onPositio
             <RowButton
               key={rule.id}
               title={`${index + 1}. ${rule.on} → ${rule.then.role}${rule.then.role === rule.on ? ' (loops back)' : ''}`}
-              desc={rule.then.title}
+              desc={ruleTitleWords(rule.then.title)}
               onClick={() => onEditRule(rule.id)}
             />
           ))}

@@ -49,7 +49,7 @@ test('Write and review writes and repairs at edit, reviews committed work, then 
   assert.ok(writer?.kind === 'agent')
   assert.equal(writer.grant, 'edit')
   assert.deepEqual(flow.rules.find(one => one.id === 'review-it')?.when?.every, ['committed'])
-  assert.match(flow.seed.detail ?? '', /hand over its branch and revision/i)
+  assert.match(flow.seed.detail ?? '', /commit_work on the branch your checkout is on, and hand over that branch and revision/i)
   assert.doesNotMatch(flow.rules.find(one => one.id === 'fix-again')?.then.detail ?? '', /push|publish/i)
   const handoff = flow.rules.find(one => one.id === 'hand-to-the-person')!
   assert.deepEqual(flow.roles.find(one => one.id === handoff.then.role), { id: 'referee', kind: 'person', outcomes: ['merged', 'dropped'], review: true })

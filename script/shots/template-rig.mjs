@@ -125,7 +125,7 @@ console.log('Retry attempt passed')
     attempts: { kind: 'write', title: TEMPLATE_TASK, outcomes: ['committed'], file: 'rig-attempt.txt', contents: 'Attempt {{intent}}: retry transient checkout responses.\n', context: 'The committed retry attempt is ready to check.' },
     judge: { kind: 'review', title: 'Pick the best attempt', outcomes: ['picked'], context: 'Attempt A handles transient checkout responses.' },
     writer: { kind: 'write', title: `${TEMPLATE_TASK} for review`, outcomes: ['committed'], file: 'rig-review.txt', contents: 'Retry transient checkout responses.\n', context: 'The committed retry change is ready on branch rig-write-review-1.' },
-    reviewer: { kind: 'review', title: 'Review the committed change', outcomes: ['approve'], context: 'The committed retry change is ready for the person to approve publishing.' },
+    reviewer: { kind: 'review', title: 'Review the committed change', outcomes: ['approve'], context: 'The committed retry change is ready for the person to merge.' },
   }
   const runtimes = [new TemplateRuntime({ id: 'codex', name: 'Scripted writer', codexHome: join(home, 'codex-home'), binaryPath: join(root, 'packages/adapter-codex/test/fixtures/fake-codex.mjs'), capabilities: new GatedRegistry(extensions, () => host.ceilingGate),
     env: { HARNESSDESK_CODEX_PROCESS_GROUP: randomUUID(), HARNESSDESK_CODEX_GENERATION: '0', FAKE_CODEX_FLOW: JSON.stringify({ state, gates, steps }) } }, 'scripted-writer'),

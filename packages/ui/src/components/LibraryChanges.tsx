@@ -17,6 +17,7 @@ const dayOf = (at: number) => { const day = new Date(at); return new Date(day.ge
 /** The Library's existing 90-day audit read, with the same preview-before-write restore. */
 export const LibraryChanges = ({ onBack, now = Date.now() }: { readonly onBack: () => void; readonly now?: number }) => {
   const store = useStore(), snapshot = useSnapshot(), active = useDestinationActive()
+  const cwd = snapshot.workspace?.path
   const [entries, setEntries] = useState<readonly Entry[] | null>(null)
   const [library, setLibrary] = useState<Library | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -29,9 +30,9 @@ export const LibraryChanges = ({ onBack, now = Date.now() }: { readonly onBack: 
     store.transport.request('audit/query', { sinceDays: 90 }).then(answer => {
       if (!cancelled) { setEntries(answer.filter(entry => entry.kind === 'library/write').sort((a, b) => b.at - a.at)); setError(null) }
     }).catch(reason => { if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason)) })
-    store.transport.request('library/read', {}).then(answer => { if (!cancelled) setLibrary(answer) }).catch(() => {})
+    store.transport.request('library/read', cwd ? { cwd } : {}).then(answer => { if (!cancelled) setLibrary(answer) }).catch(() => {})
     return () => { cancelled = true }
-  }, [store, active, revision])
+  }, [store, active, revision, cwd])
   const rows = entries ?? []
   const counts = { all: rows.length, restore: rows.filter(canRestore).length, failed: rows.filter(entry => entry.status === 'failed').length }
   const query = search.trim().toLowerCase()
@@ -49,7 +50,7 @@ export const LibraryChanges = ({ onBack, now = Date.now() }: { readonly onBack: 
   return <>
     <DestinationBar place="Customize" />
     <PageOptions title="Changes made here"><Toolbar><Button variant="ghost" size="sm" onClick={onBack}>Back to Customize</Button></Toolbar></PageOptions>
-    <PageExplanation>Every change made from Customize in the last 90 days. Restore shows what it would put back and what it would replace before it does either.</PageExplanation>
+    <PageExplanation>Every change made from Customize in the last 90 days. Restore previews what a backup would put back. A new install has no previous copy. Open the skill to remove it.</PageExplanation>
     <Toolbar data-slot="library-changes-controls">
       <ToggleGroup type="single" size="sm" variant="chips" aria-label="Changes" value={filter} onValueChange={value => { if (value) setFilter(value as Filter) }}>
         {([{ value: 'all', label: 'All' }, { value: 'restore', label: 'Can restore' }, { value: 'failed', label: 'Failed' }] as const).map(chip => <ToggleGroupItem key={chip.value} value={chip.value} aria-label={chip.label}>
@@ -72,9 +73,13 @@ export const LibraryChanges = ({ onBack, now = Date.now() }: { readonly onBack: 
             desc={<Toolbar><Text role="meta" numeric>{new Date(entry.at).toLocaleString(undefined, { ...(group.earlier ? { dateStyle: 'medium' as const } : {}), timeStyle: 'short' })}</Text><Text role="meta">·</Text>
               {runtime && <><Toolbar><RuntimeMark runtime={runtime} size={13} /><Text role="meta">{runtime.presentation.name}</Text></Toolbar><Text role="meta">·</Text></>}
               <Text role="meta" title={path} truncate dir="rtl"><bdi dir="ltr"><CodeText as="code" size="inherit">{shortPath(path, library?.home)}</CodeText></bdi></Text></Toolbar>}
-            control={canRestore(entry) ? <Button variant="outline" size="sm" onClick={() => setFlow({ type: 'plan', title: `Restore ${name}`, intents: [{ kind: 'restoreCopy', name, backupPath: entry.backupPath!, targetPath: path }] })}>Restore…</Button> : undefined} />
+            control={canRestore(entry) ? <Button variant="outline" size="sm" onClick={() => setFlow({ type: 'plan', title: `Restore ${name}`, intents: [{ kind: 'restoreCopy', name, backupPath: entry.backupPath!, targetPath: path }] })}>Restore…</Button>
+              : op === 'skill/create' && entry.status === 'done' && library?.entries.some(skill =>
+                skill.kind === 'skill' && skill.name === name && skill.copies.some(copy => copy.path === path && !copy.readOnly))
+                ? <Button variant="ghost" size="sm" onClick={() => store.openDestination({ kind: 'library', section: 'skill', id: name })}>View skill</Button>
+                : undefined} />
         })}</Rows>
       </FormStack>)}
-    <LibraryFlows flow={flow} setFlow={setFlow} library={library} columns={columns} cwd={snapshot.workspace?.path} onApplied={() => setRevision(value => value + 1)} />
+    <LibraryFlows flow={flow} setFlow={setFlow} library={library} columns={columns} cwd={cwd} onApplied={() => setRevision(value => value + 1)} />
   </>
 }

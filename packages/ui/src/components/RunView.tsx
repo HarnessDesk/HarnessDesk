@@ -205,7 +205,8 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   }
   const stepRecords = stepsInput ? <RunSteps recent={unified && !fullRecord ? 3 : undefined} input={stepsInput} selectedRow={selectedRow} selectedStep={selectedRow?.startsWith('step:') ? selectedRow.slice(5) : undefined} faces={faces} faceTints={faceTints} attemptsRead={attemptsRead} onSelect={onSelect}
     onSelectStep={id => onSelect(`step:${id}`)} timeline seatNames={seatNames} /> : (unified && !fullRecord ? steps.slice(-3) : steps).map(renderTimelineStep)
-  return <div data-slot="run-view" className="flex min-h-0 min-w-0 flex-1 flex-col">
+  const record = unified && !fullRecord && stepsInput ? stepRecords : <Timeline aria-label="Run timeline">{stepRecords}</Timeline>
+  return <div data-slot="run-view" data-unified={unified || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex min-h-0 min-w-0 flex-1">
     <div data-slot="run-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <PaneColumn inset="reading">
@@ -220,12 +221,12 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         </div>}
         {!unified && showing === 'flow' ? flow : <div data-slot="run-reading" className={styles.reading}><div data-slot="run-steps">
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
-        {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
+        {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
         {stepsInput && header.end && !needsYou && <div data-slot="run-ending"><Banner title={!ending || ['Settled', 'Stopped', 'Needs you', 'Stopped by you', 'Stopped by the desk'].includes(ending.title) ? undefined : words(ending.title)} actions={endActions()}>
           {[ending?.detail ? words(runReasonWords(ending.detail, execution?.document.flow.rules)) : null, header.end.kind === 'stopped' ? header.end.by === 'person' ? 'By you' : 'By the desk' : null].filter(Boolean).join(' · ')}
         </Banner></div>}
-        {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>} />}
-        {unified && !fullRecord && stepsInput ? stepRecords : <Timeline aria-label="Run timeline">{stepRecords}</Timeline>}</div>
+        {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
+        {!unified && record}</div>
         {!model.rows.some(row => row.kind === 'round') && <EmptyState title="No rounds have opened yet" />}
         </div>}
       </PaneColumn>

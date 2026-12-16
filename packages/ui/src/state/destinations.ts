@@ -90,6 +90,20 @@ export const libraryBack = (history: DestinationHistory): { readonly step: true 
   return { step: false, section: 'skill' }
 }
 
+/** What leaving a page needs from the store, named here so this file stays free of it. */
+interface DestinationStore {
+  getSnapshot(): { readonly workbench: { readonly navigation: DestinationHistory } }
+  navigateBack(): unknown
+  openDestination(destination: { readonly kind: 'library'; readonly section: 'skill' }): unknown
+}
+
+/** Back from a skill detail returns to the skills catalogue. */
+export const leaveSkillDetail = (store: DestinationStore): void => {
+  const previous = store.getSnapshot().workbench.navigation.back.at(-1)
+  if (previous?.kind === 'library' && previous.section === 'skill' && previous.id === undefined) void store.navigateBack()
+  else store.openDestination({ kind: 'library', section: 'skill' })
+}
+
 const object = (raw: unknown): Record<string, unknown> | null =>
   typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : null
 const string = (raw: unknown): raw is string => typeof raw === 'string' && raw.length > 0

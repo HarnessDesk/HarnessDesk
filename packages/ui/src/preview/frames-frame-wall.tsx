@@ -359,7 +359,10 @@ export const FrameWall = () => {
       const name = README_RUNTIME_NAMES[info.presentation.name] ?? info.presentation.name
       return { ...info, name, presentation: { ...info.presentation, name } }
     }) })
-    if (destination === 'conversation' && query.has('frame-editor')) installEditorMainFixture(next, query.get('frame-editor') === 'entry')
+    if (destination === 'conversation' && query.has('frame-editor')) {
+      const editor = query.get('frame-editor')
+      installEditorMainFixture(next, editor === 'entry' || editor === 'reading' ? editor : 'source')
+    }
     if (destination === 'conversation' && query.has('frame-editor-mode')) installEditorModeFixture(next, query.get('frame-editor-mode') as EditorModeScene)
     if (destination === 'conversation' && query.has('frame-explorer')) installExplorerFixture(next, query.get('frame-explorer')!)
     if (destination === 'team-receipt' && query.get('frame-fix8-receipt-finding') === '1') {
@@ -791,7 +794,13 @@ export const FrameWall = () => {
         }])),
       })
     }
-    if (query.get('frame-no-folder') === '1') Object.assign(snapshot, {workspace:null,activeSessionKey:null,sessions:new Map()})
+    if (query.get('frame-no-folder') === '1') {
+      Object.assign(snapshot, {workspace:null,activeSessionKey:null,sessions:new Map()})
+      // No folder and no conversation is the new-session page: a pane still naming the one taken away would be an unopened transcript.
+      if (destination === 'conversation') { const main = mainShowing({ kind: 'conversation', session: null }); Object.assign(snapshot, { layout: main, workbench: { ...snapshot.workbench, main } })
+        // The person's own pick: one the desk made would move off an agent that cannot start, and the page is about that agent.
+        if (snapshot.activeRuntime) void next.selectRuntime(snapshot.activeRuntime) }
+    }
     if (destination === 'draft' && query.get('frame-fix5-storefront') === '1') {
       const workspace = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1 }
       Object.assign(snapshot, { workspace, workspaces: [workspace], activeSessionKey: null, sessions: new Map() })
@@ -847,7 +856,8 @@ export const FrameWall = () => {
         return request(method, params as never)
       }) as typeof next.transport.request
     }
-    if (destination === 'conversation' && session && query.get('frame-fix5-command-approval') === '1') {
+    const narrowApproval = query.get('frame-narrow-approval') === '1'
+    if (destination === 'conversation' && session && (narrowApproval || query.get('frame-fix5-command-approval') === '1')) {
       Object.assign(snapshot, {
         approvals: [{
           key: PREVIEW_SESSION_KEY,
@@ -858,7 +868,12 @@ export const FrameWall = () => {
             type: 'command',
             command: 'ls -la',
             cwd: '/work/storefront',
-            options: [
+            options: narrowApproval ? [
+              { id: 'deny', label: 'Reject this command', intent: 'deny' },
+              { id: 'once', label: 'Allow this command once', intent: 'approve' },
+              { id: 'session', label: 'Allow similar commands for this conversation', intent: 'approveAlways' },
+              { id: 'always', label: 'Remember permission for matching commands', intent: 'approveAlways' },
+            ] : [
               { id: 'deny', label: 'Deny', intent: 'deny' },
               { id: 'session', label: 'Allow for this session', intent: 'approveAlways' },
               { id: 'allow', label: 'Allow', intent: 'approve' },
@@ -1012,6 +1027,22 @@ export const FrameWall = () => {
         ...(detailsCase === 'asked' ? { settings: { ...session.settings, cwd: session.cwd, model: session.settings?.model ?? 'model-a', ceiling: { level: 'read', hold: 'asked' } } } : {}),
       }) })
     }
+    if (destination === 'conversation' && session && query.get('frame-failed-test') === '1') {
+      const output = ['✖ compares the title', 'ℹ tests 1', 'ℹ fail 1', '', '✖ failing tests:', '',
+        'AssertionError: expected two, received one', ...Array.from({ length: 40 }, (_, at) => `    at test case ${at + 1}`)].join('\n')
+      Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
+        ...session, turns: [...session.turns, {
+          id: turnId('frame-failed-test'), status: 'completed' as const,
+          items: [{ id: itemId('frame-test-command'), type: 'command', command: 'node --test', cwd: session.cwd,
+            origin: 'agent', actions: [], status: 'failed', exitCode: 1, output }],
+        }],
+      }) })
+    }
+    if (query.get('frame-composer-turn') === '1' && session) {
+      Object.assign(snapshot, { runtimes: snapshot.runtimes.map(runtime => runtime.id === session.runtime
+        ? { ...runtime, capabilities: { ...runtime.capabilities, steer: true } }
+        : runtime) })
+    }
     if (destination === 'conversation' && session && query.get('frame-browser-driving') === '1') {
       Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
         ...session, status: { type: 'active' as const }, turns: [...session.turns, {
@@ -1091,7 +1122,17 @@ export const FrameWall = () => {
         turn: { ...session.turns.at(-1)!, status: 'interrupted', completedAt: Date.now() } })
       events.handlers.onEvent(session.runtime, { type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
     }}
-    Object.assign(window,{__hdFrameWall:api})
+    const finishComposerTurn = (): void => {
+      if (new URLSearchParams(location.search).get('frame-composer-turn') !== '1') return
+      const session = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)
+      const turn = session?.turns.at(-1)
+      if (!session || !turn) return
+      const events = store.transport as unknown as { handlers: { onEvent(runtime: RuntimeId, event: import('@harnessdesk/protocol').AgentEvent): void } }
+      events.handlers.onEvent(session.runtime, { type: 'turn/completed', sessionId: session.id,
+        turn: { ...turn, status: 'completed', completedAt: Date.now() } })
+      events.handlers.onEvent(session.runtime, { type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
+    }
+    Object.assign(window, { __hdFrameWall: { ...api, finishComposerTurn } })
     return()=>{delete(window as Window & {__hdFrameWall?:typeof api}).__hdFrameWall}
   },[store])
   useEffect(() => {

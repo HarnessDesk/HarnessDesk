@@ -14,10 +14,10 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(dialog.getByRole('button', { name: 'Configure Writes', exact: true })).toBeEnabled()
       await dialog.getByRole('button', { name: 'Details', exact: true }).click()
       await expect(dialog.getByText('Review the committed change', { exact: true })).toBeVisible()
-      await expect(dialog.getByText(/Approve publishing the reviewed change/)).toBeVisible()
+      await expect(dialog.getByText(/Merge the reviewed change into the base branch/)).toBeVisible()
       await expect(dialog.getByText('Review the pull request', { exact: true })).toHaveCount(0)
       if (process.env.HD_1669_FRAMES) {
-        await dialog.getByText(/Approve publishing the reviewed change/).scrollIntoViewIfNeeded()
+        await dialog.getByText(/Merge the reviewed change into the base branch/).scrollIntoViewIfNeeded()
         await mkdir(process.env.HD_1669_FRAMES, { recursive: true })
         await page.screenshot({ path: join(process.env.HD_1669_FRAMES, `canonical-${surface}-${theme}.png`), animations: 'disabled' })
       }

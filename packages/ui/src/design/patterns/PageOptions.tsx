@@ -47,8 +47,12 @@ export const PageOptions = ({ title, choices = [], search, read, action, actionL
   readonly action?: { readonly label: string; readonly icon?: ReactNode; readonly disabled?: boolean | string; readonly run: () => void }
 }) => {
   const mode = useContext(ChoiceMode)
-  const verb = action && <Button variant="outline" size="control" aria-label={action.label} disabled={Boolean(action.disabled)} title={typeof action.disabled === 'string' ? action.disabled : undefined} onClick={action.run}>{action.icon}{action.label}</Button>
+  // Beside a menu the verb takes the menu's height: two boxes on one line that differ by a few pixels read as a mistake.
+  const besideMenu = (title ? choices.slice(0, 1) : choices).some(choice => (choice.mode ?? mode) === 'menu')
+  const verb = action && <Button variant="outline" size={besideMenu ? 'default' : 'control'} aria-label={action.label} disabled={Boolean(action.disabled)} title={typeof action.disabled === 'string' ? action.disabled : undefined} onClick={action.run}>{action.icon}{action.label}</Button>
   const controls = (items: readonly PageOption[], primary = true, filters = true) => <div data-slot={title ? undefined : 'page-options'} data-page-controls className={styles.options}>
+  {/* When the page was last read belongs beside the action that reads it again, not on a line of its own. */}
+  {title && primary && read && <Text role="meta">{read}</Text>}
   {primary && !actionLast && verb}
   {items.map(choice => {
     const current = choice.items.find(item => item.value === choice.value)
@@ -67,13 +71,13 @@ export const PageOptions = ({ title, choices = [], search, read, action, actionL
       </NativeSelect>
   })}
   {filters && search && <Search label={search.label} placeholder={search.label} value={search.value} onChange={search.change} />}
-  {filters && read && <Text role="meta">{read}</Text>}
+  {!title && filters && read && <Text role="meta">{read}</Text>}
   {primary && children}
   {primary && actionLast && verb}
 </div>
   return title ? <div data-slot="page-options" className={styles.group}>
     <PageTitle title={title}>{controls(choices.slice(0, 1), true, false)}</PageTitle>
-    {(choices.length > 1 || search || read) && controls(choices.slice(1), false)}
+    {(choices.length > 1 || search) && controls(choices.slice(1), false)}
   </div> : controls(choices)
 }
 

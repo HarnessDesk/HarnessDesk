@@ -35,6 +35,7 @@ export const ExtensionsSection = () => {
   const store = useStore()
   const runtime = useRuntime()
   const snapshot = useSnapshot()
+  const supported = runtime.capabilities.extensionStore || runtime.capabilities.mcp
   const [catalog, setCatalog] = useState<RuntimeCatalog | null>(null)
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [catalogLoading, setCatalogLoading] = useState(false)
@@ -75,9 +76,9 @@ export const ExtensionsSection = () => {
   }, [store, runtime.id, workspace])
   useEffect(() => {
     activeRead.current = destinationActive
-    if (destinationActive) void reload()
+    if (destinationActive && supported) void reload()
     return () => { generation.current++; activeRead.current = false }
-  }, [destinationActive, reload])
+  }, [destinationActive, reload, supported])
 
   const { installed, available } = useMemo(() => {
     const all = catalog?.plugins ?? []
@@ -110,7 +111,12 @@ export const ExtensionsSection = () => {
 
   return (
     <>
-      <PageExplanation>{`What ${runtime.presentation.name} can connect to: its plugins, apps and MCP servers.`}</PageExplanation>
+      <PageExplanation>Extensions are plugins, apps and MCP servers managed by {runtime.presentation.name}. For HarnessDesk plugins, open <Button variant="link" size="content"
+        onClick={() => store.openDestination({ kind: 'plugins', section: 'installed', id: null })}>Customize › Plugins</Button>.</PageExplanation>
+
+      {!supported && <EmptyState title={`${runtime.presentation.name} offers no extensions here`}>
+        <Button variant="outline" onClick={() => store.openDestination({ kind: 'library', section: 'mcp' })}>Open MCP servers in Customize</Button>
+      </EmptyState>}
 
       {/* A row per marketplace that failed, each with its own words. One row
           counted them all and showed the first message, so with three
@@ -207,7 +213,7 @@ export const ExtensionsSection = () => {
       )}
 
       {tab === 'apps' && <AppDirectory />}
-      {tab === 'mcp' && <McpServers />}
+      {tab === 'mcp' && runtime.capabilities.mcp && <McpServers />}
     </>
   )
 }

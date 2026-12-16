@@ -59,11 +59,11 @@ export const WorkbenchCanvas = forwardRef<HTMLDivElement, React.ComponentProps<'
 WorkbenchCanvas.displayName = 'WorkbenchCanvas'
 
 /** The navigation plate down the workbench's side. */
-export const WorkbenchRail = forwardRef<HTMLElement, React.ComponentProps<'nav'> & { readonly as?: 'div' | 'nav'; readonly cards?: boolean; readonly sheet?: boolean }>(
-  ({ as = 'div', cards = false, sheet = false, className, ...props }, ref) => createElement(as, {
+export const WorkbenchRail = forwardRef<HTMLElement, React.ComponentProps<'nav'> & { readonly as?: 'div' | 'nav'; readonly cards?: boolean; readonly sheet?: boolean; readonly stacked?: boolean }>(
+  ({ as = 'div', cards = false, sheet = false, stacked = false, className, ...props }, ref) => createElement(as, {
     ref,
     'data-slot': 'workbench-rail',
-    className: cn(cards && railStyles.activity, cards && !sheet && 'border-s border-(--hd-border)', cards ? 'bg-(--hd-background) outline-none [&_[data-slot=tool-scroll]]:bg-transparent' : 'bg-(--hd-sidebar) outline-none data-[floating]:shadow-(--hd-shadow-lg)',
+    className: cn(cards && railStyles.activity, cards && !sheet && (stacked ? RULE.top : 'border-s border-(--hd-border)'), cards ? 'bg-(--hd-background) outline-none [&_[data-slot=tool-scroll]]:bg-transparent' : 'bg-(--hd-sidebar) outline-none data-[floating]:shadow-(--hd-shadow-lg)',
       sheet && 'rounded-(--hd-radius-matted) border border-(--hd-border) shadow-(--hd-shadow-raised)', className),
     ...props,
   }),

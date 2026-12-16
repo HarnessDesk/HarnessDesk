@@ -142,7 +142,7 @@ it('counts a write and its review as one round, the way the Flow and its start d
     rules: [
       { id: 'review-it', on: 'fixer', when: { every: ['committed'] }, then: { role: 'reviewer', title: 'Review the committed change' } },
       { id: 'fix-again', on: 'reviewer', when: { any: ['request-changes'] }, then: { role: 'fixer', title: 'Answer the reviews' } },
-      { id: 'hand-to-the-person', on: 'reviewer', when: { every: ['approve'] }, then: { role: 'referee', title: 'Approve publishing the reviewed change' } },
+      { id: 'hand-to-the-person', on: 'reviewer', when: { every: ['approve'] }, then: { role: 'referee', title: 'Merge the reviewed change into {{merge.into}}' } },
     ],
     seed: { role: 'fixer', title: 'Fix the cart' } }
   const round = (n: number, role: string, state: 'running' | 'closed') => ({ n, role, cards: [n], seats: [], evidence: [], cause: n === 1 ? 'seed' : 'rule', state })

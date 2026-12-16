@@ -43,7 +43,7 @@ const hinted = row(80, {
 const menu = (overrides: Partial<PopupFacts> = {}): PopupFacts => ({
   kind: 'menu', menuIcons: 'all', startingStyle: false,
   box: { x: plateX, y: plateY, width, height: 160 },
-  plate: { width, intrinsic: width, tabular: false, radius: `${FRAME_MENU.radius}px`, pad: Array(4).fill(`${FRAME_MENU.padding}px`), border: '0px', widthMode: null, overflow: false },
+  plate: { width, intrinsic: width, tabular: false, fixed: false, radius: `${FRAME_MENU.radius}px`, pad: Array(4).fill(`${FRAME_MENU.padding}px`), border: '0px', widthMode: null, overflow: false },
   rows: [
     row(56, { trailingLeft: plateX + 180, trailingRight: plateX + width - FRAME_MENU.trailingInset, trailingWhiteSpace: 'nowrap', trailingColor: ink.secondary }),
     hinted,
@@ -70,7 +70,7 @@ const menu = (overrides: Partial<PopupFacts> = {}): PopupFacts => ({
 const info = (overrides: Partial<PopupFacts> = {}): PopupFacts => menu({
   kind: 'info-card', menuIcons: null,
   box: { x: plateX, y: plateY, width: FRAME.infoCard.width, height: 120 },
-  plate: { width: FRAME.infoCard.width, intrinsic: 200, tabular: false, radius: `${FRAME.menu.radius}px`, pad: Array(4).fill(`${FRAME.infoCard.padding}px`), border: '1px', widthMode: null, overflow: false },
+  plate: { width: FRAME.infoCard.width, intrinsic: 200, tabular: false, fixed: false, radius: `${FRAME.menu.radius}px`, pad: Array(4).fill(`${FRAME.infoCard.padding}px`), border: '1px', widthMode: null, overflow: false },
   rows: [], allRows: [], labels: [], checkedChoiceMarks: [], groups: [], hints: { enabled: [], refused: [] }, separators: [], edges: [], trailingGaps: [], chevrons: [],
   interactive: 0, anyControl: 0, infoEdges: [FRAME.infoCard.padding, FRAME.infoCard.padding], infoKeys: [FRAME.summaryKey.infoCard],
   ...overrides,

@@ -10,7 +10,7 @@
   --approval-edge-inset: var(--hd-inset-dialog);
   /* Under the menus, so the Inbox and every other popover opened while a
      request waits is drawn over it and takes a pointer, not behind it. */
-  z-index: var(--hd-z-drawer); /* desk: dialog layer → drawer layer, under the menus so the Inbox opens above a waiting request (#2358) */
+  z-index: var(--hd-z-window); /* desk: above the conversation's Details drawer and below menus. */
   pointer-events: none;
 }
 
@@ -54,7 +54,8 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--hd-surface-radius);
-  background: var(--hd-surface-fill);
+  background: var(--hd-card-raised); /* desk: surface fill → raised card, the card sank into the page in dark */
+  border: var(--hd-border-width) solid var(--hd-border-strong);
   box-shadow: var(--hd-surface-shadow);
   /* The surface never scrolls as a whole: its evidence does (below), so a
      long command cannot push the answers out of view (blind test S35). */
@@ -63,8 +64,7 @@
   pointer-events: auto;
 }
 
-/* The question stays at the top and the answers stay at the bottom, on one
-   row; only what is between them scrolls, inside the surface's height. */
+/* The question and the answer rows stay in view while the evidence scrolls. */
 .dialog > [data-part='decision'] {
   flex: 0 1 auto;
   min-height: 0;
@@ -87,16 +87,17 @@
 
 .dialog [data-part='decision-actions'] {
   flex: none;
-  flex-wrap: nowrap;
 }
 
-/* Equal widths: no answer outweighs another by its length, and none is left
-   alone on a second row. A long label wraps inside its own button. */
+/* Use each label's natural width to decide when to start another row. A
+   label wider than a row can still wrap at spaces inside its button. */
 .dialog .action {
-  flex: 1 1 0;
+  flex: 1 1 max-content; /* desk: 1 1 0 → 1 1 max-content, a long answer is not cut to an equal share */
   min-width: 0;
   justify-content: center;
 }
+
+.action { overflow-wrap: normal; }
 
 /* An inline request belongs to the chat's scrolling column. Its full footer
    stays in normal flow rather than competing with the composer for height. */

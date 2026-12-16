@@ -52,7 +52,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(notice).toHaveCount(0)
         await expect(warning).toHaveCount(0)
         await expect(account).toBeVisible()
-        await expect(account).toHaveAttribute('title', /will run out before it refills\. Weekly runs out in .+, and it resets in /)
+        await expect(account).toHaveAttribute('title', /will run out before it refills\. Weekly has \d+% left\. At the average pace this period it runs out in .+\. Resets in /)
       }
     })
   }

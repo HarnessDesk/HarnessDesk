@@ -83,7 +83,7 @@ const BLOCKED: Record<string, Blocked> = {
 
 export const formatReset = (at: number | null, now = Date.now()): string | null => {
   if (at === null) return null
-  const date = new Date(at)
+  const date = new Date(Math.round(at / 60_000) * 60_000)
   const sameDay = new Date(now).toDateString() === date.toDateString()
   const time = clockFormat('time', date)
   if (sameDay) return time

@@ -87,7 +87,7 @@ import {
   Switch,
   Text,
 } from '../design'
-import { Dialog, ConfirmDialog, EmptyState } from '../design'
+import { Dialog, ConfirmDialog, EmptyState, MiddleTruncate } from '../design'
 import type { PolicyRule, RouteInfo, StoredCredential } from '../state/store'
 import { HarnessDeskAccountSection } from './HarnessDeskAccount'
 import { GeneralSection, AppearanceSection, NotificationsSection, ShortcutsSection } from './SettingsYou'
@@ -865,12 +865,11 @@ const ModelsSection = () => {
 
   const hidden = snapshot.hiddenModels[runtime.id] ?? []
   const needle = query.trim().toLowerCase()
-  const listed = snapshot.models.filter(
-    (model) =>
-      needle === '' ||
-      model.displayName.toLowerCase().includes(needle) ||
-      model.id.toLowerCase().includes(needle),
-  )
+  const labels = new Map(snapshot.models.map(model => [model.id, model.displayName]))
+  const listed = snapshot.models.map(model => ({
+    model,
+    label: model.aliasOf ? `Agent default (now ${labels.get(model.aliasOf) ?? model.displayName})` : model.displayName,
+  })).filter(({ model, label }) => label.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle))
   const shown = snapshot.models.filter(model => !hidden.includes(model.id)).length
   const total = snapshot.models.length
 
@@ -927,8 +926,12 @@ const ModelsSection = () => {
         {total > 0 && listed.length === 0 && (
           <EmptyState variant="row" title="No matches" description={`Nothing ${runtime.presentation.name} offers matches “${query.trim()}”.`} />
         )}
-        {listed.map((model) => (
-          <Row
+        {listed.map(({ model, label }) => {
+          const description = [
+            model.description,
+            model.reasoningLevels.map(level => level.label.charAt(0).toUpperCase() + level.label.slice(1)).join(', '),
+          ].filter(Boolean).join(' · ')
+          return <Row
             key={model.id}
             kind="record"
             // A model wears the mark of whoever trained it, not of the agent
@@ -937,7 +940,7 @@ const ModelsSection = () => {
             // thing. The generic glyph is what "we do not know this one"
             // looks like.
             mark={<ModelMark model={`${model.id} ${model.displayName}`} agent={agentBrand} size={15} />}
-            title={model.displayName}
+            title={label}
             // No badge, no chip slot: an empty one still takes its gap from the title.
             titleChip={model.isDefault || model.thinking ? (
               <>
@@ -945,19 +948,17 @@ const ModelsSection = () => {
                 {model.thinking && <Chip tone="neutral" size="sm" >{model.thinking === 'always' ? 'Always thinks' : 'Thinking'}</Chip>}
               </>
             ) : undefined}
-            desc={[
-              model.description,
-              model.reasoningLevels.map(level => level.label.charAt(0).toUpperCase() + level.label.slice(1)).join(', '),
-            ].filter(Boolean).join(' · ')}
+            desc={description}
+            balanceDesc
             control={
               <Switch
-                aria-label={`Show ${model.displayName} in the composer`}
+                aria-label={`Show ${label} in the composer`}
                 checked={!hidden.includes(model.id)}
                 onCheckedChange={(next) => store.setModelHidden(runtime.id, model.id, !next)}
               />
             }
           />
-        ))}
+        })}
       </Rows>
 
       <PresetsRows />
@@ -1256,7 +1257,8 @@ export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focu
             title={workspace.name}
             titleChip={absent ? <Chip tone="warning" size="sm" title={absent.message}>{absentFolderChip(absent)}</Chip>
               : workspace.path === snapshot.workspace?.path ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
-            desc={shortPath(workspace.path, snapshot.home)} truncateDesc
+            /* A checkout is told apart by the end of its path, so the middle gives way, and the whole path is on hover. */
+            desc={<MiddleTruncate title={workspace.path}>{shortPath(workspace.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             onClick={() => setOpen(workspace.path)}
           />
         })}
@@ -1463,7 +1465,7 @@ const WorktreeRows = () => {
             kind="record"
             mark={<BranchIcon size={16} />}
             title={worktree.branch ?? '(detached)'}
-            desc={shortPath(worktree.path, snapshot.home)} truncateDesc
+            desc={<MiddleTruncate title={worktree.path}>{shortPath(worktree.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             control={
               <SettingsRowMenu name={worktree.branch ?? 'Worktree'} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
             }
@@ -1518,7 +1520,6 @@ export const Settings = ({ route, onRoute, onSignIn }: {
   const section: SettingsSection = route.kind === 'section' ? route.section : route.kind === 'project' ? 'workspaces' : route.kind === 'skill' ? 'skills' : 'runtimes'
   const focus = route.kind === 'section' ? route.focus : null, nonce = route.kind === 'section' ? route.nonce : undefined
   const sectionRoute = (next: SettingsSection, nextFocus: string | null = null): void => onRoute({ kind: 'section', section: next, focus: nextFocus })
-  const hasExtensions = runtime.capabilities.extensionStore || runtime.capabilities.mcp
   const runtimeExists = (id: RuntimeId) => snapshot.runtimes.some(info => info.id === id)
   const runtimeView: RuntimeSettingsView = route.kind === 'runtime' && runtimeExists(route.runtime) ? { kind: 'agent', runtime: route.runtime }
     : route.kind === 'account' && runtimeExists(route.runtime) && snapshot.accountsByRuntime[route.runtime]?.accounts.some(account => accountKey(route.runtime, account) === route.key)
@@ -1558,16 +1559,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
       onBrowseHistory={id => sectionRoute('history', id)} />}
     {section === 'models' && <ModelsSection />}
     {section === 'hooks' && <HooksList />}
-    {/* An agent with no plugins or MCP says so here, as Hooks does, rather
-        than the page jumping to Runtimes while the menu shows Extensions. */}
-    {section === 'extensions' && (hasExtensions ? <ExtensionsSection />
-      /* Settings speaks for the agent new conversations start on, which is not
-         always the conversation in front, so the sentence names it. Its MCP
-         servers still live in its own config, which Customize reads; saying
-         it "does not report" them contradicted that page. */
-      : <EmptyState title="Extensions are not available" description={`${runtime.presentation.name}, the agent new conversations start on, offers no plugins here. Its MCP servers are listed in Customize.`}>
-        <Button variant="outline" onClick={() => store.openDestination({ kind: 'library', section: 'mcp' })}>Open MCP servers in Customize</Button>
-      </EmptyState>)}
+    {section === 'extensions' && <ExtensionsSection />}
     {section === 'skills' && <SkillsSection name={route.kind === 'skill' ? route.name : null}
       onUse={() => store.returnToWork()} />}
     {section === 'permissions' && <PermissionsSection focus={focus} />}
@@ -1584,6 +1576,8 @@ export const SettingsNavigationRows = ({ section, onSection, query }: {
 }) => {
   const snapshot = useSnapshot(), runtime = useRuntime(), store = useStore()
   const groups = filterSettingsGroups(settingsGroups(snapshot, runtime, store.hostTime?.() ?? null), query)
+  const open = section === 'skills' ? 'runtimes' : section
+  const hidesOpen = query.trim() !== '' && !groups.some(group => group.entries.some(entry => entry.id === open))
   return <>
     {groups.map(group => <LeftColumnGroup key={group.label} label={group.label}>
       {group.entries.map(entry => {
@@ -1591,9 +1585,10 @@ export const SettingsNavigationRows = ({ section, onSection, query }: {
           ? { kind: 'mark', icon: <Dot state={entry.state} />, label: `Runtimes: ${entry.state}` }
           : entry.count !== undefined ? { kind: 'count', value: entry.count, label: `${entry.count} accounts` } : undefined
         return <LeftColumnRow key={entry.id} label={entry.label} icon={entry.icon} title={entry.title ?? entry.label}
-          selected={(section === 'skills' ? 'runtimes' : section) === entry.id} trailing={trailing} onClick={() => onSection(entry.id)} />
+          selected={open === entry.id} trailing={trailing} onClick={() => onSection(entry.id)} />
       })}
     </LeftColumnGroup>)}
-    {groups.length === 0 && <Text as="p" role="meta">Nothing in settings matches “{query.trim()}”.</Text>}
+    {groups.length === 0 && <Text as="p" role="meta">Nothing in settings matches “{query.trim()}”.{hidesOpen && ' The filter hides the open page.'}</Text>}
+    {groups.length > 0 && hidesOpen && <Text as="p" role="meta">The filter hides the open page.</Text>}
   </>
 }

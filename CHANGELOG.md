@@ -7,6 +7,18 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Closing New Team keeps what you typed.** Closing the dialog without starting threw the task away; it is there when you open it again, and cancelling a race gives the composer its draft back.
+- **New Team says what would start, and what would not.** The choices a step passed over were drawn as a card inside a card; they now sit under their step, marked **Not used**.
+- **Saving a Flow changes only the lines you changed.** Changing one seat re-quoted names, reordered the file and dropped its comments. The order, quoting and comments you wrote now stay.
+- **A built-in Flow says it makes your own copy.** It opens from **Edit a copy**, and **Save a copy** asks for the copy's name first.
+- **A Flow's route words can be read.** A long condition was cut mid-word, and a word could land on another route's line. Words now wrap and keep clear of steps and lines.
+- **Attempts are named by their model.** The chooser opens on the attempt you picked and shows its answer whole, and a finished race's worktrees carry those names in **Work in**.
+- **Jump to latest no longer covers the reply.** It has its own row above the composer.
+- **A narrow composer stays inside its box.** The folder gives way before anything else is cut, and the model keeps its name where there is room.
+- **Worktree and folder paths keep their last folder.** Settings › Workspaces cut each path at its end, so worktrees read the same; a long path now gives way in the middle.
+- **A conversation whose seat has no recorded folder opens again.** Its composer failed to draw.
+- **An agent using the browser leaves your side pane alone.** Its browser pulled the pane away from Changes or History; it now works in its own tab and what you opened stays.
+- **A local address and a page comment can be read and used.** A bracketed local address in a reply opens in the browser, and a page comment shows every line you typed.
 - **Conversations can be limited to the folders they may change.** The details panel shows whether each limit is held or only asked.
 - **A conversation held to limits asks you, and no saved rule answers for it.** Its commands, file changes and permission requests come to you and no saved rule approves them; a conversation set to Allow without asking is turned back to Ask me when limits are set, and a change to a file outside its folders is refused, with the reason said in the conversation.
 - **A fork or a review of a limited conversation keeps its limits, and switching it to another agent is refused.** The copy starts under the same limits, which you can clear in Access, and a review of it no longer starts with none. Switching a conversation that has limits to another agent says "Switching keeps no access limits yet. Clear the limits in Access, or start a new conversation." and changes nothing.

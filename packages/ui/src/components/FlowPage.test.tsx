@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AuthoringDocument } from '@harnessdesk/protocol'
+import type { AuthoringDocument, WorkspaceEntry } from '@harnessdesk/protocol'
 import { DestinationPageScope } from '../panels/destination-page'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
@@ -9,7 +9,7 @@ import { FlowPage } from './FlowPage'
 import type { FlowPageStart } from '../state/destinations'
 
 vi.mock('./ShapeEditor', () => ({ ShapeEditor: (props: { readonly document?: AuthoringDocument; readonly presentation: string; readonly context: unknown; readonly goal?: unknown; readonly onStartTeam: (source: string) => void; readonly onUpdate?: () => void }) => <div data-editor={props.presentation} data-context={JSON.stringify(props.context)} data-goal={JSON.stringify(props.goal)}>{props.document?.source ?? 'Blank Flow'}<button onClick={() => props.onStartTeam('current edited source')}>Start a Team</button><button onClick={props.onUpdate}>Update</button></div> }))
-vi.mock('./FrontDoor', () => ({ FrontDoor: (props: { readonly initialSource: string; readonly context: unknown; readonly goal?: unknown; readonly initialTask?: string; readonly initialDone?: string }) => <div data-front-door data-context={JSON.stringify(props.context)} data-goal={JSON.stringify(props.goal)} data-task={props.initialTask} data-done={props.initialDone}>{props.initialSource}</div> }))
+vi.mock('./FrontDoor', () => ({ FrontDoor: (props: { readonly initialSource: string; readonly context: unknown; readonly goal?: unknown; readonly initialTask?: string; readonly initialDone?: string; readonly onTaskChange?: (task: string) => void; readonly projects?: { readonly roots: readonly string[]; readonly choose: (root: string) => void } }) => <div data-front-door data-roots={props.projects?.roots.join(' ')} onClick={() => { props.onTaskChange?.('Typed task'); props.projects?.choose('/work/second') }} data-context={JSON.stringify(props.context)} data-goal={JSON.stringify(props.goal)} data-task={props.initialTask} data-done={props.initialDone}>{props.initialSource}</div> }))
 vi.mock('./FlowUpdate', () => ({ FlowUpdate: (props: { readonly mode: string; readonly onApplied: () => void }) => <button data-update={props.mode} onClick={props.onApplied}>Apply update</button> }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let container: HTMLDivElement
@@ -63,6 +63,19 @@ it('keeps the originating target and empty Team through editing and the shared s
   expect(JSON.parse(dialog.dataset.goal!)).toEqual(start.goal)
   expect(dialog.dataset.task).toBe(start.task)
   expect(dialog.dataset.done).toBe(start.done)
+})
+it('a Flow of yours starts on the project open now, can change project, and keeps the task typed', async () => {
+  const at = (path: string) => ({ path, realPath: path, name: path.split('/').at(-1), requiresOpen: false }) as unknown as WorkspaceEntry
+  const snapshot = { ...emptySnapshot(), workspace: at('/work/first'), workspaces: [at('/work/first'), at('/work/second')] }
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, readAuthoring: vi.fn(async () => doc('mine')), openGoal: vi.fn() } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><DestinationPageScope owner="flows" active><FlowPage root="/repo" id="mine" origin="user" onBack={vi.fn()} /></DestinationPageScope></StoreProvider>))
+  act(() => container.querySelector('button')!.click())
+  const form = () => container.querySelector<HTMLElement>('[data-front-door]')!
+  expect(JSON.parse(form().dataset.context!)).toEqual({ kind: 'project', root: '/work/first' })
+  expect(form().dataset.roots).toBe('/work/first /work/second')
+  act(() => form().click())
+  expect(JSON.parse(form().dataset.context!)).toEqual({ kind: 'project', root: '/work/second' })
+  expect(form().dataset.task).toBe('Typed task')
 })
 it('rereads the document after the existing legacy update applies', async () => {
   const read = vi.fn().mockResolvedValueOnce(doc('review')).mockResolvedValueOnce({ ...doc('review'), source: 'current format source', digest: 'updated' })

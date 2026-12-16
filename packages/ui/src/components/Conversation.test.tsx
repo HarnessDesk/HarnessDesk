@@ -211,6 +211,19 @@ it('loads in the same column as every other empty state, clear of the composer',
   expect(column?.style.padding).toContain('--composer-h')
 })
 
+it('uses the selected conversation name during a cold read and hides draft facts', () => {
+  render(rig(null, new Map(), {
+    history: [{ ...session({ title: 'Review the fixtures', cwd: '/target-project' }), archived: false }],
+    loadingSessions: new Set([KEY]),
+    workspace: { name: 'other-project', path: '/other-project', lastOpenedAt: 1 },
+  }).store)
+
+  expect(container.querySelector('[data-topbar-title]')?.textContent).toContain('Review the fixtures')
+  expect(container.textContent).toContain('Loading transcript')
+  expect(container.querySelector('[data-slot="composer"], [aria-label="Workspace facts"], [aria-label="Conversation facts"]')).toBeNull()
+  expect(container.textContent).not.toContain('other-project')
+})
+
 it('says plainly when an agent could not restore a conversation that was used', () => {
   // Used — `updatedAt` moved — and yet no turns came back. That is the case
   // the sentence was written for: an agent with no serving store, and no host
@@ -1781,8 +1794,12 @@ it('a window PageUp reaches only the focused pane when two are visible and the p
   })
   const jumps = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Jump to latest')
   expect(jumps).toHaveLength(1)
-  expect(scrolls[0]!.contains(jumps[0]!) || scrolls[0]!.parentElement!.contains(jumps[0]!)).toBe(true)
-  expect(scrolls[1]!.parentElement!.contains(jumps[0]!)).toBe(false)
+  const shellOf = (node: Element) => node.closest('[data-slot="conversation-shell"]')!
+  expect(shellOf(scrolls[0]!).contains(jumps[0]!)).toBe(true)
+  expect(shellOf(scrolls[1]!).contains(jumps[0]!)).toBe(false)
+  // It stands on the dock's own ground at the reading area's bottom edge, never floated over the transcript's words.
+  expect(jumps[0]!.closest('[data-slot="conversation-dock"]')).not.toBeNull()
+  expect(scrolls[0]!.contains(jumps[0]!)).toBe(false)
   await act(async () => {})
 })
 

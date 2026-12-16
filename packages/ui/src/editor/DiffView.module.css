@@ -197,6 +197,7 @@
    ends it. It is set in the interface's face, like every other control row. */
 .options {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   padding: var(--hd-space-1) var(--hd-space-2);
@@ -206,8 +207,12 @@
 
 .actions {
   display: flex;
-  margin-right: auto;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
 }
+
+.actions > button { flex: none; }
 
 .add .word { background: var(--hd-code-add-word-fill); }
 .remove .word { background: var(--hd-code-remove-word-fill); }
@@ -220,7 +225,7 @@
   box-shadow: inset 0 0 0 var(--hd-border-width) var(--hd-warning);
 }
 
-/* The visible way in to a line note: a quiet "+" in a column of its own
+/* The visible way in to a line note: a quiet note icon in a column of its own
    between the line numbers and the code, shown while the row is hovered or
    the button has the keyboard. It never stands over the line's +/− mark. */
 .noteCell {
@@ -244,7 +249,7 @@
   opacity: 1;
 }
 
-/* One "+" at a time: while another line shows its own, the drawn one steps back. */
+/* While another line shows its note control, the first one steps back. */
 .table:has(.row:hover .noteHere, .noteHere:focus-within) .row[data-note-hint]:not(:hover) .noteHere:not(:focus-within) {
   opacity: 0;
 }

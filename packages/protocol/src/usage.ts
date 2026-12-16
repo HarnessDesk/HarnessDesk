@@ -357,6 +357,9 @@ export interface LedgerQuery {
   readonly groupBy: 'runtime' | 'model' | 'project'
 }
 
+/** Some or all of this reading comes from records that count turns only. */
+export type LedgerAccounting = 'unreported' | 'partial'
+
 export interface LedgerRow {
   /** Stable key for the group: a runtime id, a model id, a project path. */
   readonly key: string
@@ -364,6 +367,7 @@ export interface LedgerRow {
   /** Which agent this row belongs to, for a model or project row. */
   readonly runtime: RuntimeId | null
   readonly tokens: number | null
+  readonly accounting?: LedgerAccounting
   readonly cost: number | null
   /** True when the group contains models we have no price for. */
   readonly hasUnpriced: boolean
@@ -426,6 +430,8 @@ export interface LedgerDay {
   readonly runtime: RuntimeId
   readonly cost: number
   readonly tokens: number
+  /** When present, the numeric accumulators cover only the reported subset. */
+  readonly accounting?: LedgerAccounting
   /**
    * The same split as `LedgerRow`'s — see there for what `tokens` sums and
    * how to read a cache-hit rate off these. Optional for the same reason.
@@ -445,6 +451,8 @@ export interface LedgerReport {
   readonly currency: string
   readonly totalCost: number | null
   readonly totalTokens: number | null
+  /** When partial, the token and request counts are known subtotals. */
+  readonly accounting?: LedgerAccounting
   readonly provenance: SpendProvenance
   readonly coverage: SpendCoverage
   readonly rows: readonly LedgerRow[]

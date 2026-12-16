@@ -49,6 +49,76 @@ async function struckAtCentre(target: Locator) {
 }
 
 test.describe('the approval dialog', () => {
+  test('draws a raised decision above the floating Details rail at 760px', async ({ page }) => {
+    await page.setViewportSize({ width: 760, height: 650 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto('/preview.html?frame-wall=conversation&frame-fix9-command-waiting=1&theme=dark')
+    const shell = page.locator('[data-slot="fixed-shell"]')
+    const rail = shell.getByRole('complementary', { name: 'Details', exact: true })
+    if (!await rail.isVisible()) {
+      const toggle = shell.getByRole('button', { name: 'Toggle rail', exact: true })
+      if (await toggle.isVisible()) await toggle.click()
+      else {
+        await shell.locator('[data-topbar="more"]').getByRole('button', { name: 'More', exact: true }).click()
+        await page.getByRole('menuitemradio', { name: 'Toggle rail', exact: true }).click()
+      }
+    }
+    await expect(shell).toHaveAttribute('data-rail-floats', 'true')
+    const scope = shell.locator('[data-slot="approval-dialog-scope"]')
+    const card = scope.getByRole('dialog')
+    await expect(card).toBeVisible()
+    const railLayer = await rail.evaluate(node => Number(getComputedStyle(node).zIndex))
+    expect(await scope.evaluate(node => Number(getComputedStyle(node).zIndex))).toBeGreaterThan(railLayer)
+    expect(await card.evaluate(node => getComputedStyle(node).borderTopWidth)).not.toBe('0px')
+    for (const answer of await card.getByRole('button').all()) expect((await struckAtCentre(answer)).isTarget).toBe(true)
+    const waiting = shell.locator('[data-slot="turn-work-live-words"]').getByText('Waiting for approval', { exact: true })
+    await expect(waiting).toBeVisible()
+    expect(await waiting.evaluate(node => {
+      const reference = document.createElement('span')
+      reference.style.color = 'var(--hd-secondary-foreground)'
+      node.append(reference)
+      const matches = getComputedStyle(node).color === getComputedStyle(reference).color
+      reference.remove()
+      return matches
+    })).toBe(true)
+  })
+
+  test('wraps four command choices without breaking words in a narrow pane', async ({ page }) => {
+    await page.goto('/preview.html?frame-wall=conversation&frame-narrow-approval=1&theme=light')
+    const scope = page.locator('[data-slot="approval-dialog-scope"]')
+    await expect(scope).toBeVisible()
+    await scope.evaluate(node => { node.style.width = '340px' })
+    await page.evaluate(async () => { await document.fonts.ready })
+    const actions = scope.locator('[data-part="decision-actions"]')
+    const buttons = actions.getByRole('button')
+    await expect(buttons).toHaveCount(4)
+    const layout = await buttons.evaluateAll(nodes => nodes.map(button => {
+      const row = button.parentElement!.getBoundingClientRect()
+      const box = button.getBoundingClientRect()
+      const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
+      const words: boolean[] = []
+      while (walker.nextNode()) {
+        const text = walker.currentNode
+        if (text.parentElement?.closest('[aria-hidden="true"]')) continue
+        for (const match of (text.textContent ?? '').matchAll(/\S+/g)) {
+          const range = document.createRange()
+          const start = match.index ?? 0
+          range.setStart(text, start)
+          range.setEnd(text, start + match[0].length)
+          const word = range.getBoundingClientRect()
+          words.push(range.getClientRects().length === 1 && word.left >= box.left - 1 && word.right <= box.right + 1)
+        }
+      }
+      return { top: box.top, bottom: box.bottom, inside: box.left >= row.left - 1 && box.right <= row.right + 1, words }
+    }))
+    for (const button of layout) {
+      expect(button.inside).toBe(true)
+      expect(button.words.length).toBeGreaterThan(0)
+      expect(button.words).not.toContain(false)
+    }
+    expect(Math.max(...layout.map(button => button.top))).toBeGreaterThanOrEqual(Math.min(...layout.map(button => button.bottom)))
+  })
+
   test('holds its answers, and leaves the pane behind them readable and scrollable', async ({ page }) => {
     // The control. It passes with the layering fix and without it, so a red
     // run of the test below cannot be a dialog that never opened.

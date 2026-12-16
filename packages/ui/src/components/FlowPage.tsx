@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { AuthoringDocument, FlowOrigin } from '@harnessdesk/protocol'
 import { ActionError, Note } from '../design'
-import { useStore } from '../state/context'
+import { useSnapshot, useStore } from '../state/context'
+import { flowProjectRoots } from '../lib/flow-catalogue'
+import { projectRootOf } from '../lib/projects'
 import { FrontDoor } from './FrontDoor'
 import { ShapeEditor } from './ShapeEditor'
 import { FlowUpdate } from './FlowUpdate'
@@ -29,7 +31,14 @@ export const FlowPage = ({ root, id, origin = 'project', onBack, start }: FlowPa
   const [updating, setUpdating] = useState(false)
   const [read, setRead] = useState<{ readonly identity: string; readonly revision: number; readonly document: AuthoringDocument } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const [teamDraft, setTeamDraft] = useState<{ readonly identity: string; readonly source: string } | null>(null)
+  const snapshot = useSnapshot()
+  const [teamDraft, setTeamDraft] = useState<{ readonly identity: string; readonly source: string; readonly root: string; readonly task?: string; readonly done?: string } | null>(null)
+  // A project's own Flow starts on that project. One of yours or a built-in belongs to none, so its Team starts on the
+  // project open now — the page's own root is only the folder it happened to be read through — and the form can change it.
+  const teamRoot = (id === null || readOrigin === 'project' ? null : projectRootOf(snapshot.workspace)) ?? root
+  const draftRoot = teamDraft?.root
+  // The form reads its project again whenever this object changes, so it changes only with the project.
+  const teamContext = useMemo(() => start || !draftRoot ? context : { kind: 'project' as const, root: draftRoot }, [start, context, draftRoot])
   useEffect(() => {
     if (active) setOpened(true)
     else { setTeamDraft(null); setUpdating(false) }
@@ -48,8 +57,11 @@ export const FlowPage = ({ root, id, origin = 'project', onBack, start }: FlowPa
   if (id !== null && (read?.identity !== identity || read.revision !== revision)) return problem ? <ActionError>{problem}</ActionError> : <Note>Reading Flow…</Note>
   return <>
     <ShapeEditor key={`${identity}:${revision}`} root={root} context={context} goal={start?.goal} presentation="page" document={id === null ? undefined : read?.document} onUpdate={id === null ? undefined : () => setUpdating(true)}
-      onClose={onBack} onStarted={execution => store.openGoal(execution.goal)} onStartTeam={source => setTeamDraft({ identity, source })} />
-    {active && teamDraft?.identity === identity && <FrontDoor context={context} goal={start?.goal} initial={id === null ? undefined : { id, origin }} initialSource={teamDraft.source} initialTask={start?.task} initialDone={start?.done}
+      onClose={onBack} onStarted={execution => store.openGoal(execution.goal)} onStartTeam={source => setTeamDraft({ identity, source, root: teamRoot })} />
+    {active && teamDraft?.identity === identity && <FrontDoor key={teamDraft.root} context={teamContext} goal={start?.goal} initial={id === null ? undefined : { id, origin }} initialSource={teamDraft.source}
+      initialTask={teamDraft.task ?? start?.task} initialDone={teamDraft.done ?? start?.done}
+      onTaskChange={task => setTeamDraft(held => held && { ...held, task })} onDoneChange={done => setTeamDraft(held => held && { ...held, done })}
+      projects={start ? undefined : { roots: flowProjectRoots(snapshot), choose: next => setTeamDraft(held => held && { ...held, root: next }) }}
       onClose={() => setTeamDraft(null)} onStarted={execution => { setTeamDraft(null); store.openGoal(execution.goal) }} />}
     {active && updating && id !== null && <FlowUpdate root={root} id={id} mode={readOrigin === 'project' ? 'update' : 'customize'} onClose={() => setUpdating(false)} onApplied={() => { setUpdating(false); setProjectCopy(identity); setRevision(value => value + 1) }} />}
   </>

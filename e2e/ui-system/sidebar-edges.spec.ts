@@ -486,8 +486,9 @@ test('sidebar resize highlight is idle-only on hover, without a stuck seam state
   await expect.poll(() => seam.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(idle)
   await seam.focus()
   expect(await seam.evaluate((node) => node.matches(':focus-visible'))).toBe(true)
-  const focusedOutline = await seam.evaluate((node) => getComputedStyle(node).outlineStyle)
-  expect(focusedOutline).not.toBe('none')
+  // Focus draws the line itself and names it beside; a ring around one pixel was a bare full-height stripe.
+  await expect.poll(() => seam.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(hovered)
+  await expect(seam.locator('[data-slot="resize-handle-name"]')).toBeVisible()
 })
 
 test('real session and Team rows preserve full facts and one priority slot', async ({ page }) => {

@@ -244,7 +244,7 @@ import { explainedBySignIn } from '../lib/sign-in-refusal'
 import { BrowserTileRegistry, browserProfileKey, type BrowserTileMount } from '../lib/browser-tiles'
 import { focusTile, fromStored, toStored, type SideBySideState } from '../lib/side-by-side'
 import { anyOpened, blockedWords, matchesAgentDefinition, refusalOf, sameAgentsWorkspace, seatAgentKey } from '../lib/agents'
-import { TeamInbox } from '../lib/team-inbox'
+import { TeamInbox, waitingDecisionOf } from '../lib/team-inbox'
 import { kept as keptInInbox, repeated as repeatedInInbox, markedRead, readInbox, type InboxEntry } from '../lib/inbox'
 import {
   classifyNotice,
@@ -329,6 +329,7 @@ import {
   readWorkbench,
   replaceView as replaceViewIn,
   resizeDock as resizeDockIn,
+  rightPanelDrawn,
   settle as settleWorkbench,
   terminals as terminalsIn,
   toggleDock as toggleDockIn,
@@ -4073,6 +4074,12 @@ export class AppStore {
 
   readonly #startModelReads = new Map<string, Promise<{ readonly model: string; readonly note: string | null } | null>>()
 
+  /**
+   * What a New Team closed without starting held, per project, for the dialog to come back as it was. Kept for this
+   * window's life only and never sent anywhere; the dialog owns its shape (`FrontDoor`).
+   */
+  readonly keptTeamDrafts = new Map<string, unknown>()
+
   async #readStartModel(runtime: RuntimeId, cwd?: string): Promise<{ readonly model: string; readonly note: string | null } | null> {
     // `fresh`: a Composer or Settings pick already applied to the shared draft
     // is not what a bare Seat starts with, so it must not be read back here.
@@ -4709,8 +4716,7 @@ export class AppStore {
     }
     const current = () => generation === this.#adjacentGeneration && this.#snapshot.adjacentSession?.key === key &&
       this.workSubject() === subject && (this.#sessionRemovalRevisions.get(key) ?? 0) === removal && this.#chatConnectionGeneration === connection
-    let read = false
-    let changes = new AdjacentReadChanges()
+    const changes = new AdjacentReadChanges()
     const readOwner = { key, changes, collectingFences: !this.#snapshot.sessions.has(key), lastBody: this.#snapshot.sessions.get(key), localChanged: false }
     this.#adjacentReadChanges = readOwner
     try {
@@ -4736,23 +4742,12 @@ export class AppStore {
           throw new Error('The conversation changed without a covering snapshot. Retry to refresh it.')
         }
         this.#setSession(preserveAdjacentLocal(changes.applyIndex(snapshot.session), held), true)
-        changes = changes.forResume()
-        readOwner.changes = changes
         readOwner.collectingFences = false
       } else {
         this.#setAdjacentRead(session, changes)
         readOwner.collectingFences = false
       }
-      read = true
       void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
-      const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id })
-      if (!current()) return
-      if (live.runtime !== runtime || live.id !== id) throw new Error('The conversation returned a different identity.')
-      this.#setAdjacentRead(live, changes)
-      // A retained handle can resume after its directory has been replaced.
-      this.#lastResumeRefusal.delete(key)
-      this.#retainMovedFolderSession(key, folderGone === true)
-      this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
       this.#patch({ adjacentSession: { key, subject, loading: false, error: null } })
     } catch (error) {
       if (!current()) return
@@ -4762,7 +4757,7 @@ export class AppStore {
         this.#retainMovedFolderSession(key, false)
         if (missing) this.#recordSessionFolder(missing, true, describe(error))
       }
-      this.#patch({ adjacentSession: { key, subject, loading: false, error: `${read ? 'Could not resume: ' : 'Could not read: '}${describe(error)}` } })
+      this.#patch({ adjacentSession: { key, subject, loading: false, error: `Could not read: ${describe(error)}` } })
     } finally { if (this.#adjacentReadChanges === readOwner) this.#adjacentReadChanges = null; operation() }
   }
 
@@ -5378,12 +5373,18 @@ export class AppStore {
    * `RaceStart` delegates to the ordinary form and its source-bound preview;
    * starting creates one Team through the same `flow/start-goal` path.
    */
-  async raceAgents(text: string): Promise<void> {
-    this.#patch({ raceStart: { task: text } })
+  async raceAgents(text: string, draft?: string): Promise<void> {
+    this.#patch({ raceStart: { task: text, ...(draft ? { draft } : {}) } })
   }
 
-  closeRaceStart(): void {
+  /**
+   * Closes `/race`'s dialog. A cancel gives the composer back the draft that ran the command, the command and
+   * its task as typed: the composer had already cleared it, so cancelling left an empty box (UX round 12-15).
+   */
+  closeRaceStart(cancelled = false): void {
+    const draft = cancelled ? this.#snapshot.raceStart?.draft : undefined
     this.#patch({ raceStart: null })
+    if (draft) void handOverToComposer({ text: draft })
   }
 
   /**
@@ -6430,6 +6431,19 @@ export class AppStore {
   openTeamDecision(room: string, card: number): void {
     this.requestTeamFrame(room, 'board', undefined, card)
   }
+  /**
+   * A Team, opened at whatever it waits on the person for when that is a decision, else as it opens: the Inbox's live
+   * Needs you row said "Card #3 is yours to answer" and opened the Team wherever it was, Chat included (sam-45). A Run
+   * not read yet is read first; the decision then opens only if the person is still on that Team.
+   */
+  async openTeamWaiting(room: string): Promise<void> {
+    const now = waitingDecisionOf(room, this.#snapshot)
+    if (now !== null) return this.openTeamDecision(room, now)
+    this.openTeamRoom(room)
+    await this.loadTeamRuns(room).catch(() => {})
+    const card = waitingDecisionOf(room, this.#snapshot)
+    if (card !== null && this.workSubject() === `team:${room}`) this.openTeamDecision(room, card)
+  }
   /** Synchronous compare-and-consume: an old component cannot acknowledge a newer opener. */
   consumeTeamFrame(room: string, serial: number): boolean {
     if (this.#snapshot.teamFrameRequests[room]?.serial !== serial) return false
@@ -6678,23 +6692,29 @@ export class AppStore {
     const ownerKey = owner ? sessionKey(owner.runtime, owner.sessionId) : null
     const subject = ownerKey ? `session:${ownerKey}` : null
     const before = this.#snapshot.workbench
-    if (options.driven && subject && subject !== fixedSubject(before.main)) {
-      const scope = before.frameSubjects[subject] ?? {
+    const current = fixedSubject(before.main)
+    const background = subject !== null && subject !== current
+    const preserve = background || before.navigation.current.kind !== 'work' || rightPanelDrawn(before) ||
+      before.zoom !== null || before.main.expanded !== null || (current !== null && before.frameTools[current]?.tool === 'browser')
+    if (options.driven && preserve) {
+      const scope = background ? before.frameSubjects[subject] ?? {
         paneId: before.main.focused, view: { kind: 'conversation' as const, session: ownerKey },
-      }
-      const main = { root: { kind: 'pane' as const, id: scope.paneId, view: scope.view }, focused: scope.paneId, expanded: null }
+      } : undefined
+      const main = scope
+        ? { root: { kind: 'pane' as const, id: scope.paneId, view: scope.view }, focused: scope.paneId, expanded: null }
+        : before.main
       let admitted = admitFixedTool({ ...before, main }, view)
       if (admitted) {
         const active = activeView(before.right)
         if (active) admitted = activateIn(admitted, 'right', active.id)
         this.#setWorkbench({ ...admitted, main: before.main, navigation: before.navigation, focus: before.focus,
-          right: { ...admitted.right, collapsed: before.right.collapsed } })
+          frameTools: before.frameTools, right: { ...admitted.right, collapsed: before.right.collapsed } })
       }
     } else {
       // Legacy split arguments normalize to the fixed right panel.
       this.openDefaultView(view)
     }
-    this.#frontBrowserTile(profile)
+    if (!options.driven) this.#frontBrowserTile(profile)
   }
 
   /**
@@ -6729,13 +6749,13 @@ export class AppStore {
     const front = (view: BrowserView): BrowserView => frontDrivenTab(view, options.force)
     const pane = this.#browserPane(profile)
     if (!pane) return
-    if (this.#snapshot.workbench.navigation.current.kind === 'work' && this.#frontBrowserTile(profile)) {
+    if (options.force && this.#snapshot.workbench.navigation.current.kind === 'work' && this.#frontBrowserTile(profile)) {
       this.#patchBrowser(pane.id, front)
       return
     }
     const workbench = this.#snapshot.workbench
     const owner = workbench.toolOwners[pane.id]
-    if (workbench.navigation.current.kind !== 'work' || (owner && owner !== fixedSubject(workbench.main))) {
+    if (!options.force || workbench.navigation.current.kind !== 'work' || (owner && owner !== fixedSubject(workbench.main))) {
       // Retained native layers keep their layout box offscreen. An agent
       // can select its driven tab without changing the person's destination.
       this.#patchBrowser(pane.id, front)
@@ -9018,10 +9038,11 @@ export class AppStore {
    * A shape's exact, host-normalized YAML for one policy — validation and
    * rendering only. Spends nothing and grants nothing; the editor's own
    * source pane and its graph both read through this so neither can drift
-   * from what a save would actually write. Throws.
+   * from what a save would actually write. `over` is the text being edited,
+   * kept as written wherever the policy did not change. Throws.
    */
-  async renderShape(policy: FlowPolicy): Promise<{ readonly source: string; readonly issues: readonly AuthoringIssue[] }> {
-    return this.transport.request('authoring/shape/render', { policy })
+  async renderShape(policy: FlowPolicy, over?: string): Promise<{ readonly source: string; readonly issues: readonly AuthoringIssue[] }> {
+    return this.transport.request('authoring/shape/render', { policy, ...(over ? { over } : {}) })
   }
 
   /** A brand-new trigger's phase-8 defaults, from its own parser. Drafts only: nothing is written or armed. Throws. */

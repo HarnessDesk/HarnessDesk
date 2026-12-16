@@ -49,9 +49,9 @@ for (const theme of ['light', 'dark'] as const) {
     if (before) return
     await page.getByRole('menuitem', { name: /^Open #\d+$/ }).click()
     // The alert opens the waiting decision itself, with its answer at hand, not the Team's front page.
-    const waiting = page.locator('[data-frame-region="main"]').getByRole('button', { name: /^Answer/ })
+    const waiting = page.getByRole('button', { name: 'Kept', exact: true })
     await expect(waiting).toBeVisible()
-    await expect(page.locator('[data-frame-region="main"]')).toContainText('Your pick is next')
+    await expect(page.locator('[data-slot="run-inspector"]:visible')).toContainText('Your pick is next')
     // The host can also report an answer from another session. Its kept
     // notification clears the same attention entry and Inbox row.
     await page.evaluate(() => (window as unknown as { noticesD3: { answer(): void } }).noticesD3.answer())

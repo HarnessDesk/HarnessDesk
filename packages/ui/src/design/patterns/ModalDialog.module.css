@@ -70,6 +70,7 @@
 /* One band at the dialog inset; a link or fact sits at the left and actions
    share the right-hand slot, with the proceeding action rightmost. */
 .footer {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
@@ -81,6 +82,21 @@
   background: var(--hd-muted);
 }
 
+.footer:has(.footerNavigation)::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 100%;
+  height: var(--hd-space-3);
+  background: linear-gradient(transparent, var(--hd-surface-fill));
+  pointer-events: none;
+}
+
+.footer:has(.footerNavigation),
+.footerLeading:has(.footerNavigation),
+.footer:has(.footerNavigation) .footerActions {
+  align-items: baseline;
+}
+
 .footerLeading {
   display: flex;
   align-items: center;
@@ -89,10 +105,12 @@
   min-width: 0;
 }
 
+.footerLeading:has(.footerNavigation) { flex-wrap: wrap; }
+
 .footerNavigation {
   display: flex;
-  align-items: center;
-  gap: var(--hd-space-1); /* desk: retain the screen wrapper's 4px grouping in the canonical footer */
+  align-items: baseline; /* desk: center → baseline, words of two sizes share one line */
+  gap: var(--hd-space-2); /* desk: 4px → 8px, the footer words need a word of space between them */
   min-width: 0;
 }
 
@@ -100,15 +118,17 @@
   margin-inline-start: calc(-1 * var(--hd-space-3));
 }
 
-/* A shorter start reason must not unwrap the alternative and move the footer. */
-@media (max-width: 760px) {
-  .footerNavigation { flex-direction: column; align-items: flex-start; }
+.footerNavigation:has(+ .footerAside) {
+  padding-inline-end: var(--hd-space-2);
+  border-inline-end: var(--hd-border-width) solid var(--hd-border);
 }
 
 .footerAside {
   font-size: var(--hd-text-sm);
   color: var(--hd-muted-foreground);
 }
+
+.footerAside > [data-slot='note'] { margin: 0; }
 
 .footerActions {
   display: flex;

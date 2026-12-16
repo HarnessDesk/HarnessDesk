@@ -304,7 +304,7 @@ const ReadyLine = ({ view, busy, onChoose }: { view: MergeBackView; busy: boolea
         mark: <MergeIcon size={14} />,
         title: view.message,
         ...(view.detail ? { body: view.detail } : {}),
-        ...(merge ? { action: { label: merge.label, onSelect: () => onChoose(merge.id) } } : {}),
+        ...(merge ? { action: { label: merge.label, onSelect: () => onChoose(merge.id), ...(merge.title ? { title: merge.title } : {}) } } : {}),
       }}
       {...(bring ? { secondaryAction: { label: bring.label, onSelect: () => onChoose(bring.id) } } : {})}
       {...(busy ? {} : { onDismiss: () => onChoose('later') })}

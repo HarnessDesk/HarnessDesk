@@ -3,6 +3,17 @@ import type { RuntimeInfo, SeatFix, Turn, TurnError, UserContent } from '@harnes
 import { fixWords } from './agents'
 import { formatReset } from './limits'
 
+/** A standalone provider refusal can arrive both as answer text and as a turn error. */
+export const isUsageWindowRefusal = (text: string): boolean =>
+  /^you['’]ve hit your (?:weekly|daily|session) limit(?:\s*·\s*resets?\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:\s+\([\w+:/-]+\))?)?[.!]?$/i.test(text.trim())
+
+export const reportedUsageLimit = (error: TurnError): 'credits' | 'rateLimit' | undefined => {
+  if (error.code === 'credits' || error.code === 'rateLimit') return error.billing ? undefined : error.code
+  if ((error.code === undefined || error.code === 'unknown') &&
+      isUsageWindowRefusal(error.message.replace(/^internal error:\s*/i, ''))) return 'credits'
+  return undefined
+}
+
 /**
  * The one thing that helps after a failed turn, chosen from what kind of
  * failure it was (`AgentError['code']`, which the adapter fills in).

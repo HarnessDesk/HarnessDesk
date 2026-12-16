@@ -476,3 +476,19 @@ it('the menu bar’s zoom keys step the window’s Text size and put it back', a
   expect(store.getSnapshot().textSize).toBe(1)
   localStorage.clear()
 })
+
+it('Escape from a skill goes back to the Skills catalogue and keeps it in forward history', async () => {
+  const previous = MAIN_PAGE_ENTRIES.library
+  MAIN_PAGE_ENTRIES.library = () => <output>Skill</output>
+  try {
+    const store = routedStore()
+    await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+    const catalogue = { kind: 'library', section: 'skill' } as const
+    const detail = { ...catalogue, id: 'review' }
+    act(() => { store.openDestination(catalogue); store.openDestination(detail) })
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await settle()
+    expect(store.getSnapshot().workbench.navigation.current).toEqual(catalogue)
+    expect(store.getSnapshot().workbench.navigation.forward.at(-1)).toEqual(detail)
+  } finally { MAIN_PAGE_ENTRIES.library = previous }
+})

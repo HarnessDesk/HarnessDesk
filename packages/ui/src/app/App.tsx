@@ -1,7 +1,7 @@
 import { openCustomizeSkills } from '../state/library-views'
 import { MainPages, isMainPage } from './MainPages'
 import { destinationForSettings, resolveSection, type Section } from './settings-destination'
-import type { PageDestination } from '../state/destinations'
+import { leaveSkillDetail, type PageDestination } from '../state/destinations'
 import { toggleTerminal } from '../components/TerminalToggle'
 import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
@@ -296,10 +296,12 @@ export const App = () => {
       const editing = target instanceof HTMLElement && !target.closest('[inert], [hidden], [data-hidden]')
       if (editing && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.value) return
       if (editing && target.closest('[contenteditable="true"]')?.textContent) return
-      const kind = store.getSnapshot().workbench.navigation.current.kind
+      const current = store.getSnapshot().workbench.navigation.current
+      const { kind } = current
       if (kind !== 'settings' && kind !== 'library' && kind !== 'plugins' && kind !== 'dashboard' && kind !== 'changes-review') return
       event.preventDefault()
       if (kind === 'settings') void store.leaveSettings()
+      else if (kind === 'library' && current.id !== undefined) leaveSkillDetail(store)
       else store.returnToWork()
     }
     window.addEventListener('keydown', leavePage)
@@ -388,10 +390,8 @@ export const App = () => {
   // A hand-off brings its page to the front, in the in-app pane only.
   useFrontBrowserHandoffs(snapshot.approvals, snapshot.browserPrefs.placement, store)
 
-  // The desktop shell asks for the browser pane when an agent's browser tool
-  // needs a page and none is open, for it to go when the tool closes it, and
-  // for the driven tab to come to the front before every command — a
-  // `<webview>` nobody is looking at stops painting, and screenshots blank.
+  // The desktop shell prepares the agent's retained browser tab before a
+  // command and waits for a paint. The person's selected pane stays in place.
   useEffect(() => {
     const bridge = desktop()
     const offShow = bridge?.onBrowserShow?.(({ url, profile }) =>
@@ -540,7 +540,7 @@ export const App = () => {
         <RaceStart
           root={projectRootOf(workspace)!}
           task={raceStart.task}
-          onClose={() => store.closeRaceStart()}
+          onClose={cancelled => store.closeRaceStart(cancelled)}
         />
       )}
       {/* One mount for the sheet every door that starts an Agent can raise. */}

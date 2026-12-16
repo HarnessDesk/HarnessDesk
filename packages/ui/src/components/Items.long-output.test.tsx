@@ -77,6 +77,17 @@ describe('long transcript content stays inside the conversation column', () => {
     expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*overflow-x:\s*auto/s)
   })
 
+  it('leads a failed test report with the assertion and keeps the full report', () => {
+    const summary = '✖ compares the title\nℹ tests 1\nℹ fail 1'
+    const failure = '✖ failing tests:\n\n✖ compares the title\nAssertionError: expected two, received one'
+    const item: AgentItem = {
+      id: itemId('failed-test'), type: 'command', command: 'node --test', cwd: '/workspace',
+      origin: 'agent', actions: [], status: 'failed', exitCode: 1, output: `${summary}\n\n${failure}\n`,
+    }
+    renderItem(item, true)
+    expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe(`${failure}\n\n${summary}`)
+  })
+
   it('keeps code blocks and tables horizontally contained by their own boxes', () => {
     expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*overflow-x:\s*auto/s)
     expect(markdownCss).toMatch(/\.markdown table\s*\{[^}]*overflow-x:\s*auto/s)

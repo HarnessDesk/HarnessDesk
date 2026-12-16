@@ -16,8 +16,9 @@ export const checkMenuPlate = (popup: PopupFacts) => {
   expect(m.width).toBeLessThanOrEqual(FRAME_MENU.max)
   expect(m.widthMode).toBeNull()
   // A facts table reserves the wide measure for its name/reading/reset
-  // columns; action-only menus still size to their intrinsic content.
-  expect(m.width).toBeCloseTo(m.tabular ? FRAME_MENU.max : Math.min(FRAME_MENU.max, Math.max(FRAME_MENU.min, m.intrinsic)), 1)
+  // columns, and a menu whose rows arrive while it is open keeps that measure
+  // throughout; other menus still size to their intrinsic content.
+  expect(m.width).toBeCloseTo(m.tabular || m.fixed ? FRAME_MENU.max : Math.min(FRAME_MENU.max, Math.max(FRAME_MENU.min, m.intrinsic)), 1)
   expect(m.pad).toEqual(Array(4).fill(`${FRAME_MENU.padding}px`))
   expect(m.radius).toBe(`${FRAME_MENU.radius}px`)
   expect(m.border).toBe('0px')

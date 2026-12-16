@@ -103,7 +103,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(effect).toHaveText('Approved opens the verify check. Request changes opens a fixer round.')
     expect(await arrivesWhole(effect)).toEqual({ ellipsis: false, fits: true })
     expect(await row.locator('[role="group"] button').evaluateAll((all) => all.map((one) => one.textContent))).toEqual(['Approved', 'Request changes'])
-    await expect(row.locator('input[aria-label="Note"]')).toHaveAttribute('placeholder', 'Add a note (optional)')
+    await expect(row.locator('textarea[aria-label="Note"]')).toHaveAttribute('placeholder', 'Add a note (optional)')
     // The group is described by the sentence, so a screen reader hears what the answers do.
     const described = await row.locator('[role="group"]').getAttribute('aria-describedby')
     expect(described).toBe(await row.locator('[data-slot="step-effect"]').getAttribute('id'))
@@ -119,8 +119,8 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await form.locator('button').evaluateAll((all) => all.map((one) => one.textContent))).toEqual(['Cancel', 'Answer in the conversation'])
     expect(await form.locator('button').evaluateAll((all) => all.map((one) => one.hasAttribute('data-filled')))).toEqual([false, true])
     const review = page.locator(`${frame('review')} [aria-label="Needs you"] [data-slot="list-row"]`)
-    expect(await review.locator('button').evaluateAll((all) => all.map((one) => one.textContent))).toEqual(['Pick an attempt on the board'])
-    await expect(review.locator('input')).toHaveCount(0)
+    expect(await review.locator('button').evaluateAll((all) => all.map((one) => one.textContent))).toEqual(['Pick an attempt…'])
+    await expect(review.locator('input, textarea')).toHaveCount(0)
   })
 
   test(`a refused answer keeps the host's reason on screen beside the answer it refused in ${theme}`, async ({ page }) => {
@@ -159,7 +159,7 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await within(row)).toEqual({ stray: 0, scrolls: false })
     }
     const step = pane.locator('[aria-label="Needs you"] [data-slot="list-row"]').nth(1)
-    const input = (await step.locator('input').boundingBox())!
+    const input = (await step.locator('textarea').boundingBox())!
     const first = (await step.locator('[role="group"] button').first().boundingBox())!
     // Too narrow to share a line, the note takes its own and the answers go under it.
     expect(first.y).toBeGreaterThan(input.y + input.height - 1)

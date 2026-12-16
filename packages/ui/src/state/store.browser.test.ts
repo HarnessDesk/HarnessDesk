@@ -615,3 +615,32 @@ it('an agent reopening its retained browser does not replace another work destin
   expect(store.getSnapshot().workbench.main).toBe(before.main)
   expect(store.getSnapshot().workbench.navigation).toBe(before.navigation)
 })
+
+for (const kind of ['changes', 'git'] as const) {
+  it(`keeps ${kind} selected on the first and later driven browser commands`, () => {
+    store.showViewIn('right', { kind, root: '/workspace' })
+    const before = store.getSnapshot().workbench
+    const active = activeView(before.right)
+    expect(active?.view.kind).toBe(kind)
+
+    store.openBrowser('https://example.com/first', { driven: true })
+    store.openBrowser('https://example.com/next', { driven: true })
+    store.focusDrivenBrowserTab()
+
+    const after = store.getSnapshot().workbench
+    expect(activeView(after.right)).toBe(active)
+    expect(after.frameTools).toEqual(before.frameTools)
+    expect(after.focus).toBe(before.focus)
+    expect(drivenBrowserTab(browser().view).url).toBe('https://example.com/next')
+
+    store.openBrowser()
+    expect(activeView(store.getSnapshot().workbench.right)?.view.kind).toBe('browser')
+  })
+}
+
+it('does not reopen a collapsed browser when the agent uses its tab', () => {
+  store.openBrowser('https://example.com/')
+  store.togglePanel('right')
+  store.focusDrivenBrowserTab()
+  expect(rightPanelDrawn(store.getSnapshot().workbench)).toBe(false)
+})

@@ -62,6 +62,41 @@ it('gives a duplicate roster face its existing alternate tint', () => {
   assertSeries(infos, [runtimeTint(infos[0]), alternate, ...roster.slice(1).map(runtimeTint)])
 })
 
+it.each(['unreported', 'partial'] as const)('labels %s token and request coverage in Spend', accounting => {
+  const [info, reported] = roster as [RuntimeInfo, RuntimeInfo, ...RuntimeInfo[]]
+  const partial = accounting === 'partial'
+  const yesterday = new Date(2026, 9, 15).getTime()
+  const earlier = new Date(2026, 9, 14).getTime()
+  const missing = { day, runtime: info.id, cost: 0, tokens: 0, accounting: 'unreported' as const, turns: 1 }
+  const ledger: LedgerReport = {
+    days: 3, currency: 'USD', totalCost: null, totalTokens: partial ? 120 : null, provenance: 'unknown', accounting,
+    coverage: { priced: 0, unpriced: partial ? 2 : 0, unmetered: 0, estimated: 0, daysCovered: partial ? 3 : 1, daysRequested: 3 },
+    rows: [{ key: info.id, label: info.presentation.name, runtime: info.id, tokens: null, cost: null, hasUnpriced: false, accounting: 'unreported' }],
+    daily: [
+      missing,
+      ...(partial ? [
+        { ...missing, day: yesterday },
+        { day: yesterday, runtime: reported.id, cost: 0, tokens: 120, requests: 2 },
+        { day: earlier, runtime: reported.id, cost: 0, tokens: 0, requests: 0 },
+      ] : []),
+    ],
+    scannedAt: now,
+  }
+  act(() => root.render(<SpendView ledger={ledger} wideLedger={null} byId={new Map(roster.map(info => [info.id, info]))}
+    agentTints={tintsForRoster(roster)} scan={null} now={now} range={3} onRangeChange={() => {}}
+    metric="tokens" onMetricChange={() => {}} mode="bars" onModeChange={() => {}} onScan={() => {}} pivot="runtime" onPivotChange={() => {}} />))
+  const click = (label: string) => act(() => [...host.querySelectorAll('button')].find(button => button.textContent === label)!.click())
+  expect(host.textContent).toContain(`${partial ? 2 : 0} of 3 days with reported usage`)
+  click('Usage details')
+  expect(host.textContent).toContain(partial ? 'Recorded tokens120Known subtotal' : 'Recorded tokensNot reported')
+  expect(host.textContent).toContain(partial ? 'Requests with known cost0 / 2Known subtotal' : 'Requests with known costNot reported')
+  click('Daily values')
+  const daily = host.querySelector('table[aria-label="Daily values"]')
+  const values = [...(daily?.querySelectorAll('tbody td:last-child') ?? [])].map(cell => cell.textContent)
+  expect(values).toEqual(partial ? ['0', '120 known', 'Tokens not reported'] : ['No record yet', 'No record yet', 'Tokens not reported'])
+  if (partial) expect(host.textContent).toContain('120 · Known subtotal')
+})
+
 it.each(['bars', 'line'] as const)('shows rowless dates as unknown in %s and keeps an observed zero', mode => {
   const info = roster[0]!
   const dayAt = (back: number) => new Date(2026, 9, 16 - back).getTime()

@@ -3,8 +3,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { DEFAULT_FLOW_BUDGET, runtimeId } from '@harnessdesk/protocol'
 import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, FlowPreviewSeat, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
-import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, Text, Textarea } from '../design'
-import { firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, shapeSummary, sharedAttemptRuntime, varySharedAttempts } from '../lib/team-start'
+import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, Text, Textarea } from '../design'
+import { ANSWER_FIRST, firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, shapeSummary, sharedAttemptRuntime, startingModel, varySharedAttempts } from '../lib/team-start'
 import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
 import { shortSha } from '../lib/evidence'
@@ -15,6 +15,7 @@ import { absentFolder, folderWayBack, takeFolderWayBack, type AbsentFolder } fro
 import { useSnapshot, useStore } from '../state/context'
 import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
+import { CaretIcon } from './Icons'
 
 /**
  * Every New Team door fills this same form: task, Flow, agents and Done when.
@@ -47,6 +48,8 @@ export interface FrontDoorProps {
   readonly onProjectOpened?: () => void
   /** Open the project again without leaving the page: for a host the form closes with, such as Flows. */
   readonly reopenInPlace?: boolean
+  /** The projects this Team may start on, for a caller not tied to one: the project beside the title becomes a menu of them. */
+  readonly projects?: { readonly roots: readonly string[]; readonly choose: (root: string) => void }
   readonly onClose: () => void
   readonly onStarted: (execution: FlowExecution) => void
 }
@@ -57,6 +60,16 @@ const EMPTY_ROSTER: ReadonlyMap<string, AgentEntry> = new Map()
 /* Each project's check command as the host's first dry run last reported it, so a plan drawn before this
    open's dry run answers can already show the check step the form will hold. */
 const knownCheckCommands = new Map<string, string | null>()
+
+type ShapeDrafts = Map<string, { source: string; vars: Readonly<Record<string, string>>; template: FlowPolicy | null }>
+/**
+ * What a New Team closed without starting held for its project: the task, Done when, and each shape's edits, kept
+ * in the window's store. Reopened for that project, the dialog comes back as it was. Closing it once erased the task
+ * the person had written, by Escape, Cancel or the X alike (UX round 12-15); a start clears it.
+ */
+type KeptDraft = { readonly task: string; readonly sentence: string; readonly drafts: ShapeDrafts }
+// A stand-in store (the preview's, a test's) may answer with something else: it keeps nothing.
+const keptDraftsOf = (store: { readonly keptTeamDrafts?: Map<string, unknown> }) => store.keptTeamDrafts instanceof Map ? store.keptTeamDrafts as Map<string, KeptDraft> : undefined
 
 const choiceKey = (entry: Chosen): string => JSON.stringify([entry.kind, entry.origin, entry.id])
 
@@ -109,7 +122,7 @@ const sortShapes = (entries: readonly FlowEntry[]): readonly FlowEntry[] =>
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   })
 
-export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, reopenInPlace = false, onClose, onStarted }: FrontDoorProps) => {
+export const FrontDoor = ({ context, goal, initial, initialPlain = false, initialTask = '', conversationReview, initialSource, initialDone = '', onTaskChange, onDoneChange, projectProblem, startBlocked = null, onProjectOpened, reopenInPlace = false, projects, onClose, onStarted }: FrontDoorProps) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const root = context.root
@@ -170,8 +183,11 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const choiceGeneration = useRef(0)
   const [initializingChoice, setInitializingChoice] = useState(false)
   const [starts] = useState(readShapeStarts)
-  const [task, setTask] = useState(initialTask)
-  const taskRef = useRef(initialTask)
+  // Only a project's own New Team keeps a draft: a caller that hands in a task or a Goal owns what it holds.
+  const keeps = context.kind === 'project' && !goal && !conversationReview && !initialTask && !initialDone && initialSource === undefined
+  const [kept] = useState(() => keeps ? keptDraftsOf(store)?.get(root) : undefined)
+  const [task, setTask] = useState(kept?.task ?? initialTask)
+  const taskRef = useRef(kept?.task ?? initialTask)
   const [plainTeam, setPlainTeam] = useState(initialPlain && initialSource === undefined && !goal)
   const [isolated, setIsolated] = useState(false)
   const [selectedAgents, setSelectedAgents] = useState<ReadonlyMap<string, PlainAgentChoice>>(new Map())
@@ -189,12 +205,22 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const policySequence = useRef(0)
   const [displayPreview, setDisplayPreview] = useState<import('@harnessdesk/protocol').FrontDoorPreview | null>(null)
   const templates = useRef<FlowPolicy | null>(null)
-  const drafts = useRef(new Map<string, { source: string; vars: Readonly<Record<string, string>>; template: FlowPolicy | null }>())
+  const drafts = useRef<ShapeDrafts>(kept?.drafts ?? new Map())
   const [chosen, setChosen] = useState<Chosen | null>(null)
   const [everyTime, setEveryTime] = useState(false)
   const [source, setSource] = useState('')
   const [vars, setVars] = useState<Readonly<Record<string, string>>>({})
-  const [sentence, setSentence] = useState(initialDone)
+  const [sentence, setSentence] = useState(kept?.sentence ?? initialDone)
+  // Kept as it is written, so whichever way the dialog closes it is already held; a start lets it go.
+  const startedHere = useRef(false)
+  // Only what the person wrote is kept: a shape's own default task is not a draft of theirs.
+  const typed = useRef(Boolean(kept))
+  useEffect(() => {
+    if (!keeps || startedHere.current || !typed.current) return
+    if (task.trim() || sentence.trim()) keptDraftsOf(store)?.set(root, { task, sentence, drafts: drafts.current })
+    else keptDraftsOf(store)?.delete(root)
+  }, [keeps, root, task, sentence, store])
+  const released = (): void => { startedHere.current = true; keptDraftsOf(store)?.delete(root) }
   const [problem, setProblem] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [startProblem, setStartProblem] = useState<string | null>(null)
@@ -336,9 +362,9 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         // setup sampled twice without a word (UX round 12-15).
         const shared = firstUse && defaultsPolicy ? sharedAttemptRuntime(defaultsPolicy) : null
         if (shared && defaultsPolicy) {
-          const models = await store.modelsFor(runtimeId(shared)).catch(() => [])
+          const [models, start] = await Promise.all([store.modelsFor(runtimeId(shared)).catch(() => []), store.startModelFor(runtimeId(shared), root).catch(() => null)])
           if (mine !== sequence.current) return
-          defaultsPolicy = varySharedAttempts(defaultsPolicy, models)
+          defaultsPolicy = varySharedAttempts(defaultsPolicy, models, startingModel(start, models))
         }
         const inputs = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow.inputs : []
         const primary = inputs.find(input => input.id !== 'brief' && (!policy || !boundInputValues(policy).has(input.id)))
@@ -439,7 +465,12 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const inputs = compiled?.format === 'agents' ? compiled.flow.inputs : []
   /** Which of `inputs` the shape's own layout fills from the resolved target — head, base, a pull request — rather than from a person typing. */
   const bound = compiled?.format === 'agents' ? boundInputValues(compiled.flow) : new Map<string, never>()
-  const errors = (flow?.problems ?? []).filter((one) => one.level === 'error')
+  /* A question answered here leaves at once, not when the check that takes the answer comes back: it went seconds
+     later, and everything under it moved up under the pointer, so a click aimed at a seat's Model opened its Effort
+     (UX round 12-15). Start stays held until that check answers. */
+  const answeredHere = new Set(snapshot.frontDoor?.independent ?? [])
+  const awaitingAnswer = (flow?.problems ?? []).some(one => one.confirm?.kind === 'independent' && answeredHere.has(one.confirm.role))
+  const errors = (flow?.problems ?? []).filter((one) => one.level === 'error' && !(one.confirm?.kind === 'independent' && answeredHere.has(one.confirm.role)))
   /* A seat no runtime can take now says why on its own row, with the way out beside it; the banner over the roles
      and the footer do not say it again (UX round 12-15: one refusal read three times). */
   const atSeat = compiled?.format === 'agents' && flow ? errors.flatMap(one => {
@@ -447,6 +478,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     return seat ? [{ problem: one, seat }] : []
   }) : []
   const listed = errors.filter(one => !atSeat.some(entry => entry.problem === one))
+  const refusals = listed.filter(one => one.confirm?.kind !== 'independent')
   /** Each unreadable role gets its own confirmation. */
   const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
   /** Every refusal is a question the person can answer here, so it reads as one, not as a failure. */
@@ -477,7 +509,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     })
     : null
   const sharedBriefChecked = !conversationReview || (!initializingChoice && preview?.vars['focus'] === task)
-  const startable = sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
+  const startable = !awaitingAnswer && sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')
   const sentenceValid = sentence.trim().length <= 2000 && (primary || context.kind === 'project' ? task.trim().length > 0 : true)
   const startReason = starting ? 'Starting the Team…'
@@ -489,16 +521,18 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : conversationReview && !sharedBriefChecked && !errors.length ? 'Checking the shared brief…'
     : !sentenceValid ? task.trim() ? 'Keep Done when to 2,000 characters.' : 'Add a task first.'
     : briefReading ? 'Reading the attached brief…'
-    : policyPending || !preview ? 'Checking the agents and inputs…'
+    : policyPending || !preview || awaitingAnswer ? 'Checking the agents and inputs…'
     // The refusal itself, not a pointer to it: the list can sit out of view
     // under a tall plan, and a footer that says "above" sent people looking.
     // Several refusals: the first, and a count of the rest the list holds.
     // A question is the exception: it sits right under the Flow, and
     // repeating its paragraph here took the dialog's height from the plan.
-    : onlyAsks ? 'Answer “One question before it starts” first.'
-    // A refusal its seat's row already says is named by that seat, in a line that fits beside Start.
-    : listed.length ? `${listed[0]!.text.split('\n').join(' ')}${listed.length > 1 ? ` (and ${listed.length - 1} more above)` : ''}`
+    : onlyAsks ? ANSWER_FIRST
+    // A refusal its seat's row already says is named by that seat, in a line that fits beside Start. The question,
+    // beside a refusal, is named after it, never repeated here (UX round 12-15).
+    : refusals.length ? `${refusals[0]!.text.split('\n').join(' ')}${refusals.length > 1 ? ` (and ${refusals.length - 1} more above)` : ''}`
     : atSeat.length ? `Choose another agent for ${[...new Set(atSeat.map(entry => entry.seat.label))].join(' and ')}.`
+    : asks.length ? ANSWER_FIRST
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
     if (created || starting) return
@@ -554,6 +588,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         ...(preview.goal ? { goal: preview.goal } : {}),
       })
       if (chosen?.kind === 'saved') recordShapeStart(chosen.id)
+      released()
       onStarted(execution)
     } catch (error) {
       setStarting(false)
@@ -653,6 +688,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         await refreshPlainAgents()
         return
       }
+      released()
       store.openGoal(team.goal.id)
       onClose()
     } catch (error) {
@@ -717,18 +753,27 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const taskLabel = conversationReview ? 'Shared review brief' : chosen?.id === 'comparison' ? 'What should both try?' : 'What should they do?'
   const budget = compiled?.format === 'agents' ? compiled.flow.budget ?? DEFAULT_FLOW_BUDGET : null
   return (
-    <Dialog title={conversationReview ? 'Request independent review' : 'New Team'} titleAside={<Chip tone="neutral">{project}</Chip>}
+    <Dialog title={conversationReview ? 'Request independent review' : 'New Team'} titleAside={projects && projects.roots.some(one => one !== root)
+      ? <DropdownMenu icons="none">
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={locked} title={root} aria-label={`Project: ${project}`}>{project}<CaretIcon size={14} /></Button>} />
+          <DropdownMenuContent>
+            <DropdownMenuRadioGroup value={root} onValueChange={(next: string) => { if (next !== root) projects.choose(next) }}>
+              {[...new Set([root, ...projects.roots])].map(one => <DropdownMenuRadioItem key={one} value={one} closeOnClick title={one}>{one.split('/').filter(Boolean).at(-1) ?? one}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      : <Chip tone="neutral">{project}</Chip>}
       // A chosen Flow ends in its plan: let the dialog reach the window's
       // bound, so a short window still shows who does what (round 8). Its
       // question, cost line and agents arrive after the check, so the bound
       // is taken from the start and the dialog's top never moves (round 22).
-      size="wide" tall={pickerOpen ? 'available' : chosen && !plainTeam ? 'window-reserved' : chosen ? 'window' : false} onClose={onClose}
+      size="wide" tall="window-reserved" onClose={onClose}
       footer={<>
         <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
         <Button variant="secondary" disabled={starting} onClick={onClose}>Cancel</Button>
       </>}
       footerAside={reason && <Note id="team-start-reason" role="status">{`${reason}`}</Note>}
-      footerNavigation={!conversationReview && <><Text as="span" role="muted">Only need one agent?</Text><Button variant="quiet" disabled={locked} onClick={() => { onClose(); store.newDraft() }}>New session ⌘N</Button></>}
+      footerNavigation={!conversationReview && <><Text as="span" role="muted">Only need one agent?</Text><Button variant="quiet" size="inline-link" disabled={locked} onClick={() => { onClose(); store.newDraft() }}>New session ⌘N</Button></>}
     >
       <FormStack>
         {conversationReview && <Rows>
@@ -745,7 +790,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         <Field label={taskLabel} error={taskIssue ? <IssueMark message={taskIssue} tone="danger" /> : undefined}>
           {control => <Textarea {...control} aria-label={taskLabel} maxLength={conversationReview ? 4096 : undefined} autoFocus value={task} disabled={locked || readingAccounts} onChange={event => {
             const next = event.target.value
-            taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)
+            typed.current = true; taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)
             if (primary && !plainTeam) {
               if (policyPending && compiled?.format === 'agents') {
                 const nextVars = { ...vars, [primary.id]: next }
@@ -815,7 +860,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             details: <>
               {preview && context.kind !== 'project' && <Row title={preview.target.head ? <span title={preview.target.head}>{`${preview.target.label} at ${shortSha(preview.target.head)}`}</span> : preview.target.label} desc={[preview.target.dirty ? 'Not committed — a working-tree snapshot, never a committed head.' : null, preview.target.independence === 'unknown' ? 'Independence from the author is unknown.' : null].filter(Boolean).join(' ') || undefined} />}
               {inputs.filter(input => bound.has(input.id)).map(input => { const value = vars[input.id] ?? ''; const kind = bound.get(input.id); return <Row key={input.id} title={input.label} desc={(kind === 'head' || kind === 'base') && value ? <span title={value}>{shortSha(value)}</span> : value || '—'} /> })}
-              {!conversationReview && initialSource === undefined && <Button variant="quiet" disabled={starting} onClick={() => setEveryTime(true)}>Every time…</Button>}
+              {!conversationReview && initialSource === undefined && <Rows><Row title="Automatic starts" control={<Button variant="quiet" disabled={starting} onClick={() => setEveryTime(true)}>Every time…</Button>} /></Rows>}
             </>,
           }} />}
         </>}
@@ -843,10 +888,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         {(chosen || plainTeam) && <section className={styles.section} aria-label="Completion and dry run">
         {/* What the fold holds is said on hover, not on a second line: it is
             one click away (AGENTS.md rule 9; blind test round 23). */}
-        <div><Button variant="quiet" size="inline-link" title="Say when the Team is done, and check the agents and inputs before anything starts." aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}><DisclosureChevron open={advancedOpen} size="sm" />Completion and dry run</Button></div>
+        <div><Button variant="quiet" size="fold" title="Say when the Team is done, and check the agents and inputs before anything starts." aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen(open => !open)}><DisclosureChevron open={advancedOpen} size="sm" />Completion and dry run</Button></div>
         <div id={advancedId} className={advancedOpen ? styles.section : undefined} hidden={!advancedOpen}>
         <Field label="Done when · optional" error={doneIssue ? <IssueMark message={doneIssue} tone="danger" /> : undefined}>
-          {control => <Input {...control} aria-label="Done when · optional" value={sentence} disabled={locked} onChange={event => { setSentence(event.target.value); onDoneChange?.(event.target.value); setPlainDryRun(false) }} />}
+          {control => <Input {...control} aria-label="Done when · optional" value={sentence} disabled={locked} onChange={event => { typed.current = true; setSentence(event.target.value); onDoneChange?.(event.target.value); setPlainDryRun(false) }} />}
         </Field>
         <div><Button variant="secondary" size="sm" disabled={starting || openingProject || policyPending || readingAccounts || (!plainTeam && !source)} onClick={dryRun}>Dry run</Button></div>
         {!plainTeam && dryRunOpen && compiled?.format === 'agents' && flow && <section aria-label="Dry run"><SectionHead level="label" name="Dry run" />{!preview && <Note role="status">Checking the agents and inputs…</Note>}<FlowPreviewReport preview={flow} flow={compiled.flow} roster={roster} vars={vars} warnings={flow.problems.filter(one => one.level === 'warning')} includeNotices={false} /></section>}

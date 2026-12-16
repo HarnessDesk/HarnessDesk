@@ -39,8 +39,7 @@ async function openModelMenu(page: Page) {
   await trigger.focus()
   await page.keyboard.press('Enter')
   await expect(reasoningRow(page)).toBeVisible()
-  await page.keyboard.press('ArrowDown')
-  await expect(page.getByRole('menu').getByRole('menuitemradio').first()).toBeFocused()
+  await expect(page.getByRole('menu').getByRole('menuitemradio', { checked: true })).toBeFocused()
 }
 
 async function stepToReasoning(page: Page) {

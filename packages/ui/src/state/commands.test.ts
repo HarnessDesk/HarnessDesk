@@ -476,3 +476,19 @@ describe('typedCommand', () => {
     expect(typedCommand('/review this branch', commands)?.argument).toBe('this branch')
   })
 })
+
+// UX round 12-15: /race hands its dialog the draft that ran it, so a cancel can give it back.
+test('/race passes the typed draft on to the dialog it opens', async () => {
+  const race = BUILTIN_COMMANDS.find(command => command.name === 'race')!
+  const calls: unknown[][] = []
+  const store = { raceAgents: async (...args: unknown[]) => { calls.push(args) } } as unknown as AppStore
+  if (race.kind.type !== 'action') throw new Error('race is an action')
+  await race.kind.run(store, 'Check the release gate', '/race Check the release gate')
+  expect(calls).toEqual([['Check the release gate', '/race Check the release gate']])
+  // The same draft arrives when the command is typed rather than picked.
+  const typed = typedCommand('/race Check the release gate', BUILTIN_COMMANDS)!
+  await typed.run(store, typed.argument, '/race Check the release gate')
+  expect(calls[1]).toEqual(calls[0])
+  // It opens a Team setup that chooses its own agents, not the composer's (UX round 12-15).
+  expect(race.description).toBe('Open Side by side: two attempts at one task, with agents you choose there')
+})

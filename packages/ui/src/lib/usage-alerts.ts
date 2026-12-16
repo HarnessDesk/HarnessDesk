@@ -295,23 +295,20 @@ export const conditionFor = (
   // A lane that is on course to run out before it refills. The card says this
   // in a line of its own; here it earns a banner because it changes what to
   // start next, not just what to know.
-  const projection = pace(
-    report.lanes.find((entry) => entry.id === lane.id) ?? report.lanes[0]!,
-    now,
-  )
-  if (projection && !projection.willLastToReset && projection.etaMs !== null) {
+  const reportedLane = report.lanes.find((entry) => entry.id === lane.id)
+  const projection = reportedLane ? pace(reportedLane, now) : null
+  if (reportedLane && projection && !projection.willLastToReset && projection.etaMs !== null) {
     const runsOut = formatCountdown(projection.etaMs)
     const back = lane.resetsAt !== null ? formatCountdown(lane.resetsAt - now) : null
-    if (runsOut) {
+    const remaining = remainingOf(reportedLane)
+    if (runsOut && remaining !== null) {
       return {
         runtime,
         kind: 'usage:pace',
         key: `usage:pace:${runtime}:${lane.id}:${windowOf(lane.resetsAt)}`,
         tone: 'warning',
         title: `${nameFor(runtime)} will run out before it refills`,
-        detail: [`${lane.title} runs out in ${runsOut}`, back ? `it resets in ${back}` : null]
-          .filter(Boolean)
-          .join(', and '),
+        detail: [`${lane.title} has ${Math.round(remaining)}% left. At the average pace this period it runs out in ${runsOut}.`, back ? `Resets in ${back}.` : null].filter(Boolean).join(' '),
         handoff,
       }
     }

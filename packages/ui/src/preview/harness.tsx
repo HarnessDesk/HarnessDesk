@@ -7,6 +7,7 @@ import { DOCUMENT_DIFF } from './run-shapes-fixture'
 import { panes, type TeamChatLayout, type TeamFramePage } from '../state/layout'
 import { replaceTeamPayload } from '../state/workbench'
 import { toStored, type SideBySideState } from '../lib/side-by-side'
+import { waitingDecisionOf } from '../lib/team-inbox'
 import { fixedToolRefusal, supportsFixedTool, admitFixedTool, chooseSubjectTool, closeWorkToolTab as closeToolTab, selectWorkToolTab as selectToolTab, toolOf, revealFixedTool, type WorkTool } from '../state/frame-tools'
 import { toggleWorkRail as toggleWorkRailIn, togglePageRail as togglePageRailIn, swapWorkPane as swapWorkPaneIn, activeView, fixedSubject, dockViews } from '../state/workbench'
 import { browserView, drivenBrowserTab, findPane, show as showPane, type PaneView } from '../state/layout'
@@ -1628,6 +1629,11 @@ class PreviewStore {
       [room]: { serial: this.#teamFrameSerial, page, ...(runView ? { runView } : {}), ...(decision !== undefined ? { decision } : {}) } } })
   }
   openTeamDecision(room: string, card: number): void { this.requestTeamFrame(room, 'board', undefined, card) }
+  async openTeamWaiting(room: string): Promise<void> {
+    const card = waitingDecisionOf(room, this.#snapshot)
+    if (card !== null) this.openTeamDecision(room, card)
+    else this.openTeamRoom(room)
+  }
   consumeTeamFrame(room: string, serial: number): boolean {
     if (this.#snapshot.teamFrameRequests[room]?.serial !== serial) return false
     const { [room]: _request, ...teamFrameRequests } = this.#snapshot.teamFrameRequests

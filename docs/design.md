@@ -2095,9 +2095,9 @@ is named beside the kind chip.
   each answer does, read from the Run's own frozen Flow. A word no rule follows
   says the Run ends without a next step; a role no rule starts from says it
   finishes the Run. A role that declares no words is marked done, as the board
-  does. A review step records the attempt it answers for, which only the
-  board's picker does, so its row says **Pick an attempt on the board** and
-  opens it.
+  does. A review step records the attempt it answers for, which the attempt
+  picker does, so its row says **Pick an attempt…** and opens that picker over
+  the view that asked, never by way of the board.
 - **A refusal** stays on screen, in the danger alert under the controls, with
   the answer it refused disabled and the others open: the host does not yet say
   beforehand what it will take. The same controls stand in the Run inspector's

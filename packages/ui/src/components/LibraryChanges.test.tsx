@@ -21,14 +21,15 @@ const mount = async (entries = [...rows, { ...entry('other work', now), kind: 't
   const request = vi.fn(async (method: string) => {
     if (method === 'audit/query' && audit) return audit()
     if (method === 'audit/query') return applied && outcome === 'failed' ? [...entries, entry('restore-attempt', now + 1000, { op: 'skill/replace', status: 'failed', detail: 'Permission denied' })] : entries
-    if (method === 'library/read') return { generatedAt: 1, home: '/home/jane', runtimes: ['alpha'], locations: [], entries: [], gaps: [] }
+    if (method === 'library/read') return { generatedAt: 1, home: '/home/jane', runtimes: ['alpha'], locations: [], entries: [{ kind: 'skill', name: 'installed', copies: [{ path: '/home/jane/skills/installed', readOnly: false }] }], gaps: [] }
     if (method === 'library/plan') return { plannedAt: 1, ops: [{ id: 'restore', kind: 'skill', name: 'today', action: 'replace', targetPath: '/home/jane/skills/today', guardDigest: null, backup: true }] }
     if (method === 'library/apply') { applied = true; return [{ id: 'restore', outcome, detail: 'Permission denied' }] }
     throw new Error(method)
   })
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, openDestination: vi.fn(), keep: vi.fn() } as unknown as AppStore
+  const openDestination = vi.fn()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, openDestination, keep: vi.fn() } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><LibraryChanges onBack={() => {}} now={now} /></StoreProvider>))
-  return request
+  return Object.assign(request, { openDestination })
 }
 it('groups by local day with counts, operation marks, runtime names, tabular times and short paths', async () => {
   const request = await mount()
@@ -114,4 +115,12 @@ it('puts the newest change first within a day and leaves out a runtime it cannot
   await mount([entry('older', now - 60000), entry('newer', now), entry('gone', now - 120000, { runtime: 'host' })])
   expect([...container.querySelectorAll('[role="listitem"]')].map(el => el.textContent?.match(/Updated ([a-z]+)/)?.[1])).toEqual(['newer', 'older', 'gone'])
   expect(container.textContent).not.toContain('Unavailable runtime')
+})
+
+it('explains zero backups after a clean install and links to its removable copy', async () => {
+  const request = await mount([entry('installed', now, { op: 'skill/create' })])
+  expect(button('Can restore').textContent).toBe('Can restore0')
+  expect(container.textContent).toContain('A new install has no previous copy.')
+  await click('View skill')
+  expect(request.openDestination).toHaveBeenCalledWith({ kind: 'library', section: 'skill', id: 'installed' })
 })

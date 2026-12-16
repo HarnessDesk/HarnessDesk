@@ -9,3 +9,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.confirmLabel {
+  display: inline-grid;
+  text-align: center;
+}
+
+.confirmLabel > span { grid-area: 1 / 1; }
+
+.confirmLabel > [data-reserve-label]::before {
+  content: attr(data-reserve-label);
+  visibility: hidden;
+}

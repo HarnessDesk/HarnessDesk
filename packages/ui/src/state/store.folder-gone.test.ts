@@ -115,7 +115,7 @@ describe('opening a conversation whose folder is gone', () => {
     expect(store.getSnapshot().foldersGone.has(GONE)).toBe(false)
   })
 
-  it('keeps a bound refusal and a successful main or adjacent reopen on the captured folder', async () => {
+  it('keeps a bound refusal on the captured folder until the conversation itself reopens', async () => {
     const alias = '/saved/project'
     const body = { ...session('s-1', alias), folderBinding: { path: GONE, identity: 'first' } }
     const legacy = { ...session('old', alias), folderBinding: null, folderGone: true }
@@ -130,15 +130,15 @@ describe('opening a conversation whose folder is gone', () => {
     // A runtime can omit the host's folder binding on its successful resume.
     delete refusals['session/resume']
     answers['session/resume'] = { ...session('s-1', alias), folderGone: false }
-    for (const adjacent of [false, true]) {
-      refusals['session/resume'] = folderGone()
-      await store.openSession(ID, { runtime: RUNTIME })
-      delete refusals['session/resume']
-      if (adjacent) await store.openAdjacentSession(ID, RUNTIME)
-      else await store.openSession(ID, { runtime: RUNTIME })
-      expect(store.getSnapshot().foldersGone.has(GONE)).toBe(false)
-      expect(store.getSnapshot().foldersGone.has(alias)).toBe(true)
-    }
+    refusals['session/resume'] = folderGone()
+    await store.openSession(ID, { runtime: RUNTIME })
+    delete refusals['session/resume']
+    // Reading it beside another resumes nothing, so it proves nothing about the folder.
+    await store.openAdjacentSession(ID, RUNTIME)
+    expect(store.getSnapshot().foldersGone.has(GONE)).toBe(true)
+    await store.openSession(ID, { runtime: RUNTIME })
+    expect(store.getSnapshot().foldersGone.has(GONE)).toBe(false)
+    expect(store.getSnapshot().foldersGone.has(alias)).toBe(true)
   })
 })
 

@@ -1,4 +1,9 @@
-import { useSyncExternalStore } from 'react'
+import { createContext, useSyncExternalStore } from 'react'
+
+export const MenuKeyboardOpening = createContext(false)
+export const isKeyboardMenuPress = (event: Event) =>
+  event instanceof KeyboardEvent || (event instanceof MouseEvent && event.detail === 0)
+
 const held = new Set<symbol>()
 const listeners = new Set<() => void>()
 const emit = () => { for (const listener of listeners) listener() }

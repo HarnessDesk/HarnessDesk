@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { sessionBrowserProfile, shellCommandLineOf, splitSessionKey, type SessionKey } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, sessionKey, shellCommandLineOf, splitSessionKey, type SessionKey } from '@harnessdesk/protocol'
 import { Button, Row, Rows, SectionBody, ToolSection, Toolbar } from '../design'
 import { commandLine } from '../lib/command-line'
 import { conversationServers } from '../lib/conversation-servers'
@@ -7,7 +7,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { useSessionKey, useSnapshot, useStore } from '../state/context'
 
 /** The conversation's running servers, refreshed while something shows them. */
-export const useConversationServers = (explicit?: SessionKey | null) => {
+const useConversationServers = (explicit?: SessionKey | null, cwd?: string) => {
   const store = useStore(), snapshot = useSnapshot(), active = useSessionKey()
   const key = explicit === undefined ? active : explicit
   const owner = key ? splitSessionKey(key) : null
@@ -16,8 +16,18 @@ export const useConversationServers = (explicit?: SessionKey | null) => {
     if (!key || !capable) return
     void store.refreshTasks(key)
   }, [store, key, capable])
-  const servers = capable && key ? conversationServers(snapshot.tasks.get(key) ?? []) : []
-  return { key, owner, servers }
+  const servers = capable && key ? conversationServers(snapshot.tasks.get(key) ?? []).map(server => ({ ...server, key })) : []
+  if (!cwd) return servers
+  for (const [taskKey, tasks] of snapshot.tasks) {
+    if (taskKey === key && capable) continue
+    const matches = (session: { runtime: string; id: string }) => sessionKey(session.runtime, session.id) === taskKey
+    const folder = tasks.some(task => task.cwd === undefined)
+      ? snapshot.sessions.get(taskKey)?.cwd ?? snapshot.historyIdentity.find(matches)?.cwd ?? snapshot.history.find(matches)?.cwd
+      : undefined
+    const matching = tasks.filter(task => (task.cwd ?? folder) === cwd)
+    servers.push(...conversationServers(matching).map(server => ({ ...server, key: taskKey })))
+  }
+  return servers.sort((a, b) => Number(b.urls.length > 0) - Number(a.urls.length > 0))
 }
 
 /**
@@ -27,20 +37,25 @@ export const useConversationServers = (explicit?: SessionKey | null) => {
  * `otherwise` shows only while nothing runs: a way to start a server is not
  * offered beside the one already serving.
  */
-export const ConversationServers = ({ sessionKey: explicit, compact = false, onOpen, otherwise = null }: {
+export const ConversationServers = ({ sessionKey: explicit, cwd, compact = false, onOpen, otherwise = null }: {
   sessionKey?: SessionKey | null
+  cwd?: string | undefined
   compact?: boolean
   onOpen?: (url: string) => void
   otherwise?: ReactNode
 }) => {
   const store = useStore()
-  const { key, owner, servers } = useConversationServers(explicit)
-  if (!key || !owner || !servers.length) return <>{otherwise}</>
-  const open = onOpen ?? ((url: string) => store.openBrowser(url, { profile: sessionBrowserProfile(owner.runtime, owner.id) }))
+  const servers = useConversationServers(explicit, cwd)
+  if (!servers.length) return <>{otherwise}</>
+  const open = (url: string, key: SessionKey) => {
+    if (onOpen) { onOpen(url); return }
+    const { runtime, id } = splitSessionKey(key)
+    store.openBrowser(url, { profile: sessionBrowserProfile(runtime, id) })
+  }
   // The command as the agent meant it, without the login shell it was run through (`/bin/zsh -lc '…'`), and
   // wrapped between its words rather than inside an option (UX round 12-15). The whole of it is on hover.
-  const rows = <Rows aria-label="Conversation servers">{servers.map(({ task, urls }) => <Row key={task.id} tooltip={sanitizeText(task.command!)} title={commandLine(sanitizeText(shellCommandLineOf(task.command!)))} control={<Toolbar>
-    {urls.map(url => <Button key={url} variant="link" size="inline-link" title={onOpen ? 'Open in this tab' : 'Open in Browser pane'} onClick={() => open(url)}>{url}</Button>)}
+  const rows = <Rows aria-label="Conversation servers">{servers.map(({ task, urls, key }) => <Row key={JSON.stringify([key, task.id])} tooltip={sanitizeText(task.command!)} title={commandLine(sanitizeText(shellCommandLineOf(task.command!)))} control={<Toolbar>
+    {urls.map(url => <Button key={url} variant="link" size="inline-link" title={onOpen ? 'Open in this tab' : 'Open in Browser pane'} onClick={() => open(url, key)}>{url}</Button>)}
     {urls.map(url => <Button key={`copy:${url}`} variant="ghost" size="xs" aria-label={`Copy ${url}`} onClick={() => { void navigator.clipboard.writeText(url).catch(() => store.notice('warning', 'The URL could not be copied.')) }}>Copy URL</Button>)}
     {task.stoppable && <Button variant="destructive" size="xs" aria-label={`Stop ${sanitizeText(task.command!)}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>}
   </Toolbar>} />)}</Rows>

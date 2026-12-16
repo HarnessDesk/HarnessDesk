@@ -48,7 +48,7 @@ import {
   fixedSubject,
   sidebarPlacement,
   workRailOpen,
-  workRailFloats,
+  railFitsBeside,
   railFloatsBeside,
   pageRailOpen,
   workPaneExpanded,
@@ -251,16 +251,19 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   const bottomHeight = 0
   // A page draws the rail only when it registered one, under the owner MainPages scopes it to.
   const pageOwner = `destination:${pageKind}`, pageRail = useRegisteredDetails(pageOwner)
-  const railOpen = !suspended && (pageActive ? pageRail && pageRailOpen(workbench, pageKind) : workRailOpen(workbench))
-  /*
-   * The rail docks only where the thread keeps its minimum beside it, counting the sidebar actually drawn: a sidebar
-   * floating over a narrow window takes no column, but it covers as much of the thread as one would (#2179). A page
-   * that keeps its terminal pane gives the rail only the column beside that pane, as a session does. The pane's width
-   * is the one it is drawn at, beside the standing sidebar; only the thread's minimum counts the floating one.
-   */
+  // A conversation that could not be opened has no facts to list; its Details would be an empty column.
+  const focusedView = findPane(snapshot.layout, snapshot.layout.focused)?.view
+  const shown = focusedView?.kind === 'conversation' ? focusedView.session : null
+  const missing = shown !== null && !snapshot.sessions.has(shown) && !snapshot.loadingSessions.has(shown)
+  const railOpen = !suspended && (pageActive ? pageRail && pageRailOpen(workbench, pageKind) : !missing && workRailOpen(workbench))
+  const railColumn = snapshot.windowWidth - (paneActive && rightPanelDrawn(workbench) && !rightPanelOverlay ? rightWidth : 0)
+  // Team Work and the draft contain page titles and actions that must stay
+  // clear of Details. They can share a row as long as main keeps its measure.
+  const reflowRail = !pageActive && subject !== null && (subject.startsWith('team:') || subject.startsWith('draft:'))
+  const railStacked = railOpen && reflowRail && !railFitsBeside(railColumn - standingSidebar)
+  // A floating sidebar still covers the reading column under a Details sheet (#2179).
   const drawnSidebar = column || floating ? workbench.sidebar.size : 0
-  const railFloating = pageActive ? railOpen && railFloatsBeside(snapshot.windowWidth, snapshot.windowWidth - drawnSidebar - (paneActive && rightPanelDrawn(workbench) && !rightPanelOverlay ? rightWidth : 0))
-    : workRailFloats(workbench, snapshot.windowWidth, standingSidebar, drawnSidebar)
+  const railFloating = railOpen && !reflowRail && railFloatsBeside(snapshot.windowWidth, railColumn - drawnSidebar)
   /*
    * A rail floating over the thread goes the way the floating sidebar does: on Escape, and on a press outside it.
    * While the floating sidebar lies over both, it is the surface on top and takes the key and the press itself.
@@ -281,7 +284,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   return <WorkActive.Provider value={!suspended}><KeyboardHereContext.Provider value={suspended ? false : null}><RunDockProvider><ComposerMountsProvider><ShellContext.Provider value={shell}>
     <FixedShell ref={shell} viewportWidth={snapshot.windowWidth} style={frameStyle} className={styles.shell}
       leftFloating={narrow} panelFloating={paneActive && rightPanelOverlay} leftOpen={showSidebar} rightOpen={!suspended && paneActive && rightPanelDrawn(workbench)} bottomOpen={false} inert={suspended}
-      railOpen={railOpen} railFloating={railFloating} paneExpanded={expanded}
+      railOpen={railOpen} railFloating={railFloating} railStacked={railStacked} paneExpanded={expanded}
       {...(corner ? { 'data-lights': corner } : {})} {...(narrow ? { 'data-narrow': '' } : {})}
       onFocusCapture={event => { rightPanelFocus.current = event.target instanceof HTMLElement && event.target.closest('[data-fixed-tool-frame]') ? event.target : null }}
       left={<><WorkbenchRail ref={sidebarBox} className={styles.sidebar}
@@ -299,7 +302,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
         }}><FixedPanelBody heading={expanded ? mainTitle : undefined} actions={expanded ? <>
           <Button variant="ghost" size="icon-sm" aria-label="Swap back" title="Swap back" onClick={() => store.swapWorkPane()}><SwapIcon size={16} /></Button>
           <Button variant="ghost" size="icon-sm" aria-label="Close pane" title="Close pane" onClick={() => store.toggleWorkPanel()}><CrossIcon size={16} /></Button>
-        </> : undefined}><ShellNoticeHost ref={mainRef} /><NoticeStripFallback area="main" /><MainDestination page={pageActive} heading={workHeading} work={<KeyboardHereContext.Provider value={pageActive ? false : null}><Panes /></KeyboardHereContext.Provider>} pages={<PageRailHost value>{pages}</PageRailHost>} /></FixedPanelBody></div>}
+        </> : undefined}><ShellNoticeHost ref={mainRef} />{!(pageActive && workbench.navigation.current.kind === 'dashboard') && <NoticeStripFallback area="main" />}<MainDestination page={pageActive} heading={workHeading} work={<KeyboardHereContext.Provider value={pageActive ? false : null}><Panes /></KeyboardHereContext.Provider>} pages={<PageRailHost value>{pages}</PageRailHost>} /></FixedPanelBody></div>}
       rail={<RailLeaveProvider value={leaveRail}>{pageActive ? <PageRail owner={pageOwner} drawn={railOpen} /> : <WorkRail drawn={railOpen} />}</RailLeaveProvider>}
       right={<RightWorkActive.Provider value={paneActive}><RightPanel /></RightWorkActive.Provider>} bottom={null}>
       {narrow && <WorkbenchScrim className={styles.scrim} {...(floating ? { 'data-open': '' } : {})} aria-hidden
@@ -475,6 +478,9 @@ const AdjacentPanel = () => {
   const label = markOpeningCut(indexedSessionLabel(indexed ?? session ?? {}, session, 'Untitled conversation'))
   return <FixedPanelBody role="region" aria-label={`Adjacent conversation: ${label} — ${name}`} subject={<>
       <span title={String(id)}>{label} · {name}</span><Chip tone="neutral" size="sm">Read only</Chip>
+      {session?.itemsLoaded && !target.loading && !target.error && (
+        <Button variant="quiet" size="sm" onClick={() => void store.openSession(id, { runtime })}>Open to reply</Button>
+      )}
       {target.loading && <p role="status">Loading conversation…</p>}
       {target.error && <div role="alert">{target.error} <Button variant="quiet" size="sm" onClick={() => void store.openAdjacentSession(id, runtime)}>Retry</Button></div>}
     </>}>

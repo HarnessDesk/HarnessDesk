@@ -2576,3 +2576,20 @@ it.each([1000, 390])('MCP list tests the first usable copy at %ipx without openi
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(visit).not.toHaveBeenCalled()
 })
+
+it('opens the writable copy’s reviewed removal from a filtered list row with Shift+F10', async () => {
+  const skill = entry('review', ['reaches', 'absent'])
+  const request = await mount(library([skill]), undefined, { initialView: { skillView: 'list', query: 'review' } })
+  const row = container.querySelector<HTMLButtonElement>('[data-skill-open="review"]')!
+  expect(container.querySelector('button[aria-label="Actions for review"]')).toBeTruthy()
+  row.focus()
+  await act(async () => {
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }))
+    await new Promise(resolve => requestAnimationFrame(resolve))
+  })
+  const remove = document.querySelector<HTMLElement>('[role="menuitem"]')
+  expect(remove?.textContent).toContain('Remove…')
+  await act(async () => remove?.click())
+  expect(request).toHaveBeenCalledWith('library/plan', { intents: [{ kind: 'removeCopy', name: 'review', path: skill.copies[0]!.path }] })
+  expect(request).not.toHaveBeenCalledWith('library/apply', expect.anything())
+})

@@ -68,7 +68,7 @@ describe('tokenSplitCaption', () => {
   it('adds cache as its own share, so the split still adds up to the figure', () => {
     // 20 input, 20 output, 60 cache (read + write) — tokens = 100.
     expect(tokenSplitCaption({ input: 20, output: 20, cacheRead: 50, cacheWrite: 10 })).toBe(
-      '20% input · 20% output · 60% cache',
+      '20% input · 20% output · 60% cached',
     )
   })
 
@@ -224,6 +224,6 @@ describe('percentWords', () => {
 
   it('splits a cache-heavy window without claiming none of it was input or output', () => {
     expect(tokenSplitCaption({ input: 40_000_000, output: 60_000_000, cacheRead: 43_000_000_000, cacheWrite: 700_000_000 }))
-      .toBe('<1% input · <1% output · >99% cache')
+      .toBe('<1% input · <1% output · >99% cached')
   })
 })

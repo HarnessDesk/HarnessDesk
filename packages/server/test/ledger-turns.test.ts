@@ -618,7 +618,47 @@ test('the desk’s own transcript counts a stored session’s turns for a runtim
   const known = ledger.turnsFor(runtimeId('cursor'), NOON - 86_400_000)
   assert.equal(known?.count, 2)
   assert.equal(known?.source, 'desk')
+  const report = ledger.query({ days: 7, runtime: runtimeId(source.runtime), groupBy: 'project' })
+  assert.equal(report.totalTokens, null, 'turn-only records do not report token totals')
+  assert.equal(report.rows[0]?.requests, undefined)
+  assert.equal(report.rows[0]?.tokens, null)
+  assert.equal(report.rows[0]?.turns, 2)
+  assert.equal(report.daily[0]?.requests, undefined)
   ledger.close()
+})
+
+test('ledger accounting keeps recorded zeroes and qualifies mixed days and projects', async t => {
+  const dir = scratch()
+  const databasePath = join(dir, 'usage.sqlite')
+  const store = new LedgerStore(databasePath)
+  const midnight = new Date(NOON)
+  midnight.setHours(0, 0, 0, 0)
+  const today = midnight.getTime()
+  const yesterday = midnight.setDate(midnight.getDate() - 1)
+  const earlier = midnight.setDate(midnight.getDate() - 1)
+  const runtime = runtimeId('fixture')
+  const base = { day: today, runtime, model: 'demo', project: '/work/demo', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, requests: 0 }
+  const calls = 'calls.jsonl'
+  const turns = 'turns.jsonl'
+  store.commit({ path: calls, size: 1, mtime: 1, offset: 1, tail: [] }, [
+    { ...base, day: earlier, file: calls },
+    { ...base, day: yesterday, file: calls, input: 120, requests: 2 },
+  ], NOON, true)
+  store.commit({ path: turns, size: 1, mtime: 1, offset: 1, tail: [] }, [
+    { ...base, day: yesterday, file: turns, turns: 1 },
+    { ...base, file: turns, turns: 1 },
+  ], NOON, true)
+  store.close()
+  const ledger = new Ledger({ stateDir: dir, databasePath, corpora: [], pricing: await pricingIn(dir), now: () => NOON })
+  t.after(() => ledger.close())
+  const report = ledger.query({ days: 3, runtime, groupBy: 'project' })
+  assert.equal(report.accounting, 'partial')
+  assert.equal(report.totalTokens, 120)
+  assert.equal(report.rows[0]?.requests, 2)
+  assert.equal(report.rows[0]?.accounting, 'partial')
+  assert.deepEqual(report.daily.map(day => [day.tokens, day.requests, day.accounting]), [
+    [0, 0, undefined], [120, 2, 'partial'], [0, undefined, 'unreported'],
+  ])
 })
 
 test('a completed desk scan restates the cached UsageReport turns and emits usage/updated data', async () => {

@@ -153,7 +153,7 @@ for (const theme of WALL_THEMES) {
       const selected = page.locator('[data-left-row] [data-active="true"]')
       const fill = await selected.evaluate(el => {
         const expected = document.createElement('div')
-        expected.style.background = 'var(--hd-selected)'
+        expected.style.background = 'var(--hd-left-selected)'
         el.append(expected)
         const result = [getComputedStyle(el).backgroundColor, getComputedStyle(expected).backgroundColor]
         expected.remove()

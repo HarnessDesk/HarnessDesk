@@ -138,6 +138,11 @@ a:hover {
   outline-offset: var(--hd-ring-offset);
 }
 
+/* Flush rows and scroll regions keep the whole keyboard ring inside their edge. */
+[data-focus-ring='inset']:focus-visible {
+  outline-offset: calc(-1 * var(--hd-ring-width));
+}
+
 /* A restored pointer target can match :focus-visible in Chromium. */
 :where(:root[data-focus-input='pointer']) :focus-visible {
   outline: none;

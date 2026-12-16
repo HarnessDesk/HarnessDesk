@@ -32,7 +32,7 @@ export const authoringMethods = {
     ...(params.independent ? { independent: params.independent } : {}),
   }),
   /** A shape's exact YAML for one policy — the ordered editor and its graph both render through this. */
-  'authoring/shape/render': (ctx: HostContext, params) => ctx.authoring.renderShape(params.policy),
+  'authoring/shape/render': (ctx: HostContext, params) => ctx.authoring.renderShape(params.policy, params.over),
   /** A brand-new trigger's phase-8 defaults. Drafts only: nothing is written or armed. */
   'authoring/triggers/draft': (ctx: HostContext, params) => ctx.authoring.triggerDraft({ id: params.id, on: params.on, opens: params.opens }),
   /** Every trigger's exact YAML, `parseTriggers`-checked before it is offered. */

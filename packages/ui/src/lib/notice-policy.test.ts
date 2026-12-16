@@ -75,6 +75,10 @@ describe('a condition', () => {
 })
 
 describe('an offer', () => {
+  it('names the Customize destination in its notification setting', () => {
+    expect(noticeKind('import:offer')?.detail).toContain('Customize can import them')
+  })
+
   it('is answered for good by one dismissal, whatever agent asked it', () => {
     const policy = afterDismiss(emptyNoticePolicy(), offer, NOW)
     expect(policy.muted).toContain('import:offer')

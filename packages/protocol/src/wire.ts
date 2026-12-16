@@ -2778,8 +2778,10 @@ export interface HostMethods {
    * and its graph both render through this, so what a person sees is always
    * what `writeShape` would actually write. Validation and rendering only:
    * it grants no start or save authority, and writes nothing on its own.
+   * `over` is the text being edited: its order, quoting and comments stay
+   * wherever the policy still says the same thing.
    */
-  'authoring/shape/render': { params: { readonly policy: FlowPolicy }; result: { readonly source: string; readonly issues: readonly AuthoringIssue[] } }
+  'authoring/shape/render': { params: { readonly policy: FlowPolicy; readonly over?: string }; result: { readonly source: string; readonly issues: readonly AuthoringIssue[] } }
   /**
    * A brand-new trigger's phase-8 defaults, from its own parser over a
    * minimal trusted document — a schedule starts disarmed at 60 minutes.

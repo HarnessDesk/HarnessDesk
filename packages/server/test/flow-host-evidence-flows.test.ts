@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import type { ReviewCandidate } from '@harnessdesk/protocol'
 
 import { builtinAgentRoot, builtinFlowRoot } from '../src/host.js'
-import { answer, board, claimed, cwdOf, desk, E2E, execution, explained, git, person, review, settled, shipped, start, TASK, whenChanged, write } from './fixtures/flow-host-evidence.js'
+import { answer, board, claimed, cwdOf, desk, E2E, execution, explained, git, person, review, scopeOf, settled, shipped, start, TASK, whenChanged, write } from './fixtures/flow-host-evidence.js'
 
 /*
  * The remaining shipped flows — `alignment`, `mechanical-contest` and
@@ -29,13 +29,31 @@ test('the alignment flow reaches its end', E2E, async (t) => {
 
 test('the alignment flow sends a plan back with the person’s feedback, and ends on a disagree', E2E, async (t) => {
   const d = await desk(t)
+  /* Every order a Seat was sent, as the agent reads it. A Seat's brief is a turn of its own, which ends here, so the
+     order its card was held for is sent rather than left for `await_work`. */
+  const sent: string[] = []
+  for (const runtime of d.runtimes) runtime.onSend = (session, text, opts) => {
+    sent.push(text)
+    if (opts?.recordAs === 'notice' && text.startsWith('Do the ')) setTimeout(() => session.finish(), 0)
+  }
   const run = await start(d, await shipped(d, 'alignment'), TASK)
-  await answer(d, (await claimed(d, run.goal, 'propose', 1))[0]!, 'agreed')
+  const proposed = (await claimed(d, run.goal, 'propose', 1))[0]!
+  assert.doesNotMatch(await d.host.teamPlane.complete(proposed.id, { outcome: 'agreed', handoff: 'Plan: one importer, one parser.' }, scopeOf(proposed)), /^Refused/)
   const align = await explained(d, run.goal, whenChanged(d, async () => (await board(d, run.goal)).find((one) => one.role === 'align' && one.state !== 'done') ?? null, 'the align card'))
   await d.host.call('team/intent', { room: run.goal, id: align.id, action: 'done', outcome: 'revise', context: 'Split the importer from the parser.' })
   const revised = (await claimed(d, run.goal, 'propose', 1))[0]!
   assert.ok(revised.dependsOn.includes(align.id), 'the revised plan reads the feedback the person left on the align card')
   assert.equal((await board(d, run.goal)).find((one) => one.id === align.id)?.handoff, 'Split the importer from the parser.')
+  /* The proposer reads it: the host claims the card for its Seat, so the order it is sent is the only place the
+     feedback can reach the agent (sam-58: the next proposer said no feedback text was reachable). */
+  const order = await whenChanged(d, () => sent.find((text) => text.startsWith(`Card #${revised.id} `)) ?? null, 'the revised proposer’s order')
+  assert.match(order, /The person’s revision request on #\d+ — Agree the plan before anything is built, in their own words/, order)
+  assert.ok(order.includes('Split the importer from the parser.'), 'the person’s feedback, verbatim')
+  assert.ok(order.includes('Plan: one importer, one parser.'), 'and the plan it answers')
+  // A Seat that asks for work instead, its card already claimed for it, is handed the same words.
+  const asked = await d.host.teamPlane.awaitWork(scopeOf(revised), { blockMs: 1000 })
+  assert.match(asked, new RegExp(`^work: #${revised.id} `))
+  assert.ok(asked.includes('The person’s revision request on #') && asked.includes('Split the importer from the parser.'), asked)
   await answer(d, revised, 'agreed')
   await person(d, run.goal, 'align', 'disagree')
   const ended = await whenChanged(d, async () => { const now = await execution(d, run.id); return now.state === 'running' ? null : now }, 'the run to end')
@@ -79,8 +97,11 @@ for (const merge of [false, true]) test(`Write and review offers the reviewed at
   const [reviewer] = await claimed(d, run.goal, 'reviewer', 1)
   assert.notEqual(reviewer!.claim!.runtime, fixer!.claim!.runtime, 'the reviewer is independent of the writer')
   await review(d, reviewer!, 'approve')
-  const handoff = await whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'publication approval')
-  assert.equal(handoff.title, 'Approve publishing the reviewed change')
+  const handoff = await whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'the merge decision')
+  // One destination in the title, the detail and the answer: this Team publishes nothing (UX round 12-15, sam-72).
+  assert.equal(handoff.title, 'Merge the reviewed change into main')
+  assert.match(handoff.detail ?? '', new RegExp(`^Merge revision ${head.slice(0, 7)} on ${branch} into main, or drop it\\.`))
+  assert.doesNotMatch(`${handoff.title} ${handoff.detail}`, /publish|push|pull request/i)
   // Like the repository UI: leave the writer's shared checkout for the
   // destination; the person either merges externally or uses the dialog.
   await git(d.root, 'checkout', '-q', 'main')
@@ -93,7 +114,7 @@ for (const merge of [false, true]) test(`Write and review offers the reviewed at
   assert.ok(handoff.detail?.includes(`revision ${head.slice(0, 7)} on ${branch}`), `the person sees the short revision and its branch: ${handoff.detail}`)
   assert.ok(!handoff.detail?.includes(head), 'the card names a short revision, never the full one')
   assert.equal(await git(d.root, 'symbolic-ref', '--short', 'HEAD'), 'main')
-  assert.equal(d.forge.open.size, 0, 'no pull request exists before the person approves publishing')
+  assert.equal(d.forge.open.size, 0, 'no pull request exists before the person answers')
   assert.equal(d.forge.pullRequests.size, 0)
   await d.host.call('flow/review/decide', { run: run.id, card: handoff.id, candidate: candidates[0]!.id, verdict: 'merged', expectedBranch: 'main', merge })
   const done = await settled(d, run.id)

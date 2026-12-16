@@ -7,7 +7,7 @@ import { mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:f
 import { isAbsolute, join } from 'node:path'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { DEFAULT_FLOW_BUDGET, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -320,6 +320,8 @@ export interface FlowExecutionPort {
   ): Promise<{ readonly at: string; readonly number: number; readonly reviewTarget?: ReviewTargetBinding } | { readonly why: string }>
   /** A review checkout can read the exact base commit, not only its head. */
   hasReviewCommit?(cwd: string, sha: string): Promise<boolean>
+  /** The branch a person's merge answer lands on for an attempt on `attempt`; null when the Team's folder has none to name. */
+  mergeInto?(goal: string, attempt: string | null): Promise<string | null>
   /** A completed attempt's named local branch, even while the person uses its shared checkout to merge. */
   branchHeadOf?(cwd: string, branch: string): Promise<string | null>
   /** Fetches the configured base once, after its intent is journaled and before adoption. */
@@ -1343,6 +1345,13 @@ export class FlowExecutions {
     const round = run.rounds.find((one) => one.n === n)
     const role = round && run.document.format === 'agents' ? run.document.flow.roles.find((one) => one.id === round.role) : undefined
     return role?.kind === 'agent' && bindingsFor(run, role.id).some(reviewsIn)
+  }
+
+  /** Whether a run opened this card for a person's step: the board marks what it left as the person's own words. */
+  personStep(goal: string, intent: Intent): boolean {
+    const found = this.#cardOf(goal, intent.id)
+    if (!found || found.run.document.format !== 'agents') return false
+    return found.run.document.flow.roles.some((one) => one.id === found.round.role && one.kind === 'person')
   }
 
   /**
@@ -3696,6 +3705,10 @@ export class FlowExecutions {
     const openFindings = namesOpen.test(then.title) || namesOpen.test(then.detail ?? '')
       ? (run.findings && this.#findingsGate ? (await this.#findingsGate(id))?.open ?? 0 : 0)
       : null
+    /* `{{merge.into}}`: the branch the person's answer merges into, read where the answer's own dialog reads it. */
+    const mergeInto = [then.title, then.detail ?? ''].some((text) => text.search(MERGE_INTO) >= 0)
+      ? await this.#port.mergeInto?.(run.goal, evidence['review.branch'] ?? null).catch(() => null) ?? MERGE_INTO_WORDS
+      : null
     /* Each card's own part of an agreed split, read from what the agreeing
        card recorded, before any card exists: with no usable split the round
        stops here, rather than handing every card the same paths. */
@@ -3735,6 +3748,7 @@ export class FlowExecutions {
           ...(before ? { from: before.role, answered: before.cards.length } : {}), vars: run.vars,
         }),
         ...(openFindings === null ? {} : { 'findings.open': String(openFindings) }),
+        ...(mergeInto === null ? {} : { 'merge.into': mergeInto }),
       }
       const answers = role.kind === 'agent' ? roleAnswers(policy, role.id, bindings[index]!.agent.answers) : role.kind === 'person' ? role.outcomes : []
       const title = render(then.title, vars as Record<string, string>)
@@ -4178,7 +4192,7 @@ export class FlowExecutions {
     }
     if (this.#get(id).lead && !await this.#mayDispatch(id)) { await turn('uncertain'); return 'lead-dispatch-refused' }
     try {
-      const order = this.#cardOrder(this.#get(id), cardNow(), binding)
+      const order = this.#cardOrder(this.#get(id), cardNow(), binding, seat.session)
       await this.#port.order(seat, lead ? `${lead}\n\n${order}` : order)
     } catch (error) {
       // A turn that began between the look and the send is the same Seat at work, not a refusal.
@@ -4193,7 +4207,7 @@ export class FlowExecutions {
     return null
   }
 
-  #cardOrder(run: StoredFlowExecution, card: Intent | undefined, binding: FlowBinding): string {
+  #cardOrder(run: StoredFlowExecution, card: Intent | undefined, binding: FlowBinding, reader?: { readonly runtime: string; readonly sessionId: string }): string {
     const answers = roleAnswers(policyOf(run), binding.role, binding.agent.answers)
     const found = card ? this.#cardOf(run.goal, card.id) : null
     const round = found?.run.id === run.id ? found.round : undefined
@@ -4212,6 +4226,8 @@ export class FlowExecutions {
       sentence && sentence !== card?.title?.trim() ? `The Goal it serves: ${sentence}` : null,
       card?.detail ?? null,
       'It is already claimed for you. Work only on this card.',
+      // The host claimed the card, so the claim's words never reached the Seat: what it depends on left is here (sam-58).
+      card && reader ? this.#team.handedDownWords(run.goal, card.id, reader) : null,
       answers.length > 0
         ? `When it is done, call complete_claim for #${card?.id} with an outcome of exactly one of: ${answers.join(', ')}.`
         : `When it is done, call complete_claim for #${card?.id}.`,

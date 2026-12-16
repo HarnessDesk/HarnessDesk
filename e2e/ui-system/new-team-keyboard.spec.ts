@@ -1,0 +1,80 @@
+import { expect, test } from '@playwright/test'
+
+/*
+ * A seat's settings are a panel of menus. Closing one of them with Escape
+ * gives focus back to its button, and Tab from there must reach the next
+ * setting: it once jumped to the dialog's close button instead, where an
+ * Enter closed the whole New Team (UX round 12-15).
+ */
+test('Tab after a seat menu closes on Escape reaches the next setting, not the dialog’s close button', async ({ page }) => {
+  await page.goto('/preview.html?race-entry=form&theme=light')
+  await expect(page.getByRole('dialog', { name: 'New Team', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Configure Attempt B', exact: true }).click()
+  const runtime = page.getByRole('button', { name: 'Runtime for Attempt B', exact: true })
+  await runtime.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(runtime).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Model for Attempt B', exact: true })).toBeFocused()
+  await expect(page.getByRole('group', { name: 'Attempt B configuration', exact: true })).toBeVisible()
+})
+
+/*
+ * "How it runs" only draws what the rows above it set. Tab went through its
+ * drawing, its link, two steps, three zoom buttons and the engine's link
+ * before reaching anything below, and the second attempt's step was cut
+ * short (UX round 12-15).
+ */
+test('Tab from the last seat passes over the plan drawing', async ({ page }) => {
+  await page.goto('/preview.html?race-entry=form&theme=light')
+  const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
+  await expect(dialog.locator('[data-slot="flow-canvas"] .react-flow__node').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Configure Attempt B', exact: true }).focus()
+  const stops: string[] = []
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab')
+    const stop = await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement
+      return `${active.closest('[data-slot="flow-canvas"]') ? 'canvas:' : ''}${active.getAttribute('aria-label') ?? active.textContent?.trim().slice(0, 30)}`
+    })
+    stops.push(stop)
+    if (stop === 'Start Team' || stop === 'Cancel') break
+  }
+  expect(stops.filter(stop => stop.startsWith('canvas:'))).toEqual([])
+  expect(stops).toContain('Start Team')
+  // Both attempts' lines fit their step: the second one's agent was cut off, behind a scroll.
+  const clipped = await dialog.locator('[data-slot="team-role-configuration"]').evaluateAll(steps =>
+    steps.filter(step => step.scrollHeight > step.clientHeight).map(step => step.getAttribute('aria-label')))
+  expect(clipped).toEqual([])
+})
+
+/* A seat's Runtime menu opened 160px past the dialog's right edge (UX round 12-15). */
+test('a seat’s Runtime menu opens inside the dialog', async ({ page }) => {
+  await page.goto('/preview.html?race-entry=form&theme=light')
+  const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
+  await page.getByRole('button', { name: 'Configure Attempt B', exact: true }).click()
+  await page.getByRole('button', { name: 'Runtime for Attempt B', exact: true }).click()
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeVisible()
+  const [box, frame] = [await menu.boundingBox(), await dialog.locator('[data-slot="modal-dialog-body"]').boundingBox()]
+  expect(box!.x).toBeGreaterThanOrEqual(frame!.x)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(frame!.x + frame!.width)
+})
+
+/* The task's label stayed under the dialog's head when Tab reached its box (UX round 12-15). */
+test('Tab into the task brings its label into view with it', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 672 })
+  await page.goto('/preview.html?race-entry=form&theme=light')
+  const body = page.locator('[data-slot="modal-dialog-body"]')
+  const label = page.locator('label', { hasText: 'What should both try?' })
+  await expect(label).toBeVisible()
+  // Scrolled just past the label, the box itself still showing.
+  await body.evaluate((el, by) => { el.scrollTop = by }, await label.evaluate(node => node.getBoundingClientRect().height + 8))
+  await page.getByRole('button', { name: 'Change', exact: true }).focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.getByLabel('What should both try?')).toBeFocused()
+  const [labelBox, bodyBox] = [await label.boundingBox(), await body.boundingBox()]
+  expect(labelBox!.y).toBeGreaterThanOrEqual(bodyBox!.y)
+})

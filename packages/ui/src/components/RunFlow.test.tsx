@@ -168,8 +168,8 @@ it('says so when no file by that name is left, and reads nothing', async () => {
   act(() => openFile().click())
   await settle()
   expect(store.flowSource).not.toHaveBeenCalled()
-  expect(document.body.querySelector('[role="dialog"]')).toBeNull()
-  expect(container.querySelector('[role="alert"]')!.textContent).toContain('No flow called “Write, review, land” is in the catalogue any more.')
+  expect(document.body.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Flow file')
+  expect(document.body.querySelector('[role="dialog"] [role="alert"]')!.textContent).toContain('No flow called “Write, review, land” is in the catalogue any more.')
 })
 
 it('does not choose between two files that carry the Flow’s name, and says so', async () => {
@@ -178,8 +178,32 @@ it('does not choose between two files that carry the Flow’s name, and says so'
   act(() => openFile().click())
   await settle()
   expect(store.flowSource).not.toHaveBeenCalled()
-  expect(document.body.querySelector('[role="dialog"]')).toBeNull()
-  expect(container.querySelector('[role="alert"]')!.textContent).toContain('More than one flow in the catalogue is called “Write, review, land”')
+  // The sentence answers in its own dialog, never squeezed into the fact row beside the Flow's name.
+  expect(container.querySelector('[data-slot="tool-section"] [role="alert"]')).toBeNull()
+  expect(document.body.querySelector('[role="dialog"] [role="alert"]')!.textContent).toContain('More than one flow in the catalogue is called “Write, review, land”')
+})
+
+it('tells two files of one name apart by the Flow the Run froze, and opens the one it started from', async () => {
+  const frozen = run().document
+  if (frozen.format !== 'agents') throw new Error('expected an Agent flow fixture')
+  const store = fakeStore([
+    entry({ id: 'review', origin: 'builtin', name: frozen.flow.name, policy: { ...frozen.flow, summary: 'edited since' } }),
+    entry({ id: 'mine', origin: 'user', name: frozen.flow.name, policy: frozen.flow }),
+  ])
+  await act(async () => root.render(<StoreProvider store={store}><RunFlowFile root="/repo" name={frozen.flow.name} flow={frozen.flow} compact /></StoreProvider>))
+  act(() => openFile().click())
+  await settle()
+  expect(store.flowSource).toHaveBeenCalledWith('/repo', 'mine', 'user')
+})
+
+it('finds the file a Run started from after the file was renamed', async () => {
+  const frozen = run().document
+  if (frozen.format !== 'agents') throw new Error('expected an Agent flow fixture')
+  const store = fakeStore([entry({ id: 'renamed', name: 'A new title', policy: frozen.flow })])
+  await act(async () => root.render(<StoreProvider store={store}><RunFlowFile root="/repo" name={frozen.flow.name} flow={frozen.flow} compact /></StoreProvider>))
+  act(() => openFile().click())
+  await settle()
+  expect(store.flowSource).toHaveBeenCalledWith('/repo', 'renamed', 'project')
 })
 
 it('opens the one file of that name that parses when another of the name does not', async () => {
@@ -197,16 +221,15 @@ it('skips a file that does not parse, rather than showing what could not be read
   act(() => openFile().click())
   await settle()
   expect(store.flowSource).not.toHaveBeenCalled()
-  expect(container.querySelector('[role="alert"]')).not.toBeNull()
+  expect(document.body.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull()
 })
 
 it('says what went wrong when the file cannot be read', async () => {
   await render(fakeStore([entry()], async () => { throw new Error('the host is not answering') }))
   act(() => openFile().click())
   await settle()
-  expect(document.body.querySelector('[role="dialog"]')).toBeNull()
-  expect(container.querySelector('[role="alert"]')!.textContent).toContain('The file could not be read: the host is not answering')
-  expect(container.querySelector('[role="alert"]')!.closest('.react-flow__panel')).toBeNull()
+  expect(document.body.querySelector('[role="dialog"] [role="alert"]')!.textContent).toContain('The file could not be read: the host is not answering')
+  expect(document.body.querySelector('[role="alert"]')!.closest('.react-flow__panel')).toBeNull()
 })
 
 it('cannot open a file for a Run whose project is not known, and says why', async () => {

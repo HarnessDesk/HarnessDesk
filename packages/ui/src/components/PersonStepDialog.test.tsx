@@ -14,7 +14,7 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
@@ -25,7 +25,12 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
   const cards = answered ? input.cards.map(one => one.id === 1 || one.id === 2 ? { ...one, handoff: `Recommendation ${one.id}: pause on Escape.` } : one) : input.cards
   const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
-  const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]) }
+  const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
+    // Each attempt's seat, released when it finished: the model is read from the seat the run recorded for its card.
+    ...(seated ? {
+      goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: [{ id: 'seat-1', seat: { runtime: 'alpha', model: 'alpha-large' } }, { id: 'seat-2', seat: { runtime: 'alpha', model: 'alpha-small' } }] }]]),
+      models: [{ id: 'alpha-large', displayName: 'Alpha Large' }, { id: 'alpha-small', displayName: 'Alpha Small' }],
+    } : {}) }
   const request = vi.fn(async (method: string) => {
     if (method === 'git/refs') return refs
     if (method === 'git/merge') return outcome
@@ -71,6 +76,8 @@ it('compares attempts that answered in words by their answers, and records the p
   expect(rows[0]?.textContent).not.toContain(REFS.headSha.slice(0, 7))
   expect(rows[0]?.querySelector('[data-attempt-answer]')?.getAttribute('title')).toContain(REFS.headSha)
   expect(document.body.textContent).toContain('Every attempt is the same commit, so none changed a file.')
+  // Nothing will merge, so the question is which attempt, not the Flow's "merge" title (sam-54).
+  expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Choose an attempt')
   await r.choose()
   expect(button('Show diff')).toBeUndefined()
   expect(button('I merged it')).toBeUndefined()
@@ -79,6 +86,59 @@ it('compares attempts that answered in words by their answers, and records the p
   expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
   expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
   expect(r.onClose).toHaveBeenCalledOnce()
+})
+
+it('names each attempt by the model it ran on, shows more of each answer and the chosen one whole', async () => {
+  const r = await rig(undefined, 'merged', false, REFS, true, true)
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Attempts"] [role="radio"]')]
+  const titleOf = (row: HTMLElement) => row.querySelector('[data-slot="row-desc"]') ? row.textContent!.slice(0, row.textContent!.indexOf(row.querySelector('[data-slot="row-desc"]')!.textContent!)) : row.textContent
+  const titled = (label: string) => rows().find(one => titleOf(one)?.startsWith(label))!
+  expect(titleOf(titled('Attempt A'))).toBe('Attempt A · Alpha Large')
+  expect(titleOf(titled('Attempt B'))).toBe('Attempt B · Alpha Small')
+  // Both are held by the same agent, so its name is on hover rather than on every row.
+  expect(titled('Attempt A').querySelector('[data-slot="chip"]')).toBeNull()
+  expect(titled('Attempt A').querySelector('[data-attempt-answer]')?.className).toContain('line-clamp-6')
+  await r.choose()
+  const whole = titled('Attempt B').querySelector('[data-attempt-answer]')!
+  expect(whole.hasAttribute('data-whole')).toBe(true)
+  expect(whole.className).not.toContain('line-clamp')
+  expect(titled('Attempt A').querySelector('[data-attempt-answer]')?.className).toContain('line-clamp-6')
+})
+
+it('focuses the first attempt as the list arrives, one Tab stop, and the arrows choose', async () => {
+  await rig(undefined, 'merged', false, REFS, true)
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Attempts"] [role="radio"]')]
+  expect(rows.map(one => one.tabIndex)).toEqual([0, -1])
+  expect(document.activeElement).toBe(rows[0])
+  await act(async () => { rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const after = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Attempts"] [role="radio"]')]
+  expect(after[1]?.getAttribute('aria-checked')).toBe('true')
+  expect(document.activeElement).toBe(after[1])
+  expect(after.map(one => one.tabIndex)).toEqual([-1, 0])
+})
+
+it('keeps its own words on the primary button while the attempts load, and says Saving… only once the person acts', async () => {
+  let release!: (value: readonly ReviewCandidate[]) => void
+  const r = await rig(undefined, 'picked')
+  const flowReviewCandidates = r.store.flowReviewCandidates as unknown as ReturnType<typeof vi.fn>
+  const loaded = await flowReviewCandidates.mock.results[0]!.value as readonly ReviewCandidate[]
+  act(() => root.unmount())
+  root = createRoot(host)
+  flowReviewCandidates.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  const input = shapeFixture('comparison')
+  const execution = r.store.getSnapshot().flowExecutions.get('run-comparison')!
+  const intent = input.cards.find(one => one.id === 6)!
+  await act(async () => root.render(<StoreProvider store={r.store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode="review" onClose={r.onClose} /></StoreProvider>))
+  expect(document.body.textContent).toContain('Loading attempts…')
+  expect(button('Saving…')).toBeUndefined()
+  expect(button('Record answer').disabled).toBe(true)
+  await act(async () => release(loaded))
+  await r.choose()
+  let finish!: () => void
+  r.decideFlowReview.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(execution as never) }))
+  act(() => button('Record answer').click())
+  expect(button('Saving…').disabled).toBe(true)
+  await act(async () => finish())
 })
 
 it('says a change merged outside the question is already there, and records that', async () => {
@@ -93,6 +153,7 @@ it('says a change merged outside the question is already there, and records that
 
 it('offers the selected attempt as a merge and answers only after Git succeeds', async () => {
   const r = await rig()
+  expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(shapeFixture('comparison').cards.find(one => one.id === 6)!.title)
   await r.choose()
   expect(button('Record answer')).toBeUndefined()
   await act(async () => button('Merge Attempt B into main…').click())

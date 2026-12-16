@@ -3,3 +3,55 @@
   margin: 0 auto;
   position: relative;
 }
+
+.tools[data-composer-layout] {
+  container: composer-tools / inline-size;
+}
+
+.tools [data-composer-track='work-in'] {
+  min-width: 0;
+}
+
+.tools [data-composer-track='work-in'] [data-align]:has([data-composer-yields]),
+.tools [data-composer-track='work-in'] [data-align]:has([data-composer-yields]) > button {
+  min-width: var(--hd-target-min);
+}
+
+/* The folder's name gives up its width first; the worktree word only once the name is down to its floor. */
+.tools [data-composer-track='work-in'] [data-align]:has([data-composer-folder-name]) {
+  flex-shrink: 1000;
+}
+
+@container composer-tools (min-width: 360px) {
+  .tools [data-composer-track='work-in'] {
+    min-width: var(--hd-composer-track-work-in-folded);
+  }
+
+  .tools [data-composer-track='work-in'] [data-align]:has([data-composer-folder-name]) {
+    min-width: var(--hd-composer-track-work-in-folded);
+  }
+}
+
+.tools [data-composer-steer] {
+  flex-shrink: 0;
+}
+
+.tools [data-slot='composer-steer-label'] {
+  display: none;
+}
+
+@container composer-tools (min-width: 600px) {
+  .tools [data-reserve-turn-actions][data-composer-track='send'] {
+    width: calc(5 * var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 2 * var(--hd-space-1));
+  }
+
+  .tools [data-composer-track='send'] [data-composer-steer] {
+    width: auto;
+    padding-inline: var(--hd-space-2);
+    white-space: nowrap;
+  }
+
+  .tools [data-slot='composer-steer-label'] {
+    display: inline;
+  }
+}

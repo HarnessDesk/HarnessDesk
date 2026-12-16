@@ -85,6 +85,9 @@ const DialogContent = forwardRef<
     overlayClassName?: string
     /** Keeps tall content inside the dialog's shared viewport measure. */
     viewportBounded?: boolean
+    /** Holds the command surface's height as its result list changes. */
+    viewportHeight?: 'palette'
+    surface?: 'raised'
     /** Aligns a transient command surface to the viewport's upper edge. */
     placement?: 'center' | 'top'
     /** A dialog wider than the ordinary question surface. */
@@ -112,7 +115,7 @@ const DialogContent = forwardRef<
      */
     bleed?: boolean
   }
->(({ className, children, showCloseButton = true, portalled = true, overlayClassName, bleed = false, viewportBounded = false, placement = 'center', width = 'default', inset, ...props }, ref) => {
+>(({ className, children, showCloseButton = true, portalled = true, overlayClassName, bleed = false, viewportBounded = false, viewportHeight, surface, placement = 'center', width = 'default', inset, ...props }, ref) => {
   const [inlineHost, setInlineHost] = useState<HTMLDivElement | null>(null)
   // A portalled dialog is the window's overlay: the result stack clears its footer.
   const lift = useModalToastLift()
@@ -123,7 +126,7 @@ const DialogContent = forwardRef<
   }, [lift, portalled, ref])
   const content = (
     <>
-    <DialogOverlay className={overlayClassName} />
+    <DialogOverlay className={cn(surface === 'raised' && 'bg-(--hd-scrim-strong)', overlayClassName)} />
     <DialogPrimitive.Viewport className={cn(
       'fixed inset-0 z-(--hd-z-dialog) grid',
       placement === 'top' ? 'place-items-start justify-items-center p-6' : 'place-items-center p-4',
@@ -138,6 +141,8 @@ const DialogContent = forwardRef<
           bleed || 'grid w-full gap-4 p-(--hd-inset-dialog) sm:max-w-md',
           bleed && inset === 'dialog' && 'p-(--hd-inset-dialog)',
           viewportBounded && 'max-h-(--hd-dialog-max-height)',
+          viewportHeight === 'palette' && 'h-(--hd-palette-height)',
+          surface === 'raised' && 'bg-(--hd-card-raised)',
           width === 'wide' && 'sm:max-w-2xl',
           className,
         )}

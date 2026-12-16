@@ -63,9 +63,10 @@ type MiddleTruncateProps = Omit<React.ComponentProps<'span'>, 'children'> & {
   prefix?: React.ReactNode
   /** Where the kept end starts: the last folder (a path), or the last word (a name). */
   at?: 'path' | 'word'
+  renderPart?: (text: string, offset: number) => React.ReactNode
 }
 
-const MiddleTruncate = ({ children, className, prefix, at = 'path', title: suppliedTitle, ...props }: MiddleTruncateProps) => {
+const MiddleTruncate = ({ children, className, prefix, at = 'path', title: suppliedTitle, renderPart, ...props }: MiddleTruncateProps) => {
   const [head, tail] = splitPath(children, at)
   const long = graphemes(head).length > 3
   return (
@@ -109,9 +110,9 @@ const MiddleTruncate = ({ children, className, prefix, at = 'path', title: suppl
           of it, so a box sized by its content — a chip in a row — can shrink
           the head away before it ever reaches the end the name is told by. */}
       {head !== '' && (
-        <span aria-hidden="true" data-part="head" className={cn(at === 'word' ? 'line-clamp-1 whitespace-normal wrap-anywhere' : 'truncate', long ? 'min-w-6' : 'min-w-0')}>{head.replace(/ +$/, spaces => '\u00a0'.repeat(spaces.length))}</span>
+        <span aria-hidden="true" data-part="head" className={cn(at === 'word' ? 'line-clamp-1 whitespace-normal wrap-anywhere' : 'truncate', long ? 'min-w-6' : 'min-w-0')}>{renderPart ? renderPart(head, 0) : head.replace(/ +$/, spaces => '\u00a0'.repeat(spaces.length))}</span>
       )}
-      <span aria-hidden="true" data-part="tail" className={cn('shrink-0 truncate', long ? 'max-w-[calc(100%-1.5rem)]' : 'max-w-full')}>{tail.replace(/^ +/, spaces => '\u00a0'.repeat(spaces.length))}</span>
+      <span aria-hidden="true" data-part="tail" className={cn('shrink-0 truncate', long ? 'max-w-[calc(100%-1.5rem)]' : 'max-w-full')}>{renderPart ? renderPart(tail, head.length) : tail.replace(/^ +/, spaces => '\u00a0'.repeat(spaces.length))}</span>
     </span>
   )
 }

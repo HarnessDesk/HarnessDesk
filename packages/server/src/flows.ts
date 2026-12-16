@@ -752,6 +752,11 @@ export class Flows implements TeamFlows {
     return this.#executions?.blindRounds(room) ?? []
   }
 
+  /** Whether a run opened this card for a person's step: the board marks what it left as the person's own words. */
+  personStep(room: string, intent: Intent): boolean {
+    return this.#executions?.personStep(room, intent) ?? false
+  }
+
   /** Whether nobody is here for this conversation's questions: it is a Seat of a running run a trigger started. */
   unattended(runtime: string, sessionId: string): boolean {
     return this.#executions?.unattended(runtime, sessionId) ?? false

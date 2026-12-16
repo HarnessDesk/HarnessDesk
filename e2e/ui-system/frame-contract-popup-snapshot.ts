@@ -46,7 +46,7 @@ export interface PopupFacts {
   readonly startingStyle: boolean
   readonly box: Box
   readonly plate: {
-    readonly width: number; readonly intrinsic: number; readonly tabular: boolean; readonly radius: string
+    readonly width: number; readonly intrinsic: number; readonly tabular: boolean; readonly fixed: boolean; readonly radius: string
     readonly pad: readonly string[]; readonly border: string; readonly widthMode: string | null; readonly overflow: boolean
   }
   readonly rows: readonly OwnRow[]
@@ -123,6 +123,7 @@ export const readPopupFacts = (popups: Element[]): { tokens: PopupTokens; popups
     const plate = {
       width: box.width, intrinsic,
       tabular: [...el.querySelectorAll('[data-menu-facts]')].some(facts => facts.closest('[data-popup-kind]') === el),
+      fixed: el.getAttribute('data-panel-width') === 'fixed',
       radius: css.borderTopLeftRadius, pad: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft], border: css.borderTopWidth,
       widthMode: el.getAttribute('data-width'),
       overflow: el.scrollWidth > el.clientWidth || [...el.querySelectorAll<HTMLElement>('[data-menu-label],[data-menu-hint],[data-menu-meter],[data-info-note]')].some(node => node.scrollWidth > node.clientWidth),

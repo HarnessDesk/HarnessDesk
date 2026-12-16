@@ -2,6 +2,8 @@ import { cutOffByStop, effectiveItemStatus, formatWorkDuration, toolSentence, tu
 import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
+import { sanitizeText } from './sanitize'
+import { isUsageWindowRefusal, reportedUsageLimit } from './turn-error'
 import { browserDoing, isBrowserCall } from './browser-stretch'
 import { GROUP_THRESHOLD, describedTitle, isDescribed, isPlanCall, isSilentReasoning } from './group-items'
 
@@ -9,10 +11,9 @@ import { GROUP_THRESHOLD, describedTitle, isDescribed, isPlanCall, isSilentReaso
  * A turn, as the transcript lays it out: the prompt, the work, the answer.
  *
  * Agents narrate while they work and then answer; rendered as one flat list
- * the answer is the last thing in a column of steps. Codex's desktop app
- * folds the work under "Worked for 1m 14s" and leaves the answer standing,
- * which is the shape a person reading back actually wants. This is the split
- * — pure, so it can be tested without a DOM.
+ * the answer is the last thing in a column of steps. Folding the steps under
+ * "Worked for 1m 14s" keeps the answer visible. This split can be tested without
+ * a DOM.
  *
  * And the fold's one line (`describeTurnWork`), which also decides whether a
  * finished turn's work reads back standing or folded. It folds by
@@ -100,7 +101,9 @@ export const splitTurn = (turn: Turn): TurnView => {
     if (!isAnswer(item)) break
     boundary = index
   }
+  const limit = turn.status === 'failed' && turn.error && reportedUsageLimit(turn.error)
   turn.items.forEach((item, index) => {
+    if (limit && item.type === 'assistantMessage' && isUsageWindowRefusal(item.text)) return
     if (item.type === 'carryOn') {
       ;(closesTurn(item) ? closing : opening).push(item)
       return
@@ -570,6 +573,8 @@ export const elapsedOf = (turn: Turn, now: number): number | null => turnElapsed
 export interface TurnWorkLine {
   /** "Working for 18s" · "Worked for 25s" · "Stopped after 12s". */
   readonly head: string
+  readonly headTitle?: string
+  readonly declinedTarget?: string
   /**
    * What it amounted to. For a turn that stands, the agent's own sentences —
    * "Read the limiter · Find every caller of take" — then a count of the
@@ -630,11 +635,14 @@ const troubles = (work: readonly AgentItem[]): { readonly failed: number; readon
 const declinedTarget = (args: unknown): string | null => {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return null
   const record = args as Record<string, unknown>
+  let input = record.tool_input
+  if (typeof input === 'string') {
+    try { input = JSON.parse(input) } catch { input = null }
+  }
+  const wrapped = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : null
   for (const key of ['url', 'file_path', 'path', 'filePath', 'command', 'query']) {
-    const value = record[key]
-    if (typeof value !== 'string' || !value.trim()) continue
-    const shown = key === 'url' ? value.trim().replace(/^https?:\/\//, '').replace(/\/$/, '') : value.trim()
-    return shown.length > 64 ? `${shown.slice(0, 61)}…` : shown
+    const value = [record[key], wrapped?.[key]].find(candidate => typeof candidate === 'string' && candidate.trim())
+    if (typeof value === 'string') return sanitizeText(value.trim())
   }
   return null
 }
@@ -647,20 +655,23 @@ const declinedTarget = (args: unknown): string | null => {
  * of its own (blind test K28, UX round 12-15). The head says what was
  * declined, and where it was going, on its one line.
  */
-const declinedHead = (item: AgentItem): string => {
+const declinedHead = (item: AgentItem): Pick<TurnWorkLine, 'head' | 'declinedTarget'> => {
   switch (item.type) {
     case 'toolCall': {
       const tool = item.tool
       const name = describedTitle(item) ?? (isBrowserCall(item) ? browserDoing(item) : toolSentence(tool, new Map()))
       const target = declinedTarget(item.args)
-      return `You declined ${name}${target && !name.includes(target) ? ` · ${target}` : ''}`
+      const shown = target?.replace(/^https?:\/\//, '').replace(/\/$/, '')
+      const short = shown && shown.length > 64 ? `${shown.slice(0, 39)}…${shown.slice(-24)}` : shown
+      const head = `You declined ${name}${short && shown && !name.includes(shown) ? ` · ${short}` : ''}`
+      return { head, ...(target ? { declinedTarget: target } : {}) }
     }
     case 'command':
-      return `You declined ${unwrapGitCommand(item.command).slice(0, 80)}`
+      return { head: `You declined ${unwrapGitCommand(item.command).slice(0, 80)}` }
     case 'fileChange':
-      return item.changes.length === 1 ? `You declined editing ${item.changes[0]?.path.split('/').pop() ?? 'a file'}` : `You declined editing ${item.changes.length} files`
+      return { head: item.changes.length === 1 ? `You declined editing ${item.changes[0]?.path.split('/').pop() ?? 'a file'}` : `You declined editing ${item.changes.length} files` }
     default:
-      return 'You declined a request'
+      return { head: 'You declined a request' }
   }
 }
 
@@ -698,7 +709,8 @@ export const describeTurnWork = (
   // below says, not work that failed: its pending step is not counted.
   const cutOff = turn.status === 'failed' && turn.error?.code === 'interrupted'
   const declinedLast = running ? null : endedOnDecline(turn, work)
-  const head = declinedLast ? declinedHead(declinedLast) : running
+  const decline = declinedLast ? declinedHead(declinedLast) : null
+  const head = decline?.head ?? (running
     ? took !== null
       ? `Working for ${took}`
       : 'Working…'
@@ -708,7 +720,10 @@ export const describeTurnWork = (
         : 'Stopped'
       : took !== null
         ? `Worked for ${took}`
-        : 'Worked'
+        : 'Worked')
+  const headTitle = decline?.declinedTarget ?? (took !== null && !decline ? 'Elapsed turn time, including any waits for approval.' : undefined)
+
+  const heading = { head, ...(headTitle ? { headTitle } : {}), ...(decline?.declinedTarget ? { declinedTarget: decline.declinedTarget } : {}) }
 
   // So is a step the person's Stop cut (#2370).
   const interrupted = new Set(cutOff || turn.status === 'interrupted' ? turn.interruptedItems : [])
@@ -719,7 +734,7 @@ export const describeTurnWork = (
 
   // While it runs the live line already says what is happening; a count that
   // changes every second under it is noise, not information.
-  if (running) return { head, receipt: '', trouble: false, failed: 0, declined: 0, informative, stands: false }
+  if (running) return { ...heading, receipt: '', trouble: false, failed: 0, declined: 0, informative, stands: false }
 
   // A few sentences stand, and are their own receipt; more than a few fold,
   // and the count of everything is. A plan write is not a step of the work
@@ -746,7 +761,7 @@ export const describeTurnWork = (
   // An interrupted turn is asked one question above all others, and the items
   // answer it: nothing was written, or these files were.
   if (turn.status === 'interrupted' && parts.length === 0) {
-    return { head, receipt: 'nothing was written', trouble, informative, stands, ...hurt }
+    return { ...heading, receipt: 'nothing was written', trouble, informative, stands, ...hurt }
   }
-  return { head, receipt: parts.join(' · '), trouble, informative, stands, ...hurt }
+  return { ...heading, receipt: parts.join(' · '), trouble, informative, stands, ...hurt }
 }

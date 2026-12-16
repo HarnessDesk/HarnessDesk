@@ -27,7 +27,9 @@ export interface StackedDay {
   /** No recorded row or no available selected metric; the zero total is a placeholder. */
   readonly unknown: boolean
   /** Explains an unknown value without changing its arithmetic or geometry. */
-  readonly unknownReason?: 'no-record' | 'metric-unavailable'
+  readonly unknownReason?: 'no-record' | 'metric-unavailable' | 'not-reported'
+  /** This day's figure is a known subtotal. */
+  readonly partial?: true
 }
 
 export interface StackedSeries {
@@ -81,6 +83,7 @@ export const comparableReports = (report: LedgerReport | null, wide: LedgerRepor
   // A window a first scan has finished reading is whole; the wider one it is
   // compared with may still be a sum so far.
   if (report.windowRead === true && wide.scannedAt === null && wide.windowRead !== true) return false
+  if (metric !== 'turns' && (report.accounting || wide.accounting)) return false
   if (metric === 'cost') return report.totalCost !== null && wide.totalCost !== null
     && !report.coverage.unpriced && !wide.coverage.unpriced && report.currency === wide.currency
     && report.provenance !== 'unknown' && report.provenance === wide.provenance
@@ -140,7 +143,12 @@ export const stackDailyMetric = (
   const costByRuntime = new Map<RuntimeId, number>()
   const byDay = new Map<number, Map<RuntimeId, number>>()
   const tokensByDay = new Map<number, number>()
+  const unreportedDays = new Set<number>()
   for (const entry of ledger.daily) {
+    if (metric !== 'turns' && entry.accounting) {
+      unreportedDays.add(entry.day)
+      if (entry.accounting === 'unreported') continue
+    }
     // Rank is always by cost — see the doc comment above.
     costByRuntime.set(entry.runtime, (costByRuntime.get(entry.runtime) ?? 0) + entry.cost)
     const bucket = byDay.get(entry.day) ?? new Map<RuntimeId, number>()
@@ -169,6 +177,11 @@ export const stackDailyMetric = (
     total += dayTotal
     let unknown = !bucket && !scanned.has(day)
     let unknownReason: StackedDay['unknownReason'] = unknown ? 'no-record' : undefined
+    const partial = unreportedDays.has(day) && bucket !== undefined
+    if (unreportedDays.has(day) && !partial) {
+      unknown = true
+      unknownReason = 'not-reported'
+    }
     // A turns day whose every runtime that actually spent that day is
     // turn-unknown has no honest total at all — not "0 turns", which a
     // turn-known day with genuinely nothing done would also read as. Only
@@ -182,7 +195,8 @@ export const stackDailyMetric = (
         unknownReason = 'metric-unavailable'
       }
     }
-    days.push({ day, total: dayTotal, tokens: tokensByDay.get(day) ?? 0, parts, unknown, ...(unknownReason ? { unknownReason } : {}) })
+    days.push({ day, total: dayTotal, tokens: tokensByDay.get(day) ?? 0, parts, unknown,
+      ...(unknownReason ? { unknownReason } : {}), ...(partial ? { partial: true } : {}) })
   }
   return { days, keys, peak, total }
 }
@@ -473,6 +487,7 @@ export const foldOther = (rows: readonly LedgerRow[], limit = 6): FoldedRows => 
     label: `Other · ${tail.length}`,
     runtime: null,
     tokens,
+    ...(tail.some(row => row.accounting) ? { accounting: tokens === null ? 'unreported' : 'partial' } : {}),
     cost,
     hasUnpriced: tail.some((row) => row.hasUnpriced),
   }

@@ -110,6 +110,30 @@ const flush = async (): Promise<void> => {
 }
 
 describe('the review workspace', () => {
+  it('offers to clear an unmatched filter and clears it when returning to Review', async () => {
+    const render = (active: boolean) => mount(() => true, active)
+    const field = () => container.querySelector<HTMLInputElement>('[aria-label="Filter files"]')!
+    const fill = () => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'no-such-file')
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    render(true)
+    await flush()
+    fill()
+    expect(container.textContent).toContain('No files match')
+    expect(container.textContent).not.toContain('No uncommitted changes.')
+    const clear = [...container.querySelectorAll('button')].find(button => button.textContent === 'Clear filter')!
+    act(() => clear.click())
+    expect(field().value).toBe('')
+    expect(container.querySelectorAll('[data-review-file]')).toHaveLength(2)
+    fill()
+    render(false)
+    render(true)
+    await flush()
+    expect(field().value).toBe('')
+    expect(container.querySelectorAll('[data-review-file]')).toHaveLength(2)
+  })
+
   it('offers line notes only for a diff of the conversation\u2019s own checkout', async () => {
     const offered = async (cwd: string, reviewRoot: string): Promise<boolean> => {
       mount(() => true, true, reviewRoot, cwd)
@@ -260,6 +284,43 @@ describe('the review workspace', () => {
     await flush()
     expect(document.activeElement).toBe(field)
     field.remove()
+  })
+
+  it('takes the keyboard from a terminal input when Review opens', async () => {
+    const terminal = document.createElement('div')
+    terminal.dataset.terminalFrame = ''
+    const field = terminal.appendChild(document.createElement('textarea'))
+    document.body.appendChild(terminal)
+    try {
+      field.focus()
+      mount(() => true)
+      await flush()
+      expect(document.activeElement).toBe(container.querySelector('[data-review-entry]'))
+    } finally {
+      terminal.remove()
+    }
+  })
+
+  it('distinguishes an in-flight file diff from an empty response', async () => {
+    let finish!: (result: { diff: string }) => void
+    request.mockImplementationOnce(answer)
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    mount(() => true)
+    await flush()
+    const file = container.querySelector('[data-review-file="src/a.ts"]')!
+    expect(file.textContent).toContain('Reading diff…')
+    expect(file.textContent).not.toContain('No diff to show.')
+    await act(async () => finish({ diff: '' }))
+    expect(file.textContent).toContain('No diff to show.')
+  })
+
+  it('shows a failed diff read separately from an empty diff', async () => {
+    request.mockImplementationOnce(answer).mockRejectedValueOnce(new Error('Read failed'))
+    mount(() => true)
+    await flush()
+    const file = container.querySelector('[data-review-file="src/a.ts"]')!
+    expect(file.textContent).toContain('Could not read the diff.')
+    expect(file.textContent).not.toContain('No diff to show.')
   })
 
   it('takes the keyboard off a sidebar row still on screen, and again on each visit to a kept page (mara-40)', async () => {
@@ -757,6 +818,7 @@ it('follows an amended commit when the conversation’s turn ends', async () => 
   let session = { id: sessionId('chat'), runtime: runtimeId('agent'), cwd: '/w', status: { type: 'idle' }, turns: [turn('t1', 'completed')] } as unknown as Session
   let snapshot: AppSnapshot = { ...emptySnapshot(), workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'], activeSessionKey: key, sessions: new Map([[key, session]]) }
   const listeners = new Set<() => void>()
+  let finishAmended!: (value: { diff: string }) => void
   const publish = (next: Partial<Session>): void => {
     session = { ...session, ...next } as Session
     snapshot = { ...snapshot, sessions: new Map([[key, session]]) }
@@ -766,7 +828,10 @@ it('follows an amended commit when the conversation’s turn ends', async () => 
     if (method === 'git/status') return { ...STATUS, headSha: head, files: [] }
     if (method === 'session/reviewBase') return { sha: base, source: 'recorded' }
     if (method === 'git/isAncestor') return { ancestor: true }
-    if (method === 'git/diffRange') return { diff: diffTo(params.to === amended ? 'New - beta' : 'New — beta') }
+    if (method === 'git/diffRange') {
+      if (params.to === amended) return new Promise(resolve => { finishAmended = resolve })
+      return { diff: diffTo('New — beta') }
+    }
     return { diff: '' }
   })
   const store = {
@@ -780,6 +845,7 @@ it('follows an amended commit when the conversation’s turn ends', async () => 
           <DestinationPageScope owner="destination:changes-review" active>
             <ChangesReview root="/w" returnTo={{ kind: 'conversation', session: key }} />
           </DestinationPageScope>
+          <TopBarOutlet owner="destination:changes-review" fallback={{ place: null, more: () => null }} />
         </TopBarProvider>
       </StoreProvider>,
     )
@@ -793,6 +859,11 @@ it('follows an amended commit when the conversation’s turn ends', async () => 
   expect(container.querySelector('[role="status"]')?.textContent).toContain('The agent is working. Each edit it makes shows here as it lands.')
   head = amended
   await act(async () => publish({ status: { type: 'idle' }, turns: [turn('t1', 'completed'), turn('t2', 'completed')] } as unknown as Partial<Session>))
+  await act(async () => new Promise(resolve => setTimeout(resolve, 250)))
+  // The earlier answer stays in place, marked, until the amended one lands.
+  expect(container.textContent).toContain('Updating…')
+  expect(container.textContent).toContain('New — beta')
+  await act(async () => finishAmended({ diff: diffTo('New - beta') }))
   await flush(); await flush()
   expect(container.textContent).toContain('New - beta')
   expect(container.textContent).not.toContain('New — beta')

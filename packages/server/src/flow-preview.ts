@@ -60,6 +60,8 @@ export interface FlowPreviewPort {
   /** Checks the selected project's admission and the first round's checkout without creating authority or a lane. */
   /** `commits`: some Seat of this Flow may commit, which needs a Git project with a first commit even on a shared checkout. */
   seatProjectProblem?(root: string, cwd: string, isolate: boolean, commits?: boolean): Promise<string | null>
+  /** The branch the project's own checkout at `cwd` is on: null for a detached HEAD, undefined when git cannot say. */
+  checkoutBranch?(cwd: string): Promise<string | null | undefined>
   /** Predicts whether this candidate will get HarnessDesk's tool server in its actual flow checkout. */
   pluginToolsProblem?(runtime: string, root: string, lane: boolean): Promise<string | null>
   /** The selected model's actual effort and thinking controls, using the runtime's session-opening refusal. */
@@ -476,6 +478,8 @@ export class FlowPreviews {
       const providersByRole = new Map<string, (string | null)[]>()
       /** Who sits on each step, by the agent's own name, for the independence question. */
       const namesByRole = new Map<string, (string | null)[]>()
+      // Steps that open no seat: a step checked against one of them has no agent to be independent of yet.
+      const unseated = new Set<string>()
       const named = stepNamesOf(compiled.document.flow)
       const asked = new Set<string>()
       const rawByRole = new Map<string, typeof raw>()
@@ -506,6 +510,16 @@ export class FlowPreviews {
           const commits = compiled.bindings.some((one) => mayCommit(one.agent, one.grant))
           const problem = await this.#port.seatProjectProblem(root, cwd, lane, commits)
           if (problem) problems.push({ level: 'error', at: `roles.${role.id}.seat[${binding.index}]`, text: problem })
+          /* A first step that commits in the project's own checkout commits on whatever branch it is on: the desk
+             never moves that checkout, and an agent cannot make a branch there (its sandbox may keep `.git`
+             read-only). Say which branch before Start, so work landing on the default branch is no surprise
+             (UX round 12-15). */
+          if (!problem && !lane && binding.index === 0 && mayCommit(binding.agent, binding.grant) && this.#port.checkoutBranch) {
+            const branch = await this.#port.checkoutBranch(cwd)
+            if (branch !== undefined) problems.push({ level: 'warning', at: `roles.${role.id}`, text: branch === null
+              ? 'The first step commits in this project’s own checkout, which is on no branch. Switch the project to a branch before Start to keep its commits on one.'
+              : `The first step commits in this project’s own checkout, on ${branch}. To keep ${branch} as it is, switch the project to another branch before Start.` })
+          }
         }
         const checkout = await this.#port.checkoutPath?.(cwd, lane) ?? cwd
         // A lane does not exist until the run opens it, so nothing can read its
@@ -513,7 +527,11 @@ export class FlowPreviews {
         // prediction. Where the lane's turns out different, the run stops at the
         // seat with that reason rather than trying another candidate.
         const providerRoot = cwd
-        if (role.independentOf.length > 0 && !plan.blocked) {
+        /* A step checked against one that cannot open a seat asks nothing about independence: there is no agent
+           there whose model to compare. Asking anyway put "should the reviewer be a different kind?" above the
+           writer's own refusal, though the person had just picked a writer of another kind (UX round 12-15); the
+           writer's reason is the message, and the question comes once it has an agent. */
+        if (role.independentOf.length > 0 && !plan.blocked && !role.independentOf.some((id) => unseated.has(id))) {
           const writerProviders = role.independentOf.flatMap((id) => providersByRole.get(id) ?? [null])
           // When no predecessor provider can be read at all, the runner makes the
           // independence decision when this role is reached; the preview warns
@@ -624,6 +642,7 @@ export class FlowPreviews {
           selected ? await provider(selected.seat.runtime, providerRoot) : null,
         ])
         namesByRole.set(role.id, [...(namesByRole.get(role.id) ?? []), selected?.runtimeName ?? null])
+        if (plan.blocked || !selected) unseated.add(role.id)
         const attachments = !plan.blocked && selected && plan.ceiling && entry.definition &&
           (entry.definition.skills.length > 0 || entry.definition.mcp.length > 0)
           ? await this.#port.preflightAttachments?.(root, entry, selected.seat, plan.ceiling.level)

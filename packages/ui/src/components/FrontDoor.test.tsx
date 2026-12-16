@@ -228,6 +228,19 @@ it.each(['pointercancel', 'blur', 'pointerup outside'])('shows the latest catalo
   expect(document.querySelector('[data-slot="selected-flow"]')).toBeNull()
 })
 
+it('the project beside the title is a menu when the caller is not tied to one', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [] })
+  const choose = vi.fn()
+  await act(async () => root.render(<StoreProvider store={store}><FrontDoor context={{ kind: 'project', root: '/work/first' }} projects={{ roots: ['/work/first', '/work/second'], choose }} onClose={() => {}} onStarted={() => {}} /></StoreProvider>))
+  act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Project: first"]')!.click())
+  await settle()
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+  expect(items.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([['first', 'true'], ['second', 'false']])
+  act(() => items[1]!.click())
+  expect(choose).toHaveBeenCalledWith('/work/second')
+})
+
 it('keeps the plain Team first as the catalogue arrives and lets the keyboard reach the next Flow', async () => {
   const store = new AppStore('ws://localhost:0/')
   let answer!: (value: FlowEntry[]) => void
@@ -322,6 +335,32 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   await settle()
   expect(asked.at(-1)).toEqual([])
   expect(document.body.textContent).toContain(question)
+})
+
+// UX round 12-15: the answered question stayed until the next check answered, and everything under it then moved up
+// under the pointer. It leaves at once; Start waits for the check.
+it('takes an answered question away at once and holds Start until the check that takes the answer is back', async () => {
+  const question = 'Should the agent that reviews be a different kind from the agent that writes?'
+  const store = new AppStore('ws://localhost:0/')
+  let release!: () => void
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => (params as { independent?: readonly string[] }).independent?.includes('reviewer')
+      ? new Promise(resolve => { release = () => resolve(previewOf(emptyFlow('token'))) })
+      : previewOf({ ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] }),
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  expect(document.body.textContent).toContain(question)
+  await act(async () => button('Yes, a different kind').click())
+  expect(document.body.textContent).not.toContain(question)
+  expect(button('Start Team').disabled).toBe(true)
+  expect(document.getElementById('team-start-reason')?.textContent).toBe('Checking the agents and inputs…')
+  await act(async () => release())
+  await settle()
+  expect(button('Start Team').disabled).toBe(false)
 })
 
 // 2026-12-15: an edit that keeps both sides' agents kept bringing the question back and disabling Start.
@@ -994,6 +1033,37 @@ it('Reselecting a Flow keeps the task and Done when is the sentence sent to star
   act(() => button('Start Team').click())
   await settle()
   expect(spy.mock.calls.find(call => call[0] === 'flow/start-goal')?.[1]).toMatchObject({ sentence: 'The cart test passes', vars: { task: 'Fix the cart' } })
+})
+
+it('keeps what the person wrote when New Team closes without starting, and lets it go once a Team starts', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const base = emptyFlow('token')
+  const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document: { format: 'agents', flow: {
+    ...(base.compiled.document.format === 'agents' ? base.compiled.document.flow : neverFlow()),
+    inputs: [{ id: 'task', label: 'Task' }],
+  } } } }
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'authoring/start/preview': params => previewOf(flow, { vars: (params as { vars: Record<string, string> }).vars }),
+    'flow/start-goal': () => EXECUTION,
+  })
+  const open = async () => { render(store); await settle(); act(() => rowFor('Review').click()); await settle() }
+  const taskField = () => document.querySelector<HTMLTextAreaElement>('[aria-label="What should they do?"]')!
+  await open()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(taskField(), 'Fix the cart')
+    taskField().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  // Closed, by any of its ways out, and opened again: the task is as it was.
+  act(() => root.render(<></>))
+  await open()
+  expect(taskField().value).toBe('Fix the cart')
+  act(() => button('Start Team').click())
+  await settle()
+  // Started: the next New Team starts empty.
+  act(() => root.render(<></>))
+  await open()
+  expect(taskField().value).not.toBe('Fix the cart')
 })
 
 const neverFlow = (): never => { throw new Error('expected current format') }

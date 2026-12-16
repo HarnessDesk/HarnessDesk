@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FlowEntry, FlowExecution, FlowPolicy } from '@harnessdesk/protocol'
 import { useSnapshot, useStore } from '../state/context'
-import type { AppStore } from '../state/store'
+import type { AppSnapshot, AppStore } from '../state/store'
 import { projectRootOf } from './projects'
 import { projectWorkspaces } from './chats'
 
@@ -23,15 +23,15 @@ export const catalogueFlows = (lists: readonly { readonly root: string; readonly
   return [...rows.values()]
 }
 
-const canonical = (policy: FlowPolicy): string => JSON.stringify(policy, (_key, value: unknown) =>
+export const canonicalPolicy = (policy: FlowPolicy): string => JSON.stringify(policy, (_key, value: unknown) =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value)
 
 /** Count the exact saved policy, rather than aliasing two unrelated Flows with the same title. */
 export const matchingFlowRuns = (policy: FlowPolicy | null | undefined, runs: Iterable<FlowExecution>): FlowExecution[] => {
   if (!policy) return []
-  const wanted = canonical(policy)
-  return [...runs].filter(run => run.document.format === 'agents' && canonical(run.document.flow) === wanted)
+  const wanted = canonicalPolicy(policy)
+  return [...runs].filter(run => run.document.format === 'agents' && canonicalPolicy(run.document.flow) === wanted)
 }
 export const runsForPolicy = (policy: FlowPolicy | null | undefined, runs: Iterable<FlowExecution>): number => matchingFlowRuns(policy, runs).length
 
@@ -74,10 +74,14 @@ const read = (store: AppStore, root: string): Promise<readonly FlowEntry[]> => {
   return request
 }
 
+/** Every project a Flow can be read from or started on: the open one first, then the rest as the list has them. */
+export const flowProjectRoots = (snapshot: Pick<AppSnapshot, 'workspace' | 'workspaces' | 'chatsFolderRoots'>): readonly string[] =>
+  [...new Set(projectWorkspaces([...(snapshot.workspace ? [snapshot.workspace] : []), ...snapshot.workspaces], snapshot.chatsFolderRoots).map(projectRootOf).filter((root): root is string => !!root))]
+
 /** Catalogue reads spend nothing and are retired when their destination or project set changes. */
 export const useFlowCatalogue = (active = true): CatalogueResult & { readonly retry: () => void } => {
   const store = useStore(), snapshot = useSnapshot()
-  const roots = [...new Set(projectWorkspaces([...(snapshot.workspace ? [snapshot.workspace] : []), ...snapshot.workspaces], snapshot.chatsFolderRoots).map(projectRootOf).filter((root): root is string => !!root))]
+  const roots = flowProjectRoots(snapshot)
   const rootsKey = JSON.stringify(roots)
   const routeKey = JSON.stringify(snapshot.workbench.navigation.current)
   const [attempt, setAttempt] = useState(0)

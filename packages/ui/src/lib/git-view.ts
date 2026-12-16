@@ -1,5 +1,9 @@
 import type { GitFileStatus } from '@harnessdesk/protocol'
 
+/** A staged file with further edits has two status entries and counts once. */
+export const distinctFiles = (files: readonly GitFileStatus[] = []): number =>
+  new Set(files.map(file => file.path)).size
+
 /**
  * Whether a file belongs in the staged view or in the working tree's.
  *

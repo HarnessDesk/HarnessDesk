@@ -70,7 +70,7 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
     await field.fill('flaky')
     const result = panel.locator('[data-palette-result]')
     await expect(result).toContainText('flaky')
-    await expect(panel.locator('[role="tab"]')).toHaveCount(6)
+    await expect(panel.locator('[role="tab"]')).toHaveCount(7)
     await expect(panel.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible()
     await expect(panel.getByRole('button', { name: 'Include tool output' })).toBeVisible()
     await expect(panel).toContainText('Close')
@@ -94,6 +94,7 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
     const typedBounds = await panel.boundingBox()
     expect(typedBounds?.x).toBe(emptyBounds?.x)
     expect(typedBounds?.y).toBe(emptyBounds?.y)
+    expect(typedBounds?.height).toBe(emptyBounds?.height)
   })
 }
 
@@ -118,4 +119,52 @@ test('a project result reopens its recorded workspace alias', async ({ page }) =
   await panel.getByRole('searchbox').fill('notes')
   await panel.getByRole('option').filter({ hasText: '1 conversation' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { paletteOpened?: string }).paletteOpened)).toBe('/links/notes')
+})
+
+test('searches keep palette chrome steady and show readable result labels and keyboard hints in dark', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await mountFocusFixture(page)
+  await page.evaluate(() => {
+    const { store } = (window as unknown as { __hdPreview: { store: {
+      patch(value: object): void
+      transport: { request(method: string, params: unknown): Promise<unknown> }
+    } } }).__hdPreview
+    store.patch({ workspace: { path: '/work/storefront', name: 'storefront' }, skills: [{
+      name: 'example-templates:artifact-template-financial-operating-model',
+      description: 'A financial operating model with quarterly revenue and expense assumptions.',
+    }] })
+    const request = store.transport.request.bind(store.transport)
+    store.transport.request = (method, params) => method === 'workspace/files'
+      ? Promise.resolve([{ path: '/work/storefront/terminal-logs', relativePath: 'terminal-logs', kind: 'directory', score: 1 }])
+      : request(method, params)
+  })
+  await page.getByRole('button', { name: 'Open palette', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Command palette' })
+  const field = panel.getByRole('searchbox')
+  const tab = panel.getByRole('tab', { name: 'Commands', exact: true })
+  const chrome = async () => ({ panel: await panel.boundingBox(), tab: await tab.boundingBox() })
+  const initial = await chrome()
+  await field.fill('Terminal')
+  await expect(panel.getByRole('option', { name: /^Show Terminal/ }).locator('kbd')).toHaveText(/Ctrl \+ /)
+  await expect(panel.getByRole('option', { name: /^terminal-logs/ }).locator('.lucide-folder')).toBeVisible()
+  expect(await chrome()).toEqual(initial)
+  await field.fill('financial')
+  const skill = panel.getByRole('option', { name: /^\/example-templates/ })
+  await expect(skill.locator('[data-part="tail"]')).toHaveText('-model')
+  await expect(skill.locator('b')).toHaveText('financial')
+  expect(await skill.evaluate(node => {
+    const label = node.querySelector('[data-palette-result-title]')!.getBoundingClientRect()
+    const meta = node.querySelector('[data-palette-result-meta]')!.getBoundingClientRect()
+    return meta.left - label.right
+  })).toBeGreaterThan(8)
+  expect(await chrome()).toEqual(initial)
+  const surface = await panel.evaluate(node => {
+    const elevated = document.createElement('span')
+    elevated.style.background = 'var(--hd-card-raised)'
+    node.append(elevated)
+    const matches = getComputedStyle(node).backgroundColor === getComputedStyle(elevated).backgroundColor
+    elevated.remove()
+    return matches
+  })
+  expect(surface).toBe(true)
 })

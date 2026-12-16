@@ -287,12 +287,14 @@ const useStanding = (): Standing | null => {
                 onSelect: () => void store.handOff(elsewhere.runtime),
               },
             }
-          : {}),
+          : condition.kind === 'usage:pace'
+            ? { action: { label: 'View quota', onSelect: () => shell.openUsage(runtime.id) } }
+            : {}),
       }
     }
     return null
   }, [
-    clockKey, store, runtime, agent, pool, conversation,
+    clockKey, store, shell, runtime, agent, pool, conversation,
     snapshot.carryOnPolicy, snapshot.carryOnIncidents, snapshot.usage, snapshot.runtimes,
     snapshot.healthByRuntime, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses,
     snapshot.activeRuntime, snapshot.activeSessionKey,
@@ -785,10 +787,12 @@ export const NoticeStripOutlet = ({
   host,
   area,
   hostId,
+  placement,
 }: {
   readonly host: boolean
   readonly area?: AreaId
   readonly hostId?: string
+  readonly placement?: 'page'
 }) => {
   const layout = useRegisterStripHost(host, area, hostId)
   const heldRef = useRef<readonly NoticeMessage[] | null>(null)
@@ -841,15 +845,18 @@ export const NoticeStripOutlet = ({
     messages.push(offer.message)
     dismissals.set(offer.message.id, offer.dismiss)
   }
-  const shown = layout.visible ? messages : []
+  // The page owns visibility through its destination. Scrolling the notice
+  // offscreen should not remove it from the page's layout.
+  const shown = placement === 'page' || layout.visible ? messages : []
   const held = heldStrip(heldRef, shown, currentDestination.kind === 'dashboard')
   return (
-    <div className="contents" ref={place.ref}>
+    <div className="contents" ref={placement === 'page' ? undefined : place.ref}>
       {shown.length > 0 ? <NoticeStrip
         messages={shown}
-        onDismiss={(id) => { place.hold(); heldRef.current = null; dismissals.get(id)?.() }}
+        placement={placement}
+        onDismiss={(id) => { if (placement !== 'page') place.hold(); heldRef.current = null; dismissals.get(id)?.() }}
         onMute={(id) => (standing && id === standing.message.id ? standing.mute : undefined)}
-      /> : held ? <NoticeStrip messages={held} held onDismiss={() => {}} /> : null}
+      /> : held ? <NoticeStrip messages={held} placement={placement} held onDismiss={() => {}} /> : null}
     </div>
   )
 }
@@ -988,7 +995,7 @@ export const useInboxMessages = (): InboxMessage[] => {
       read: entry.read,
       ...(entry.from ? { from: entry.from.name } : {}),
       ...(sender ? { mark: <RuntimeMark runtime={sender} size={14} /> } : {}),
-      ...(go ? { go, goLabel: sessionGo ? 'Open the conversation' : entry.open === 'settings:library' ? 'Open the Library' : entry.open === 'library:changes' ? 'View changes' : 'Sign in' } : {}),
+      ...(go ? { go, goLabel: sessionGo ? 'Open the conversation' : entry.open === 'settings:library' ? 'Open Customize' : entry.open === 'library:changes' ? 'View changes' : 'Sign in' } : {}),
       ...teamInboxAction(entry, store),
       ...(entry.kind && entry.contentKey ? { actions: [
         ...(entry.file ? [{ label: 'Open the file', onSelect: () => void store.revealWorkspace(entry.file!) }] : []),

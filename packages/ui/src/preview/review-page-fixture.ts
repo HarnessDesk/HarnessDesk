@@ -44,8 +44,10 @@ export const reviewPageStore = (scene: ReviewScene): AppStore => {
       return { anchor: root, kind: 'repository', members: [], found: [], decided: true }
     }
     if (method === 'git/diff') {
-      const staged = (params as { staged?: boolean }).staged === true
-      return { diff: scene === 'empty' || scene === 'not-repository' ? '' : staged ? STAGED_DIFF : scene === 'large' ? LARGE_DIFF : scene === 'folded' ? FOLDED_DIFF : scene === 'long' ? LONG_DIFF : TREE_DIFF }
+      const { path, staged = false } = params as { path?: string; staged?: boolean }
+      const diff = scene === 'empty' || scene === 'not-repository' ? '' : staged ? STAGED_DIFF : scene === 'large' ? LARGE_DIFF : scene === 'folded' ? FOLDED_DIFF : scene === 'long' ? LONG_DIFF : TREE_DIFF
+      // As git answers it: one file when one is asked for, else the whole tree.
+      return { diff: path ? diff.split(/(?=^diff --git )/m).filter(file => file.startsWith(`diff --git a/${path} `)).join('') : diff }
     }
     return delegate(method, params)
   }) as typeof store.transport.request

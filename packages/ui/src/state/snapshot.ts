@@ -598,9 +598,10 @@ export interface AppSnapshot {
    * state because the command that opens it runs wherever the composer is,
    * not inside whatever screen happens to be mounted; `App.tsx` renders
    * `RaceStart` from this the same way it reads every other deep-linked
-   * request.
+   * request. `draft` is the composer's text as the person typed it, given
+   * back when the dialog is cancelled.
    */
-  readonly raceStart: { readonly task: string } | null
+  readonly raceStart: { readonly task: string; readonly draft?: string } | null
   /**
    * Each draft's first message while its conversation is being made — the
    * worktree cut, the agent started, the window moved to its folder — keyed

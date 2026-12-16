@@ -91,6 +91,12 @@ test('flow/start-goal preserves null lineage separately from omitted lineage', (
   assert.equal((request('flow/start-goal', params).params as HostParams<'flow/start-goal'>).continues, undefined)
 })
 
+test('authoring/shape/render takes the text being edited, and bounds it', () => {
+  assert.equal((request('authoring/shape/render', { policy: checkPolicy({}), over: 'version: 2\n' }).params as HostParams<'authoring/shape/render'>).over, 'version: 2\n')
+  assert.throws(() => request('authoring/shape/render', { policy: checkPolicy({}), over: 'x'.repeat(256 * 1024 + 1) }), ValidationError)
+  assert.throws(() => request('authoring/shape/render', { policy: checkPolicy({}), over: 3 }), ValidationError)
+})
+
 test('authoring/shape/render preserves null layout metadata separately from omitted metadata', () => {
   const policy = checkPolicy({})
   assert.equal((request('authoring/shape/render', { policy: { ...policy, layout: null } }).params as HostParams<'authoring/shape/render'>).policy.layout, null)

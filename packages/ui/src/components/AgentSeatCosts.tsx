@@ -77,19 +77,30 @@ const SeatHistory = ({ root, entry }: { readonly root: string | undefined; reado
   const noteFor = (seat: InsightReport['seats'][number]) => seatNotes.get(seat.id) ?? null
   const groupNote = commonRowNote(historical.map(seat => ({ note: noteFor(seat) })))
   const seatAmounts = new Map(seatRows.map((row) => [row.seat, row.amounts.usd]))
+  const displayed = new Map<string, { label: string; amount: string; notes: Set<string> }>()
+  const now = Date.now()
+  for (const seat of historical) {
+    const metric = seatAmounts.get(seat.id)
+    const amount = metric?.value == null ? 'No cost recorded' : metricWords(metric, report?.sources ?? [], now).value
+    const key = JSON.stringify([seat.seatLabel, metric?.value ?? null])
+    const row = displayed.get(key) ?? { label: seat.seatLabel, amount, notes: new Set<string>() }
+    const note = noteFor(seat)
+    if (note && note !== groupNote) row.notes.add(note)
+    displayed.set(key, row)
+  }
   const failedSources = report?.sources.filter((source) => source.problem !== null) ?? []
   return (
     <Section level="heading" title="Historical seat costs">
       {problem ? <Note tone="warn">{problem}</Note> : !report ? <Note>Reading recorded usage…</Note> : <>
         <Rows>
-          {historical.length === 0 ? <Row title="No historical Seats were recorded" desc="Unknown historical usage stays unassigned." /> : historical.map((seat) => <Row key={seat.id} title={seat.seatLabel} desc={noteFor(seat) !== groupNote ? noteFor(seat) ?? undefined : undefined} control={<RowValue numeric>{metricWords(seatAmounts.get(seat.id) ?? { ...report.totals.usd, value: null, quality: 'unknown', coverage: 'none' }, report.sources, Date.now()).value}</RowValue>} />)}
+          {historical.length === 0 ? <Row title="No historical Seats were recorded" desc="Unknown historical usage stays unassigned." /> : [...displayed].map(([key, row]) => <Row key={key} title={row.label} desc={[...row.notes].join(' · ') || undefined} control={<RowValue numeric>{row.amount}</RowValue>} />)}
           {failedSources.map((source) => <Row key={source.id} title={source.label} desc={source.problem ?? undefined} control={<Chip tone="warning">Unavailable</Chip>} />)}
         </Rows>
         {groupNote && <Note>{groupNote}</Note>}
         {/* A gap belongs to the whole read, not to one row, and Note carries
             no card padding of its own — inside Rows its text sat flush
             against the card's edge. The Section owns its spacing. */}
-        {report.gaps.map((gap) => <Note key={gap} tone="warn">{gap}</Note>)}
+        {report.gaps.map((gap) => <Note key={gap} tone="warn">{gap.replace(/ Choose a narrower range\.$/, '')}</Note>)}
       </>}
       <Note>This history is read-only. Ordering seats remains an explicit local action.</Note>
       <Button size="sm" variant="outline" disabled={!comparable || ordering} title={comparable ? 'Review a local order from comparable historical seats.' : 'Two current candidates need a shared recorded brief and completed Team.'} onClick={() => void review()}>Order by cost</Button>

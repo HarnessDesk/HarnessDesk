@@ -79,12 +79,14 @@ export const RemoveWorktree = ({
       setBusy(false)
     }
   }
+  const discardLabel = 'Discard changes and remove'
 
   return (
     <ConfirmDialog
       title="Remove worktree"
       icon={<BranchIcon size={15} />}
-      confirmLabel={dirty ? 'Discard changes and remove' : 'Remove worktree'}
+      confirmLabel={dirty ? discardLabel : 'Remove worktree'}
+      reserveConfirmLabel={discardLabel}
       tone="destructive"
       busyLabel={dirty ? 'Discarding…' : 'Removing…'}
       busy={busy}

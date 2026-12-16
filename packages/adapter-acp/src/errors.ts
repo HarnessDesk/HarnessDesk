@@ -113,12 +113,29 @@ export const refusedUnifiedLoad = (error: unknown): boolean => {
 /** Words that say the named model is the problem, not the account or the connection. */
 const MODEL_FAILURE = /(?:unknown|invalid|unsupported|unavailable|retired) model|model\b[^\n.]{0,60}(?:not found|not available|unavailable|not supported|unsupported|does not exist|not exist)|model_not_found/i
 
+/** Read recognized machine values before falling back to a provider's sentence. */
+const structuredLimit = (data: unknown): 'credits' | 'rateLimit' | undefined => {
+  if (data === null || typeof data !== 'object') return undefined
+  const record = data as Record<string, unknown>
+  const nested = record.error
+  const error = nested !== null && typeof nested === 'object' ? nested as Record<string, unknown> : undefined
+  for (const entry of [record, error]) {
+    for (const kind of [entry?.kind, entry?.type, entry?.code]) {
+      if (typeof kind !== 'string') continue
+      const value = kind.toLowerCase().replace(/[- ]/g, '_')
+      if (['credits', 'usage_limit', 'usage_limit_error', 'usage_limit_reached'].includes(value)) return 'credits'
+      if (['ratelimit', 'rate_limit', 'rate_limited', 'rate_limit_error'].includes(value)) return 'rateLimit'
+    }
+  }
+  return undefined
+}
+
 const SNIFFED: readonly (readonly [RegExp, AgentError['code']])[] = [
   [/requires a newer version/i, 'versionGate'],
   [AUTH_FAILURE, 'auth'],
   [/insufficient[_ ]quota|exceeded your current quota|out of credits|insufficient (?:credits?|balance|funds)|credit balance|billing/i, 'credits'],
   [/\b429\b|rate[- ]?limit|too many requests/i, 'rateLimit'],
-  [/quota|usage limit|spend cap/i, 'credits'],
+  [/quota|usage limit|spend cap|\bhit your (?:weekly|daily|session) limit\b/i, 'credits'],
   [MODEL_FAILURE, 'modelUnavailable'],
   [NETWORK_FAILURE, 'network'],
 ]
@@ -132,6 +149,8 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
     if (error.exitCode !== undefined) return 'runtimeUnavailable'
     if (error.code === undefined && PROCESS_GONE.test(error.message)) return 'runtimeUnavailable'
     if (error.code === REQUEST_CANCELLED) return 'interrupted'
+    const limit = structuredLimit(error.data)
+    if (limit) return limit
   }
   if (isAuthRefusal(error)) return 'auth'
   if (error instanceof AcpError && error.code !== undefined && PROTOCOL_CODES.has(error.code)) return 'protocol'

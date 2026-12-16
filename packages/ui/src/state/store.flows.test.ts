@@ -222,6 +222,27 @@ it('raceAgents opens dialog state only — no session, worktree or draft is crea
   expect(store.getSnapshot().raceStart).toBeNull()
 })
 
+// UX round 12-15: cancelling /race left the composer empty; the draft that ran it comes back, as typed.
+it('gives the composer back the /race draft when the dialog is cancelled, and not when it starts', async () => {
+  const handed: string[] = []
+  const listen = (event: Event) => {
+    const detail = (event as CustomEvent<{ text: string; onReceived?: () => void }>).detail
+    handed.push(detail.text); detail.onReceived?.()
+  }
+  window.addEventListener('harnessdesk:compose', listen)
+  try {
+    await store.raceAgents('Check the release gate in README', '/race Check the release gate in README')
+    expect(store.getSnapshot().raceStart?.draft).toBe('/race Check the release gate in README')
+    store.closeRaceStart(true)
+    expect(store.getSnapshot().raceStart).toBeNull()
+    await vi.waitFor(() => expect(handed).toEqual(['/race Check the release gate in README']))
+    await store.raceAgents('Again', '/race Again')
+    store.closeRaceStart()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(handed).toHaveLength(1)
+  } finally { window.removeEventListener('harnessdesk:compose', listen) }
+})
+
 it('loads every historical Run for a Team, including settled Runs after reconnect', async () => {
   push({ method: 'flow/execution-changed', params: { execution: EXECUTION } })
   const older = { ...EXECUTION, id: 'old-run', state: 'settled' as const, startedAt: 1 }

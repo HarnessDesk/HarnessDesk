@@ -3,6 +3,7 @@ import type { AppStore } from '../state/store'
 import { INBOX_LIMIT, type InboxEntry } from './inbox'
 import { teamsInput } from './teams-snapshot'
 import { namedGoalRun } from './goal-run'
+import { stepDoor } from './needs-you'
 
 const KIND = 'team:waiting'
 const savedRunOf = (entry: InboxEntry): string | null => {
@@ -104,4 +105,15 @@ export const teamInboxAction = (entry: InboxEntry, store: Pick<AppStore, 'openTe
   return card !== null
     ? { go: () => store.openTeamDecision(team, card), goLabel: `Open #${card}` }
     : { go: () => store.openTeamRoom(team), goLabel: 'Open the Team' }
+}
+
+/**
+ * The card a Team waits on its person for: the lowest-numbered open step a running Run of that Team addressed to a
+ * person, or null. The Inbox's live Needs you row opens it, as the kept alert opens the card it names (sam-45).
+ */
+export const waitingDecisionOf = (room: string, snapshot: Pick<AppSnapshot, 'teams' | 'flowExecutions'>): number | null => {
+  const runs = [...snapshot.flowExecutions.values()].filter(run => run.goal === room && (run.state === 'running' || run.state === 'stalled'))
+  if (runs.length === 0) return null
+  const cards = [...(snapshot.teams.get(room)?.intents ?? [])].sort((a, b) => a.id - b.id)
+  return cards.find(card => card.state === 'open' && runs.some(run => run.rounds.some(round => round.cards.includes(card.id)) && stepDoor(card, run) !== null))?.id ?? null
 }

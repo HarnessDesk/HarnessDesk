@@ -35,6 +35,20 @@ it('ranks projects by tokens and distinguishes unpriced usage, known subtotals a
   ])
 })
 
+it('says when projects have no reported usage and labels a mixed project’s recorded subtotal', () => {
+  const table = draw([
+    { ...row('Unreported', 0, null), tokens: null, accounting: 'unreported' },
+    { ...row('Mixed', 120, null), requests: 2, accounting: 'partial' },
+    { ...row('Quiet', 0, null), requests: 0 },
+  ])
+  const groups = [...table.querySelectorAll<HTMLTableRowElement>('tbody tr')]
+  expect(groups.map(group => [...group.cells].slice(1).map(cell => cell.textContent))).toEqual([
+    ['120 known', '2 known'], ['0', '0'], ['Not reported', 'Not reported'],
+  ])
+  act(() => groups[2]!.querySelector('button')!.click())
+  expect(table.querySelector('[data-variant="detail"]')?.textContent).toContain('Tokens not reported · Requests not reported')
+})
+
 it('omits wholly unknown columns and reveals the next batch of projects', () => {
   const table = draw(Array.from({ length: 15 }, (_, i) => row('Project ' + i, i, null, true)))
   expect([...table.querySelectorAll('th')].map(th => th.textContent)).toEqual(['Project', 'Tokens'])

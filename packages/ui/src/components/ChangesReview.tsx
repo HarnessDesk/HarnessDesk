@@ -10,7 +10,7 @@ import { DestinationBar, useDestinationPage } from '../panels/destination-page'
 import { ReviewFilter, ReviewIndex } from '../panels/review-index'
 import type { WorkView } from '../state/destinations'
 import { handOverToComposer } from '../lib/compose'
-import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
+import { landedEdits, useSlowRead, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 
@@ -137,6 +137,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
 
   const [staged, setStaged] = useState(false)
   const [query, setQuery] = useState('')
+  useEffect(() => { if (!active) setQuery('') }, [active])
   /** Large files the person asked to read in full. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   /* Each hunk draws its own diff, so the view options sit once in the file's
@@ -169,7 +170,16 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
 
   /* What the conversation's checkout committed since it started (HEAD after its start) — only
      for its own checkout, and only beside the working tree, not the index. */
-  const branch = useBranchChanges(noteKey, root, git?.headSha)
+  const branchNow = useBranchChanges(noteKey, root, git?.headSha, true)
+  /* A moved HEAD is read again: what was shown stays, marked as updating, rather
+     than a page that says there is nothing while the answer is on its way. */
+  const shownBranch = useRef<{ readonly scope: string; readonly value: typeof branchNow }>({ scope: '', value: undefined })
+  const branchScope = JSON.stringify([noteKey, root])
+  if (branchNow !== undefined) shownBranch.current = { scope: branchScope, value: branchNow }
+  const branch = branchNow ?? (shownBranch.current.scope === branchScope ? shownBranch.current.value : undefined)
+  const updating = git !== null && (read.statusPending || read.diffState === 'reading' || (!staged && branchNow === undefined))
+
+  const slow = useSlowRead(updating)
 
   /** Each path's own diff, cut once from the tree's. */
   const diffs = useMemo(() => {
@@ -200,6 +210,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     () => staged ? [] : branchFiles(branch).filter((file) => needle.length === 0 || file.path.toLowerCase().includes(needle)),
     [branch, staged, needle],
   )
+  const noMatches = git !== null && needle.length > 0 && files.length === 0 && committed.length === 0 && !updating
 
   const total = files.reduce(
     (sum, file) => {
@@ -286,7 +297,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
    * and Search (blind test, 2026-12-15). The first file in the index takes
    * it once the page has files — Enter there reads that file — unless the
    * person has already put the focus in the review itself or is typing in a
-   * field. A control of the window's own that is still on screen does not
+   * field outside the terminal. A control of the window's own that is still on screen does not
    * count as a choice: Review opened by keyboard from a conversation reached
    * through its sidebar row left the focus on that row, which stayed in view,
    * and the first file never took it (blind test, 2026-12-15).
@@ -305,7 +316,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     const lost = !held || held === document.body || !held.isConnected || held.closest('[inert], [hidden], [data-hidden]') !== null
     const page = entry.closest('[data-page-destination]') ?? entry.closest('[data-slot="page-columns"]')
     const chosen = !lost && (page?.contains(held) === true || held.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
-    if (!chosen) entry.focus({ preventScroll: true })
+    if (!chosen || held?.closest('[data-terminal-frame]')) entry.focus({ preventScroll: true })
   }, [active, paths])
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
@@ -313,10 +324,11 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const noteTo = useLineNoteTarget(noteKey)
 
   /** One file's card: its header, then its hunks, each with Revise. `id` is where J, K and the index find it. */
-  const fileCard = (id: string, path: string, diff: string, status: GitFileStatus['status'], origin?: string) => {
-    const hunks = splitHunks(diff)
-    const count = countChanges(diff)
-    const binary = isBinaryDiff(diff)
+  const fileCard = (id: string, path: string, diff: string | undefined, status: GitFileStatus['status'], origin?: string) => {
+    const hunks = splitHunks(diff ?? '')
+    const count = countChanges(diff ?? '')
+    const binary = isBinaryDiff(diff ?? '')
+    const diffState = !id.startsWith(COMMITTED) && diff === undefined && status !== 'untracked' ? read.diffState : 'read'
     // The card owns the fold, so the hunks below draw in full once it is open.
     const folded = renderedRows(hunks) > COLLAPSE_AFTER && !unfolded.has(id)
     return (
@@ -342,7 +354,11 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             </Button>
             {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
           </PatchHeader>
-          {folded ? (
+          {diffState === 'reading' ? (
+            <Note inset="patch" role="status">Reading diff…</Note>
+          ) : diffState === 'unavailable' ? (
+            <Note inset="patch">Could not read the diff.</Note>
+          ) : folded ? (
             <Note inset="patch" action={
               <Button variant="ghost" size="sm" onClick={() => setUnfolded(before => new Set(before).add(id))}>
                 Show all
@@ -391,7 +407,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
 
   return (
     <>
-      <DestinationBar place="Changes" />
+      <DestinationBar place="Changes" state={slow ? <span role="status"><Text role="meta">Updating…</Text></span> : undefined} />
       <Page width="canvas" measure="wide" topInset="page">
         <WaitingApproval returnTo={returnTo} />
         {/* The way back Escape and ⌘W take is a button at the head of the page, whatever the page holds:
@@ -444,7 +460,11 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                   {committed.map((file) => fileCard(`${COMMITTED}${file.path}`, file.path, file.diff, committedStatus(file.diff)))}
                 </Section>
               )}
-              {groups.length === 0 && (
+              {noMatches ? (
+                <EmptyState variant="inline" title="No files match">
+                  <Button variant="outline" size="sm" onClick={() => setQuery('')}>Clear filter</Button>
+                </EmptyState>
+              ) : groups.length === 0 && (needle.length === 0 || git === null) && (
                 <EmptyState
                   variant="inline"
                   title={git === null
@@ -460,10 +480,10 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
               {/* One folder and nothing beside it: the index above already names it, and the same
                   heading again over the first diff said it twice (blind test, 2026-12-15). */}
               {groups.length === 1 && committed.length === 0 && !(!staged && branchFailed(branch))
-                ? groups[0]!.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status, file.origin))
+                ? groups[0]!.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path), file.status, file.origin))
                 : groups.map((group) => (
                   <Section level="heading" key={group.folder || '.'} title={group.folder || 'in this folder'}>
-                    {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path) ?? '', file.status, file.origin))}
+                    {group.files.map((file) => fileCard(file.path, file.path, diffs.get(file.path), file.status, file.origin))}
                   </Section>
                 ))}
             </PageStack>

@@ -338,6 +338,14 @@
   color: var(--hd-foreground);
 }
 
+/* A notice inside a page uses that page's opaque surface and scrolls with it. */
+.strip[data-placement='page'] {
+  border: var(--hd-space-px) solid var(--hd-border);
+  border-radius: var(--hd-radius);
+  background: linear-gradient(var(--hd-muted), var(--hd-muted)), var(--hd-background);
+  overflow-anchor: none;
+}
+
 /* Past the row's width the message wraps onto as many lines as it needs: a
    sentence never ends in an ellipsis, and an unbreakable path breaks before
    it reaches the controls. The message row grows to the pager, so the pager

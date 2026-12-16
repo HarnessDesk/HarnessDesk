@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
  * Spread `edges` onto the scrolling element as data attributes and hand it
  * `strip` and `measure`; `ToolPanes.module.css` draws the rest.
  */
-export const useTabStrip = (activeId: string | undefined, count: number) => {
+export const useTabStrip = (activeId: string | undefined, count: number, wholeTabs = false) => {
   const strip = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ start: false, end: false })
 
@@ -21,19 +21,27 @@ export const useTabStrip = (activeId: string | undefined, count: number) => {
     const node = strip.current
     if (!node) return
     const max = node.scrollWidth - node.clientWidth
+    if (wholeTabs) {
+      const { left, right } = node.getBoundingClientRect()
+      for (const tab of node.querySelectorAll('[role="tab"]')) {
+        const box = tab.getBoundingClientRect()
+        tab.toggleAttribute('data-clipped', box.left < left - 1 || box.right > right + 1)
+      }
+    }
     setEdges((was) => {
       const now = { start: node.scrollLeft > 1, end: node.scrollLeft < max - 1 }
       return was.start === now.start && was.end === now.end ? was : now
     })
-  }, [])
+  }, [wholeTabs])
 
   useEffect(() => {
     const node = strip.current
     if (!node) return
     const observer = new ResizeObserver(measure)
     observer.observe(node)
+    if (wholeTabs) for (const tab of node.querySelectorAll('[role="tab"]')) observer.observe(tab)
     return () => observer.disconnect()
-  }, [measure])
+  }, [count, measure, wholeTabs])
 
   useEffect(() => {
     const active = strip.current?.querySelector('[data-active]')

@@ -36,12 +36,15 @@ it('a tile owns the existing browser without duplicating its tabs or revealing i
   expect(viewAt(store.getSnapshot().workbench, browserId)?.kind).toBe('browser')
 })
 
-it('focusing a hidden tile follows expansion and keeps both browser modes', () => {
+it('a deliberate hand-off can focus a hidden tile and keeps both browser modes', () => {
   const { store, paneId } = setup()
   const beta = sessionKey('assistant', 'beta')
   store.setRoomSideBySide(paneId, fromStored({ tiles: [key, beta], expanded: beta, modes: { [key]: 'browser', [beta]: 'browser' } }))
   const release = store.mountBrowserTile('lane-alpha', { paneId, key })
   store.focusDrivenBrowserTab('lane-alpha')
+  const before = viewAt(store.getSnapshot().workbench, paneId) as Extract<PaneView, { kind: 'room' }>
+  expect(before.sideBySide?.expanded).toBe(beta)
+  store.focusDrivenBrowserTab('lane-alpha', { force: true })
   const room = viewAt(store.getSnapshot().workbench, paneId) as Extract<PaneView, { kind: 'room' }>
   expect(room.sideBySide?.focused).toBe(key)
   expect(room.sideBySide?.expanded).toBe(key)
@@ -63,12 +66,12 @@ it('closing the last tab clears the tile browser and reopening retains its profi
   release()
 })
 
-it('an agent command restores the tile when another area has filled the content', () => {
+it('an agent command leaves another area zoomed', () => {
   const { store, paneId } = setup()
   const release = store.mountBrowserTile('lane-alpha', { paneId, key })
   store.zoomPanel('right', 'content')
   store.focusDrivenBrowserTab('lane-alpha')
-  expect(store.getSnapshot().workbench.zoom).toBeNull()
+  expect(store.getSnapshot().workbench.zoom?.area).toBe('right')
   expect(store.getSnapshot().layout.focused).toBe(paneId)
   release()
 })

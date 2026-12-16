@@ -896,6 +896,24 @@ const unreadableWriterPort = (): FlowPreviewPort => {
   }
 }
 
+test('a reviewer checked against a writer that cannot open a seat asks nothing about independence: the writer’s refusal leads', async () => {
+  const port = unreadableWriterPort()
+  const previews = new FlowPreviews({
+    ...port,
+    // The writer's runtime cannot hold editing, so the writer step opens no seat.
+    previewAgent: async ({ id: agent }, _seats, grant) => agent === 'writer'
+      ? { id: agent, from: 'prefer', winner: null, blocked: null, ceiling: null,
+          candidates: [{ seat: { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'passed', reason: { kind: 'ceiling', level: 'edit' } as never, fix: { kind: 'seats' } }] }
+      : port.previewAgent!({ id: agent } as never, _seats, grant),
+  })
+  const preview = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+  assert.ok(!preview.problems.some((problem) => problem.confirm), 'no independence question')
+  assert.ok(!preview.problems.some((problem) => /different (kind|company)|independence/.test(problem.text)), 'nothing about independence at all')
+  const errors = preview.problems.filter((problem) => problem.level === 'error')
+  assert.ok(errors.length > 0 && errors.every((problem) => problem.at.startsWith('roles.writer')), 'the writer’s refusal is the error')
+  assert.equal(preview.token, null, 'nothing starts')
+})
+
 test('the independence question reads as a sentence for every step name, whichever agent is unreadable', () => {
   // Round 17: "the agent doing fixer" — a step id is a noun or a verb, never a phrase.
   for (const [role, writers] of [['reviewer', ['writer']], ['reviewer', ['fixer']], ['referee', ['writer']], ['judge', ['competitor']], ['verify', ['implement']]] as const) {
@@ -992,6 +1010,29 @@ test('a Flow whose Seat may commit asks the project check for Git, and one that 
   const reading = await new FlowPreviews(state.port).preview('/repo', granted)
   assert.ok(!reading.problems.some(one => /not a Git project/.test(one.text)))
   assert.deepEqual(asked, [true, false])
+})
+
+// Tester, 2026-12-15: a Write and review writer on the project's own checkout could not make the branch it was told to.
+test('a first step that commits in the project checkout says before Start which branch it commits on', async () => {
+  const state = rig()
+  state.port.seatProjectProblem = async () => null
+  let branch: string | null | undefined = 'main'
+  state.port.checkoutBranch = async () => branch
+  const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
+  const onMain = await new FlowPreviews(state.port).preview('/repo', granted)
+  const said = onMain.problems.filter(one => /commits in this project’s own checkout/.test(one.text))
+  assert.equal(said.length, 1)
+  assert.equal(said[0]!.level, 'warning')
+  assert.match(said[0]!.text, /on main\. To keep main as it is, switch the project to another branch before Start\./)
+  assert.ok(onMain.token, 'it warns; the start still goes ahead')
+  branch = null
+  assert.ok((await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /on no branch/.test(one.text)))
+  branch = undefined
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /own checkout/.test(one.text)), 'nothing is said when git cannot say')
+  // A step that only reads commits nothing, and an isolated one commits in a lane of its own.
+  branch = 'main'
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: read }'))).problems.some(one => /own checkout/.test(one.text)))
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit, isolate: true }'))).problems.some(one => /own checkout/.test(one.text)))
 })
 
 // Tester, 2026-12-11: an unchanged Start was refused because the winner's label read differently at redemption.

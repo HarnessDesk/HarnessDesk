@@ -29,7 +29,10 @@ const OfferedFrame = () => {
   const store = useMemo(() => {
     const next = base()
     next.agentCatalog = async () => []
-    next.acpRegistry = async () => ({ agents: [delta, echo], fetchedAt: 1 })
+    const second = new URLSearchParams(location.search).has('two-offers')
+      ? { ...echo, name: 'Echo Workspace Agent', installed: { path: '/usr/local/bin/echo-agent', version: '1.0.0', channelLabel: 'your PATH' } }
+      : echo
+    next.acpRegistry = async () => ({ agents: [delta, second], fetchedAt: 1 })
     return next
   }, [])
   return <div className="relative h-176 overflow-hidden" style={{ transform: 'translateZ(0)' }}>

@@ -37,9 +37,12 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     readonly candidates: readonly ReviewCandidate[]
     readonly selected: string | null
     readonly answer: string | null
+    /** The person acted and the host has not answered yet: the only time the button says Saving…. */
     readonly pending: boolean
+    /** The attempts are being read; the button keeps its own words, disabled (UX round 12-15, sam-50). */
+    readonly loading: boolean
     readonly error: string | null
-  }>({ mode, run: role.run ?? '', candidates: [], selected: null, answer: mode === 'review' && role.outcomes.length === 1 ? role.outcomes[0]! : null, pending: mode === 'review', error: null })
+  }>({ mode, run: role.run ?? '', candidates: [], selected: null, answer: mode === 'review' && role.outcomes.length === 1 ? role.outcomes[0]! : null, pending: false, loading: mode === 'review', error: null })
   // What is being answered: the handoff each card this one waits on left, the proposal itself on a plan's approval.
   const answering = mode === 'answer' ? (team?.intents ?? []).filter(one => intent.dependsOn.includes(one.id) && (one.handoff || one.note)) : []
   // What each answer does in this Run, as the Run inspector says it.
@@ -57,6 +60,16 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     const index = cards.indexOf(card)
     return `Attempt ${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index + 1}`
   }
+  /* The model an attempt ran on: its conversation's while that is open, else the seat the run recorded for its card. A
+     finished attempt has released its claim, so reading only the live conversation named no model (UX round 12-15, sam-46). */
+  const goal = snapshot.goals.get(room)
+  const modelOf = (card: number, live: string | undefined): string | null => {
+    const seatId = live ? null : (role.run ? snapshot.flowExecutions.get(role.run) : undefined)?.operations.find(one => one.kind === 'seat' && one.card === card)?.seat
+    const id = live ?? (seatId ? [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seatId)?.seat.model : undefined)
+    return id ? snapshot.models.find(one => one.id === id)?.displayName ?? id : null
+  }
+  // A holder's name tells attempts apart only when they differ; the same agent on every row is said by none of them.
+  const oneHolder = new Set(reviewDialog.candidates.map(one => one.holder ?? null)).size <= 1
   useEffect(() => {
     if (!mergeOffered || !root) return
     let live = true
@@ -69,9 +82,9 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     if (mode !== 'review' || !role.run) return
     let live = true
     void store.flowReviewCandidates(role.run, intent.id).then(candidates => {
-      if (live) setReviewDialog(was => ({ ...was, candidates, pending: false }))
+      if (live) setReviewDialog(was => ({ ...was, candidates, loading: false }))
     }).catch((error: unknown) => {
-      if (live) setReviewDialog(was => ({ ...was, pending: false, error: error instanceof Error && error.message ? error.message : 'The host could not load review candidates.' }))
+      if (live) setReviewDialog(was => ({ ...was, loading: false, error: error instanceof Error && error.message ? error.message : 'The host could not load review candidates.' }))
     })
     return () => { live = false }
   }, [store, role.run, intent.id, mode])
@@ -135,7 +148,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && landsOn !== null && selected?.at === landsOn
   if (gitDialog === 'diff' && root && selected && (selected.reviewTarget || landsOn)) return <DiffRangeDialog root={root} from={selected.reviewTarget?.baseTip ?? landsOn!} to={selected.at} onDone={() => setGitDialog(null)} />
 
-  const disabled = (reviewDialog.mode === 'review' && !selected) || !reviewDialog.answer || reviewDialog.pending || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
+  const disabled = (reviewDialog.mode === 'review' && !selected) || !reviewDialog.answer || reviewDialog.pending || reviewDialog.loading || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
   // A destination checked out here is merged in its working tree, behind the
   // Git merge question; a base branch that only moves forward needs no tree,
   // so approving merges it at once.
@@ -156,7 +169,9 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     : `${destination.branch} moves forward to the picked attempt; ${refs.branch ?? 'this checkout'} stays checked out. The answer is saved once that is verified.`)
   return (
       <Dialog
-        title={intent.title}
+        // The Flow's own title says merge; when no attempt changed a file, the question is only which one (sam-54).
+        // It never turns on a pick: a title that changes under the choice reads as another question.
+        title={mode === 'review' && sameCommit ? 'Choose an attempt' : intent.title}
         description={reviewDialog.mode === 'review' ? 'Choose the attempt this step answers for.' : 'Choose the answer for this step.'}
         flush
         onClose={onClose}
@@ -184,13 +199,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
           </Fieldset>
         ))}
         {reviewDialog.mode === 'review' && sameCommit && <Note>Every attempt is the same commit, so none changed a file. Choose by what each one answered.</Note>}
-        {reviewDialog.mode === 'review' && (reviewDialog.pending && reviewDialog.candidates.length === 0
+        {reviewDialog.mode === 'review' && (reviewDialog.loading
           ? <Note>Loading attempts…</Note>
           : reviewDialog.candidates.length === 0
             ? <Note>No attempts are available to pick yet.</Note>
             : (
               <Rows role="radiogroup" aria-label="Attempts">
-                {reviewDialog.candidates.map((candidate) => {
+                {reviewDialog.candidates.map((candidate, index) => {
                   const attempt = snapshot.teams.get(room)?.intents.find((one) => one.id === candidate.card)
                   const candidateHolder = candidate.holder ?? (attempt?.claim
                     ? snapshot.teams.get(room)?.nicknames?.[sessionKey(attempt.claim.runtime, attempt.claim.sessionId)] ??
@@ -201,9 +216,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                   // What the attempt answered, which is what the person compares; the commit and branch are on hover.
                   const answered = attempt?.handoff || attempt?.note || null
                   const live = attempt?.claim ? snapshot.sessions.get(sessionKey(attempt.claim.runtime, attempt.claim.sessionId as SessionId)) : undefined
-                  const model = live?.settings?.model
-                    ? snapshot.models.find(one => one.id === live.settings?.model)?.displayName ?? live.settings.model
-                    : null
+                  const model = modelOf(candidate.card, live?.settings?.model ?? undefined)
+                  const chosen = reviewDialog.selected === candidate.id
                   const where = `${candidate.at} · ${candidate.branch ?? 'detached'}`
                   const evidenceIds = new Set(candidate.evidence)
                   const checkFacts = (snapshot.boardEvidence.get(room)?.cards.flatMap((one) => one.facts) ?? [])
@@ -213,8 +227,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                       key={candidate.id}
                       title={(
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate">{attemptLabel(candidate.card)} · {candidateHolder}</span>
-                          {model && <Chip tone="neutral">{sanitizeText(model)}</Chip>}
+                          <span className="truncate" title={sanitizeText(candidateHolder)}>{attemptLabel(candidate.card)} · {sanitizeText(model ?? candidateHolder)}</span>
+                          {model && !oneHolder && <Chip tone="neutral">{sanitizeText(candidateHolder)}</Chip>}
                           {checkFacts.map((view) => {
                             if (view.record.fact.kind !== 'check') return null
                             const result = view.record.fact.timedOut ? 'Timed out' : view.record.fact.exit === 0 ? 'Pass' : 'Fail'
@@ -226,13 +240,17 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                         ? <span>{candidate.reviewTarget.repository} #{candidate.reviewTarget.number}: head {candidate.reviewTarget.head} against {candidate.reviewTarget.baseRef} at {candidate.reviewTarget.baseTip}; not an integrated merge tree</span>
                         : answered
                           ? <>
-                            <Text as="div" role="muted" lines={3} data-attempt-answer="" title={where}>{sanitizeText(answered)}</Text>
+                            {/* Enough of each answer to compare them; the chosen one whole, scrolled with the dialog. */}
+                            <Text as="div" role="muted" {...(chosen ? {} : { lines: 6 })} data-attempt-answer="" data-whole={chosen ? '' : undefined} title={where}>{sanitizeText(answered)}</Text>
                             {/* Ids that tell attempts apart stay, after the answer; the same commit on every row tells nothing. */}
                             {!sameCommit && <Text as="div" role="meta" truncate title={where}>{shortSha(candidate.at)} · {candidate.branch ?? 'detached'}</Text>}
                           </>
                           : <span title={where}>{shortSha(candidate.at)} · {candidate.branch ?? 'detached'}</span>}
                       truncateDesc={!candidate.reviewTarget && !answered}
-                      selected={reviewDialog.selected === candidate.id}
+                      selected={chosen}
+                      // One Tab stop, on the chosen attempt or else the first, focused as the list arrives; the arrows choose (mara-56).
+                      tabStop={!reviewDialog.selected && index === 0}
+                      autoFocus={reviewDialog.selected ? chosen : index === 0}
                       disabled={reviewDialog.pending}
                       onClick={() => setReviewDialog({ ...reviewDialog, selected: candidate.id, error: null })}
                     />
