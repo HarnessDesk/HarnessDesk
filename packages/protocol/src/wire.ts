@@ -1933,8 +1933,8 @@ export interface HostMethods {
     result: Session
   }
   'session/opened': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
-  /** Keeps a conversation's "New" mark until it is opened again: sets its open time just below its last finished turn. */
   'session/keepWaiting': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly quietSince: number }; result: null }
+  /** Keeps a conversation's "New" mark until it is opened again: sets its open time just below its last finished turn. */
   'session/markUnread': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
   'session/pins': { params: Record<string, never>; result: readonly string[] }
   'session/pin': { params: { readonly runtime: RuntimeId; readonly sessionId: string; readonly pinned: boolean }; result: null }
@@ -3810,6 +3810,11 @@ export type WireNotification =
         /** Continues the current first page while an upgrade fills an initially empty index. */
         readonly firstPageCursor?: string | null
       }
+    }
+  | {
+      /** Live silence changed for a conversation, including one seated on a Team. */
+      readonly method: 'session/quietChanged'
+      readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly quietSince: number | null }
     }
   | {
       /**

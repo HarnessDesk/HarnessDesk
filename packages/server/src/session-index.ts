@@ -188,12 +188,6 @@ export class SessionIndex {
     this.#notify(runtime, id, false)
   }
 
-  /** Refreshes the projected row when a host-only fact changes. */
-  liveFactsChanged(runtime: RuntimeId, id: SessionId): void {
-    const row = this.#row(runtime, id)
-    if (row && eligible(row) && row.archived !== null) this.#notify(runtime, id, false)
-  }
-
   #notify(runtime: RuntimeId, id: SessionId, resolveRepos = true): void {
     if (this.#closed) return
     const row = this.#row(runtime, id)

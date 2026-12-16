@@ -55,7 +55,7 @@ import { teamSeats, hasConversation, seatDisplayName, numberRepeatedSeatLabels }
 import { goalRunOf } from '../lib/goal-run'
 import { goalName } from '../lib/goals'
 import { selectedProjectRowIndex } from '../lib/sidebar-project-selection'
-import { quietDuration } from '../lib/quiet-runs'
+import { quietDuration, quietSinceOf } from '../lib/quiet-runs'
 import { ACTIVE_STATES, TRACE_LABEL, traceOf } from '../lib/trace'
 import { panes } from '../state/layout'
 
@@ -275,7 +275,7 @@ const SessionRow = memo(({
   const worktree = isWorktreeSession(summary)
   const status = liveStatus ?? summary.status
   const error = status.type === 'error' ? status.message ?? 'Failed' : null
-  const quietSince = liveQuietSince ?? summary.quietSince
+  const quietSince = quietSinceOf(liveStatus ? { quietSince: liveQuietSince } : undefined, summary)
   const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || (busy ?? status.type === 'active'))
   const rowRef = useRef<HTMLButtonElement>(null)
   /* Brought on screen when it becomes the active one. A list long enough to
@@ -738,7 +738,7 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
       const status = live?.status ?? summary?.status
       const error = status?.type === 'error' ? status.message ?? 'Failed' : live && traceOf(live, false) === 'failed' ? 'Failed' : null
       const working = row.state === 'working' || Boolean(seat.key && snapshot.tasks.get(seat.key)?.some(task => task.state === 'running'))
-      const quietSince = live?.quietSince ?? summary?.quietSince
+      const quietSince = quietSinceOf(live, summary)
       const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now, row.card ? `#${row.card.id}` : undefined)
       const stateLabel = row.state === 'needs-you' ? 'Needs you' : row.state === 'unread' ? 'New' : error ?? (quiet ? 'Quiet' : working ? 'Working' : 'Idle')
       const mark: LeftColumnTrail | undefined = row.state === 'needs-you' || row.state === 'unread'
@@ -1342,7 +1342,7 @@ export const conversationAttention = (snapshot: AppSnapshot, order: readonly str
     }
     // After a switch of agent the row keeps its first segment's name, and the newest one's times (`conversationRows`).
     const first = historyByKey.get(key), newest = historyByKey.get(current)
-    if ((live?.quietSince ?? newest?.quietSince) !== undefined) continue
+    if (quietSinceOf(live, newest) !== undefined) continue
     const completed = newest?.lastCompletedAt ?? first?.lastCompletedAt ?? 0, opened = newest?.lastOpenedAt ?? first?.lastOpenedAt ?? 0
     if (!sessionVisible(snapshot, current) && completed > opened) states.set(key, 'unread')
   }

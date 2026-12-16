@@ -2881,7 +2881,9 @@ rl.on('line', (line) => {
         return
       }
       send(response)
-      if (mode === 'hold') notify('turn/started', { threadId: THREAD, turn: response.result.turn })
+      if (mode === 'hold' || mode === 'web-search') notify('turn/started', { threadId: THREAD, turn: response.result.turn })
+      if (mode === 'web-search') notify('item/started', { threadId: THREAD, turnId: TURN,
+        item: { id: 'web-search', type: 'webSearch', query: 'fixture documentation', action: null, results: null } })
       if (verify) {
         setImmediate(() => askVerification(verify[1]))
         return
@@ -2957,6 +2959,8 @@ rl.on('line', (line) => {
         return
       }
       send({ id, result: {} })
+      if (mode === 'web-search') notify('item/completed', { threadId: params.threadId, turnId: params.expectedTurnId,
+        item: { id: 'web-search', type: 'webSearch', query: 'fixture documentation', action: { type: 'search', query: 'fixture documentation', queries: null }, results: [] } })
       return
 
     case 'thread/unsubscribe': {

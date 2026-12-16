@@ -368,6 +368,12 @@ const TERMINAL_KEYS_MS = 10_000
 const ACCOUNT_RETRY_LAST_MS = 60_000
 const ACCOUNT_READ_TIMEOUT_MS = 10_000
 
+const withQuietSince = <T extends Session | SessionSummary>(session: T, since: number | null): T => {
+  if (session.quietSince === (since ?? undefined)) return session
+  const { quietSince: _previous, ...rest } = session
+  return (since === null ? rest : { ...rest, quietSince: since }) as T
+}
+
 const summaryOfSession = (session: Session): SessionSummary => ({
   id: session.id,
   runtime: session.runtime,
@@ -2169,6 +2175,10 @@ export class AppStore {
           this.#historyImportReads.set(runtime, (this.#historyImportReads.get(runtime) ?? 0) + 1)
           this.#patch({ historyImports: { ...this.#snapshot.historyImports, [runtime]: state },
             ...(state.state !== 'running' ? { historyRevision: this.#snapshot.historyRevision + 1 } : {}) })
+        }
+        if (notification.method === 'session/quietChanged') {
+          const { runtime, sessionId, quietSince } = notification.params
+          this.#changeQuiet(sessionKey(runtime, sessionId), quietSince)
         }
         if (notification.method === 'session/indexChanged') {
           const pins = pinsFromHost(notification.params.pinnedSessions)
@@ -4400,6 +4410,8 @@ export class AppStore {
     const capacity = options.reconcile ? this.#historyCapacity : options.reset || !this.#historyLoaded ? 50 : this.#historyCapacity + 50
     // Notifications received after this read started are newer than its page.
     const changes = new Map<SessionKey, SessionSummary | null>()
+    const quietChanges = new Map<SessionKey, number | null>()
+    this.#pendingHistoryQuiet.add(quietChanges)
     this.#historyPageChanges = changes
     this.#historyPageFirstCursor = undefined
     const removedRuntimes = new Set<RuntimeId>()
@@ -4437,6 +4449,10 @@ export class AppStore {
         if (row) rows.set(key, row)
         else rows.delete(key)
       }
+      for (const [key, since] of quietChanges) {
+        const row = rows.get(key)
+        if (row) rows.set(key, withQuietSince(row, since))
+      }
       const merged = [...rows.values()].filter(row => !row.archived && !removedRuntimes.has(row.runtime) && this.#historyEligible(row)).sort(sessionIndexCompare)
       const history = merged.slice(0, capacity)
       const identity = new Map(this.#snapshot.historyIdentity.map(row => [sessionKey(row.runtime, row.id), row]))
@@ -4445,7 +4461,10 @@ export class AppStore {
         identity.set(sessionKey(row.runtime, row.id), row)
         this.#historyExcluded.delete(sessionKey(row.runtime, row.id))
       }
-      for (const [key, row] of changes) { if (row && identity.has(key)) identity.set(key, row); else if (!row) identity.delete(key) }
+      for (const [key, row] of changes) {
+        if (row && identity.has(key)) identity.set(key, rows.get(key) ?? row)
+        else if (!row) identity.delete(key)
+      }
       this.#historyRows = history
       this.#historyAgent = this.#snapshot.listPrefs.agent
       const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
@@ -4477,6 +4496,7 @@ export class AppStore {
       // failures are (#2553); a later page's failure leaves the loaded one.
       if (!this.#historyLoaded && requestId === this.#historyPageRequestId) this.#retryFirstHistory()
     } finally {
+      this.#pendingHistoryQuiet.delete(quietChanges)
       if (requestId === this.#historyPageRequestId) {
         this.#historyPageChanges = null
         this.#historyPageRemovedRuntimes = null
@@ -4557,13 +4577,7 @@ export class AppStore {
       const next = new Map(sessions)
       const indexed = { ...live, title, archived, quietSince: row.quietSince }
       next.set(key, indexed)
-      const owner = this.#adjacentReadChanges
-      if (owner?.key === key) {
-        if (owner.collectingFences) {
-          if (owner.lastBody !== live) owner.localChanged = true
-          else { owner.changes.observeIndex(live, indexed); owner.lastBody = indexed }
-        } else owner.changes.observeIndex(live, indexed)
-      }
+      this.#observeSessionMetadata(key, live, indexed)
       sessions = next
     }
     const nextFoldersGone = measureSessionFolders(this.#snapshot, upserted)
@@ -4575,6 +4589,43 @@ export class AppStore {
       ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
       ...(deskWorked && this.#snapshot.deskWorked !== true ? { deskWorked: true } : {}),
     })
+  }
+
+  #observeSessionMetadata(key: SessionKey, before: Session, after: Session): void {
+    const owner = this.#adjacentReadChanges
+    if (owner?.key !== key) return
+    if (owner.collectingFences) {
+      if (owner.lastBody !== before) owner.localChanged = true
+      else { owner.changes.observeIndex(before, after); owner.lastBody = after }
+    } else owner.changes.observeIndex(before, after)
+  }
+
+  #changeQuiet(key: SessionKey, since: number | null): void {
+    for (const changes of this.#pendingHistoryQuiet) changes.set(key, since)
+    const update = (rows: readonly SessionSummary[]): readonly SessionSummary[] => {
+      const at = rows.findIndex(row => sessionKey(row.runtime, row.id) === key)
+      if (at < 0) return rows
+      const row = withQuietSince(rows[at]!, since)
+      if (row === rows[at]) return rows
+      const next = [...rows]
+      next[at] = row
+      return next
+    }
+    const previous = this.#historyRows
+    this.#historyRows = update(previous)
+    const history = this.#snapshot.history === previous ? this.#historyRows : update(this.#snapshot.history)
+    const historyIdentity = update(this.#snapshot.historyIdentity)
+    let sessions = this.#snapshot.sessions
+    const live = sessions.get(key)
+    if (live) {
+      const next = withQuietSince(live, since)
+      if (next !== live) {
+        sessions = new Map(sessions).set(key, next)
+        this.#observeSessionMetadata(key, live, next)
+      }
+    }
+    if (sessions !== this.#snapshot.sessions || history !== this.#snapshot.history || historyIdentity !== this.#snapshot.historyIdentity)
+      this.#patch({ sessions, history, historyIdentity })
   }
 
   /**
@@ -4622,6 +4673,8 @@ export class AppStore {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
     const requestId = ++this.#historyRequestId
+    const quietChanges = new Map<SessionKey, number | null>()
+    this.#pendingHistoryQuiet.add(quietChanges)
     this.#patch({ historyLoading: true })
     try {
       const pages = await Promise.all(
@@ -4651,6 +4704,10 @@ export class AppStore {
       })
       const results = [...new Map([...pages.flat(), ...local].map(row => [String(sessionKey(row.runtime, row.id)), row])).values()]
         .filter((row) => this.#snapshot.runtimes.some((entry) => entry.id === row.runtime))
+        .map(row => {
+          const since = quietChanges.get(sessionKey(row.runtime, row.id))
+          return since === undefined ? row : withQuietSince(row, since)
+        })
         .sort((a, b) => b.updatedAt - a.updatedAt)
       if (requestId !== this.#historyRequestId) return
       this.#rememberConversations(results)
@@ -4663,6 +4720,7 @@ export class AppStore {
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))
     } finally {
+      this.#pendingHistoryQuiet.delete(quietChanges)
       if (requestId === this.#historyRequestId) this.#patch({ historyLoading: false })
     }
   }
@@ -12770,6 +12828,7 @@ export class AppStore {
   readonly #historyRemovedRuntimes = new Set<RuntimeId>()
   #historyPageFirstCursor: string | null | undefined = undefined
   #historyPageChanges: Map<SessionKey, SessionSummary | null> | null = null
+  readonly #pendingHistoryQuiet = new Set<Map<SessionKey, number | null>>()
   #historyPageRemovedRuntimes: Set<RuntimeId> | null = null
   readonly #historyExcluded = new Set<SessionKey>()
 

@@ -3643,3 +3643,13 @@ it('shows a neutral quiet mark on the original row, below waiting, failed and fo
   view.update({ queues: new Map([[activeKey, { status: 'paused', messages: [] }]]) })
   expect(mark()?.getAttribute('aria-label')).toBe('Needs you')
 })
+
+it('shows the live clear even when a sidebar result still carries a quiet timestamp', () => {
+  const row = summary({ id: 'quiet-hit', status: { type: 'active' }, quietSince: 1 })
+  const key = sessionKey(row.runtime, row.id)
+  const view = treeWith([], [row], [], { pinnedSessions: [key] }, undefined, null, new Map(), {}, 12 * 60_000 + 1)
+  const quiet = () => view.container.querySelector('[data-left-mark][aria-label="Quiet"]')
+  expect(quiet()).not.toBeNull()
+  view.update({ sessions: new Map([[key, { ...row, quietSince: undefined, turns: [] } as unknown as Session]]) })
+  expect(quiet()).toBeNull()
+})

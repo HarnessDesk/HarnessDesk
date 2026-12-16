@@ -1124,8 +1124,11 @@ During a turn, **No activity for 12 min.** can appear beside the live step
 after five minutes of silence, or after fifteen minutes while a command, tool
 or helper is running. An approval or question pauses the clock until it is
 answered. **Stop** uses the conversation's usual Stop action. **Keep waiting**
-clears the quiet mark in every window until new activity and another full
-quiet period. The desk leaves the turn running until you choose to stop it.
+clears the quiet mark in every window, including for Team seats, until new
+activity and another full quiet period. If sleep delays the activity timer by
+more than a minute, conversations still waiting for a quiet mark get a fresh
+period. A mark already shown stays until activity resumes or you dismiss it.
+The desk leaves the turn running until you choose to stop it.
 
 A table in a reply carries the same small copy button a code block has, titled
 **Copy table**, aligned with the table’s right edge. The button stays in view

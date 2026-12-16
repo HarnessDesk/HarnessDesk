@@ -1397,9 +1397,9 @@ export class Host {
   }
 
   constructor(private readonly options: HostOptions) {
-    this.#quietRuns = new QuietRuns(key => {
+    this.#quietRuns = new QuietRuns((key, since) => {
       const { runtime, id } = splitSessionKey(key)
-      this.#sessionIndex.liveFactsChanged(runtime, id)
+      this.#push({ method: 'session/quietChanged', params: { runtime, sessionId: id, quietSince: since ?? null } })
     }, options.quietRunClock)
     this.#recoveryDescriptors = new DescriptorCache(options.transcriptDescriptorBudgetBytes ?? 8 * 1024 * 1024)
     // Settings › Mobile follows the switch, what is missing and the phone using the computer, as they change.
@@ -5887,7 +5887,7 @@ export class Host {
         // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
         sessions: this.registry.snapshot()
           .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
-          .map((session) => grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
+          .map((session) => this.#withQuietFact(grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId))))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -10071,7 +10071,7 @@ export class Host {
   })
 
   /** A reported child conversation to the conversation that delegated it. */
-  readonly #delegatedBy = new Map<SessionKey, { readonly runtime: string; readonly sessionId: string }>()
+  readonly #delegatedBy = new Map<SessionKey, { readonly root: Conversation; readonly firstReporter: SessionKey }>()
   /** A bounded association was lost, so an otherwise unknown caller is unsafe. */
   readonly #delegationUncertainRuntimes = new Set<string>()
 
@@ -10091,7 +10091,7 @@ export class Host {
       const edge = this.#sessionIndex.conversations.parentOf(id.runtime, id.sessionId)
       if (edge) return { runtime: String(edge.runtime), sessionId: String(edge.sessionId) }
       if (this.registry.get(id.runtime, id.sessionId)) return null
-      return this.#delegatedBy.get(sessionKey(id.runtime, id.sessionId)) ?? null
+      return this.#delegatedBy.get(sessionKey(id.runtime, id.sessionId))?.root ?? null
     },
     registered: (at) => this.registry.get(runtimeId(at.runtime), makeSessionId(at.sessionId)) !== undefined,
     narrowsAny: (runtime) =>
@@ -10598,21 +10598,39 @@ export class Host {
     }
   }
 
+  #quietParent(runtime: RuntimeId, id: SessionId): SessionKey | undefined {
+    const parent = this.#sessionIndex.conversations.parentOf(runtime, id)
+    return parent ? sessionKey(parent.runtime, parent.sessionId) : this.#delegatedBy.get(sessionKey(runtime, id))?.firstReporter
+  }
+
   #noteQuietActivity(runtime: RuntimeId, event: AgentEvent, asksPerson = true): void {
     const id = event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
     if (id === undefined) return
-    let key = sessionKey(runtime, id)
+    const owner = sessionKey(runtime, id)
+    let key = owner
     const parents: SessionKey[] = []
     const seen = new Set([key])
     for (let depth = 0; depth < 8; depth++) {
-      const parent = this.#delegatedBy.get(key)
-      if (!parent) break
-      key = sessionKey(parent.runtime, parent.sessionId)
-      if (seen.has(key)) break
+      const from = splitSessionKey(key)
+      const parent = this.#quietParent(from.runtime, from.id)
+      if (!parent || seen.has(parent)) break
+      key = parent
       seen.add(key)
       parents.push(key)
     }
-    this.#quietRuns.observe(runtime, event, parents, asksPerson)
+    if ((event.type === 'item/started' || event.type === 'item/completed') && event.item.type === 'subagent') {
+      const members = event.item.members.filter(member => {
+        if (!member.sessionId) return true
+        const parent = this.#quietParent(runtime, makeSessionId(member.sessionId))
+        return member.sessionId !== id && (parent === undefined || parent === owner)
+      })
+      if (members.length !== event.item.members.length) {
+        if (!members.length) return
+        event = { ...event, item: { ...event.item, members } }
+      }
+    }
+    const tasks = event.type === 'turn/started' ? this.registry.get(runtime, id)?.tasks : undefined
+    this.#quietRuns.observe(runtime, event, parents, asksPerson, tasks)
   }
 
   #noteDelegation(runtime: RuntimeId, event: AgentEvent): void {
@@ -10658,7 +10676,10 @@ export class Host {
           })
         } catch { this.#consultAuthorityFailed = true }
       }
-      if (root !== null) this.#delegatedBy.set(sessionKey(runtime, makeSessionId(member.sessionId)), root)
+      if (root !== null) {
+        const child = sessionKey(runtime, makeSessionId(member.sessionId))
+        this.#delegatedBy.set(child, { root, firstReporter: this.#delegatedBy.get(child)?.firstReporter ?? parentKey })
+      }
       // The id is the agent's word, and the edge is written down for good and read before anything else. A conversation the
       // desk already holds under that id is its own, with a place nobody here gave it, so only a helper no conversation
       // holds is placed under its parent: the edge is for a conversation not yet announced.
@@ -10708,7 +10729,7 @@ export class Host {
       const key = sessionKey(runtimeId(at.runtime), makeSessionId(at.sessionId))
       if (seen.has(key)) return null
       seen.add(key)
-      const parent = this.#delegatedBy.get(key)
+      const parent = this.#delegatedBy.get(key)?.root
       if (!parent) return this.#delegationUncertainRuntimes.has(runtime) ? null : at
       at = parent
     }
@@ -10727,7 +10748,7 @@ export class Host {
       if (consult !== undefined) return consult
       const cold = this.#coldConsult(key)
       if (cold) return cold.incarnation
-      const parent = this.#delegatedBy.get(key as SessionKey)
+      const parent = this.#delegatedBy.get(key as SessionKey)?.root
       if (!parent) return null
       key = sessionKey(runtimeId(parent.runtime), makeSessionId(parent.sessionId))
     }
@@ -13451,7 +13472,7 @@ export class Host {
       if (this.#consultFamily.has(key)) return null
       const cold = this.#coldConsult(key)
       if (cold) return { ...cold, key }
-      const parent = this.#delegatedBy.get(key as SessionKey)
+      const parent = this.#delegatedBy.get(key as SessionKey)?.root
       if (!parent) return null
       key = sessionKey(runtimeId(parent.runtime), makeSessionId(parent.sessionId))
     }
@@ -17347,7 +17368,7 @@ export class Host {
   #push(notification: WireNotification, goalApprovalChecked = false): void {
     if (changesPhoneUsage(notification)) this.#phoneWorkspace?.invalidateUsage()
     if (notification.method === 'session/removed') {
-      this.#quietRuns.end(sessionKey(notification.params.runtime, notification.params.sessionId))
+      if (!this.#disposed) this.#noteQuietActivity(notification.params.runtime, { type: 'session/detached', sessionId: notification.params.sessionId })
       this.#clearPersonTurnMarkers(String(notification.params.runtime), String(notification.params.sessionId))
       // A removal (with its Undo window), a deletion and a Seat deleted on its way out all say so here, so what the desk held of
       // the folders its caller handed the conversation goes with it.
@@ -17470,6 +17491,7 @@ export class Host {
         return notification
       }
       case 'session/removed':
+      case 'session/quietChanged':
       case 'session/cache-invalidated': {
         const key = sessionKey(notification.params.runtime, notification.params.sessionId)
         if (notification.method === 'session/removed') {

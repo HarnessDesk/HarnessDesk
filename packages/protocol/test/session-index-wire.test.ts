@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { parseClientMessage, ValidationError } from '../src/index.js'
 import { sessionIndexCursorOf, sessionIndexCompare } from '../src/session-index-cursor.js'
 import { runtimeId, sessionId } from '../src/ids.js'
 
 const request = (params: unknown) => parseClientMessage({ id: 1, method: 'session/index', params })
+
+test('the New mark documentation belongs to markUnread', () => {
+  const wire = readFileSync(new URL('../../src/wire.ts', import.meta.url), 'utf8')
+  assert.equal(/Keeps a conversation's "New" mark[^\n]*\n\s*'([^']+)'/.exec(wire)?.[1], 'session/markUnread')
+})
 
 test('the sidebar index needs no runtime and accepts bounded page requests', () => {
   assert.equal(request({}).method, 'session/index')

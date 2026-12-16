@@ -1,4 +1,4 @@
-import { sessionId, sessionKey, type ConversationLineage, type SessionSummary } from '@harnessdesk/protocol'
+import { sessionId, sessionKey, type ConversationLineage, type Session, type SessionSummary } from '@harnessdesk/protocol'
 import { describe, expect, it } from 'vitest'
 
 import { nextNeedingYou } from '../lib/conversation-order'
@@ -49,6 +49,14 @@ describe('what waits on you, after a conversation changed agents', () => {
     const states = conversationAttention(linked(first, second), order)
     expect(states.size).toBe(0)
     expect(nextNeedingYou(order, states, null)).toBeNull()
+  })
+
+  it('honors a live clear over a stale quiet search hit when jumping to unread', () => {
+    const first = row('first'), second = row('second', { quietSince: 12, lastCompletedAt: 9, lastOpenedAt: 8 })
+    const live = { ...row('second'), turns: [] } as unknown as Session
+    const snapshot = linked(first, second, { sessions: new Map([[key('second'), live]]) })
+    const order = [String(key('first'))]
+    expect(nextNeedingYou(order, conversationAttention(snapshot, order), null)).toBe(order[0])
   })
 
   it('has nothing to mark as new until the newest segment finishes a turn', () => {
