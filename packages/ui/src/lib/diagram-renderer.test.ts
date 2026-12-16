@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { renderDiagram } from './diagram-renderer'
 
-const palette = { dark: false, background: '', node: '', ink: '', line: '', font: '', size: '' }
+const palette = { dark: false, background: '', node: '', ink: '', line: '', edge: '', font: '', size: '' }
 const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
 
 class TestChannel {

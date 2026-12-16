@@ -983,6 +983,7 @@ body {
   --hd-diagram-light-node: var(--hdp-static-grey-100);
   --hd-diagram-light-ink: var(--hdp-static-grey-950);
   --hd-diagram-light-line: var(--hdp-static-grey-600);
+  --hd-diagram-light-edge: var(--hdp-static-grey-300);
   --hd-code-edge: var(--hd-hairline);
   --hd-code-radius: var(--hd-radius);
   --hd-code-inset: var(--hd-space-3);

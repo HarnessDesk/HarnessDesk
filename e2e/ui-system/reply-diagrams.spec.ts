@@ -284,6 +284,22 @@ test('isolates hostile source from requests, navigation and the parent document'
   }))).toEqual({ sentinel: 'unchanged', probe: undefined, insertedMarkup: 0 })
 })
 
+test('keeps a connecting line from showing through its label', async ({ page }) => {
+  const fixture = await diagramSource(page, ['flowchart LR\nA -- yes --> B'])
+  await fixture.getByRole('button', { name: 'Finish reply' }).click()
+  const image = fixture.locator('img')
+  await waitForImage(image)
+  const label = await image.evaluate((node: HTMLImageElement) => {
+    const host = document.body.appendChild(document.createElement('div'))
+    host.innerHTML = decodeURIComponent(node.src.slice(node.src.indexOf(',') + 1))
+    const { opacity, fill } = getComputedStyle(host.querySelector('.edgeLabel rect')!)
+    host.remove()
+    return { opacity, fill }
+  })
+  const stage = await image.evaluate(node => getComputedStyle(node.closest('[data-code-block]')!).backgroundColor)
+  expect(label).toEqual({ opacity: '1', fill: stage })
+})
+
 test('keeps author styles on a light stage in both themes', async ({ page }) => {
   const source = 'flowchart LR\nA --> B\nstyle A fill:#abc123\nclassDef finished fill:#123abc\nclass B finished\nlinkStyle 0 stroke:#654321'
   const fixture = await diagramSource(page, [source])
