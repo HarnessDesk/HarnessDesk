@@ -494,6 +494,20 @@ export const startingPoint = async (
 }
 
 /**
+ * One checkout at a time takes its name in a repository: a name is free until
+ * `worktree add` makes its branch, so two drafts that began with the same
+ * words would both find it free and one would be refused.
+ */
+const naming = new Map<string, Promise<unknown>>()
+const namingInTurn = <T>(main: string, work: () => Promise<T>): Promise<T> => {
+  const turn = (naming.get(main) ?? Promise.resolve()).then(work, work)
+  const settled = turn.then(() => undefined, () => undefined)
+  naming.set(main, settled)
+  void settled.then(() => { if (naming.get(main) === settled) naming.delete(main) })
+  return turn
+}
+
+/**
  * Creates a worktree on a new branch from the repository's current HEAD (or
  * `base`). The branch is namespaced `harnessdesk/` so it is recognisable in
  * `git branch` and never collides with a person's own branch of the same name.
@@ -507,33 +521,36 @@ export const create = async (
   const home = await worktreeHome(main, options.stateDir)
   await mkdir(home, { recursive: true })
 
-  // Taken names are every local branch, not just the ones a worktree has
-  // checked out: `worktree add -b` refuses an existing branch either way,
-  // and a branch left behind by a removed worktree is the common case.
-  const [tied, heads] = await Promise.all([
-    list(main, options.stateDir),
-    git(main, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/']),
-  ])
-  const existing = new Set<string | null>([
-    ...tied.map((entry) => entry.branch),
-    ...heads.split(/[\r\n]+/).filter((line) => line.length > 0),
-  ])
-  // A folder left in the worktree home (a removed worktree git no longer
-  // lists, or a half-finished one) also takes the name: `worktree add`
-  // refuses a path that is already there.
-  const occupied = (slug: string): Promise<boolean> => lstat(join(home, slug)).then(() => true, () => false)
-  let slug = slugify(options.name)
-  let attempt = 1
-  while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`) || await occupied(slug)) {
-    attempt += 1
-    slug = `${slugify(options.name)}-${attempt}`
-  }
-  const path = join(home, slug)
-  const branch = `${SESSION_BRANCH_PREFIX}${slug}`
   const base = await chooseBase(main, options)
   const target = await automaticCheckout(main, base ?? 'HEAD')
   const upstream = await remoteTrackingBase(main, base ?? 'HEAD')
-  await git(main, [...target.config, 'worktree', 'add', '--no-checkout', '-b', branch, path, target.at])
+  const { path, branch } = await namingInTurn(main, async () => {
+    // Taken names are every local branch, not just the ones a worktree has
+    // checked out: `worktree add -b` refuses an existing branch either way,
+    // and a branch left behind by a removed worktree is the common case.
+    const [tied, heads] = await Promise.all([
+      list(main, options.stateDir),
+      git(main, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/']),
+    ])
+    const existing = new Set<string | null>([
+      ...tied.map((entry) => entry.branch),
+      ...heads.split(/[\r\n]+/).filter((line) => line.length > 0),
+    ])
+    // A folder left in the worktree home (a removed worktree git no longer
+    // lists, or a half-finished one) also takes the name: `worktree add`
+    // refuses a path that is already there.
+    const occupied = (slug: string): Promise<boolean> => lstat(join(home, slug)).then(() => true, () => false)
+    let slug = slugify(options.name)
+    let attempt = 1
+    while (existing.has(`${SESSION_BRANCH_PREFIX}${slug}`) || await occupied(slug)) {
+      attempt += 1
+      slug = `${slugify(options.name)}-${attempt}`
+    }
+    const path = join(home, slug)
+    const branch = `${SESSION_BRANCH_PREFIX}${slug}`
+    await git(main, [...target.config, 'worktree', 'add', '--no-checkout', '-b', branch, path, target.at])
+    return { path, branch }
+  })
   // The base is resolved to a commit id so the checkout is exactly that
   // commit, which drops the tracking `git worktree add` gives a remote-tracking
   // start point. Set it from the ref the caller named, so `@{upstream}` — and

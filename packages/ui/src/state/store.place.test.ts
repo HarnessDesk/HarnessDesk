@@ -477,6 +477,20 @@ describe('where a draft starts', () => {
     expect(store.getSnapshot().firstSends.has(key)).toBe(false)
   })
 
+  it('keeps what was attached to the first message with it while its session starts', async () => {
+    answers['session/create'] = conversation('first', REPO.path)
+    store.startDraftIn(null)
+    let taken!: () => void
+    answers['turn/queue'] = () => new Promise(resolve => { taken = () => resolve({ queuedId: null, sent: true }) })
+    const picture = { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Pasted image' } as const
+    const sent = store.queue([picture])
+    expect([...store.getSnapshot().draftsStarting.values()]).toEqual([{ text: '', attached: [picture] }])
+    await vi.waitFor(() => expect(calls('turn/queue')).toHaveLength(1))
+    expect(store.getSnapshot().firstSends.get(sessionKey(AGENT, sessionId('first')))).toEqual({ text: '', attached: [picture] })
+    taken()
+    expect(await sent).toBe(true)
+  })
+
   it('lets a turn that finished without the message in it end the wait (mara-47)', async () => {
     answers['session/create'] = conversation('done', REPO.path)
     answers['turn/queue'] = { queuedId: null, sent: true }

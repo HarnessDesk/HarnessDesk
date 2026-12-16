@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A first message that is only a picture stays in view.** While the session started, the pane showed a spinner and no sign of what you had sent. Pictures and files now show with the message.
+- **Two new conversations that begin with the same words both start.** Sent at the same moment, they could reach for one branch name and one of them failed. Each now takes its own.
 - **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.
 - **A permission card's answers line up.** The answers sat in rows of different shapes, some with an edge and some as bare centred words. Every answer but the primary one now has the same outlined button, and Reject is no longer red: it is the safe choice.
 - **A browser step you turned down says declined.** It read “failed” in the conversation, as if something had broken. The steps beside it are still counted, and a page you refused is no longer named as opened.

@@ -411,6 +411,7 @@ import {
   type RouteInfo,
   type SeatRefusal,
   type StoredCredential,
+  type FirstSend,
 } from './snapshot'
 
 /** The app-state key the desktop shell also reads (`packages/desktop/electron/keep-running.mjs`). */
@@ -5729,7 +5730,8 @@ export class AppStore {
     const pane = this.#snapshot.layout.focused
     const id = draftIdOf(this.#snapshot, pane)
     if (this.#snapshot.draftsStarting.has(id)) return null
-    const mine = { text: messageText(input) }
+    const attached = input.filter((part) => part.type !== 'text')
+    const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null
     try {
@@ -5743,9 +5745,9 @@ export class AppStore {
       // first send, so the pane never shows the welcome in between.
       const ours = this.#snapshot.draftsStarting.get(id) === mine
       const draftsStarting = ours ? new Map(this.#snapshot.draftsStarting) : this.#snapshot.draftsStarting
-      if (ours) (draftsStarting as Map<number, { readonly text: string }>).delete(id)
+      if (ours) (draftsStarting as Map<number, FirstSend>).delete(id)
       if (ours || key) {
-        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, { text: mine.text }) } : {}) })
+        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
       }
     }
   }
