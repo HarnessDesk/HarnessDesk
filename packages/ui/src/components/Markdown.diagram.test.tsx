@@ -171,6 +171,8 @@ it('keeps the live selection, Copy state and Find range through an equal complet
   await render(text, false, true, 'selection')
   const [range] = findRanges(container, 'selection')
   const selection = document.getSelection()!
+  // A selection left by an earlier test in the same document would make addRange a no-op.
+  selection.removeAllRanges()
   selection.addRange(range!)
   const button = container.querySelector<HTMLButtonElement>('button[data-copy-code]')!
   await act(async () => button.click())

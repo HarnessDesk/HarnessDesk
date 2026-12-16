@@ -335,8 +335,12 @@ test('the window’s stop and the phone’s stop are the person’s, recorded ri
     personStopping: (chat: string) => record(chat),
     // A stop ends the turn's browser questions and hand-off too.
     browserTurnStopped: (runtime: string, sessionId: string) => { browserEnded.push(`${runtime}:${sessionId}`) },
-    sessions: { live: async (params: { runtime: string; sessionId: string }) => ({ interrupt: async () => {
-      order.push(`interrupt:${params.runtime}:${params.sessionId}`); if (interruptFails) throw new Error('the agent is gone') } }) },
+    sessions: {
+      live: async (params: { runtime: string; sessionId: string }) => ({ interrupt: async () => {
+        order.push(`interrupt:${params.runtime}:${params.sessionId}`); if (interruptFails) throw new Error('the agent is gone') } }),
+      // The host interrupts through its sessions, which ask the live session.
+      interrupt: (_runtime: string, live: { interrupt(): Promise<void> }) => live.interrupt(),
+    },
     // The phone records through effectStarted, which the host calls right before it interrupts; the recovery-only path
     // that admits and returns early never calls it.
     phoneWork: { stop: async (params: { id: string }, admit?: () => Promise<void>, effectStarted?: () => void) => {
