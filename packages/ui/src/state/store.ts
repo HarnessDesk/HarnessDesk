@@ -3406,8 +3406,10 @@ export class AppStore {
       // Choosing the open folder also retires an older switch that is still waiting.
       this.#navigationEpoch += 1
     } else {
-      const selected = await this.#selectWorkspace(path, options?.contextPicker !== undefined,
-        projectActionFolder(this.#snapshot, path) ?? { path })
+      const picker = options?.contextPicker
+      const selected = await this.#selectWorkspace(path, picker !== undefined,
+        projectActionFolder(this.#snapshot, path) ?? { path }, picker)
+      if (picker !== undefined) return
       if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
     }
     this.newDraft(options)
@@ -5646,8 +5648,6 @@ export class AppStore {
     // not carry the last one into a conversation that was asked to be empty.
     // The exception is the one set aside to read its own source — that is
     // the way back to the draft it came from.
-    const parked = this.#parkedHandoff
-    this.#parkedHandoff = null
     // And it starts in the open folder: a worktree chosen for the last draft
     // is a decision about that one, and "New session" is asked to be empty.
     // A draft still making its conversation is left to finish on its own: it
@@ -5655,13 +5655,23 @@ export class AppStore {
     // message rather than holding it behind the last one.
     const pane = this.#snapshot.layout.focused
     const draftId = options.split ? draftIdOf(this.#snapshot, pane) : ++this.#draftCounter
-    this.#patch({ draftContextPicker: options.contextPicker ? { draftId, id: options.contextPicker } : null,
-      draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false,
+    this.#patch({
+      ...this.#newDraftFields(draftId, options.contextPicker, startsInChats ? null : this.#snapshot.workspace, startsInChats),
       // A split's new pane is a fresh draft already; one shown over a draft
       // that was there is fresh too, though its pane did not change.
       ...(options.split ? {} : { draftIds: new Map(this.#snapshot.draftIds).set(pane, draftId) }) })
     // Hand the keyboard to the composer, the only thing to do in an empty pane.
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
+  }
+
+  #newDraftFields(draftId: number, picker: string | undefined, workspace: WorkspaceEntry | null, startsInChats = false): Partial<AppSnapshot> {
+    const draftHandoff = this.#parkedHandoff
+    this.#parkedHandoff = null
+    return {
+      draftContextPicker: picker ? { draftId, id: picker } : null,
+      draftHandoff, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(workspace),
+      promptLinkDraft: null, sidebarFloating: false,
+    }
   }
 
   clearDraftContextPicker(draftId: number): void {
@@ -7471,7 +7481,9 @@ export class AppStore {
   })
 
   /** Brings back the panels saved for this workspace, or starts with one empty pane. */
-  #restoreLayout(workspace: string | null, selected?: { workspace: WorkspaceEntry; conversation: SessionKey }, held?: WorkspaceDraft): void {
+  #restoreLayout(workspace: string | null, selected?: { workspace: WorkspaceEntry } & (
+    { conversation: SessionKey } | { contextPicker: string }
+  ), held?: WorkspaceDraft): void {
     this.#navigationEpoch += 1
     const raw = workspace ? this.#layouts?.[workspace] : null
     const saved = readWorkbench(raw, this.#snapshot.windowHeight, this.#snapshot.leadAvailable)
@@ -7504,16 +7516,21 @@ export class AppStore {
     const restored = migration ? settleWorkbench(isolateSessionBrowserProfiles(migration.workbench)) : emptyWorkbench()
     const current = held && held.handoff === this.#snapshot.draftHandoff ? findPane(this.#snapshot.layout, held.pane.id) : null
     const draft = current?.view.kind === 'conversation' && current.view.session === null ? current : null
-    const view = selected ? { kind: 'conversation' as const, session: selected.conversation } : null
+    const picker = selected && 'contextPicker' in selected ? selected.contextPicker : undefined
+    const draftView = { kind: 'conversation', session: null } as const
+    const view = selected && 'conversation' in selected ? { ...draftView, session: selected.conversation }
+      : picker && !draft ? draftView : null
     // Going to a conversation in another folder is one step of the window's
     // history, not a jump into that folder's saved one: Back from it returns
     // to where the person was, never to the folder's last New session (#2351).
     const target: Workbench = view ? { ...restored, main: onlyIn(restored.main, view),
-      navigation: visitDestination(this.#snapshot.workbench.navigation, destinationOf(view)) }
+      navigation: visitDestination(picker ? restored.navigation : this.#snapshot.workbench.navigation, destinationOf(view)) }
       : draft ? { ...restored, main: { root: draft, focused: draft.id, expanded: null },
-        navigation: visitDestination(restored.navigation, destinationOf({ kind: 'conversation', session: null })) }
+        navigation: visitDestination(restored.navigation, destinationOf(draftView)) }
         : restored
     const workbench = settleConversationTool(target, effectiveWindowMode(this.#snapshot.windowMode, target) === 'editor', true)
+    const draftIds = this.#draftIdsFor(workbench.main, (pane) => !picker && pane === draft?.id)
+    const draftId = draftIdOf({ layout: workbench.main, draftIds })
     // Persisting what was just read back would be a no-op write; set directly.
     this.#patch({
       ...(selected ? { workspace: selected.workspace } : {}),
@@ -7521,7 +7538,9 @@ export class AppStore {
       layout: workbench.main,
       detailsTab: visibleInspector(workbench),
       // Another folder's drafts are fresh ones; only the draft carried here keeps its id.
-      draftIds: this.#draftIdsFor(workbench.main, (pane) => pane === draft?.id),
+      draftIds,
+      // The composer must see the picker and its draft at the same time.
+      ...(picker && selected ? this.#newDraftFields(draftId, picker, selected.workspace) : {}),
     })
     if (selected || draft) this.#keepWorkbench(this.#snapshot.workbench)
     for (const view of migration?.legacyRoutes ?? []) {
@@ -11341,12 +11360,12 @@ export class AppStore {
   }
 
   /** The navigation that installed the workspace, for actions continuing in its panes. */
-  #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding): Promise<number | null> {
+  #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding, contextPicker?: string): Promise<number | null> {
     const draft = preserveDraft ? this.#draftForWorkspaceChoice() : undefined
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource : undefined
     const navigation = ++this.#navigationEpoch
-    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, expectedFolder })
+    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, expectedFolder, contextPicker })
   }
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
@@ -11387,7 +11406,7 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly expectedFolder?: WorkspaceFolderBinding } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, contextPicker }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly expectedFolder?: WorkspaceFolderBinding; readonly contextPicker?: string } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
@@ -11414,6 +11433,11 @@ export class AppStore {
         // The loading composer is selected immediately, but belongs to the
         // destination folder. Keep the source folder's saved work unchanged.
         this.#restoreLayout(workspace.path, { workspace, conversation })
+      }
+      else if (contextPicker) {
+        if (!this.#parkedHandoff) this.#returnToDefault()
+        this.#restoreLayout(workspace.path, { workspace, contextPicker }, draft)
+        window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
       }
       else {
         // A promoted draft adopts its panes only when the destination has no

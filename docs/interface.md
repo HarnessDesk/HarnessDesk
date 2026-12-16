@@ -1670,12 +1670,13 @@ Escape, Tab or a click outside leave it on the picker.
 - **+** attaches images, adds files (@), opens slash commands (/), attaches
   plugin context providers, or changes the project folder.
 - **Issue or pull request** under **+** lists open items for the draft’s
-  project or the conversation’s checkout, newest activity first. It uses the
-  project’s pinned repository when there is one, and otherwise the checkout’s
-  GitHub origin. Search by title or number and use the arrow keys to move
-  through rows. Enter and **Attach** choose the same reference. When a number
-  finds an exact row, the chip includes its title and full reference. You can
-  still attach a URL or number if the list cannot load.
+  project or the conversation’s checkout, newest activity first. Once the
+  checkout is verified, the picker uses the pinned repository or the checkout’s
+  GitHub origin. Search by title or number and
+  use the arrow keys to move through rows. Enter and **Attach** wait for a
+  number’s lookup and use its title and full reference when there is an exact
+  match. If there is no match or the lookup fails, the chip keeps the number
+  you typed. A URL attaches immediately.
   **Start from an issue or pull request…** in the command palette opens the
   picker in a new conversation draft. Starting from a linked worktree opens the
   draft in the main checkout and keeps its existing words. Picking a row adds

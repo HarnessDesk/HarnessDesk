@@ -14,8 +14,18 @@ const speak = (method, params) => new Promise(resolve => {
   process.stdin.on('data', listen); process.stdout.write(JSON.stringify({ request: id, method, params }) + '\\n')
 })
 let savedScope
+let releaseSuggestion
+let suggestionStarted
+let toolStarted
+const toolReady = new Promise(resolve => { toolStarted = resolve })
 export const plugin = { name: 'writer', inject: ['tools', 'context', 'forge'], apply(ctx) {
   ctx.tools.register({ name: 'forge_write', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args, scope) => {
+    if (args.overlap) {
+      await new Promise(resolve => { suggestionStarted = resolve; toolStarted() })
+      try {
+        return await speak('forge/repository', { args: {}, scope: { runtime: scope.runtime, sessionId: scope.sessionId, plugin: 'writer#1' } })
+      } finally { releaseSuggestion() }
+    }
     if (args.saveScope) {
       savedScope = { runtime: scope.runtime, sessionId: scope.sessionId, plugin: 'writer#1' }
       return 'saved'
@@ -41,7 +51,13 @@ export const plugin = { name: 'writer', inject: ['tools', 'context', 'forge'], a
     label: 'References', chip: { prompt: 'Reference' }, scope: { kind: 'workspace', root: '/project' },
     resolve: () => '',
     async suggest(scope, query) {
-      await new Promise(resolve => setTimeout(resolve, 30))
+      if (query === 'overlap') {
+        await toolReady
+        await new Promise(resolve => {
+          releaseSuggestion = resolve
+          suggestionStarted()
+        })
+      } else await new Promise(resolve => setTimeout(resolve, 30))
       return [{ ref: query, title: await ctx.forge.repository(scope) }]
     },
   })
@@ -220,6 +236,14 @@ test('the parent admits only suggesting context providers and isolates overlappi
   await t.test('a draft search can read the repository without a conversation lease', async () => {
     assert.deepEqual(await host.suggest(provider.id, 'draft', { workspaceRoot: '/project' }), [{ ref: 'draft', title: 'acme/widgets' }])
     assert.equal(reads.at(-1)?.workspaceRoot, '/project')
+  })
+  await t.test('a tokenless request is ambiguous only while the tool overlaps a suggestion', async () => {
+    const toolCall = host.invokeTool(tool.id, { overlap: true }, scope)
+    const [result, rows] = await Promise.all([toolCall, host.suggest(provider.id, 'overlap', scope)])
+    assert.deepEqual(rows, [{ ref: 'overlap', title: 'acme/widgets' }])
+    assert.match(JSON.stringify(result), /no unambiguous live invocation/)
+    const ordinary = await host.invokeTool(tool.id, { verb: 'repository', raw: true, input: {} }, scope)
+    assert.match(JSON.stringify(ordinary), /acme\/widgets/)
   })
 })
 

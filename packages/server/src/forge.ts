@@ -36,7 +36,7 @@ export interface ForgePort {
   readonly gitGateway?: GitGateway
   checkoutOf?(scope: ForgeScope): Promise<{ readonly cwd: string; readonly root: string } | null>
   /** Bound by the host for a reference list, used only for its repository read. */
-  contextCheckoutOf?(scope: ForgeScope): { readonly cwd: string; readonly root: string } | undefined
+  contextCheckoutOf?(scope: ForgeScope): { readonly cwd: string; readonly root: string; readonly gitCommonDir: string | null } | undefined
   admitWrite?(verb: ForgeVerb, scope: ForgeScope, args?: unknown): Promise<void>
   askPerson?(scope: ForgeScope, question: HeldQuestion, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>
   mergeStep?(scope: ForgeScope, target: { readonly number: number; readonly head: string }): boolean
@@ -381,6 +381,7 @@ export class ForgePlane implements ForgeEngine {
     const checkout = scope.actor === 'context' ? this.port.contextCheckoutOf?.(scope) : undefined
     if (checkout) {
       if (!scope.plugin || !scope.signal || scope.signal.aborted) throw new Error('This forge call does not belong to a live invocation.')
+      if (checkout.gitCommonDir === null) return null
       const gateway = this.port.gitGateway
       const repository = await gateway?.pins.pinned(checkout.root) ??
         await gateway?.proposedRepository(checkout.cwd).catch(() => null)
@@ -489,6 +490,7 @@ export class ForgePlane implements ForgeEngine {
   }
 
   async publish(reference: ForgeReference, scope: ForgeScope): Promise<void> {
+    if (scope.actor === 'context') throw new Error('Context providers cannot publish to a conversation.')
     if (!scope.runtime || !scope.sessionId) {
       throw new Error('A publication is recorded against a conversation, and this call named none.')
     }

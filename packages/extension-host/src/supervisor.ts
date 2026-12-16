@@ -1014,8 +1014,11 @@ export class PluginHostProcess {
           refuse('A draft suggestion can only look up its repository.')
           return
         }
-        const live = this.#forgeLifetimes.get(teamScopeKey(scope.runtime!, scope.sessionId!, scope.plugin!))
-        const lease = suggestion ?? (live?.size === 1 ? live.values().next().value : undefined)
+        const key = teamScopeKey(scope.runtime!, scope.sessionId!, scope.plugin!)
+        const live = this.#forgeLifetimes.get(key)
+        // A legacy call has no token. The arming count includes suggestions,
+        // even though only their own token can select their lifetime.
+        const lease = suggestion ?? (this.#teamScopes.get(key) === 1 && live?.size === 1 ? live.values().next().value : undefined)
         if (!lease) { refuse('This forge call has no unambiguous live invocation.'); return }
         if (['push', 'create', 'update', 'merge', 'review', 'comment', 'record', 'attribute', 'repository', 'associatedPullRequest', 'reviewThreads', 'settleThread'].includes(verb)) {
           if (!FORGE_READS.includes(verb) && !(typeof grant === 'object' && grant.write === true)) {

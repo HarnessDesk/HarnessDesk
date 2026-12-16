@@ -777,6 +777,7 @@ it.each(['new draft', 'linked conversation'])('starts from the real palette with
     if (method === 'workspace/open') return params?.path === project.path ? project : linked
     if (method === 'workspace/recent') return switchingFromPalette ? recent : [project, linked]
     if (method === 'session/read' || method === 'session/resume') {
+      if (switchingFromPalette && params?.sessionId === 's-1') throw new Error('The saved conversation could not load.')
       return params?.sessionId === 's-2' ? { ...session('s-2'), cwd: linked.path } : session('s-1')
     }
     if (method === 'context/suggest') return [selected]
@@ -832,10 +833,8 @@ it.each(['new draft', 'linked conversation'])('starts from the real palette with
   expect(textarea().value).toBe('Words in the new draft')
   expect(store.drafts.live(one)?.text).toBe('Words in the saved conversation')
   if (from === 'linked conversation') expect(store.drafts.live(two)?.text).toBe('Words in the linked conversation')
-  if (from === 'new draft') {
-    expect(selectedAtDestination).toBe('Words in the new draft')
-    expect(shown).not.toContain(one)
-  }
+  expect(selectedAtDestination).toBe('Words in the new draft')
+  expect(shown).not.toContain(one)
   expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)?.attachments).toEqual([
     expect.objectContaining({ kind: 'context', ref: selected.ref, name: selected.title }),
   ])

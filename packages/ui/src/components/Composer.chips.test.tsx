@@ -357,26 +357,37 @@ it('picks the current search result with the keyboard and drops a late answer', 
   expect(request).not.toHaveBeenCalledWith('context/resolve', expect.anything())
 })
 
-it('keeps a typed reference usable when suggestions fail', async () => {
-  request.mockRejectedValueOnce(new Error('The repository could not be read.'))
+it.each(['failure', 'no match'])('keeps a typed reference usable after %s', async result => {
+  request.mockResolvedValueOnce([])
+  if (result === 'failure') request.mockRejectedValueOnce(new Error('The repository could not be read.'))
+  else request.mockResolvedValueOnce([{ ...PICKED, ref: '#99' }])
   mount(true, undefined, [PICKER])
   openPicker()
   await PAUSE()
-  expect(document.body.textContent).toContain('The repository could not be read.')
   changePicker('#123')
   pickerKey('Enter')
+  expect(pickerInput()).not.toBeNull()
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Reading')
+  await PAUSE()
   expect(container.textContent).toContain('Git issue: #123')
 })
 
-it.each(['Enter', 'Attach'])('confirms the exact returned number with %s', async action => {
-  request.mockResolvedValueOnce([]).mockResolvedValueOnce([PICKED])
+it.each(['Enter', 'Attach'])('waits for the exact number after confirming with %s', async action => {
+  let deliver!: (rows: unknown) => void
+  request.mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
   mount(true, undefined, [PICKER])
   openPicker()
   await PAUSE()
   changePicker('#42')
-  await PAUSE()
   if (action === 'Enter') pickerKey('Enter')
-  else click([...document.querySelectorAll('button')].find(button => button.textContent === 'Attach'))
+  else {
+    await PAUSE()
+    click([...document.querySelectorAll('button')].find(button => button.textContent === 'Attach'))
+  }
+  expect(pickerInput()).not.toBeNull()
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Reading')
+  if (action === 'Enter') await PAUSE()
+  await act(async () => deliver([{ ...PICKED, ref: '#99' }, PICKED]))
   expect(container.textContent).toContain('#42 Fix <b>drawer</b>')
 })
 
@@ -395,15 +406,13 @@ it('does not attach an unmatched title with Enter or Attach', async () => {
   expect(pickerInput()).not.toBeNull()
 })
 
-it('attaches a direct URL with Attach after a list failure', async () => {
+it('attaches a direct URL with Attach during debounce', async () => {
   const ref = 'https://github.com/acme/widgets/pull/51'
   request.mockRejectedValueOnce(new Error('The repository could not be read.'))
-    .mockRejectedValueOnce(new Error('The repository could not be read.'))
   mount(true, undefined, [PICKER])
   openPicker()
   await PAUSE()
   changePicker(ref)
-  await PAUSE()
   click([...document.querySelectorAll('button')].find(button => button.textContent === 'Attach'))
   expect(container.textContent).toContain(`Git issue: ${ref}`)
   expect(pickerInput()).toBeNull()

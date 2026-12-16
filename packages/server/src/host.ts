@@ -6496,7 +6496,9 @@ export class Host {
   }
 
   /** Only person-opened or explicitly selected Team projects admit shell authority; session listings never do. */
-  async #admitShellProject(project: string | null | undefined, checkout?: string, startFolder?: string): Promise<ShellProjectIdentity | undefined> {
+  async #admitShellProject(project: string | null | undefined, checkout?: string, { startFolder, skipStale = false }: {
+    readonly startFolder?: string; readonly skipStale?: boolean
+  } = {}): Promise<ShellProjectIdentity | undefined> {
     if (!project || !isAbsolute(project)) return undefined
     const real = await realpath(project).catch(() => undefined)
     if (!real) return undefined
@@ -6519,6 +6521,7 @@ export class Host {
       if (!named && !related) continue
       const observed = await measureWorkspaceFolder(opened, undefined, folderReadDeadline(opened, startFolder))
       if (observed.settled !== 'value' || !sameWorkspaceFolder(observed.value, folder) || !await shellProjectUnchanged(opened, identity)) {
+        if (skipStale) continue
         throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
       }
       // A redirected candidate cannot redefine the captured project either.
@@ -6587,7 +6590,7 @@ export class Host {
   }
 
   readonly #contextSuggestion = new AsyncLocalStorage<{
-    runtime?: RuntimeId; sessionId?: SessionId; checkout: { cwd: string; root: string }
+    runtime?: RuntimeId; sessionId?: SessionId; checkout: { cwd: string; root: string; gitCommonDir: string | null }
   }>()
 
   async #suggestContext(id: ContributionId, query: string, { runtime, sessionId, workspaceRoot }: ScopeQuery) {
@@ -6613,7 +6616,7 @@ export class Host {
     let placement: { readonly project: string; readonly cwd: string } | undefined
     if (sessionId !== undefined) {
       const record = runtime ? this.registry.get(runtime, sessionId) : undefined
-      if (!record) return null
+      if (!record || record.session.folderBinding === null) return null
       // An earlier shell call may have fallen back to the last open project.
       const own = record.shellCheckout?.source === 'own' ? record.shellCheckout : undefined
       const kept = this.#evidence.seats.latestKeptOf(record.runtime, record.session.id)
@@ -6624,16 +6627,28 @@ export class Host {
       candidate = placement?.cwd ?? (seated ? undefined : boundFolder?.path ?? record.session.cwd)
     }
     if (!candidate || !isAbsolute(candidate)) return null
-    const folder = await realpath(candidate)
+    // The spelling the person chose can now point to a different open folder.
+    // Check that saved choice before using its current physical path.
+    const workspaces = this.#state.state.workspaces
+    const exact = workspaces.find(entry => samePath(entry.path, candidate)) ??
+      workspaces.find(entry => {
+        const saved = savedWorkspaceFolder(entry)
+        return saved && samePath(saved, candidate)
+      })
+    const binding = exact && savedWorkspaceBinding(exact)
+    if (exact && !binding) return null
+    const folder = binding ? (await readWorkspaceFolder(candidate, binding)).path : await realpath(candidate)
     const observed = await shellCheckoutIdentity(folder)
     const cwd = observed?.checkoutRoot ?? folder
-    const identity = await this.#admitShellProject(sessionId === undefined ? folder : cwd, cwd)
+    const identity = exact ? exact.shellIdentity :
+      await this.#admitShellProject(sessionId === undefined ? folder : cwd, cwd, { skipStale: true })
     if (!identity) return null
+    if (exact && (!isShellProjectIdentity(identity) || !await shellProjectUnchanged(folder, identity))) return null
     if (observed ? !identity.gitCommonDir || !samePath(observed.gitCommonDir, identity.gitCommonDir) : identity.gitCommonDir !== null) return null
     if (placement && !samePath(identity.project, await realpath(placement.project))) return null
     // A missing or ineligible linked checkout must never become the main checkout.
     const admitted = await this.#worktrees.shellRoot(identity.project, cwd, identity.gitCommonDir, identity.checkoutRoot)
-    return samePath(admitted, cwd) ? { cwd, root: identity.project } : null
+    return samePath(admitted, cwd) ? { cwd, root: identity.project, gitCommonDir: identity.gitCommonDir } : null
   }
 
   /** The folder a live session works in, straight off the registry; null when that session is not live. */
@@ -13548,7 +13563,9 @@ export class Host {
     const requestedCwd = await realpath(where.cwd).catch(() => '')
     const requested = await shellCheckoutIdentity(requestedCwd)
     const requestedRoot = requested?.checkoutRoot ?? requestedCwd
-    const identity = await this.#admitShellProject(where.project ?? this.#shellProject, requestedRoot, where.expectedFolder?.path ?? requestedCwd)
+    const identity = await this.#admitShellProject(where.project ?? this.#shellProject, requestedRoot, {
+      startFolder: where.expectedFolder?.path ?? requestedCwd,
+    })
     if (!identity) throw new Error('The Seat project is outside every project opened here. Open it first.')
     const project = identity.project
     const cwd = await this.#worktrees.shellRoot(project, requestedRoot, identity.gitCommonDir, identity.checkoutRoot)

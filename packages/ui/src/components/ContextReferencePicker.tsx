@@ -24,6 +24,7 @@ export const ContextReferencePicker = ({
   const [value, setValue] = useState('')
   const [answer, setAnswer] = useState<Results | null>(null)
   const [active, setActive] = useState(-1)
+  const [pendingNumber, setPendingNumber] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const listId = useId()
   const query = value.trim()
@@ -68,9 +69,17 @@ export const ContextReferencePicker = ({
   const exact = number && Number.isSafeInteger(Number(number))
     ? rows.filter(row => Number(/(?:^#?|\/)(\d+)$/.exec(row.ref)?.[1]) === Number(number))
     : []
-  const selected = rows[active] ?? (direct ? (exact.length === 1 ? exact[0] : undefined) : rows[0])
+  const exactRow = exact.length === 1 ? exact[0] : undefined
+  useEffect(() => {
+    if (!pendingNumber || !current) return
+    setPendingNumber(false)
+    onPick(exactRow?.ref ?? query, exactRow?.title)
+  }, [pendingNumber, current, exactRow, onPick, query])
+
+  const selected = rows[active] ?? (direct ? exactRow : rows[0])
   const confirm = (): void => {
-    if (selected) pick(selected)
+    if (number && !current) setPendingNumber(true)
+    else if (selected) pick(selected)
     else if (direct) onPick(query)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -110,6 +119,7 @@ export const ContextReferencePicker = ({
       placeholder={placeholder}
       value={value}
       onChange={event => {
+        setPendingNumber(false)
         setActive(-1)
         setValue(event.target.value)
       }}

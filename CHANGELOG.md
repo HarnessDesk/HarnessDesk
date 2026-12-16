@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **Start a conversation from an issue or pull request.** Open the picker from the command palette or the composer’s **+** menu. Search the project’s open items by title or number, even before the project’s first push. Choosing a row attaches its title and reference. The palette keeps your draft words and fills an empty draft with an editable message. The conversation starts when you press Send.
+- **Start a conversation from an issue or pull request.** Open the picker from the command palette or the composer’s **+** menu. Search the verified checkout’s open items by title or number, even before the project’s first push. Confirming a number waits for its match and attaches the row’s title and reference when found. The palette opens the draft directly, keeps your words, and fills an empty draft with an editable message. The conversation starts when you press Send.
 
 - **Attach a screenshot or workspace file to an answer.** Use **Attach** on a card that accepts a typed answer, or paste or drop an image onto it. The files follow your answer in one message. When the running turn cannot take that message, it goes through the queue. If queueing fails, you can restore it from the conversation’s composer.
 - **Deny an approval and say why.** A command, file change or permission request with Deny offers **Deny with a reason…**. The field opens below the request and above the buttons. Enter denies and sends your reason as your next message. An empty field is plain Deny, and Escape cancels.
