@@ -392,7 +392,7 @@ try {
     assert.ok(TOUR_TEXT[name], `${name} needs a line of text only it renders`)
     await expect(box).toContainText(TOUR_TEXT[name])
     // The chat's composer offers a model list under the placeholder account.
-    if (name === 'tour-chats') await expect(box).toContainText('GPT-5.6 Sol')
+    if (name === 'tour-chats') await expect(box).toContainText('GPT-6.2-Sol')
     // The Flows diagrams build themselves: some step or rule is not drawn yet while it plays.
     if (name === 'tour-flows') {
       await expect(page.locator('[data-flow-pending]').first()).toBeAttached()

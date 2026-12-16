@@ -58,7 +58,7 @@ for (const theme of WALL_THEMES) {
     expect(geometry.scroll, 'the full permission value should fit').toBeLessThanOrEqual(geometry.width)
     expect(geometry.chevronGap, 'the chevron should follow the value at the trigger gap').toBeLessThanOrEqual(5)
     const model = tools.locator('[data-composer-track="model"] button')
-    await expect(model).toHaveAccessibleName('GPT-5.5 medium')
+    await expect(model).toHaveAccessibleName('GPT-6.2-Sol medium')
   })
 
   test(`Composer fit: Mode and Permissions keep their marks at main 560 in ${theme}`, async ({ page }) => {
@@ -118,7 +118,7 @@ for (const theme of WALL_THEMES) {
     await expect(usage).toHaveAttribute('title', 'Usage')
     await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
     const model = tools.locator('[data-composer-track="model"] button')
-    await expect(model).toHaveAccessibleName(/GPT-5\.5.*medium/)
+    await expect(model).toHaveAccessibleName(/GPT-6\.2-Sol.*medium/)
   })
 
   {

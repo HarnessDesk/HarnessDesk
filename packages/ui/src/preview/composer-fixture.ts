@@ -32,20 +32,17 @@ const picture = (width: number, height: number, from: string, to: string, label:
 }
 
 const MODELS = [
-  ['gpt-5.6-terra', 'GPT-5.6 Terra'],
-  ['gpt-5.5', 'GPT-5.5'],
-  ['gpt-5.5-mini', 'GPT-5.5 Mini'],
-  ['gpt-5.4', 'GPT-5.4'],
-  ['gpt-5.4-mini', 'GPT-5.4 Mini'],
-  ['gpt-5.3', 'GPT-5.3'],
-  ['gpt-5.3-codex', 'GPT-5.3 Codex'],
-  ['gpt-5.2', 'GPT-5.2'],
-  ['gpt-5.2-codex', 'GPT-5.2 Codex'],
-  ['gpt-5.1', 'GPT-5.1'],
-  ['gpt-5.1-codex-max', 'GPT-5.1 Codex Max'],
-  ['gpt-5', 'GPT-5'],
-  ['o4-mini', 'o4-mini'],
-  ['o3', 'o3'],
+  ['gpt-6.3-astra', 'GPT-6.3-Astra'],
+  ['gpt-6.2-sol', 'GPT-6.2-Sol'],
+  ['gpt-6.2-astra', 'GPT-6.2-Astra'],
+  ['gpt-6.1-sol', 'GPT-6.1-Sol'],
+  ['gpt-6.1-terra', 'GPT-6.1 Terra'],
+  ['gpt-6-astra', 'GPT-6-Astra'],
+  ['gpt-6-sol', 'GPT-6-Sol'],
+  ['gpt-6-luna', 'GPT-6-Luna'],
+  ['gpt-5.6-sol', 'GPT-5.6-Sol'],
+  ['gpt-5.6-terra', 'GPT-5.6-Terra'],
+  ['gpt-5.6-luna', 'GPT-5.6-Luna'],
 ] as const
 
 const CODEX = runtimeId('codex')
@@ -82,7 +79,7 @@ const composerSession = (): Session => {
         type: 'select',
         label: 'Model',
         category: 'model',
-        currentValue: 'gpt-5.5',
+        currentValue: 'gpt-6.2-sol',
         choices: MODELS.map(([value, label]) => ({ value, label })),
       },
       effort,

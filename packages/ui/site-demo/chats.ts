@@ -17,10 +17,10 @@ const ANSWER = [
 ].join('\n')
 
 /** What the composer's pickers offer: a model list under the placeholder account, and its effort levels. */
-const MODELS = [['gpt-5.6-sol', 'GPT-5.6 Sol'], ['gpt-5.6-luna', 'GPT-5.6 Luna'], ['gpt-5.5', 'GPT-5.5'], ['gpt-5.4-mini', 'GPT-5.4 mini']] as const
+const MODELS = [['gpt-6.2-sol', 'GPT-6.2-Sol'], ['gpt-6-luna', 'GPT-6-Luna'], ['gpt-6.1-sol', 'GPT-6.1-Sol'], ['gpt-6.1-terra', 'GPT-6.1 Terra']] as const
 const EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high']] as const
 const OPTIONS = [
-  { id: 'model', type: 'select', label: 'Model', category: 'model', currentValue: 'gpt-5.6-sol', choices: MODELS.map(([value, label]) => ({ value, label })) },
+  { id: 'model', type: 'select', label: 'Model', category: 'model', currentValue: 'gpt-6.2-sol', choices: MODELS.map(([value, label]) => ({ value, label })) },
   { id: 'reasoning_effort', type: 'select', label: 'Reasoning effort', category: 'thought_level', currentValue: 'medium', choices: EFFORTS.map(([value, label]) => ({ value, label })) },
 ]
 
