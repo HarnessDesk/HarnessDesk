@@ -93,3 +93,31 @@ it('a command picked in the conversation does not navigate first', async () => {
   await pick(base.workbench.navigation.current, events, calls)
   expect(calls).toEqual(['compose /brainstorming '])
 })
+
+it.each([true, false])('offers a reference draft only with a suggesting issue provider (%s)', async suggests => {
+  const base = emptySnapshot()
+  const snapshot = {
+    ...base,
+    workspace: { path: '/fixture', name: 'Fixture' },
+    contributions: [{
+      kind: 'context', id: 'fixture-issues', owner: 'fixture', scope: { kind: 'global' },
+      form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Reference', suggests },
+    }],
+  } as unknown as AppSnapshot
+  const close = vi.fn()
+  const newProjectDraft = vi.fn()
+  const store = {
+    subscribe: () => () => {}, getSnapshot: () => snapshot,
+    refreshWorkspaceGit: async () => {}, loadAgents: async () => {}, newProjectDraft,
+  } as unknown as AppStore
+  const host = { close, chooseFolder: () => {}, openSettings: () => {}, openUsage: () => {}, openAgents: () => {}, openFrontDoor: () => {} }
+  await act(async () => root.render(<StoreProvider store={store}><CommandPalette host={host} /></StoreProvider>))
+  const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find(node => node.textContent?.includes('Start from an issue or pull request'))
+  expect(Boolean(row)).toBe(suggests)
+  if (row) {
+    await act(async () => row.click())
+    expect(close).toHaveBeenCalledOnce()
+    expect(newProjectDraft).toHaveBeenCalledWith({ contextPicker: 'fixture-issues' })
+  }
+})

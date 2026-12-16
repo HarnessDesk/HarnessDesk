@@ -31,6 +31,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  sessionStorage.clear()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -86,7 +87,7 @@ const RESOLVED = {
 
 const queue = vi.fn(async (_content: unknown, _key?: unknown) => true)
 const notice = vi.fn()
-const request = vi.fn(async () => RESOLVED)
+const request = vi.fn(async (): Promise<unknown> => RESOLVED)
 
 const mount = (imageInput: boolean, activeRuntime?: string, contributions: readonly CapabilityContribution[] = [SHOT]): void => {
   const runtime = {
@@ -183,7 +184,7 @@ const send = async (): Promise<void> => {
 beforeEach(() => {
   queue.mockClear()
   notice.mockClear()
-  request.mockClear()
+  request.mockReset()
 })
 
 describe('a chip that resolves to an image', () => {
@@ -312,4 +313,122 @@ describe('a composer in a pane of its own', () => {
     const [, params] = request.mock.lastCall as unknown as [string, Record<string, unknown>]
     expect(params['sessionId']).toBeUndefined()
   })
+})
+
+const PICKER = {
+  ...ISSUE, chip: { ...ISSUE.chip, prompt: 'Enter a reference', suggests: true },
+} as const
+const PICKED = { ref: 'https://example.test/acme/widgets/issues/42', title: '#42 \x1b[31mFix <b>drawer</b>', detail: 'Issue' }
+const PAUSE = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+const pickerInput = () => document.querySelector<HTMLInputElement>('input[placeholder="Enter a reference"]')!
+const changePicker = (value: string) => act(() => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pickerInput(), value)
+  pickerInput().dispatchEvent(new Event('input', { bubbles: true }))
+})
+const pickerKey = (key: string) => act(() => {
+  pickerInput().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+})
+const openPicker = () => {
+  click(container.querySelector('button[title="Add"]'))
+  click([...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.includes('Git issue')))
+}
+
+it('picks the current search result with the keyboard and drops a late answer', async () => {
+  let deliver!: (rows: unknown) => void
+  request.mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
+  request.mockResolvedValueOnce([PICKED])
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  expect(request).toHaveBeenCalledWith('context/suggest', expect.objectContaining({ id: 'ctx-issue', query: '', sessionId: 's1' }))
+  changePicker('drawer')
+  await PAUSE()
+  await act(async () => { deliver([{ ref: '#9', title: 'Old answer' }]) })
+  expect(document.body.textContent).not.toContain('Old answer')
+  const row = document.querySelector('[role="option"]')!
+  expect(row.textContent).toContain('#42 Fix <b>drawer</b>')
+  expect(row.querySelector('b')).toBeNull()
+  pickerKey('ArrowDown')
+  expect(row.getAttribute('aria-selected')).toBe('true')
+  pickerKey('Enter')
+  expect(container.textContent).toContain('#42 Fix <b>drawer</b>')
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(document.activeElement).toBe(container.querySelector('textarea'))
+  expect(request).not.toHaveBeenCalledWith('context/resolve', expect.anything())
+})
+
+it.each(['failure', 'no match'])('keeps a typed reference usable after %s', async result => {
+  request.mockResolvedValueOnce([])
+  if (result === 'failure') request.mockRejectedValueOnce(new Error('The repository could not be read.'))
+  else request.mockResolvedValueOnce([{ ...PICKED, ref: '#99' }])
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  changePicker('#123')
+  pickerKey('Enter')
+  expect(pickerInput()).not.toBeNull()
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Reading')
+  await PAUSE()
+  expect(container.textContent).toContain('Git issue: #123')
+})
+
+it.each(['Enter', 'Attach'])('waits for the exact number after confirming with %s', async action => {
+  let deliver!: (rows: unknown) => void
+  request.mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  changePicker('#42')
+  if (action === 'Enter') pickerKey('Enter')
+  else {
+    await PAUSE()
+    click([...document.querySelectorAll('button')].find(button => button.textContent === 'Attach'))
+  }
+  expect(pickerInput()).not.toBeNull()
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Reading')
+  if (action === 'Enter') await PAUSE()
+  await act(async () => deliver([{ ...PICKED, ref: '#99' }, PICKED]))
+  expect(container.textContent).toContain('#42 Fix <b>drawer</b>')
+})
+
+it('does not attach an unmatched title with Enter or Attach', async () => {
+  request.mockResolvedValueOnce([]).mockResolvedValueOnce([])
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  changePicker('missing title')
+  await PAUSE()
+  pickerKey('Enter')
+  expect(pickerInput()).not.toBeNull()
+  const attach = [...document.querySelectorAll('button')].find(button => button.textContent === 'Attach')!
+  click(attach)
+  expect(attach.disabled).toBe(true)
+  expect(pickerInput()).not.toBeNull()
+})
+
+it('attaches a direct URL with Attach during debounce', async () => {
+  const ref = 'https://github.com/acme/widgets/pull/51'
+  request.mockRejectedValueOnce(new Error('The repository could not be read.'))
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  changePicker(ref)
+  click([...document.querySelectorAll('button')].find(button => button.textContent === 'Attach'))
+  expect(container.textContent).toContain(`Git issue: ${ref}`)
+  expect(pickerInput()).toBeNull()
+})
+
+it('distinguishes an empty repository from an unmatched search and closes on Escape', async () => {
+  request.mockResolvedValueOnce([]).mockResolvedValueOnce([])
+  mount(true, undefined, [PICKER])
+  openPicker()
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Reading')
+  await PAUSE()
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('No open issues or pull requests.')
+  changePicker('drawer')
+  await PAUSE()
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('No matches.')
+  pickerKey('Escape')
+  expect(pickerInput()).toBeNull()
+  expect(container.textContent).not.toContain('Git issue: drawer')
 })

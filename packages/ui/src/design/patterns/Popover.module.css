@@ -51,6 +51,12 @@
    popup plate; the plate's scroll clipping must not contain its flyouts. */
 .panel { position: static; }
 
+.panel[data-limit='dialog-list'] {
+  width: 100%;
+  max-width: 100%;
+  max-height: calc(var(--hd-dialog-max-height) / 2);
+}
+
 /* An inline typing picker floats above its composer's containing block. */
 .panel[data-limit='trigger']:not([data-anchor]) {
   position: absolute; /* desk: AUDIT-owner-1 S17 moves menu rows and plates into shared popup primitives; the inline typing picker keeps its composer anchor. */

@@ -3,6 +3,7 @@ import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protoco
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
+  ContextSuggestion,
   DecideFindingInput,
   PluginPermissions,
   EditorEdit,
@@ -245,6 +246,10 @@ export interface PluginHostMethods {
     params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly ref?: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly label: string; readonly text: string } | null
   }
+  'context/suggest': {
+    params: { readonly computerInvocations?: Readonly<Record<string, string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly forgeLease?: string; readonly id: string; readonly query: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    result: readonly ContextSuggestion[] | null
+  }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
     params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }
@@ -418,26 +423,26 @@ export interface ChildToHostMethods {
    * someone else got first, a conflict — come back as sentences; only
    * transport and programming errors throw.
    */
-  'forge/push': { params: { readonly scope: TeamCallScope; readonly args: ForgePush }; result: ForgeWriteResult }
-  'forge/create': { params: { readonly scope: TeamCallScope; readonly args: ForgeCreate }; result: ForgeWriteResult }
-  'forge/update': { params: { readonly scope: TeamCallScope; readonly args: ForgeUpdate }; result: ForgeWriteResult }
-  'forge/merge': { params: { readonly scope: TeamCallScope; readonly args: ForgeMerge }; result: ForgeWriteResult }
-  'forge/review': { params: { readonly scope: TeamCallScope; readonly args: ForgeReview }; result: ForgeWriteResult }
-  'forge/comment': { params: { readonly scope: TeamCallScope; readonly args: ForgeComment }; result: ForgeWriteResult }
-  'forge/associatedPullRequest': { params: { readonly scope: TeamCallScope; readonly args: Record<string, never> }; result: ForgeAssociatedPullRequest }
-  'forge/repository': { params: { readonly scope: TeamCallScope; readonly args: Record<string, never> }; result: string | null }
-  'forge/record': { params: { readonly scope: TeamCallScope; readonly args: ForgeRecordQuery }; result: readonly ForgeGitEntry[] }
-  'forge/attribute': { params: { readonly scope: TeamCallScope; readonly args: ForgeAttribute }; result: ForgeRequester | 'outside' }
-  'forge/reviewThreads': { params: { readonly scope: TeamCallScope; readonly args: ForgeThreadsQuery }; result: ForgeReviewThreads }
-  'forge/settleThread': { params: { readonly scope: TeamCallScope; readonly args: ForgeThreadSettle }; result: ForgeThreadSettled }
-  'forge/seat': { params: { readonly scope: TeamCallScope }; result: ForgeSeatInfo | null }
-  'forge/identity': { params: { readonly scope: TeamCallScope }; result: ForgeIdentityInfo }
+  'forge/push': { params: { readonly scope: ForgeCallScope; readonly args: ForgePush }; result: ForgeWriteResult }
+  'forge/create': { params: { readonly scope: ForgeCallScope; readonly args: ForgeCreate }; result: ForgeWriteResult }
+  'forge/update': { params: { readonly scope: ForgeCallScope; readonly args: ForgeUpdate }; result: ForgeWriteResult }
+  'forge/merge': { params: { readonly scope: ForgeCallScope; readonly args: ForgeMerge }; result: ForgeWriteResult }
+  'forge/review': { params: { readonly scope: ForgeCallScope; readonly args: ForgeReview }; result: ForgeWriteResult }
+  'forge/comment': { params: { readonly scope: ForgeCallScope; readonly args: ForgeComment }; result: ForgeWriteResult }
+  'forge/associatedPullRequest': { params: { readonly scope: ForgeCallScope; readonly args: Record<string, never> }; result: ForgeAssociatedPullRequest }
+  'forge/repository': { params: { readonly scope: ForgeCallScope; readonly args: Record<string, never> }; result: string | null }
+  'forge/record': { params: { readonly scope: ForgeCallScope; readonly args: ForgeRecordQuery }; result: readonly ForgeGitEntry[] }
+  'forge/attribute': { params: { readonly scope: ForgeCallScope; readonly args: ForgeAttribute }; result: ForgeRequester | 'outside' }
+  'forge/reviewThreads': { params: { readonly scope: ForgeCallScope; readonly args: ForgeThreadsQuery }; result: ForgeReviewThreads }
+  'forge/settleThread': { params: { readonly scope: ForgeCallScope; readonly args: ForgeThreadSettle }; result: ForgeThreadSettled }
+  'forge/seat': { params: { readonly scope: ForgeCallScope }; result: ForgeSeatInfo | null }
+  'forge/identity': { params: { readonly scope: ForgeCallScope }; result: ForgeIdentityInfo }
   'forge/publish': {
-    params: { readonly scope: TeamCallScope; readonly reference: ForgeReference }
+    params: { readonly scope: ForgeCallScope; readonly reference: ForgeReference }
     result: null
   }
   'forge/publicationAllowed': {
-    params: { readonly scope: TeamCallScope }
+    params: { readonly scope: ForgeCallScope }
     result: { readonly ok: true } | { readonly ok: false; readonly reason: string }
   }
   /**
@@ -582,6 +587,11 @@ export interface TeamCallScope {
   readonly sessionId?: string
   readonly plugin?: string
   readonly invocation?: string
+}
+
+interface ForgeCallScope extends TeamCallScope {
+  /** Parent-issued for one suggestion invocation. */
+  readonly forgeLease?: string
 }
 
 /** The forge plane's answers, as they cross the child boundary. */

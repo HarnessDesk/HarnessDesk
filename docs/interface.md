@@ -1685,6 +1685,19 @@ Escape, Tab or a click outside leave it on the picker.
   conversation in a worktree with a **worktree** chip beside its folder.
 - **+** attaches images, adds files (@), opens slash commands (/), attaches
   plugin context providers, or changes the project folder.
+- **Issue or pull request** under **+** lists open items for the draft’s
+  project or the conversation’s checkout, newest activity first. Once the
+  checkout is verified, the picker uses the pinned repository or the checkout’s
+  GitHub origin. Search by title or number and
+  use the arrow keys to move through rows. Enter and **Attach** wait for a
+  number’s lookup and use its title and full reference when there is an exact
+  match. If there is no match or the lookup fails, the chip keeps the number
+  you typed. A URL attaches immediately.
+  **Start from an issue or pull request…** in the command palette opens the
+  picker in a new conversation draft. Starting from a linked worktree opens the
+  draft in the main checkout and keeps its existing words. Picking a row adds
+  its reference chip and offers an editable message if the draft has no words. Send reads the
+  reference and starts the conversation in the place shown under **Work in**.
 - **Chips** ride above the textarea and resolve at send: files, images, skills,
   a referenced conversation, a hand-off packet, a plugin's context provider. A
   chip that *fails* to resolve stops the send rather than letting a message go

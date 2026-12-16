@@ -3,6 +3,7 @@ import {
   scopeApplies,
   type CapabilityContribution,
   type ContextImage,
+  type ContextSuggestion,
   type ContributionId,
   type ContributionKind,
   type ExtensionEvent,
@@ -48,6 +49,8 @@ export type ContextResolution = string | { readonly text?: string; readonly imag
 
 export type ContextResolver = (scope: ScopeQuery, ref?: string) => Promise<ContextResolution> | ContextResolution
 
+export type ContextSuggester = (scope: ScopeQuery, query: string) => Promise<readonly ContextSuggestion[]> | readonly ContextSuggestion[]
+
 export type CommandHandler = (argument: string, scope: ScopeQuery) => Promise<void> | void
 
 /**
@@ -66,6 +69,7 @@ interface Entry {
   readonly executor?: ToolExecutor
   readonly hook?: HookHandler
   readonly resolver?: ContextResolver
+  readonly suggest?: ContextSuggester
   readonly command?: CommandHandler
 }
 

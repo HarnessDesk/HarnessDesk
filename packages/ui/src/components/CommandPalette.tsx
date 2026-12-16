@@ -22,7 +22,8 @@ import { sessionKey, type FileMatch, type SessionSummary, type TranscriptHit } f
 
 import { runtimeLabel } from '../lib/accounts'
 import { workspaceForActions } from '../lib/chats'
-import { projectGroupRootOf } from '../lib/projects'
+import { newSessionRootOf, projectGroupRootOf } from '../lib/projects'
+import { contributionsHere, scopeHere } from '../lib/contributions'
 import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
 import { extractHit, highlightAll, type HighlightSpan } from '../lib/search-highlight'
@@ -50,6 +51,7 @@ import {
   FilterIcon,
   FolderOpenIcon,
   LibraryIcon,
+  IssueIcon,
   ModelIcon,
   PluginIcon,
   PlusIcon,
@@ -376,6 +378,10 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     const skillsLabel = snapshot.runtimes.find((one) => one.id === snapshot.activeRuntime)?.presentation.skillsLabel ?? null
     const close = host.close
     const workspace = workspaceForActions(snapshot)
+    const issueProvider = workspace && contributionsHere(snapshot.contributions, {
+      ...scopeHere({ ...snapshot, activeRuntime: snapshot.defaultRuntime ?? snapshot.activeRuntime }, null),
+      workspaceRoot: newSessionRootOf(workspace, workspace.path),
+    }).find(entry => entry.kind === 'context' && entry.chip?.icon === 'issue' && entry.chip.suggests)
     const inFront = snapshot.activeSessionKey ? snapshot.sessions.get(snapshot.activeSessionKey) : undefined
     const here = inFront ? snapshot.worktrees.find((entry) => entry.managed && !entry.isMain && entry.path === inFront.cwd) : undefined
     const mergeBack = mergeBackOffer(snapshot.activeSessionKey)
@@ -391,6 +397,16 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           store.newProjectDraft()
         },
       },
+      ...(issueProvider ? [{
+        id: 'new-from-issue',
+        group: 'Actions',
+        label: 'Start from an issue or pull request…',
+        icon: <IssueIcon size={14} />,
+        run: () => {
+          close()
+          store.newProjectDraft({ contextPicker: issueProvider.id })
+        },
+      } satisfies Entry] : []),
       {
         id: 'worktree',
         group: 'Actions',

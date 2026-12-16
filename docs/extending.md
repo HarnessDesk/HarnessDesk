@@ -446,6 +446,18 @@ ctx.context.register({
 - `prompt` means the provider needs a reference; the composer asks for it
   inline. `match` is a regular expression over pasted text: a pasted GitHub
   URL becomes a chip instead of a line of text, the way Codex treats one.
+- A chip provider can also register `suggest(scope, query)`. The host
+  advertises this with `chip.suggests` and dispatches `context/suggest { id,
+  query, runtime?, sessionId?, workspaceRoot? }` under the provider’s existing
+  permissions. A draft supplies the project it shows. The host verifies that
+  project against its open workspaces or uses the addressed conversation’s own
+  admitted checkout. A blank query asks for the initial list. Return
+  rows with `ref` and `title`, plus optional `detail` and `state` text. The
+  host returns at most 30 distinct references, discards references longer
+  than 1,024 characters, and caps titles at 300, details at 200 and states
+  at 40. Queries are capped at 300 characters. The reference is passed to
+  `resolve` only on Send. Return an empty list when there are no matches and
+  throw a short reason when the list cannot be read.
 - **Nothing to add is not a failure.** A provider with nothing for *this*
   conversation — `Last test run` in a draft that has run nothing — resolves to
   an empty string. The composer leaves the chip off the message and names what

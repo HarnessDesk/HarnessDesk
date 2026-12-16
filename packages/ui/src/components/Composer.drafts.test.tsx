@@ -2,13 +2,15 @@ import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { deskContextContent, itemId, runtimeId, sessionId, sessionKey, turnId, wrapContext, type RuntimeInfo, type Session, type SessionKey, type UserContent } from '@harnessdesk/protocol'
+import { contributionId, pluginInstanceId, deskContextContent, itemId, runtimeId, sessionId, sessionKey, turnId, wrapContext, type ContextSuggestion, type RuntimeInfo, type Session, type SessionKey, type UserContent } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
-import { draftsOf, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
-import { panes, sessionOf } from '../state/layout'
-import { focusedMount } from '../state/workbench'
+import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { only, panes, sessionOf } from '../state/layout'
+import { emptyWorkbench, focusedMount } from '../state/workbench'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
+import { destinationOf, visitDestination } from '../state/destinations'
+import { CommandPalette } from './CommandPalette'
 import { Composer } from './Composer'
 import { RoomMessagesHeld } from './RoomMessaging'
 
@@ -706,5 +708,185 @@ describe('folderless drafts (#1727)', () => {
     await act(async () => settle(false))
     drawNewSessionDraft()
     restoreMessage('Keep this task')
+  })
+})
+
+it.each([
+  ['', 'issues', 'Issue', 'Work on this issue.'],
+  ['', 'pull', 'Pull request', 'Review this pull request.'],
+  ['Use these exact words', 'issues', 'Issue', 'Use these exact words'],
+])('picking a reference from the palette drafts editable text and does not send (%s, %s)', async (written, path, detail, expected) => {
+  const pane = currentSnapshot.layout.focused
+  currentSnapshot = {
+    ...currentSnapshot,
+    contributions: [{
+      kind: 'context', id: contributionId('issue-picker'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
+      form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Find a reference', suggests: true },
+    }],
+    draftIds: new Map([[pane, 1]]),
+    draftContextPicker: { draftId: 1, id: 'issue-picker' },
+  }
+  const request = vi.mocked(store.transport.request)
+  request.mockResolvedValueOnce([] as never)
+  request.mockResolvedValueOnce([{ ref: `https://example.test/acme/widgets/${path}/42`, title: '#42 Fix the drawer', detail }] as never)
+  Object.assign(store, { clearDraftContextPicker: vi.fn() })
+  draftsOf(store).setLive(NEW_SESSION_DRAFT_KEY, { text: written, attachments: [] })
+  drawNewSessionDraft()
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="Find a reference"]')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '#42')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+  const row = document.querySelector<HTMLElement>('[role="option"]')
+  expect(row?.textContent).toContain('#42 Fix the drawer')
+  act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(textarea().value).toBe(expected)
+  expect(container.textContent).toContain('#42 Fix the drawer')
+  expect(store.queue).not.toHaveBeenCalled()
+  expect(request.mock.calls.some(([method]) => method === 'context/resolve' || method === 'session/create')).toBe(false)
+  request.mockResolvedValueOnce({ label: 'Issues', text: 'The drawer closes too soon.' } as never)
+  vi.mocked(store.queue).mockResolvedValueOnce(true)
+  await act(async () => textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(request).toHaveBeenCalledWith('context/resolve', expect.objectContaining({ ref: `https://example.test/acme/widgets/${path}/42` }))
+  const sent = vi.mocked(store.queue).mock.calls[0]?.[0]
+  expect(sent).toEqual(expect.arrayContaining([
+    { type: 'text', text: expected },
+    expect.objectContaining({ type: 'text', text: expect.stringContaining('The drawer closes too soon.') }),
+  ]))
+})
+
+it.each(['new draft', 'linked conversation'])('starts from the real palette without losing draft words when showing a %s', async from => {
+  store = new AppStore('ws://localhost:0/')
+  const project = { path: '/w', name: 'Project', lastOpenedAt: 1 }
+  const linked = { path: '/linked', name: 'Linked', lastOpenedAt: 2, repo: { root: project.path, worktree: true } }
+  const mainLayout = emptyWorkbench()
+  const mainView = { kind: 'conversation', session: one } as const
+  const savedLayout = { ...mainLayout, main: only(mainLayout.main, mainView), navigation: visitDestination(mainLayout.navigation, destinationOf(mainView)) }
+  const linkedView = { kind: 'conversation', session: two } as const
+  const linkedLayout = { ...mainLayout, main: only(mainLayout.main, linkedView), navigation: visitDestination(mainLayout.navigation, destinationOf(linkedView)) }
+  const selected = { ref: 'https://github.com/acme/widgets/issues/42', title: '#42 Fix the drawer', detail: 'Issue' }
+  let finishRecent!: (workspaces: readonly unknown[]) => void
+  const recent = new Promise(resolve => { finishRecent = resolve })
+  let switchingFromPalette = false
+  const requests = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params?: { path: string; sessionId: string }) => {
+    if (method === 'app/state/get') return { layouts: {
+      [project.path]: savedLayout, ...(from === 'linked conversation' ? { [linked.path]: linkedLayout } : {}),
+    } }
+    if (method === 'workspace/open') return params?.path === project.path ? project : linked
+    if (method === 'workspace/recent') return switchingFromPalette ? recent : [project, linked]
+    if (method === 'session/read' || method === 'session/resume') {
+      if (switchingFromPalette && params?.sessionId === 's-1') throw new Error('The saved conversation could not load.')
+      return params?.sessionId === 's-2' ? { ...session('s-2'), cwd: linked.path } : session('s-1')
+    }
+    if (method === 'context/suggest') return [selected]
+    return []
+  }) as never)
+  Object.assign(store.getSnapshot(), {
+    workspace: project, workspaces: [project, linked], runtimes: [runtime], activeRuntime: runtime.id, health: snapshot.health,
+    sessions: new Map([[one, session('s-1')], [two, { ...session('s-2'), cwd: linked.path }]]),
+    contributions: [{
+      kind: 'context', id: contributionId('issue-picker'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
+      form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Find a reference', suggests: true },
+    }],
+  })
+  await store.loadPreferences()
+  expect(sessionOf(panes(store.getSnapshot().layout.root)[0]!)).toBe(one)
+  await store.openWorkspace(linked.path)
+  expect(store.getSnapshot().workspace?.path).toBe(linked.path)
+  store.drafts.setLive(one, { text: 'Words in the saved conversation', attachments: [] })
+  if (from === 'linked conversation') {
+    expect(sessionOf(panes(store.getSnapshot().layout.root)[0]!)).toBe(two)
+    store.drafts.setLive(two, { text: 'Words in the linked conversation', attachments: [] })
+    store.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: 'Words in the new draft', attachments: [] })
+  }
+  const shown: (SessionKey | null)[] = []
+  const unsubscribe = store.subscribe(() => { shown.push(sessionOf(panes(store.getSnapshot().layout.root)[0]!)) })
+  const LiveComposer = () => {
+    const state = useSnapshot()
+    const pane = panes(state.layout.root)[0]!
+    return <PaneProvider scope={{ paneId: pane.id, view: pane.view, sessionKey: sessionOf(pane) }}>
+      <Composer onChooseProject={() => {}} />
+    </PaneProvider>
+  }
+  const close = vi.fn()
+  const host = { close, chooseFolder: () => {}, openSettings: () => {}, openUsage: () => {}, openAgents: () => {}, openFrontDoor: () => {} }
+  act(() => root.render(<StoreProvider store={store}><LiveComposer /><CommandPalette host={host} /></StoreProvider>))
+  if (from === 'new draft') type('Words in the new draft')
+  const action = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find(node => node.textContent?.includes('Start from an issue or pull request'))!
+  switchingFromPalette = true
+  await act(async () => {
+    action.click()
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  })
+  expect(close).toHaveBeenCalledOnce()
+  expect(store.getSnapshot().workspace?.path).toBe(project.path)
+  const selectedAtDestination = textarea().value
+  await act(async () => finishRecent([project, linked]))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)) })
+  expect(requests).toHaveBeenCalledWith('context/suggest', expect.objectContaining({ workspaceRoot: project.path }))
+  const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes(selected.title))!
+  act(() => row.click())
+  expect(textarea().value).toBe('Words in the new draft')
+  expect(store.drafts.live(one)?.text).toBe('Words in the saved conversation')
+  if (from === 'linked conversation') expect(store.drafts.live(two)?.text).toBe('Words in the linked conversation')
+  expect(selectedAtDestination).toBe('Words in the new draft')
+  expect(shown).not.toContain(one)
+  expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)?.attachments).toEqual([
+    expect.objectContaining({ kind: 'context', ref: selected.ref, name: selected.title }),
+  ])
+  expect(requests.mock.calls.some(([method]) => method === 'session/create' || method === 'context/resolve')).toBe(false)
+  unsubscribe()
+})
+
+it('discards the open reference picker and its pending read on a conversation switch', async () => {
+  currentSnapshot = {
+    ...currentSnapshot,
+    contributions: [{
+      kind: 'context', id: contributionId('reference-list'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
+      form: 'resource', label: 'References', chip: { suggests: true, prompt: 'Find a reference' },
+    }],
+  }
+  let finish!: (rows: readonly ContextSuggestion[]) => void
+  const request = vi.mocked(store.transport.request)
+  request.mockImplementationOnce(() => new Promise<readonly ContextSuggestion[]>(resolve => { finish = resolve }))
+  draw(one)
+  act(() => container.querySelector<HTMLButtonElement>('button[title="Add"]')!.click())
+  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(row => row.textContent?.includes('References'))!
+  act(() => item.click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+  expect(request).toHaveBeenCalledWith('context/suggest', expect.objectContaining({ sessionId: 's-1' }))
+  draw(two)
+  await act(async () => finish([{ ref: '#7', title: 'A result for the previous conversation' }]))
+  expect(document.querySelector('[role="combobox"][placeholder="Find a reference"]')).toBeNull()
+  expect(document.body.textContent).not.toContain('A result for the previous conversation')
+})
+
+it.each([
+  [{ kind: 'existing', path: '/linked', branch: 'fixture' }, '/linked'],
+  [{ kind: 'chats' }, undefined],
+] as const)('binds a draft picker to the place shown for %s', async (draftPlace, workspaceRoot) => {
+  const pane = currentSnapshot.layout.focused
+  currentSnapshot = {
+    ...currentSnapshot, draftPlace,
+    contributions: [{
+      kind: 'context', id: contributionId('reference-list'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
+      form: 'resource', label: 'References', chip: { suggests: true, prompt: 'Find a reference' },
+    }],
+    draftIds: new Map([[pane, 1]]),
+    draftContextPicker: { draftId: 1, id: 'reference-list' },
+  }
+  const request = vi.mocked(store.transport.request)
+  request.mockResolvedValueOnce([])
+  Object.assign(store, { clearDraftContextPicker: vi.fn() })
+  drawNewSessionDraft()
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+  const [, params] = request.mock.calls.find(([method]) => method === 'context/suggest')!
+  expect(params).toEqual({
+    id: 'reference-list', runtime: runtime.id, query: '', ...(workspaceRoot ? { workspaceRoot } : {}),
   })
 })

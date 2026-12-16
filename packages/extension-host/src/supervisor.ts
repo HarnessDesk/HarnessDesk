@@ -93,6 +93,7 @@ import {
   type PluginInstanceId,
   type CapabilityContribution,
   type ContextImage,
+  type ContextSuggestion,
   type ContributionId,
   type ContributionKind,
   type EditorEdit,
@@ -318,6 +319,7 @@ export class PluginHostProcess {
   /** Resolutions the process has not been told yet. */
   #unresolved: Record<string, { from: string; to: string }> = {}
   readonly #forgeLifetimes = new Map<string, Set<ForgeLease>>()
+  readonly #suggestionForgeLeases = new Map<string, ForgeLease>()
   #crashes = 0
   #browser: BrowserSettingsWire | null = null
   #startedAt = 0
@@ -990,26 +992,40 @@ export class PluginHostProcess {
         // is the one thing the parent knows about which plugin is speaking:
         // without it, any plugin in the shared child could read the forge
         // login by writing the frame itself. See the team block below.
-        const scope = (params['scope'] ?? {}) as ForgeScope
-        if (!this.#armedFor(scope, 'forge')) {
+        const scope = (params['scope'] ?? {}) as ForgeScope & { readonly forgeLease?: unknown }
+        const plugin = this.#plugins.find(entry => String(entry.instanceId) === scope.plugin)
+        const grant = plugin?.permissions.forge
+        const token = scope.forgeLease
+        const suggestion = typeof token === 'string' ? this.#suggestionForgeLeases.get(token) : undefined
+        if (token !== undefined && (!suggestion || !plugin?.enabled || !(grant === true || grant && (grant.publish || grant.write)) ||
+            suggestion.scope.plugin !== scope.plugin || suggestion.scope.runtime !== scope.runtime ||
+            suggestion.scope.sessionId !== scope.sessionId || suggestion.controller.signal.aborted)) {
+          refuse('This forge call does not belong to a live suggestion.')
+          return
+        }
+        if (!suggestion && !this.#armedFor(scope, 'forge')) {
           refuse(
             'Refused: this forge call does not ride a live invocation the host dispatched to this plugin for that conversation, so it cannot be attributed. Forge verbs work only while a tool call, context resolution, or command for that conversation — dispatched to this plugin, which must be granted `forge` — is in flight.',
           )
           return
         }
         const verb = request.method.slice(6) as ForgeVerb
+        if (suggestion && !scope.sessionId && verb !== 'repository') {
+          refuse('A draft suggestion can only look up its repository.')
+          return
+        }
+        const key = teamScopeKey(scope.runtime!, scope.sessionId!, scope.plugin!)
+        const live = this.#forgeLifetimes.get(key)
+        // A legacy call has no token. The arming count includes suggestions,
+        // even though only their own token can select their lifetime.
+        const lease = suggestion ?? (this.#teamScopes.get(key) === 1 && live?.size === 1 ? live.values().next().value : undefined)
+        if (!lease) { refuse('This forge call has no unambiguous live invocation.'); return }
         if (['push', 'create', 'update', 'merge', 'review', 'comment', 'record', 'attribute', 'repository', 'associatedPullRequest', 'reviewThreads', 'settleThread'].includes(verb)) {
-          const plugin = this.#plugins.find(entry => String(entry.instanceId) === scope.plugin)
-          const grant = plugin?.permissions.forge
           if (!FORGE_READS.includes(verb) && !(typeof grant === 'object' && grant.write === true)) {
             refuse('Permission denied: forge.write'); return
           }
           validateForgeArgs(verb, params['args'])
           // The parent stamps the actor, turn and lifetime; none is a child's claim.
-          const leases = this.#forgeLifetimes.get(teamScopeKey(scope.runtime!, scope.sessionId!, scope.plugin!))
-          if (leases?.size !== 1) { refuse('This forge call has no unambiguous live invocation.'); return }
-          const lease = leases.values().next().value
-          if (!lease) { refuse('This forge call has no live invocation.'); return }
           if (!FORGE_READS.includes(verb) && lease.scope.actor === 'context') {
             refuse('Context resolution cannot write to the forge.'); return
           }
@@ -1040,10 +1056,7 @@ export class PluginHostProcess {
         }
         // The rest answer for the invocation the parent dispatched, too: its
         // actor and turn come from the host's lease, never from the frame.
-        const live = this.#forgeLifetimes.get(teamScopeKey(scope.runtime!, scope.sessionId!, scope.plugin!))
-        const held = live?.size === 1 ? live.values().next().value : undefined
-        if (!held) { refuse('This forge call has no unambiguous live invocation.'); return }
-        const leased: ForgeScope = { ...held.scope, plugin: scope.plugin }
+        const leased: ForgeScope = { ...lease.scope, plugin: scope.plugin }
         switch (request.method) {
           case 'forge/identity': {
             reply({ response: request.request, result: await plane.identity(leased) })
@@ -1068,7 +1081,7 @@ export class PluginHostProcess {
               )
               return
             }
-            if (held.scope.actor === 'context') { refuse('Context resolution cannot publish to the transcript.'); return }
+            if (lease.scope.actor === 'context') { refuse('Context resolution cannot publish to the transcript.'); return }
             await plane.publish(reference, leased)
             reply({ response: request.request, result: null })
             return
@@ -1663,6 +1676,11 @@ export class PluginHostProcess {
     params: PluginHostMethods[M]['params'],
   ): Promise<PluginHostMethods[M]['result']> {
     await this.ensure()
+    const suggestion = method === 'context/suggest'
+      ? params as PluginHostMethods['context/suggest']['params'] : undefined
+    const suggestionOwner = () => suggestion && this.#suggestionOwner(this.#namespaced(suggestion.id), suggestion.scope)
+    const suggesting = suggestionOwner()
+    if (suggestion && !suggesting) return null as PluginHostMethods[M]['result']
     const iosOwners = this.#capabilityOwnersFor(method, params, 'ios')
     const computerOwners=this.#capabilityOwnersFor(method,params,'computer')
     let computerInvocation:ComputerInvocation|undefined
@@ -1670,12 +1688,13 @@ export class PluginHostProcess {
     const computerGranted=computerOwners.length>0 && computerInvocation!==undefined && await this.#computerGranted()
     const computerInvocations:Record<string,string>={}
     const computerController=new AbortController()
-    const computerCancel=()=>computerController.abort()
-    computerInvocation?.signal?.addEventListener('abort',computerCancel,{once:true})
-    if(computerInvocation?.signal?.aborted)computerController.abort()
     const current = this.#iosState()
     // Withhold simulator authority without preventing the invocation itself.
     const iosGranted = iosOwners.length > 0 && await this.#iosGranted() && current()
+    if (suggestion && !suggestionOwner()) return null as PluginHostMethods[M]['result']
+    const computerCancel=()=>computerController.abort()
+    computerInvocation?.signal?.addEventListener('abort',computerCancel,{once:true})
+    if(computerInvocation?.signal?.aborted)computerController.abort()
     let browserInvocation: string | undefined
     const iosInvocations: Record<string, IosInvocationAuthority> = {}
     const iosController = new AbortController()
@@ -1707,7 +1726,7 @@ export class PluginHostProcess {
         const { browser: _browser, ...plain } = params as PluginHostMethods['tool/invoke']['params']
         params = plain as PluginHostMethods[M]['params']
       }
-    } else if (method === 'command/run' || method === 'context/resolve' || method === 'context/resolveOne') {
+    } else if (method === 'command/run' || method === 'context/resolve' || method === 'context/resolveOne' || method === 'context/suggest') {
       // A command or a context read places pages too. The process holds one
       // plugin, so the identity is that plugin's, for this call only.
       const input = params as { readonly browser?: { readonly profile: string } }
@@ -1721,7 +1740,7 @@ export class PluginHostProcess {
         params = plain as PluginHostMethods[M]['params']
       }
     }
-    if (['tool/invoke','command/run','context/resolve','context/resolveOne','hooks/run','hooks/runOne'].includes(method)) {
+    if (['tool/invoke','command/run','context/resolve','context/resolveOne','context/suggest','hooks/run','hooks/runOne'].includes(method)) {
       for (const owner of iosOwners) {
         if (!iosGranted) {
           iosInvocations[this.#reportedInstanceId ?? String(owner.instanceId)] = { refused: IOS_NOT_GRANTED }
@@ -1748,13 +1767,19 @@ export class PluginHostProcess {
       const state = params as PluginHostMethods['workspace/set']['params']
       this.#capabilities?.setWorkspace({ root: state.root, branch: state.branch, ...(state.admitted ? { admitted: state.admitted } : {}) })
     }
-    const armKeys = this.#armedScopesFor(method, params)
+    const armKeys = this.#armedScopesFor(method, params, suggesting)
     const controller = new AbortController()
     const inputScope = (params as { scope?: ScopeQuery; query?: ScopeQuery }).scope ?? (params as { query?: ScopeQuery }).query ?? {}
     const lifetime: ForgeLease = { controller, resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
-      scope: { ...inputScope, actor: method === 'command/run' ? 'human' : method.startsWith('context/') ? 'context' : 'agent' } }
+      scope: { ...inputScope, ...(suggesting ? { plugin: String(suggesting.instanceId) } : {}),
+        actor: method === 'command/run' ? 'human' : method.startsWith('context/') ? 'context' : 'agent' } }
+    const forgeLease = suggesting ? randomUUID() : undefined
+    if (forgeLease) {
+      this.#suggestionForgeLeases.set(forgeLease, lifetime)
+      params = { ...params, forgeLease } as PluginHostMethods[M]['params']
+    }
     if (browserInvocation) this.#browserHolds.set(browserInvocation, () => lifetime.hold())
-    for (const key of armKeys) {
+    for (const key of suggesting ? [] : armKeys) {
       const lifetimes = this.#forgeLifetimes.get(key) ?? new Set<ForgeLease>()
       lifetimes.add(lifetime); this.#forgeLifetimes.set(key, lifetimes)
     }
@@ -1777,6 +1802,7 @@ export class PluginHostProcess {
         this.#agentBrowserLeases.delete(browserInvocation)
       }
       controller.abort()
+      if (forgeLease) this.#suggestionForgeLeases.delete(forgeLease)
       for (const key of armKeys) {
         const lifetimes = this.#forgeLifetimes.get(key)
         lifetimes?.delete(lifetime)
@@ -1814,11 +1840,20 @@ export class PluginHostProcess {
     const scope = (method === 'context/resolve' ? params['query'] : method === 'hooks/run' || method === 'hooks/runOne' ? hook?.scope : params['scope']) as ScopeQuery ?? {}
     return this.#plugins.filter(plugin => plugin.enabled && plugin.permissions[permission] && plugin.contributions.some(entry => {
       if (!scopeApplies(entry.scope, scope)) return false
-      if (method === 'tool/invoke' || method === 'context/resolveOne' || method === 'hooks/runOne') return entry.id === this.#namespaced(params['id'] as string)
+      if (method === 'tool/invoke' || method === 'context/resolveOne' || method === 'context/suggest' || method === 'hooks/runOne') return entry.id === this.#namespaced(params['id'] as string)
       if (method === 'command/run') return entry.kind === 'command' && entry.name === params['name']
       if (method === 'context/resolve') return entry.kind === 'context' && !entry.chip
       return method === 'hooks/run' && entry.kind === 'hook' && entry.event === hook?.event && (!entry.match || typeof hook.toolName === 'string' && entry.match.includes(hook.toolName))
     }))
+  }
+
+  canSuggest(id: ContributionId, scope: ScopeQuery): boolean {
+    return this.#suggestionOwner(id, scope) !== undefined
+  }
+
+  #suggestionOwner(id: string, scope: ScopeQuery): PluginInstance | undefined {
+    return this.#plugins.find(plugin => plugin.enabled && plugin.contributions.some(entry =>
+      entry.id === id && entry.kind === 'context' && entry.chip?.suggests === true && scopeApplies(entry.scope, scope)))
   }
 
   /**
@@ -1834,7 +1869,7 @@ export class PluginHostProcess {
    * plugin held the grant, which handed the whole shared process a live
    * attribution for as long as that plugin existed.
    */
-  #armedScopesFor(method: PluginHostMethodName, params: unknown): readonly string[] {
+  #armedScopesFor(method: PluginHostMethodName, params: unknown, suggesting?: PluginInstance): readonly string[] {
     const record = params as Record<string, unknown>
     const scoped = (value: unknown): { runtime: string; sessionId: string } | null => {
       const query = value as ScopeQuery | undefined
@@ -1845,7 +1880,10 @@ export class PluginHostProcess {
 
     let scope: { runtime: string; sessionId: string } | null = null
     let owners: readonly string[] = []
-    if (method === 'tool/invoke' || method === 'context/resolveOne') {
+    if (method === 'context/suggest') {
+      scope = scoped(record['scope'])
+      owners = suggesting ? [String(suggesting.instanceId)] : []
+    } else if (method === 'tool/invoke' || method === 'context/resolveOne') {
       scope = scoped(record['scope'])
       const id = typeof record['id'] === 'string' ? record['id'] : null
       owners = this.#ownersOfContribution(id)
@@ -2387,9 +2425,9 @@ export class SupervisedExtensionHost {
     this.#kernel.setShellWorkspaceResolver(resolve)
   }
 
-  async #shellScope(scope: ScopeQuery): Promise<ScopeQuery> {
+  async #shellScope(scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<ScopeQuery> {
     const { workspaceRoot: _hint, enterCheckout: _mode, ...identity } = scope
-    const admitted = await this.#shellWorkspaceResolver(scope)
+    const admitted = verified ?? await this.#shellWorkspaceResolver(scope)
     const workspaceRoot = typeof admitted === 'string' ? admitted : admitted?.root
     const enterCheckout = typeof admitted === 'object' && admitted.enterCheckout
     return Object.freeze(canonicalScopeQuery({ ...identity, ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
@@ -2482,6 +2520,19 @@ export class SupervisedExtensionHost {
     const profile = this.#browserResolver(scope)
     return proc.call('context/resolveOne', {
       id: proc.strip(id), ...(ref === undefined ? {} : { ref }), scope,
+      ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
+    })
+  }
+
+  async suggest(id: ContributionId, query: string, scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<readonly ContextSuggestion[] | null> {
+    if (this.#ownsInProcess(id)) return this.#kernel.suggest(id, query, scope, verified)
+    const proc = this.#processFor(id)
+    if (!proc) return null
+    scope = await this.#shellScope(scope, verified)
+    if (!proc.canSuggest(id, scope)) return null
+    const profile = this.#browserResolver(scope)
+    return await proc.call('context/suggest', {
+      id: proc.strip(id), query, scope,
       ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
     })
   }

@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
-import { ExtensionKernel } from '@harnessdesk/cordis-host'
-import type { HostMethodName, HostToClient, PluginInstance } from '@harnessdesk/protocol'
+import { ExtensionKernel, type HarnessContext } from '@harnessdesk/cordis-host'
+import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
+import { runtimeId, sessionId, type HostMethodName, type HostToClient, type PluginInstance } from '@harnessdesk/protocol'
 import WebSocket from 'ws'
 
 import { Host, Logger, StateStore, serve, type RunningServer } from '../src/index.js'
@@ -307,4 +308,298 @@ test('the browsers offered are ones that can actually be driven', async (t) => {
     assert.match(browser.name, /Chrome|Chromium|Brave|Edge|Arc/)
     assert.ok(browser.path.length > 0)
   }
+})
+
+test('context suggestions use the admitted scope and bound the response', async (t) => {
+  const { pluginMethods } = await import('../src/methods/plugins.js')
+  const root = await mkdtemp(join(tmpdir(), 'hd-suggest-'))
+  const extensions = new ExtensionKernel()
+  t.after(async () => { await extensions.dispose(); await rm(root, { recursive: true, force: true }) })
+  extensions.setWorkspace({ root, branch: null })
+  extensions.setShellWorkspaceResolver(async scope => scope.sessionId === 'admitted' ? { root, enterCheckout: false } : undefined)
+  let received: unknown
+  const provider = {
+    manifest: { id: 'suggest-test', name: 'Reference fixture', version: '1.0.0', permissions: {} },
+    plugin: {
+      name: 'suggest-test', inject: ['context'],
+      apply(ctx: import('@harnessdesk/cordis-host').HarnessContext) {
+        ctx.context.register({
+          label: 'References', scope: { kind: 'workspace', root }, chip: { prompt: 'Reference' }, resolve: () => '',
+          suggest(scope, query) {
+            received = scope
+            if (query === 'fail') throw new Error('The list could not be read.')
+            return [
+              { ref: 'r'.repeat(2000), title: 'Oversized reference' },
+              ...Array.from({ length: 35 }, (_, i) => ({
+                ref: String(i), title: 't'.repeat(2000), detail: 'd'.repeat(2000), state: 's'.repeat(2000),
+              })),
+            ]
+          },
+        })
+      },
+    },
+  } satisfies import('@harnessdesk/cordis-host').HarnessPlugin
+  await extensions.load(provider)
+  await settle()
+  const entry = extensions.list('context', { workspaceRoot: root })[0]!
+  const ctx = { suggestContext: extensions.suggest.bind(extensions) } as unknown as import('../src/methods/context.js').HostContext
+  const suggest = pluginMethods['context/suggest']
+  const params = { id: entry.id, query: '', runtime: runtimeId('fixture'), sessionId: sessionId('admitted'), workspaceRoot: '/untrusted' }
+  const rows = await suggest(ctx, params)
+  assert.equal(rows.length, 30)
+  assert.deepEqual(Object.fromEntries(Object.entries(rows[0]!).map(([key, value]) => [key, value.length])),
+    { ref: 1, title: 300, detail: 200, state: 40 })
+  assert.deepEqual(received, { workspaceRoot: root, runtime: 'fixture', sessionId: 'admitted' })
+  await assert.rejects(suggest(ctx, { ...params, sessionId: sessionId('outside'), workspaceRoot: root }), /no longer available/)
+  await assert.rejects(suggest(ctx, { ...params, query: 'fail' }), /list could not be read/)
+  await extensions.setEnabled('suggest-test', false)
+  await assert.rejects(suggest(ctx, params), /no longer available/)
+})
+
+test('a draft lists references through the open project pin and resolves the pick on request', { skip: process.platform === 'win32' }, async (t) => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdir, symlink } = await import('node:fs/promises')
+  const { delimiter } = await import('node:path')
+  const { setForgeEngine } = await import('@harnessdesk/cordis-host')
+  const { gitPlugin } = await import('@harnessdesk/plugins')
+  const { parseClientMessage } = await import('@harnessdesk/protocol')
+  const { GitGateway } = await import('../src/git-gateway/index.js')
+  const base = await mkdtemp(join(tmpdir(), 'hd-draft-picker-'))
+  const project = join(base, 'project')
+  const decoy = join(base, 'decoy')
+  const calls = join(base, 'calls')
+  const before = process.env['PATH']
+  const state = new StateStore(join(base, 'state.json'))
+  const gateway = new GitGateway({ directory: join(base, 'gateway'), stateDirectory: state.directory })
+  const extensions = new ExtensionKernel()
+  const host = new Host({ state, extensions, gitGateway: gateway, logger: silent })
+  setForgeEngine(host.forgePlane)
+  t.after(async () => {
+    await host.dispose()
+    await extensions.dispose()
+    setForgeEngine(null)
+    process.env['PATH'] = before
+    await rm(base, { recursive: true, force: true })
+  })
+  await mkdir(project)
+  await mkdir(decoy)
+  execFileSync('git', ['init', '-q', project])
+  execFileSync('git', ['-C', project, 'remote', 'add', 'origin', 'git@github.com:acme/upstream.git'])
+  execFileSync('git', ['init', '-q', decoy])
+  const agent = new FakeRuntime()
+  host.register(agent)
+  const writeAs = { kind: 'person', id: 'person' } as const
+  await gateway.pins.pin(project, 'acme/widgets', writeAs)
+  await gateway.pins.pin(decoy, 'acme/decoy', writeAs)
+  await writeFile(join(base, 'gh'), [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> '${calls}'`,
+    'case "$1 $2 $3" in',
+    `  "api repos/acme/widgets/issues --hostname") printf '%s' '[{"number":42,"title":"Fix the drawer","state":"open","updated_at":"2026-12-10T12:00:00Z"}]' ;;`,
+    `  "api repos/acme/upstream/issues --hostname") printf '%s' '[{"number":7,"title":"Fix the shelf","state":"open","updated_at":"2026-12-10T12:00:00Z"}]' ;;`,
+    `  "api repos/acme/decoy/issues --hostname") printf '%s' '[{"number":8,"title":"Decoy","state":"open","updated_at":"2026-12-10T12:00:00Z"}]' ;;`,
+    '  "issue view https://github.com/acme/widgets/issues/42")',
+    "    if [ \"$4\" = '--comments' ]; then printf 'Reproduced on a second checkout.'; else printf 'The drawer closes too soon.'; fi ;;",
+    '  *) exit 1 ;;',
+    'esac',
+  ].join('\n'), { mode: 0o755 })
+  process.env['PATH'] = `${base}${delimiter}${before ?? ''}`
+  await host.start()
+  await extensions.load(gitPlugin)
+  await settle()
+  await host.call('workspace/open', { path: project })
+  await host.call('workspace/open', { path: decoy })
+  const entry = extensions.list('context').find(item => item.chip?.suggests)!
+  const params = { id: entry.id, query: '', workspaceRoot: project }
+  assert.doesNotThrow(() => parseClientMessage({ id: 1, method: 'context/suggest', params }))
+  assert.throws(() => parseClientMessage({ id: 2, method: 'context/suggest', params: { ...params, query: 'x'.repeat(301) } }), /300/)
+  await t.test('the draft binding survives another project opening and the pin wins over origin', async () => {
+    const [row] = await host.call('context/suggest', params)
+    assert.equal(row?.title, '#42 Fix the drawer')
+    assert.equal(row.ref, 'https://github.com/acme/widgets/issues/42')
+    const resolved = await host.call('context/resolve', { id: entry.id, ref: row.ref })
+    assert.match(resolved.text, /The drawer closes too soon/)
+    assert.match(resolved.text, /Reproduced on a second checkout/)
+  })
+  await t.test('missing and unopened bindings are refused before dispatch', async () => {
+    const before = await readFile(calls, 'utf8').catch(() => '')
+    await assert.rejects(host.call('context/suggest', { id: entry.id, query: '' }), /Open a project to browse/)
+    await assert.rejects(host.call('context/suggest', { ...params, workspaceRoot: base }), /Open a project to browse/)
+    assert.equal(await readFile(calls, 'utf8').catch(() => ''), before)
+  })
+  await t.test('a retargeted saved folder is refused even when its new target is open', async () => {
+    const alias = join(base, 'alias')
+    await symlink(project, alias)
+    await host.call('workspace/open', { path: alias })
+    const [row] = await host.call('context/suggest', { ...params, workspaceRoot: alias })
+    assert.equal(row?.ref, 'https://github.com/acme/widgets/issues/42')
+    await rm(alias)
+    await symlink(decoy, alias)
+    const before = await readFile(calls, 'utf8')
+    await assert.rejects(host.call('context/suggest', { ...params, workspaceRoot: alias }), /Open a project to browse/)
+    assert.equal(await readFile(calls, 'utf8'), before)
+  })
+  await t.test('a missing sibling cannot block the exact folder or a checkout admitted through its repository', async () => {
+    const valid = join(project, 'valid')
+    const stale = join(project, 'stale')
+    await mkdir(valid)
+    await mkdir(stale)
+    await host.call('workspace/open', { path: valid })
+    await host.call('workspace/open', { path: stale })
+    await rm(stale, { recursive: true })
+    execFileSync('git', ['-C', project, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '--allow-empty', '-qm', 'Initial fixture'])
+    const { Worktrees } = await import('../src/worktree.js')
+    const managed = await new Worktrees(state.directory).create(project, { name: 'sibling-choice' })
+    for (const workspaceRoot of [valid, project, managed.path]) {
+      const [row] = await host.call('context/suggest', { ...params, workspaceRoot })
+      assert.equal(row?.ref, 'https://github.com/acme/widgets/issues/42')
+    }
+  })
+  await t.test('a reopened non-Git folder cannot browse through its old pin', async () => {
+    const folder = join(base, 'former-checkout')
+    execFileSync('git', ['init', '-q', folder])
+    await host.call('workspace/open', { path: folder })
+    await gateway.pins.pin(folder, 'acme/decoy', writeAs)
+    await rm(join(folder, '.git'), { recursive: true })
+    await host.call('workspace/open', { path: folder })
+    const before = await readFile(calls, 'utf8')
+    await assert.rejects(host.call('context/suggest', { ...params, workspaceRoot: folder }), /no GitHub repository/i)
+    assert.equal(await readFile(calls, 'utf8'), before)
+  })
+  const conversation = (cwd: string, name: string, folderBinding?: null) => {
+    const session = { runtime: agent.info.id, sessionId: sessionId(name) }
+    host.registry.upsert({ ...session, id: session.sessionId, cwd, folderBinding, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, turns: [], itemsLoaded: true }, null)
+    return session
+  }
+  await t.test('an ordinary conversation uses its own admitted checkout without a recorded placement', async () => {
+    const scope = conversation(project, 'ordinary')
+    const [row] = await host.call('context/suggest', { id: entry.id, query: '', ...scope })
+    assert.equal(row?.ref, 'https://github.com/acme/widgets/issues/42')
+  })
+  await t.test('a conversation with an unproven folder binding cannot browse its raw cwd', async () => {
+    const scope = conversation(decoy, 'unproven', null)
+    const before = await readFile(calls, 'utf8')
+    await assert.rejects(host.call('context/suggest', { id: entry.id, query: '', ...scope }), /Open this conversation.s checkout/)
+    assert.equal(await readFile(calls, 'utf8'), before)
+  })
+  await t.test('an in-process context provider cannot publish to the transcript', async () => {
+    await extensions.load({
+      manifest: { id: 'context-note', name: 'Context note', version: '1.0.0', permissions: { forge: true } },
+      plugin: {
+        name: 'context-note', inject: ['context', 'forge'],
+        apply(ctx: HarnessContext) {
+          ctx.context.register({
+            label: 'Context note', chip: { prompt: 'Reference' }, resolve: () => '',
+            async suggest(scope) {
+              const repo = await ctx.forge.repository(scope)
+              assert.equal(repo, 'acme/decoy')
+              await ctx.forge.publish({
+                kind: 'issue', action: 'opened', repo, number: 8,
+                url: 'https://github.com/acme/decoy/issues/8', title: 'Fixture', via: 'gh',
+                state: 'open', author: null, additions: null, deletions: null, files: null, excerpt: null, signature: null,
+              }, scope)
+              return []
+            },
+          })
+        },
+      },
+    })
+    await settle()
+    const provider = extensions.list('context').find(item => item.label === 'Context note')!
+    const scope = conversation(decoy, 'context-note')
+    await assert.rejects(host.call('context/suggest', { id: provider.id, query: '', ...scope }), /context.*publish/i)
+  })
+  await t.test('a mismatched project or unadmitted conversation cannot dispatch', async () => {
+    const before = await readFile(calls, 'utf8').catch(() => '')
+    await assert.rejects(host.call('context/suggest', { ...params, ...conversation(decoy, 'other') }), /does not belong to this project/)
+    await assert.rejects(host.call('context/suggest', { id: entry.id, query: '', ...conversation(base, 'outside') }), /Open this conversation.s checkout/)
+    assert.equal(await readFile(calls, 'utf8').catch(() => ''), before)
+  })
+  await t.test('a recorded checkout that now belongs to another project is refused', async () => {
+    const scope = conversation(project, 'moved-checkout')
+    host.registry.get(scope.runtime, scope.sessionId)!.shellCheckout = { project, cwd: decoy, source: 'own' }
+    const before = await readFile(calls, 'utf8')
+    await assert.rejects(host.call('context/suggest', { id: entry.id, query: '', ...scope }), /Open this conversation.s checkout/)
+    assert.equal(await readFile(calls, 'utf8'), before)
+  })
+  await t.test('a never-pushed project uses its raw origin without creating a pin', async () => {
+    const unpushed = join(base, 'unpushed')
+    execFileSync('git', ['init', '-q', unpushed])
+    execFileSync('git', ['-C', unpushed, 'remote', 'add', 'origin', 'git@github.com:Acme/Upstream.git'])
+    execFileSync('git', ['-C', unpushed, 'config', 'url.https://github.com/acme/decoy.insteadOf', 'git@github.com:Acme/Upstream.git'])
+    await host.call('workspace/open', { path: unpushed })
+    const [row] = await host.call('context/suggest', { ...params, workspaceRoot: unpushed })
+    assert.equal(row?.ref, 'https://github.com/acme/upstream/issues/7')
+    assert.equal(await gateway.pins.pinned(unpushed), null)
+    const scope = conversation(unpushed, 'unpushed')
+    const [conversationRow] = await host.call('context/suggest', { id: entry.id, query: '', ...scope })
+    assert.equal(conversationRow?.ref, row?.ref)
+    assert.equal(await gateway.pins.pinned(unpushed), null)
+    const linked = join(base, 'linked')
+    execFileSync('git', ['-C', unpushed, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '--allow-empty', '-qm', 'Initial fixture'])
+    execFileSync('git', ['-C', unpushed, 'config', 'extensions.worktreeConfig', 'true'])
+    execFileSync('git', ['-C', unpushed, 'worktree', 'add', '-qb', 'fixture', linked])
+    execFileSync('git', ['-C', linked, 'config', '--worktree', 'remote.origin.url', 'https://github.com/acme/decoy.git'])
+    await host.call('workspace/open', { path: linked })
+    await host.call('workspace/open', { path: unpushed })
+    const [linkedRow] = await host.call('context/suggest', { id: entry.id, query: '', ...conversation(linked, 'linked') })
+    assert.equal(linkedRow?.ref, 'https://github.com/acme/decoy/issues/8')
+    const { Worktrees } = await import('../src/worktree.js')
+    const managed = await new Worktrees(state.directory).create(unpushed, { name: 'draft-choice' })
+    execFileSync('git', ['-C', managed.path, 'config', '--worktree', 'remote.origin.url', 'https://github.com/acme/decoy.git'])
+    const [draftRow] = await host.call('context/suggest', { ...params, workspaceRoot: managed.path })
+    assert.equal(draftRow?.ref, linkedRow?.ref)
+    assert.equal(await gateway.pins.pinned(unpushed), null)
+  })
+})
+
+test('overlapping suggestions through the host and an installed provider each read their own checkout', async t => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdir } = await import('node:fs/promises')
+  const root = await mkdtemp(join(tmpdir(), 'hd-child-picker-'))
+  const pluginRoot = join(root, 'plugins')
+  const directory = join(pluginRoot, 'references')
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'references', name: 'References', main: './index.mjs', permissions: { forge: true },
+  }))
+  await writeFile(join(directory, 'index.mjs'), `
+    let ready
+    const overlap = new Promise(resolve => { ready = resolve })
+    let calls = 0
+    export const plugin = { name: 'references', inject: ['context', 'forge'], apply(ctx) {
+      ctx.context.register({
+        label: 'Reference fixture', chip: { prompt: 'Reference' }, resolve: () => '',
+        async suggest(scope, query) {
+          if (++calls === 2) ready()
+          await overlap
+          return [{ ref: query, title: await ctx.forge.repository(scope) }]
+        },
+      })
+    } }
+  `)
+  const extensions = new SupervisedExtensionHost(new ExtensionKernel(), {
+    env: { HARNESSDESK_PLUGINS: pluginRoot }, invokeTimeoutMs: 5000,
+  })
+  const host = new Host({ state: new StateStore(join(root, 'state.json')), extensions, logger: silent })
+  extensions.setForgeEngine(host.forgePlane)
+  t.after(async () => {
+    await host.dispose()
+    await extensions.dispose()
+    extensions.setForgeEngine(null)
+    await rm(root, { recursive: true, force: true })
+  })
+  const projects = ['drawer', 'shelf'].map(name => ({ name, path: join(root, name) }))
+  await host.start()
+  for (const { name, path } of projects) {
+    execFileSync('git', ['init', '-q', path])
+    execFileSync('git', ['-C', path, 'remote', 'add', 'origin', `https://github.com/acme/${name}.git`])
+    await host.call('workspace/open', { path })
+  }
+  await extensions.loadInstalledPlugins()
+  const provider = extensions.list('context').find(item => item.label === 'Reference fixture')!
+  assert.ok(provider?.chip?.suggests)
+  const rows = await Promise.all(projects.map(({ name, path }) =>
+    host.call('context/suggest', { id: provider.id, query: name, workspaceRoot: path })))
+  assert.deepEqual(rows, projects.map(({ name }) => [{ ref: name, title: `acme/${name}` }]))
 })
