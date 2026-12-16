@@ -1,3 +1,4 @@
+import { withIosScope } from './ios-invocation.js'
 import { randomUUID } from 'node:crypto'
 
 import { Context } from '@deepseek-ai/cordis'
@@ -513,7 +514,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read
       // another Team's files.
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
-        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => entry.executor!(args, scope)))), admission.enterCheckout)
+        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () => entry.executor!(args, scope))))), admission.enterCheckout)
       return identity ? await runBrowserInvocation(identity, execute) : await execute()
     } catch (error) {
       if (error instanceof PermissionDenied) {

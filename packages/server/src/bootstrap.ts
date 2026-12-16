@@ -304,6 +304,8 @@ export const createDefaultHost = (
   const iosEngine = new IosEngine({
     ...(options.iosHelperPath ? { helperPath: options.iosHelperPath } : {}),
     getDefaultDevice: defaultDevice,
+    buildRoot: join(stateDir, 'simulator-builds'),
+    claims: scope => host.simulatorClaims(scope),
   })
   const computerSettings = new ComputerSettingsStore(join(stateDir, 'computer-use.json'))
   const computerEngine = new ComputerEngine({

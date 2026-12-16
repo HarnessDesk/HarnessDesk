@@ -22,9 +22,9 @@ export class PicturesService extends Service {
     super(ctx, 'pictures')
   }
 
-  private caller(scope: ScopeQuery, grant: 'capture' | 'browser') {
+  private caller(scope: ScopeQuery, grant: 'capture' | 'compare' | 'browser') {
     const owner = this.runtime.owner(this.ctx)
-    if (grant === 'capture' && owner.permissions.ios) owner.gate.assertIos()
+    if (grant !== 'browser' && owner.permissions.ios) owner.gate.assertIos()
     else if (grant === 'capture' && owner.permissions.android) owner.gate.assertAndroid()
     else owner.gate.assertBrowser()
     const trusted = invocationScope(String(owner.instanceId), scope)
@@ -36,7 +36,7 @@ export class PicturesService extends Service {
     return this.engine().save(url, name, this.caller(scope, 'capture'))
   }
   compare(input: Comparison, scope: ScopeQuery) {
-    return this.engine().compare(structuredClone(input), this.caller(scope, 'browser'))
+    return this.engine().compare(structuredClone(input), this.caller(scope, 'compare'))
   }
   report(input: PlayInput, errors: string[], scope: ScopeQuery) {
     return this.engine().report(structuredClone(input), structuredClone(errors), this.caller(scope, 'browser'))

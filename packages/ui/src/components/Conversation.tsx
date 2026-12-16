@@ -518,7 +518,8 @@ export const Conversation = ({
     const listed = sessionKey(row.runtime, row.id)
     return listed === key || activeSegmentKey(snapshot.conversationLineages, listed) === key
   }
-  const indexed = awaitingSession ? snapshot.history.find(matchesSelection) ?? snapshot.historyIdentity.find(matchesSelection) : undefined
+  const indexed = key ? snapshot.history.find(matchesSelection) ?? snapshot.historyIdentity.find(matchesSelection) : undefined
+  const held = indexed?.simulator
   const pendingTitle = awaitingSession ? sanitizeText(sessionLabel(indexed?.title, indexed?.preview, 'Conversation')) : undefined
   const lineage = activeLineage(key ? snapshot.conversationLineages?.get(key) : undefined, session)
   const pane = usePane()
@@ -811,9 +812,14 @@ export const Conversation = ({
   useConversationTopBar(pane?.paneId ?? '', {
     compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} />{!awaitingSession && <WorkTools menu close={close} draft={!key} />}</> },
     place: filePlace ? sanitizeText(filePlace) : pendingTitle ?? <HeaderTitle session={session} />,
-    titleAside: session?.testCommit && <Chip tone="neutral" title={`${session.testCommit.hash} · ${sanitizeText(session.testCommit.subject)}`}>
-      Testing {session.testCommit.hash.slice(0, 8)}
-    </Chip>,
+    titleAside: (held || session?.testCommit) && <>
+      {session?.testCommit && <Chip tone="neutral" title={`${session.testCommit.hash} · ${sanitizeText(session.testCommit.subject)}`}>
+        Testing {session.testCommit.hash.slice(0, 8)}
+      </Chip>}
+      {held && <Chip tone="neutral" title={`Reserved simulator · ${sanitizeText(held.name)} · ${held.udid}`}>
+        {sanitizeText(held.name)}{held.count > 1 ? ` +${held.count - 1}` : ''}
+      </Chip>}
+    </>,
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>

@@ -88,6 +88,47 @@ Codex is the fullest column because it is the one HarnessDesk speaks to
 natively; everything else reaches it through ACP, which carries less. That is
 a property of the protocol, not a ranking of the agents.
 
+## Phone tools
+
+Phone tools use the same screenshot pixels on both platforms. The origin is
+the top left. Supply the optional `frameId` from a capture to check its target
+and geometry. Use `serial` on Android and `udid` on iOS. Give a gesture
+`saveAs` to keep its resulting frame in the conversation.
+
+| Action | Android | iOS | Arguments |
+| --- | --- | --- | --- |
+| Swipe | `android_swipe` | `ios_swipe` | `from`, `to` as x/y points, optional `durationMs` |
+| Hold and drag | `android_drag` | `ios_drag` | `path` of 2–600 x/y/tMs points. Start at zero and repeat a position for a hold. |
+| Long press | `android_long_press` | `ios_long_press` | `x`, `y`, optional `durationMs` |
+| Pinch | `android_pinch` | `ios_pinch` | `center`, `startDistance`, `endDistance`, optional `durationMs`. Increase distance to spread. |
+| Device orientation | `android_rotate` | `ios_rotate` | `orientation` of `portrait`, `portraitUpsideDown`, `landscapeLeft` or `landscapeRight`. Unverified device operations can refuse. |
+| Open link | `android_open_url` | `ios_open_url` | `url` |
+| Stop app | `android_terminate` | `ios_terminate` | `bundleId` (package name on Android) |
+| Appearance | `android_get_appearance`, `android_set_appearance` | `ios_get_appearance`, `ios_set_appearance` | Set `appearance` to `light` or `dark`. Check the observed value. |
+
+`android_get_font_scale` reads the current scale. `android_set_font_scale`
+takes `scale` from 0.5 to 2 and checks the result. Device settings persist.
+Android pinch requires API 26 or later, a JDK, SDK platform and d8 build tools.
+An unsupported gesture returns a refusal.
+
+Omit the iOS device to reserve one for this conversation. Listing devices
+and checking setup leave reservations alone. A different conversation
+needs your approval to take over a named device.
+
+- `ios_build` takes a `scheme` and optionally a simulator `destination`
+  (`platform=iOS Simulator,id=<udid>` or `generic/platform=iOS Simulator`).
+  It returns diagnostics, result and the product path when identified.
+- `ios_app_log` reads a `bundleId` subsystem and optionally a `process`.
+  Supply literal `filter` text, a `level` (default, info, debug, error or fault),
+  `since` such as `5m` and `lines` (default 100, maximum 1000). Newest lines come last.
+- `ios_crash_reports` lists up to 50 recent reports for the `bundleId` and
+  simulator, newest first. Pass a returned `id` for the full report.
+- `ios_screenshots_on` takes an app `path`, `bundleId`, optional deep link
+  `url`, `settleMs` (default 1200) and `saveAs` prefix. It tries a small and
+  large phone, tablet and foldable. It saves individual pictures and labels
+  a sheet when two or more succeed. Skipped sizes include reasons. Use a
+  deep link that sets the desired state. App data stays local to each device.
+
 ## Play evidence
 
 Give `browser_screenshot`, `browser_steps`, `ios_screenshot` or

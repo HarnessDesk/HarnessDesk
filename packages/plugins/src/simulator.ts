@@ -1,3 +1,5 @@
+import { phoneInput } from './phone-input.js'
+import { registerIosWork } from './ios-work.js'
 import type { IosAction, IosFrame, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
 import { saveAs, savePictures } from './pictures.js'
 import { IOS_TAP_SEQUENCE } from '@harnessdesk/protocol'
@@ -24,7 +26,8 @@ export const simulatorPlugin: HarnessPlugin = {
     name: 'simulator',
     inject: ['tools', 'ios', 'pictures'],
     apply(ctx: HarnessContext) {
-      const udidSchema = { type: 'string', minLength: 1, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', description: 'The device udid. If omitted, use the selected default or the only booted simulator.' }
+      const udidSchema = { type: 'string', minLength: 1, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', description: 'The device udid. If omitted, use this conversation’s reserved simulator.' }
+      registerIosWork(ctx, udidSchema)
       const bundleId = (value: string): string => {
         if (value.startsWith('-')) throw new Error('An app bundle id cannot begin with -.')
         return value
@@ -142,19 +145,8 @@ export const simulatorPlugin: HarnessPlugin = {
         execute: async (args: { udid?: string; saveAs?: string }, scope) => savePictures(ctx, scope, args.saveAs, await look('', args.udid)),
       })
 
-      const ref = (name: string) => ({ $ref: `#/$defs/${name}` })
-      const coordinate = { type: 'number', minimum: 0 }
-      const duration = (value: number) => ({ type: 'integer', minimum: 1, maximum: 10000, default: value })
-      const defs = {
-        udid: udidSchema,
-        frameId: { type: 'string', minLength: 1, description: 'Copy the complete last field of the screenshot caption verbatim.' },
-        coordinate,
-        duration: { type: 'integer', minimum: 1, maximum: 10000 },
-        point: { type: 'object', properties: { x: ref('coordinate'), y: ref('coordinate') }, required: ['x','y'], additionalProperties: false },
-        sample: { type: 'object', properties: { x: ref('coordinate'), y: ref('coordinate'), tMs: { type: 'integer', minimum: 0, maximum: 10000 } }, required: ['x','y','tMs'], additionalProperties: false },
-      }
-      const pixelTarget = { udid: ref('udid'), frameId: ref('frameId') }
-      const deviceTarget = { udid: ref('udid') }
+      const { gestures, defs: common, pixelTarget, deviceTarget, ref, coordinate, duration } = phoneInput({ udid: { $ref: '#/$defs/udid' } })
+      const defs = { ...common, udid: udidSchema }
       const { minPoints, maxPoints, minIntervalMs, maxIntervalMs, defaultIntervalMs } = IOS_TAP_SEQUENCE
       ctx.tools.register({
         name: 'ios_tap_sequence',
@@ -162,38 +154,34 @@ export const simulatorPlugin: HarnessPlugin = {
         description: 'Tap 2–12 known points in order and return one final screenshot. Prefer this for a stable keypad or board. Use original screenshot pixels and its frame ID. Split the sequence whenever you need to observe a screen change or verify an intermediate result. On failure, inspect the screen before retrying because some taps may have landed.',
         inputSchema: {
           type: 'object', $defs: defs,
-          properties: { ...pixelTarget,
+          properties: { ...pixelTarget, saveAs,
             points: { type: 'array', minItems: minPoints, maxItems: maxPoints, items: ref('point') },
             intervalMs: { type: 'integer', minimum: minIntervalMs, maximum: maxIntervalMs, default: defaultIntervalMs } },
           required: ['points', 'frameId'], additionalProperties: false,
         },
-        execute: async (args: { udid?: string; points: { x: number; y: number }[]; frameId: string; intervalMs?: number }) => {
+        execute: async (args: { udid?: string; points: { x: number; y: number }[]; frameId: string; intervalMs?: number; saveAs?: string }, scope) => {
           const { udid, points, frameId, intervalMs = defaultIntervalMs } = args
           const frame = await ctx.ios.interact({ kind: 'tapSequence', points, frameId, intervalMs }, udid)
-          return renderFrame(frame, `Tapped ${points.length} points`)
+          return savePictures(ctx, scope, args.saveAs, renderFrame(frame, `Tapped ${points.length} points`))
         },
       })
       const inputs = [
+        ...gestures.map(input => ({ ...input, name: 'ios_' + input.name, defaults: 'defaults' in input ? input.defaults : {} })),
         { name: 'ios_tap', kind: 'tap', title: 'Tap the iOS simulator', properties: { ...pixelTarget, x: coordinate, y: coordinate }, required: ['x','y'] },
-        { name: 'ios_long_press', kind: 'longPress', title: 'Long press the iOS simulator', properties: { ...pixelTarget, x: ref('coordinate'), y: ref('coordinate'), durationMs: duration(750) }, required: ['x','y'], defaults: { durationMs: 750 } },
-        { name: 'ios_swipe', kind: 'swipe', title: 'Swipe the iOS simulator', properties: { ...pixelTarget, from: ref('point'), to: ref('point'), durationMs: duration(350) }, required: ['from','to'], defaults: { durationMs: 350 } },
-        { name: 'ios_drag', kind: 'drag', title: 'Drag on the iOS simulator', properties: { ...pixelTarget, path: { type: 'array', minItems: 2, maxItems: 600, items: ref('sample') } }, required: ['path'] },
-        { name: 'ios_pinch', kind: 'pinch', title: 'Pinch the iOS simulator', properties: { ...pixelTarget, center: ref('point'), startDistance: { type: 'number', exclusiveMinimum: 0 }, endDistance: { type: 'number', exclusiveMinimum: 0 }, durationMs: duration(500) }, required: ['center','startDistance','endDistance'], defaults: { durationMs: 500 } },
         { name: 'ios_rotate_gesture', kind: 'rotateGesture', title: 'Rotate a gesture on the iOS simulator', properties: { ...pixelTarget, center: ref('point'), radius: { type: 'number', exclusiveMinimum: 0 }, angleDegrees: { type: 'number', minimum: -360, maximum: 360 }, durationMs: duration(500) }, required: ['center','radius','angleDegrees'], defaults: { durationMs: 500 } },
         { name: 'ios_text', kind: 'text', title: 'Enter text in the iOS simulator', properties: { ...deviceTarget, text: { type: 'string', minLength: 1, maxLength: 16384 } }, required: ['text'] },
         { name: 'ios_key', kind: 'key', title: 'Press an iOS simulator key', properties: { ...deviceTarget, key: { type: 'string', enum: ['return','delete','left','right','up','down','selectAll','undo'] }, count: { type: 'integer', minimum: 1, maximum: 100, default: 1 } }, required: ['key'], defaults: { count: 1 } },
         { name: 'ios_button', kind: 'button', title: 'Press an iOS simulator button', properties: { ...deviceTarget, button: { type: 'string', enum: ['home','lock','side'] }, durationMs: duration(100) }, required: ['button'], defaults: { durationMs: 100 } },
-        { name: 'ios_rotate', kind: 'rotateDevice', title: 'Rotate the iOS simulator device', properties: { ...deviceTarget, orientation: { type: 'string', enum: ['portrait','portraitUpsideDown','landscapeLeft','landscapeRight'] } }, required: ['orientation'] },
         { name: 'ios_keyboard', kind: 'keyboard', title: 'Set the iOS software keyboard', properties: { ...deviceTarget, visible: { type: 'boolean' } }, required: ['visible'] },
       ]
       for (const input of inputs) ctx.tools.register({
         name: input.name, title: input.title,
         description: `${input.title}.${'frameId' in input.properties ? ' Coordinates and distances are original screenshot pixels.' : ''} Returns a fresh frame of the concrete target; unverified native operations are refused.`,
-        inputSchema: { type: 'object', $defs: defs, properties: input.properties, required: input.required, additionalProperties: false },
-        execute: async (args: Record<string, unknown>) => {
-          const { udid, ...values } = args
+        inputSchema: { type: 'object', $defs: defs, properties: { ...input.properties, saveAs }, required: input.required, additionalProperties: false },
+        execute: async (args: Record<string, unknown>, scope) => {
+          const { udid, saveAs: name, ...values } = args
           const action = { ...input.defaults, ...values, kind: input.kind } as IosAction
-          return renderFrame(await ctx.ios.interact(action, udid as string | undefined))
+          return savePictures(ctx, scope, name as string | undefined, renderFrame(await ctx.ios.interact(action, udid as string | undefined)))
         },
       })
 

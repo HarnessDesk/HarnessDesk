@@ -22,6 +22,7 @@ export interface SessionIndexSeedOptions {
 }
 
 interface Row {
+  simulator?: string | null
   from_phone?: number
   runtime: RuntimeId
   id: SessionId
@@ -93,7 +94,10 @@ const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
      WHERE i.runtime=t.runtime AND i.id=t.id AND i.turn_id=t.turn_id)=0 THEN 'no-reply'
   ELSE json_extract(t.payload,'$.turn.status') END END`
 
-const SELECT = `SELECT s.*, EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
+const SELECT = `SELECT s.*,
+  (SELECT json_object('udid',c.udid,'name',c.name,'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
+    FROM simulator_claims c WHERE c.runtime=s.runtime AND c.id=s.id ORDER BY c.rowid LIMIT 1) AS simulator,
+  EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
   CASE WHEN f.path IS NULL THEN raw."exists"
     WHEN measured."exists"=0 THEN 0
     WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END AS "exists",
@@ -117,6 +121,7 @@ const storedDollars = (usage: string | null): number | null => {
 }
 const eligible = (row: Row): boolean => row.origin === 'desk' && row.removed_at === null && row.team_id === null
 const summaryOf = (row: Row): SessionSummary => ({
+  ...(row.simulator ? { simulator: JSON.parse(row.simulator) as SessionSummary['simulator'] } : {}),
   ...(row.from_phone ? { fromPhone: true as const } : {}),
   runtime: row.runtime, id: row.id, title: row.title, preview: row.preview, cwd: row.cwd,
   createdAt: row.created_at, updatedAt: row.updated_at, status: JSON.parse(row.status) as SessionSummary['status'],
@@ -157,6 +162,14 @@ export class SessionIndex {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS simulator_claims (
+      udid TEXT PRIMARY KEY COLLATE NOCASE, runtime TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
+      FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE);
+      CREATE INDEX IF NOT EXISTS simulator_owner ON simulator_claims(runtime,id);
+      CREATE TRIGGER IF NOT EXISTS release_simulators AFTER UPDATE OF archived, removed_at ON sessions
+        WHEN NEW.archived=1 OR NEW.removed_at IS NOT NULL BEGIN
+          DELETE FROM simulator_claims WHERE runtime=NEW.runtime AND id=NEW.id;
+        END;`)
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
@@ -189,6 +202,42 @@ export class SessionIndex {
 
   #clearFacts(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(pendingKey(runtime, id))
+  }
+
+  /** The unique device key arbitrates simultaneous requests, including across a restart. */
+  simulators(runtime: RuntimeId, id: SessionId, approve?: (name: string, udid: string, signal?: AbortSignal) => Promise<boolean>) {
+    const owner = (udid: string) => this.#db.prepare('SELECT runtime,id FROM simulator_claims WHERE udid=?').get(udid) as
+      { runtime: RuntimeId; id: SessionId } | undefined
+    const taken = (udid: string) => {
+      const other = owner(udid)
+      return !!other && (other.runtime !== runtime || other.id !== id)
+    }
+    const hold = (device: { udid: string; name: string }, prior?: ReturnType<typeof owner>) => {
+      this.#transaction(() => {
+        const row = this.#row(runtime, id)
+        if (!row || row.archived || row.removed_at !== null) throw new Error('This conversation has closed.')
+        if (prior) this.#db.prepare('DELETE FROM simulator_claims WHERE udid=? AND runtime=? AND id=?')
+          .run(device.udid, prior.runtime, prior.id)
+        if (taken(device.udid)) throw new Error('This simulator is held by another conversation.')
+        this.#db.prepare('INSERT OR IGNORE INTO simulator_claims VALUES (?,?,?,?)').run(device.udid, runtime, id, device.name)
+      })
+      if (prior) this.#notify(prior.runtime, prior.id, false)
+      this.#notify(runtime, id, false)
+    }
+    return {
+      held: () => this.#db.prepare('SELECT udid FROM simulator_claims WHERE runtime=? AND id=? ORDER BY rowid').all(runtime, id).map(r => String(r.udid)),
+      taken, hold,
+      release: (udid: string) => {
+        this.#db.prepare('DELETE FROM simulator_claims WHERE runtime=? AND id=? AND udid=?').run(runtime, id, udid)
+        this.#notify(runtime, id, false)
+      },
+      request: async (device: { udid: string; name: string }, signal?: AbortSignal) => {
+        const prior = owner(device.udid)
+        if (!prior || !await approve?.(device.name, device.udid, signal)) throw new Error('This simulator is held by another conversation. Choose a different device.')
+        signal?.throwIfAborted()
+        hold(device, prior)
+      },
+    }
   }
 
   markPhone(runtime: RuntimeId, id: SessionId): void {
@@ -664,6 +713,7 @@ export class SessionIndex {
    * conversation held (`ConversationSegments.forget`).
    */
   deleted(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = []): CarriedGrant['at'][] {
+    this.#db.prepare('DELETE FROM simulator_claims WHERE runtime=? AND id=?').run(runtime, id)
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
     this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)

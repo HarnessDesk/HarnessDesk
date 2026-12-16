@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Test on more phone sizes.** A conversation can reserve its own simulator, compare the same app across screen sizes, build a scheme and inspect app logs and crashes. Android tools can swipe, drag, long press, pinch on supported devices, rotate, open links, stop apps and change appearance or text size.
+
 - **Keep pictures from a play test.** Agents can save browser and phone screenshots with the conversation and make labelled comparison sheets. For a pair of matching sizes, they can outline what changed.
 
 - **Compare play reports in Findings.** See the tested commit, steps, pictures and console errors together. Split reports that were grouped by mistake, mark a verdict and add a real issue to the board. Declare planted faults to compare testers. Individual briefs also return findings.

@@ -1,10 +1,13 @@
+import { SimulatorReservations, type SimulatorClaims, type DeviceSize } from './ios-reservations.js'
+import { appLog, crashReports, buildApp, type LogQuery, type BuildQuery } from './ios-work.js'
+import type { ScopeQuery } from '@harnessdesk/protocol'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { IosHelper, IosInputUnavailableError, type IosInputTransport } from './ios-helper.js'
-import { currentIosInputSignal } from './ios-invocation.js'
+import { currentIosInputSignal, currentIosScope } from './ios-invocation.js'
 import { validateIosAction } from './ios-validation.js'
 import { IOS_COMMAND_TIMEOUTS } from './ios-timeouts.js'
 
@@ -42,6 +45,9 @@ const assertBundleId = (bundleId: string): void => {
 }
 
 export interface IosEngineDependencies {
+  claims?: (scope: ScopeQuery) => SimulatorClaims
+  buildRoot?: string
+  reports?: string
   run?: typeof runDevice
   environment?: Partial<IosEnvironmentDependencies>
   input?: IosInputTransport
@@ -50,6 +56,32 @@ export interface IosEngineDependencies {
   getDefaultDevice?: () => string | null
 }
 export class IosEngine {
+  private readonly reservations = new SimulatorReservations()
+  private get claims() {
+    const scope = currentIosScope()
+    return scope && this.dependencies.claims?.(scope)
+  }
+
+  async reserveSize(size: DeviceSize) {
+    const claims = this.claims
+    if (!claims) throw new Error('Device sizes require a conversation with simulator reservations.')
+    return this.reservations.select(this.run, claims, null, undefined, size)
+  }
+
+  async appLog(query: LogQuery, udid?: string) {
+    return appLog(this.run, query, (await this.booted(udid)).udid)
+  }
+
+  async crashReports(bundleId: string, reportId?: string, udid?: string) {
+    return crashReports(bundleId, reportId, (await this.booted(udid)).udid, this.dependencies.reports)
+  }
+
+  async build(query: BuildQuery, udid?: string) {
+    const scope = currentIosScope()
+    if (!scope?.workspaceRoot || !this.dependencies.buildRoot) throw new Error('Builds need an admitted checkout and a host build folder.')
+    return buildApp(this.run, query, (await this.booted(udid)).udid, scope.workspaceRoot, this.dependencies.buildRoot)
+  }
+
   private readonly input: IosInputTransport
   private inputQueue: Promise<unknown> = Promise.resolve()
   private readonly queues = new Map<string, Promise<unknown>>()
@@ -75,6 +107,10 @@ export class IosEngine {
     return (binary, args, options) => {
       const signal = currentIosInputSignal()
       signal?.throwIfAborted()
+      if (binary === SIMCTL_BIN && args[0] === 'simctl' && args[2] && !['list', 'create'].includes(args[1]!)) {
+        const claims = this.claims
+        if (claims && !claims.held().includes(args[2])) throw new Error('This conversation no longer holds the simulator.')
+      }
       return (this.dependencies.run ?? runDevice)(binary, args, { ...options, ...(signal ? { signal } : {}) })
     }
   }
@@ -109,6 +145,10 @@ export class IosEngine {
 
   /** The booted device, or a sentence saying how to get one. */
   async booted(udid?: string): Promise<SimDevice> {
+    const claims = this.claims
+    if (claims && (!udid || !claims.held().includes(udid.toUpperCase()))) {
+      udid = (await this.reservations.select(this.run, claims, this.dependencies.getDefaultDevice?.() ?? null, udid)).udid
+    }
     const booted = (await this.devices()).filter((device) => device.state === 'Booted')
     const target = udid ?? this.dependencies.getDefaultDevice?.()
     if (target != null) {
@@ -127,6 +167,8 @@ export class IosEngine {
   }
 
   async boot(udid: string, options: { openWindow?: boolean } = {}): Promise<void> {
+    const claims = this.claims
+    if (claims) await this.reservations.select(this.run, claims, null, udid, undefined, true)
     const device = (await this.devices()).find((device) => device.udid === udid.toUpperCase())
     if (!device) throw new Error('Choose an exact device udid from ios_devices before booting a simulator.')
     await this.run(SIMCTL_BIN, ['simctl', 'boot', device.udid], { what: 'Booting the simulator', timeoutMs: IOS_COMMAND_TIMEOUTS.boot })
@@ -366,6 +408,8 @@ export class IosEngine {
       }
       validateIosAction(action, before)
       let result: Record<string, unknown>
+      const claims = this.claims
+      if (claims && !claims.held().includes(device.udid)) throw new Error('This conversation no longer holds the simulator.')
       try { result = await this.input.request(device.udid, action, before, signal) }
       catch (error) {
         if (!(error instanceof IosInputUnavailableError) || action.kind !== 'tap') throw error

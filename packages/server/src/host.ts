@@ -10339,6 +10339,20 @@ export class Host {
     }
   }
 
+  simulatorClaims(scope: ScopeQuery) {
+    const { runtime, sessionId } = scope
+    if (!runtime || !sessionId || !this.registry.get(runtime, sessionId)) throw new Error('Simulator control needs a live conversation.')
+    this.#flushSessionIndex(runtime, sessionId)
+    return this.#sessionIndex.simulators(runtime, sessionId, async (name, udid, signal) =>
+      !!this.registry.get(runtime, sessionId)?.live && await this.#askHeld(runtime, sessionId, {
+        gateway: true,
+        summary: `Move ${name} to this conversation?`,
+        reason: 'Another conversation holds this simulator. Moving it can interrupt that test and expose its app state.',
+        facts: [{ label: 'Simulator', value: udid }],
+        options: [{ id: HELD_ALLOW, label: 'Move simulator', intent: 'approve' }, { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' }],
+      }, undefined, signal) === 'allowed')
+  }
+
   async approveComputer(input: { conversationId: string; app: ComputerApp; tier: ComputerTier; signal?: AbortSignal }): Promise<'allowed' | 'denied' | 'unanswered'> {
     const [runtime, sessionId] = JSON.parse(input.conversationId) as [string, string]
     const scope = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }

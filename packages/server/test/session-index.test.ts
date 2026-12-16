@@ -717,3 +717,61 @@ test('history filters include a removed managed worktree and a direct recorded r
     assert.deepEqual(index.history({ repoRoot: '/recorded' }).data.map(entry => entry.id), [direct.id])
   } finally { index.close() }
 })
+
+test('simulator claims survive restart, reject competing claims, and release on archive and deletion', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'hd-claims-')), 'sessions.sqlite')
+  let index = new SessionIndex(file)
+  const a = row('a'), b = row('b')
+  index.upsert(a)
+  index.upsert(b)
+  const device = { udid: '00000000-0000-0000-0000-000000000001', name: 'Small' }
+  const claims = (id: SessionId) => index.simulators(runtime, id)
+  claims(a.id).hold(device)
+  claims(a.id).hold(device)
+  assert.deepEqual(index.get(runtime, a.id)?.simulator, { ...device, count: 1 })
+  index.close()
+  index = new SessionIndex(file)
+  try {
+    assert.deepEqual(claims(a.id).held(), [device.udid])
+    assert.throws(() => claims(b.id).hold(device), /another conversation/)
+    index.setArchived(runtime, a.id, true)
+    assert.deepEqual(claims(a.id).held(), [])
+    assert.throws(() => claims(a.id).hold(device), /closed/)
+    claims(b.id).hold(device)
+    index.deleted(runtime, b.id)
+    assert.deepEqual(claims(b.id).held(), [])
+  } finally { index.close() }
+})
+
+test('only a person-approved transfer can displace an active simulator owner', async () => {
+  const index = new SessionIndex(':memory:')
+  const a = row('a'), b = row('b')
+  const d = { udid: '00000000-0000-0000-0000-000000000002', name: 'Phone' }
+  try {
+    index.upsert(a)
+    index.upsert(b)
+    const first = index.simulators(runtime, a.id)
+    first.hold(d)
+    await assert.rejects(index.simulators(runtime, b.id, async () => false).request(d), /another conversation/)
+    assert.deepEqual(first.held(), [d.udid])
+    await index.simulators(runtime, b.id, async () => true).request(d)
+    assert.deepEqual(first.held(), [])
+    assert.deepEqual(index.simulators(runtime, b.id).held(), [d.udid])
+  } finally { index.close() }
+})
+
+test('a late approval cannot transfer a simulator after its invocation expires', async () => {
+  const index = new SessionIndex(':memory:')
+  const a = row('a'), b = row('b')
+  const d = { udid: '00000000-0000-0000-0000-000000000003', name: 'Phone' }
+  const controller = new AbortController()
+  try {
+    index.upsert(a)
+    index.upsert(b)
+    const first = index.simulators(runtime, a.id)
+    first.hold(d)
+    const second = index.simulators(runtime, b.id, async () => { controller.abort(); return true })
+    await assert.rejects(second.request(d, controller.signal), /abort/i)
+    assert.deepEqual(first.held(), [d.udid])
+  } finally { index.close() }
+})

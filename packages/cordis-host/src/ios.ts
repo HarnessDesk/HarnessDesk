@@ -15,6 +15,18 @@ export class IosService extends Service {
     const engine = this.engine
     ctx.effect(() => () => { if ('dispose' in engine && typeof engine.dispose === 'function') engine.dispose() }, 'ios-shutdown')
   }
+  // Host-only tools share the simulator permission. The installed-plugin
+  // transport has no build, diagnostic-report or reservation primitives.
+  private work() {
+    this.runtime.owner(this.ctx).gate.assertIos()
+    if (!(this.engine instanceof IosEngine)) throw new Error('This operation needs the built-in simulator service.')
+    return this.engine
+  }
+  async appLog(...args: Parameters<IosEngine['appLog']>) { return this.work().appLog(...args) }
+  async crashReports(...args: Parameters<IosEngine['crashReports']>) { return this.work().crashReports(...args) }
+  async build(...args: Parameters<IosEngine['build']>) { return this.work().build(...args) }
+  async reserveSize(...args: Parameters<IosEngine['reserveSize']>) { return this.work().reserveSize(...args) }
+
   async devices(...args: Parameters<IosCapability['devices']>): ReturnType<IosCapability['devices']> {
     const owner = this.runtime.owner(this.ctx)
     owner.gate.assertIos()

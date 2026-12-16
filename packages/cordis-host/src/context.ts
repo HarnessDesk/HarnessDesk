@@ -294,7 +294,7 @@ export interface HarnessContext {
     listFindings(input: FindingReadInput, scope?: ScopeQuery): Promise<readonly FindingSeatRow[]>
   }
   /** The iOS Simulator, via simctl. Requires the `ios` permission. */
-  readonly ios: IosCapability
+  readonly ios: IosCapability & Pick<import('./ios.js').IosService, 'appLog' | 'crashReports' | 'build' | 'reserveSize'>
 
   /**
    * Android devices and emulators, via adb. Requires the `android` permission.
@@ -303,16 +303,7 @@ export interface HarnessContext {
    * only do when exactly one is attached; with two, the call is refused with
    * the serials to choose from.
    */
-  readonly android: {
-    devices(): Promise<readonly { serial: string; state: string; description: string }[]>
-    install(apkPath: string, serial?: string): Promise<void>
-    launch(target: string, serial?: string): Promise<void>
-    screenshot(serial?: string): Promise<string>
-    tap(x: number, y: number, serial?: string): Promise<void>
-    key(key: string, serial?: string): Promise<void>
-    text(text: string, serial?: string): Promise<void>
-    logcat(lines?: number, tag?: string, serial?: string): Promise<string>
-  }
+  readonly android: Pick<import('./android.js').AndroidDevices, import('./android.js').AndroidMethod>
   readonly harness: {
     readonly instanceId: string
     readonly workspaceRoot: string | null

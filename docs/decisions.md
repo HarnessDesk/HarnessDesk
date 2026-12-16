@@ -7,6 +7,46 @@ the rule is the last line of its section.
 
 ---
 
+## Conversations reserve simulators and keep phone evidence — 2026-12-16
+
+The host binds each device operation to the invoking conversation. The
+session index keeps a unique device identifier per reservation. Queries
+read these rows directly after restart. Archiving, removal or deletion
+releases every device held by that conversation. An explicit request for
+another conversation’s device requires the person to transfer it.
+Automatic selection never requests a transfer. It reuses a held device,
+prefers the configured default among free booted devices, then takes any
+free booted device. Otherwise it creates a clean device of the preferred
+type and waits for boot. Creating avoids copying another test’s app data.
+
+Size captures use installed device types and compatible runtimes. Small
+phones prefer mini or SE when creating, large phones use Max, Plus or Air,
+and foldables use Duo or Fold. Each successful size gets its own saved PNG.
+The simulator grant can use the existing comparison renderer. A shared
+deep link can restore a screen without copying device storage.
+
+Android uses original screenshot pixels. A swipe with identical endpoints
+is a long press. Two-point drags use `input draganddrop` with its system
+hold. For timed holds or longer paths, and when that verb is unavailable,
+the host uses one device shell with validated coordinates, delays and
+`input motionevent` down, move and up. Command overhead can extend delays.
+Without either suitable verb it refuses. Device orientation locks through
+`wm user-rotation`. Single-pointer commands cannot encode a pinch. On API
+26 or later the host compiles a fixed two-pointer Instrumentation helper
+with local SDK tools and runs it through the device shell. It removes the
+temporary dex afterwards. Missing tools or injection support cause refusal.
+Appearance and font scale writes read back the observed value.
+
+The simulator build uses the host-admitted checkout. Like other app runs,
+it is allowed in **Test this commit** while ordinary seat and folder gates
+still apply. A fresh host directory contains DerivedData, home and temporary
+files. Build phases can run project code, so the host requires a write
+sandbox and refuses to retry outside it. Package updates and automatic
+resolution are disabled. The build has ten minutes and only the diagnostics,
+outcome and product path reach the agent. Diagnostic reports stay under
+the host user’s Library. The host checks app and device identity before
+returning a summary or resolving a report id.
+
 ## Play evidence belongs to the conversation and the run — 2026-12-16
 
 A read-only tester needs somewhere to keep a frame even after its checkout

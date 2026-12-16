@@ -6,17 +6,10 @@ import { useStore } from '../state/context'
 
 const runtimeLabel = (runtime: string) => runtime.replace(/^iOS-([\d-]+)$/, (_, version: string) => `iOS ${version.replaceAll('-', '.')}`)
 
-/**
- * What happens to a request that names no device, as the host decides it
- * (`IosEngine.booted`): the default when one is chosen; without one, the
- * booted simulator if exactly one is, and otherwise the request is refused
- * until it names a device. The count varies, so the line says it.
- */
 export const defaultSimulatorWords = (chosen: boolean, booted: number): string => {
-  const lead = 'Used when an agent leaves the device unspecified.'
-  if (chosen) return lead
-  if (booted > 1) return `${lead} With no default and ${booted} simulators booted, such a request is refused until it names one.`
-  return `${lead} With no default, the one booted simulator is used; with none or several booted, the request is refused until it names one.`
+  if (chosen) return 'New conversations prefer this simulator when available. Its type is preferred when creating a device.'
+  if (!booted) return 'Each conversation keeps its simulator. The host creates one when none is available.'
+  return `Each conversation reserves an available device from the ${booted} booted here, or starts a new one.`
 }
 
 export const SimulatorSettingsSection = () => {

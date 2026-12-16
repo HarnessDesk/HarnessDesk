@@ -2848,8 +2848,16 @@ cannot be tapped. While the agent's turn is working the pane does not read the d
 does not ask the plugin permission an agent's `ios_tap` needs.
 The panel's gear opens **Settings › Simulator**. The page checks Xcode and iOS
 runtimes, shows installed devices and their boot state, and can boot a shut
-down device. The default applies when an agent omits the device. With no
-default, an unnamed operation requires exactly one booted simulator.
+down device. An agent that leaves out the device reuses the conversation’s
+reserved simulator. The first time, the host prefers the selected default
+among available booted devices. If all are busy or shut down, it creates
+and boots a new one, using the default type when available.
+
+A chip beside the conversation title names its first reserved simulator.
+Hover for the device identifier. A count such as **+2** means the conversation
+holds two more devices. Another conversation must ask you before taking one.
+Archiving or deleting the conversation releases its reservations. Restarting
+the host keeps them.
 
 While an agent has handed the browser to the person, the pane shows the
 hand-off bar described under [The browser's questions](#the-browsers-questions)
