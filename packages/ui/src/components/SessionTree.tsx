@@ -56,6 +56,7 @@ import { teamSeats, hasConversation, seatDisplayName, numberRepeatedSeatLabels }
 import { goalRunOf } from '../lib/goal-run'
 import { goalName } from '../lib/goals'
 import { selectedProjectRowIndex } from '../lib/sidebar-project-selection'
+import { quietDuration, quietSinceOf } from '../lib/quiet-runs'
 import { ACTIVE_STATES, TRACE_LABEL, traceOf } from '../lib/trace'
 import { panes } from '../state/layout'
 
@@ -103,6 +104,11 @@ import { tellApart } from '../lib/session-branches'
  */
 
 
+const quietMark = (since: number, now: number, prefix?: string): LeftColumnTrail => ({
+  kind: 'mark', label: 'Quiet', icon: <ClockIcon size={16} />, prefix,
+  title: `${quietDuration(since, now)} It may still be working. Open it to check.`,
+})
+
 const relativeTime = (timestamp: number, now: number): string => {
   const seconds = Math.max(1, Math.round((now - timestamp) / 1000))
   if (seconds < 60) return 'just now'
@@ -132,6 +138,7 @@ type SessionRowSlice = {
   /** An approval is what it waits on, rather than a question or a paused queue. */
   approval: boolean
   running: boolean
+  quietSince: number | undefined
   /** What a seat nobody typed to is called: its job and its Team. */
   seatLabel: string | null
   /** The sub-agents still working under it, as `id\tname\topenable` lines; empty when none. */
@@ -144,7 +151,7 @@ const sameSessionRowSlice = (left: SessionRowSlice, right: SessionRowSlice): boo
   left.liveTitle === right.liveTitle && left.livePreview === right.livePreview &&
   left.deskCopy === right.deskCopy && left.trace === right.trace &&
   left.backgrounded === right.backgrounded && left.backgroundFailure === right.backgroundFailure && left.error === right.error && left.folderGone === right.folderGone &&
-  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.approval === right.approval && left.running === right.running &&
+  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.approval === right.approval && left.running === right.running && left.quietSince === right.quietSince &&
   left.seatLabel === right.seatLabel && left.workingChildren === right.workingChildren
 
 /** How many working sub-agents a row shows before it says how many more. */
@@ -180,8 +187,8 @@ const WorkingChildren = ({ lines, summary }: { lines: string; summary: SessionSu
   </LeftColumnSeats>
 }
 
-const sessionActivity = (snapshot: AppSnapshot, summary: SessionSummary) => {
-  const key = activeSegmentKey(snapshot.conversationLineages, sessionKey(summary.runtime, summary.id))
+const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: SessionSummary) => {
+  const key = activeSegmentKey(snapshot.conversationLineages, rowKey)
   const live = snapshot.sessions.get(key)
   const approval = snapshot.approvals.some(entry => entry.key === key)
   const waiting = approval || snapshot.queues.get(key)?.status === 'paused'
@@ -189,10 +196,15 @@ const sessionActivity = (snapshot: AppSnapshot, summary: SessionSummary) => {
   const tasks = snapshot.tasks.get(key) ?? []
   const backgrounded = tasks.filter(task => task.state === 'running').length
   const backgroundFailure = backgroundFailureLabel(tasks)
-  const busy = live ? isBusy(live) : summary.status.type === 'active'
+  const busy = live ? isBusy(live) : summary?.status.type === 'active'
   const needsYou = waiting || (backgroundFailure === null && trace === 'waiting')
   const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
-  return { key, live, approval, trace, backgrounded, backgroundFailure, needsYou, running }
+  const status = live?.status ?? summary?.status
+  const error = status?.type === 'error' ? status.message ?? 'Failed' : null
+  const folderGone = summary ? missingSessionFolder(summary, snapshot) : null
+  const quietSince = needsYou || error !== null || trace === 'failed' || backgroundFailure || folderGone
+    ? undefined : quietSinceOf(live, summary)
+  return { key, live, approval, trace, backgrounded, backgroundFailure, needsYou, running, error, folderGone, quietSince }
 }
 
 const SessionRow = memo(({
@@ -236,10 +248,9 @@ const SessionRow = memo(({
   const key = sessionKey(summary.runtime, summary.id)
   const {
     runtime, pinned, liveTitle, livePreview, deskCopy, trace, backgrounded, backgroundFailure, error,
-    folderGone, active, visible, needsYou, approval, running, seatLabel, workingChildren,
+    folderGone, active, visible, needsYou, approval, running, quietSince, seatLabel, workingChildren,
   } = useSnapshotSelector((snapshot): SessionRowSlice => {
-    const { key: currentKey, live, approval, trace, backgrounded, backgroundFailure, running, needsYou } = sessionActivity(snapshot, summary)
-    const status = live?.status ?? summary.status
+    const { key: currentKey, live, approval, trace, backgrounded, backgroundFailure, running, needsYou, error, folderGone, quietSince } = sessionActivity(snapshot, key, summary)
     return {
       runtime: snapshot.runtimes.find((entry) => entry.id === (summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime)),
       pinned: snapshot.listPrefs.pinnedSessions.includes(String(key)),
@@ -247,10 +258,11 @@ const SessionRow = memo(({
       livePreview: live ? live.preview ?? firstAsk(live) : undefined,
       deskCopy: live?.deskCopy === true,
       trace,
-      error: status.type === 'error' ? status.message ?? 'Failed' : null,
+      error,
       backgrounded,
       backgroundFailure,
-      folderGone: missingSessionFolder(summary, snapshot),
+      folderGone,
+      quietSince,
       active: snapshot.activeSessionKey === currentKey,
       visible: sessionVisible(snapshot, currentKey),
       needsYou,
@@ -266,7 +278,7 @@ const SessionRow = memo(({
           .map(child => `${child.id}\t${child.name}\t${child.openable ? 1 : 0}`).join('\n')
         : '',
     }
-  }, sameSessionRowSlice)
+  }, sameSessionRowSlice, summary)
   const current = summary.conversation?.segments.at(-1)
   const currentSummary = current ? { ...summary, id: current.sessionId, runtime: current.runtime } : summary
   const agentName = runtime?.presentation.name ?? 'This conversation’s runtime'
@@ -324,9 +336,10 @@ const SessionRow = memo(({
      and "Needs you" did not say what for. */
   const waitingWords = approval ? 'Waiting for your approval' : 'Needs you'
   const waitingTitle = approval ? ROW_STATE_TITLE.approval : ROW_STATE_TITLE.needsYou
+  const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now)
   const facts = [
     label, agentName,
-    needsYou ? waitingWords : error ?? backgroundFailure ?? (traceShown ? TRACE_LABEL[trace] : running ? 'Running' : 'Idle'),
+    needsYou ? waitingWords : error ?? (trace === 'failed' ? 'Failed' : backgroundFailure) ?? (folderGone ? null : quiet ? 'Quiet' : traceShown ? TRACE_LABEL[trace] : running ? 'Running' : 'Idle'),
     relativeTime(summary.updatedAt, now),
     summary.git?.branch,
     worktree ? `Worktree ${folderName(summary.cwd)}` : null,
@@ -345,8 +358,8 @@ const SessionRow = memo(({
         ? { kind: 'mark', icon: <Dot state="broken" variant="navigation" />, label: backgroundFailure, title: `${backgroundFailure}. Open Background tasks for details.` }
         : folderGone
           ? { kind: 'mark', icon: <FolderGoneIcon size={16} />, label: `${folderGone}. The transcript can be read; nothing more can be sent.`, title: `${folderGone}. ${ROW_STATE_TITLE.folderGone}` }
-          : running ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working }
-            : unread ? { kind: 'mark', icon: <SidebarMenuState label="New" title={ROW_STATE_TITLE.new} tone="info" state="new" compact />, label: 'New', title: ROW_STATE_TITLE.new } : undefined
+          : quiet ?? (running ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working }
+            : unread ? { kind: 'mark', icon: <SidebarMenuState label="New" title={ROW_STATE_TITLE.new} tone="info" state="new" compact />, label: 'New', title: ROW_STATE_TITLE.new } : undefined)
 
   return <div data-region="session-row" data-virtual-key={virtualKey} data-virtual-index={virtualIndex}
     data-session-key={String(key)} data-virtual-count={virtualCount} onContextMenu={multiSelected && onSelectionMenu ? onSelectionMenu : menu.open}>
@@ -665,10 +678,11 @@ const roomMembers = (
     )
 }
 
-const RoomRow = ({ room, state, news, open, onToggle, overview, historyByKey, members, suppressSelection = false, virtualKey, virtualIndex, virtualCount }: {
+const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKey, members, suppressSelection = false, virtualKey, virtualIndex, virtualCount }: {
   readonly room: TeamState
   readonly state: TeamListState
   readonly news: boolean
+  readonly now: number
   readonly open: boolean
   readonly onToggle: () => void
   readonly overview: ReturnType<typeof teamsInput>[number]['overview']
@@ -741,11 +755,13 @@ const RoomRow = ({ room, state, news, open, onToggle, overview, historyByKey, me
       const status = live?.status ?? summary?.status
       const error = status?.type === 'error' ? status.message ?? 'Failed' : live && traceOf(live, false) === 'failed' ? 'Failed' : null
       const working = row.state === 'working' || Boolean(seat.key && snapshot.tasks.get(seat.key)?.some(task => task.state === 'running'))
-      const stateLabel = row.state === 'needs-you' ? 'Needs you' : row.state === 'unread' ? 'New' : error ?? (working ? 'Working' : 'Idle')
+      const quietSince = quietSinceOf(live, summary)
+      const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now, row.card ? `#${row.card.id}` : undefined)
+      const stateLabel = row.state === 'needs-you' ? 'Needs you' : row.state === 'unread' ? 'New' : error ?? (quiet ? 'Quiet' : working ? 'Working' : 'Idle')
       const mark: LeftColumnTrail | undefined = row.state === 'needs-you' || row.state === 'unread'
         ? { kind: 'mark', label: stateLabel, title: row.state === 'needs-you' ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new, icon: <SidebarMenuState label={stateLabel} title={row.state === 'needs-you' ? ROW_STATE_TITLE.needsYou : ROW_STATE_TITLE.new} tone={row.state === 'needs-you' ? 'warning' : 'info'} state={row.state === 'needs-you' ? 'limit' : 'new'} compact /> }
         : error ? { kind: 'mark', label: error, title: error === 'Failed' ? ROW_STATE_TITLE.failed : `Failed: ${error}`, icon: <Dot state="broken" variant="navigation" /> }
-          : working ? { kind: 'mark', label: 'Working', title: ROW_STATE_TITLE.working, prefix: row.card ? `#${row.card.id}` : undefined, icon: <Spinner size="sm" aria-hidden /> } : undefined
+          : quiet ?? (working ? { kind: 'mark', label: 'Working', title: ROW_STATE_TITLE.working, prefix: row.card ? `#${row.card.id}` : undefined, icon: <Spinner size="sm" aria-hidden /> } : undefined)
       return <li key={row.seat} data-region="seat-row"><LeftColumnRow nested label={label}
         icon={runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}
         title={[runtime?.presentation.name, (live ? sessionModel(live) : null) ?? record?.seat?.model, row.card?.title, stateLabel, canOpen ? null : 'Not open'].filter(Boolean).join(' · ')}
@@ -1031,6 +1047,7 @@ const rowOf = (session: Session): SessionSummary => ({
   cwd: session.cwd,
   ...(session.folderBinding ? { folderBinding: session.folderBinding } : {}),
   status: session.status,
+  quietSince: session.quietSince,
   createdAt: session.createdAt,
   updatedAt: session.updatedAt,
   git: session.git ?? null,
@@ -1085,7 +1102,7 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
       liveRows
         .map(
           (row) =>
-            `${row.runtime}\u0000${row.id}\u0000${row.title ?? ''}\u0000${row.preview ?? ''}\u0000${row.cwd}\u0000${row.folderBinding?.path ?? ''}\u0000${row.status.type}`,
+            `${row.runtime}\u0000${row.id}\u0000${row.title ?? ''}\u0000${row.preview ?? ''}\u0000${row.cwd}\u0000${row.folderBinding?.path ?? ''}\u0000${row.status.type}\u0000${row.quietSince ?? ''}`,
         )
         .join('\u0001'),
     [liveRows],
@@ -1333,15 +1350,14 @@ export const conversationAttention = (snapshot: AppSnapshot, order: readonly str
   const historyByKey = new Map([...snapshot.historyIdentity, ...snapshot.history].map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
   const states = new Map<string, ConversationAttention>()
   for (const key of order) {
-    const current = activeSegmentKey(snapshot.conversationLineages, key as SessionKey)
-    const live = snapshot.sessions.get(current)
-    const paused = snapshot.approvals.some(entry => entry.key === current) || snapshot.queues.get(current)?.status === 'paused'
-    if (paused || (live && traceOf(live, paused) === 'waiting')) {
+    const { key: current, live, needsYou } = sessionActivity(snapshot, key as SessionKey)
+    if (needsYou) {
       states.set(key, 'needs-you')
       continue
     }
     // After a switch of agent the row keeps its first segment's name, and the newest one's times (`conversationRows`).
     const first = historyByKey.get(key), newest = historyByKey.get(current)
+    if (quietSinceOf(live, newest) !== undefined) continue
     const completed = newest?.lastCompletedAt ?? first?.lastCompletedAt ?? 0, opened = newest?.lastOpenedAt ?? first?.lastOpenedAt ?? 0
     if (!sessionVisible(snapshot, current) && completed > opened) states.set(key, 'unread')
   }
@@ -1902,25 +1918,30 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
     // Keep the existing order, reserving space for work in progress and the selected row.
+    const quietRows = new Set<SessionSummary>()
     const kept = new Set(allRows.filter((row, index) => {
       if (index === selectedIndex) return true
       if (row.kind === 'room') {
         const team = teamRows.get(row.room.id)
         return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working')
       }
-      const activity = sessionActivity(snapshot, row.summary)
+      const activity = sessionActivity(snapshot, sessionKey(row.summary.runtime, row.summary.id), row.summary)
+      if (activity.quietSince !== undefined) quietRows.add(row.summary)
       return activity.needsYou || activity.running
     }))
     let spare = COLLAPSED_LIMIT - kept.size
     const foldedRows = allRows.filter(row => {
-      if (kept.has(row)) return true
-      if (spare <= 0) return false
-      spare -= 1
+      if (!kept.has(row)) {
+        if (spare <= 0) return false
+        spare -= 1
+      }
+      if (row.kind === 'session') quietRows.delete(row.summary)
       return true
     })
     const rows = expanded ? allRows : foldedRows
     if (open) selectionOrder.push(...rows.flatMap(row => row.kind === 'session' ? [row.summary] : []))
     const activeRowIndex = rows.findIndex(row => row === allRows[selectedIndex])
+    const hiddenQuiet = expanded ? 0 : quietRows.size
     const firstHiddenIndex = expanded ? -1 : allRows.findIndex(row => !foldedRows.includes(row))
     const overflowTitle = `${allRows.length - rows.length} more ${rooms.length > 0 ? 'rows' : 'conversations'}`
     return (
@@ -1946,6 +1967,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
             targetIndex={activeRowIndex}
             navigationIndex={navigationTarget?.root === group.root ? navigationTarget.index : null}
             footer={allRows.length > foldedRows.length ? <LeftColumnRow label={expanded ? 'Show less' : 'Show more'} title={expanded ? 'Show fewer rows' : overflowTitle}
+              trailing={hiddenQuiet > 0 ? { kind: 'mark', label: 'Quiet', icon: <ClockIcon size={16} />, title: `${hiddenQuiet} quiet ${hiddenQuiet === 1 ? 'conversation' : 'conversations'}` } : undefined}
               onClick={() => {
                 const firstNewIndex = expanded ? null : firstHiddenIndex
                 setNavigationTarget(firstNewIndex === null ? null : { root: group.root, index: firstNewIndex })
@@ -1986,6 +2008,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                 room={row.room}
                 overview={teamInputsById.get(row.room.id)!.overview}
                 historyByKey={historyByKey}
+                now={now}
                 members={matching}
                 open={open}
                 onToggle={() => {

@@ -765,6 +765,14 @@ const ghFailure = (args: readonly string[], said: string): string => {
 
 const text = { type: 'string' } as const
 
+interface ListedReference {
+  readonly number: number
+  readonly title: string
+  readonly state: string
+  readonly updated_at: string
+  readonly pull_request?: object | null
+}
+
 export interface PullRequestCreateArgs { readonly title: string; readonly body: string; readonly base?: string; readonly draft?: boolean }
 /** The same branch checks and create operation for the plugin and a person-authorized host action. */
 export interface PullRequestCreatePort {
@@ -935,9 +943,9 @@ export const gitPlugin: HarnessPlugin = {
       }
 
       // Forge reads stay on shell. Every mutation goes through ctx.forge.
-      const gh = async (args: readonly string[]): Promise<string> => {
+      const gh = async (args: readonly string[], timeoutMs = 60_000): Promise<string> => {
         if (!ctx.workspace.root) throw new Error('No workspace is open.')
-        const result = await ctx.shell.run('gh', args, { timeoutMs: 60_000 })
+        const result = await ctx.shell.run('gh', args, { timeoutMs })
         if (result.exitCode !== 0) throw new Error(ghFailure(args, `${result.stderr}\n${result.stdout}`))
         return result.stdout.trim()
       }
@@ -1736,7 +1744,7 @@ export const gitPlugin: HarnessPlugin = {
         chip: {
           description: 'Title, body and discussion of an issue or pull request, through gh.',
           icon: 'issue',
-          prompt: 'Issue or PR URL, or #123',
+          prompt: 'Search by title, or enter a URL or #123',
           /* The URL only, on purpose. `match` is what turns a *paste* into
              this chip, and a bare `#123` pasted on its own is as often a colour
              — a grey such as `#333333` copied from a design tool, pasted into
@@ -1745,6 +1753,42 @@ export const gitPlugin: HarnessPlugin = {
              which says so: typed there, `#123` is the reference and resolves
              below. #52 asked for it here; this is why it is not. */
           match: String.raw`https?://github\.com/[^/\s]+/[^/\s]+/(?:issues|pull)/\d+`,
+        },
+        suggest: async (scope, query) => {
+          const repository = await ctx.forge.repository(scope)
+          if (!repository) throw new Error('This checkout has no GitHub repository for issues and pull requests.')
+          const needle = query.trim()
+          const number = /^#?(\d+)$/.exec(needle)?.[1]
+          const issuePath = `repos/${repository}/issues`
+          // Keep user terms inside a quoted title search. The repository and
+          // open-state qualifiers belong to the provider, even for a flag-like query.
+          const phrase = needle.replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim()
+          if (needle && !phrase) return []
+          const path = number ? `${issuePath}/${Number(number)}` : needle ? 'search/issues' : issuePath
+          const fields = number ? [] : [
+            '--raw-field', 'per_page=30', '--raw-field', 'sort=updated',
+            '--raw-field', needle ? 'order=desc' : 'direction=desc',
+            '--raw-field', needle ? `q=repo:${repository} is:open in:title "${phrase}"` : 'state=open',
+          ]
+          if (number && (!Number.isSafeInteger(Number(number)) || Number(number) < 1)) return []
+          const select = '{number, title, state, updated_at, pull_request}'
+          const filter = number ? select : needle ? `[.items[] | ${select}]` : `[.[] | ${select}]`
+          let raw: ListedReference | ListedReference[]
+          try {
+            raw = JSON.parse(await gh(['api', path, '--hostname', 'github.com', '--method', 'GET', ...fields, '--jq', filter], 8_000))
+          } catch (error) {
+            if (number && error instanceof Error && /HTTP 404\b/.test(error.message)) return []
+            throw error
+          }
+          const rows = Array.isArray(raw) ? raw : [raw]
+          return rows.filter(row => row?.state === 'open' && Number.isSafeInteger(row.number) && row.number > 0 &&
+            typeof row.title === 'string' && typeof row.updated_at === 'string')
+            .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+            .map(row => ({
+              ref: `https://github.com/${repository}/${row.pull_request ? 'pull' : 'issues'}/${row.number}`,
+              title: `#${row.number} ${row.title}`,
+              detail: row.pull_request ? 'Pull request' : 'Issue',
+            }))
         },
         resolve: async (_scope, ref) => {
           const target = (ref ?? '').trim()

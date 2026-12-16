@@ -58,7 +58,7 @@ const EarlierMessages = ({ runtime, sessionId }: ConversationSegment) => {
       {session.historyPending && <ReadingMeasure><Text role="meta">Recent activity is still being saved.</Text></ReadingMeasure>}
       {session.turns.map((turn, index) => <div key={turn.id}>
         {index > 0 && <Separator />}
-        {turn.items.map(item => <ItemView key={item.id} item={item} root={session.cwd} sentAt={turn.startedAt ?? undefined} />)}
+        {turn.items.map(item => <ItemView key={item.id} item={item} root={session.cwd} sentAt={turn.startedAt ?? undefined} turnInProgress={turn.status === 'inProgress'} />)}
       </div>)}
     </div></ReadOnlyTranscript>
   </PaneProvider>

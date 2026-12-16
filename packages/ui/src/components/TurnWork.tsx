@@ -1,4 +1,5 @@
 import {
+  Button,
   DisclosureChevron,
   Separator,
   Text,
@@ -9,9 +10,10 @@ import {
 } from '../design'
 import { useEffect, useRef, useState } from 'react'
 
-import type { AgentItem, Turn } from '@harnessdesk/protocol'
+import { currentTurn, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
-import { useSnapshot, useSessionKey } from '../state/context'
+import { useSnapshot, useSessionKey, useStore } from '../state/context'
+import { activeSegmentKey } from '../state/conversation'
 import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
 import { planOf, turnPlan } from '../lib/todos'
@@ -19,6 +21,7 @@ import { useFindReveal } from '../lib/transcript-find'
 import { useSettledHold } from '../lib/fold-hold'
 import { useWriting } from '../lib/use-writing'
 import { elapsedSince } from '../lib/clock'
+import { quietDuration } from '../lib/quiet-runs'
 import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince, stripsCommand } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope, StoppedStepsScope, StripNamedScope } from './Items'
 import { StepGroup } from './StepGroup'
@@ -131,10 +134,16 @@ export const TurnWork = ({
   commandStrip?: boolean
 }) => {
   const snapshot = useSnapshot()
+  const store = useStore()
   const key = useSessionKey()
   const waiting = waitsForApproval(snapshot.approvals, key, work, turn.id)
   const running = turn.status === 'inProgress'
   const now = useNow(running)
+  const active = running && key ? activeSegmentKey(snapshot.conversationLineages, key) : null
+  const session = active ? snapshot.sessions.get(active) : undefined
+  const quietSince = !waiting && active === key && session && currentTurn(session)?.id === turn.id
+    ? session.quietSince
+    : undefined
   const [choice, setChoice] = useState<boolean | null>(null)
   const line = describeTurnWork(turn, work, now)
 
@@ -246,6 +255,7 @@ export const TurnWork = ({
                   item={node.item}
                   root={root}
                   streaming={writing && streamingItemId === node.item.id}
+                  turnInProgress={turn.status === 'inProgress'}
                   register="light"
                 />
               ),
@@ -259,6 +269,11 @@ export const TurnWork = ({
         </TurnWorkBody>
       )}
       {!open && running && activity && <TurnWorkLive settled={waiting} trail={stepFor}>{activity}</TurnWorkLive>}
+      {active && quietSince !== undefined && <TurnWorkLive settled data-slot="conversation-quiet" role="group" aria-live="off" aria-label="Quiet conversation">
+        <span>{quietDuration(quietSince, now)}</span>
+        <Button type="button" variant="ghost" size="xs" onClick={() => void store.interrupt(active)}>Stop</Button>
+        <Button type="button" variant="ghost" size="xs" onClick={() => store.keepWaiting(active, quietSince)}>Keep waiting</Button>
+      </TurnWorkLive>}
     </section>
   )
 }

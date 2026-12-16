@@ -3,6 +3,7 @@ import {
   GLOBAL_SCOPE,
   pluginInstanceId,
   type ContributionId,
+  type ContextSuggestion,
   type HostResult,
 } from '@harnessdesk/protocol'
 
@@ -26,8 +27,7 @@ export const TERMINAL_CHIP = {
 
 /**
  * The extension plane over the wire: plugin lifecycle, what the kernel holds,
- * and the two things the renderer asks the kernel to do — run a command and
- * resolve a composer chip.
+ * and how the renderer runs commands and browses or resolves composer chips.
  */
 export const pluginMethods = {
   'plugin/list': (ctx) => ctx.extensions().plugins(),
@@ -108,5 +108,31 @@ export const pluginMethods = {
     })
     if (!resolved) throw new Error('That context provider is no longer available.')
     return resolved
+  },
+
+  'context/suggest': async (ctx, params) => {
+    const rows = await ctx.suggestContext(params.id as ContributionId, params.query, {
+      ...(params.runtime === undefined ? {} : { runtime: params.runtime }),
+      ...(params.sessionId === undefined ? {} : { sessionId: params.sessionId }),
+      ...(params.workspaceRoot === undefined ? {} : { workspaceRoot: params.workspaceRoot }),
+    })
+    if (rows === null) throw new Error('That context provider is no longer available.')
+    if (!Array.isArray(rows)) throw new Error('The context provider returned an invalid list.')
+    const suggestions: ContextSuggestion[] = []
+    const seen = new Set<string>()
+    for (const row of rows) {
+      if (!row || typeof row.ref !== 'string' || typeof row.title !== 'string') continue
+      const ref = row.ref.trim()
+      if (!ref || ref.length > 1024 || seen.has(ref) || !row.title.trim()) continue
+      seen.add(ref)
+      suggestions.push({
+        ref,
+        title: row.title.slice(0, 300),
+        ...(typeof row.detail === 'string' ? { detail: row.detail.slice(0, 200) } : {}),
+        ...(typeof row.state === 'string' ? { state: row.state.slice(0, 40) } : {}),
+      })
+      if (suggestions.length === 30) break
+    }
+    return suggestions
   },
 } satisfies MethodsUnder<'plugin/' | 'capability/' | 'command/' | 'context/'>

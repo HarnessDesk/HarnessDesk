@@ -65,6 +65,33 @@ describe('history search request ordering', () => {
     expect(store.getSnapshot().history.map((row) => row.id)).toEqual(['newer-result'])
   })
 
+  it('applies quiet transitions to visible search hits even when their conversations are closed', async () => {
+    const row = summary('search-hit')
+    request.mockResolvedValue({ data: [row], nextCursor: null })
+    await store.searchHistory('hit')
+    const transition = (quietSince: number | null) => push(store, {
+      method: 'session/quietChanged', params: { runtime: row.runtime, sessionId: row.id, quietSince },
+    })
+    transition(75)
+    expect(store.getSnapshot().history[0]?.quietSince).toBe(75)
+    transition(null)
+    expect(store.getSnapshot().history[0]?.quietSince).toBeUndefined()
+    await store.searchHistory('')
+    expect(store.getSnapshot().history).toEqual([])
+  })
+
+  it('applies a live clear to a search reply already in flight', async () => {
+    const row = summary('slow-hit')
+    const pending = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
+    request.mockReturnValue(pending.promise)
+    const search = store.searchHistory('hit')
+    push(store, { method: 'session/quietChanged', params: { runtime: row.runtime, sessionId: row.id, quietSince: null } })
+    pending.resolve({ data: [{ ...row, quietSince: 75 }], nextCursor: null })
+    await search
+    expect(store.getSnapshot().history[0]).toMatchObject({ id: row.id })
+    expect(store.getSnapshot().history[0]?.quietSince).toBeUndefined()
+  })
+
   it('does not let a cleared query be overwritten by a slow search', async () => {
     const older = deferred<{ data: readonly SessionSummary[]; nextCursor: null }>()
     request.mockImplementation(((method: HostMethodName) => {

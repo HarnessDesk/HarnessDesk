@@ -563,6 +563,8 @@ export interface Turn {
  * loaded — check `itemsLoaded` before treating an empty transcript as genuinely empty.
  */
 export interface Session {
+  /** Last observed agent activity, present only while the host marks the turn quiet. */
+  readonly quietSince?: number
   /** On a host read, the current segments of a switched conversation. */
   readonly conversation?: ConversationLineage
   readonly id: SessionId
@@ -620,6 +622,7 @@ export interface SessionSummary {
   readonly conversation?: ConversationLineage
   readonly lastOpenedAt?: number
   readonly lastCompletedAt?: number
+  readonly quietSince?: number
   /** Host-owned pin shared with paired devices. */
   readonly pinned?: boolean
   readonly worktree?: SessionWorktree

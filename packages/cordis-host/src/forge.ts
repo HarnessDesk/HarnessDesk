@@ -45,6 +45,8 @@ export interface ForgeScope {
   readonly turnId?: string
   readonly runtime?: string
   readonly sessionId?: string
+  /** The host-admitted checkout for a context read. */
+  readonly workspaceRoot?: string
   /** Host-owned invocation lifetime, never a tool argument. */
   readonly invocation?: string
   readonly signal?: AbortSignal

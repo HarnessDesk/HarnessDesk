@@ -866,7 +866,7 @@ export const CATALOG_EXPORT_EXEMPTIONS = [
   },
   {
     export: 'packages/ui/src/design/ui/dialog.tsx#renderShellSlot',
-    reason: 'renderShellSlot portals children into an existing shell host; the registered dialog and frame patterns own the visible content.',
+    reason: 'renderShellSlot mounts children into a registered shell or sanitized prose slot. The caller owns the visible content.',
   },
   {
     export: 'packages/ui/src/design/ui/menu-row.tsx#menuRowAttributes',

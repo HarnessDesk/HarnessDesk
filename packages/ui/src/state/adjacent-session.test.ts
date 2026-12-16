@@ -39,6 +39,20 @@ it('opens an adjacent transcript without asking the agent to resume it', async (
   expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
 })
 
+it.each([75, null])('keeps a quiet update (%s) received before the first adjacent read returns', async quietSince => {
+  const store = new AppStore('ws://localhost:0/'), id = sessionId('side'), read = deferred<Session>()
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(((method: string) =>
+    method === 'session/read' ? read.promise : Promise.resolve(null)) as never)
+  const opening = store.openAdjacentSession(id, runtime)
+  const handlers = (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers
+  handlers.onNotification({ method: 'session/quietChanged', params: { runtime, sessionId: id, quietSince } })
+  read.resolve({ ...body('side'), status: { type: 'active' }, ...(quietSince === null ? { quietSince: 50 } : {}) })
+  await opening
+  expect(store.getSnapshot().adjacentSession?.error).toBeNull()
+  expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.quietSince).toBe(quietSince ?? undefined)
+  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+})
+
 it('does not revive a removed conversation after its read completes', async () => {
   const store = new AppStore('ws://localhost:0/'), read = deferred<Session>(), id = sessionId('a')
   vi.spyOn(store.transport, 'request').mockImplementation((() => read.promise) as never)

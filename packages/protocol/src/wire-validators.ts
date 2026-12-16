@@ -1594,6 +1594,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),
   'session/discardWorktree': shape({ runtime: isString, sessionId: isString, stamp: isString }),
   'session/opened': shape({ runtime: isString, sessionId: isString }),
+  'session/keepWaiting': shape({ runtime: isString, sessionId: isString, quietSince: (value, path = '') => {
+    const at = isNumber(value, path)
+    if (!Number.isSafeInteger(at) || at < 0) throw new ValidationError(path, 'expected a non-negative safe millisecond timestamp')
+    return at
+  } }),
   'session/markUnread': shape({ runtime: isString, sessionId: isString }),
   'session/pins': shape({}),
   'session/pin': shape({ runtime: isString, sessionId: isString, pinned: isBoolean }),
@@ -2068,6 +2073,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'context/resolve': shape({
     id: isString,
     ref: optional(isString),
+    runtime: optional(isString),
+    sessionId: optional(isString),
+    workspaceRoot: optional(isString),
+  }),
+  'context/suggest': shape({
+    id: isString,
+    query: atMost(300),
     runtime: optional(isString),
     sessionId: optional(isString),
     workspaceRoot: optional(isString),

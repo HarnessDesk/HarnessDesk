@@ -95,6 +95,7 @@ import {
   TerminalIcon,
 } from './Icons'
 import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl, chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
+import { ContextReferencePicker } from './ContextReferencePicker'
 import { ContextUsage } from './ContextUsage'
 import { SendLater } from './SendLater'
 import { fileOrImageContent, ImageAttachmentPicker, nextAttachmentId, useImageAttachments, workspaceFileAttachment } from './ImageAttachments'
@@ -301,6 +302,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const pane = usePane()
   // The draft this composer's pane holds; a fresh one gets a new id.
   const draftId = draftIdOf(snapshot, pane?.paneId.split(':')[0])
+  const openingReferenceDraft = !key && snapshot.draftContextPicker?.draftId === draftId
   const draftStarting = key === null && snapshot.draftsStarting.has(draftId)
   const record = isRecordConversation(goals.values(), key)
   const focused = useIsFocusedPane()
@@ -345,7 +347,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   }, [drafts, key, draftKey, text, attachments, imageReloadWarning])
   useLayoutEffect(() => {
     if (draftOf.current === key && storedUnder.current === draftKey) return
-    let held = key ? drafts.live(draftKey) : null
+    let held = key || openingReferenceDraft ? drafts.live(draftKey) : null
     // A deep link can reveal its lineage after the person starts typing.
     // Keep those new words in the box and make an existing saved draft recoverable.
     if (key && draftOf.current === key && storedUnder.current !== draftKey) {
@@ -363,7 +365,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     setText(held?.text ?? '')
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
-  }, [drafts, key, draftKey])
+  }, [drafts, key, draftKey, openingReferenceDraft])
   const [preview, setPreview] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const triggerMenuId = useId()
@@ -461,7 +463,32 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       ),
     [contributions, scope],
   )
-  const [refPrompt, setRefPrompt] = useState<(typeof chipProviders)[number] | null>(null)
+  const [refPrompt, setRefPrompt] = useState<{ id: string; target: string; fromPalette: boolean } | null>(null)
+  const { runtime: scopeRuntime, sessionId: scopeSession, workspaceRoot: scopeRoot } = scope
+  const place = snapshot.draftPlace
+  const draftProject = key || place?.kind === 'chats' ? undefined
+    : place?.kind === 'existing' ? place.path
+    : place?.kind === 'worktree' ? place.root
+    : draftHandoff?.cwd ?? scopeRoot
+  const promptTarget = JSON.stringify([key, key ? null : draftId, scopeRuntime, draftProject])
+  const activePrompt = refPrompt?.target === promptTarget ? chipProviders.find(provider => provider.id === refPrompt.id) : undefined
+  useLayoutEffect(() => {
+    setRefPrompt(current => current?.target === promptTarget ? current : null)
+  }, [promptTarget])
+  const picker = snapshot.draftContextPicker
+  useLayoutEffect(() => {
+    if (key || !focused || !picker || picker.draftId !== draftId) return
+    const provider = chipProviders.find(entry => entry.id === picker.id && entry.chip?.suggests)
+    if (provider) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: true })
+    store.clearDraftContextPicker(draftId)
+  }, [chipProviders, draftId, focused, key, picker, promptTarget, store])
+  const promptProviderId = activePrompt?.id
+  const suggestReferences = useCallback((query: string) => store.transport.request('context/suggest', {
+    id: promptProviderId ?? '', query,
+    ...(scopeRuntime ? { runtime: scopeRuntime } : {}),
+    ...(scopeSession ? { sessionId: scopeSession } : {}),
+    ...(draftProject ? { workspaceRoot: draftProject } : {}),
+  }), [promptProviderId, scopeRuntime, scopeSession, draftProject, store])
   // Whether the agent this draft will go to can look at an image at all. The
   // pane's runtime for an open session, the chosen one for a draft — so an
   // agent switch on the draft re-evaluates the tiles already attached.
@@ -485,7 +512,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     emptyDropMessage: 'Only images can be dropped here. Use @ to mention a file.',
   })
   const images = useMemo(() => attachments.filter((entry) => entry.kind === 'image'), [attachments])
-  const addContext = useCallback((provider: (typeof chipProviders)[number], ref?: string) => {
+  const addContext = useCallback((provider: (typeof chipProviders)[number], ref?: string, name?: string) => {
     const trimmed = ref?.trim()
     setAttachments((current) => {
       const path = `context:${provider.id}:${trimmed ?? ''}`
@@ -494,7 +521,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         ...current,
         {
           id: nextAttachmentId(),
-          name: trimmed ? `${provider.label}: ${trimmed}` : provider.label,
+          name: name || (trimmed ? `${provider.label}: ${trimmed}` : provider.label),
           path,
           kind: 'context',
           contextId: provider.id,
@@ -1220,19 +1247,37 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         ...dragHandlers,
       }} after={<>
       <ImageAttachmentPreview images={images} index={preview} onClose={() => setPreview(null)} />
-      {refPrompt && (
-        <RefPrompt
-          label={refPrompt.label}
-          placeholder={refPrompt.chip?.prompt ?? ''}
-          hint={refPrompt.chip?.description}
-          onCancel={() => setRefPrompt(null)}
-          onConfirm={(ref) => {
-            addContext(refPrompt, ref)
-            setRefPrompt(null)
-            textarea.current?.focus()
-          }}
-        />
-      )}
+      {activePrompt && (activePrompt.chip?.suggests
+        ? <ContextReferencePicker
+            key={`${activePrompt.id}:${promptTarget}`}
+            label={activePrompt.label}
+            placeholder={activePrompt.chip.prompt ?? 'Search or enter a reference'}
+            {...(activePrompt.chip.icon === 'issue' ? { emptyLabel: 'No open issues or pull requests.' } : {})}
+            suggest={suggestReferences}
+            onClose={() => setRefPrompt(null)}
+            returnFocus={() => textarea.current}
+            onPick={(ref, title) => {
+              addContext(activePrompt, ref, title)
+              if (title && refPrompt?.fromPalette) {
+                const message = /\/pull\/\d+$/.test(ref) ? 'Review this pull request.'
+                  : /\/issues\/\d+$/.test(ref) ? 'Work on this issue.' : ''
+                // The title leads: a conversation and its worktree are named from the first words sent.
+                if (message) setText(words => words.trim() ? words : `${title.replace(/\s+/g, ' ').trim()}\n\n${message}`)
+              }
+              setRefPrompt(null)
+            }}
+          />
+        : <RefPrompt
+            label={activePrompt.label}
+            placeholder={activePrompt.chip?.prompt ?? ''}
+            hint={activePrompt.chip?.description}
+            onCancel={() => setRefPrompt(null)}
+            onConfirm={ref => {
+              addContext(activePrompt, ref)
+              setRefPrompt(null)
+              textarea.current?.focus()
+            }}
+          />)}
       </>}>
         {dragging && <ImageAttachmentDropHint acceptsImages={acceptsImages} agentName={agentName} />}
         {menuOpen && (
@@ -1345,7 +1390,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
               <MenuItem icon={<SlashIcon size={16} />} label="Slash commands" shortcut="/" onSelect={() => { onChange('/'); textarea.current?.focus() }} />
               {chipProviders.length > 0 && <>
                 <MenuLabel>Add context</MenuLabel>
-                {chipProviders.map(provider => <MenuItem key={provider.id} icon={contextChipIcon(provider.chip?.icon, provider.form)} label={`${provider.label}${provider.chip?.prompt ? '…' : ''}`} title={provider.chip?.description} onSelect={() => { if (provider.chip?.prompt) setRefPrompt(provider); else addContext(provider) }} />)}
+                {chipProviders.map(provider => <MenuItem key={provider.id} icon={contextChipIcon(provider.chip?.icon, provider.form)} label={`${provider.label}${(provider.chip?.prompt || provider.chip?.suggests) ? '…' : ''}`} title={provider.chip?.description} onSelect={() => { if (provider.chip?.prompt || provider.chip?.suggests) setRefPrompt({ id: provider.id, target: promptTarget, fromPalette: false }); else addContext(provider) }} />)}
                 <MenuLabel>Project</MenuLabel>
               </>}
               <MenuItem icon={<FolderOpenIcon size={16} />} label="Change project folder…" onSelect={() => chooseProjectForDraft(store, onChooseProject)} />

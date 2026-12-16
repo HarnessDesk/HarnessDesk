@@ -595,7 +595,13 @@ conversation history all remain in the same sidebar column.
 Running or Thinking — and shows a spinner. Needs you and
 an error take priority over the spinner; branch, worktree and pin facts stay on hover. A conversation waiting for an approval,
 a held queue or an answer says **Needs you** beside its own title. Neither state
-moves it into a separate band. Stored conversations say when they last ran on
+moves it into a separate band. A running conversation that has been quiet
+shows a still clock. Its hover says how long it has had no activity and that
+it may still be working. A request waiting for you comes first, followed by
+a failure (a failed background task only once nothing else is running), then a missing folder.
+**Show more** counts only quiet conversations hidden under it. The quiet mark is left out of the Needs you count and
+shortcut. A conversation that changed agents keeps its original row and shows
+the newest agent's activity. Stored conversations say when they last ran on
 hover instead. Unread loose-conversation output stays in the Inbox.
 
 **Teams and their Seats.** Each active Team, and each finished Team until it is
@@ -640,9 +646,11 @@ The sidebar lists conversations started or continued in HarnessDesk. It reads
 the desk's local index, fifty at a time, and loads another page on reaching the
 end. A runtime filter pages that runtime's accounts, and **Load more conversations**
 also reaches the next page when the rows do not fill the column. Each project
-shows up to five rows, counting Teams and loose conversations together.
-**Show more** expands the whole list and **Show less** folds it again; if the
-selected row falls outside the first five, it replaces the fifth. This expansion
+normally shows five rows, counting Teams and loose conversations together.
+The selected row, running conversations (including quiet ones), conversations
+that need you and Teams with work in progress or waiting for you stay in view,
+even when that takes more than five rows. **Show more** expands the whole list
+and **Show less** folds it again. This expansion
 lasts for the UI session; project group folds are remembered. Pinned rows are
 uncapped. Team conversations live under their Team's row and do not count toward the
 five-row allowance. A hidden Team hides its Seats too.
@@ -1119,6 +1127,27 @@ the host limits completed rescans to once a minute.
 Ordinary conversation actions, file approvals, task tooltips and system notification
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
+
+During a turn, **No activity for 12 min.** can appear beside the live step
+after five minutes of silence, or after fifteen minutes while a command, tool
+or helper is running. An approval or question from the conversation or its
+helpers pauses the clock until it is answered or withdrawn.
+**Stop** uses the conversation's usual Stop action. **Keep waiting**
+clears the quiet mark in every window, including for Team seats, until new
+activity and another full quiet period. If sleep delays the activity timer by
+more than a minute, conversations still waiting for a quiet mark get a fresh
+period. A mark already shown stays until activity resumes or you dismiss it.
+The desk leaves the turn running until you choose to stop it.
+
+Completed diagram blocks in replies and Markdown file previews open in **Diagram**
+view. Choose **Code** to read the source, use **Copy** to copy it from either view,
+or select the drawing to open it larger. A fence stays in code view until its
+message finishes. If you are reading inside a long fence when it completes,
+it stays in **Code** until you switch views or scroll past the plate. Diagrams
+with colors set in the source use a light drawing surface in either theme.
+Find in conversation shows the source of matching diagrams and scrolls to the
+matched line. Closing Find brings back your chosen view.
+If a drawing fails, the source stays visible with a short message.
 
 A table in a reply carries the same small copy button a code block has, titled
 **Copy table**, aligned with the table’s right edge. The button stays in view
@@ -1674,6 +1703,21 @@ Escape, Tab or a click outside leave it on the picker.
   conversation in a worktree with a **worktree** chip beside its folder.
 - **+** attaches images, adds files (@), opens slash commands (/), attaches
   plugin context providers, or changes the project folder.
+- **Issue or pull request** under **+** lists open items for the draft’s
+  project or the conversation’s checkout, newest activity first. Once the
+  checkout is verified, the picker uses the pinned repository or the checkout’s
+  GitHub origin. Search by title or number and
+  use the arrow keys to move through rows. Enter and **Attach** wait for a
+  number’s lookup and use its title and full reference when there is an exact
+  match. If there is no match or the lookup fails, the chip keeps the number
+  you typed. A URL attaches immediately.
+  **Start from an issue or pull request…** in the command palette opens the
+  picker in a new conversation draft. Starting from a linked worktree opens the
+  draft in the main checkout and keeps its existing words. Picking a row adds
+  its reference chip and offers an editable message if the draft has no words. The
+  message opens with the item's number and title, so the conversation and its
+  worktree are named after it. Send reads the reference and starts the
+  conversation in the place shown under **Work in**.
 - **Chips** ride above the textarea and resolve at send: files, images, skills,
   a referenced conversation, a hand-off packet, a plugin's context provider. A
   chip that *fails* to resolve stops the send rather than letting a message go

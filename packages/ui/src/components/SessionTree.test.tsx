@@ -9,6 +9,7 @@ import {
   sessionId,
   sessionKey,
   wrapContext,
+  type ConversationLineage,
   type RuntimeInfo,
   type GoalView,
   type FlowExecution,
@@ -571,6 +572,7 @@ const treeWith = (
   goals: ReadonlyMap<string, GoalView> = new Map(),
   /** Extra store methods a test needs answered — `RoomOrigin`'s `triggerGoal`, say. */
   storeOverrides: Partial<AppStore> = {},
+  now = 3,
 ): { container: HTMLElement; store: AppStore; update: (patch: Partial<AppSnapshot>) => void } => {
   let snapshot = {
     ...emptySnapshot(),
@@ -604,7 +606,7 @@ const treeWith = (
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <SessionTree now={3} />
+        <SessionTree now={now} />
       </StoreProvider>,
     )
   })
@@ -2806,6 +2808,62 @@ it('caps projects at five rows, toggles the whole list and keeps selection in th
   expect(tree.querySelectorAll('[data-slot="sidebar-menu-button"][tabindex="0"]')).toHaveLength(1)
 })
 
+it('updates the folded row and its mark together when only the index reports activity', () => {
+  const older = summary({ id: 'older', updatedAt: 1 })
+  const recent = Array.from({ length: 5 }, (_, index) => summary({ id: `newer-${index}`, updatedAt: 10 - index }))
+  const { container: tree, update } = treeWith([], [...recent, older])
+  const mark = () => tree.querySelector('[data-region="session-row"] [data-left-mark]')?.getAttribute('aria-label')
+  const running = { ...older, status: { type: 'active' as const } }
+  update({ history: [...recent, running] })
+  expect(mark()).toBe('Working')
+  update({ history: [...recent, { ...running, quietSince: 1 }] })
+  expect(mark()).toBe('Quiet')
+  update({ history: [...recent, running] })
+  expect(mark()).toBe('Working')
+})
+
+it('keeps a quiet row beside a background failure, and shows the failure once the run stops', () => {
+  const quiet = summary({ id: 'quiet-run', status: { type: 'active' }, quietSince: 1 })
+  const failed = summary({ ...quiet, id: 'failed-run' })
+  const key = sessionKey(failed.runtime, failed.id)
+  const { container: tree, update } = treeWith([], [quiet, failed])
+  const row = (one: SessionSummary) => [...tree.querySelectorAll<HTMLElement>('[data-session-key]')].find(node => node.dataset.sessionKey === sessionKey(one.runtime, one.id))!
+  const mark = (one: SessionSummary) => row(one).querySelector('[data-left-mark]')?.getAttribute('aria-label')
+  const tasks = new Map([[key, [{ id: 'check', label: 'Check files', kind: 'command' as const, state: 'failed' as const, stoppable: false }]]])
+  update({ tasks })
+  // While the conversation still runs it says so; the failure is in its title.
+  expect(mark(failed)).toBe('Working')
+  expect(row(failed).querySelector('button')?.title).toContain('Background task failed')
+  expect(mark(quiet)).toBe('Quiet')
+  update({ history: [quiet, { ...failed, status: { type: 'idle' } }], tasks })
+  expect(mark(failed)).toBe('Background task failed')
+  update({ history: [quiet, failed], tasks })
+  update({ approvals: [{ key, approval: {
+    id: approvalId('pending'), sessionId: failed.id, requestedAt: 1, type: 'command', command: 'echo ready', cwd: '/repo', actions: [], options: [],
+  } }] })
+  expect(mark(failed)).toBe('Waiting for your approval')
+  update({ approvals: [], tasks: new Map() })
+  expect(mark(failed)).toBe('Quiet')
+})
+
+it('keeps a running quiet row visible and counts only quiet conversations actually folded under Show more', () => {
+  const recent = Array.from({ length: 5 }, (_, index) => summary({ id: `recent-${index}`, updatedAt: 10 - index }))
+  const active = summary({ id: 'active-quiet', updatedAt: 2, status: { type: 'active' }, quietSince: 1 })
+  const unloaded = summary({ id: 'stored-quiet', updatedAt: 1, quietSince: 1 })
+  const { container: tree, update } = treeWith([], [...recent, active, unloaded])
+  const marks = () => [...tree.querySelectorAll<HTMLElement>('[data-left-mark][aria-label="Quiet"]')]
+  const toggle = (label: string) => [...tree.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === label)!
+  expect(toggle('Show more').title).toBe('2 more conversations\n1 quiet conversation')
+  expect(marks()[0]?.closest('[data-region="session-row"]')?.textContent).toContain('active-quiet')
+  expect(marks().map(mark => mark.title)).toEqual([expect.stringContaining('No activity'), '1 quiet conversation'])
+  act(() => toggle('Show more').click())
+  expect(marks().map(mark => mark.closest('[data-region="session-row"]')?.textContent)).toEqual(['active-quiet', 'stored-quiet'])
+  act(() => toggle('Show less').click())
+  update({ history: [...recent, active, { ...unloaded, quietSince: undefined }] })
+  expect(marks()).toHaveLength(1)
+  expect(marks()[0]?.closest('[data-region="session-row"]')?.textContent).toContain('active-quiet')
+})
+
 it('counts Teams in the five-row project cap and keeps pinned conversations uncapped', () => {
   const sessions = Array.from({ length: 9 }, (_, index) => summary({ id: `pin-calm-${index}`, updatedAt: 20 - index }))
   const teams = Array.from({ length: 8 }, (_, index) => room({ id: `calm-team-${index}`, name: `Calm Team ${index}`, updatedAt: 30 - index }))
@@ -3645,4 +3703,38 @@ it('offers Mark as unread only on a conversation that finished a turn and is not
   act(() => menu.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Mark as unread'))!.click())
   expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'seen' })
+})
+
+it('shows a neutral quiet mark on the original row, below waiting, failed and folder gone', () => {
+  const first = summary({ id: 'first', runtime: runtimeId('fixture') })
+  const last = summary({ id: 'last', runtime: runtimeId('second-fixture'), status: { type: 'active' }, quietSince: 1 })
+  const rootKey = sessionKey(first.runtime, first.id), activeKey = sessionKey(last.runtime, last.id)
+  const lineage = { conversationId: 'linked', segments: [{ runtime: first.runtime, sessionId: first.id }, { runtime: last.runtime, sessionId: last.id }] } as ConversationLineage
+  const view = treeWith([], [first, last], [], { pinnedSessions: [rootKey] }, undefined, null, new Map(), {}, 12 * 60_000 + 1)
+  view.update({ conversationLineages: new Map([[rootKey, lineage], [activeKey, lineage]]) })
+  const byKey = (key: string) => [...view.container.querySelectorAll<HTMLElement>('[data-session-key]')]
+    .find(row => row.dataset.sessionKey === key)
+  const mark = () => byKey(rootKey)?.querySelector('[data-left-mark]')
+  expect(mark()?.getAttribute('aria-label')).toBe('Quiet')
+  expect(mark()?.getAttribute('title')).toBe('No activity for 12 min. It may still be working. Open it to check.')
+  expect(byKey(rootKey)?.querySelector('button')?.title).toContain('No activity for 12 min.')
+  expect(byKey(activeKey)).toBeUndefined()
+  expect(view.container.querySelector('[aria-label="Needs you"]')).toBeNull()
+
+  view.update({ history: [first, { ...last, status: { type: 'error' } }] })
+  expect(mark()?.getAttribute('aria-label')).toBe('Failed')
+  view.update({ history: [first, last], foldersGone: new Map([[first.cwd, 'Folder no longer exists.']]) })
+  expect(mark()?.getAttribute('aria-label')).toContain('Folder no longer exists.')
+  view.update({ queues: new Map([[activeKey, { status: 'paused', messages: [] }]]) })
+  expect(mark()?.getAttribute('aria-label')).toBe('Needs you')
+})
+
+it('shows the live clear even when a sidebar result still carries a quiet timestamp', () => {
+  const row = summary({ id: 'quiet-hit', status: { type: 'active' }, quietSince: 1 })
+  const key = sessionKey(row.runtime, row.id)
+  const view = treeWith([], [row], [], { pinnedSessions: [key] }, undefined, null, new Map(), {}, 12 * 60_000 + 1)
+  const quiet = () => view.container.querySelector('[data-left-mark][aria-label="Quiet"]')
+  expect(quiet()).not.toBeNull()
+  view.update({ sessions: new Map([[key, { ...row, quietSince: undefined, turns: [] } as unknown as Session]]) })
+  expect(quiet()).toBeNull()
 })

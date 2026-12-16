@@ -1,3 +1,4 @@
+import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
 import { cutTurn } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
@@ -8,6 +9,7 @@ import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { localSessionCloseOrigin } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
@@ -151,6 +153,7 @@ import {
   type TurnId,
   type CapabilityRegistry,
   type ContextImage,
+  type ContextSuggestion,
   type BackupFile,
   type BackupReport,
   type ExtensionEvent,
@@ -411,6 +414,7 @@ export interface ExtensionHost extends CapabilityRegistry {
     ref: string | undefined,
     scope: ScopeQuery,
   ): Promise<{ label: string; text: string; image?: ContextImage } | null>
+  suggest(id: ContributionId, query: string, scope: ScopeQuery, admission?: WorkspaceAdmission): Promise<readonly ContextSuggestion[] | null>
   /** `admitted`: the checkouts a conversation in this folder is admitted to, as real paths, so a call there runs in it. */
   setWorkspace(state: { root: string | null; branch: string | null; admitted?: readonly string[] }): void
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
@@ -631,6 +635,7 @@ export interface DirectoryPickOptions {
 }
 
 export interface HostOptions {
+  readonly quietRunClock?: QuietRunClock
   readonly computer?: ComputerControl
   /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
   readonly phoneScreen?: import('./phone-screen.js').PhoneScreen
@@ -1107,6 +1112,7 @@ export class Host {
   #cacheEvictionTimer: ReturnType<typeof setTimeout> | undefined
   readonly #storage: Storage
   readonly #sessionWorktrees: SessionWorktrees
+  readonly #quietRuns: QuietRuns
   readonly #sessionIndex: SessionIndex
   readonly #reviewBase: ReviewBase
   readonly #sessionIndexRepos: SessionIndexRepos
@@ -1395,6 +1401,12 @@ export class Host {
   }
 
   constructor(private readonly options: HostOptions) {
+    this.#quietRuns = new QuietRuns((key, since) => {
+      const { runtime, id } = splitSessionKey(key)
+      if (!this.registry.get(runtime, id) && !this.#sessionIndex.isOwn(runtime, id, true) && !this.#indexTeamOf(runtime, id)) return
+      if (this.#hiddenConsult(key) || this.#consultHeldKeys.has(key) || this.#consultOf(String(runtime), String(id)) !== null) return
+      this.#push({ method: 'session/quietChanged', params: { runtime, sessionId: id, quietSince: since ?? null } })
+    }, options.quietRunClock)
     this.#recoveryDescriptors = new DescriptorCache(options.transcriptDescriptorBudgetBytes ?? 8 * 1024 * 1024)
     // Settings › Mobile follows the switch, what is missing and the phone using the computer, as they change.
     const screen = options.phoneScreen
@@ -1402,6 +1414,12 @@ export class Host {
     this.registry.onBodyChanged(record => {
       if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record)
       this.#rootsJudge.judge(record)
+    })
+    this.registry.onHandleRetired((record, hadTasks) => {
+      if (this.#disposed) return
+      this.#quietRuns.detach(sessionKey(record.runtime, record.session.id))
+      if (hadTasks) this.#push({ method: 'event',
+        params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: [] } } })
     })
     this.registry.onDeleted(record => {
       this.#transcripts.unbindBase(record.session, record.bodyGeneration)
@@ -1683,6 +1701,11 @@ export class Host {
     this.#forge = new ForgePlane(
       {
         gitGateway: this.#gitGateway,
+        contextCheckoutOf: (scope) => {
+          const read = this.#contextSuggestion.getStore()
+          return read && scope.runtime === read.runtime && scope.sessionId === read.sessionId &&
+            scope.workspaceRoot !== undefined && samePath(scope.workspaceRoot, read.checkout.cwd) ? read.checkout : undefined
+        },
         checkoutOf: async (scope) => {
           if (!scope.runtime || !scope.sessionId) return null
           await this.#shellWorkspace({ runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId) })
@@ -2163,7 +2186,7 @@ export class Host {
         if (record?.live && this.#queueBusy(record) &&
             this.#runtime({ runtime: seat.session.runtime }).info.capabilities.interrupt) {
           this.#browserTurnStopped(seat.session.runtime, seat.session.sessionId)
-          await record.live.interrupt()
+          await this.#interruptLive(record.runtime, record.live)
         }
       },
       laneOf: (seat) => this.#lanes.forSeat(seat.id),
@@ -2435,7 +2458,7 @@ export class Host {
         const live = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live
         if (!live) return
         this.#browserTurnStopped(runtime, sessionId)
-        await live.interrupt()
+        await this.#interruptLive(runtimeId(runtime), live)
       },
       stop: async (key, reason) => {
         const [runtime, sessionId] = splitQuestionKey(key)
@@ -3421,6 +3444,7 @@ export class Host {
     this.#invalidateDelegations(id)
     this.#settleHeld(id)
     this.registry.detachAll(id)
+    this.#quietRuns.runtimeExited(id)
     this.#recordDetachedTranscripts(id)
     this.#terminals.detachAll(id)
     // Whatever was waiting on that agent's conversations can never arrive.
@@ -4489,6 +4513,7 @@ export class Host {
     if (this.#shutdown) return this.#shutdown
     this.#disposed = true
     this.#sendLater.clear()
+    this.#quietRuns.dispose()
     this.#shutdown = this.#finishShutdown()
     return this.#shutdown
   }
@@ -5880,6 +5905,7 @@ export class Host {
 
   /** The payload a freshly connected client needs before it can render. */
   syncPayload(): Extract<WireNotification, { method: 'sync' }> {
+    this.#quietRuns.reconcileWake()
     return {
       method: 'sync',
       params: {
@@ -5887,7 +5913,7 @@ export class Host {
         // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
         sessions: this.registry.snapshot()
           .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
-          .map((session) => grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
+          .map((session) => this.#withQuietFact(grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId))))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -6019,6 +6045,8 @@ export class Host {
   }
 
   async #call<M extends HostMethodName>(method: M, params: HostParams<M>, context = this.#context): Promise<HostResult<M>> {
+    if (method === 'session/read' || method === 'session/list' || method === 'session/index' || method === 'session/search')
+      this.#quietRuns.reconcileWake()
     if (method === 'approval/respond') {
       const addressed = params as HostParams<'approval/respond'>
       if (this.#unfinalizedFor(addressed.runtime, addressed.sessionId)) {
@@ -6497,7 +6525,9 @@ export class Host {
   }
 
   /** Only person-opened or explicitly selected Team projects admit shell authority; session listings never do. */
-  async #admitShellProject(project: string | null | undefined, checkout?: string, startFolder?: string): Promise<ShellProjectIdentity | undefined> {
+  async #admitShellProject(project: string | null | undefined, checkout?: string, { startFolder, skipStale = false }: {
+    readonly startFolder?: string; readonly skipStale?: boolean
+  } = {}): Promise<ShellProjectIdentity | undefined> {
     if (!project || !isAbsolute(project)) return undefined
     const real = await realpath(project).catch(() => undefined)
     if (!real) return undefined
@@ -6520,6 +6550,7 @@ export class Host {
       if (!named && !related) continue
       const observed = await measureWorkspaceFolder(opened, undefined, folderReadDeadline(opened, startFolder))
       if (observed.settled !== 'value' || !sameWorkspaceFolder(observed.value, folder) || !await shellProjectUnchanged(opened, identity)) {
+        if (skipStale) continue
         throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
       }
       // A redirected candidate cannot redefine the captured project either.
@@ -6585,6 +6616,68 @@ export class Host {
     const inFallback = ordinaryCwd !== undefined && realRoot !== undefined &&
       (samePath(ordinaryCwd, realRoot) || ordinaryCwd.startsWith(`${realRoot}${sep}`))
     return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
+  }
+
+  readonly #contextSuggestion = new AsyncLocalStorage<{
+    runtime?: RuntimeId; sessionId?: SessionId; checkout: { cwd: string; root: string; gitCommonDir: string | null }
+  }>()
+
+  async #suggestContext(id: ContributionId, query: string, { runtime, sessionId, workspaceRoot }: ScopeQuery) {
+    const problem = sessionId === undefined ? 'Open a project to browse its issues and pull requests.'
+      : 'Open this conversation’s checkout to browse its issues and pull requests.'
+    const checkout = await this.#contextCheckout(runtime, sessionId, workspaceRoot).catch(() => null)
+    if (!checkout) throw new Error(problem)
+    if (sessionId !== undefined && workspaceRoot !== undefined) {
+      const folder = isAbsolute(workspaceRoot) ? await realpath(workspaceRoot).catch(() => null) : null
+      const shown = folder ? await shellCheckoutIdentity(folder).catch(() => null) : null
+      const root = shown?.checkoutRoot ?? folder
+      if (!root || (!samePath(root, checkout.root) && !samePath(root, checkout.cwd))) {
+        throw new Error('This conversation does not belong to this project.')
+      }
+    }
+    const identity = { ...(runtime ? { runtime } : {}), ...(sessionId ? { sessionId } : {}) }
+    return this.#contextSuggestion.run({ ...identity, checkout }, () =>
+      this.#requireExtensions().suggest(id, query, identity, { root: checkout.cwd, enterCheckout: true }))
+  }
+
+  async #contextCheckout(runtime: RuntimeId | undefined, sessionId: SessionId | undefined, workspaceRoot: string | undefined) {
+    let candidate = workspaceRoot
+    let placement: { readonly project: string; readonly cwd: string } | undefined
+    if (sessionId !== undefined) {
+      const record = runtime ? this.registry.get(runtime, sessionId) : undefined
+      if (!record || record.session.folderBinding === null) return null
+      // An earlier shell call may have fallen back to the last open project.
+      const own = record.shellCheckout?.source === 'own' ? record.shellCheckout : undefined
+      const kept = this.#evidence.seats.latestKeptOf(record.runtime, record.session.id)
+      const seated = record.seatedAs || this.#seating.has(sessionKey(record.runtime, record.session.id))
+      placement = own ?? kept?.checkout
+      const boundFolder = placement || seated ? undefined : record.session.folderBinding
+      if (boundFolder) await readWorkspaceFolder(boundFolder.path, boundFolder)
+      candidate = placement?.cwd ?? (seated ? undefined : boundFolder?.path ?? record.session.cwd)
+    }
+    if (!candidate || !isAbsolute(candidate)) return null
+    // The spelling the person chose can now point to a different open folder.
+    // Check that saved choice before using its current physical path.
+    const workspaces = this.#state.state.workspaces
+    const exact = workspaces.find(entry => samePath(entry.path, candidate)) ??
+      workspaces.find(entry => {
+        const saved = savedWorkspaceFolder(entry)
+        return saved && samePath(saved, candidate)
+      })
+    const binding = exact && savedWorkspaceBinding(exact)
+    if (exact && !binding) return null
+    const folder = binding ? (await readWorkspaceFolder(candidate, binding)).path : await realpath(candidate)
+    const observed = await shellCheckoutIdentity(folder)
+    const cwd = observed?.checkoutRoot ?? folder
+    const identity = exact ? exact.shellIdentity :
+      await this.#admitShellProject(sessionId === undefined ? folder : cwd, cwd, { skipStale: true })
+    if (!identity) return null
+    if (exact && (!isShellProjectIdentity(identity) || !await shellProjectUnchanged(folder, identity))) return null
+    if (observed ? !identity.gitCommonDir || !samePath(observed.gitCommonDir, identity.gitCommonDir) : identity.gitCommonDir !== null) return null
+    if (placement && !samePath(identity.project, await realpath(placement.project))) return null
+    // A missing or ineligible linked checkout must never become the main checkout.
+    const admitted = await this.#worktrees.shellRoot(identity.project, cwd, identity.gitCommonDir, identity.checkoutRoot)
+    return samePath(admitted, cwd) ? { cwd, root: identity.project, gitCommonDir: identity.gitCommonDir } : null
   }
 
   /** The folder a live session works in, straight off the registry; null when that session is not live. */
@@ -7058,6 +7151,12 @@ export class Host {
     try { this.#browserSites.stopTurn({ runtime, sessionId }) } catch { /* A stop is never held up by the browser. */ }
   }
 
+  async #interruptLive(runtime: RuntimeId, live: AgentSession): Promise<void> {
+    const stopped = this.#quietRuns.stopped(sessionKey(runtime, live.id))
+    await live.interrupt()
+    stopped()
+  }
+
   /**
    * Interrupts every live turn on a Goal's open Seats — a budget stop, a
    * pause, a new head — keeping whatever each already said. A turn that
@@ -7070,7 +7169,7 @@ export class Host {
       if (!record?.live || record.running.size === 0) return
       this.#browserTurnStopped(seat.session.runtime, seat.session.sessionId)
       this.options.computer?.engine.stop(JSON.stringify([String(record.runtime), String(record.session.id)]))
-      await record.live.interrupt().catch((error: unknown) => {
+      await this.#interruptLive(record.runtime, record.live).catch((error: unknown) => {
         this.#logger.warn('a trigger Seat’s turn could not be interrupted', { seat: seat.id, error: error instanceof Error ? error.message : String(error) })
         throw error
       })
@@ -7639,6 +7738,9 @@ export class Host {
           }
         },
       },
+      quietRuns: {
+        keepWaiting: (runtime, id, since) => this.#quietRuns.keepWaiting(sessionKey(runtime, id), since),
+      },
       sessionIndex: {
         worked: () => this.#sessionIndex.worked(),
         list: (params) => {
@@ -7979,6 +8081,7 @@ export class Host {
       },
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
+      suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
         resolve: (params) => this.#runtime(params),
@@ -8036,6 +8139,7 @@ export class Host {
         forget: (runtime, session) => this.#loadouts.forget(runtime, session),
       },
       sessions: {
+        interrupt: (runtime, live) => this.#interruptLive(runtime, live),
         archive: params => this.call('session/archive', params),
         delete: params => this.call('session/delete', params),
         terminalFolder: (runtime, id, cwd, expected) => this.#terminalFolder(runtime, id, cwd, expected),
@@ -10311,7 +10415,7 @@ export class Host {
     // As every other stop: a browser question or hand-off the turn is waiting
     // on is withdrawn first, so it does not hold the interrupt up.
     this.#browserTurnStopped(runtime, sessionId)
-    await record.live.interrupt().catch(() => {})
+    await this.#interruptLive(record.runtime, record.live).catch(() => {})
   }
 
   async #askPerson(runtime: string, sessionId: string, question: HeldQuestion): Promise<'allowed' | 'refused' | 'unanswered'> {
@@ -10586,6 +10690,11 @@ export class Host {
         held.answer('unanswered', { outcome: 'abandoned', reason: 'The conversation closed before anyone answered.' })
       }
     }
+  }
+
+  #noteQuietActivity(runtime: RuntimeId, event: AgentEvent, asksPerson = true): void {
+    const record = event.type === 'turn/started' ? this.registry.get(runtime, event.sessionId) : undefined
+    this.#quietRuns.observe(runtime, event, asksPerson, record?.live ? record.tasks : undefined)
   }
 
   #noteDelegation(runtime: RuntimeId, event: AgentEvent): void {
@@ -13498,7 +13607,9 @@ export class Host {
     const requestedCwd = await realpath(where.cwd).catch(() => '')
     const requested = await shellCheckoutIdentity(requestedCwd)
     const requestedRoot = requested?.checkoutRoot ?? requestedCwd
-    const identity = await this.#admitShellProject(where.project ?? this.#shellProject, requestedRoot, where.expectedFolder?.path ?? requestedCwd)
+    const identity = await this.#admitShellProject(where.project ?? this.#shellProject, requestedRoot, {
+      startFolder: where.expectedFolder?.path ?? requestedCwd,
+    })
     if (!identity) throw new Error('The Seat project is outside every project opened here. Open it first.')
     const project = identity.project
     const cwd = await this.#worktrees.shellRoot(project, requestedRoot, identity.gitCommonDir, identity.checkoutRoot)
@@ -14194,7 +14305,15 @@ export class Host {
     }
   }
 
+  #withQuietFact<T extends Session | SessionSummary>(session: T): T {
+    const quietSince = this.#quietRuns.since(sessionKey(session.runtime, session.id))
+    if (session.quietSince === quietSince) return session
+    const { quietSince: _previous, ...rest } = session
+    return (quietSince === undefined ? rest : { ...rest, quietSince }) as T
+  }
+
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
+    native = this.#withQuietFact(native)
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
       if (native.conversation === undefined) return native
@@ -14653,9 +14772,9 @@ export class Host {
   }
 
   #onEvent(runtime: RuntimeId, event: AgentEvent, source?: AgentRuntime): void {
-    // Lineage belongs to this desk. A native replay can supply only its own session.
-    if (event.type === 'session/started' && event.session.conversation !== undefined) {
-      const { conversation: _lineage, ...native } = event.session
+    // Lineage and quiet status belong to this desk. A native replay can supply only its own session.
+    if (event.type === 'session/started' && (event.session.conversation !== undefined || event.session.quietSince !== undefined)) {
+      const { conversation: _lineage, quietSince: _quiet, ...native } = event.session
       event = { ...event, session: native }
     }
     if (this.#disposed) return
@@ -15147,8 +15266,10 @@ export class Host {
     // answered here, audited here, and reported as a notice.
     if (event.type === 'approval/requested') {
       if (this.#declineConsultApproval(runtime, event.approval)) return
-      if (this.#answerFlowBoardTool(runtime, event.approval)) return
-      if (this.#answerDeskBrowserTool(runtime, event.approval)) return
+      if (this.#answerFlowBoardTool(runtime, event.approval) || this.#answerDeskBrowserTool(runtime, event.approval)) {
+        this.#noteQuietActivity(runtime, event, false)
+        return
+      }
       const approval = event.approval
       if (approval.type === 'command' && approval.kind !== 'stdin' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
         const write = parseGitCommand(approval.type === 'command' ? approval.command : approval.summary)
@@ -15159,7 +15280,7 @@ export class Host {
         }
       }
       const verdict = this.#applyPolicy(runtime, event.approval)
-      if (verdict) return
+      if (verdict) { this.#noteQuietActivity(runtime, event, false); return }
       // A question, not a yes/no: from a Seat nobody watches, it gets a deadline.
       if ((event.approval.type === 'userInput' || event.approval.type === 'elicitation') &&
         this.#flows.unattended(String(runtime), String(event.approval.sessionId))) {
@@ -15266,6 +15387,10 @@ export class Host {
         else this.#runtimeFolds.delete(foldKey)
       }
     }
+    // Count live adapter events, even for helpers with no open transcript here.
+    if ((source || event.type === 'session/closed' || event.type === 'session/detached') &&
+        event.type !== 'approval/requested' && event.type !== 'approval/resolved' && !subagentsOnly)
+      this.#noteQuietActivity(runtime, event)
     if (initialBase && source && this.ownsRuntime(source) && !priorRecord && record && event.type === 'session/started' &&
         record === this.registry.get(runtime, event.session.id) && this.#transcripts.mayObserveInitialBase(record.session) &&
         this.#transcripts.matchesBase(record.session, initialBase)) {
@@ -16622,6 +16747,7 @@ export class Host {
         void this.#observeRuntime(owner, readyAt)
       }
     }
+    if (health.state !== 'ready') this.#quietRuns.runtimeExited(runtime)
     if (health.state !== 'ready' && health.state !== 'idle') {
       this.#invalidateDelegations(runtime)
       this.#settleHeld(runtime)
@@ -17270,7 +17396,7 @@ export class Host {
         // A phone's Stop and the Lead's both arrive here, past the recovery-only path.
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
-        await live.interrupt()
+        await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),
       now: () => Date.now(),
@@ -17304,6 +17430,7 @@ export class Host {
   #push(notification: WireNotification, goalApprovalChecked = false): void {
     if (changesPhoneUsage(notification)) this.#phoneWorkspace?.invalidateUsage()
     if (notification.method === 'session/removed') {
+      if (!this.#disposed) this.#noteQuietActivity(notification.params.runtime, { type: 'session/detached', sessionId: notification.params.sessionId })
       this.#clearPersonTurnMarkers(String(notification.params.runtime), String(notification.params.sessionId))
       // A removal (with its Undo window), a deletion and a Seat deleted on its way out all say so here, so what the desk held of
       // the folders its caller handed the conversation goes with it.
@@ -17313,10 +17440,20 @@ export class Host {
       this.#leadOwnsWorker?.(String(notification.params.runtime), String(notification.params.event.approval.sessionId), false) &&
       !this.#savedRuleBarred(notification.params.runtime, notification.params.event.approval)) {
       const { runtime, event } = notification.params
+      this.#noteQuietActivity(runtime, event, false)
       void this.#leadAutoApproval(String(runtime), String(event.approval.sessionId), String(event.approval.id))
         .then(answered => { if (!answered && this.registry.hasApproval(runtime, event.approval.sessionId, event.approval.id)) this.#push(notification, true) })
         .catch(() => { this.#logger.warn('Goal approval could not be applied'); if (this.registry.hasApproval(runtime, event.approval.sessionId, event.approval.id)) this.#push(notification, true) })
       return
+    }
+    // Approval cards include locally held questions and policy fallbacks as well as adapter requests.
+    if (!this.#disposed && notification.method === 'event') {
+      const { runtime, event } = notification.params
+      if (event.type === 'approval/requested' || event.type === 'approval/resolved') this.#noteQuietActivity(runtime, event)
+      if (event.type === 'session/started') {
+        const session = this.#withQuietFact(event.session)
+        if (session !== event.session) notification = { ...notification, params: { ...notification.params, event: { ...event, session } } }
+      }
     }
     // This machine's roster changed — however: the watch noticed, or a method wrote it — so the
     // Agent folders linked into it may have too.

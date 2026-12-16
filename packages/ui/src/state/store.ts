@@ -370,6 +370,12 @@ const TERMINAL_KEYS_MS = 10_000
 const ACCOUNT_RETRY_LAST_MS = 60_000
 const ACCOUNT_READ_TIMEOUT_MS = 10_000
 
+const withQuietSince = <T extends Session | SessionSummary>(session: T, since: number | null): T => {
+  if (session.quietSince === (since ?? undefined)) return session
+  const { quietSince: _previous, ...rest } = session
+  return (since === null ? rest : { ...rest, quietSince: since }) as T
+}
+
 const summaryOfSession = (session: Session): SessionSummary => ({
   id: session.id,
   runtime: session.runtime,
@@ -456,6 +462,11 @@ interface TerminalOpenOptions {
 interface WorkspaceDraft {
   readonly pane: Pane
   readonly handoff: AppSnapshot['draftHandoff']
+}
+
+interface OpenDraftOptions {
+  readonly split?: Split['direction']
+  readonly contextPicker?: string
 }
 
 /** A saved profile owns its model; recommendations fill only its other controls. */
@@ -2172,6 +2183,10 @@ export class AppStore {
           this.#patch({ historyImports: { ...this.#snapshot.historyImports, [runtime]: state },
             ...(state.state !== 'running' ? { historyRevision: this.#snapshot.historyRevision + 1 } : {}) })
         }
+        if (notification.method === 'session/quietChanged') {
+          const { runtime, sessionId, quietSince } = notification.params
+          this.#changeQuiet(sessionKey(runtime, sessionId), quietSince)
+        }
         if (notification.method === 'session/indexChanged') {
           const pins = pinsFromHost(notification.params.pinnedSessions)
           if (pins) this.#sessionPinsRevision++
@@ -3375,19 +3390,20 @@ export class AppStore {
    * silently in the last conversation's worktree. A worktree is still one
    * choice away under "Work in".
    */
-  newProjectDraft(): void {
+  newProjectDraft(options?: OpenDraftOptions): void {
     const workspace = this.#snapshot.workspace
     const here = workspace?.realPath ?? workspace?.path ?? null
     const root = here ? newSessionRootOf(workspace, here) : null
     if (root && root !== here && !requiresWorkspaceOpen(this.#snapshot, root)) {
-      void this.startSessionIn(root)
+      if (options) void this.startSessionIn(root, options)
+      else void this.startSessionIn(root)
       return
     }
-    this.newDraft()
+    this.newDraft(options)
   }
 
   /** One click on a workspace group's +: that folder, a fresh draft. */
-  async startSessionIn(path: string): Promise<void> {
+  async startSessionIn(path: string, options?: OpenDraftOptions): Promise<void> {
     if (!this.#canUseProjectFolder(path)) return
     const bound = workspaceFolderAt(this.#snapshot.workspace, path)
     if (bound) {
@@ -3402,10 +3418,13 @@ export class AppStore {
       // Choosing the open folder also retires an older switch that is still waiting.
       this.#navigationEpoch += 1
     } else {
-      const selected = await this.#selectWorkspace(path, false, projectActionFolder(this.#snapshot, path) ?? { path })
+      const picker = options?.contextPicker
+      const selected = await this.#selectWorkspace(path, picker !== undefined,
+        projectActionFolder(this.#snapshot, path) ?? { path }, picker)
+      if (picker !== undefined) return
       if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
     }
-    this.newDraft()
+    this.newDraft(options)
   }
 
   /** Pins a project to the top of the list, or unpins it. */
@@ -3509,6 +3528,12 @@ export class AppStore {
     if (held) this.#markedUnread.set(target, 'pending')
     void this.transport.request('session/markUnread', address(target))
       .catch(error => { this.#markedUnread.delete(target); this.resultNotice('error', describe(error)) })
+  }
+
+  keepWaiting(key: SessionKey, quietSince: number): void {
+    const target = activeSegmentKey(this.#snapshot.conversationLineages, key)
+    void this.transport.request('session/keepWaiting', { ...address(target), quietSince })
+      .catch(error => this.resultNotice('warning', describe(error)))
   }
 
   /** Pins a session to the top of its group, or unpins it. */
@@ -4402,6 +4427,8 @@ export class AppStore {
     const capacity = options.reconcile ? this.#historyCapacity : options.reset || !this.#historyLoaded ? 50 : this.#historyCapacity + 50
     // Notifications received after this read started are newer than its page.
     const changes = new Map<SessionKey, SessionSummary | null>()
+    const quietChanges = new Map<SessionKey, number | null>()
+    this.#pendingHistoryQuiet.add(quietChanges)
     this.#historyPageChanges = changes
     this.#historyPageFirstCursor = undefined
     const removedRuntimes = new Set<RuntimeId>()
@@ -4439,6 +4466,10 @@ export class AppStore {
         if (row) rows.set(key, row)
         else rows.delete(key)
       }
+      for (const [key, since] of quietChanges) {
+        const row = rows.get(key)
+        if (row) rows.set(key, withQuietSince(row, since))
+      }
       const merged = [...rows.values()].filter(row => !row.archived && !removedRuntimes.has(row.runtime) && this.#historyEligible(row)).sort(sessionIndexCompare)
       const history = merged.slice(0, capacity)
       const identity = new Map(this.#snapshot.historyIdentity.map(row => [sessionKey(row.runtime, row.id), row]))
@@ -4447,7 +4478,10 @@ export class AppStore {
         identity.set(sessionKey(row.runtime, row.id), row)
         this.#historyExcluded.delete(sessionKey(row.runtime, row.id))
       }
-      for (const [key, row] of changes) { if (row && identity.has(key)) identity.set(key, row); else if (!row) identity.delete(key) }
+      for (const [key, row] of changes) {
+        if (row && identity.has(key)) identity.set(key, rows.get(key) ?? row)
+        else if (!row) identity.delete(key)
+      }
       this.#historyRows = history
       this.#historyAgent = this.#snapshot.listPrefs.agent
       const nextFoldersGone = measureSessionFolders(this.#snapshot, history)
@@ -4479,6 +4513,7 @@ export class AppStore {
       // failures are (#2553); a later page's failure leaves the loaded one.
       if (!this.#historyLoaded && requestId === this.#historyPageRequestId) this.#retryFirstHistory()
     } finally {
+      this.#pendingHistoryQuiet.delete(quietChanges)
       if (requestId === this.#historyPageRequestId) {
         this.#historyPageChanges = null
         this.#historyPageRemovedRuntimes = null
@@ -4552,20 +4587,17 @@ export class AppStore {
     for (const row of upserted) {
       const key = sessionKey(row.runtime, row.id)
       const live = sessions.get(key)
-      if (!live) continue
+      if (!live) {
+        if (this.#adjacentReadChanges?.key === key) this.#adjacentReadChanges.changes.quietBeforeBody = row.quietSince ?? null
+        continue
+      }
       const title = row.title === undefined ? live.title : row.title
       const archived = row.archived === undefined ? live.archived : row.archived
-      if (live.title === title && live.archived === archived) continue
+      if (live.title === title && live.archived === archived && live.quietSince === row.quietSince) continue
       const next = new Map(sessions)
-      const indexed = { ...live, title, archived }
+      const indexed = { ...live, title, archived, quietSince: row.quietSince }
       next.set(key, indexed)
-      const owner = this.#adjacentReadChanges
-      if (owner?.key === key) {
-        if (owner.collectingFences) {
-          if (owner.lastBody !== live) owner.localChanged = true
-          else { owner.changes.observeIndex(live, indexed); owner.lastBody = indexed }
-        } else owner.changes.observeIndex(live, indexed)
-      }
+      this.#observeSessionMetadata(key, live, indexed)
       sessions = next
     }
     const nextFoldersGone = measureSessionFolders(this.#snapshot, upserted)
@@ -4577,6 +4609,44 @@ export class AppStore {
       ...(!this.#historyQuery ? { history, historyCursor: this.#historyCursor } : {}),
       ...(deskWorked && this.#snapshot.deskWorked !== true ? { deskWorked: true } : {}),
     })
+  }
+
+  #observeSessionMetadata(key: SessionKey, before: Session, after: Session): void {
+    const owner = this.#adjacentReadChanges
+    if (owner?.key !== key) return
+    if (owner.collectingFences) {
+      if (owner.lastBody !== before) owner.localChanged = true
+      else { owner.changes.observeIndex(before, after); owner.lastBody = after }
+    } else owner.changes.observeIndex(before, after)
+  }
+
+  #changeQuiet(key: SessionKey, since: number | null): void {
+    for (const changes of this.#pendingHistoryQuiet) changes.set(key, since)
+    const update = (rows: readonly SessionSummary[]): readonly SessionSummary[] => {
+      const at = rows.findIndex(row => sessionKey(row.runtime, row.id) === key)
+      if (at < 0) return rows
+      const row = withQuietSince(rows[at]!, since)
+      if (row === rows[at]) return rows
+      const next = [...rows]
+      next[at] = row
+      return next
+    }
+    const previous = this.#historyRows
+    this.#historyRows = update(previous)
+    const history = this.#snapshot.history === previous ? this.#historyRows : update(this.#snapshot.history)
+    const historyIdentity = update(this.#snapshot.historyIdentity)
+    let sessions = this.#snapshot.sessions
+    const live = sessions.get(key)
+    if (!live && this.#adjacentReadChanges?.key === key) this.#adjacentReadChanges.changes.quietBeforeBody = since
+    if (live) {
+      const next = withQuietSince(live, since)
+      if (next !== live) {
+        sessions = new Map(sessions).set(key, next)
+        this.#observeSessionMetadata(key, live, next)
+      }
+    }
+    if (sessions !== this.#snapshot.sessions || history !== this.#snapshot.history || historyIdentity !== this.#snapshot.historyIdentity)
+      this.#patch({ sessions, history, historyIdentity })
   }
 
   /**
@@ -4624,6 +4694,8 @@ export class AppStore {
     const runtime = this.#snapshot.activeRuntime
     if (!runtime) return
     const requestId = ++this.#historyRequestId
+    const quietChanges = new Map<SessionKey, number | null>()
+    this.#pendingHistoryQuiet.add(quietChanges)
     this.#patch({ historyLoading: true })
     try {
       const pages = await Promise.all(
@@ -4653,6 +4725,10 @@ export class AppStore {
       })
       const results = [...new Map([...pages.flat(), ...local].map(row => [String(sessionKey(row.runtime, row.id)), row])).values()]
         .filter((row) => this.#snapshot.runtimes.some((entry) => entry.id === row.runtime))
+        .map(row => {
+          const since = quietChanges.get(sessionKey(row.runtime, row.id))
+          return since === undefined ? row : withQuietSince(row, since)
+        })
         .sort((a, b) => b.updatedAt - a.updatedAt)
       if (requestId !== this.#historyRequestId) return
       this.#rememberConversations(results)
@@ -4665,6 +4741,7 @@ export class AppStore {
     } catch (error) {
       this.#backgroundNotice('warning', describe(error))
     } finally {
+      this.#pendingHistoryQuiet.delete(quietChanges)
       if (requestId === this.#historyRequestId) this.#patch({ historyLoading: false })
     }
   }
@@ -5580,7 +5657,7 @@ export class AppStore {
    * the runtime's thread comes into being on the first message, so an
    * abandoned "new session" leaves nothing behind in the backend's history.
    */
-  newDraft(options: { readonly split?: Split['direction'] } = {}): void {
+  newDraft(options: OpenDraftOptions = {}): void {
     // A new chat starts on the saved default: a hand-off holds its agent for
     // its own chat only (the owner's call, 12-12). The hand-off set aside to
     // read its source is that chat's draft coming back, so it keeps its agent.
@@ -5610,7 +5687,7 @@ export class AppStore {
     await this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
   }
 
-  #openDraft(options: { readonly split?: Split['direction'] } = {}): void {
+  #openDraft(options: OpenDraftOptions = {}): void {
     const place = this.#parkedHandoff?.cwd ?? this.#snapshot.workspace?.path
     const startsInChats = Boolean(place && isChatFolder(place, this.#snapshot.chatsFolderRoots))
     if (startsInChats) this.clearDraftFolder()
@@ -5641,19 +5718,34 @@ export class AppStore {
     // not carry the last one into a conversation that was asked to be empty.
     // The exception is the one set aside to read its own source — that is
     // the way back to the draft it came from.
-    const parked = this.#parkedHandoff
-    this.#parkedHandoff = null
     // And it starts in the open folder: a worktree chosen for the last draft
     // is a decision about that one, and "New session" is asked to be empty.
     // A draft still making its conversation is left to finish on its own: it
     // lands in the sidebar, and this new draft is free to send its own first
     // message rather than holding it behind the last one.
-    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false,
+    const pane = this.#snapshot.layout.focused
+    const draftId = options.split ? draftIdOf(this.#snapshot, pane) : ++this.#draftCounter
+    this.#patch({
+      ...this.#newDraftFields(draftId, options.contextPicker, startsInChats ? null : this.#snapshot.workspace, startsInChats),
       // A split's new pane is a fresh draft already; one shown over a draft
       // that was there is fresh too, though its pane did not change.
-      ...(options.split ? {} : { draftIds: new Map(this.#snapshot.draftIds).set(this.#snapshot.layout.focused, ++this.#draftCounter) }) })
+      ...(options.split ? {} : { draftIds: new Map(this.#snapshot.draftIds).set(pane, draftId) }) })
     // Hand the keyboard to the composer, the only thing to do in an empty pane.
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
+  }
+
+  #newDraftFields(draftId: number, picker: string | undefined, workspace: WorkspaceEntry | null, startsInChats = false): Partial<AppSnapshot> {
+    const draftHandoff = this.#parkedHandoff
+    this.#parkedHandoff = null
+    return {
+      draftContextPicker: picker ? { draftId, id: picker } : null,
+      draftHandoff, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(workspace),
+      promptLinkDraft: null, sidebarFloating: false,
+    }
+  }
+
+  clearDraftContextPicker(draftId: number): void {
+    if (this.#snapshot.draftContextPicker?.draftId === draftId) this.#patch({ draftContextPicker: null })
   }
 
   #armAutomaticWorktree(root: string, text?: string): Extract<DraftPlace, { kind: 'worktree' }> {
@@ -7478,7 +7570,9 @@ export class AppStore {
   })
 
   /** Brings back the panels saved for this workspace, or starts with one empty pane. */
-  #restoreLayout(workspace: string | null, selected?: { workspace: WorkspaceEntry; conversation: SessionKey }, held?: WorkspaceDraft): void {
+  #restoreLayout(workspace: string | null, selected?: { workspace: WorkspaceEntry } & (
+    { conversation: SessionKey } | { contextPicker: string }
+  ), held?: WorkspaceDraft): void {
     this.#navigationEpoch += 1
     const raw = workspace ? this.#layouts?.[workspace] : null
     const saved = readWorkbench(raw, this.#snapshot.windowHeight, this.#snapshot.leadAvailable)
@@ -7511,16 +7605,21 @@ export class AppStore {
     const restored = migration ? settleWorkbench(isolateSessionBrowserProfiles(migration.workbench)) : emptyWorkbench()
     const current = held && held.handoff === this.#snapshot.draftHandoff ? findPane(this.#snapshot.layout, held.pane.id) : null
     const draft = current?.view.kind === 'conversation' && current.view.session === null ? current : null
-    const view = selected ? { kind: 'conversation' as const, session: selected.conversation } : null
+    const picker = selected && 'contextPicker' in selected ? selected.contextPicker : undefined
+    const draftView = { kind: 'conversation', session: null } as const
+    const view = selected && 'conversation' in selected ? { ...draftView, session: selected.conversation }
+      : picker && !draft ? draftView : null
     // Going to a conversation in another folder is one step of the window's
     // history, not a jump into that folder's saved one: Back from it returns
     // to where the person was, never to the folder's last New session (#2351).
     const target: Workbench = view ? { ...restored, main: onlyIn(restored.main, view),
-      navigation: visitDestination(this.#snapshot.workbench.navigation, destinationOf(view)) }
+      navigation: visitDestination(picker ? restored.navigation : this.#snapshot.workbench.navigation, destinationOf(view)) }
       : draft ? { ...restored, main: { root: draft, focused: draft.id, expanded: null },
-        navigation: visitDestination(restored.navigation, destinationOf({ kind: 'conversation', session: null })) }
+        navigation: visitDestination(restored.navigation, destinationOf(draftView)) }
         : restored
     const workbench = settleConversationTool(target, effectiveWindowMode(this.#snapshot.windowMode, target) === 'editor', true)
+    const draftIds = this.#draftIdsFor(workbench.main, (pane) => !picker && pane === draft?.id)
+    const draftId = draftIdOf({ layout: workbench.main, draftIds })
     // Persisting what was just read back would be a no-op write; set directly.
     this.#patch({
       ...(selected ? { workspace: selected.workspace } : {}),
@@ -7528,7 +7627,9 @@ export class AppStore {
       layout: workbench.main,
       detailsTab: visibleInspector(workbench),
       // Another folder's drafts are fresh ones; only the draft carried here keeps its id.
-      draftIds: this.#draftIdsFor(workbench.main, (pane) => pane === draft?.id),
+      draftIds,
+      // The composer must see the picker and its draft at the same time.
+      ...(picker && selected ? this.#newDraftFields(draftId, picker, selected.workspace) : {}),
     })
     if (selected || draft) this.#keepWorkbench(this.#snapshot.workbench)
     for (const view of migration?.legacyRoutes ?? []) {
@@ -11365,12 +11466,12 @@ export class AppStore {
   }
 
   /** The navigation that installed the workspace, for actions continuing in its panes. */
-  #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding): Promise<number | null> {
+  #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding, contextPicker?: string): Promise<number | null> {
     const draft = preserveDraft ? this.#draftForWorkspaceChoice() : undefined
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource : undefined
     const navigation = ++this.#navigationEpoch
-    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, expectedFolder })
+    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, expectedFolder, contextPicker })
   }
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
@@ -11411,7 +11512,7 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly expectedFolder?: WorkspaceFolderBinding } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, contextPicker }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly expectedFolder?: WorkspaceFolderBinding; readonly contextPicker?: string } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
@@ -11438,6 +11539,11 @@ export class AppStore {
         // The loading composer is selected immediately, but belongs to the
         // destination folder. Keep the source folder's saved work unchanged.
         this.#restoreLayout(workspace.path, { workspace, conversation })
+      }
+      else if (contextPicker) {
+        if (!this.#parkedHandoff) this.#returnToDefault()
+        this.#restoreLayout(workspace.path, { workspace, contextPicker }, draft)
+        window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
       }
       else {
         // A promoted draft adopts its panes only when the destination has no
@@ -12802,6 +12908,7 @@ export class AppStore {
   readonly #historyRemovedRuntimes = new Set<RuntimeId>()
   #historyPageFirstCursor: string | null | undefined = undefined
   #historyPageChanges: Map<SessionKey, SessionSummary | null> | null = null
+  readonly #pendingHistoryQuiet = new Set<Map<SessionKey, number | null>>()
   #historyPageRemovedRuntimes: Set<RuntimeId> | null = null
   readonly #historyExcluded = new Set<SessionKey>()
 

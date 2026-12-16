@@ -4,6 +4,7 @@ import { assertSiteIdentities } from '../../script/site-scenes-identities.mjs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { thirdPartyNotices } from './vite.notices.ts'
 
 /**
  * The website's embedded demo — the production renderer over a recorded host
@@ -34,7 +35,7 @@ export default defineConfig({
         }
       },
     },
-    react(), tailwindcss(),
+    react(), tailwindcss(), thirdPartyNotices(),
   ],
   resolve: {
     alias: {

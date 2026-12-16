@@ -417,7 +417,8 @@ export const PopoverGroupLabel = ({
 export const PopoverSurface = forwardRef<
   HTMLDivElement,
   HTMLAttributes<HTMLDivElement> & {
-    limit?: 'trigger'
+    /** Constrain the plate to a composer trigger or a list inside a dialog. */
+    limit?: 'trigger' | 'dialog-list'
     /** A typing picker escapes its anchor's scroll clip without taking focus. */
     anchor?: RefObject<HTMLElement | null>
     /** Lets a controlled typing picker clear its owner's active query. */

@@ -149,6 +149,12 @@ test('index changes invalidate paged sessions even when the bounded snapshot is 
     const phone = await d.pair(['read'])
     d.emit({ method: 'goal/changed', params: {} })
     await phone.next(isSnapshot)
+    const builds = d.state.builds
+    d.emit({ method: 'session/quietChanged', params: { runtime: RT, sessionId: SID, quietSince: 1000 } })
+    d.emit({ method: 'session/quietChanged', params: { runtime: RT, sessionId: SID, quietSince: null } })
+    await d.settle()
+    assert.equal(d.state.builds, builds, 'quiet alone does not rebuild the phone workspace')
+    assert.equal(phone.inbox.some(message => message.t === 'evt'), false, 'quiet alone does not publish phone events')
     d.emit({ method: 'session/indexChanged', params: { upserted: [], removed: [], firstPageCursor: null } })
     await d.settle()
     assert.equal(phone.inbox.filter(isSnapshot).length, 1, 'a change beyond the snapshot still tells the phone to refresh')

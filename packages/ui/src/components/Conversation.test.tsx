@@ -88,6 +88,22 @@ const session = (over: Partial<Session> = {}): Session =>
     ...over,
   }) as Session
 
+it('keeps a quiet in-progress reply in code until item completion or turn completion', () => {
+  const turn = turnId('diagram-turn')
+  const first = { type: 'assistantMessage' as const, id: itemId('diagram-one'), text: '```mermaid\nflowchart LR\nA --> B\n```' }
+  const second = { ...first, id: itemId('diagram-two') }
+  let current = session({ turns: [{ id: turn, status: 'inProgress', items: [first, second] } as Session['turns'][number]] })
+  const show = () => render(rig(current).store)
+  show()
+  expect(container.querySelectorAll('[data-diagram-slot]')).toHaveLength(0)
+  current = reduceSession(current, { type: 'item/completed', sessionId: current.id, turnId: turn, item: { ...first, completedAt: 1 } })
+  show()
+  expect(container.querySelectorAll('[data-diagram-slot]')).toHaveLength(1)
+  current = reduceSession(current, { type: 'turn/completed', sessionId: current.id, turn: { ...current.turns[0]!, status: 'completed' } })
+  show()
+  expect(container.querySelectorAll('[data-diagram-slot]')).toHaveLength(2)
+})
+
 const rig = (
   one: Session | null,
   foldersGone: ReadonlyMap<string, string> = new Map(),

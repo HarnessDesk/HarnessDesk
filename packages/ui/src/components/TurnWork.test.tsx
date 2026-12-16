@@ -434,7 +434,7 @@ it('waits on a command approval and describes running only after it is allowed',
   const key = sessionKey(runtimeId('fixture'), sessionId('session-one'))
   const snapshot = { ...emptySnapshot(), activeSessionKey: key,
     sessions: new Map([[key, { runtime: runtimeId('fixture'), id: sessionId('session-one'), cwd: '/work/storefront', createdAt: 1, updatedAt: 1,
-      status: { type: 'active' as const }, itemsLoaded: true, turns: [turn] }]]),
+      status: { type: 'active' as const }, quietSince: 1, itemsLoaded: true, turns: [turn] }]]),
     approvals: [{ key, approval: { id: approvalId('waiting-request'), sessionId: sessionId('session-one'), itemId: command.id, turnId: turn.id,
       requestedAt: 1, type: 'command' as const, command: 'ls -la', cwd: '/work/storefront', actions: [], options: [] } }] }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
@@ -442,9 +442,18 @@ it('waits on a command approval and describes running only after it is allowed',
   draw()
   expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Waiting for approval')
   expect(container.textContent).not.toContain('Listing files')
+  const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')!
+  for (const expanded of [true, false]) {
+    expect(fold.getAttribute('aria-expanded')).toBe(String(expanded))
+    expect(container.querySelector('[data-slot="turn-work-live"][data-settled]')?.textContent).toBe('Waiting for approval')
+    expect(container.querySelector('[data-slot="conversation-quiet"]')).toBeNull()
+    if (expanded) act(() => fold.click())
+  }
   snapshot.approvals = [{ ...snapshot.approvals[0]!, key: sessionKey(runtimeId('other-fixture'), sessionId('session-one')) }]
   draw()
   expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Listing files')
+  expect(container.querySelector('[data-slot="turn-work-live"]')?.hasAttribute('data-settled')).toBe(false)
+  expect(container.querySelector('[data-slot="conversation-quiet"]')).not.toBeNull()
   snapshot.approvals = []
   draw()
   expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Listing files')
@@ -709,4 +718,35 @@ describe('a turn of described steps', () => {
     expect(fold()?.getAttribute('aria-expanded')).toBe('true')
     expect(container.textContent).toContain('Fix the cart total')
   })
+})
+
+it('shows the quiet line by the live line and addresses both actions to the newest segment', () => {
+  vi.spyOn(Date, 'now').mockReturnValue(13 * 60_000)
+  try {
+    const runtime = runtimeId('fixture'), next = runtimeId('second-fixture')
+    const first = sessionId('first'), last = sessionId('last')
+    const rootKey = sessionKey(runtime, first), activeKey = sessionKey(next, last)
+    const lineage = { conversationId: 'linked', segments: [{ runtime, sessionId: first }, { runtime: next, sessionId: last }] }
+    const turn: Turn = { id: turnId('working'), status: 'inProgress', items: [] }
+    const row = { runtime: next, id: last, cwd: '/work', createdAt: 1, updatedAt: 1, status: { type: 'active' }, quietSince: 60_000 } as const
+    const snapshot = { ...emptySnapshot(), activeSessionKey: activeKey,
+      conversationLineages: new Map([[rootKey, lineage], [activeKey, lineage]]), historyIdentity: [row],
+      sessions: new Map([[activeKey, { ...row, itemsLoaded: true, turns: [turn] }]]) }
+    const interrupt = vi.fn(), keepWaiting = vi.fn()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, interrupt, keepWaiting } as unknown as AppStore
+    const draw = (value: Turn) => act(() => root.render(<StoreProvider store={store}><TurnWork turn={value} work={[]} root="/work" /></StoreProvider>))
+    draw(turn)
+    const line = container.querySelector('[data-slot="conversation-quiet"]')
+    expect(line?.textContent).toContain('No activity for 12 min.')
+    expect(container.textContent).toContain('Thinking')
+    const buttons = [...line!.querySelectorAll('button')]
+    act(() => buttons.find(button => button.textContent === 'Stop')!.click())
+    act(() => buttons.find(button => button.textContent === 'Keep waiting')!.click())
+    expect(interrupt).toHaveBeenCalledExactlyOnceWith(activeKey)
+    expect(keepWaiting).toHaveBeenCalledExactlyOnceWith(activeKey, 60_000)
+    draw({ ...turn, status: 'completed' })
+    expect(container.querySelector('[data-slot="conversation-quiet"]')).toBeNull()
+  } finally {
+    vi.restoreAllMocks()
+  }
 })

@@ -40,6 +40,7 @@ import type { CaptureHealth, ProjectProvenance, ProvenanceBackup, ProvenanceSeat
 import type {
   CapabilityContribution,
   ContextImage,
+  ContextSuggestion,
   ContributionKind,
   ExtensionEvent,
   PluginInstance,
@@ -1933,6 +1934,7 @@ export interface HostMethods {
     result: Session
   }
   'session/opened': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
+  'session/keepWaiting': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly quietSince: number }; result: null }
   /** Keeps a conversation's "New" mark until it is opened again: sets its open time just below its last finished turn. */
   'session/markUnread': { params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
   'session/pins': { params: Record<string, never>; result: readonly string[] }
@@ -3450,6 +3452,17 @@ export interface HostMethods {
     /** `image` when the provider took a picture — a screenshot chip. */
     result: { readonly label: string; readonly text: string; readonly image?: ContextImage }
   }
+  /** A chip provider's references, before the person chooses what to attach. */
+  'context/suggest': {
+    params: {
+      readonly id: string
+      readonly query: string
+      readonly runtime?: RuntimeId
+      readonly sessionId?: SessionId
+      readonly workspaceRoot?: string
+    }
+    result: readonly ContextSuggestion[]
+  }
 
   // -- the backend's own extension plane, surfaced not replaced
   'runtime/catalog': {
@@ -3811,6 +3824,11 @@ export type WireNotification =
         /** Continues the current first page while an upgrade fills an initially empty index. */
         readonly firstPageCursor?: string | null
       }
+    }
+  | {
+      /** Live silence changed for a conversation, including one seated on a Team. */
+      readonly method: 'session/quietChanged'
+      readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly quietSince: number | null }
     }
   | {
       /**

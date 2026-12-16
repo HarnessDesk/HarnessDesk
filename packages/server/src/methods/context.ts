@@ -13,6 +13,8 @@ import type {
   ApprovalDecision,
   AttachmentReview,
   CapabilityGrant,
+  ContextSuggestion,
+  ContributionId,
   CeilingLevel,
   ArchiveFilter,
   BackupFile,
@@ -41,6 +43,7 @@ import type {
   RuntimeFiles,
   RuntimeId,
   RuntimeInfo,
+  ScopeQuery,
   SeatAttachmentsRecord,
   SeatId,
   SeatLeft,
@@ -167,6 +170,9 @@ export interface HostContext {
     assertOptionChange(params: HostParams<'session/options/set'>, options: readonly ConfigOption[]): void
     /** Keeps an option change the conversation should come back to after a restart (its Approvals choice). */
     rememberOptionChange(params: HostParams<'session/options/set'>): void
+  }
+  readonly quietRuns: {
+    keepWaiting(runtime: RuntimeId, id: SessionId, since: number): void
   }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
@@ -424,6 +430,7 @@ export interface HostContext {
 
   /** The extension kernel, or a refusal that names the build. */
   extensions(): ExtensionHost
+  suggestContext(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null>
 
   /** Fans a notification out to every connected client. */
   push(notification: WireNotification): void
@@ -458,6 +465,7 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    interrupt(runtime: RuntimeId, live: AgentSession): Promise<void>
     archive(params: HostParams<'session/archive'>): Promise<HostResult<'session/archive'>>
     delete(params: HostParams<'session/delete'>): Promise<HostResult<'session/delete'>>
     terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>
