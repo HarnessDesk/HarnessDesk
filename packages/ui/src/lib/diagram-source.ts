@@ -16,8 +16,8 @@ export const readDiagramPalette = (element: Element, dark: boolean, authored: bo
   const token = (name: string) => style.getPropertyValue(name).trim()
   return {
     dark: dark && !authored,
-    background: token(authored ? '--hd-diagram-light-fill' : '--hd-code-fill'),
-    node: token(authored ? '--hd-diagram-light-node' : '--hd-background'),
+    background: token(authored ? '--hd-diagram-light-fill' : '--hd-background'),
+    node: token(authored ? '--hd-diagram-light-node' : '--hd-card'),
     ink: token(authored ? '--hd-diagram-light-ink' : '--hd-foreground'),
     line: token(authored ? '--hd-diagram-light-line' : '--hd-tertiary-foreground'),
     edge: token(authored ? '--hd-diagram-light-edge' : '--hd-border-heavy'),

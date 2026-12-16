@@ -295,6 +295,11 @@
   overflow-anchor: none;
 }
 
+/* A drawing sits on the page; its source keeps the code fill. */
+.diagramPlate:has(.diagramImage) {
+  background: var(--hd-background);
+}
+
 .diagramPlate .codeHeader {
   min-height: calc(var(--hd-btn-h-sm) + var(--hd-space-2));
 }

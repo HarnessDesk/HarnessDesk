@@ -64,7 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
-  document.body.style.removeProperty('--hd-code-fill')
+  document.body.style.removeProperty('--hd-background')
   observers.clear()
   vi.unstubAllGlobals()
 })
@@ -305,7 +305,7 @@ it('redraws when a palette token changes within the same mode', async () => {
     return getStyle(element)
   })
   try {
-    await act(async () => document.body.style.setProperty('--hd-code-fill', '#aaa'))
+    await act(async () => document.body.style.setProperty('--hd-background', '#aaa'))
   } finally {
     style.mockRestore()
   }
