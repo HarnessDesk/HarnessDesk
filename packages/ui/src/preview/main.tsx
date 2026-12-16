@@ -2,6 +2,7 @@ import { ComputerUseFrames } from './frames-computer-use'
 import { McpTestFrames, McpTestPreview } from './frames-mcp-test'
 import { GitGatewayFrames } from './frames-git-gateway'
 import { MergeBackFrames } from './frames-merge-back'
+import { WalkthroughFrames } from './frames-walkthrough'
 import { ConflictViewFrames } from './frames-conflict-view'
 import { SessionWorktreeFrames } from './frames-session-worktrees'
 import { LeadFrames } from './harness'
@@ -243,7 +244,7 @@ const sidebarOpenSearchStore = previewStore(sidebarOpenSearchFixture(store.getSn
 const previewProvenance = commitProvenance({ seats: [{ ...provenanceSeat(7), runtime: 'codex', session: { runtime: 'codex', sessionId: 'conversation-7' } }] })
 const previewMutable = store as unknown as { patch(partial: Partial<AppSnapshot>): void }
 // The focused finding specimen has no theme dial of its own.
-if (new URLSearchParams(window.location.search).get('findings') === 'seat' || new URLSearchParams(window.location.search).has('merge-back') || new URLSearchParams(window.location.search).has('conflict-view') || new URLSearchParams(window.location.search).has('session-worktrees')) {
+if (new URLSearchParams(window.location.search).get('findings') === 'seat' || new URLSearchParams(window.location.search).has('merge-back') || new URLSearchParams(window.location.search).has('conflict-view') || new URLSearchParams(window.location.search).has('session-worktrees') || new URLSearchParams(window.location.search).has('walkthrough')) {
   previewMutable.patch({ theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light' })
 }
 /**
@@ -1499,6 +1500,9 @@ createRoot(container).render(
           ? <SettingsNavigationProbe />
           : new URLSearchParams(window.location.search).has('conversation-defaults')
           ? <ConversationDefaultsPreview />
+          : new URLSearchParams(window.location.search).has('walkthrough')
+          ? <WalkthroughFrames selected={new URLSearchParams(window.location.search).get('walkthrough') || null}
+              narrow={new URLSearchParams(window.location.search).has('narrow')} />
           : new URLSearchParams(window.location.search).has('merge-back')
           ? <MergeBackFrames selected={new URLSearchParams(window.location.search).get('merge-back') || null} />
           : new URLSearchParams(window.location.search).has('conflict-view')

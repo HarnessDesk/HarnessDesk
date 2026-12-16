@@ -70,7 +70,7 @@ const answer = async (method: string): Promise<unknown> => {
 }
 const request = vi.fn(answer)
 
-const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w", sessionCwd?: string): void => {
+const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w", sessionCwd?: string, original = false): void => {
   const key = sessionKey(runtimeId('agent'), sessionId('chat'))
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
@@ -93,7 +93,7 @@ const mount = (selectWork: () => boolean, active = true, reviewRoot = "/w", sess
       <StoreProvider store={store}>
         <TopBarProvider>
           <DestinationPageScope owner="destination:changes-review" active={active}>
-            <ChangesReview root={reviewRoot} returnTo={{ kind: 'conversation', session: null }} />
+            <ChangesReview root={reviewRoot} returnTo={{ kind: 'conversation', session: original ? key : null }} />
           </DestinationPageScope>
           <TopBarOutlet owner="destination:changes-review" fallback={{ place: 'Fallback', more: () => null }} />
         </TopBarProvider>
@@ -943,4 +943,86 @@ it('says the agent is working over a clean tree while a turn runs', async () => 
   await flush(); await flush()
   expect(container.textContent).toContain('No changes yet')
   expect(container.querySelector('[role="status"]')?.textContent).toContain('The agent is working. Each edit it makes shows here as it lands.')
+})
+
+describe('a walkthrough of the original conversation’s change', () => {
+  const place = { part: 'working', path: 'src/a.ts', side: 'after', start: 1, end: 1, available: true }
+  const other = { ...place, path: 'docs/guide.md', start: 2, end: 2 }
+  const markup = '<img src=x onerror=alert(1)>'
+  const files = [
+    { part: 'working', path: 'src/a.ts', diff: TREE_DIFF.split('diff --git a/docs')[0], status: 'modified' },
+    { part: 'working', path: 'docs/guide.md', diff: 'diff --git a/docs' + TREE_DIFF.split('diff --git a/docs')[1], status: 'modified' },
+    { part: 'working', path: markup, diff: '', status: 'untracked' },
+  ]
+  const stops = [{ title: 'Start with the code', text: markup, places: [place] },
+    { title: 'Then read the guide', text: 'The guide explains the change.', places: [other] }]
+  const idle = { change: 'change', files, state: 'idle', result: null, uncovered: [] }
+  const button = (text: string) => [...container.querySelectorAll('button')].find(node => node.textContent?.trim() === text)
+  const click = async (text: string) => {
+    expect(button(text), text).toBeDefined()
+    await act(async () => button(text)!.click())
+  }
+  const setup = async (initial: unknown = idle, written: unknown = { ...idle, state: 'queued', queuedId: 'wait' }) => {
+    let view = initial
+    request.mockClear()
+    request.mockImplementation(async (method: string) => {
+      if (method === 'walkthrough/read') return view
+      if (method === 'walkthrough/write') { view = written; return view }
+      if (method === 'walkthrough/cancel') { view = idle; return view }
+      return answer(method)
+    })
+    mount(() => true, true, '/w', '/w', true)
+    await flush()
+    await click('Walkthrough')
+  }
+
+  it('has no view for an unowned change and queues only on click, with a way to cancel', async () => {
+    mount(() => true, true, '/w', '/w')
+    await flush()
+    expect(button('Walkthrough')).toBeUndefined()
+    await setup()
+    expect(container.textContent).toContain('Adds a message to this conversation')
+    expect(request.mock.calls.some(([method]) => method === 'walkthrough/write')).toBe(false)
+    await click('Write a walkthrough')
+    expect(request).toHaveBeenCalledWith('walkthrough/write', expect.objectContaining({ sessionId: 'chat', change: 'change' }))
+    expect(container.textContent).toContain('Waits until the agent is done')
+    await click('Cancel')
+    expect(request).toHaveBeenCalledWith('walkthrough/cancel', expect.objectContaining({ sessionId: 'chat', id: 'wait' }))
+    expect(button('Write a walkthrough')).toBeDefined()
+  })
+
+  it('keeps the agent’s order, steps with J/K, highlights a diff and lists uncovered changes as plain text', async () => {
+    await setup({ ...idle, result: { stops, omitted: 2, outOfDate: false }, uncovered: [
+      { part: 'working', path: 'src/a.ts', side: 'after', start: 11, end: 11 },
+      { part: 'working', path: 'src/a.ts', side: 'before', start: 5, end: 5 }, { part: 'working', path: markup },
+    ] })
+    expect(container.textContent!.indexOf(stops[0]!.title)).toBeLessThan(container.textContent!.indexOf(stops[1]!.title))
+    expect(container.querySelector('[data-picked]')?.textContent).toContain('new line')
+    expect(container.textContent).toContain('2 locations left out')
+    expect(container.textContent).toContain('Not in the walkthrough')
+    // A place says which comparison or side it belongs to only when that could be in doubt.
+    const uncovered = container.querySelector('[aria-label="Changes not in the walkthrough"]')!
+    expect([...uncovered.querySelectorAll('button')].map(row => row.textContent)).toEqual(['src/a.ts:11', 'src/a.ts:5 · Before', markup])
+    expect(container.textContent).toContain(markup)
+    expect(container.querySelector('img')).toBeNull()
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true })))
+    expect(container.querySelector('[data-picked]')?.textContent).toContain('there')
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true })))
+    expect(container.querySelector('[data-picked]')?.textContent).toContain('new line')
+    const note = container.querySelector<HTMLButtonElement>('[aria-label="Add a note on line 1"]')!
+    await act(async () => note.click())
+    expect(button('Add to notes')).toBeDefined()
+  })
+
+  it('offers a retry for a failed answer and keeps stale text readable without dead locations', async () => {
+    await setup({ ...idle, state: 'failed' })
+    expect(container.textContent).toContain('Could not write the walkthrough')
+    expect(button('Try again')).toBeDefined()
+    expect(button(stops[0]!.title)).toBeUndefined()
+    await setup({ ...idle, result: { stops: [{ ...stops[0], places: [{ ...place, available: false }] }], omitted: 0, outOfDate: true } })
+    expect(container.textContent).toContain('Out of date')
+    expect(container.textContent).toContain('src/a.ts')
+    expect(button('Write it again')).toBeDefined()
+    expect([...container.querySelectorAll('button')].some(node => node.textContent?.includes('src/a.ts'))).toBe(false)
+  })
 })

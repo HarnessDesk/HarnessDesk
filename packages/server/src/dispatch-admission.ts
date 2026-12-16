@@ -1,6 +1,8 @@
 /** Host-only admission: asynchronous scope proof plus the synchronous fence at
  * the actual effect boundary. The latter must be checked after the last await. */
 export type DispatchAdmission<T> = ((value: T) => Promise<void>) & {
+  /** The message must wait for a separate turn and keep its composed input. */
+  readonly fixedQueueEntry?: true
   readonly assertDispatch?: () => void
   /** Host receipts distinguish queue admission from the actual send. */
   readonly dispatchStarted?: () => void

@@ -537,6 +537,7 @@ export const sessionMethods = {
     // behind would be re-enriched onto the next session that reused the
     // id, and an archive mark left behind is a row hidden forever.
     await ctx.transcripts.forget(runtime.info.id, id, { deleteIndex: true })
+    await ctx.walkthroughs.forget({ runtime: runtime.info.id, sessionId: id })
     ctx.sessions.discardConflictOwners(conflictOwners)
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)

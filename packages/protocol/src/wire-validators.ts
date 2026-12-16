@@ -1977,6 +1977,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/conflictMarkerSize': shape({ root: isString, path: isString }),
   'git/branches': withWorkspaceFolder(shape({ root: isString, withBase: optional(isBoolean) })),
   'git/checkout': shape({ root: isString, branch: isString, create: optional(isBoolean) }),
+  'walkthrough/read': shape({ runtime: isString, sessionId: isString, staged: isBoolean }),
+  'walkthrough/write': shape({ runtime: isString, sessionId: isString, staged: isBoolean, change: isString }),
+  'walkthrough/cancel': shape({ runtime: isString, sessionId: isString, staged: isBoolean, id: isString }),
   'git/diff': shape({ root: isString, path: optional(isString), staged: optional(isBoolean) }),
   'git/log': shape({
     root: isString,

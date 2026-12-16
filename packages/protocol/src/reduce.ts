@@ -4,6 +4,7 @@ import type { ItemId, TurnId } from './ids.js'
 import type { AgentItem, FileChange, ItemDelta, UserMessageItem } from './items.js'
 import type { Session, Turn } from './session.js'
 import { isNoticeTurn } from './notice-turn.js'
+import { isWalkthroughPrompt } from './walkthrough.js'
 
 /**
  * Folding the event stream back into a `Session`.
@@ -280,9 +281,16 @@ export const reduceSession = (session: Session, event: AgentEvent): Session => {
       // The completed turn carries authoritative status and timing, but the
       // streamed items are richer than the summary the runtime sends back.
       return mapTurn(session, event.turn.id, (turn) => {
-        const items = withoutRepeatedError(event.turn.items.length > turn.items.length
+        let items = withoutRepeatedError(event.turn.items.length > turn.items.length
           ? preserveDeskContext(preserveNoticeItems(event.turn.items, turn.items, true), turn.items)
           : turn.items, event.turn)
+        // Some replies arrive only with the turn outcome. Keep the streamed
+        // request and work while taking the walkthrough's final reply.
+        if (turn.items.some(isWalkthroughPrompt)) {
+          for (const item of event.turn.items) {
+            if (item.type === 'assistantMessage' && item.text.trim()) items = replaceItem(items, item)
+          }
+        }
         return { ...turn, ...event.turn, items }
       })
     }

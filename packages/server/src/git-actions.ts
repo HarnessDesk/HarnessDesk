@@ -1031,12 +1031,12 @@ export const isAncestor = async (root: string, ancestor: string, descendant: str
   }
 }
 
-export const diffRange = async (root: string, from: string, to: string): Promise<string> => {
+export const diffRange = async (root: string, from: string, to: string, fullIndex = false): Promise<string> => {
   const base = await resolveCommitish(root, from)
   const target = await resolveCommitish(root, to)
   try {
     // a/ and b/ whatever the repository's diff settings say, as in git.ts (#171).
-    return await git(root, ['--no-replace-objects', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', base, target])
+    return await git(root, ['--no-replace-objects', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', ...(fullIndex ? ['--full-index'] : []), base, target])
   } catch (error) {
     return fail('Could not diff', error)
   }

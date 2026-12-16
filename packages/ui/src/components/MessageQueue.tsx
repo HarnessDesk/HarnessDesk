@@ -259,11 +259,11 @@ export const MessageQueue = () => {
                 <Text role="navigation" ink={message.state === 'sending' ? 'muted' : 'primary'} className={styles.text} title={queuedLabel(message)}>
                   {queuedLabel(message)}
                 </Text>
-                <Carried message={message} />
+                {!message.fixed && <Carried message={message} />}
               </>
             )}
             <When paused={paused} state={message.state} sendAt={message.sendAt} now={now} />
-            {message.state === 'queued' && editing?.id !== message.id && (
+            {!message.fixed && message.state === 'queued' && editing?.id !== message.id && (
               <Button
                 type="button"
                 variant="quiet" size="sm" className={styles.action}
@@ -276,7 +276,7 @@ export const MessageQueue = () => {
             )}
             {message.state === 'queued' && editing?.id !== message.id && (
               <span data-slot="sortable-actions" className="flex shrink-0 items-center gap-px">
-                <Button
+                {!message.fixed && <Button
                   type="button"
                   variant="ghost" size="icon-sm"
                   aria-label="Edit queued message"
@@ -285,7 +285,7 @@ export const MessageQueue = () => {
                   onClick={() => setEditing({ id: message.id, text: describeQueued(message.input).text, input: message.input, key, attemptId: ++nextEditAttempt.current })}
                 >
                   <PencilIcon size={13} />
-                </Button>
+                </Button>}
                 <Button
                   type="button"
                   variant="ghost" size="icon-sm"

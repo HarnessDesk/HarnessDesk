@@ -693,7 +693,7 @@ export class SessionRegistry {
       throw new Error('The queue for this conversation is full. Send or clear some of it first.')
     }
     admitLive?.assertDispatch?.()
-    const message: QueuedMessage = { id, input, queuedAt: Date.now(), state: 'queued', ...(sendAt === undefined ? {} : { sendAt }) }
+    const message: QueuedMessage = { id, input, queuedAt: Date.now(), state: 'queued', ...(admitLive?.fixedQueueEntry ? { fixed: true } : {}), ...(sendAt === undefined ? {} : { sendAt }) }
     effectStarted?.()
     if (admitLive) {
       let admissions = this.#queuedAdmissions.get(record)
@@ -732,6 +732,7 @@ export class SessionRegistry {
     const index = record.queue.messages.findIndex((message) => message.id === id)
     if (index === -1) throw new Error('This message is no longer waiting, so it could not be updated.')
     const message = record.queue.messages[index]!
+    if (message.fixed) throw new Error('This waiting request cannot be edited.')
     if (message.state === 'sending') throw new Error('This message is being delivered and can no longer be updated.')
     const size = record.queue.messages.reduce(
       (total, queued, at) => total + charsOf(at === index ? input : queued.input),

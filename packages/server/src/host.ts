@@ -58,6 +58,7 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
@@ -1109,6 +1110,7 @@ export class Host {
   readonly #sessionWorktrees: SessionWorktrees
   readonly #sessionIndex: SessionIndex
   readonly #reviewBase: ReviewBase
+  readonly #walkthroughs: Walkthroughs
   readonly #sessionIndexRepos: SessionIndexRepos
   #sessionIndexSeed: Promise<void> = Promise.resolve()
   readonly #sessionIndexAbort = new AbortController()
@@ -1413,6 +1415,7 @@ export class Host {
     this.registry.onDetached((record, previous) => this.#recordRegistryMutation(record, previous))
     this.#logger = options.logger.child('host')
     this.#state = options.state ?? new StateStore()
+    this.#walkthroughs = new Walkthroughs(join(this.#state.directory, 'walkthroughs'))
     this.#mentionBudget = new MentionObserverBudget({ file: join(this.#state.directory, 'lead', 'mention-observer-budget.json') })
     try { this.#consultAuthority = new ConsultAuthorityStore(join(this.#state.directory, 'consult-authority'), { afterCommit: options.consultAuthorityAfterCommit }) }
     catch (error) { this.#consultAuthorityFailed = true; this.#logger.warn('consult authority unavailable', { error: String(error) }) }
@@ -4665,6 +4668,7 @@ export class Host {
     await this.#sessionIndexRepos.close()
     await this.#storage.close()
     await this.#sessionWorktrees.settled()
+    await this.#walkthroughs.settled()
     this.#sessionIndex.close()
     await this.#gateways.dispose()
     this.#usage?.dispose()
@@ -7765,6 +7769,7 @@ export class Host {
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,
+      walkthroughs: this.#walkthroughs,
       storage: this.#storage,
       team: this.#team,
       flows: this.#flows,
@@ -13100,6 +13105,7 @@ export class Host {
         // Before the agent can commit: the review of this conversation's work diffs from here.
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+        admitLive?.assertDispatch?.()
         const handoff = this.#beginSegmentSend(record, live, scope)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
@@ -13180,6 +13186,7 @@ export class Host {
     const waiting = record.queue.messages.find((message) => message.id === id)
     // Gone or already going: either way it is on its way or out of reach.
     if (!waiting || waiting.state === 'sending') return
+    if (waiting.fixed) throw new Error('This message waits until the agent is done.')
     // Now means now: a message timed for later loses its time.
     this.registry.untimeQueued(record, id)
     this.registry.moveQueued(record, id, 0)
@@ -15284,6 +15291,16 @@ export class Host {
       }
     }
 
+    let completedWalkthrough = false
+    if (event.type === 'turn/completed') {
+      const completed = record?.session.turns.find(turn => turn.id === event.turn.id) ?? event.turn
+      const address = { runtime, sessionId: event.sessionId }
+      completedWalkthrough = this.#walkthroughs.owns(address, completed)
+      void this.#walkthroughs.complete(address, completed).catch(() => this.#logger.warn('Could not save the walkthrough.'))
+    }
+    if (event.type === 'session/detached' || event.type === 'session/closed') {
+      this.#walkthroughs.detached({ runtime, sessionId: event.sessionId })
+    }
     if (record && event.type === 'session/detached') this.#pushQueue(record)
     if (record && (event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'approval/requested' ||
       (event.type === 'session/tasks' && event.tasks.some((task) => task.state === 'running')))) {
@@ -15465,7 +15482,7 @@ export class Host {
       }
     }
     // A turn that ended on a usage limit opens a carry-on incident; one that continued a move settles it.
-    if (event.type === 'turn/completed' && !this.#disposed) {
+    if (event.type === 'turn/completed' && !this.#disposed && !completedWalkthrough) {
       const at = { runtime: String(runtime), sessionId: String(event.sessionId) }
       const mayTake = carryOnMayTake(event.turn)
       const deciding = carryOnKey(at.runtime, at.sessionId)
