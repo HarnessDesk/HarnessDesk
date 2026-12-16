@@ -1907,6 +1907,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     if (open) selectionOrder.push(...rows.flatMap(row => row.kind === 'session' ? [row.summary] : []))
     const activeRowIndex = rows.findIndex(row => row === allRows[selectedIndex])
     const firstHiddenIndex = expanded ? -1 : allRows.findIndex(row => !rows.includes(row))
+    const hiddenQuiet = expanded ? 0 : allRows.filter(row => row.kind === 'session' && !rows.includes(row) &&
+      quietSinceOf(snapshot.sessions.get(activeSegmentKey(snapshot.conversationLineages, sessionKey(row.summary.runtime, row.summary.id))), row.summary) !== undefined).length
     const overflowTitle = `${allRows.length - rows.length} more ${rooms.length > 0 ? 'rows' : 'conversations'}`
     return (
       <div key={group.root} data-navigation-root={group.root} data-project-root={folderless ? undefined : group.root} data-no-folder={folderless ? '' : undefined}>
@@ -1931,6 +1933,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
             targetIndex={activeRowIndex}
             navigationIndex={navigationTarget?.root === group.root ? navigationTarget.index : null}
             footer={allRows.length > COLLAPSED_LIMIT ? <LeftColumnRow label={expanded ? 'Show less' : 'Show more'} title={expanded ? 'Show five rows' : overflowTitle}
+              trailing={hiddenQuiet > 0 ? { kind: 'mark', label: 'Quiet', icon: <ClockIcon size={16} />, title: `${hiddenQuiet} quiet ${hiddenQuiet === 1 ? 'conversation' : 'conversations'}` } : undefined}
               onClick={() => {
                 const firstNewIndex = expanded ? null : firstHiddenIndex
                 setNavigationTarget(firstNewIndex === null ? null : { root: group.root, index: firstNewIndex })

@@ -2794,6 +2794,20 @@ it('caps projects at five rows, toggles the whole list and keeps selection in th
   expect(tree.querySelectorAll('[data-slot="sidebar-menu-button"][tabindex="0"]')).toHaveLength(1)
 })
 
+it('marks Show more while a conversation folded under it is quiet', () => {
+  const sessions = Array.from({ length: 7 }, (_, index) => summary({ id: `fold-${index}`, updatedAt: 7 - index, ...(index === 6 ? { status: { type: 'active' as const }, quietSince: 1 } : {}) }))
+  const { container: tree, update } = treeWith([], sessions)
+  const marks = () => [...tree.querySelectorAll<HTMLElement>('[data-left-mark][aria-label="Quiet"]')]
+  const toggle = (label: string) => [...tree.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === label)!
+  expect(marks().map(mark => mark.title)).toEqual(['1 quiet conversation'])
+  act(() => toggle('Show more').click())
+  expect(marks()).toHaveLength(1)
+  expect(marks()[0]!.closest('[data-region="session-row"]')?.textContent).toContain('fold-6')
+  act(() => toggle('Show less').click())
+  update({ history: sessions.map(one => ({ ...one, quietSince: undefined })) })
+  expect(marks()).toHaveLength(0)
+})
+
 it('counts Teams in the five-row project cap and keeps pinned conversations uncapped', () => {
   const sessions = Array.from({ length: 9 }, (_, index) => summary({ id: `pin-calm-${index}`, updatedAt: 20 - index }))
   const teams = Array.from({ length: 8 }, (_, index) => room({ id: `calm-team-${index}`, name: `Calm Team ${index}`, updatedAt: 30 - index }))
