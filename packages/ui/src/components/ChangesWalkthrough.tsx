@@ -111,7 +111,7 @@ export const WalkthroughPanel = ({ view, active, busy, error, write, cancel, ret
       {failed && <ActionError>Could not write the walkthrough.</ActionError>}
       {view && !view.change && !result && !waiting && !writing && <Note>No changes to explain yet.</Note>}
       {result && view && <>
-        {result.omitted > 0 && <Text role="meta">{result.omitted} {result.omitted === 1 ? 'location' : 'locations'} left out. They could not be matched to the change.</Text>}
+        {result.omitted > 0 && <Text role="meta">{result.omitted} {result.omitted === 1 ? 'location' : 'locations'} could not be matched to the change.</Text>}
         <PageColumns stuck aside={last >= 0 && <>
           <InlineParts>
             <Button variant="outline" size="sm" disabled={index === 0} onClick={() => choose(index - 1)}>Previous</Button>

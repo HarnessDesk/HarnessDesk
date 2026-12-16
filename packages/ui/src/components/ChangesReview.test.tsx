@@ -998,7 +998,7 @@ describe('a walkthrough of the original conversation’s change', () => {
     ] })
     expect(container.textContent!.indexOf(stops[0]!.title)).toBeLessThan(container.textContent!.indexOf(stops[1]!.title))
     expect(container.querySelector('[data-picked]')?.textContent).toContain('new line')
-    expect(container.textContent).toContain('2 locations left out')
+    expect(container.textContent).toContain('2 locations could not be matched to the change')
     expect(container.textContent).toContain('Not in the walkthrough')
     // A place says which comparison or side it belongs to only when that could be in doubt.
     const uncovered = container.querySelector('[aria-label="Changes not in the walkthrough"]')!
