@@ -1694,6 +1694,13 @@ const CodeBoard = () => (
         </StoreProvider>
       </div>
     </Case>
+    <Case label="diagram in a reply">
+      <div className="w-full" data-testid="markdown-diagram-sample">
+        <StoreProvider store={catalogueStore}>
+          <Markdown text={'```mermaid\nflowchart LR\naccTitle: Delivery path\nDraft --> Review --> Publish\n```'} />
+        </StoreProvider>
+      </div>
+    </Case>
     <Case label="two hunks, including a new file">
       <div className="w-full" data-testid="diff-sample">
         <DiffView diff={CATALOGUE_DIFF} />
@@ -1735,6 +1742,13 @@ const CodeBoard = () => (
       <StoreProvider store={catalogueTurnFilesStore}>
         <TurnFiles turn={CATALOGUE_TURN} changes={CATALOGUE_TURN_ONE} root="/workspace" />
       </StoreProvider>
+    </Case>
+    <Case label="diagram that could not be drawn">
+      <div className="w-full" data-testid="markdown-diagram-failure-sample">
+        <StoreProvider store={catalogueStore}>
+          <Markdown text={'```mermaid\nflowchart LR\nA -->\n```'} />
+        </StoreProvider>
+      </div>
     </Case>
     <Case label="several changed files">
       <StoreProvider store={catalogueTurnFilesStore}>

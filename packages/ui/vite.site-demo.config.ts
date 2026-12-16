@@ -36,6 +36,7 @@ export default defineConfig({
     },
     react(), tailwindcss(),
   ],
+  worker: { format: 'es' },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

@@ -6,6 +6,10 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // The diagram scratch document loads its renderer via a separately built URL.
+  worker: { format: 'es' },
+  // Prebundle the scratch document's dependency so first use does not reload dev pages.
+  optimizeDeps: { include: ['mermaid'] },
   resolve: {
     alias: {
       // The shadcn convention: components and their imports both say `@/`,

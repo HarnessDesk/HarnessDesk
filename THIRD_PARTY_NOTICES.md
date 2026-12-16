@@ -93,6 +93,7 @@ Each published package ships its own licence inside the packaged app.
 | `@xterm/xterm`, `@xterm/addon-fit` | MIT | The terminal pane |
 | `ws` | MIT | The host's WebSocket transport |
 | `marked` | MIT | Markdown parsing |
+| `mermaid` | MIT | Drawing fenced diagrams in the renderer (`licenses/MIT-mermaid.txt`) |
 | `shiki` | MIT | Syntax highlighting |
 | `@replit/codemirror-vscode-keymap` | MIT | File editing keyboard bindings |
 | `@codemirror/merge` | MIT | Editable unified file changes |

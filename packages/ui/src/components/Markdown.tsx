@@ -1,14 +1,17 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { Marked, type TokenizerAndRendererExtension } from 'marked'
+import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked'
 
-import { Button, copyButtonIconMarkup } from '../design'
+import { Button, CopyButton, Lightbox, RadioGroup, RadioGroupItem, Text, copyButtonIconMarkup, renderShellSlot } from '../design'
+import { prepareDiagram, readDiagramPalette } from '../lib/diagram-source'
 import { ensureHighlighter, highlight, onHighlighterReady } from '../lib/highlight'
 import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
@@ -69,12 +72,113 @@ const markedDocument = new Marked({ gfm: true, breaks: false, async: false }).us
 
 const copiedTimers = new WeakMap<HTMLButtonElement, number>()
 
+const closedDiagramSource = ({ lang, raw, text }: Tokens.Code): string | undefined => {
+  if (lang?.trim().split(/\s+/, 1)[0]?.toLowerCase() !== 'mermaid') return undefined
+  const opening = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(raw)
+  if (!opening) return undefined
+  const closing = /(?:^|\n) {0,3}(`+|~+)[ \t]*\n*$/.exec(raw.slice(opening[0].length))
+  if (!closing?.[1]?.startsWith(opening[1]!)) return undefined
+  // The token excludes the newline immediately before the closing marker.
+  return closing[0].startsWith('\n') ? `${text}\n` : text
+}
+
+const diagramViews = [
+  { value: 'diagram', label: 'Diagram' },
+  { value: 'code', label: 'Code' },
+] as const
+
+const MarkdownDiagram = ({ source, dark, onCopyError }: {
+  source: string
+  dark: boolean
+  onCopyError: () => void
+}) => {
+  const plate = useRef<HTMLDivElement>(null)
+  const prepared = useMemo(() => prepareDiagram(source), [source])
+  const [near, setNear] = useState(false)
+  const [view, setView] = useState<'diagram' | 'code'>('diagram')
+  const [larger, setLarger] = useState(false)
+  const [result, setResult] = useState<{ dark: boolean; url: string | null }>()
+
+  useEffect(() => {
+    if (!plate.current || !prepared || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => {
+      setNear(Boolean(entry?.isIntersecting))
+    }, { rootMargin: '240px' })
+    observer.observe(plate.current)
+    return () => observer.disconnect()
+  }, [prepared])
+
+  useEffect(() => {
+    const element = plate.current
+    if (!prepared || !element || !near) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const finish = (url: string | null) => {
+      if (!signal.aborted) setResult({ dark, url })
+    }
+    void import('../lib/diagram-renderer')
+      .then(({ renderDiagram }) => {
+        signal.throwIfAborted()
+        return renderDiagram(prepared.code, readDiagramPalette(element, dark), signal)
+      })
+      .then(finish, () => finish(null))
+    return () => controller.abort()
+  }, [dark, near, prepared])
+
+  const url = result?.dark === dark ? result.url : undefined
+  const failed = !prepared || url === null
+  const drawing = url && view === 'diagram'
+  const alt = prepared?.alt ?? 'Diagram'
+
+  return (
+    <div ref={plate} className={styles.codeBlock} data-code-block="">
+      <div className={styles.codeHeader}>
+        {url ? (
+          <RadioGroup variant="choice" className="flex gap-1" aria-label="Diagram view" value={view} onValueChange={setView}>
+            {diagramViews.map(option => (
+              <RadioGroupItem
+                key={option.value}
+                nativeButton
+                variant="choice"
+                value={option.value}
+                render={<Button size="sm" variant={view === option.value ? 'outline' : 'quiet'} />}
+              >
+                {option.label}
+              </RadioGroupItem>
+            ))}
+          </RadioGroup>
+        ) : <span data-code-language="">Diagram</span>}
+        <CopyButton text={source} label="Copy this code" className={styles.codeCopy} onError={onCopyError} />
+      </div>
+      {failed && <Text as="div" role="muted" className={styles.diagramFailure}>This diagram could not be drawn.</Text>}
+      <div className={failed ? undefined : styles.diagramStage}>
+        {drawing
+          ? <div className={styles.diagramImage}>
+            <Button variant="ghost" size="fill" aria-label={`Enlarge ${alt}`} aria-haspopup="dialog" onClick={() => setLarger(true)}>
+              <img src={url} alt={alt} onError={() => { setLarger(false); setResult({ dark, url: null }) }} />
+            </Button>
+          </div>
+          : <pre><code>{source}</code></pre>}
+      </div>
+      {larger && drawing && <Lightbox images={[{ url, name: alt }]} index={0} onClose={() => setLarger(false)} />}
+    </div>
+  )
+}
+
 /** Replaces fenced blocks with highlighted markup and gives each one its plate chrome. */
-const renderCodeBlocks = (html: string, dark: boolean): string => {
+const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
   const template = document.createElement('template')
   template.innerHTML = html
+  const diagrams: string[] = []
   const blocks = template.content.querySelectorAll('pre > code')
   for (const block of blocks) {
+    if (marker && block.classList.contains(`language-${marker}`) && block.parentElement) {
+      diagrams.push(block.textContent ?? '')
+      const slot = document.createElement('div')
+      slot.dataset.diagramSlot = marker
+      block.parentElement.replaceWith(slot)
+      continue
+    }
     const language = [...block.classList]
       .find((name) => name.startsWith('language-'))
       ?.slice('language-'.length)
@@ -102,7 +206,7 @@ const renderCodeBlocks = (html: string, dark: boolean): string => {
     if (language) {
       const label = document.createElement('span')
       label.dataset.codeLanguage = ''
-      label.textContent = language
+      label.textContent = language.toLowerCase() === 'mermaid' ? 'Diagram' : language
       header.append(label)
     }
     const copyMarkup = document.createElement('template')
@@ -124,7 +228,7 @@ const renderCodeBlocks = (html: string, dark: boolean): string => {
     pre.replaceWith(plate)
     plate.append(header, pre)
   }
-  return template.innerHTML
+  return { html: template.innerHTML, diagrams }
 }
 
 /** Gives each table a plate with one copy control, the way a code block has. */
@@ -210,6 +314,9 @@ export const Markdown = ({
   const store = useStore()
   const theme = useTheme()
   const [grammars, setGrammars] = useState(0)
+  const prose = useRef<HTMLDivElement>(null)
+  const keptMounts = useRef<HTMLDivElement[]>([])
+  const [mounts, setMounts] = useState<HTMLDivElement[]>([])
 
   useEffect(() => {
     ensureHighlighter()
@@ -217,15 +324,49 @@ export const Markdown = ({
     return onHighlighterReady(() => setGrammars((value) => value + 1))
   }, [])
 
-  const html = useMemo(() => {
-    const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), {
-      async: false,
-    }) as string
-    return renderTables(renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark'))
+  const { markup, diagrams } = useMemo(() => {
+    let marker: string | undefined
+    let renderer: Renderer | undefined
+    if (/mermaid/i.test(text)) {
+      // Only the parser can mark a completed fence. Raw reply HTML cannot
+      // mint the per-parse class or the post-sanitization portal slots.
+      const language = marker = `diagram-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
+      renderer = new Renderer()
+      renderer.code = function (token) {
+        const source = closedDiagramSource(token)
+        if (source === undefined) return Renderer.prototype.code.call(this, token)
+        const escaped = source.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        return `<pre><code class="language-${language}">${escaped}</code></pre>\n`
+      }
+    }
+    const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), { async: false, renderer }) as string
+    const rendered = renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark', marker)
+    return { markup: { __html: renderTables(rendered.html) }, diagrams: rendered.diagrams }
     /* `grammars` is read by nothing here, and it is the point: a grammar that
        lands after the first paint has to rebuild this HTML, or a finished
        message — whose text never changes again — keeps its code plain. */
   }, [text, theme, document, grammars])
+
+  useLayoutEffect(() => {
+    const slots = prose.current?.querySelectorAll<HTMLDivElement>('[data-diagram-slot]')
+    if (!slots) return
+    const previous = keptMounts.current
+    const next = [...slots].map((slot, index) => {
+      const mount = previous[index] ?? slot.ownerDocument.createElement('div')
+      mount.className = styles.diagramMount!
+      if (slot !== mount) {
+        mount.dataset.diagramSlot = slot.dataset.diagramSlot!
+        slot.replaceWith(mount)
+      }
+      return mount
+    })
+    // Keeping the portal targets lets a closed fence hold its drawing and
+    // selection while prose after it streams or other grammars arrive.
+    if (next.length !== previous.length) {
+      keptMounts.current = next
+      setMounts(next)
+    }
+  }, [markup])
 
   const copyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null
@@ -248,11 +389,24 @@ export const Markdown = ({
   /* `chat` is the same prose at a message's size and rhythm — a channel line is
      read in a column of other people's lines, not as a document. */
   return (
-    <div
-      data-slot="markdown"
-      className={chat ? `${styles.markdown} ${styles.chat}` : styles.markdown}
-      onClick={copyCode}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        ref={prose}
+        data-slot="markdown"
+        className={chat ? `${styles.markdown} ${styles.chat}` : styles.markdown}
+        onClick={copyCode}
+        dangerouslySetInnerHTML={markup}
+      />
+      {diagrams.map((source, index) => mounts[index] && renderShellSlot(
+        <MarkdownDiagram
+          key={source}
+          source={source}
+          dark={theme === 'dark'}
+          onCopyError={() => store.notice('warning', 'Could not copy to the clipboard.')}
+        />,
+        mounts[index],
+        String(index),
+      ))}
+    </>
   )
 }
