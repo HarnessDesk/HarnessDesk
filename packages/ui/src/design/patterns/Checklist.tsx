@@ -41,7 +41,7 @@ export const Checklist = ({
   className?: string
   label?: string
   ordered?: boolean
-  surface?: 'default' | 'panel'
+  surface?: 'default' | 'panel' | 'turn'
 }) => {
   const List = ordered ? 'ol' : 'ul'
   return (

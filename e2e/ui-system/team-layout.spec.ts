@@ -30,6 +30,13 @@ for (const scale of [1, 1.25]) {
       const checkAlignment = async (state: string) => {
         const lefts = await Promise.all(edges.map(async edge => (await edge.boundingBox())!.x))
         expect.soft(Math.max(...lefts) - Math.min(...lefts), state).toBeLessThan(1)
+        // The buttons down the page end on one edge with the Flow above them.
+        const ends = await Promise.all([
+          main.locator('[data-slot="flow-graph"]'),
+          main.getByRole('button', { name: 'Wrap', exact: true }),
+          main.getByRole('button', { name: 'Full record', exact: true }),
+        ].map(async edge => { const box = (await edge.boundingBox())!; return box.x + box.width }))
+        expect.soft(Math.max(...ends) - Math.min(...ends), `${state}, right edges`).toBeLessThan(1)
       }
       await checkAlignment('with rail open')
       await toggleTeamRail(shell)

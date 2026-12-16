@@ -1046,8 +1046,8 @@ const findDiff = (value: unknown): string | null => {
  * the Tasks panel and a turn's own ACP plan draw. A step's priority (ACP's;
  * not every source has one) sits in a chip on the step's own line (rule 9).
  */
-export const PlanSteps = ({ todos }: { todos: readonly Todo[] }) => (
-  <Checklist>
+export const PlanSteps = ({ todos, surface }: { todos: readonly Todo[]; surface?: 'turn' }) => (
+  <Checklist {...(surface ? { surface } : {})}>
     {todos.map((todo, index) => (
       <ChecklistItem
         key={index}

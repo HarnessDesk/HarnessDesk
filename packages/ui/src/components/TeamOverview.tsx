@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Button, Card, Chip, DisclosureChevron, EmptyState, Section, SectionBody,
   IconTile, MiddleTruncate, ListRow, ListRows, Page, Table, TableBody, TableCell,
-  TableHead, TableHeader, TableRow, Text, ReadingMeasure,
+  TableHead, TableHeader, TableRow, Text,
 } from '../design'
 import { useNarrowLayout } from '../lib/use-narrow-layout'
 import { elapsedSince } from '../lib/clock'
@@ -198,7 +198,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
             </ListRows>
           </Section>
         )}
-        {wrapRow && (compact ? <ReadingMeasure align="start">{wrapRow}</ReadingMeasure> : wrapRow)}
+        {wrapRow}
         {!compact && <Section level="heading" ref={box} title={`Agents · ${model.seats.length}`} aria-label="Seats" inset="row" className="mt-0"
           action={done.length > 0 && <Button variant="outline" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             <DisclosureChevron open={expanded} />{done.length} done

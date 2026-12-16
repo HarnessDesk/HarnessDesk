@@ -26,6 +26,12 @@
   padding-inline: var(--hd-inset-row);
 }
 
+/* Among a turn's steps, the marks and words stand in the step rows' own two
+   columns: the row's border and its leading inset. */
+.list[data-surface='turn'] .item {
+  padding-inline-start: calc(var(--hd-space-px) + var(--hd-space-0-5));
+}
+
 .mark {
   display: inline-grid;
   flex: none;
