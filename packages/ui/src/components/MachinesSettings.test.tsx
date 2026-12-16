@@ -53,3 +53,21 @@ test('checks before saving and removes only after confirmation', async () => {
   await act(async () => [...document.querySelectorAll('button')].filter(item => item.textContent?.trim() === 'Remove').at(-1)!.click())
   expect(remove).toHaveBeenCalledWith('lab')
 })
+
+test('a host that answered reads Ready, and a stopped one offers Start alone', async () => {
+  const row = (id: string, state: 'ready' | 'not-running') => ({ id, name: id, destination: `${id}.example`, state })
+  const start = vi.fn(async () => [])
+  const bridge: MachinesBridge = {
+    list: async () => [row('lab', 'ready'), row('attic', 'not-running')],
+    check: async () => ({ state: 'ready' }),
+    add: async () => [], remove: async () => [], open: async () => [], start,
+    onChange: () => () => {},
+  }
+  await act(async () => root.render(<MachinesSettings bridge={bridge} />))
+  expect(element.textContent).toContain('Ready')
+  expect(element.textContent).not.toContain('Not connected')
+  const labels = [...element.querySelectorAll('button')].map(item => item.textContent?.trim())
+  expect(labels).toEqual(['Open', 'Remove', 'Start', 'Remove', 'Add machine'])
+  await act(async () => button('Start').click())
+  expect(start).toHaveBeenCalledWith('attic')
+})

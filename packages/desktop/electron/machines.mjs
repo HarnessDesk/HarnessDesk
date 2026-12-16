@@ -13,7 +13,7 @@ const nameOf = value => {
   }
   return value.trim()
 }
-const visible = result => result.state === 'ready' ? { state: 'not-connected' } : result
+const visible = result => result.state === 'ready' ? { state: 'ready' } : result
 const disconnected = { state: 'not-connected' }
 
 export const createMachines = ({ directory, sshOptions, windowFor, changed }) => {

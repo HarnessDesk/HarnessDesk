@@ -9,6 +9,7 @@ export type { MachinesBridge } from '../lib/machines'
 
 const labels: Record<MachineState, string> = {
   connected: 'Connected',
+  ready: 'Ready',
   'not-connected': 'Not connected',
   'not-running': 'Host not running',
   'not-installed': 'Host not installed',
@@ -16,7 +17,7 @@ const labels: Record<MachineState, string> = {
   reconnecting: 'Reconnecting…',
 }
 const StateChip = ({ state }: { state: MachineState }) => <Chip
-  tone={state === 'connected' ? 'success' : state === 'not-connected' || state === 'reconnecting' ? 'neutral' : 'warning'}
+  tone={state === 'connected' || state === 'ready' ? 'success' : state === 'not-connected' || state === 'reconnecting' ? 'neutral' : 'warning'}
   {...(state === 'reconnecting' ? { dotTone: 'neutral', dotPulse: true } : {})}
 >{labels[state]}</Chip>
 
@@ -103,9 +104,9 @@ export const MachinesSettings = ({ bridge = desktop()?.machines, initialRows = [
           {row.command && <><br /><Command command={row.command} copyProblem={copyProblem} /></>}</>}
         mark={<ServerIcon size={16} />}
         control={<InlineParts>
-          {row.state === 'not-running' && <Button variant="outline" size="sm" disabled={busy !== null}
-            onClick={() => void act(row, 'start')}>Start</Button>}
-          <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void act(row, 'open')}>Open</Button>
+          {row.state === 'not-running'
+            ? <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void act(row, 'start')}>Start</Button>
+            : <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void act(row, 'open')}>Open</Button>}
           <Button variant="quiet" size="sm" disabled={busy !== null} onClick={() => { setError(null); setRemoving(row) }}>Remove</Button>
         </InlineParts>} />)}
     </Rows>

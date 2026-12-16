@@ -2399,12 +2399,13 @@ along with what Settings still does not do — is recorded with the audit.
 Settings › Machines lists **This Mac** first. **Add machine** takes a name and
 the SSH alias or destination, with an optional port. **Check connection**
 reports whether the host can be reached before **Save machine** becomes
-available. A saved row shows **Connected**, **Not connected**, **Host not
-running**, **Host not installed**, or **Different version**. A connection
+available. A host that answers reads **Ready**. A saved row shows
+**Connected** while its window is open, otherwise **Not connected**, **Host
+not running**, **Host not installed**, or **Different version**. A connection
 that drops shows **Reconnecting…** while the window tries again.
 
 **Open** uses an existing connection or opens the machine's desk in its own
-window. **Start** appears for an installed host that is stopped. A missing
+window. An installed host that is stopped offers **Start** instead. A missing
 host shows an install command to copy after you extract the archive yourself.
 If SSH cannot verify the host or sign in, connect once in Terminal using the
 command shown, then try again. Use a matching release if versions differ.
