@@ -10548,6 +10548,10 @@ export class Host {
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
   readonly browserAccess: BrowserAccess = {
+    actionSignal: identity => {
+      const caller = this.#browserCaller(identity)
+      return caller ? this.#browserSites.actionSignal(caller) : undefined
+    },
     admit: async ({ kind, url, method }, identity, signal) => {
       const caller = this.#browserCaller(identity)
       if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)

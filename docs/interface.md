@@ -1342,6 +1342,11 @@ next browser call starts a new card. The picture is only ever the image the
 tool returned with its result, so drawing the card fetches nothing, and the
 page's title and text are agent output that go through the sanitizer.
 
+**Running browser steps** names one call in that card. Open the call to
+see each action in order, where it stopped and any pictures requested
+during a hold or drag. A small picture gives the factor for aiming in
+full screenshot pixels. Stop and handing the browser to you end held input.
+
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and
 full standing order; other housekeeping notices stay on their plain rows.

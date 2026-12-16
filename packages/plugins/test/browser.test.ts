@@ -37,6 +37,7 @@ test('browser tools publish short human titles beside their descriptions', () =>
       ['browser_pointer', 'Pointer'],
       ['browser_key', 'Press a key'],
       ['browser_type', 'Type'],
+      ['browser_steps', 'Run browser steps'],
       ['browser_fill', 'Fill a form'],
       ['browser_page', 'The page itself'],
       ['browser_console', 'Read the console'],
@@ -219,4 +220,12 @@ test('browser_open tells the agent where the person sees a local dev server', ()
   assert.match(description, /HarnessDesk.*Browser pane/)
   assert.match(description, /local dev server/)
   assert.match(description, /console/)
+})
+
+test('every interaction with a picture accepts full, small and none', () => {
+  const tools = withBrowser({})
+  for (const name of ['open', 'screenshot', 'click', 'key', 'type', 'pointer', 'steps', 'fill', 'page']) {
+    const properties = tools.get('browser_' + name)?.inputSchema?.properties
+    assert.deepEqual((properties?.shot as { enum?: string[] })?.enum, ['full', 'small', 'none'], name)
+  }
 })

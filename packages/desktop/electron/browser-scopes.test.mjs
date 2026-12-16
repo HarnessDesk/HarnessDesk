@@ -384,3 +384,68 @@ test('a tab of the pane is its own whether or not it is driven, and nothing else
   assert.equal(engine.ownsGuest(gone), false)
   assert.equal(engine.ownsGuest(null), false)
 })
+
+test('in-place input stays behind the selected tab and release never queues behind a picture', async () => {
+  const { engine, contents, fronts } = rig()
+  await engine.ensure(identity('lane-a'))
+  const sender = await engine.ensure(identity('lane-a'), { inPlace: true })
+  const guest = contents.get(1)
+  const calls = []
+  guest.focus = () => calls.push('focus')
+  const picture = Promise.withResolvers()
+  guest.debugger.sendCommand = async (method, params) => {
+    calls.push(params?.type ?? method)
+    if (method === 'Page.captureScreenshot') return picture.promise
+  }
+  await sender.send('Input.dispatchKeyEvent', { type: 'keyDown' })
+  const pending = sender.send('Page.captureScreenshot').catch(() => {})
+  const up = sender.send('Input.dispatchKeyEvent', { type: 'keyUp' })
+  await new Promise(resolve => setImmediate(resolve))
+  picture.resolve({ data: 'AAAA' })
+  assert.deepEqual(calls, ['keyDown', 'Page.captureScreenshot', 'keyUp'])
+  await Promise.all([pending, up])
+  assert.deepEqual(fronts, [])
+  const doc = sender.documentSignal()
+  guest.debugger.emit('message', {}, 'Page.frameNavigated', { frame: { parentId: 'top' } })
+  assert.equal(doc.aborted, false)
+  guest.debugger.emit('message', {}, 'Page.frameNavigated', { frame: { id: 'top' } })
+  assert.equal(doc.aborted, true)
+  const fresh = sender.documentSignal()
+  guest.emit('destroyed')
+  assert.equal(fresh.aborted, true)
+  assert.equal(sender.tabSignal.aborted, true)
+})
+
+test('a hidden viewport thumbnail stays small and captures the visible area after scrolling', async t => {
+  const { engine, contents } = rig()
+  await engine.ensure(identity('lane-a'))
+  const sender = await engine.ensure(identity('lane-a'), { inPlace: true })
+  const guest = contents.get(1)
+  const keepAlive = setInterval(() => {}, 1000)
+  t.after(() => clearInterval(keepAlive))
+  guest.debugger.sendCommand = () => new Promise(() => {})
+  guest.capturePage = async rect => {
+    assert.equal(rect, undefined)
+    return {
+      isEmpty: () => false, getSize: () => ({ width: 960, height: 540 }),
+      resize: ({ width }) => ({ toPNG: () => Buffer.from(String(width)) }),
+    }
+  }
+  const result = await sender.send('Page.captureScreenshot', {
+    clip: { x: 0, y: 800, width: 960, height: 540, scale: 1 / 3 }, captureBeyondViewport: false,
+  })
+  assert.equal(Buffer.from(result.data, 'base64').toString(), '640')
+})
+
+test('same-document navigation ends an active gesture without losing the tab', async () => {
+  const { engine, contents } = rig()
+  const sender = await engine.ensure(identity('lane-a'))
+  const debug = contents.get(1).debugger
+  debug.emit('message', {}, 'Page.frameNavigated', { frame: { id: 'main' } })
+  const document = sender.documentSignal()
+  debug.emit('message', {}, 'Page.navigatedWithinDocument', { frameId: 'child' })
+  assert.equal(document.aborted, false)
+  debug.emit('message', {}, 'Page.navigatedWithinDocument', { frameId: 'main' })
+  assert.equal(document.aborted, true)
+  assert.equal(sender.tabSignal.aborted, false)
+})

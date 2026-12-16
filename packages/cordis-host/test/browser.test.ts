@@ -1116,3 +1116,80 @@ test('session Chrome profiles honor persistence while legacy lane profiles stay 
   assert.equal(browserSettingsForProfile(settings, 'lane-fixture').keepProfile, true)
   assert.equal(browserSettingsForProfile({ ...settings, keepProfile: true }, sessionBrowserProfile('fixture', 'alpha')).keepProfile, true)
 })
+
+test('a held chord goes down once and comes up in reverse, with modifiers throughout', async t => {
+  const { engine, calls } = recordingEngine()
+  const { result } = await runProbe(t, engine, browser => browser.key(['w', 'd'], 1, ['Shift'], { holdMs: 25 }))
+  assert.ok(result.ok, JSON.stringify(result))
+  assert.deepEqual(calls.filter(c => c.method.startsWith('Input.')).map(({ params: p }) => [p?.type, p?.key, p?.modifiers]), [
+    ['rawKeyDown', 'Shift', 8], ['rawKeyDown', 'w', 8], ['rawKeyDown', 'd', 8],
+    ['keyUp', 'd', 8], ['keyUp', 'w', 8], ['keyUp', 'Shift', 0],
+  ])
+})
+
+test('a failed second down still releases both keys, even when one release fails', async t => {
+  const calls: string[] = []
+  const engine: BrowserEngine = {
+    async ensure() {
+      return { async send(_method, p) {
+        calls.push(String(p?.type) + ' ' + String(p?.key))
+        if (p?.key === 'd') throw new Error('input lost')
+      } }
+    }, async close() {},
+  }
+  const { said } = await runProbe(t, engine, browser => browser.key(['w', 'd'], 1, [], { holdMs: 500 }))
+  assert.match(said, /input lost/)
+  assert.deepEqual(calls, ['keyDown w', 'keyDown d', 'keyUp d', 'keyUp w'])
+})
+
+test('press, drag and pinch use screenshot pixels once and refs as CSS at each density', async t => {
+  let density = 1
+  const input: Record<string, any>[] = []
+  const engine: BrowserEngine = {
+    async ensure(_identity, options) {
+      assert.equal(options?.inPlace, true)
+      return { async send(method, p) {
+        if (method.startsWith('Input.')) input.push(p!)
+        if (method === 'Runtime.evaluate') return { result: { value: p?.expression === 'window.devicePixelRatio'
+          ? density : JSON.stringify({ x: 80, y: 70, width: 8, height: 8 }) } }
+        return {}
+      } }
+    }, async close() {},
+  }
+  const { result } = await runProbe(t, engine, async browser => {
+    for (density of [1, 2, 3]) {
+      const point = { x: 60 * density, y: 50 * density }
+      input.length = 0
+      await browser.press(point, { holdMs: 2 })
+      assert.deepEqual(input.map(e => [e.type, e.x, e.y]), [['mouseMoved', 60, 50], ['mousePressed', 60, 50], ['mouseReleased', 60, 50]])
+      input.length = 0
+      await browser.drag(point, { ref: 'ref_1' }, { touch: true, durationMs: 16, holdMs: 2 })
+      assert.deepEqual(input.map(e => e.type), ['touchStart', 'touchMove', 'touchEnd'])
+      assert.deepEqual(input.map(e => e.touchPoints.map((p: any) => [p.id, p.x, p.y])), [[[0, 60, 50]], [[0, 80, 70]], []])
+      input.length = 0
+      await browser.pinch(point, { scale: 2, durationMs: 16 })
+      assert.deepEqual(input.map(e => e.type), ['touchStart', 'touchMove', 'touchEnd'])
+      assert.deepEqual(input.map(e => e.touchPoints.map((p: any) => [p.id, p.x, p.y])), [
+        [[0, 28, 50], [1, 92, 50]], [[0, -4, 50], [1, 124, 50]], [],
+      ])
+    }
+  }, 'window')
+  assert.ok(result.ok, JSON.stringify(result))
+})
+
+test('navigation during a touch press cancels the hold and releases once', async t => {
+  const doc = new AbortController()
+  const calls: unknown[] = []
+  const engine: BrowserEngine = {
+    async ensure() {
+      return { documentSignal: () => doc.signal, async send(method, p) {
+        if (method === 'Runtime.evaluate') return { result: { value: 1 } }
+        calls.push(p?.type)
+        if (p?.type === 'touchStart') doc.abort(new Error('Page navigated'))
+      } }
+    }, async close() {},
+  }
+  const { said } = await runProbe(t, engine, browser => browser.press({ x: 10, y: 10 }, { touch: true, holdMs: 1000 }))
+  assert.match(said, /navigated/)
+  assert.deepEqual(calls, ['touchStart', 'touchEnd'])
+})

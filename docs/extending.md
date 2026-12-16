@@ -955,7 +955,7 @@ privileged path:
 | checkpoints | `ctx.shell` | record and list recoverable working-tree snapshots; provide the person's recovery command |
 | guardrails | hooks | repeated-identical-call escalation, destructive-command checks |
 | web | `ctx.http` | fetch a page as text |
-| browser | `ctx.browser` (CDP) | open, look, click, type, read the page as refs, console, network, and any DevTools method |
+| browser | `ctx.browser` (CDP) | open, look, click, type, hold keys, use touch, run [browser steps](browser-control.md#trying-a-moving-page), read refs, console, network, and any DevTools method |
 | iOS simulator | `ctx.ios` (simctl) | setup diagnosis, devices, boot, install, launch, terminate, screenshot, headless input, open URL, appearance |
 | Android | `ctx.android` (adb) | devices, install, launch, screenshot, tap, key, text, logcat |
 | tests | `ctx.shell` | `run_tests` with the framework detected, structured pass/fail; the `/test` command |

@@ -58,7 +58,9 @@ export const browserStretchTurn = (): Turn => ({
     call('frame-browser-2', 'mcp__harnessdesk__browser_read_page', {}, [{ type: 'text', text: `Storefront — ${ADDRESS}\n- heading "Storefront"\n- button "Add to cart"` }]),
     call('frame-browser-3', 'mcp__harnessdesk__browser_click', { ref: 'e12' }),
     call('frame-browser-4', 'mcp__harnessdesk__browser_screenshot', {}, look('Clicked')),
-    call('frame-browser-5', 'mcp__harnessdesk__browser_key', { keys: 'Escape' }),
+    call('frame-browser-5', 'mcp__harnessdesk__browser_steps', {
+      steps: [{ kind: 'key', key: 'Escape' }, { kind: 'wait', gone: '.drawer' }], shot: 'none',
+    }, [{ type: 'text', text: '1. Pressed Escape\n2. Disappeared' }]),
     call('frame-browser-6', 'mcp__harnessdesk__browser_screenshot', {}, look('Pressed Escape')),
     { id: itemId('frame-browser-answer'), type: 'assistantMessage', text: 'The three product cards render, and Add to cart opens the drawer.' },
   ] as AgentItem[],

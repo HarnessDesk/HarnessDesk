@@ -40,6 +40,15 @@ export function createProfileBrowserEngine({
   const viewports = new Map()
   const deviceMetrics = new WeakMap()
   const banked = new WeakMap()
+  const lifetimes = new WeakMap()
+  const retire = wc => {
+    const life = lifetimes.get(wc)
+    if (!life) return
+    const error = new Error('The driven browser tab closed or changed.')
+    life.tab.abort(error)
+    life.document.abort(error)
+    lifetimes.delete(wc)
+  }
   const partitionProfiles = new Map()
   const profilesByPartition = new Map()
   const chosenPartitions = new Map()
@@ -116,10 +125,12 @@ export function createProfileBrowserEngine({
         : null
       assertGuest(profile, wc)
       const key = profileKey(profile)
+      if (guests.get(key) !== wc) retire(guests.get(key))
       guests.set(key, wc)
       if (!known.has(wc.id)) {
         known.set(wc.id, profile)
         wc.once('destroyed', () => {
+          retire(wc)
           known.delete(wc.id)
           if (guests.get(key) === wc) guests.delete(key)
         })
@@ -134,7 +145,10 @@ export function createProfileBrowserEngine({
   ipc.on('harnessdesk:browser-gone', (event, request) => {
     if (!deskSender(event)) return
     const key = profileKey(request?.profile)
-    if (guests.get(key)?.id === request?.webContentsId) guests.delete(key)
+    if (guests.get(key)?.id === request?.webContentsId) {
+      retire(guests.get(key))
+      guests.delete(key)
+    }
   })
   ipc.on('harnessdesk:browser-focused', (event, request) => {
     if (!deskSender(event)) return
@@ -171,6 +185,14 @@ export function createProfileBrowserEngine({
       const events = []
       banked.set(wc, events)
       wc.debugger.on('message', (_event, method, params) => {
+        const life = lifetimes.get(wc)
+        const top = method === 'Page.frameNavigated' && !params?.frame?.parentId
+        if (life && top) life.mainFrame = params?.frame?.id
+        const within = method === 'Page.navigatedWithinDocument' && (!life?.mainFrame || params?.frameId === life.mainFrame)
+        if (life && (top || within)) {
+          life.document.abort(new Error('The page navigated.'))
+          life.document = new AbortController()
+        }
         events.push({ method, params: params ?? {} })
         if (events.length > 3000) events.splice(0, events.length - 3000)
       })
@@ -203,7 +225,9 @@ export function createProfileBrowserEngine({
     } catch (error) {
       if (!/did not answer/.test(error instanceof Error ? error.message : '')) throw error
       const clip = params.clip
-      const rect = clip && !params.captureBeyondViewport
+      // A small viewport clip is in document coordinates. capturePage already
+      // starts at the scroll position and takes a guest-relative rectangle.
+      const rect = clip && clip.scale === 1 && !params.captureBeyondViewport
         ? { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.round(clip.width), height: Math.round(clip.height) }
         : undefined
       // Not `stayHidden`: that keeps the guest hidden, and a hidden guest draws no frame for this capture either —
@@ -211,6 +235,11 @@ export function createProfileBrowserEngine({
       // still not on screen, and nothing the person is looking at moves.
       const image = await answered('a screenshot', wc.capturePage(rect), 10_000)
       if (image.isEmpty()) throw error
+      if (clip?.scale < 1) {
+        const { width, height } = image.getSize()
+        const ratio = Math.min(1, 640 / Math.max(width, height))
+        return { data: image.resize({ width: Math.max(1, Math.round(width * ratio)) }).toPNG().toString('base64') }
+      }
       return { data: image.toPNG().toString('base64') }
     }
   }
@@ -275,16 +304,30 @@ export function createProfileBrowserEngine({
   const senderFor = async (profile, wc, { inPlace = false } = {}) => {
     assertGuest(profile, wc)
     await attach(wc)
+    let life = lifetimes.get(wc)
+    if (!life) {
+      life = { tab: new AbortController(), document: new AbortController() }
+      lifetimes.set(wc, life)
+    }
+    // The queue protects fronting and focus. A pinned guest needs neither,
+    // and an unanswered capture must never hold up its input releases.
+    const schedule = inPlace ? body => body() : serial
     return {
+      tabSignal: life.tab.signal,
+      documentSignal: () => life.document.signal,
+      release: async (method, params) => {
+        assertGuest(profile, wc)
+        return answered(method, wc.debugger.sendCommand(method, params))
+      },
       send: (method, params) =>
-        serial(async () => {
+        schedule(async () => {
           assertGuest(profile, wc)
           if (!inPlace) await front(profile)
           if (inPlace && guests.get(profileKey(profile)) !== wc) {
-            throw new Error('The driven browser tab changed while sizing it.')
+            throw new Error('The driven browser tab changed.')
           }
           assertGuest(profile, wc)
-          if (method.startsWith('Input.')) wc.focus()
+          if (!inPlace && method.startsWith('Input.')) wc.focus()
           if (method === 'Page.captureScreenshot') return screenshot(wc, params ?? {})
           if (method === 'Page.printToPDF') {
             return printResult(
@@ -377,7 +420,7 @@ export function createProfileBrowserEngine({
       const key = profileKey(profile)
       let wc = guests.get(key)
       if (!wc || wc.isDestroyed()) {
-        if (options?.inPlace) throw new Error('Open the browser pane before changing its page size.')
+        if (options?.inPlace) throw new Error('Open the browser pane first.')
         const window = (await show()) ?? currentWindow()
         if (!window) throw new Error('HarnessDesk has no window to show a browser in.')
         const ready = pending(waiters, key, 'The browser pane did not open in time.')
@@ -395,6 +438,7 @@ export function createProfileBrowserEngine({
       partition(profile)
       const key = profileKey(profile)
       const wc = guests.get(key)
+      retire(wc)
       if (wc && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach()
       guests.delete(key)
       waiters.get(key)?.reject(new Error('This browser profile was closed.'))

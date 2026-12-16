@@ -7,6 +7,7 @@ import {
   type BrowserCallKind,
   type BrowserViewport,
 } from '@harnessdesk/protocol'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -14,6 +15,7 @@ import { dirname, join } from 'node:path'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 
+import { HeldInput, interruptible, milliseconds, pause, type Motion, type MotionOptions, type SmallPicture } from './browser-input.js'
 import { HeldDownloads } from './browser-downloads.js'
 import { PAGE_HELPERS, callHelper } from './browser-page.js'
 import {
@@ -99,6 +101,9 @@ const EVENT_CAP = 3_000
 const REQUEST_CAP = 500
 
 interface CdpConnection {
+  readonly tab: AbortController
+  mainFrame?: string
+  document: AbortController
   readonly socket: WebSocket
   readonly pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>
   readonly events: CdpEvent[]
@@ -134,6 +139,11 @@ export interface CdpEvent {
  * how to let it go; everything else is shared.
  */
 export interface CdpSender {
+  readonly tabSignal?: AbortSignal
+  readonly actionSignal?: AbortSignal
+  documentSignal?(): AbortSignal
+  /** A release stays bound to the original tab even if it is no longer selected. */
+  release?(method: string, params: Record<string, unknown>): Promise<unknown>
   send(method: string, params?: Record<string, unknown>): Promise<unknown>
   /** Embedded guests size the element that hosts the page. */
   paneViewport?(options: ViewportOptions): Promise<BrowserViewport>
@@ -285,6 +295,7 @@ export const browserSettings = (): BrowserSettings => settings
  * `docs/browser-control.md`.
  */
 export interface BrowserAccess {
+  actionSignal?(identity: BrowserIdentity): AbortSignal | undefined
   /**
    * Resolves when the call may go on; rejects with a sentence the agent can
    * read when it may not. `browser` is the whole browser, and its `url` is
@@ -723,6 +734,9 @@ const closeAllBrowsers = async (): Promise<void> => {
 
 // ------------------------------------------------------------------ options
 
+const sequence = new AsyncLocalStorage<CdpSender>()
+const signals = (...items: (AbortSignal | undefined)[]) => AbortSignal.any(items.filter((s): s is AbortSignal => !!s))
+
 export interface ScreenshotOptions {
   /** The whole scrollable document rather than the viewport. */
   readonly fullPage?: boolean
@@ -750,6 +764,7 @@ export interface ReadPageOptions {
 }
 
 export interface WaitOptions {
+  readonly ms?: number
   readonly selector?: string
   readonly text?: string
   /** A selector that must *stop* matching — a spinner going away. */
@@ -766,13 +781,14 @@ export interface EmulateOptions {
   readonly colorScheme?: 'light' | 'dark'
   readonly offline?: boolean
   readonly touch?: boolean
-  readonly screenshot?: boolean
+  readonly screenshot?: boolean | 'small'
   /** Drop every override and let the page be itself again. */
   readonly reset?: boolean
 }
 
 export interface EmulateResult extends BrowserViewport {
   readonly screenshot?: string
+  readonly factor?: number
 }
 
 type ViewportOptions = Pick<EmulateOptions, 'width' | 'height' | 'mobile' | 'deviceScaleFactor' | 'reset'>
@@ -989,6 +1005,18 @@ export class BrowserService extends Service {
     await access.admit({ kind, url, ...(method ? { method } : {}) }, currentBrowserIdentity(true)!, currentInvocationSignal())
   }
 
+  /** Keep the tab, never the permission. Every step still calls admitted. */
+  async sequence<T>(run: () => Promise<T>): Promise<T> {
+    const deadline = new AbortController()
+    const timer = setTimeout(() => deadline.abort(new Error('Browser steps reached the 45 second limit.')), 45_000)
+    try {
+      const cdp = await interruptible(this.reach({ inPlace: true }, deadline.signal), deadline.signal)
+      return await sequence.run(cdp, run)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /**
    * The page, for a call that acts in it: an agent's call is admitted for the
    * site the page is on before anything is sent to it — the site it is on
@@ -996,10 +1024,15 @@ export class BrowserService extends Service {
    * The whole browser is admitted without reading where the page is.
    */
   private async acting(...kinds: readonly BrowserCallKind[]): Promise<CdpSender> {
-    return this.admitted(await this.reach(), kinds)
+    return this.admitted(sequence.getStore() ?? await this.reach(), kinds)
+  }
+
+  private async inPlace(kind: BrowserCallKind = 'site'): Promise<CdpSender> {
+    return this.admitted(sequence.getStore() ?? await this.reach({ inPlace: true }), [kind])
   }
 
   private async admitted(cdp: CdpSender, kinds: readonly BrowserCallKind[]): Promise<CdpSender> {
+    cdp.actionSignal?.throwIfAborted()
     if (!access || currentActor() !== 'agent') return cdp
     const site = kinds.some((kind) => kind !== 'browser')
     await admitBrowserRequests(
@@ -1007,7 +1040,10 @@ export class BrowserService extends Service {
         const url = site ? await browserPageAddress(cdp) : ''
         return kinds.map((kind) => ({ kind, url }))
       },
-      (request) => this.admit(request.kind, request.url),
+      request => {
+        const work = this.admit(request.kind, request.url)
+        return cdp.actionSignal ? interruptible(work, cdp.actionSignal) : work
+      },
     )
     // `reach` collected the engine's events before the page was read, and a
     // navigation that committed in between is admitted for the new site with
@@ -1018,15 +1054,22 @@ export class BrowserService extends Service {
   }
 
   /** The gate, then the page — the two lines every call below starts with. */
-  private async reach(options?: { readonly inPlace?: boolean }): Promise<CdpSender> {
+  private async reach(options?: { readonly inPlace?: boolean }, deadline?: AbortSignal): Promise<CdpSender> {
     this.runtime.owner(this.ctx).gate.assertBrowser()
     const identity = currentBrowserIdentity(currentActor() === 'agent')
     const state = scopes.current()
+    const turn = options?.inPlace && identity && currentActor() === 'agent' ? access?.actionSignal?.(identity) : undefined
     const sender = await engine(state).ensure(identity, options)
+    const actionSignal = signals(turn, currentInvocationSignal(), sender.tabSignal, deadline)
+    actionSignal.throwIfAborted()
     const cdp: CdpSender = {
+      actionSignal,
+      ...(sender.documentSignal ? { documentSignal: () => sender.documentSignal!() } : {}),
+      release: (method, params) => sender.release?.(method, params) ?? sender.send(method, params),
       send: (method, params) => {
         currentBrowserIdentity(currentActor() === 'agent')
-        return sender.send(method, params)
+        actionSignal.throwIfAborted()
+        return interruptible(sender.send(method, params), actionSignal)
       },
       ...(sender.paneViewport
         ? {
@@ -1085,12 +1128,19 @@ export class BrowserService extends Service {
    * can land somewhere else) and refused while the person has the browser.
    */
   async page(): Promise<BrowserPage> {
-    return committedPage(await this.acting('site'))
+    return committedPage(await this.inPlace())
   }
 
   /** A PNG of the viewport — or the document, or one element — as a data: URL. */
   async screenshot(options: ScreenshotOptions = {}): Promise<string> {
-    const cdp = await this.acting('site')
+    return (await this.picture(await this.inPlace(), options, false)).url
+  }
+
+  async smallPicture(options: ScreenshotOptions = {}): Promise<SmallPicture> {
+    return this.picture(await this.inPlace(), options, true)
+  }
+
+  private async picture(cdp: CdpSender, options: ScreenshotOptions, small: boolean): Promise<SmallPicture> {
     const params: Record<string, unknown> = { format: 'png' }
     if (options.ref) {
       const box = await this.locate(cdp, options.ref)
@@ -1115,7 +1165,22 @@ export class BrowserService extends Service {
         params['captureBeyondViewport'] = true
       }
     }
-    return captureScreenshot(cdp, params)
+    let factor = 1
+    if (small) {
+      if (!params['clip']) {
+        const metrics = await cdp.send('Page.getLayoutMetrics') as {
+          cssVisualViewport?: { pageX: number; pageY: number; clientWidth: number; clientHeight: number }
+        }
+        const view = metrics.cssVisualViewport
+        if (!view) throw new Error('Could not measure the page for a small screenshot.')
+        params['clip'] = { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight }
+        params['captureBeyondViewport'] = false
+      }
+      const clip = params['clip'] as { width: number; height: number; scale: number }
+      factor = Math.max(1, Math.max(clip.width, clip.height) * await deviceRatio(cdp) / 640)
+      clip.scale = 1 / factor
+    }
+    return { url: await captureScreenshot(cdp, params), factor }
   }
 
   /**
@@ -1185,24 +1250,24 @@ export class BrowserService extends Service {
 
   /** A full click — move, press, release — at the screenshot's own pixels. */
   async click(x: number, y: number, options: PointerOptions = {}): Promise<void> {
-    const cdp = await this.acting('site')
+    const cdp = await this.inPlace()
     const ratio = await deviceRatio(cdp)
     await this.pointerAt(cdp, x / ratio, y / ratio, options)
   }
 
   /** The same click, aimed by a reference the page handed out — already CSS pixels. */
   async clickRef(ref: string, options: PointerOptions = {}): Promise<void> {
-    const cdp = await this.acting('site')
+    const cdp = await this.inPlace()
     const box = await this.locate(cdp, ref)
     await this.pointerAt(cdp, box.x, box.y, options)
   }
 
   /** Moves the pointer without pressing — menus and tooltips open on this alone. */
   async hover(target: PointerTarget): Promise<void> {
-    const cdp = await this.acting('site')
+    const cdp = await this.inPlace()
     const point = await this.aim(cdp, target)
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none' })
-    await settle(200)
+    await pause(200, cdp.actionSignal)
   }
 
   /**
@@ -1211,7 +1276,7 @@ export class BrowserService extends Service {
    * `scrollTop`.
    */
   async scroll(deltaX: number, deltaY: number, target?: PointerTarget): Promise<void> {
-    const cdp = await this.acting('site')
+    const cdp = await this.inPlace()
     const point = target ? await this.aim(cdp, target) : await this.centre(cdp)
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseWheel',
@@ -1220,104 +1285,100 @@ export class BrowserService extends Service {
       deltaX,
       deltaY,
     })
-    await settle(300)
+    await pause(300, cdp.actionSignal)
   }
 
-  /** Press at one point, move in steps, release at another. */
-  async drag(from: PointerTarget, to: PointerTarget): Promise<void> {
-    const cdp = await this.acting('site')
+  private input(cdp: CdpSender, options: MotionOptions): HeldInput {
+    return new HeldInput(cdp, options, async () => {
+      await this.admitted(cdp, ['site'])
+      return this.picture(cdp, {}, true)
+    })
+  }
+
+  async press(target: PointerTarget, options: MotionOptions = {}): Promise<Motion> {
+    const cdp = await this.inPlace()
+    const input = this.input(cdp, options)
+    const point = await this.aim(cdp, target)
+    return input.gesture(point, point, options, 0)
+  }
+
+  async drag(from: PointerTarget, to: PointerTarget, options: MotionOptions = {}): Promise<Motion> {
+    const cdp = await this.inPlace()
+    const input = this.input(cdp, options)
     const start = await this.aim(cdp, from)
     const end = await this.aim(cdp, to)
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x, y: start.y, button: 'none' })
-    await cdp.send('Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      x: start.x,
-      y: start.y,
-      button: 'left',
-      clickCount: 1,
-    })
-    // Intermediate moves are not decoration: an HTML5 drag source and every
-    // drag library start on movement, not on the press.
-    const steps = 8
-    for (let step = 1; step <= steps; step += 1) {
-      await cdp.send('Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        x: start.x + ((end.x - start.x) * step) / steps,
-        y: start.y + ((end.y - start.y) * step) / steps,
-        button: 'left',
-      })
-      await settle(16)
-    }
-    await cdp.send('Input.dispatchMouseEvent', {
-      type: 'mouseReleased',
-      x: end.x,
-      y: end.y,
-      button: 'left',
-      clickCount: 1,
-    })
-    await settle(300)
+    const result = await input.gesture(start, end, options, options.durationMs ?? 128)
+    if (!sequence.getStore()) await pause(300, cdp.actionSignal)
+    return result
   }
 
-  /** Presses a key (`Enter`, `ArrowLeft`, a single character…) `count` times. */
-  async key(key: string, count = 1, modifiers: readonly string[] = []): Promise<void> {
-    const cdp = await this.acting('site')
+  async pinch(target: PointerTarget, options: MotionOptions & { scale: number }): Promise<Motion> {
+    if (!Number.isFinite(options.scale) || options.scale <= 0) throw new Error('Give pinch a positive scale.')
+    const cdp = await this.inPlace()
+    const input = this.input(cdp, options)
+    const point = await this.aim(cdp, target)
+    return input.gesture(point, point, options, options.durationMs ?? 300, options.scale)
+  }
+
+  async key(key: string | readonly string[], count = 1, modifiers: readonly string[] = [], options: MotionOptions = {}): Promise<Motion> {
+    const keys = typeof key === 'string' ? [key] : key
+    if (!keys.length || keys.length > 20) throw new Error('Give a key or a list of 1 to 20 keys.')
+    if (!Number.isInteger(count) || count < 1 || count > 50) throw new Error('Press a key from 1 to 50 times.')
+    const hold = milliseconds(options.holdMs ?? 0)
+    milliseconds(hold * count)
+    if (options.frames && count > 1) throw new Error('Capture frames during a single hold.')
     const mask = modifierMask(modifiers)
-    const spec = namedKey(key)
-    for (let i = 0; i < Math.min(count, 50); i += 1) {
-      if (spec) {
-        const common = {
-          // A caller types a *name*; a page listens for the *key*. `space`
-          // and `' '` are one press, and only one of the two is what
-          // `event.key` may read.
-          key: spec.key,
-          code: spec.code,
-          windowsVirtualKeyCode: spec.keyCode,
-          nativeVirtualKeyCode: spec.keyCode,
-          ...(mask ? { modifiers: mask } : {}),
-        }
-        await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'rawKeyDown' })
-        if (!mask && (spec.key === ' ' || spec.key === 'Enter')) {
-          await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'char', text: spec.key === 'Enter' ? '\r' : ' ' })
-        }
-        await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' })
-      } else if (key.length === 1) {
-        // A modified character is a shortcut, not typing: ⌘A must arrive as a
-        // key event or the page sees the letter and selects nothing.
-        if (mask) {
-          const physical = characterKey(key)
-          const common = {
-            key,
-            // A character off the layout has no key a page could know it by.
-            ...(physical
-              ? { code: physical.code, windowsVirtualKeyCode: physical.keyCode, nativeVirtualKeyCode: physical.keyCode }
-              : {}),
-            modifiers: mask,
-          }
-          await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'rawKeyDown' })
-          await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' })
-        } else {
-          // A page reads a press from its key events: a game's `keydown` for
-          // R never fired while the letter came only as inserted text. A
-          // `keyDown` carrying the text fires keydown, keypress and the
-          // insertion a field wants. A character off the layout has no key,
-          // and goes as a `char` event: inserted text is committed to
-          // whatever holds focus around an unfocused embedded page, which is
-          // how a pressed R once landed in the app's own message box.
-          const physical = characterKey(key)
-          if (physical) {
-            const common = { key, code: physical.code, windowsVirtualKeyCode: physical.keyCode, nativeVirtualKeyCode: physical.keyCode }
-            await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyDown', text: key, unmodifiedText: key })
-            await cdp.send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' })
-          } else {
-            await cdp.send('Input.dispatchKeyEvent', { type: 'char', key, text: key, unmodifiedText: key })
-          }
-        }
-      } else {
-        throw new Error(unknownKeyMessage(key))
+    const specs = keys.map(name => {
+      const named = namedKey(name)
+      if (!named && name.length !== 1) throw new Error(unknownKeyMessage(name))
+      const physical = named ?? characterKey(name)
+      const key = named?.key ?? name
+      return {
+        named, key, physical,
+        common: { key, ...(physical ? { code: physical.code, windowsVirtualKeyCode: physical.keyCode, nativeVirtualKeyCode: physical.keyCode } : {}),
+          ...(mask ? { modifiers: mask } : {}) },
       }
-      await settle(60)
-    }
-    await settle(200)
+    })
+    if (new Set(specs.map(s => s.physical?.code ?? s.key)).size !== keys.length) throw new Error('List each key only once.')
+    const cdp = await this.inPlace()
+    const method = 'Input.dispatchKeyEvent'
+    const input = this.input(cdp, options)
+    const result = await input.run(async () => {
+      if (hold || keys.length > 1) {
+        let active = 0
+        for (const [key, bit, code] of [['Alt', 1, 18], ['Control', 2, 17], ['Meta', 4, 91], ['Shift', 8, 16]] as const) {
+          if (!(mask & bit)) continue
+          const before = active
+          active |= bit
+          const common = { key, code: key + 'Left', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }
+          await input.send(method, { ...common, type: 'rawKeyDown', modifiers: active },
+            () => ({ ...common, type: 'keyUp', modifiers: before }))
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        const chord = count === 1 ? input : this.input(cdp, options)
+        const press = async () => {
+          for (const { key, named, physical, common } of specs) {
+            if (!physical && !mask && !hold && keys.length === 1) {
+              await chord.send(method, { type: 'char', key, text: key, unmodifiedText: key })
+              continue
+            }
+            const down = named || mask ? { type: 'rawKeyDown' } : { type: 'keyDown', text: key, unmodifiedText: key }
+            await chord.send(method, { ...common, ...down }, () => ({ ...common, type: 'keyUp' }))
+            if (!mask && (key === ' ' || key === 'Enter')) {
+              await chord.send(method, { ...common, type: 'char', text: key === 'Enter' ? '\r' : ' ' })
+            }
+          }
+          chord.record()
+          await chord.wait(hold)
+        }
+        if (count === 1) await press()
+        else await chord.run(press)
+        if (i + 1 < count) await input.wait(60)
+      }
+    })
+    if (!sequence.getStore()) await pause(260, cdp.actionSignal)
+    return result
   }
 
   /**
@@ -1335,11 +1396,11 @@ export class BrowserService extends Service {
       // text silently and the field stayed empty. Clicking is what a person
       // does, and it is what makes the caret real.
       await this.clickRef(options.ref)
-      await this.evaluateHelper(await this.acting('site'), `__hd.focus(${JSON.stringify(options.ref)})`)
+      await this.evaluateHelper(await this.inPlace(), `__hd.focus(${JSON.stringify(options.ref)})`)
     }
-    const cdp = await this.acting('site')
+    const cdp = await this.inPlace()
     await cdp.send('Input.insertText', { text })
-    await settle(120)
+    await pause(120, cdp.actionSignal)
     if (options.submit) await this.key('Enter')
   }
 
@@ -1368,7 +1429,7 @@ export class BrowserService extends Service {
 
   /** Evaluates an expression in the page; the JSON value comes back. */
   async evaluate(expression: string): Promise<unknown> {
-    const cdp = await this.acting('devtools')
+    const cdp = await this.inPlace('devtools')
     return evaluateValue(cdp, expression)
   }
 
@@ -1418,7 +1479,11 @@ export class BrowserService extends Service {
    * engine and it cannot miss an event that fired before the wait began.
    */
   async waitFor(options: WaitOptions = {}): Promise<boolean> {
-    const cdp = await this.acting('site')
+    const cdp = await this.inPlace()
+    if (options.ms !== undefined) {
+      await pause(milliseconds(options.ms, 45_000), cdp.actionSignal)
+      return true
+    }
     const deadline = Date.now() + (options.timeoutMs ?? 10_000)
     const call = `__hd.settled(${JSON.stringify({
       selector: options.selector,
@@ -1428,7 +1493,8 @@ export class BrowserService extends Service {
     for (;;) {
       if ((await this.evaluateHelper(cdp, call)) === true) return true
       if (Date.now() > deadline) return false
-      await settle(250)
+      await pause(250, cdp.actionSignal)
+      await this.admitted(cdp, ['site'])
     }
   }
 
@@ -1443,7 +1509,8 @@ export class BrowserService extends Service {
     const finish = async (viewport: BrowserViewport): Promise<EmulateResult> => {
       if (!options.screenshot) return viewport
       await this.admitted(cdp, ['site'])
-      return { ...viewport, screenshot: await captureScreenshot(cdp, { format: 'png' }) }
+      const shot = await this.picture(cdp, {}, options.screenshot === 'small')
+      return { ...viewport, screenshot: shot.url, ...(options.screenshot === 'small' ? { factor: shot.factor } : {}) }
     }
     if (options.reset) {
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: '' })
@@ -1663,10 +1730,11 @@ export class BrowserService extends Service {
     // A double click is two full press/release pairs with a rising count,
     // not one event that says "2" — the page counts the pairs.
     for (let press = 1; press <= clickCount; press += 1) {
-      await cdp.send('Input.dispatchMouseEvent', { ...base, type: 'mousePressed', clickCount: press })
-      await cdp.send('Input.dispatchMouseEvent', { ...base, type: 'mouseReleased', clickCount: press })
+      const input = this.input(cdp, {})
+      await input.run(() => input.send('Input.dispatchMouseEvent', { ...base, type: 'mousePressed', clickCount: press },
+        () => ({ ...base, type: 'mouseReleased', clickCount: press })))
     }
-    await settle(300)
+    await pause(300, cdp.actionSignal)
   }
 }
 
@@ -2095,13 +2163,21 @@ const chromeFor = (state: BrowserState): BrowserEngine => ({
       state.starting = null
     })
     await state.starting
+    const connection = state.connection
+    if (!connection) throw new Error('No browser is open.')
     return {
-      send: (method, params) => send(state, method, params ?? {}),
-      drain: () => Promise.resolve(state.connection?.events.splice(0) ?? []),
+      tabSignal: connection.tab.signal,
+      documentSignal: () => connection.document.signal,
+      send: (method, params) => {
+        if (connection !== state.connection) throw new Error('The driven browser tab changed.')
+        return send(state, method, params ?? {})
+      },
+      drain: () => Promise.resolve(connection.events.splice(0)),
     }
   },
   async close() {
     const child = state.child
+    state.connection?.tab.abort(new Error('The browser closed.'))
     state.connection?.socket.close()
     state.connection = null
     state.child = null
@@ -2256,7 +2332,7 @@ async function ensureChrome(state: BrowserState): Promise<void> {
       })
     })
 
-    const connection: CdpConnection = { socket, pending: new Map(), events: [], nextId: 0 }
+    const connection: CdpConnection = { tab: new AbortController(), document: new AbortController(), socket, pending: new Map(), events: [], nextId: 0 }
     // No download item here is the desk's to pause, so each file is saved
     // aside and kept on the person's word, as the pane's would be.
     const held = new HeldDownloads({
@@ -2276,6 +2352,15 @@ async function ensureChrome(state: BrowserState): Promise<void> {
       if (message.id === undefined) {
         if (!message.method) return
         if (message.method.startsWith('Browser.download')) held.event(message.method, message.params ?? {})
+        const frame = message.params?.frame as { id?: string; parentId?: string } | undefined
+        const top = message.method === 'Page.frameNavigated' && !frame?.parentId
+        if (top && frame?.id) connection.mainFrame = frame.id
+        const within = message.method === 'Page.navigatedWithinDocument' &&
+          (!connection.mainFrame || message.params?.frameId === connection.mainFrame)
+        if (top || within) {
+          connection.document.abort(new Error('The page navigated.'))
+          connection.document = new AbortController()
+        }
         connection.events.push({ method: message.method, params: message.params ?? {} })
         if (connection.events.length > EVENT_CAP) connection.events.splice(0, connection.events.length - EVENT_CAP)
         return
@@ -2287,6 +2372,7 @@ async function ensureChrome(state: BrowserState): Promise<void> {
       else waiter.resolve(message.result)
     })
     socket.addEventListener('close', () => {
+      connection.tab.abort(new Error('The browser tab closed.'))
       for (const waiter of connection.pending.values()) waiter.reject(new Error('Chrome closed the connection.'))
       connection.pending.clear()
       held.dispose()

@@ -1,3 +1,5 @@
+import { ExtensionKernel, setBrowserAccess, setBrowserEngine } from '@harnessdesk/cordis-host'
+import { browserPlugin } from '@harnessdesk/plugins'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -217,4 +219,84 @@ test("a download in a conversation's browser is asked about only while its turn 
   harness.runtime.sessions.get(String(params.sessionId))!.finish()
   await until(() => (harness.host.registry.get(params.runtime, params.sessionId)?.running.size ?? 1) === 0, 5_000, 'the turn to end')
   assert.equal(harness.host.browserDownloadAllowed(profile, 'https://example.com/report.csv'), null)
+})
+
+test('Stop and hand-off interrupt input already held by this conversation', async t => {
+  const { harness, params, identity } = await desk(t)
+  const access = harness.host.browserAccess
+  const signal = () => access.actionSignal!(identity)!
+  const first = signal()
+  const returned = access.handoff('Sign in', identity)
+  const ask = await browserAsk(harness, params, 'handoff')
+  assert.equal(first.aborted, true)
+  await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_RETURNED } })
+  await returned
+  const second = signal()
+  assert.equal(second.aborted, false)
+  await harness.host.call('turn/interrupt', params)
+  assert.equal(second.aborted, true)
+})
+
+test('steps ask again across sites and Stop releases a running chord on the same tab', async t => {
+  const { harness, params, identity } = await desk(t)
+  const kernel = new ExtensionKernel()
+  const input: string[] = []
+  let url = 'http://localhost/'
+  setBrowserAccess(harness.host.browserAccess)
+  setBrowserEngine({
+    async ensure() {
+      return { async send(method, args) {
+        if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url }] }
+        if (method.startsWith('Input.')) {
+          input.push(String(args?.type ?? method))
+          if (args?.type === 'mouseReleased') url = 'https://example.com/'
+        }
+        return {}
+      } }
+    }, async close() {},
+  })
+  t.after(async () => { await kernel.dispose(); setBrowserAccess(null); setBrowserEngine(null) })
+  await kernel.load(browserPlugin)
+  const tool = kernel.list('tool').find(tool => tool.name === 'browser_steps')
+  assert.ok(tool)
+  const run = (steps: object[]) => kernel.invokeTool(tool.id, { steps, shot: 'none' }, {}, identity)
+  const play = run([{ kind: 'click', x: 10, y: 10 }, { kind: 'type', text: 'private' }, { kind: 'key', key: 'w' }])
+  const ask = await browserAsk(harness, params, 'site')
+  assert.ok(ask.type === 'permission' && ask.browser?.kind === 'site' && ask.browser.site === 'example.com')
+  await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: 'browser-refuse' } })
+  assert.match(JSON.stringify(await play), /1.*Clicked.*2.*failed.*did not allow/i)
+  assert.deepEqual(input, ['mouseMoved', 'mousePressed', 'mouseReleased'])
+  url = 'http://localhost/'
+  const hold = run([{ kind: 'key', keys: ['w', 'd'], holdMs: 5000 }, { kind: 'type', text: 'later' }])
+  await until(() => input.length === 5, 2000, 'both keys down')
+  await harness.host.call('turn/interrupt', params)
+  await until(() => input.length === 7, 1000, 'both keys up')
+  assert.match(JSON.stringify(await hold), /stopped|ended/i)
+  assert.deepEqual(input.slice(3), ['keyDown', 'keyDown', 'keyUp', 'keyUp'])
+})
+
+test('a step that evaluates still needs developer access after ordinary site approval', async t => {
+  const { harness, params, identity } = await desk(t)
+  const kernel = new ExtensionKernel()
+  let evaluated = false
+  setBrowserAccess(harness.host.browserAccess)
+  setBrowserEngine({
+    async ensure() {
+      return { async send(method) {
+        if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url: 'https://example.com/' }] }
+        if (method === 'Runtime.evaluate') evaluated = true
+        return {}
+      } }
+    }, async close() {},
+  })
+  t.after(async () => { await kernel.dispose(); setBrowserAccess(null); setBrowserEngine(null) })
+  await kernel.load(browserPlugin)
+  const tool = kernel.list('tool').find(tool => tool.name === 'browser_steps')!
+  const run = kernel.invokeTool(tool.id, { steps: [{ kind: 'wait', ms: 1 }, { kind: 'evaluate', expression: 'score' }] }, {}, identity)
+  const allow = await browserAsk(harness, params, 'site')
+  await harness.host.call('approval/respond', { ...params, approvalId: allow.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
+  const devtools = await browserAsk(harness, params, 'devtools')
+  await harness.host.call('approval/respond', { ...params, approvalId: devtools.id, decision: { type: 'option', optionId: 'browser-refuse' } })
+  assert.match(JSON.stringify(await run), /2.*failed.*developer access/i)
+  assert.equal(evaluated, false)
 })
