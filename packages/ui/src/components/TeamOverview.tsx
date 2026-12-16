@@ -178,7 +178,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
           </Card>
         )}
         {notices}
-        {pendingRequests > 0 && <ListRow title={`${pendingRequests} ${pendingRequests === 1 ? 'request needs' : 'requests need'} your reply`}
+        {pendingRequests > 0 && <ListRow endInset={compact ? 'none' : undefined} title={`${pendingRequests} ${pendingRequests === 1 ? 'request needs' : 'requests need'} your reply`}
           trail={<Button variant="outline" size="sm" onClick={onChat}>Open Chat</Button>} />}
         {visibleAttention.length > 0 && (
           <Section level="heading" title={pendingInChat ? "Pending" : "Needs you"} inset="row" className="mt-0">
