@@ -64,7 +64,7 @@ Twenty-four packages make up the repository:
 | `packages/cordis-host` | In-process extension kernel, capability gates | `protocol`, `@deepseek-ai/cordis` |
 | `packages/extension-protocol`| Versioned IPC contract for child plugin host | `protocol` |
 | `packages/extension-host` | Supervisor for untrusted plugin child process | `protocol`, `cordis-host`, `extension-protocol` |
-| `packages/plugins` | Fourteen built-in plugins | `protocol`, `cordis-host` |
+| `packages/plugins` | Fifteen built-in plugins | `protocol`, `cordis-host` |
 | `packages/mcp-tools` | Stdio MCP bridge for plugin tools to ACP | Zero dependencies (connects to unix socket) |
 | `packages/responses-gateway` | Per-route loopback proxy for model routing | Zero dependencies |
 | `packages/agent-inventory` | Standalone cross-agent skill and MCP scanner | `protocol`, Node built-ins |
@@ -786,7 +786,7 @@ starts remove only their own empty allocation, preserving anything written there
 ## The extension plane
 
 A plugin is a manifest and an `apply` function. It receives **capabilities**
-(`ctx.fs`, `ctx.http`, `ctx.shell`, `ctx.browser`, `ctx.editor`, `ctx.team`,
+(`ctx.fs`, `ctx.http`, `ctx.shell`, `ctx.servers`, `ctx.browser`, `ctx.editor`, `ctx.team`,
 `ctx.forge`, `ctx.ios`, `ctx.android`, `ctx.computer`), never primitives, and each consults the permission
 gate at the point of use. Built-in plugins are held to their manifests too —
 that is the only way the model stays exercised. See [extending.md](extending.md).
@@ -796,8 +796,8 @@ What a plugin contributes: **tools**, **hooks** (`preToolUse`, `postToolUse`,
 [extending.md](extending.md)), **commands**, and **UI blocks** in
 declared slots.
 
-Fourteen plugins are built in: git, files, search, task list, team, consult, checkpoints,
-guardrails, web, browser, Computer, iOS simulator, Android, tests. The
+Fifteen plugins are built in: git, files, search, task list, team, consult, checkpoints,
+guardrails, web, browser, servers, Computer, iOS simulator, Android, tests. The
 [Computer capability](computer-use.md) owns one app-scoped, stoppable desktop
 lease per turn and reaches a bundled Swift helper over bounded local NDJSON.
 

@@ -74,6 +74,7 @@ export interface HarnessContext {
   readonly shell: {
     run(command: string, args?: readonly string[], options?: { cwd?: string; timeoutMs?: number }): Promise<ShellResult>
   }
+  readonly servers: Pick<import('./servers.js').ServersService, 'manage'>
   readonly workspace: { readonly root: string | null; readonly branch: string | null }
   /**
    * A visible browser this plugin can drive, in the DevTools protocol.

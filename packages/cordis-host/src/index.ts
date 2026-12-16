@@ -6,6 +6,7 @@
  * `adapter-codex` imports Codex.
  */
 
+export type { ServerEngine, ServerRequest } from './servers.js'
 export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginManifest } from './kernel.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { ContributionStore } from './store.js'

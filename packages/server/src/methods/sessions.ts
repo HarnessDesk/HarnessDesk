@@ -174,6 +174,7 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   check()
   if (runtime.info.capabilities.archiveHistory) await runtime.archiveSession(id, params.archived)
   else await ctx.archive.set(runtime.info.id, id, params.archived)
+  await ctx.servers.close({ runtime: runtime.info.id, sessionId: id }, params.archived)
   check()
   if (params.archived && runtime.info.capabilities.resume) await ctx.sessions.releaseQuiet({ runtime: runtime.info.id, sessionId: id })
   check()
@@ -533,6 +534,7 @@ export const sessionMethods = {
     // epochs must not be discarded on behalf of this request.
     const conflictOwners = ctx.sessions.conflictOwners(runtime.info.id, id)
     const outcome = await runtime.deleteSession(id)
+    await ctx.servers.close({ runtime: runtime.info.id, sessionId: id })
     // Then everything the host was holding about it. A transcript left
     // behind would be re-enriched onto the next session that reused the
     // id, and an archive mark left behind is a row hidden forever.

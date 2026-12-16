@@ -7,6 +7,26 @@ the rule is the last line of its section.
 
 ---
 
+## A named development server belongs to the conversation that starts it — 2026-12-16
+
+A web test can span several turns. A shell line left running gives the next
+turn no reliable way to find the right process, tell when it is ready or
+collect its errors. A fixed port also puts independent checkouts in conflict.
+
+The host keeps one live server per checkout and name. It picks a free loopback
+port, passes it as `PORT` and waits for a printed loopback address or a matching
+ready message. The address survives log rotation. Other conversations in the
+same checkout can reuse the server. Only its owner can stop it through a tool.
+The person sees the same process in Servers and Background tasks. Closing the
+window leaves it running. Archiving or deleting the owner, or quitting the
+host, ends the group. A crash leaves an exit code for diagnosis.
+
+The blank Browser page still offers Run only to a person. A press there can
+also install dependencies and navigate that tab. An agent uses a separate
+shell-gated tool, which does neither. Scanning ports would pick up unrelated
+processes and could never prove ownership. A second process list in the
+renderer would lose the link to the owner on reload.
+
 ## A worktree merges back into the branch it started from — 2026-12-15
 
 A desk tester's new-worktree draft said **From main · 2702078**, and after the turn the merge offered **line-tally-since**, the feature branch the project's checkout was on, at the same commit. The worktree was cut from the default branch by the 2026-10-19 rule, so independent sessions do not carry each other's work; the merge went wherever the main checkout happened to be.

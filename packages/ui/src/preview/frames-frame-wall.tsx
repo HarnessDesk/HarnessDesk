@@ -154,7 +154,7 @@ const storeFor = (destination: Destination): AppStore => {
         }] }) })
       }
       if (new URLSearchParams(location.search).has('frame-servers')) {
-        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'Serve storefront', kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'storefront', server: { name: 'storefront', url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
         Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
           runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
         store.refreshTasks = async () => 'loaded'

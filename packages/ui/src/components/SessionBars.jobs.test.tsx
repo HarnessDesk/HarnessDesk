@@ -1,9 +1,9 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { sessionKey, type BackgroundTask, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, sessionKey, type BackgroundTask, type Session } from '@harnessdesk/protocol'
 import { emptySnapshot, type AppStore } from '../state/store'
-import { StoreProvider } from '../state/context'
+import { PaneProvider, StoreProvider } from '../state/context'
 import { JobsBar } from './SessionBars'
 
 const key = sessionKey('alpha', 's1')
@@ -11,10 +11,10 @@ const server: BackgroundTask = { id: 'srv', label: 'Serve', kind: 'command', sta
 const session = (status: string) => ({ id: 's1', turns: [{ id: 't1', status, items: [] }] }) as unknown as Session
 
 const draw = (status: string, tasks: BackgroundTask[]) => {
-  const snapshot = { ...emptySnapshot(), activeSessionKey: key, sessions: new Map([[key, session(status)]]), tasks: new Map([[key, tasks]]) }
-  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, stopTask: vi.fn() } as unknown as AppStore
+  const snapshot = { ...emptySnapshot(), activeSessionKey: sessionKey('alpha', 'other'), sessions: new Map([[key, session(status)]]), tasks: new Map([[key, tasks]]) }
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, stopTask: vi.fn(), openBrowser: vi.fn() } as unknown as AppStore
   const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
-  act(() => root.render(<StoreProvider store={store}><JobsBar /></StoreProvider>))
+  act(() => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'fixture' as never, view: { kind: 'conversation', session: key }, sessionKey: key }}><JobsBar /></PaneProvider></StoreProvider>))
   return { host, store, done: () => { act(() => root.unmount()); host.remove() } }
 }
 
@@ -39,5 +39,28 @@ it('offers no Stop for work the agent cannot stop', () => {
   try {
     expect(host.textContent).toContain('python3 -m http.server 8080')
     expect(host.querySelector('button')).toBeNull()
+  } finally { done() }
+})
+
+it('shows the server name above the ready address and opens it in the owning conversation', () => {
+  const url = 'http://localhost:5733/'
+  const { host, store, done } = draw('completed', [{ ...server, command: 'npm run dev', server: { name: 'web', url } }])
+  try {
+    expect(host.querySelector('[title="npm run dev"]')?.textContent).toContain('web')
+    expect(host.textContent).not.toContain('npm run dev')
+    const open = [...host.querySelectorAll('button')].find(button => button.textContent === url)
+    expect(open).toBeDefined()
+    act(() => open!.click())
+    expect(store.openBrowser).toHaveBeenCalledWith(url, { profile: sessionBrowserProfile('alpha', 's1') })
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Stop web"]')!.click())
+    expect(store.stopTask).toHaveBeenCalledWith('srv', key)
+  } finally { done() }
+})
+
+it.each([null, 'https://example.com/'])('does not offer an address before a local URL is ready (%s)', url => {
+  const { host, done } = draw('completed', [{ ...server, server: { name: 'web', url } }])
+  try {
+    expect(host.textContent).toContain('web')
+    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Stop'])
   } finally { done() }
 })

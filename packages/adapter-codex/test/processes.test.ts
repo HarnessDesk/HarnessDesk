@@ -174,6 +174,19 @@ test('a command that cannot start is a spawn error, not a dead process', async (
   )
 })
 
+test('command/exec passes environment overrides to the child alongside inherited variables', async t => {
+  const runtime = await started(t)
+  const child = await runtime.processes.spawn({
+    cwd: LOCAL_CWD, tty: false,
+    command: [process.execPath, '-e', 'console.log(process.env.PORT, process.env.ELECTRON_RUN_AS_NODE, Boolean(process.env.PATH), process.env.FAKE_TTY)'],
+    env: { PORT: '5733', ELECTRON_RUN_AS_NODE: '1' },
+  })
+  const output = collect(child)
+  const exit = await new Promise<number>(resolve => child.onExit(resolve))
+  assert.equal(exit, 0)
+  assert.equal(output.join('').trim(), '5733 1 true 0')
+})
+
 test('command/exec starts in the requested folder and reports a missing folder refusal', async (t) => {
   const runtime = await started(t)
   const requested = mkdtempSync(join(tmpdir(), 'harnessdesk-terminal-cwd-'))

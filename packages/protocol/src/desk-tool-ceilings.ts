@@ -23,6 +23,7 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
   consult: { ask_agent: 'read' },
   web: { fetch_url: 'read' },
   tests: { run_tests: 'edit' },
+  servers: { server_start: 'edit', server_logs: 'read', server_list: 'read', server_stop: 'edit' },
   browser: {
     browser_open: 'edit', browser_screenshot: 'read', browser_read_page: 'read', browser_click: 'edit',
     browser_pointer: 'edit', browser_key: 'edit', browser_type: 'edit', browser_fill: 'edit', browser_page: 'edit',

@@ -15,6 +15,16 @@ Two things follow from the promise and apply to every section below:
 - **No new lane may quietly widen a boundary you already agreed to.** Turning
   on one thing is never consent for the next thing.
 
+## Named development servers
+
+The host briefly binds 127.0.0.1 to choose a free port. It reads readiness
+from the sandboxed command’s output and sends no request to the printed URL.
+The command runs under the terminal provider’s network rules. The host keeps
+up to 64 KiB of recent output per server in memory. Conversations in the same
+checkout can read the log. Tool results enter the conversation like other
+command output. Clearing finished tasks, replacing an exited server, archiving
+or deleting its conversation, or quitting the host releases that buffer.
+
 ## Insight observations
 
 Insight reads agent-owned transcript corpora and foreign database snapshots;

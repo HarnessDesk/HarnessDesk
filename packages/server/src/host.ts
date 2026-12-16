@@ -304,6 +304,7 @@ import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
 import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
+import { DevelopmentServers } from './servers.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -416,6 +417,7 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
   setBrowserSettings(settings: BrowserSettings): void
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
+  setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Reads a manifest for the consent dialog; imports nothing. */
   inspectPlugin(specifier: string): Promise<{
@@ -1316,6 +1318,7 @@ export class Host {
    * Cleared where the board roots are, when a folder is forgotten.
    */
   readonly #topLevels = new Map<string, Promise<string | null>>()
+  readonly #servers = new DevelopmentServers(() => this.#context)
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -2828,6 +2831,7 @@ export class Host {
       },
     })
     this.#extensions = options.extensions ?? null
+    this.#extensions?.setServerEngine?.(this.#servers.manage)
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -4530,6 +4534,7 @@ export class Host {
     // A phone's session starts ending first, so its windows go back while the helper can still be asked; it is
     // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
+    const serversGone = this.#servers.dispose()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -4635,6 +4640,7 @@ export class Host {
     this.#subscriptions.length = 0
     for (const list of this.#runtimeSubscriptions.values()) for (const off of list) off()
     this.#runtimeSubscriptions.clear()
+    await serversGone
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -7762,6 +7768,7 @@ export class Host {
       names: this.#names,
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
+      servers: this.#servers,
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,
@@ -13835,6 +13842,7 @@ export class Host {
     if (owner.info.capabilities.deleteHistory !== 'trash') return 'cannot'
     try {
       await owner.deleteSession(id)
+      await this.#servers.close({ runtime: owner.info.id, sessionId: id })
       return 'deleted'
     } catch (error) {
       this.#logger.warn('a seat passed over could not be deleted where its runtime keeps it, so it is archived instead', {
@@ -13870,9 +13878,11 @@ export class Host {
     try {
       if (owner.info.capabilities.archiveHistory) {
         await owner.archiveSession(id, true)
+        await this.#servers.close({ runtime: owner.info.id, sessionId: id })
         return 'runtime'
       }
       await this.#archive.set(owner.info.id, id, true)
+      await this.#servers.close({ runtime: owner.info.id, sessionId: id })
       return 'here'
     } catch (error) {
       this.#logger.warn('a seat passed over could not be archived', {
@@ -15342,10 +15352,11 @@ export class Host {
       }
       outgoing = { ...event, turn: { ...event.turn, items } }
     }
-    // The runtime's own list, held so a reloading client gets it back. Kept
-    // here and not folded into the session: the runtime owns it, and a second
-    // registry would only give the two a way to disagree.
-    if (record && event.type === 'session/tasks') record.tasks = event.tasks
+    // A native task snapshot replaces only the native part of the list.
+    if (record && event.type === 'session/tasks') {
+      record.tasks = this.#servers.merge({ runtime: record.runtime, sessionId: event.sessionId }, event.tasks)
+      outgoing = { ...event, tasks: record.tasks }
+    }
     // What the host just folded in is what a read tomorrow will be missing.
     if (record && event.type !== 'approval/requested' && event.type !== 'approval/resolved') {
       if (event.type === 'turn/completed') this.#turnInsight.complete(runtime, record.session.id, String(event.turn.id), Date.now(), record.session.usage ?? null)

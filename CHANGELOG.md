@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Agents can run named development servers.** An agent can reuse a server in the same checkout, wait for its address and read recent errors. You can open the address or stop the server from the conversation.
+
 - **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.
 - **A permission card's answers line up.** The answers sat in rows of different shapes, some with an edge and some as bare centred words. Every answer but the primary one now has the same outlined button, and Reject is no longer red: it is the safe choice.
 - **A browser step you turned down says declined.** It read “failed” in the conversation, as if something had broken. The steps beside it are still counted, and a page you refused is no longer named as opened.

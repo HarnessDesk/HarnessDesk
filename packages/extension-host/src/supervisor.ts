@@ -2382,6 +2382,10 @@ export class SupervisedExtensionHost {
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
 
   /** Resolve in the parent: installed plugins never get a shell-root setter. */
+  setServerEngine(engine: import('@harnessdesk/cordis-host').ServerEngine): void {
+    this.#kernel.setServerEngine(engine)
+  }
+
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void {
     this.#shellWorkspaceResolver = resolve
     this.#kernel.setShellWorkspaceResolver(resolve)

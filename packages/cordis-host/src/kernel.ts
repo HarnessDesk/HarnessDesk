@@ -35,6 +35,7 @@ import { runBrowserInvocation, type BrowserIdentity } from './browser-scopes.js'
 import { EditorService } from './editor.js'
 import { TeamService } from './team.js'
 import { AgentsService } from './agents.js'
+import { ServersService, type ServerEngine } from './servers.js'
 import { ForgeService } from './forge.js'
 import { ComputerService } from './computer.js'
 import type { ComputerCapability } from '@harnessdesk/protocol'
@@ -212,6 +213,10 @@ export class ExtensionKernel implements CapabilityRegistry {
       constructor(ctx: Context) {
         super(ctx, runtime)
       }
+    })
+    const manage: ServerEngine = (request, scope) => this.#serverEngine(request, scope)
+    this.#install(class extends ServersService {
+      constructor(ctx: Context) { super(ctx, runtime, manage) }
     })
     this.#install(class extends BrowserService {
       constructor(ctx: Context) {
@@ -423,6 +428,10 @@ export class ExtensionKernel implements CapabilityRegistry {
   plugins(): readonly PluginInstance[] {
     return [...this.#plugins.values()].map((entry) => this.#describe(entry))
   }
+
+  #serverEngine: ServerEngine = async () => { throw new Error('Development servers need a running host.') }
+
+  setServerEngine(engine: ServerEngine): void { this.#serverEngine = engine }
 
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }

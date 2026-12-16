@@ -1292,6 +1292,19 @@ door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab,
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).
 
+An agent’s named development server appears under **Servers** with its name,
+loopback address, **Copy URL** and **Stop**. The address opens in the Browser
+pane. **Background tasks** and the row below a finished turn show the server
+name with its ready address underneath. Select the address to open it in that
+conversation’s Browser pane. Hover over the name to see the command. The card
+keeps recent output even after a reload.
+
+**Stop** ends the server and its child processes. The card says **Stopped**
+and the sidebar shows no failure mark for that server. A server that fails on
+its own still gets a failure mark. Finished servers stay on the list until you
+clear finished work or start that name again. Archiving or deleting the
+conversation stops its servers.
+
 **One conversation on screen.** The middle of the window holds one primary
 destination at a time: a conversation, or a room. It is not split into loose
 secondary panes; secondary tools (files, diffs, previews, browser, terminal)

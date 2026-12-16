@@ -2,7 +2,7 @@ import { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionKey, type BackgroundTask, type RuntimeId, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, sessionKey, type BackgroundTask, type RuntimeId, type RuntimeInfo, type Session } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -58,6 +58,7 @@ const runtime = (backgroundTasks: boolean): RuntimeInfo =>
 
 const calls = {
   refreshTasks: vi.fn(),
+  openBrowser: vi.fn(),
   stopTask: vi.fn(),
   clearTasks: vi.fn(),
   notice: vi.fn(),
@@ -129,6 +130,29 @@ beforeEach(() => {
 })
 
 describe('BackgroundTasksView', () => {
+  it('shows the server address, sanitizes the log and stops the owned task without native task support', () => {
+    const url = 'http://localhost:5733/'
+    mount([running('server:1', 'web', { server: { name: 'web', url }, command: 'node app.js', output: '\x1b[31mfailed\x1b[0m <script>literal</script>' })], { capable: false, card: true })
+    expect(cards()[0]?.querySelector('[title="node app.js"]')?.textContent).toContain('web')
+    click(button(url))
+    expect(calls.openBrowser).toHaveBeenCalledWith(url, { profile: sessionBrowserProfile('alpha', 's1') })
+    expect(cards()[0]?.textContent).toContain('failed <script>literal</script>')
+    expect(cards()[0]?.textContent).not.toContain('\x1b')
+    expect(cards()[0]?.querySelector('script')).toBeNull()
+    click(button('Stop web'))
+    expect(calls.stopTask).toHaveBeenCalledWith('server:1', KEY)
+  })
+
+  it('keeps a stopped server out of the warning count and removes its Open action', () => {
+    const server = { name: 'web', url: 'http://localhost:5733/' }
+    mount([done('server:1', 'web', { server, state: 'stopped', exitCode: 143 })], { card: true })
+    expect(container.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('1 finished')
+    mount([done('server:1', 'web', { server, state: 'stopped', exitCode: 143 })])
+    expect(cards()[0]?.textContent).toContain('Stopped')
+    expect(cards()[0]?.textContent).not.toContain(server.url)
+    expect(cards()[0]?.querySelector('[data-tone="warning"]')).toBeNull()
+  })
+
   it('asks the host for the list when it opens', () => {
     // The list arrives unasked only when it *changes*; a job that has been
     // running since before this window opened has nothing to announce.

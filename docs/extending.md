@@ -70,6 +70,7 @@ never runs half-wired.
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
 | `ctx.http` | Network access, limited to declared hosts |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
+| `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
 | `ctx.browser` | A real browser in the DevTools protocol — see [browser control](browser-control.md) |
 | `ctx.editor` | The file the person is looking at — show it, mark it, edit it |
 | `ctx.team` | The shared board and messages between conversations |
@@ -941,7 +942,7 @@ surfaces Codex's. See
 
 ### The built-ins
 
-Thirteen plugins are built in, all written against this same API — with no
+Fifteen plugins are built in, all written against this same API — with no
 privileged path:
 
 | Plugin | Engine | What it adds |
@@ -955,10 +956,28 @@ privileged path:
 | checkpoints | `ctx.shell` | record and list recoverable working-tree snapshots; provide the person's recovery command |
 | guardrails | hooks | repeated-identical-call escalation, destructive-command checks |
 | web | `ctx.http` | fetch a page as text |
+| servers | `ctx.servers` | `server_start`, `server_logs`, `server_stop` and `server_list` |
+| computer | `ctx.computer` | inspect and operate desktop apps |
 | browser | `ctx.browser` (CDP) | open, look, click, type, read the page as refs, console, network, and any DevTools method |
 | iOS simulator | `ctx.ios` (simctl) | setup diagnosis, devices, boot, install, launch, terminate, screenshot, headless input, open URL, appearance |
 | Android | `ctx.android` (adb) | devices, install, launch, screenshot, tap, key, text, logcat |
 | tests | `ctx.shell` | `run_tests` with the framework detected, structured pass/fail; the `/test` command |
+
+The built-in server tools call `ctx.servers.manage(request, scope)` with the
+tool’s invocation scope. The service checks the manifest’s `shell` grant on
+every call and verifies the calling plugin and conversation. The host supplies
+the folder and the same sandboxed process provider a terminal would use.
+The plugin receives only data. The service runs in the host kernel and has
+no bridge for installed plugin processes.
+
+The `start` action accepts `name`, `command`, `readyPattern` and `timeoutMs`.
+The shell gets a free loopback port in `PORT`. A printed loopback URL or a
+match for the optional regular expression signals readiness. A match alone
+uses the assigned port on 127.0.0.1. The wait defaults to 60 seconds and is
+capped at 180 seconds. A timeout stops the group. The `logs` action filters
+the last 64 KiB of plain text before taking the requested line count.
+The `list` action reports ownership. Only the starting conversation can
+use `stop` on that name. A new start after exit is an explicit retry.
 
 `pr_create` uses the upstream to check for unpublished commits only when it
 names the current branch on `origin` (or the first remote when there is no

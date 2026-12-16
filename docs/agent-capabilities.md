@@ -84,6 +84,28 @@ Codex is the fullest column because it is the one HarnessDesk speaks to
 natively; everything else reaches it through ACP, which carries less. That is
 a property of the protocol, not a ranking of the agents.
 
+## Named development servers
+
+The built-in `servers` plugin offers four tools through the agent’s tool
+interface. They need a conversation with a verified checkout and a sandboxed
+process provider for starting work. They work independently of native
+background task support.
+
+- `server_start` starts or reuses a name (default `dev`) in that checkout.
+  Supply a shell line or use the saved run command, then the manifest
+  suggestion if none is saved. It never installs dependencies on its own.
+  The result includes the name, URL, port, state and whether the server is
+  yours. A failed start includes the exit code when known and recent output.
+- `server_logs` reads the latest 100 lines by default. Set `lines` to change
+  the count, `errorsOnly` for errors and their neighbours, or `search` for
+  a literal substring.
+- `server_list` includes servers started here and live servers shared by this
+  checkout. A shared server has `yours: false`.
+- `server_stop` stops only a server started by this conversation. A requested
+  stop returns `stopped` without an error. A server that ends on its own
+  returns `exited`. Both keep the exit code. If a signal ended the process,
+  the code is 128 plus the signal number.
+
 ## Claude bridge capability update — 2026-11-06
 
 The historical table above retains its measured 2026-08-23 cells. With the
