@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
@@ -666,6 +666,7 @@ export class SessionIndex {
   deleted(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = []): CarriedGrant['at'][] {
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
+    this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)
     // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
     return this.conversations.forget(runtime, id, carry)
   }
@@ -798,6 +799,28 @@ export class SessionIndex {
   /** The conversation is gone for good (or its Undo window ended): so is the commit kept for it. */
   forgetStartCommit(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+  }
+
+  /** A run identifies one accepted turn. The brief and answer stay in the conversation transcript. */
+  beginBrief({ run, runtime, sessionId, mode }: HostResult<'brief/start'>, turn: string | null = null): void {
+    this.#db.prepare('INSERT INTO brief_runs(run,runtime,id,mode,turn) VALUES(?,?,?,?,?)').run(run, runtime, sessionId, mode, turn)
+  }
+
+  acceptBrief(run: string, turn: string): void {
+    this.#db.prepare('UPDATE brief_runs SET turn=? WHERE run=?').run(turn, run)
+  }
+
+  brief(run: string): (HostResult<'brief/start'> & { turn: string }) | undefined {
+    const row = this.#db.prepare(`SELECT run,runtime,id AS sessionId,mode,turn FROM brief_runs WHERE run=? AND turn IS NOT NULL`).get(run)
+    return row as unknown as (HostResult<'brief/start'> & { turn: string }) | undefined
+  }
+
+  readOnly(runtime: string, id: string): boolean {
+    return !!this.testCheckout(runtime, id) || this.readOnlyBrief(runtime, id)
+  }
+
+  readOnlyBrief(runtime: string, id: string): boolean {
+    return !!this.#db.prepare("SELECT 1 FROM brief_runs WHERE runtime=? AND id=? AND mode='read' LIMIT 1").get(runtime, id)
   }
 
   testCheckout(runtime: string, id: string): TestCheckout | undefined {

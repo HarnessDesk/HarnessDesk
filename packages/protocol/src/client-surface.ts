@@ -32,9 +32,15 @@ export const PRIVATE_CLIENT_METHODS = {
   'lead/rules/propose': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
+export const CLI_ONLY_METHODS = {
+  'brief/start': 'run',
+  'brief/read': 'read',
+} as const satisfies Partial<Record<HostMethodName, ClientTier>>
+
 /** The methods the client door answers, each with the tier it needs. */
 export const CLIENT_METHODS = {
   ...PRIVATE_CLIENT_METHODS,
+  ...CLI_ONLY_METHODS,
   'client/hello': 'read',
   'client/subscribe': 'read',
   'session/loadout': 'read',

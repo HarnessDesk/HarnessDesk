@@ -220,7 +220,7 @@ export class CeilingGate {
     }
     if (call.needs !== 'read' && !call.testAction && (this.port.testing?.(root.runtime, root.sessionId) ||
         this.port.testing?.(String(runtime), String(sessionId)))) {
-      return this.#refused(call, 'This conversation is testing a commit in read-only mode. It cannot edit files, commit or publish changes.')
+      return this.#refused(call, 'This conversation is read-only. It cannot edit files, commit or publish changes.')
     }
     if (call.publishes) {
       // A delegated call is held to its root's embargo too: a blind reviewer cannot publish through a helper.

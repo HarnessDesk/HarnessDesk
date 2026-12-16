@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
-import type { RuntimeProcesses, SessionId } from '@harnessdesk/protocol'
+import { approvalId, itemId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
 import { Host, StateStore } from '../src/index.js'
 import { CarryOnService } from '../src/carry-on/service.js'
 import { GatedRegistry } from '../src/ceilings/gate.js'
@@ -46,7 +46,8 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
   `)
   init?.(cwd)
   const kernel = new ExtensionKernel()
-  const host = new Host({ logger: silent, state: new StateStore(join(tempDir('hd-server-state-'), 'state.json')), extensions: kernel })
+  const state = new StateStore(join(tempDir('hd-server-state-'), 'state.json'))
+  const host = new Host({ logger: silent, state, extensions: kernel })
   const gated = new GatedRegistry(kernel, () => host.ceilingGate)
   const starts: Parameters<RuntimeProcesses['spawn']>[0][] = []
   const children = new Set<ReturnType<typeof spawn>>()
@@ -90,7 +91,7 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
     return JSON.parse(part.text)
   }
   const tasks = (id: SessionId = owner.sessionId) => host.registry.get(runtime.info.id, id)?.tasks ?? []
-  return { host, kernel, gated, runtime, owner, open, cwd, invoke, starts, tasks }
+  return { host, state, kernel, gated, runtime, owner, open, cwd, invoke, starts, tasks }
 }
 
 test('concurrent starts share one sandboxed checkout server, with owner-only control after reload and a native task refresh', async t => {
@@ -448,4 +449,113 @@ test('Test rechecks the checkout on server start and refuses a changed revision'
   const session = await start()
   git(session.cwd, 'commit', '--allow-empty', '-qm', 'Other revision')
   await assert.rejects(invoke('start', { command: serve }, { runtime, sessionId: session.id }), /checkout changed/i)
+})
+
+test('brief modes hold on the live agent and only read refuses host writes', async t => {
+  const { host, agent, cwd, kernel, gated, runtime, invoke } = await testRepo(t)
+  await kernel.load({ manifest: { id: 'files', name: 'files' }, plugin: { name: 'files', inject: ['tools'], apply(ctx: any) {
+    ctx.tools.register({ name: 'write_file', description: 'Write', inputSchema: { type: 'object', properties: {} }, execute: () => 'ran' })
+  } } })
+  await until(() => kernel.list('tool').some(tool => tool.name === 'write_file'))
+  const tool = kernel.list('tool').find(tool => tool.name === 'write_file')!
+  for (const [mode, sandbox] of [['read', 'read-only'], ['write', 'workspace'], ['full', 'full']] as const) {
+    const result = await host.call('brief/start', { cwd, mode, brief: 'Review the changes\nSecond line' })
+    const live = agent.held.at(-1)!
+    assert.equal(live.sandbox, sandbox)
+    assert.equal((await host.call('session/index', {})).data.find(row => row.id === live.id)?.title, 'Review the changes')
+    assert.equal(live.settings().cwd, cwd)
+    const at = { runtime, sessionId: live.id }
+    const answer = await gated.invokeTool(tool.id, {}, at)
+    assert.equal(answer.ok, mode !== 'read')
+    if (mode === 'read') {
+      await assert.rejects(host.call('session/options/set', { ...at, optionId: 'sandbox', value: 'full' }), /read-only/)
+      await invoke('start', { command: serve }, at)
+    }
+    live.finish('Complete')
+    const read = await host.call('brief/read', { run: result.run })
+    assert.equal(read.servers.length, mode === 'read' ? 1 : 0)
+    assert.equal(read.outcome, 'finished')
+  }
+  agent.habit = 'settlesElsewhere'
+  await assert.rejects(host.call('brief/start', { cwd, mode: 'write', brief: 'Change it' }), /workspace|write/i)
+  assert.equal(agent.held.at(-1)?.busy, false)
+  await assert.rejects(host.call('brief/start', { cwd, mode: 'full', commit: 'HEAD', brief: 'Check' }), /read/)
+})
+
+test('brief waits observe the addressed turn, pin Test this commit and continue on its handle', async t => {
+  const { host, agent, hash, cwd } = await testRepo(t)
+  const first = await host.call('brief/start', { cwd, brief: 'Check', mode: 'read', commit: 'HEAD' })
+  const live = agent.held.at(-1)!
+  assert.notEqual(live.settings().cwd, cwd)
+  assert.equal(first.commit, hash)
+  const read = (run: string, timeoutMs = 2000) => host.call('brief/read', { run, wait: true, timeoutMs })
+  assert.equal((await read(first.run, 0)).outcome, 'timedOut')
+  await assert.rejects(host.call('brief/start', { continue: first.run, brief: 'Too early' }), /busy|working|idle/)
+  const pending = read(first.run)
+  live.answer('Still looking\x1b[31m?\x1b[0m')
+  const result = await pending
+  assert.equal(result.outcome, 'finished')
+  assert.equal(result.lastMessage, 'Still looking?')
+  assert.equal(result.usage, undefined)
+  const next = await host.call('brief/start', { continue: first.run, brief: 'Again' })
+  assert.equal(next.sessionId, first.sessionId)
+  assert.notEqual(next.run, first.run)
+  assert.equal(next.commit, hash)
+  assert.equal(agent.held.at(-1), live)
+  live.fail('Failed')
+  assert.equal((await read(next.run)).outcome, 'failed')
+  assert.equal((await read(first.run)).lastMessage, 'Still looking?')
+})
+
+test('brief results include recorded usage, changed paths, and live elicitation without interpreting prose', async t => {
+  const { host, agent, cwd } = await testRepo(t)
+  const receipt = await host.call('brief/start', { cwd, brief: 'Inspect', title: 'Named task' })
+  const { runtime, sessionId } = receipt
+  assert.equal((await host.call('session/index', {})).data.find(row => row.id === sessionId)?.title, 'Named task')
+  const turnId = host.registry.get(runtime, sessionId)!.session.turns.at(-1)!.id
+  const tokens = { totalTokens: 12, inputTokens: 10, cachedInputTokens: 0, outputTokens: 2, reasoningOutputTokens: 0 }
+  const usage = { total: tokens, last: tokens, cost: { amount: 0.05, currency: 'USD' } }
+  agent.emit({ type: 'usage/updated', sessionId, usage })
+  agent.emit({ type: 'item/completed', sessionId, turnId, item: { id: itemId('edit'), type: 'fileChange', status: 'completed',
+    changes: [{ path: 'notes.md', kind: { type: 'add' }, diff: 'New' }] } })
+  const wait = host.call('brief/read', { run: receipt.run, wait: true, timeoutMs: 2000 })
+  agent.emit({ type: 'approval/requested', approval: { sessionId, turnId, id: approvalId('fields'),
+    requestedAt: Date.now(), type: 'elicitation', server: 'demo', message: 'Choose a name', schema: {} } })
+  const result = await wait
+  assert.equal(result.outcome, 'asked')
+  assert.deepEqual(result.usage, usage)
+  assert.deepEqual(result.filesChanged, ['notes.md'])
+})
+
+test('an unpinned read brief cannot move to a new account without its controls', async t => {
+  const { host, agent, cwd } = await testRepo(t)
+  const continuation = t.mock.method(CarryOnService.prototype, 'ended', async () => false)
+  const run = await host.call('brief/start', { cwd, mode: 'read', brief: 'Check' })
+  agent.held.at(-1)!.fail('Usage limit', 'credits')
+  assert.equal(continuation.mock.callCount(), 0)
+  await assert.rejects(host.call('brief/start', { continue: run.run, mode: 'full', brief: 'Again' }), /keeps its permission mode/)
+})
+
+test('a refused mode leaves no writable conversation in the sidebar', async t => {
+  const { host, agent, cwd } = await testRepo(t)
+  agent.habit = 'settlesElsewhere'
+  await assert.rejects(host.call('brief/start', { cwd, brief: 'Inspect', mode: 'read' }), /read[- ]only/i)
+  const failed = agent.held.at(-1)!
+  assert.equal(failed.busy, false)
+  assert.ok(!(await host.call('session/index', {})).data.some(row => row.id === failed.id))
+})
+
+test('a brief uses the selected agent and saved model unless the seat overrides them', async t => {
+  const { host, state, cwd } = await rig(t)
+  const agent = new HoldFake()
+  host.register(agent)
+  const runtime = agent.info.id
+  await state.setPreferences({ activeRuntime: runtime, draftValues: { [runtime]: { model: 'fake-2' } } })
+  const run = await host.call('brief/start', { cwd, brief: 'Check' })
+  assert.equal(run.runtime, runtime)
+  assert.equal(agent.held.at(-1)?.settings().model, 'fake-2')
+  const next = await host.call('brief/start', { cwd, brief: 'Again', seat: { runtime, model: 'fake-1' } })
+  assert.equal(next.runtime, runtime)
+  assert.equal(agent.held.at(-1)?.settings().model, 'fake-1')
+  await assert.rejects(host.call('brief/start', { cwd: join(cwd, 'serve.cjs'), brief: 'Bad folder' }))
 })

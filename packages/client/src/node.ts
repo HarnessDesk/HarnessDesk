@@ -184,6 +184,7 @@ export async function localTransport(desk: DeskPointer, options: { env?: Environ
 }
 
 /** Caller-side I/O; none of these paths are handed to the desk to open. */
+export const writeResultFile = (path: string, json: string): Promise<void> => fs.writeFile(path, json, { mode: 0o600 })
 export const readTextFile = (path: string): Promise<string> => fs.readFile(path, 'utf8')
 export async function repositoryRoot(cwd = process.cwd()): Promise<string> {
   const { stdout } = await promisify(execFile)('git', ['rev-parse', '--show-toplevel'], { cwd })

@@ -1574,6 +1574,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'transcripts/search': shape({ query: isString, includeTools: optional(isBoolean) }),
   'backup/export': isObject,
   'backup/import': shape({ backup: isObject }),
+  'brief/start': goalShape({
+    brief: isFilled, cwd: optional(isFilled), seat: optional(flowSeatValidator), mode: optional(literalUnion('read', 'write', 'full')),
+    commit: optional(isFilled), title: optional(isFilled), continue: optional(isFilled),
+  }),
+  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),

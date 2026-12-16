@@ -51,9 +51,9 @@ export class SessionWorktrees {
     this.index.pinTest(runtime, id, test)
   }
 
-  async holdTest(test: TestCheckout, live: AgentSession, control: CeilingControl | undefined): Promise<void> {
+  async holdReadOnly(test: TestCheckout | undefined, live: AgentSession, control: CeilingControl | undefined): Promise<void> {
     if (!control) throw new Error('This agent cannot run a read-only test.')
-    await this.verifyTest(test, live.settings().cwd)
+    if (test) await this.verifyTest(test, live.settings().cwd)
     const options = live.options()
     if (control.settings.every(setting => findOption(options, setting.option)?.currentValue === setting.value)) return
     const held = await holdCeiling(live, 'read', control)

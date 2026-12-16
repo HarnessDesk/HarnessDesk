@@ -1027,7 +1027,31 @@ export interface ProjectRepositories {
   readonly decided: boolean
 }
 
+export type BriefMode = 'read' | 'write' | 'full'
+export interface BriefRun {
+  readonly run: string
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly mode: BriefMode
+  readonly commit?: string
+}
+export interface BriefResult extends BriefRun {
+  /** Null only for an observation of a turn still in progress. */
+  readonly outcome: 'finished' | 'blocked' | 'asked' | 'failed' | 'timedOut' | 'stopped' | null
+  readonly lastMessage: string | null
+  readonly filesChanged: readonly string[]
+  readonly servers: readonly NonNullable<BackgroundTask['server']>[]
+  readonly usage?: NonNullable<Session['usage']>
+  readonly error?: string
+}
+
 export interface HostMethods {
+  'brief/start': {
+    params: { readonly brief: string; readonly cwd?: string; readonly seat?: FlowSeat; readonly mode?: BriefMode
+      readonly commit?: string; readonly title?: string; readonly continue?: string }
+    result: BriefRun
+  }
+  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/openSignIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }

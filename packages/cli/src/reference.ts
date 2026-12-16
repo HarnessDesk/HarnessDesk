@@ -37,10 +37,10 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
   2: 'An ambiguous conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`.',
   3: 'No desk: none is running for this home.',
   4: 'Refused: the desk refused the request (a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk\'s error code is printed on stderr.',
-  5: 'Waiting for a person: `run wait` ended on a person card or a question.',
+  5: 'A wait ended on a person card, a question or an approval request.',
   6: 'Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs.',
-  7: '`run wait`: the run ended stopped or stalled.',
-  8: '`run wait`: the timeout passed first.',
+  7: 'The run stopped, failed or stalled.',
+  8: 'The wait timed out.',
   130: 'Interrupted with Ctrl-C (SIGINT).',
   143: 'Terminated (SIGTERM).',
 }
@@ -72,7 +72,7 @@ export const TEAM_ARGUMENT: ArgumentDoc = {
 }
 export const RUN_ARGUMENT: ArgumentDoc = {
   name: 'run',
-  description: 'A run\'s id, as `harnessdesk runs` lists it.',
+  description: 'The id from `run start` or `harnessdesk runs`.',
 }
 export const CARD_ARGUMENT: ArgumentDoc = {
   name: 'card',

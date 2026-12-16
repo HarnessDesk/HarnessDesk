@@ -594,6 +594,8 @@ export interface RuntimeInfo {
    */
   readonly install?: InstallInfo | null
   readonly capabilities: RuntimeCapabilities
+  /** Explicit workspace approval policy and unattended access for a single conversation. */
+  readonly briefModes?: Readonly<Partial<Record<'write' | 'full', CeilingControl>>>
   readonly ceilings?: Readonly<Partial<Record<CeilingLevel, CeilingControl>>>
   /** How this runtime holds a narrowed grant, per dimension; absent means it holds none and every list is asked. */
   readonly grantControls?: { readonly write?: GrantControl }

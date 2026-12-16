@@ -168,6 +168,9 @@ export interface HostContext {
     /** Keeps an option change the conversation should come back to after a restart (its Approvals choice). */
     rememberOptionChange(params: HostParams<'session/options/set'>): void
   }
+  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'readOnly' | 'isOwn'>
+  readonly clientSignal?: AbortSignal
+  observe(listener: (event: WireNotification) => void): () => void
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
@@ -523,6 +526,7 @@ export interface HostContext {
    * a flow and an Agent are seated on cannot drift apart.
    */
   readonly seats: {
+    applyPicks(live: AgentSession, seat: FlowSeat): Promise<void>
     /**
      * Opens a conversation on the seat, in `cwd`, named `title`, puts it on
      * the seat's picks, and answers with what it is actually running, read

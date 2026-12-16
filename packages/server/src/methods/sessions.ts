@@ -192,7 +192,9 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: () => void,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
-  attached?: (live: AgentSession) => void): Promise<HostResult<'session/create'>> {
+  attached?: (live: AgentSession) => void,
+  /** Host-only proof of the opening choices before a brief becomes usable. */
+  admit?: (live: AgentSession) => Promise<void>): Promise<HostResult<'session/create'>> {
   // Before any runtime is handed it, here and in a reopen or a fork. The
   // adapters pass a cwd on as given, and an agent reads a relative one
   // against its own working directory, which it has from this process:
@@ -232,7 +234,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     }
     const cwd = test?.path ?? source
     // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
-    const derived = !test && runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
+    const derived = !test && rest.requestedCeiling !== 'read' && runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
     const options: SessionOptions = { ...rest, cwd, ...(derived?.roots ? { workspaceRoots: derived.roots } : {}), ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
     const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(cwd))
@@ -245,15 +247,16 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     // project's links again, which a moment's silence from the disk would turn against the conversation for good.
     if (derived) ctx.sessions.noteProjectRoots(request, derived.project)
     live = await runtime.createSession(request)
-    if (test) {
-      ctx.sessionWorktrees.pinTest(runtime.info.id, live.id, test)
-      try {
-        await ctx.sessionWorktrees.holdTest(test, live, control)
-      } catch (error) {
-        await live.close().catch(() => {})
-        ctx.sessionIndex.setRemoved(runtime.info.id, live.id, true)
-        throw error
+    try {
+      if (test) {
+        ctx.sessionWorktrees.pinTest(runtime.info.id, live.id, test)
+        await ctx.sessionWorktrees.holdReadOnly(test, live, control)
       }
+      if (admit) await admit(live)
+    } catch (error) {
+      await live.close().catch(() => {})
+      ctx.sessionIndex.setRemoved(runtime.info.id, live.id, true)
+      throw error
     }
   } catch (error) {
     // Never remove a caller's folder or files a runtime managed to write.
@@ -394,11 +397,10 @@ export const sessionMethods = {
     const standing = ctx.evidence.seats.latestOf(runtime.info.id, params.sessionId)?.standing
     if (frozenSeat?.runtimeServers !== undefined) options = { ...options, runtimeServers: frozenSeat.runtimeServers }
     if (standing?.kind === 'ceiling') options = { ...options, requestedCeiling: standing.level }
-    const testing = ctx.sessionWorktrees.test(runtime.info.id, sessionId)
     const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, sessionId, undefined, options)
     if (restored.cwd) options = { ...options, cwd: restored.cwd, knownCwd: restored.cwd }
     const record = ctx.registry.forReopen(runtime.info.id, sessionId)
-    const scoped = !!testing || !record?.live && (record?.restedOptions !== undefined || ((await ctx.attachments?.carriesFilter(runtime.info.id, sessionId)) ?? false))
+    const scoped = ctx.briefs.readOnly(runtime.info.id, sessionId) || !record?.live && (record?.restedOptions !== undefined || ((await ctx.attachments?.carriesFilter(runtime.info.id, sessionId)) ?? false))
     const resolve = async (): Promise<AgentSession> => {
       // The host's reopen puts the held picks back, and the picks the person
       // left win over any the caller names. A route is not a pick: it is where
@@ -459,7 +461,7 @@ export const sessionMethods = {
   },
 
   'session/fork': async (ctx, params) => {
-    if (ctx.sessionWorktrees.test(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only test.')
+    if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
     assertAbsoluteCwd(params.options)
     const runtime = ctx.runtimes.resolve(params)
     const { route: _clientRoute, testCheckout: _testCheckout, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
@@ -622,8 +624,8 @@ export const sessionMethods = {
   'session/settings': async (ctx, params) => {
     // The grant is the host's alone: a patch that names one neither sets it nor drops it, and the rest of the patch stands.
     const { grant: _grant, ...patch } = params.patch
-    if (ctx.sessionWorktrees.test(params.runtime, params.sessionId) && ('cwd' in patch || 'workspaceRoots' in patch))
-      throw new Error('A read-only test stays in its own checkout.')
+    if (ctx.briefs.readOnly(params.runtime, params.sessionId) && ('cwd' in patch || 'workspaceRoots' in patch))
+      throw new Error('A read-only conversation stays in its own folder.')
     // The folders are what limits are made for, and what a hold proved was proved on the ones the handle had: a patch that moves them
     // is turned away whole, so that nothing of it is applied and the person is told, and they are the person's again once the limits go.
     // It is judged and applied under the turn a set of limits is held under, so that neither lands in the middle of the other.
@@ -647,7 +649,7 @@ export const sessionMethods = {
 
   'session/grant': (ctx, params) => ctx.grants.view({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) }),
   'session/grant/set': (ctx, params) => {
-    if (ctx.sessionWorktrees.test(params.runtime, params.sessionId)) throw new Error('A conversation testing a commit must stay read-only.')
+    if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('This conversation must stay read-only.')
     return ctx.grants.set(params)
   },
 

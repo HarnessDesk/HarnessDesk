@@ -50,7 +50,7 @@ test('root help prints usage without reaching a desk, while mixed help remains i
   const out: string[] = [], err: string[] = []
   const io: CommandIo = { out: text => out.push(text), err: text => err.push(text), interactive: false }
   assert.equal(await runCommand(['--help'], io), 0)
-  assert.equal(out.join(''), 'harnessdesk <desks|status|teams|runs|watch|open|flows|flow preview|flow start|session show|run show|run stop|run wait|library list|library show|card show|card handoff|card answer|card abandon|waiting> [--home DIR] [--json] [--trace-wire]\n')
+  assert.equal(out.join(''), 'harnessdesk <desks|status|teams|runs|watch|open|flows|flow preview|flow start|session show|run start|run show|run stop|run wait|library list|library show|card show|card handoff|card answer|card abandon|waiting> [--home DIR] [--json] [--trace-wire]\n')
   assert.deepEqual(err, [])
   for (const args of [['--help', '--json'], ['status', '--help'], ['--bogus'], ['-h']]) {
     out.length = 0
@@ -69,7 +69,7 @@ test('root help reports an output failure through the normal error boundary', as
 })
 
 test('the executable command table covers exactly the public client surface', () => {
-  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting'])
+  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting'])
   const methods = new Set<string>(COMMANDS.flatMap(command => [...command.methods]))
   for (const command of COMMANDS) for (const method of command.methods) { const tier = clientTierFor(method, 'action' in command ? { action: command.action } : undefined); assert.ok(tier === 'read' || tier === command.tier, `${command.name}: ${method}`) }
   for (const method of methods) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
@@ -164,7 +164,7 @@ const usageFlags = (usage: string) => {
   return [...usage.matchAll(/(--[a-z-]+)/g)].map(hit => ({ flag: hit[1]!, required: required.has(hit[1]!) }))
 }
 const SAMPLE_ARGUMENT: Readonly<Record<string, string>> = { team: 'team-1', card: '1', outcome: 'shipped', run: 'run-1', flow: 'review-pr', path: '.' }
-const SAMPLE_VALUE = (value: string | undefined) => value === undefined ? undefined : value === 'SECONDS' ? '5' : value === 'settled' ? 'settled' : value === 'PATH|-' ? '-' : value === 'skill|mcp' ? 'skill' : value.startsWith('ROLE=') ? 'writer=fake/high' : value === 'NAME=VALUE' ? 'a=b' : 'x'
+const SAMPLE_VALUE = (value: string | undefined) => value === undefined ? undefined : value === 'FILE' ? 'brief.md' : value === 'read|write|full' ? 'read' : value === 'SECONDS' ? '5' : value === 'settled' ? 'settled' : value === 'PATH|-' ? '-' : value === 'skill|mcp' ? 'skill' : value.startsWith('ROLE=') ? 'writer=fake/high' : value === 'NAME=VALUE' ? 'a=b' : 'x'
 
 test('every command is described for the reference, and says how it can end', () => {
   for (const command of COMMANDS) {
@@ -220,8 +220,8 @@ test('the usage line of every command, and each option it documents, is accepted
       const value = SAMPLE_VALUE(option.value)
       const extra = [option.flag, ...(value === undefined ? [] : [value])]
       // `--until` is meaningless without the run it ends on.
-      const needs = option.flag === '--until' ? ['--run', 'run-1'] : []
-      const args = [...words, ...given, ...required.filter(flag => flag !== option.flag && (value === undefined || flag !== value)), ...needs, ...extra]
+      const needs = option.flag === '--until' ? ['--run', 'run-1'] : option.flag === '--commit' ? ['--mode', 'read'] : command.name === 'run start' && option.flag === '--timeout' ? ['--wait'] : []
+      const args = [...words, ...given, ...required.filter((flag, index) => flag !== option.flag && required[index - 1] !== option.flag), ...needs, ...extra]
       assert.equal(parseArgs(args).command, command.name, `${command.name}: ${option.flag} is accepted`)
     }
     // And what usage calls required really is: leaving it out is a usage error.
@@ -660,4 +660,18 @@ test('a command writes only through the io it is given, so several can run at on
     assert.match(err.join(''), /run stop requires --reason TEXT[\s\S]*--text cannot be combined with --json/)
     assert.deepEqual(written, [], 'nothing reached the process streams')
   } finally { t.mock.restoreAll() }
+})
+
+test('run start parses a single Flow seat and refuses unsafe or incomplete starts before connecting', async () => {
+  const start = ['run', 'start', '--brief', 'brief.md']
+  assert.deepEqual(parseArgs([...start, '--seat', 'fake=group/model/high+thinking']).briefSeat,
+    { runtime: 'fake', model: 'group/model', effort: 'high', thinking: true })
+  assert.equal(parseArgs([...start, '--continue', 'brief-1']).continue, 'brief-1')
+  assert.throws(() => parseArgs(['run', 'start']), /brief/)
+  for (const flags of [['--commit', 'HEAD'], ['--commit', 'HEAD', '--mode', 'write'], ['--mode', 'auto'], ['--continue'],
+    ['--continue', '--wait'], ['--seat', 'fake+unknown'], ['--seat', 'a', '--seat', 'b'], ['--seat', 'a,b'], ['--timeout', '5']])
+    assert.throws(() => parseArgs([...start, ...flags]), /usage/i, flags.join(' '))
+  const errors: string[] = []
+  assert.equal(await runCommand(start, { interactive: false, out: assert.fail, err: text => errors.push(text) }), 2)
+  assert.match(errors.join(''), /requires --yes/)
 })

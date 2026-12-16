@@ -6002,7 +6002,8 @@ export class Host {
 
   // ------------------------------------------------------------------ methods
 
-  async call<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>> {
+  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal): Promise<HostResult<M>> {
+    if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
@@ -7630,10 +7631,10 @@ export class Host {
         },
         assertOptionChange: (params, options) => {
           const option = options.find(one => one.id === params.optionId)
-          if (this.#sessionIndex.testCheckout(params.runtime, params.sessionId) &&
+          if (this.#sessionIndex.readOnly(params.runtime, params.sessionId) &&
               (this.#infoOf(this.#runtime(params)).ceilings?.read?.settings.some(setting => setting.option === params.optionId) ||
                 option && (isSwitchPermission(option) || option.category === '_profile')))
-            throw new Error('A conversation testing a commit must stay read-only.')
+            throw new Error('This conversation must stay read-only.')
           if (this.#sessionIndex.conversations.scope(params) && option &&
               (option.category === '_profile' || isSwitchPermission(option)))
             throw new Error('Send the first message after switching before changing permissions, mode, or profile. The handoff still uses the settings you confirmed.')
@@ -7658,6 +7659,8 @@ export class Host {
           }
         },
       },
+      briefs: this.#sessionIndex,
+      observe: listener => this.addBroadcaster(listener),
       sessionIndex: {
         worked: () => this.#sessionIndex.worked(),
         list: (params) => {
@@ -8113,6 +8116,7 @@ export class Host {
         },
       },
       seats: {
+        applyPicks: (live, seat) => this.#applySeatPicks(live, seat),
         open: (seat, where) => this.#openSeat(seat, where),
         order: (runtime, sessionId, text) => this.#orderSeat(runtime, sessionId, text, 'agentBrief'),
         hold: (runtime, sessionId, level) => this.#holdSeat(runtime, sessionId, level),
@@ -10051,7 +10055,7 @@ export class Host {
   readonly #ceilingGate = new CeilingGate({
     refused: (call, reason) => this.#forge.refuseTool(call.tool, call.args, { runtime: String(call.scope.runtime), sessionId: String(call.scope.sessionId) }, reason, call.startedAt),
     rootOf: (runtime, sessionId) => this.#rootOf(runtime, sessionId),
-    testing: (runtime, sessionId) => !!this.#sessionIndex.testCheckout(runtime, sessionId),
+    testing: (runtime, sessionId) => this.#sessionIndex.readOnly(runtime, sessionId),
     ceilingOf: (runtime, sessionId) => this.#ceilingOf(runtime, sessionId),
     closedOf: (runtime, sessionId) => this.#unfinalizedFor(runtime, sessionId)
       ? 'This conversation is still completing its reopen.'
@@ -12491,15 +12495,16 @@ export class Host {
         return Reflect.get(target, key, target)
       } }) : runtime
       const test = this.#sessionIndex.testCheckout(runtime.info.id, id)
+      const readOnly = test || this.#sessionIndex.readOnlyBrief(runtime.info.id, id)
       const control = this.#infoOf(runtime).ceilings?.read
-      if (test && !control) throw new Error('This agent cannot run a read-only test.')
+      if (readOnly && !control) throw new Error('This agent cannot run a read-only test.')
       live = await resumeSeatSession(adapter, id, {
         ...options,
         ...(restored.cwd ? { cwd: restored.cwd, knownCwd: restored.cwd } : {}),
         ...(route ? { route } : {}),
         ...(frozen?.runtimeServers !== undefined ? { runtimeServers: frozen.runtimeServers } : {}),
         ...(standing?.kind === 'ceiling' ? { requestedCeiling: standing.level } : {}),
-        ...(test && control ? { requestedCeiling: 'read', testCheckout: true, workspaceRoots: [], options: {
+        ...(readOnly && control ? { requestedCeiling: 'read', testCheckout: !!test, workspaceRoots: [], options: {
           ...options.options, ...Object.fromEntries(control.settings.map(setting => [setting.option, setting.value])),
         } } : {}),
         // Whether limits a person stored narrow it is said to the agent as it is opened, by the host's runtime (`register`): it answers
@@ -12513,7 +12518,7 @@ export class Host {
         ...(options.model || options.route?.model ? ['model'] : []),
       ]))
       check()
-      if (test) await this.#sessionWorktrees.holdTest(test, live, control)
+      if (readOnly) await this.#sessionWorktrees.holdReadOnly(test, live, control)
       check()
     } catch (error) {
       // The adapter hands a handle it still holds to the next resume, picks and
@@ -13125,7 +13130,8 @@ export class Host {
         const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
         if (scope) await readWorkspaceFolder(live.settings().cwd, scope.folder)
         const test = this.#sessionIndex.testCheckout(record.runtime, record.session.id)
-        if (test) await this.#sessionWorktrees.holdTest(test, live, this.#infoOf(this.#runtime(record)).ceilings?.read)
+        if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
+          await this.#sessionWorktrees.holdReadOnly(test, live, this.#infoOf(this.#runtime(record)).ceilings?.read)
         if (admitLive) await admitLive(live)
         admitLive?.assertDispatch?.()
         // Before the agent can commit: the review of this conversation's work diffs from here.
@@ -13320,7 +13326,8 @@ export class Host {
           const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
           if (scope) await readWorkspaceFolder(current.settings().cwd, scope.folder)
           const test = this.#sessionIndex.testCheckout(record.runtime, record.session.id)
-          if (test) await this.#sessionWorktrees.holdTest(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
+          if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
+            await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
           if (!record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
           admit?.assertDispatch?.()
@@ -15517,7 +15524,7 @@ export class Host {
     }
     // A turn that ended on a usage limit opens a carry-on incident; one that continued a move settles it.
     // A replacement account would reopen the checkout without this conversation's read controls.
-    if (event.type === 'turn/completed' && !this.#disposed && !this.#sessionIndex.testCheckout(runtime, event.sessionId)) {
+    if (event.type === 'turn/completed' && !this.#disposed && !this.#sessionIndex.readOnly(runtime, event.sessionId)) {
       const at = { runtime: String(runtime), sessionId: String(event.sessionId) }
       const mayTake = carryOnMayTake(event.turn)
       const deciding = carryOnKey(at.runtime, at.sessionId)

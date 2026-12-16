@@ -9056,3 +9056,30 @@ stops running work, so a quit this switch will finish in the menu bar skips it
 Now and a shutdown or logout skip it as forced quits, and reopening the window
 re-arms it. With the switch off, the question and the recorded cut work as that
 entry says.
+
+## One brief starts an ordinary conversation — 2026-12-16
+
+`run start` uses the ordinary chat path behind the Lead’s `chat_start`.
+It shares the desk’s agent and saved model choices, `createConversation`
+and `sendTurn`. A Team with one card would still need a board, a role
+and a rule for closing the card. A brief ends when its turn does. The
+command uses the host’s turn receipt directly so even a turn that finishes
+before the start responds can be read by id. It needs neither the Lead
+feature nor a window. The existing scripted-start badge belongs to Flow
+runs, so the conversation uses the ordinary title.
+
+The local client door grants starting and continuing at the run tier.
+The command reads the file locally. Only a run the desk issued for a
+brief can address a follow-up. A new id names each turn in that conversation.
+The session index keeps the turn binding and the permission mode in schema
+18. Older builds refuse the index so reopening a read-only brief cannot
+lose its host write refusal. The transcript remains the source of the
+answer. An approval waiting for a person blocks the turn. Only a structured
+question or elicitation counts as asking. A wait expiring leaves the turn
+alone, and disconnecting releases the wait.
+
+Read uses the same native ceiling and host gate as Test this commit.
+A commit also uses its detached checkout and identity checks. Write and
+full require explicit adapter controls and live readback before dispatch.
+The command adds no tool to the MCP surface, whose start consent covers
+attended flows from the catalogue.
