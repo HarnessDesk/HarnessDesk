@@ -387,6 +387,12 @@ export class Flows implements TeamFlows {
     return this.#executions?.runs(goal) ?? []
   }
 
+  phoneDoneRuns(): FlowExecution[] { return this.#executions?.phoneDoneRuns() ?? [] }
+
+  takePhoneDone(id: string, at: number): Promise<boolean> {
+    return this.#executions?.takePhoneDone(id, at) ?? Promise.resolve(false)
+  }
+
   /** A continued stall is history; its replacement owns the Team's live work. */
   liveExecutionsFor(goal: string): FlowExecution[] {
     const runs = this.executionsFor(goal)

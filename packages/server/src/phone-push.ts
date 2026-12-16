@@ -6,14 +6,15 @@ import type { Device } from '@harnessdesk/phone-link'
 import { accountRefusalStatus, type PhonePushStatus, type SealedPhonePush } from './harnessdesk-account.js'
 import { scrub } from './phone-redact.js'
 import { phoneApprovalId } from './phone-thread.js'
+import type { PhoneDone } from './phone-done.js'
 
 /**
- * The sealed body of a needs-you push: the contract's `PushPlaintext`, which the phone's notification extension opens.
- * `title` is the conversation, Team or Lead it is about; `body` one line saying what it waits on; `deep` the Inbox's own
+ * The sealed body the phone's notification extension opens.
+ * `title` is the conversation, Team or Lead it is about; `body` one line about the request or ending; `deep` the Inbox's own
  * id for the item (`ask:<id>`, `lead`, `chat:<runtime:session>`, `team:<goal>`). The account service and the phone's
  * push service only ever carry it sealed.
  */
-export type PhonePushBody = PushPlaintext & { readonly kind: 'needs-you'; readonly deep: string }
+export type PhonePushBody = PushPlaintext & { readonly kind: 'needs-you' | 'done'; readonly deep: string }
 
 /** The part of the HarnessDesk account a push needs. */
 export interface PhonePushAccount {
@@ -33,6 +34,7 @@ export interface PhonePushOptions {
   /** How long changes are gathered before the Inbox is read again. */
   readonly delayMs?: number
   readonly now?: () => number
+  readonly done?: PhoneDone
   /**
    * How careful an answer to a session's request must be (`PhoneWork.pushRisk`): `low` lets the notification offer
    * Allow once and Deny. Without it every request is `high`, and the notification only opens its card.
@@ -105,16 +107,17 @@ export const approvalLine = (approval: Approval): string => {
  * inside the sealed body.
  */
 export const pushBody = (ref: string, title: string, body: string, ts: number, waiting?: number,
-  request?: { readonly card: string; readonly risk: 'low' | 'high' }): PhonePushBody | null => {
+  request?: { readonly card: string; readonly risk: 'low' | 'high' },
+  ending?: { readonly run: string; readonly at: number }): PhonePushBody | null => {
   if (!ref || ref.length > PUSH_REF_CHARS) return null
   let line = pushLine(body, PUSH_BODY_CHARS)
   const heading = pushLine(title, PUSH_TITLE_CHARS) || 'HarnessDesk'
-  const id = createHash('sha256').update(`${ref}\0${ts}`).digest('base64url').slice(0, 22)
+  const id = createHash('sha256').update(ending ? `${ref}\0${ending.run}\0${ending.at}` : `${ref}\0${ts}`).digest('base64url').slice(0, 22)
   for (;;) {
     // How many things wait now, for the app's icon: a count, capped where the contract caps it.
-    const value: PhonePushBody = { v: 1, id, ts, kind: 'needs-you', title: heading, body: line, deep: ref,
+    const value: PhonePushBody = { v: 1, id, ts, kind: ending ? 'done' : 'needs-you', title: heading, body: line, deep: ref,
       ...(waiting === undefined || !Number.isFinite(waiting) ? {} : { waiting: Math.min(9999, Math.max(0, Math.floor(waiting))) }),
-      ...(request ? { card: request.card, risk: request.risk } : {}) }
+      ...(request && !ending ? { card: request.card, risk: request.risk } : {}) }
     if (PushPlaintext.safeParse(value).success) return value
     if (!line) return null
     line = pushLine(line, Math.floor(line.length / 2))
@@ -158,6 +161,7 @@ export const phoneReach = (status: HarnessDeskAccountStatus | null, devices: rea
 export class PhonePushSender {
   readonly #options: PhonePushOptions
   #timer: ReturnType<typeof setTimeout> | null = null
+  #doneTimer: ReturnType<typeof setTimeout> | undefined
   #running: Promise<void> | null = null
   #again = false
   #disposed = false
@@ -192,6 +196,8 @@ export class PhonePushSender {
 
   /** Approvals as agents ask and settle them, so a push about a chat can say what it asks for. */
   noteEvent(runtime: string, event: AgentEvent): void {
+    if ((event.type === 'session/tasks' || event.type === 'session/detached' || event.type === 'item/started' || event.type === 'item/completed' || event.type === 'item/delta') &&
+      this.#options.done?.watching(runtime, event.sessionId)) this.poke()
     if (event.type === 'approval/requested') {
       const key = `${runtime}:${event.approval.sessionId}`
       const list = (this.#approvals.get(key) ?? []).filter(one => one.id !== event.approval.id)
@@ -235,6 +241,7 @@ export class PhonePushSender {
     this.#disposed = true
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
+    clearTimeout(this.#doneTimer)
   }
 
   #run(): void {
@@ -276,20 +283,26 @@ export class PhonePushSender {
 
   async #round(): Promise<void> {
     const targets = await this.#targets()
-    // With nobody to push to the baseline is dropped, so a phone linked later hears only what newly waits after it.
-    if (targets.length === 0 || this.#disposed) { this.#waiting = null; return }
+    if (this.#disposed) return
+    if (targets.length === 0) {
+      // Nothing already waiting or finished is backfilled when a phone becomes reachable.
+      this.#waiting = null
+      await this.#complete(targets, new Set())
+      return
+    }
     let inbox: LeadInbox
     try { inbox = await this.#options.inbox() } catch (error) {
       this.#options.log('phone push could not read the inbox', { error: error instanceof Error ? error.name : 'error' })
+      if (this.#options.done) this.#wakeDone(this.#now() + PUSH_PAUSE_MS)
       return
     }
     const items = inbox.items.filter(item => item.needsYou && item.kind !== 'notice')
     const previous = this.#waiting
     this.#waiting = new Set(items.map(item => item.id))
-    if (previous === null || this.#disposed) return
+    if (this.#disposed) return
     const now = this.#now()
     for (const [ref, at] of this.#pushedAt) if (now - at >= PUSH_REPEAT_MS) this.#pushedAt.delete(ref)
-    const fresh = items.filter(item => !previous.has(item.id) && !this.#pushedAt.has(item.id))
+    const fresh = previous === null ? [] : items.filter(item => !previous.has(item.id) && !this.#pushedAt.has(item.id))
     let leadName: string | null | undefined
     for (const item of fresh) {
       if (this.#disposed) return
@@ -301,6 +314,30 @@ export class PhonePushSender {
       const collapse = pushCollapse(body.deep)
       for (const device of targets) await this.#send(device, body, collapse)
     }
+    await this.#complete(targets, this.#waiting)
+  }
+
+  async #complete(targets: readonly Device[], waiting: ReadonlySet<string>): Promise<void> {
+    const done = this.#options.done
+    if (!done || this.#disposed) return
+    const now = this.#now()
+    // Keep a wake-up if a journal write fails.
+    this.#wakeDone(now + PUSH_PAUSE_MS)
+    const nextAt = await done.round(now, waiting, () => !this.#disposed, async item => {
+      if (targets.length === 0) return
+      const body = pushBody(item.ref, item.title, item.line, Math.floor(this.#now() / 1000), waiting.size, undefined, item)
+      if (!body) { this.#options.log('phone push skipped: too large', { kind: 'done' }); return }
+      const collapse = pushCollapse(body.deep)
+      for (const device of targets) await this.#send(device, body, collapse)
+    })
+    this.#wakeDone(nextAt)
+  }
+
+  #wakeDone(at: number | null): void {
+    clearTimeout(this.#doneTimer)
+    if (at === null || this.#disposed) return
+    this.#doneTimer = setTimeout(() => this.#run(), Math.max(1, at - this.#now()))
+    this.#doneTimer.unref?.()
   }
 
   /** `waiting`: how many Inbox items wait on the person as this push goes out, the one it is about included. */
@@ -339,14 +376,15 @@ export class PhonePushSender {
   }
 
   async #send(device: Device, body: PhonePushBody, collapse: string): Promise<void> {
-    if (this.#disposed || !this.#stillPaired(device)) return
+    const unavailable = () => this.#disposed || !this.#stillPaired(device) || (body.kind === 'done' && !this.#options.done?.enabled())
+    if (unavailable()) return
     const now = this.#now()
     if (now < this.#pausedUntil || (this.#skip.get(device.id) ?? 0) > now) return
     if (!this.#allow(device.id, now)) { this.#options.log('phone push held back: too many this minute', { device: device.id }); return }
     try {
       const sealed = await sealPushJson(fromB64u(device.pushKey), device.kid, device.id, body)
       // The phone link may have stopped, or the phone been removed, while this was sealed.
-      if (this.#disposed || !this.#stillPaired(device)) return
+      if (unavailable()) return
       const status = await this.#options.account.sendPush({
         deviceId: device.id, kid: sealed.kid, nonce: sealed.nonce, ciphertext: sealed.ciphertext, priority: 'high', collapse,
       })

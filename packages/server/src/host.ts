@@ -51,6 +51,7 @@ import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
 import { folderName } from './phone-redact.js'
+import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
 import { answerLeadPersonGate, answerLeadResult, validateLeadResult } from './lead/person-decision.js'
@@ -120,8 +121,10 @@ import {
   type ApprovalDecision,
   type NoticeItem,
   type SeatCeiling,
+  currentTurn,
   flowStepOf,
   isBusy,
+  subagentsOutlastTurn,
   isDueQueued,
   isStoppable,
   isNoticeTurn,
@@ -2215,6 +2218,7 @@ export class Host {
        * projection. The engine builds the subjects and judges them itself.
        */
       lead: this.#leadBudgets,
+      phoneDoneEnabled: () => this.#phoneDoneEnabled(),
       facts: async (goal) => {
         const state = this.#goalState(goal)
         return this.#evidence.factsForGoal(goal, await projectOf(state.cwd ?? state.root, state.root))
@@ -4767,7 +4771,8 @@ export class Host {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtimeId(runtime), makeSessionId(id)),
-            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval) })
+            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval),
+            done: this.#phoneDone() })
         this.#harnessDeskAccount.watchPhones(true)
       // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }
@@ -16728,6 +16733,54 @@ export class Host {
       this.#turnTimes.set(key, { revision, intervals })
     }
     return intervals
+  }
+
+  #phoneDoneEnabled(): boolean {
+    const mobile = this.#features.read()
+    if (this.#disposed || !mobile.mobile || mobile.problem) return false
+    const prefs = this.#state.state.preferences['systemNotifications']
+    if (!prefs || typeof prefs !== 'object') return true
+    const switches = prefs as Readonly<Record<string, unknown>>
+    return switches['enabled'] !== false && switches['goalReadyToWrap'] !== false
+  }
+
+  #phoneDone(): PhoneDone {
+    return new PhoneDone({
+      enabled: () => this.#phoneDoneEnabled(),
+      runs: () => this.#flows.phoneDoneRuns(),
+      take: (id, at) => this.#flows.takePhoneDone(id, at),
+      goal: async id => {
+        const standing = this.#goalStore.standing(id)
+        if (!standing || standing.restored) return null
+        const view = await this.#goals.view(id)
+        if (view.goal.state !== 'open') return null
+        return { title: view.goal.sentence, activity: view.activity, uncheckedDone: view.uncheckedDone, cards: view.board.intents }
+      },
+      seat: id => this.#evidence.seats.byId(id as SeatId)?.session,
+      helpers: at => {
+        const known = this.#sessionIndex.conversations.helpersOf(runtimeId(at.runtime), makeSessionId(at.sessionId))
+        // The host also knows live helper links that did not need a durable grant edge.
+        for (const [child, root] of this.#delegatedBy) {
+          if (root.runtime !== at.runtime || root.sessionId !== at.sessionId) continue
+          const { runtime, id } = splitSessionKey(child)
+          known.push({ runtime, sessionId: id })
+        }
+        return known
+      },
+      session: at => {
+        const runtime = runtimeId(at.runtime), id = makeSessionId(at.sessionId)
+        const record = this.registry.get(runtime, id)
+        if (!record) return undefined
+        const key = sessionKey(runtime, id)
+        return {
+          working: record.running.size > 0 || this.#queueBusy(record) || this.#dispatching.has(key) || this.#draining.has(key),
+          helpersWorking: subagentsOutlastTurn(record.session),
+          waiting: record.approvals.size > 0 || (this.#carryOn?.asked(at.runtime, at.sessionId) ?? false),
+          turn: currentTurn(record.session),
+          tasks: record.tasks,
+        }
+      },
+    })
   }
 
   #phoneSummary(row: SessionSummary): SessionSummary {
