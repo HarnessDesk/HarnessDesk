@@ -198,6 +198,8 @@ export type SessionOptions = Partial<SessionSettings> & {
  * window that is not open. See `SessionQueue`.
  */
 export interface QueuedMessage {
+  /** Composed request that must wait for its own turn. */
+  readonly fixed?: true
   /** Host-minted and unique within the session; the only handle the UI has on it. */
   readonly id: string
   readonly input: readonly UserContent[]

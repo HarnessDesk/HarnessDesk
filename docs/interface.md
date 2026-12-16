@@ -124,6 +124,26 @@ agent** sends all of them as one message — each with its file, line numbers,
 quoted lines and note — through the message box's own queue, and empties the
 list only when the agent took the message.
 
+When Review opened from a conversation and shows its checkout, **Walkthrough**
+sits beside **Files**. **Write a walkthrough** adds one message to the original
+conversation. If the agent is working, the request waits in that conversation's
+queue and can be cancelled from Review. The conversation shows the request and
+the agent's short reply.
+
+The stops follow the agent's reading order. Select one to read its explanation
+and highlight its lines in the diff. Select a location when a stop has several.
+**Previous** and **Next**, or **J** and **K**, step through the stops. Line notes
+work in the highlighted diff. Review reports how many locations it could not
+match and lists the files and changed lines it did not cover under **Not in the
+walkthrough**. A replaced line counts as covered with the lines that replaced it. **Files** still has the whole change, and its keys still step
+through files.
+
+The walkthrough is saved for the conversation's working-tree or staged
+comparison. If the comparison changes, **Out of date** appears and the old
+explanation stays readable. Locations that can no longer be matched lose
+their links. **Write it again** asks for the new comparison. If the answer
+could not be read, **Try again** sends a new request.
+
 The review page keeps its file list — the filter, the totals and the files by
 folder — in a column beside the diffs, and the column stays in view while the
 diffs scroll (taller than the page's scrolling box, it scrolls on its own). Where the page is

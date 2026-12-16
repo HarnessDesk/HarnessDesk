@@ -80,6 +80,17 @@ build exists, what a model costs, which agents the registry lists. None of
 them carries your work; each one is listed
 [below](#what-the-app-itself-asks-the-network-for).
 
+### Walkthroughs in Review
+
+Choosing **Write a walkthrough** sends one ordinary message through the
+original conversation’s configured runtime. It carries the checkout path and
+a bounded excerpt of the compared patch. A conversation with folder limits
+can receive the excerpt only when its read access covers the checkout. The
+desktop may request the current comparison and saved walkthrough over the
+local socket. The validated explanation, comparison digest and location
+fingerprints are kept in the desk’s local `walkthroughs` directory. Deleting
+the conversation removes these records.
+
 ### Switching agents in a chat
 
 The desk stores the ordered native session references and a pending hand-off

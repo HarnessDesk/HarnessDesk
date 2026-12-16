@@ -1,4 +1,5 @@
-import { access, lstat, readFile, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, lstat, readFile, readlink, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { parsePorcelain } from './porcelain.js'
@@ -220,7 +221,7 @@ export const conflictMarkerSize = async (root: string, path: string, signal?: Ab
 }
 
 /** Returns null when `root` is not inside a repository, which is not an error. */
-export const status = async (root: string, signal?: AbortSignal): Promise<GitStatus | null> => {
+export const status = async (root: string, signal?: AbortSignal, strict = false): Promise<GitStatus | null> => {
   let top: string
   try {
     top = (await git(root, ['rev-parse', '--show-toplevel'], signal)).trim()
@@ -232,7 +233,7 @@ export const status = async (root: string, signal?: AbortSignal): Promise<GitSta
     git(top, ['symbolic-ref', '--short', '-q', 'HEAD'], signal).then((out) => out.trim()).catch(() => null),
     // `all`, not `normal`: a new folder is one `?? dir/` row under `normal`, while the
     // review's patches (`diff`) are built per file, and the two are joined by exact path.
-    git(top, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal).catch(() => ''),
+    git(top, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal).catch(error => { if (strict) throw error; return '' }),
     concluding(top, signal),
     git(top, ['rev-parse', '--verify', 'HEAD'], signal).then((out) => out.trim()).catch(() => null),
   ])
@@ -330,28 +331,37 @@ const newFileHeader = (path: string): string => {
  * for one with nothing to show or past the caps. `reserve` says whether this
  * file may still be read.
  */
-const untrackedPatch = async (root: string, path: string, reserve: (size: number) => boolean): Promise<string | null> => {
+const untrackedPatch = async (root: string, path: string, reserve: (size: number) => boolean, strict = false): Promise<string | null> => {
   try {
     const full = resolve(root, path)
     const info = await lstat(full)
-    if (!info.isFile()) return null
-    if (info.size === 0 || info.size > UNTRACKED_DIFF_BYTES || !reserve(info.size)) return newFileHeader(path)
+    const header = newFileHeader(path)
+    // Opaque files have no lines for the reader, but the comparison still needs
+    // an identity. Keep the read cap for large untracked files.
+    const opaque = (identity: Buffer | string) => strict ? `index ${createHash('sha256').update(identity).digest('hex')}\n` : ''
+    if (!info.isFile()) {
+      return strict && info.isSymbolicLink() ? header + opaque(await readlink(full)) : null
+    }
+    if (info.size === 0) return header
+    if (info.size > UNTRACKED_DIFF_BYTES || !reserve(info.size)) {
+      return header + opaque(JSON.stringify([info.size, info.ino, info.mtimeMs, info.ctimeMs]))
+    }
     const bytes = await readFile(full)
     // What git itself writes for a new binary file once it is added, so the file reads as binary, not as empty (#2453).
-    if (bytes.includes(0)) return `${newFileHeader(path)}Binary files /dev/null and ${quoteGitPath(`b/${path}`)} differ\n`
+    if (bytes.includes(0)) return `${header}${opaque(bytes)}Binary files /dev/null and ${quoteGitPath(`b/${path}`)} differ\n`
     const text = bytes.toString('utf8')
     const lines = text.split('\n')
     const endsWithNewline = text.endsWith('\n')
     if (endsWithNewline) lines.pop()
     const body = lines.map((line) => `+${line}`).join('\n')
-    return `${newFileHeader(path)}@@ -0,0 +1,${lines.length} @@\n${body}\n${endsWithNewline ? '' : '\\ No newline at end of file\n'}`
+    return `${header}@@ -0,0 +1,${lines.length} @@\n${body}\n${endsWithNewline ? '' : '\\ No newline at end of file\n'}`
   } catch {
     return null
   }
 }
 
 /** Every untracked patch, read a few at a time and within the caps. */
-const untrackedPatches = async (root: string, names: readonly string[]): Promise<string[]> => {
+const untrackedPatches = async (root: string, names: readonly string[], strict?: boolean): Promise<string[]> => {
   let files = 0
   let total = 0
   const reserve = (size: number): boolean => {
@@ -363,7 +373,7 @@ const untrackedPatches = async (root: string, names: readonly string[]): Promise
   const out: (string | null)[] = new Array(names.length).fill(null)
   let next = 0
   const worker = async (): Promise<void> => {
-    for (let at = next++; at < names.length; at = next++) out[at] = await untrackedPatch(root, names[at]!, reserve)
+    for (let at = next++; at < names.length; at = next++) out[at] = await untrackedPatch(root, names[at]!, reserve, strict)
   }
   await Promise.all(Array.from({ length: Math.min(UNTRACKED_READ_CONCURRENCY, names.length) }, worker))
   return out.filter((patch): patch is string => patch !== null)
@@ -371,16 +381,18 @@ const untrackedPatches = async (root: string, names: readonly string[]): Promise
 
 export const diff = async (
   root: string,
-  options: { readonly path?: string; readonly staged?: boolean } = {},
+  options: { readonly path?: string; readonly staged?: boolean; readonly strict?: boolean } = {},
 ): Promise<string> => {
   // The a/ and b/ every reader of a patch expects, whatever diff.noprefix or diff.mnemonicPrefix says (#171).
   const args = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/']
+  if (options.strict) args.push('--full-index')
   if (options.staged) args.push('--cached')
   if (options.path) args.push('--', options.path.replaceAll('\\', '/'))
   let tracked = ''
   try {
     tracked = await git(root, args)
-  } catch {
+  } catch (error) {
+    if (options.strict) throw error
     tracked = ''
   }
   if (options.staged) return tracked
@@ -390,8 +402,9 @@ export const diff = async (
     const listing = ['ls-files', '--others', '--exclude-standard', '-z']
     if (options.path) listing.push('--', options.path.replaceAll('\\', '/'))
     const names = (await git(root, listing)).split('\0').filter(Boolean)
-    return tracked + (await untrackedPatches(root, names)).join('')
-  } catch {
+    return tracked + (await untrackedPatches(root, names, options.strict)).join('')
+  } catch (error) {
+    if (options.strict) throw error
     return tracked
   }
 }
