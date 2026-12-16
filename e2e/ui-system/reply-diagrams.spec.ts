@@ -36,9 +36,9 @@ test('draws a reply in both themes and opens its larger view', async ({ page }) 
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(image).toHaveAttribute('src', lightSource!, { timeout: 30_000 })
 
-  await page.evaluate(() => document.body.style.setProperty('--hd-code-fill', '#dbeafe'))
+  await page.evaluate(() => document.body.style.setProperty('--hd-background', '#dbeafe'))
   await expect(image).not.toHaveAttribute('src', lightSource!, { timeout: 30_000 })
-  await page.evaluate(() => document.body.style.removeProperty('--hd-code-fill'))
+  await page.evaluate(() => document.body.style.removeProperty('--hd-background'))
   await expect(image).toHaveAttribute('src', lightSource!, { timeout: 30_000 })
 
   const diagram = plate.getByRole('radio', { name: 'Diagram' })
@@ -298,6 +298,8 @@ test('keeps a connecting line from showing through its label', async ({ page }) 
   })
   const stage = await image.evaluate(node => getComputedStyle(node.closest('[data-code-block]')!).backgroundColor)
   expect(label).toEqual({ opacity: '1', fill: stage })
+  await fixture.getByRole('radio', { name: 'Code' }).click()
+  expect(await fixture.locator('[data-code-block]').evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe(stage)
 })
 
 test('keeps author styles on a light stage in both themes', async ({ page }) => {
@@ -316,6 +318,7 @@ test('keeps author styles on a light stage in both themes', async ({ page }) => 
   await expect(page.locator('body')).toHaveAttribute('data-hd-dark-theme', '')
   await expect(image).toHaveAttribute('src', light!)
   expect(await stage()).toBe(lightStage)
+  expect(svg).toContain(`data-diagram-ground="" style="fill: ${lightStage};"`)
 })
 
 test('keeps a long fence in Code while reading and reveals the current Find line', async ({ page }) => {
