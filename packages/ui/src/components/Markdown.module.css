@@ -290,6 +290,11 @@
   display: contents;
 }
 
+.diagramPlate {
+  /* Let the transcript's reading anchor come from the surrounding prose. */
+  overflow-anchor: none;
+}
+
 .diagramMount .codeHeader {
   min-height: calc(var(--hd-btn-h-sm) + var(--hd-space-2));
 }

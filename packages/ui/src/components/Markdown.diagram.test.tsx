@@ -2,6 +2,7 @@ import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { findRanges, FindQueryContext } from '../lib/transcript-find'
 import { MarkdownView } from '../editor'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
@@ -20,7 +21,7 @@ const fenced = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``
 const image = (text: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg"><text>${text}</text></svg>`)}`
 const writeText = vi.fn(async (_text: string) => {})
 const fallback = 'This diagram could not be drawn.'
-const observers = new Map<Element, () => void>()
+const observers = new Map<Element, (near?: boolean) => void>()
 const listeners = new Set<() => void>()
 let snapshot = emptySnapshot()
 const store = {
@@ -47,7 +48,7 @@ beforeEach(() => {
 
     observe(target: Element) {
       this.target = target
-      observers.set(target, () => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
+      observers.set(target, (near = true) => this.callback([{ target, isIntersecting: near } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
     }
 
     disconnect() {
@@ -62,12 +63,13 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  document.body.style.removeProperty('--hd-code-fill')
   observers.clear()
   vi.unstubAllGlobals()
 })
 
-const render = (text: string, file = false) => act(async () => {
-  root.render(<StoreProvider store={store}>{file ? <MarkdownView text={text} /> : <Markdown text={text} />}</StoreProvider>)
+const render = (text: string, file = false, streaming = false, query = '') => act(async () => {
+  root.render(<StoreProvider store={store}>{file ? <MarkdownView text={text} /> : <FindQueryContext.Provider value={query}><Markdown text={text} streaming={streaming} /></FindQueryContext.Provider>}</StoreProvider>)
 })
 
 const enterViewport = async () => {
@@ -86,13 +88,14 @@ it('leaves an open fence in code and loads the renderer only near a completed fe
   expect(container.querySelector('pre code')?.textContent).toBe('flowchart TD\nA -->\n')
   expect(observers.size).toBe(0)
   expect(diagram.load).not.toHaveBeenCalled()
-  await render(fenced(source))
+  await render(fenced(source) + '\n\nThe reply continues.', false, true)
+  expect(observers.size).toBe(0)
+  expect(container.querySelector('pre code')?.textContent).toBe(`${source}\n`)
+  await render(fenced(source) + '\n\nThe reply continues.')
   expect(diagram.load).not.toHaveBeenCalled()
   expect(observers.size).toBe(1)
   await enterViewport()
   expect(diagram.load).toHaveBeenCalledTimes(1)
-  expect(diagram.draw).toHaveBeenCalledTimes(1)
-  await render(`${fenced(source)}\n\nAnd the reply keeps streaming`)
   expect(diagram.draw).toHaveBeenCalledTimes(1)
   expect(container.querySelector('img')?.alt).toBe('Diagram: Delivery path')
 })
@@ -155,7 +158,6 @@ it.each([
   'flowchart TD\nA["<script>placeholder</script>"]',
   'flowchart TD\nA["<link href=\'https://example.com\'>"]',
   'flowchart TD\nA["<foreignObject>placeholder</foreignObject>"]',
-  'flowchart TD\nA --> B\nclick A "https://example.com"',
   'flowchart TD\nA["Too large"]\n' + '%'.repeat(20_000),
 ])('keeps unsafe or oversized input inert in the code plate', async (code) => {
   await render(fenced(code))
@@ -205,4 +207,93 @@ it('drops stale draws and redraws with the new theme', async () => {
   })
   expect(diagram.draw.mock.calls.at(-1)?.[1].dark).toBe(true)
   expect(container.querySelector('img')?.src).toBe(image('Dark'))
+})
+
+it('follows the lexer for a delimiter with a trailing tab', async () => {
+  await render(fenced(source) + '\t')
+  expect(observers.size).toBe(0)
+  expect(container.querySelector('pre code')?.textContent).toContain('\`\`\`\t')
+})
+
+it('keeps the selected view and its live controls across a completed reply reparse', async () => {
+  const text = fenced(source)
+  await render(text)
+  await enterViewport()
+  await act(async () => control('Code')?.click())
+  const code = control('Code')
+  code?.focus()
+  await act(async () => {
+    snapshot = { ...snapshot, theme: 'dark' }
+    for (const listen of listeners) listen()
+  })
+  expect(control('Code')).toBe(code)
+  expect(document.activeElement).toBe(code)
+  expect(code?.getAttribute('aria-checked')).toBe('true')
+})
+
+it('reveals only matching diagram source during Find and restores the chosen view', async () => {
+  const text = fenced(source) + '\n\n' + fenced('flowchart TD\nX --> Y')
+  await render(text)
+  expect(observers.size).toBe(2)
+  await enterViewport()
+  expect(diagram.draw).toHaveBeenCalledTimes(2)
+  expect(container.querySelectorAll('img')).toHaveLength(2)
+  await render(text, false, false, 'delivery PATH')
+  expect(findRanges(container, 'delivery PATH')).toHaveLength(1)
+  expect(container.querySelectorAll('img')).toHaveLength(1)
+  await render(text)
+  expect(container.querySelectorAll('img')).toHaveLength(2)
+  await act(async () => control('Code')?.click())
+  await render(text, false, false, 'delivery PATH')
+  await render(text)
+  expect(control('Code')?.getAttribute('aria-checked')).toBe('true')
+})
+
+it('releases distant images without changing the stage and restores them on return', async () => {
+  await render(fenced(source))
+  await enterViewport()
+  const stage = container.querySelector('img')?.closest('[data-code-block]')?.lastElementChild
+  await act(async () => { for (const notify of observers.values()) notify(false) })
+  expect(container.querySelector('img')).toBeNull()
+  expect(stage?.isConnected).toBe(true)
+  await enterViewport()
+  expect(container.querySelector('img')).not.toBeNull()
+})
+
+it('drops an image that finishes in the same batch that its plate leaves the viewport', async () => {
+  let finish = (_url: string) => {}
+  diagram.draw
+    .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve }))
+    .mockImplementation(() => new Promise<string>(() => {}))
+  await render(fenced(source))
+  await enterViewport()
+  expect(diagram.draw).toHaveBeenCalledOnce()
+
+  await act(async () => {
+    for (const notify of observers.values()) notify(false)
+    finish(image('Late'))
+  })
+  await enterViewport()
+  expect(diagram.draw).toHaveBeenCalledTimes(2)
+  expect(container.querySelector('img')).toBeNull()
+})
+
+it('redraws when a palette token changes within the same mode', async () => {
+  await render(fenced(source))
+  await enterViewport()
+  diagram.draw.mockResolvedValue(image('Palette'))
+  const getStyle = getComputedStyle
+  const style = vi.spyOn(window, 'getComputedStyle').mockImplementation(element => {
+    if (element.hasAttribute('data-code-block')) return {
+      getPropertyValue: (name: string) => document.body.style.getPropertyValue(name),
+    } as CSSStyleDeclaration
+    return getStyle(element)
+  })
+  try {
+    await act(async () => document.body.style.setProperty('--hd-code-fill', '#aaa'))
+  } finally {
+    style.mockRestore()
+  }
+  expect(diagram.draw.mock.calls.at(-1)?.[1]).toMatchObject({ dark: false, background: '#aaa' })
+  expect(container.querySelector('img')?.src).toBe(image('Palette'))
 })

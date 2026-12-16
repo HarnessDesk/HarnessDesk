@@ -769,7 +769,7 @@ const AssistantMessage = ({
   /* Same rhythm option as `UserMessage` above: 6px each way, this row's own
      value for the transcript's answer. */
   <TranscriptAssistantMessage muted={item.phase === 'commentary'}>
-        <Markdown text={item.text} />
+        <Markdown text={item.text} streaming={streaming} />
         {/* Still writing: the system's running mark, the one the inspector's
             running rows and the header's status wear. */}
         {streaming && (

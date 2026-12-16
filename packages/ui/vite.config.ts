@@ -3,13 +3,10 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { thirdPartyNotices } from './vite.notices.ts'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  // The diagram scratch document loads its renderer via a separately built URL.
-  worker: { format: 'es' },
-  // Prebundle the scratch document's dependency so first use does not reload dev pages.
-  optimizeDeps: { include: ['mermaid'] },
+  plugins: [react(), tailwindcss(), thirdPartyNotices()],
   resolve: {
     alias: {
       // The shadcn convention: components and their imports both say `@/`,

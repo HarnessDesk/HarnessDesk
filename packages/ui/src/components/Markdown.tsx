@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,14 +9,15 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked'
+import { Lexer, Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked'
 
 import { Button, CopyButton, Lightbox, RadioGroup, RadioGroupItem, Text, copyButtonIconMarkup, renderShellSlot } from '../design'
-import { prepareDiagram, readDiagramPalette } from '../lib/diagram-source'
+import { prepareDiagram, readDiagramPalette, type DiagramPalette } from '../lib/diagram-source'
 import { ensureHighlighter, highlight, onHighlighterReady } from '../lib/highlight'
 import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
 import { tableToTsv } from '../lib/table-copy'
+import { FindQueryContext, textMatches } from '../lib/transcript-find'
 import { useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CopyIcon } from './Icons'
@@ -74,12 +76,12 @@ const copiedTimers = new WeakMap<HTMLButtonElement, number>()
 
 const closedDiagramSource = ({ lang, raw, text }: Tokens.Code): string | undefined => {
   if (lang?.trim().split(/\s+/, 1)[0]?.toLowerCase() !== 'mermaid') return undefined
-  const opening = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(raw)
-  if (!opening) return undefined
-  const closing = /(?:^|\n) {0,3}(`+|~+)[ \t]*\n*$/.exec(raw.slice(opening[0].length))
-  if (!closing?.[1]?.startsWith(opening[1]!)) return undefined
-  // The token excludes the newline immediately before the closing marker.
-  return closing[0].startsWith('\n') ? `${text}\n` : text
+  // Marked emits a code token even for an unclosed fence. A following
+  // line stays outside a closed token and is absorbed by an open one.
+  const probe = '\nDiagram fence probe'
+  const next = Lexer.lex(raw + probe)[0]
+  if (next?.type !== 'code' || next.raw.length >= raw.length + probe.length) return undefined
+  return text || raw.trimEnd().split('\n').length > 2 ? `${text}\n` : text
 }
 
 const diagramViews = [
@@ -87,61 +89,92 @@ const diagramViews = [
   { value: 'code', label: 'Code' },
 ] as const
 
+let diagramRenderer: Promise<typeof import('../lib/diagram-renderer')> | undefined
+const loadDiagramRenderer = () => diagramRenderer ??= import('../lib/diagram-renderer').catch(error => {
+  diagramRenderer = undefined
+  throw error
+})
+
 const MarkdownDiagram = ({ source, dark, onCopyError }: {
   source: string
   dark: boolean
   onCopyError: () => void
 }) => {
   const plate = useRef<HTMLDivElement>(null)
+  const query = useContext(FindQueryContext)
   const prepared = useMemo(() => prepareDiagram(source), [source])
   const [near, setNear] = useState(false)
+  const visibleNow = useRef(false)
   const [view, setView] = useState<'diagram' | 'code'>('diagram')
   const [larger, setLarger] = useState(false)
-  const [result, setResult] = useState<{ dark: boolean; url: string | null }>()
+  const [palette, setPalette] = useState<{ key: string; value: DiagramPalette }>()
+  const [result, setResult] = useState<{ url?: string | null }>()
 
   useEffect(() => {
-    if (!plate.current || !prepared || typeof IntersectionObserver === 'undefined') return
+    const element = plate.current
+    if (!element || !prepared || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(([entry]) => {
-      setNear(Boolean(entry?.isIntersecting))
+      const visible = Boolean(entry?.isIntersecting)
+      visibleNow.current = visible
+      setNear(visible)
+      if (!visible) {
+        setLarger(false)
+        setResult(previous => previous?.url ? {} : previous)
+      }
     }, { rootMargin: '240px' })
-    observer.observe(plate.current)
+    observer.observe(element)
     return () => observer.disconnect()
   }, [prepared])
 
   useEffect(() => {
     const element = plate.current
     if (!prepared || !element || !near) return
+    const read = () => {
+      const value = readDiagramPalette(element, dark)
+      const key = JSON.stringify(value)
+      setPalette(previous => previous?.key === key ? previous : { key, value })
+    }
+    read()
+    const observer = new MutationObserver(read)
+    observer.observe(document.body, { attributes: true })
+    observer.observe(document.documentElement, { attributes: true })
+    return () => observer.disconnect()
+  }, [dark, near, prepared])
+
+  useEffect(() => {
+    if (!prepared || !near || !palette) return
     const controller = new AbortController()
     const { signal } = controller
     const finish = (url: string | null) => {
-      if (!signal.aborted) setResult({ dark, url })
+      if (!signal.aborted && visibleNow.current) setResult({ url })
     }
-    void import('../lib/diagram-renderer')
+    void loadDiagramRenderer()
       .then(({ renderDiagram }) => {
         signal.throwIfAborted()
-        return renderDiagram(prepared.code, readDiagramPalette(element, dark), signal)
+        return visibleNow.current ? renderDiagram(prepared.code, palette.value, signal) : null
       })
       .then(finish, () => finish(null))
     return () => controller.abort()
-  }, [dark, near, prepared])
+  }, [near, palette, prepared])
 
-  const url = result?.dark === dark ? result.url : undefined
+  const shownView = textMatches(source, query) ? 'code' : view
+  const url = result?.url
   const failed = !prepared || url === null
-  const drawing = url && view === 'diagram'
+  const drawing = near && url && shownView === 'diagram'
   const alt = prepared?.alt ?? 'Diagram'
 
   return (
-    <div ref={plate} className={styles.codeBlock} data-code-block="">
+    <div ref={plate} className={`${styles.codeBlock} ${styles.diagramPlate}`} data-code-block="">
       <div className={styles.codeHeader}>
-        {url ? (
-          <RadioGroup variant="choice" className="flex gap-1" aria-label="Diagram view" value={view} onValueChange={setView}>
+        {result && !failed ? (
+          <RadioGroup variant="choice" className="flex gap-1" aria-label="Diagram view" value={shownView} onValueChange={setView}>
             {diagramViews.map(option => (
               <RadioGroupItem
                 key={option.value}
                 nativeButton
                 variant="choice"
                 value={option.value}
-                render={<Button size="sm" variant={view === option.value ? 'outline' : 'quiet'} />}
+                render={<Button size="sm" variant={shownView === option.value ? 'outline' : 'quiet'} />}
               >
                 {option.label}
               </RadioGroupItem>
@@ -150,15 +183,18 @@ const MarkdownDiagram = ({ source, dark, onCopyError }: {
         ) : <span data-code-language="">Diagram</span>}
         <CopyButton text={source} label="Copy this code" className={styles.codeCopy} onError={onCopyError} />
       </div>
-      {failed && <Text as="div" role="muted" className={styles.diagramFailure}>This diagram could not be drawn.</Text>}
-      <div className={failed ? undefined : styles.diagramStage}>
+      <div className={prepared ? styles.diagramStage : undefined}>
+        {failed && <Text as="div" role="muted" className={styles.diagramFailure}>This diagram could not be drawn.</Text>}
         {drawing
           ? <div className={styles.diagramImage}>
             <Button variant="ghost" size="fill" aria-label={`Enlarge ${alt}`} aria-haspopup="dialog" onClick={() => setLarger(true)}>
-              <img src={url} alt={alt} onError={() => { setLarger(false); setResult({ dark, url: null }) }} />
+              <img src={url} alt={alt} onError={() => {
+                setLarger(false)
+                setResult(current => current?.url === url ? { url: null } : current)
+              }} />
             </Button>
           </div>
-          : <pre><code>{source}</code></pre>}
+          : (failed || shownView === 'code' || near || !result) && <pre><code>{source}</code></pre>}
       </div>
       {larger && drawing && <Lightbox images={[{ url, name: alt }]} index={0} onClose={() => setLarger(false)} />}
     </div>
@@ -175,7 +211,8 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
     if (marker && block.classList.contains(`language-${marker}`) && block.parentElement) {
       diagrams.push(block.textContent ?? '')
       const slot = document.createElement('div')
-      slot.dataset.diagramSlot = marker
+      slot.dataset.diagramSlot = String(diagrams.length - 1)
+      slot.className = styles.diagramMount!
       block.parentElement.replaceWith(slot)
       continue
     }
@@ -199,7 +236,9 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
     if (!pre) continue
 
     const plate = document.createElement('div')
-    plate.className = styles.codeBlock!
+    plate.className = language?.toLowerCase() === 'mermaid'
+      ? `${styles.codeBlock} ${styles.diagramPlate}`
+      : styles.codeBlock!
     plate.dataset.codeBlock = ''
     const header = document.createElement('div')
     header.className = styles.codeHeader!
@@ -266,6 +305,52 @@ const renderTables = (html: string): string => {
   return template.innerHTML
 }
 
+/**
+ * Leave equal blocks and live diagram slots where they are. The previous
+ * template describes the static HTML, independently of what a portal or the
+ * copy control has since put inside it.
+ */
+const patchMarkdown = (host: ParentNode, before: ParentNode, after: ParentNode): void => {
+  const current = Array.from(host.childNodes)
+  const previous = Array.from(before.childNodes)
+  const next = Array.from(after.childNodes)
+  for (const [index, target] of next.entries()) {
+    const node = current[index]
+    const old = previous[index]
+    if (!node) host.append(target.cloneNode(true))
+    else if (old?.isEqualNode(target)) continue
+    else if (node instanceof Element && old instanceof Element && target instanceof Element &&
+      old.cloneNode(false).isEqualNode(target.cloneNode(false))) {
+      patchMarkdown(node, old, target)
+    } else {
+      node.parentNode!.replaceChild(target.cloneNode(true), node)
+    }
+  }
+  for (const extra of current.slice(next.length)) extra.parentNode!.removeChild(extra)
+}
+
+/**
+ * A completing reply can replace the node Chromium chose to anchor on.
+ * Remember a visible point in the surrounding transcript until the new
+ * plates have mounted. The conversation still owns following the end.
+ */
+const keepReadingPosition = (markdown: HTMLElement): (() => void) | undefined => {
+  const scroll = markdown.closest<HTMLElement>('[data-transcript]')
+  if (!scroll || scroll.hasAttribute('data-following-end')) return undefined
+  const { left, right, top, bottom } = scroll.getBoundingClientRect()
+  const x = (left + right) / 2
+  const viewportEnd = Math.min(bottom, window.innerHeight)
+  for (let y = Math.max(0, top) + 1; y < viewportEnd; y += 12) {
+    const anchor = scroll.ownerDocument.elementFromPoint(x, y)
+    if (!anchor || !scroll.contains(anchor) || anchor.contains(markdown) || anchor.closest(`.${styles.diagramPlate}`)) continue
+    const position = anchor.getBoundingClientRect().top
+    return () => {
+      if (anchor.isConnected) scroll.scrollTop += anchor.getBoundingClientRect().top - position
+    }
+  }
+  return undefined
+}
+
 /** The icon flips to a check for a moment, then back. */
 const flashCopied = (button: HTMLButtonElement): void => {
   button.dataset.copied = ''
@@ -302,9 +387,11 @@ export const Markdown = ({
   text,
   chat = false,
   document = false,
+  streaming = false,
 }: {
   text: string
   chat?: boolean
+  streaming?: boolean
   /**
    * The text came from a file rather than from an agent, so a lone newline
    * is the author's line wrap and not a line break. See the parsers above.
@@ -315,8 +402,10 @@ export const Markdown = ({
   const theme = useTheme()
   const [grammars, setGrammars] = useState(0)
   const prose = useRef<HTMLDivElement>(null)
-  const keptMounts = useRef<HTMLDivElement[]>([])
+  const previousMarkup = useRef<{ html: string; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
+  const restoreReadingPosition = useRef<(() => void) | undefined>(undefined)
   const [mounts, setMounts] = useState<HTMLDivElement[]>([])
+  const mountedSlots = useRef(mounts)
 
   useEffect(() => {
     ensureHighlighter()
@@ -327,7 +416,7 @@ export const Markdown = ({
   const { markup, diagrams } = useMemo(() => {
     let marker: string | undefined
     let renderer: Renderer | undefined
-    if (/mermaid/i.test(text)) {
+    if (!streaming && /mermaid/i.test(text)) {
       // Only the parser can mark a completed fence. Raw reply HTML cannot
       // mint the per-parse class or the post-sanitization portal slots.
       const language = marker = `diagram-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
@@ -341,32 +430,40 @@ export const Markdown = ({
     }
     const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), { async: false, renderer }) as string
     const rendered = renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark', marker)
-    return { markup: { __html: renderTables(rendered.html) }, diagrams: rendered.diagrams }
+    return { markup: renderTables(rendered.html), diagrams: rendered.diagrams }
     /* `grammars` is read by nothing here, and it is the point: a grammar that
        lands after the first paint has to rebuild this HTML, or a finished
        message — whose text never changes again — keeps its code plain. */
-  }, [text, theme, document, grammars])
+  }, [text, theme, document, grammars, streaming])
 
   useLayoutEffect(() => {
-    const slots = prose.current?.querySelectorAll<HTMLDivElement>('[data-diagram-slot]')
-    if (!slots) return
-    const previous = keptMounts.current
-    const next = [...slots].map((slot, index) => {
-      const mount = previous[index] ?? slot.ownerDocument.createElement('div')
-      mount.className = styles.diagramMount!
-      if (slot !== mount) {
-        mount.dataset.diagramSlot = slot.dataset.diagramSlot!
-        slot.replaceWith(mount)
-      }
-      return mount
-    })
-    // Keeping the portal targets lets a closed fence hold its drawing and
-    // selection while prose after it streams or other grammars arrive.
-    if (next.length !== previous.length) {
-      keptMounts.current = next
-      setMounts(next)
+    const host = prose.current
+    if (!host) return
+    const previous = previousMarkup.current
+    if (previous?.streaming && !streaming && diagrams.length > 0) restoreReadingPosition.current = keepReadingPosition(host)
+    if (previous && (previous.hasDiagrams || diagrams.length > 0)) {
+      const before = host.ownerDocument.createElement('template')
+      const after = host.ownerDocument.createElement('template')
+      before.innerHTML = previous.html
+      after.innerHTML = markup
+      patchMarkdown(host, before.content, after.content)
+    } else {
+      host.innerHTML = markup
     }
-  }, [markup])
+    previousMarkup.current = { html: markup, hasDiagrams: diagrams.length > 0, streaming }
+
+    const slots = diagrams.length ? Array.from(host.querySelectorAll<HTMLDivElement>('[data-diagram-slot]')) : []
+    if (slots.length !== mountedSlots.current.length || slots.some((slot, index) => slot !== mountedSlots.current[index])) {
+      mountedSlots.current = slots
+      setMounts(slots)
+    }
+  }, [markup, diagrams.length, streaming])
+
+  useLayoutEffect(() => {
+    if (mounts !== mountedSlots.current) return
+    restoreReadingPosition.current?.()
+    restoreReadingPosition.current = undefined
+  }, [mounts])
 
   const copyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null
@@ -395,7 +492,6 @@ export const Markdown = ({
         data-slot="markdown"
         className={chat ? `${styles.markdown} ${styles.chat}` : styles.markdown}
         onClick={copyCode}
-        dangerouslySetInnerHTML={markup}
       />
       {diagrams.map((source, index) => mounts[index] && renderShellSlot(
         <MarkdownDiagram

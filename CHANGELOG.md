@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **See diagrams in replies and Markdown previews.** Switch to **Code** to read the source, copy it from either view, or select the drawing to open it larger.
+- **See diagrams in finished replies and Markdown previews.** Switch to **Code** to read the source, copy it from either view, or select the drawing to open it larger. Find in conversation shows the source of matching diagrams while you search.
 - **Attach a screenshot or workspace file to an answer.** Use **Attach** on a card that accepts a typed answer, or paste or drop an image onto it. The files follow your answer in one message. When the running turn cannot take that message, it goes through the queue. If queueing fails, you can restore it from the conversation’s composer.
 - **Deny an approval and say why.** A command, file change or permission request with Deny offers **Deny with a reason…**. The field opens below the request and above the buttons. Enter denies and sends your reason as your next message. An empty field is plain Deny, and Escape cancels.
 - **One key to the next conversation that needs you.** **⇧⌘U**, or **Next conversation that needs you** in the command palette, opens the next conversation waiting on an approval or a question, then the unread ones, in the sidebar's order, starting after the one you are in. Press it again for the one after. With nothing waiting it says "Nothing needs you right now."

@@ -1673,6 +1673,23 @@ const CATALOGUE_DSH_TURN = [
   { id: 'catalogue-dsh-read', type: 'toolCall', tool: 'read', source: { kind: 'builtin' }, status: 'completed', args: { file_path: '/workspace/README.md' }, result: [{ type: 'text', text: '# Workspace\n\nA small example project.' }] },
 ] as unknown as AgentItem[]
 
+function CatalogueDiagramReading() {
+  const [streaming, setStreaming] = useState(true)
+  const source = '```mermaid\nflowchart LR\nA -->\n```'
+  return (
+    <StoreProvider store={catalogueStore}>
+      <div data-testid="diagram-reading">
+        <Button onClick={() => setStreaming(false)}>Finish reply</Button>
+        <div className="h-64 overflow-auto" data-transcript>
+          <Markdown streaming={streaming} text={source} />
+          <p data-testid="diagram-reading-position">Continue reading</p>
+          <div className="h-64" />
+        </div>
+      </div>
+    </StoreProvider>
+  )
+}
+
 const CodeBoard = () => (
   <div className={styles.stack}>
     <Case label="command, output, and failure">
@@ -1700,6 +1717,26 @@ const CodeBoard = () => (
           <Markdown text={'```mermaid\nflowchart LR\naccTitle: Delivery path\nDraft --> Review --> Publish\n```'} />
         </StoreProvider>
       </div>
+    </Case>
+    <Case label="a reply finishing while you read">
+      <CatalogueDiagramReading />
+    </Case>
+    <Case label="common diagrams">
+      <StoreProvider store={catalogueStore}>
+        {Object.entries({
+          flow: 'flowchart LR; A["Check<br/>Count<br>Limit<br />x < y"]:::step --> B["%%{init:sample}%%"]; classDef step fill:#abc; style B fill:#def; linkStyle 0 stroke:#123; click A "https://example.com"',
+          sequence: 'sequenceDiagram\nparticipant Reader\nparticipant Desk\nNote over Reader,Desk: Read<br/>Review\nReader->>Desk: Open reply\nDesk-->>Reader: Show diagram',
+          class: 'classDiagram\nDocument <|-- Report\nclass Report {\n  +String title\n  +publish()\n}',
+          state: 'stateDiagram-v2\n[*] --> Draft\nDraft --> Ready: Review complete\nReady --> [*]',
+          er: 'erDiagram\nCUSTOMER ||--o{ ORDER : places\nORDER {\n  int id PK\n  string status\n}',
+          gantt: 'gantt\ntitle Release schedule\ndateFormat YYYY-MM-DD\nsection Delivery\nReview :a1, 2026-12-10, 2d\nPublish :after a1, 1d',
+          pie: 'pie showData\ntitle Work breakdown\n"Review" : 3\n"Publish" : 2',
+        }).map(([kind, source]) => (
+          <div key={kind} data-testid={`reply-diagram-${kind}`}>
+            <Markdown text={`\`\`\`mermaid\n${source}\n\`\`\``} />
+          </div>
+        ))}
+      </StoreProvider>
     </Case>
     <Case label="two hunks, including a new file">
       <div className="w-full" data-testid="diff-sample">

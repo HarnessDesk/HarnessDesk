@@ -1117,8 +1117,10 @@ Customize batch-install previews count runtime targets for both skills and MCP s
 
 Completed diagram blocks in replies and Markdown file previews open in **Diagram**
 view. Choose **Code** to read the source, use **Copy** to copy it from either view,
-or select the drawing to open it larger. A diagram still being written appears
-as code. If it cannot be drawn, the source stays visible with a short message.
+or select the drawing to open it larger. Every diagram fence stays in code
+view until the reply finishes. Find in conversation temporarily shows the
+source of matching diagrams. Closing Find brings back your chosen view.
+If a drawing fails, the source stays visible with a short message.
 
 A table in a reply carries the same small copy button a code block has, titled
 **Copy table**, aligned with the table’s right edge. The button stays in view

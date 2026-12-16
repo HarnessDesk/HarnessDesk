@@ -812,6 +812,7 @@ export const Conversation = ({
             onClick={onScrollClick}
             data-transcript
             data-live-transcript
+            data-following-end={pinned ? '' : undefined}
           >
             {session.worktreeWarning && <ReadingMeasure><Banner tone="neutral" compact>{session.worktreeWarning}</Banner></ReadingMeasure>}
             {!hasRealTurn && !lineage && emptyState}
