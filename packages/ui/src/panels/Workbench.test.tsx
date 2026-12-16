@@ -300,6 +300,23 @@ it('closes the adjacent reader on Escape from its focused header button', () => 
   document.removeEventListener('keydown', parentKeydown)
 })
 
+it('opens the writable conversation only when asked to reply from the adjacent reader', () => {
+  const runtime = runtimeId('secondary'), id = sessionId('b'), key = sessionKey(runtime, id)
+  const subject = fixedSubject(emptySnapshot().workbench.main)!
+  const openSession = vi.fn(async () => false)
+  const { store } = rig(undefined, {
+    adjacentSession: { key, subject, loading: false, error: null },
+    sessions: new Map([[key, { id, runtime, cwd: '/work', status: { type: 'idle' }, itemsLoaded: true, turns: [], createdAt: 1, updatedAt: 2 } as Session]]),
+  })
+  Object.assign(store, { openSession })
+  render(store)
+  const reply = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Open to reply')
+  expect(openSession).not.toHaveBeenCalled()
+  expect(reply).toBeDefined()
+  act(() => reply!.click())
+  expect(openSession).toHaveBeenCalledWith(id, { runtime })
+})
+
 it('labels the reader as read only without exposing a missing runtime id', () => {
   const runtime = runtimeId('private-backend-id'), id = sessionId('b'), key = sessionKey(runtime, id)
   const subject = fixedSubject(emptySnapshot().workbench.main)!
@@ -1473,6 +1490,24 @@ it('a page rail floats over the page where the column cannot hold it, by the ses
   // Under the rail line the window floats it however wide its column (#2353).
   expect(railFloatsBeside(FRAME.fold.railFloats - 1, 900)).toBe(true)
   expect(railFloatsBeside(FRAME.fold.railFloats, 900)).toBe(false)
+})
+
+it.each([
+  { kind: 'room', room: 'room-1' },
+  { kind: 'conversation', session: null },
+] as const)('uses in-flow Details for $kind without the sheet breakpoint', view => {
+  const cases = [[1056, false, 'false'], [650, true, 'true']] as const
+  for (const [windowWidth, narrowWindow, stacked] of cases) {
+    const harness = rig(start => ({
+      ...start,
+      main: { ...start.main, root: { kind: 'pane', id: start.main.focused, view } },
+    }), { windowWidth, narrowWindow })
+    act(() => root.render(<StoreProvider store={harness.store}><Workbench sidebar={null} /></StoreProvider>))
+    const shell = container.querySelector<HTMLElement>('[data-slot="fixed-shell"]')!
+    expect(shell.dataset.railOpen).toBe('true')
+    expect(shell.dataset.railFloats).toBe('false')
+    expect(shell.dataset.railStacked).toBe(stacked)
+  }
 })
 
 it('a rail floats wherever docking it would leave the thread under its minimum beside the sidebar actually drawn (#2179)', () => {

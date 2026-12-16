@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { Button, Textarea } from '../design'
 import { asAdditions, asRemovals, drawnWhole, parseDiff, presentDiffLines, splitByFile, type PresentedDiffLine, type WholeFile } from './diff'
 import { scriptedScrollBehavior } from '../lib/scripted-scroll'
-import { ChevronIcon, NoteIcon, PlusIcon, QuoteIcon } from '../components/Icons'
+import { ChevronIcon, NoteIcon, QuoteIcon } from '../components/Icons'
 import styles from './DiffView.module.css'
 import { DiffOptions, useDiffPreferences } from './DiffOptions'
 import { DiffFilesView } from './DiffFilesView'
@@ -135,6 +135,7 @@ export interface DiffViewProps {
     readonly addNote?: (quoted: string, note: string) => void
     /** Adds the note and sends it, with every note kept so far, to the agent now. */
     readonly sendNote?: (quoted: string, note: string) => void
+    readonly sendingNote?: boolean
   }
 }
 
@@ -373,7 +374,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
       {/* One primary, last: sending is the act the note is for. Each label names where the note goes — the agent now, or the notes kept above the diff (K6). */}
       <Button variant="ghost" size="xs" onClick={() => setNoting(null)}>Cancel</Button>
       <Button variant={quote.sendNote ? 'outline' : 'default'} size="xs" disabled={!noting.text.trim()} title={KEEP_NOTE_TITLE} onClick={() => saveNote()}>Add to notes</Button>
-      {quote.sendNote && <Button variant="default" size="xs" disabled={!noting.text.trim()} title={SEND_NOTE_TITLE} onClick={() => saveNote(true)}>Send note to agent</Button>}
+      {quote.sendNote && <Button variant="default" size="xs" disabled={!noting.text.trim() || quote.sendingNote} title={SEND_NOTE_TITLE} onClick={() => saveNote(true)}>Send note to agent</Button>}
     </div>
   ) : null
   const pickEnd = picked === null ? -1 : Math.max(picked.anchor, picked.head)
@@ -491,7 +492,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                           title="Add a note on this line for the agent"
                           onClick={() => noteHere(index)}
                         >
-                          <PlusIcon size={11} />
+                          <NoteIcon size={11} />
                         </Button>
                       </span>
                     )}

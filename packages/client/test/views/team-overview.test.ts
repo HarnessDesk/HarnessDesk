@@ -592,3 +592,17 @@ it('a Seat whose card answered under an ended Run is done, not Working, while it
  // While its Run still runs, a busy Seat is working, as before.
  assert.partialDeepStrictEqual(teamOverview(input({seats:[busy],cards:[done],run:{execution:execution(),startedAt:null}})).seats[0], {state:'working'})
 })
+
+it('a Seat whose card was answered in the turn still finishing is done while its Run runs on, and new work still says Working', () => {
+ // The turn began at 250 and answered card #1 at 280: the Run is already past it, so its last words are not work.
+ const answered = card(1, {state:'done',claim:claim('Alpha'),outcome:'done',updatedAt:280})
+ const busy = seat('Alpha',{session:session('Alpha')})
+ assert.partialDeepStrictEqual(teamOverview(input({seats:[busy],cards:[answered],run:{execution:execution(),startedAt:null}})).seats[0], {state:'idle',done:true})
+ // A host-read seat says the same from its activity's start.
+ const read = seat('Alpha',{activity:{goal:'team',seat:'agent-a:Alpha',role:'builder',card:null,state:'working',doing:null,since:260} as never})
+ assert.partialDeepStrictEqual(teamOverview(input({seats:[read],cards:[answered],run:{execution:execution(),startedAt:null}})).seats[0], {state:'idle',done:true})
+ // A turn that began after the answer (a person's message, say) is new work.
+ assert.partialDeepStrictEqual(teamOverview(input({seats:[busy],cards:[{...answered,updatedAt:240}],run:{execution:execution(),startedAt:null}})).seats[0], {state:'working',done:false})
+ // A Seat still holding a card is working whatever its turn.
+ assert.partialDeepStrictEqual(teamOverview(input({seats:[busy],cards:[answered,card(2,{state:'claimed',claim:claim('Alpha')})],run:{execution:execution(),startedAt:null}})).seats[0], {state:'working'})
+})

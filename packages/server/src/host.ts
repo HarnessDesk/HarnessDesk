@@ -22,7 +22,7 @@ import { gitSteerContext } from './git-gateway/steer-context.js'
 import { leadContextUse, redactGitCommand } from '@harnessdesk/protocol'
 import { leadInbox, leadInboxWaiting } from './lead/inbox.js'
 import { GitSteering, type SteerScope } from './git-gateway/steering.js'
-import { parseGitCommand } from '@harnessdesk/protocol'
+import { mergeBranchFor, parseGitCommand } from '@harnessdesk/protocol'
 import { LeadAutomaticGoals } from './lead/automatic-goals.js'
 import { LeadHandbacks } from './lead/handback.js'
 import { GitGateway } from './git-gateway/index.js'
@@ -270,6 +270,7 @@ import { planOverlay } from './usage/plan-merge.js'
 import { CredentialBroker, plainCipher, type CredentialCipher } from './credentials.js'
 import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
+import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
 import { mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
@@ -2084,6 +2085,11 @@ export class Host {
         } catch { return resolved }
       },
       branchHeadOf: (cwd, branch) => tipOf(cwd, branch),
+      mergeInto: async (goal, attempt) => {
+        const state = this.#goalState(goal)
+        const refs = await gitHistory.refs(await this.#confineGitRoot(state.cwd ?? state.root))
+        return refs ? mergeBranchFor(refs.branch, refs.branches.map((one) => one.name), attempt) : null
+      },
       hasReviewCommit: async (cwd, sha) => {
         try { await this.#frontDoorContext.git(cwd, ['cat-file', '-e', `${sha}^{commit}`]); return true } catch { return false }
       },
@@ -2479,6 +2485,9 @@ export class Host {
       providerOf: (runtime, cwd) => this.#providerOf(runtime, cwd),
       checkoutPath: previewCheckout,
       seatProjectProblem: (root, cwd, isolate, commits) => this.#teamSeatProjectProblem(root, cwd, isolate, commits === true),
+      checkoutBranch: async (cwd) => {
+        try { const revision = await revisionOf(await realpath(cwd)); return revision ? revision.branch : undefined } catch { return undefined }
+      },
       pluginToolsProblem: async (runtimeName, root, lane) => {
         const runtime = this.#runtimes.get(runtimeId(runtimeName))
         if (!runtime || !runtime.info.capabilities.pluginTools) return null

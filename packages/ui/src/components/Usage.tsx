@@ -9,6 +9,7 @@ import { useSnapshot, useStore } from '../state/context'
 import { HostTimeProvider } from '../state/host-time-context'
 import { Page, PageOptions, PageOptionsMenus, PageExplanation, EmptyState, Section } from '../design'
 import { DashboardBar } from '../panels/dashboard-bar'
+import { NoticeStripOutlet } from './Notices'
 import { useDestinationPage } from '../panels/destination-page'
 import {
   DEFAULT_RANGE,
@@ -278,9 +279,9 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
       read={readNote}
       action={{ label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, run: () => void refresh() }} />
-    <DashboardBar view={view} attention={lowCount} changeView={onView}
-      pending={refreshing || !hostTime || reports.some(report => describeHostReport(report, hostTime).stale)} />
+    <DashboardBar view={view} attention={lowCount} changeView={onView} />
     <PageExplanation>{blurb ? `${HISTORY_SCOPE} ${blurb}` : HISTORY_SCOPE}</PageExplanation>
+    <NoticeStripOutlet host={active} area="main" placement="page" />
           {view === 'overview' && (
             <OverviewView
               historyProblem={periodRead?.value === null ? unreadHistory : undefined}

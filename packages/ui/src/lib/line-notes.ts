@@ -22,13 +22,16 @@ export const composeLineNotes = (notes: readonly LineNote[]): string => {
 
 const none: readonly LineNote[] = []
 const lists = new Map<string, readonly LineNote[]>()
+const sending = new Set<string>()
 const listeners = new Set<() => void>()
 let next = 1
+
+const publish = (): void => { for (const listener of listeners) listener() }
 
 const set = (key: string, notes: readonly LineNote[]): void => {
   if (notes.length === 0) lists.delete(key)
   else lists.set(key, notes)
-  for (const listener of listeners) listener()
+  publish()
 }
 
 export const lineNotes = {
@@ -39,9 +42,30 @@ export const lineNotes = {
   },
   remove: (key: string, id: number): void => set(key, lineNotes.of(key).filter(one => one.id !== id)),
   clear: (key: string): void => set(key, none),
+  beginSend: (key: string): boolean => {
+    if (sending.has(key)) return false
+    sending.add(key)
+    publish()
+    return true
+  },
+  finishSend: (key: string, sent: readonly LineNote[]): void => {
+    sending.delete(key)
+    const ids = new Set(sent.map(note => note.id))
+    set(key, lineNotes.of(key).filter(note => !ids.has(note.id)))
+  },
+}
+
+const subscribe = (listener: () => void): (() => void) => {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
 }
 
 export const useLineNotes = (key: string | null): readonly LineNote[] => useSyncExternalStore(
-  listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
+  subscribe,
   () => lineNotes.of(key),
+)
+
+export const useSendingLineNotes = (key: string | null): boolean => useSyncExternalStore(
+  subscribe,
+  () => key !== null && sending.has(key),
 )

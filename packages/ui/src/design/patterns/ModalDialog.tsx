@@ -268,10 +268,15 @@ export const Dialog = ({
       <DialogContent
         ref={surface}
         /* The first field when there is one, so a dialog that asks for a
-           name is ready for it; otherwise the surface, so Escape reaches it
-           and a reader lands inside. The surface wears no ring (the
-           primitive's `SURFACE_FOCUS`), whatever opened it. */
-        initialFocus={() => surface.current?.querySelector<HTMLElement>(`[data-slot="modal-dialog-body"] :is(${FIELD})`) ?? surface.current}
+           name is ready for it; else a list of answers' one Tab stop, so a
+           dialog that asks for a choice opens onto it (an attempt chooser's
+           rows were past the first Tab, UX round 12-15); otherwise the
+           surface, so Escape reaches it and a reader lands inside. The
+           surface wears no ring (the primitive's `SURFACE_FOCUS`), whatever
+           opened it. */
+        initialFocus={() => surface.current?.querySelector<HTMLElement>(`[data-slot="modal-dialog-body"] :is(${FIELD})`)
+          ?? surface.current?.querySelector<HTMLElement>('[data-slot="modal-dialog-body"] [role="radiogroup"] [role="radio"][tabindex="0"]:not(:disabled)')
+          ?? surface.current}
         showCloseButton={false}
         finalFocus={finalFocus}
         aria-label={title}

@@ -102,7 +102,7 @@ const VARIANTS = {
   secondary:
     'bg-(--hd-btn-fill) text-(--hd-foreground) hover:bg-(--hd-hover) aria-expanded:bg-(--hd-hover) [[data-slot=dialog-footer]:has([data-filled])_&]:bg-transparent [[data-slot=dialog-footer]:has([data-filled])_&]:text-(--hd-secondary-foreground) [[data-slot=dialog-footer]:has([data-filled])_&]:hover:bg-(--hd-hover) [[data-slot=dialog-footer]:has([data-filled])_&]:hover:text-(--hd-foreground)',
   ghost:
-    'hover:bg-(--hd-hover) hover:text-(--hd-foreground) data-[refused]:opacity-45 aria-expanded:bg-(--hd-hover) aria-expanded:text-(--hd-foreground) data-[disclosure]:aria-expanded:not-hover:bg-transparent data-[swatch]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-border-strong)]',
+    'hover:bg-(--hd-hover) hover:text-(--hd-foreground) data-[refused]:opacity-45 aria-expanded:bg-(--hd-hover) aria-expanded:text-(--hd-foreground) data-[disclosure]:aria-expanded:not-hover:bg-transparent',
   /* A control that floats over content needs its own ground so its edge
      does not disappear into whatever happens to scroll beneath it. */
   floating:
@@ -228,6 +228,10 @@ const boxedVariants = cva(
            the base's transparent one would set its words a pixel in from the
            text it sits beside. */
         'inline-link': 'h-auto whitespace-normal border-0 px-0 py-(--hd-space-2) -my-(--hd-space-2)',
+        /* What opens the rest of a form in place: `sm`'s box, pulled back by
+           the inset it adds, so its mark stays on the edge of the fields under
+           it and the hover fill still has room around the words. */
+        fold: `-ms-(--hd-btn-padding-inline-sm) h-(--hd-btn-h-sm) ${SMALL_BOX}`,
         /* A row of a hand-windowed table: fixed to the pitch the list's own
            arithmetic assumes (`--hd-table-row-h`), with only the right inset
            a table row keeps clear of its own scrollbar. Distinct from `row`
@@ -419,8 +423,10 @@ const Button = ({
       !hoverFill && 'hover:bg-transparent',
       edgePlate && 'h-full w-full -mx-(--hd-space-2) px-(--hd-space-2) items-start justify-start text-left whitespace-normal',
       quietHover && 'not-data-[trouble]:hover:text-(--hd-secondary-foreground)',
+      'data-[swatch]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-border-strong)]',
       swatch !== undefined && 'bg-(--swatch) bg-clip-border hover:bg-(--swatch)',
       edgeSize && (edge === 'end' ? 'me-(--edge-pull)' : 'ms-(--edge-pull)'),
+      textEdge === 'start' && size === 'row' && 'ps-0',
       textEdge === 'start' && size === 'sm' && (bordered ? 'ms-[calc(-1*(var(--hd-btn-padding-inline-sm)+1px))]' : 'ms-[calc(-1*var(--hd-btn-padding-inline-sm))]'),
     )}
     style={

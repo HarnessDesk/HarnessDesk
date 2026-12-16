@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
-import { runtimeId, type LedgerDay,
+import { runtimeId, type LedgerAccounting, type LedgerDay,
   type LedgerHour,
   type LedgerQuery,
   type LedgerReport,
@@ -1130,6 +1130,8 @@ export class Ledger {
     // be withheld the same way a mixed group's is — a window scanning one
     // turn-known agent and one that is not must not read as a real total.
     const allRuntimes = new Set<string>()
+    let hasAccounting = false
+    let hasTurnOnlyRows = false
     interface Group {
       label: string
       /** Distinct paths behind one basename, so a collision can be told apart. */
@@ -1145,12 +1147,19 @@ export class Ledger {
       reasoning: number
       requests: number
       turns: number
+      hasAccounting: boolean
+      hasTurnOnlyRows: boolean
     }
     const groups = new Map<string, Group>()
     const daily = new Map<string, LedgerDay>()
 
     for (const row of rows) {
       const cost = this.#price(row)
+      // Both the corpus scanners and the desk can record a turn without a
+      // usage reading. A recorded request can carry zero tokens and is still known.
+      const turnOnly = (row.turns ?? 0) > 0 && row.requests === 0 && cost.tokens === 0 && row.vendorCost == null
+      hasAccounting ||= !turnOnly
+      hasTurnOnlyRows ||= turnOnly
       totalCost += cost.cost
       totalTokens += cost.tokens
       priced += cost.priced
@@ -1189,6 +1198,8 @@ export class Ledger {
         reasoning: 0,
         requests: 0,
         turns: 0,
+        hasAccounting: false,
+        hasTurnOnlyRows: false,
       }
       group.cost += cost.cost
       group.tokens += cost.tokens
@@ -1201,34 +1212,29 @@ export class Ledger {
       group.reasoning += row.reasoning
       group.requests += row.requests
       group.turns += row.turns ?? 0
+      group.hasAccounting ||= !turnOnly
+      group.hasTurnOnlyRows ||= turnOnly
       groups.set(key, group)
 
       const dayKey = `${row.day}:${row.runtime}`
-      const bucket = daily.get(dayKey) ?? {
-        day: row.day,
-        runtime: runtimeId(row.runtime),
-        cost: 0,
-        tokens: 0,
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        reasoning: 0,
-        requests: 0,
-        turns: 0,
-      }
-      const dayTurns = (bucket.turns ?? 0) + (row.turns ?? 0)
+      const bucket = daily.get(dayKey)
+      const accounting = accountingOf(!turnOnly || (bucket !== undefined && bucket.accounting !== 'unreported'),
+        turnOnly || bucket?.accounting !== undefined)
+      const dayTurns = (bucket?.turns ?? 0) + (row.turns ?? 0)
       daily.set(dayKey, {
         day: row.day,
         runtime: runtimeId(row.runtime),
-        cost: bucket.cost + cost.cost,
-        tokens: bucket.tokens + cost.tokens,
-        input: (bucket.input ?? 0) + row.input,
-        output: (bucket.output ?? 0) + row.output,
-        cacheRead: (bucket.cacheRead ?? 0) + row.cacheRead,
-        cacheWrite: (bucket.cacheWrite ?? 0) + row.cacheWrite,
-        reasoning: (bucket.reasoning ?? 0) + row.reasoning,
-        requests: (bucket.requests ?? 0) + row.requests,
+        cost: (bucket?.cost ?? 0) + cost.cost,
+        tokens: (bucket?.tokens ?? 0) + cost.tokens,
+        ...(accounting ? { accounting } : {}),
+        ...(accounting !== 'unreported' ? {
+          input: (bucket?.input ?? 0) + row.input,
+          output: (bucket?.output ?? 0) + row.output,
+          cacheRead: (bucket?.cacheRead ?? 0) + row.cacheRead,
+          cacheWrite: (bucket?.cacheWrite ?? 0) + row.cacheWrite,
+          reasoning: (bucket?.reasoning ?? 0) + row.reasoning,
+          requests: (bucket?.requests ?? 0) + row.requests,
+        } : {}),
         ...(this.#turnKnown(row.runtime) ? { turns: dayTurns } : {}),
       })
     }
@@ -1257,7 +1263,7 @@ export class Ledger {
       estimated: 0,
       daysCovered: this.#store.daysCovered(from, request.runtime),
       coveredDays: [...new Set([...daily.values()].map(row => row.day))].sort((a, b) => a - b),
-      scannedDays: this.#scannedDays(from, rowDays(daily.values()), request.runtime),
+      scannedDays: this.#scannedDays(from, rowDays([...daily.values()].filter(day => day.accounting !== 'unreported')), request.runtime),
       daysRequested: days,
       earliestDay: this.#store.earliestDay(request.runtime),
       turnsKnownFor: [...allRuntimes]
@@ -1278,6 +1284,7 @@ export class Ledger {
     const ordered: LedgerRow[] = [...groups.entries()]
       .map(([key, group]) => {
         const turnsKnown = this.#turnsIfKnown(group.runtimes, group.turns)
+        const accounting = accountingOf(group.hasAccounting, group.hasTurnOnlyRows)
         return {
           key,
           label: group.label,
@@ -1289,28 +1296,33 @@ export class Ledger {
               : group.runtimes.size === 1
                 ? runtimeId([...group.runtimes][0] as string)
                 : null,
-          tokens: group.tokens,
-          cost: anyPriced ? group.cost : null,
+          tokens: group.hasAccounting ? group.tokens : null,
+          cost: anyPriced && group.hasAccounting ? group.cost : null,
           hasUnpriced: group.unpriced,
-          input: group.input,
-          output: group.output,
-          cacheRead: group.cacheRead,
-          cacheWrite: group.cacheWrite,
-          reasoning: group.reasoning,
-          requests: group.requests,
+          ...(accounting ? { accounting } : {}),
+          ...(group.hasAccounting ? {
+            input: group.input,
+            output: group.output,
+            cacheRead: group.cacheRead,
+            cacheWrite: group.cacheWrite,
+            reasoning: group.reasoning,
+            requests: group.requests,
+          } : {}),
           ...(turnsKnown !== undefined ? { turns: turnsKnown } : {}),
         }
       })
       .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || (b.tokens ?? 0) - (a.tokens ?? 0))
 
     const totalTurnsKnown = this.#turnsIfKnown(allRuntimes, totals.turns)
+    const accounting = accountingOf(hasAccounting, hasTurnOnlyRows)
     const scannedAt = Number(this.#store.meta('scannedAt') ?? '')
     const windowRead = this.#progress.running && this.#readThrough !== null && this.#readThrough < from
     return {
       days,
       currency: 'USD',
       totalCost: anyPriced ? totalCost : null,
-      totalTokens,
+      totalTokens: accounting === 'unreported' ? null : totalTokens,
+      ...(accounting ? { accounting } : {}),
       // List price, the agents' own figures, or both. A request that could
       // not be priced either way is a hole in the coverage, not a third kind
       // of source, and the counts below are where that is said.
@@ -1333,6 +1345,9 @@ export class Ledger {
     }
   }
 }
+
+const accountingOf = (reported: boolean, turnOnly: boolean): LedgerAccounting | undefined =>
+  turnOnly ? (reported ? 'partial' : 'unreported') : undefined
 
 /** The last path segment is what a person calls a project. */
 /** Which runtimes have rows on each date. */

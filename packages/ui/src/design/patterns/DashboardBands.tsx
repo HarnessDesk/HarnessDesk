@@ -56,7 +56,7 @@ export const DashboardTable = ({ kind, compact = false, children }: { readonly k
  * project open in the window says so in a chip on the name's line, since it leads out of rank. */
 export const DashboardProjectName = ({ name, parent, path, open, controls, toggle, current = false }: {
   name: string; parent?: string; path: string; open: boolean; controls?: string; toggle: () => void; current?: boolean
-}) => <Button variant="ghost" size="content-min" bordered={false} className="w-full min-w-0 justify-start gap-(--hd-space-2) text-start"
+}) => <Button variant="ghost" size="content-min" bordered={false} className="w-full min-w-0 items-baseline justify-start gap-(--hd-space-2) text-start"
   title={path} aria-label={parent ? `${parent}/${name}` : name} aria-expanded={open} aria-controls={controls} onClick={toggle}>
   <DisclosureChevron open={open} size="sm" />
   <span className={styles.projectIdentity}>{current
@@ -77,12 +77,12 @@ export const DashboardPlanReading = ({ meter, value, estimate }: { readonly mete
 export const DashboardAgentReading = ({ mark, name, value }: { readonly mark?: ReactNode; readonly name: ReactNode; readonly value: ReactNode }) => <span className={styles.agentReading}>{mark}<Text role="row">{name}</Text><Text role="meta">{value}</Text></span>
 /** A figure with the word that says what kind of figure it is ("so far"), on its own line. */
 const QualifiedFigure = ({ value, qualifier }: { readonly value: ReactNode; readonly qualifier: ReactNode }) =>
-  <span className={styles.inlineFigure}><Text role="metric">{value}</Text><Text role="meta">{qualifier}</Text></span>
+  <span className={styles.inlineFigure}><span>{value}</span><Text role="meta">{qualifier}</Text></span>
 /** Periods and heatmap facts compose the canonical numeric tiles. */
 export const DashboardStats = ({ facts }: { readonly facts: readonly { readonly id: string; readonly label: ReactNode; readonly value: ReactNode; readonly qualifier?: ReactNode; readonly caption?: ReactNode; readonly trend?: ReactNode }[] }) =>
   <StatRow>{facts.map(fact => <Stat key={fact.id} variant="plain" label={fact.label} value={fact.qualifier == null
     ? <Text as="div" role="metric">{fact.value}</Text>
-    : <QualifiedFigure value={fact.value} qualifier={fact.qualifier} />}
+    : <QualifiedFigure value={<Text role="metric">{fact.value}</Text>} qualifier={fact.qualifier} />}
     caption={fact.caption} trend={fact.trend} />)}</StatRow>
 export const DashboardBurn = ({ readings, plot }: { readonly readings: ReactNode; readonly plot: ReactNode }) => <div className={styles.burn}><div>{readings}</div><div>{plot}</div></div>
 /** A borrowed reading's activity summary belongs to that account, in one band. */
@@ -92,11 +92,12 @@ export const DashboardAccountActivity = ({ label, readings }: { readonly label: 
 export const DashboardOverviewStats = ({ paid, measures }: {
   readonly paid: { readonly value: ReactNode; readonly caption?: ReactNode }
   /** `qualifier` marks a figure that is not the whole yet ("so far"), beside it, so a partial sum never reads as the total. */
-  readonly measures: readonly { readonly id: string; readonly label: string; readonly value: ReactNode; readonly qualifier?: ReactNode; readonly caption?: ReactNode; readonly trend?: ReactNode; readonly title: string; readonly selected: boolean; readonly run: () => void }[]
+  readonly measures: readonly { readonly id: string; readonly label: string; readonly value: ReactNode; readonly qualifier?: ReactNode; readonly caption?: ReactNode; readonly captionParts?: readonly string[]; readonly trend?: ReactNode; readonly title: string; readonly selected: boolean; readonly run: () => void }[]
 }) => <div aria-label="What it cost, in brief">
-  <StatRow><Stat variant="plain" label={<span className={styles.figureLabel}>Paid</span>} value={paid.value} caption={paid.caption} />
-    {measures.map(item => <Button key={item.id} size="content" edgePlate variant="quiet" bordered={false} title={item.title} aria-pressed={item.selected} onClick={item.run}>
-      <Stat variant="plain" label={<span className={styles.figureLabel}>{item.label}</span>} value={item.qualifier == null ? item.value : <QualifiedFigure value={item.value} qualifier={item.qualifier} />} caption={item.caption} trend={item.trend} />
+  <StatRow><Stat variant="plain" inset="dense" label={<span className={styles.figureLabel}>Paid</span>} value={paid.value} caption={paid.caption} />
+    {measures.map(item => <Button key={item.id} size="content" variant="quiet" bordered={false}
+      className="w-full min-w-0 items-start justify-start text-left" title={item.title} aria-pressed={item.selected} onClick={item.run}>
+      <Stat variant="plain" inset="dense" label={<span className={styles.figureLabel}>{item.label}</span>} value={item.qualifier == null ? item.value : <QualifiedFigure value={item.value} qualifier={item.qualifier} />} caption={item.caption} captionParts={item.captionParts} trend={item.trend} />
     </Button>)}
   </StatRow>
 </div>

@@ -25,6 +25,7 @@ import { asRecord, seatSpec, seatWritesCompactly } from '../flow.js'
 import { parseFlowPolicy, serializeFlowPolicy } from '../flow-policy.js'
 import { AGAIN_TITLE, parseTriggers } from '../intake/definition.js'
 import { replaceAgentLine } from './agent-line.js'
+import { patchFlowSource } from './flow-patch.js'
 
 /**
  * The authoring model: how a person's edit becomes bytes of a file each
@@ -309,7 +310,30 @@ export class ShapeUnreadable extends Error {
   }
 }
 
-export function writeShape(policy: FlowPolicy): string {
+/**
+ * `over` is the file the shape came from. Its own order, quoting and comments
+ * are kept wherever the shape still says the same thing, and the result is
+ * held to the same read-back; when it cannot be, the normalized file stands.
+ */
+export function writeShape(policy: FlowPolicy, over?: string): string {
+  const text = normalShape(policy)
+  if (!over?.trim()) return text
+  const base = parseFlowPolicy(over)
+  if (!base.document || base.document.format !== 'agents' || base.problems.some((one) => one.level === 'error')) return text
+  try {
+    const patched = patchFlowSource(over, serializeFlowPolicy(base.document.flow), text)
+    if (patched === null) return text
+    const back = parseFlowPolicy(patched)
+    return back.document?.format === 'agents' && !back.problems.some((one) => one.level === 'error') && sameShape(back.document.flow, policy) ? patched : text
+  } catch {
+    return text
+  }
+}
+
+const sameShape = (read: FlowPolicy, asked: FlowPolicy): boolean =>
+  canonical({ ...read, budget: read.budget ?? DEFAULT_FLOW_BUDGET }) === canonical({ ...asked, budget: asked.budget ?? DEFAULT_FLOW_BUDGET })
+
+function normalShape(policy: FlowPolicy): string {
   const text = serializeFlowPolicy(policy)
   const parsed = parseFlowPolicy(text)
   if (!parsed.document || parsed.document.format !== 'agents') {

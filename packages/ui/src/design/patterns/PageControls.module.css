@@ -1,4 +1,19 @@
-.keys { display: inline-flex; gap: var(--hd-space-1); flex-wrap: wrap; }
+.keys {
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: var(--hd-space-1);
+  flex-wrap: wrap;
+}
+.keys > [data-slot='keycap'] {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: var(--hd-space-6);
+  min-block-size: var(--hd-space-6);
+  font-family: var(--hd-font-code);
+  font-size: var(--hd-text-sm);
+  line-height: var(--hd-line-sm);
+  white-space: nowrap;
+}
 /* Inline buttons pad their hit target beyond the line box. Keep that target
    inside the paragraph without clipping it or shrinking the control. */
 .explanation:has([data-slot='button']) { padding-block: var(--hd-space-2); }

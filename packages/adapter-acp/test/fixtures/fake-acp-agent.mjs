@@ -274,6 +274,9 @@ const declaredOptionsOf = (state) => [
     type: 'select',
     currentValue: state.modelId,
     options: [
+      ...(process.env.FAKE_ACP_MODEL_ALIAS === '1'
+        ? [{ value: 'default', name: 'Large', _meta: { harnessdesk: { aliasOf: 'large' } } }]
+        : []),
       { value: 'small', name: 'Small' },
       {
         value: 'large',

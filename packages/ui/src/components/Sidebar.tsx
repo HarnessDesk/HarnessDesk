@@ -193,7 +193,7 @@ export const Sidebar = ({
           opens the same no-folder draft ⌘N and the palette do. */}
       <LeftColumnRow label="New session" icon={<PlusIcon size={16} />}
         disabled={!ready} title={snapshot.workspace ? 'Start a session here' : 'Start a session with no folder'} onClick={() => store.newProjectDraft()}
-        menu={{ icons: 'all', label: 'More ways to start', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (workspace) void store.refreshWorkspaceGit(workspace.path) } },
+        menu={{ icons: 'all', label: 'More ways to start', panelWidth: 'fixed', onOpenChange: open => { if (open) { void store.loadWorktrees(); if (workspace) void store.refreshWorkspaceGit(workspace.path) } },
           content: close => <WorktreeItems close={close} onBrowseFolders={onBrowseFolders} onChoose={root => { store.returnToWork(); setTeamRoot(root) }} /> }} />
       {collaboration ? snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} /> : destinations}
       {collaboration && <DisclosureDivider label="Page navigation" defaultOpen>
@@ -231,7 +231,7 @@ export const Sidebar = ({
     {teamRoot && <FrontDoor context={{ kind: 'project', root: teamRoot }} onClose={() => setTeamRoot(null)} onStarted={execution => { store.openGoal(execution.goal); setTeamRoot(null) }} />}
   <LeftColumn active={active} top={<>{top}{(layout === 'standard' || !explorerShown) && brand}</>} head={<LeftColumnModeHead hidden={Boolean(settings) || explorerShown}>{sessionsHead}</LeftColumnModeHead>}
     body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}{settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}</>}
-    footer={<><Slot name="sidebar.panel" />{!settings && <SidebarNotices />}<SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs}
+    footer={<><Slot name="sidebar.panel" />{!settings && <SidebarNotices />}<SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs} failures={waiting.failures}
       onOpen={id => store.markInboxRead(id)} onMarkAllRead={() => store.markInboxRead(null)}
       onClear={() => store.clearInbox()} />}
       onOpenSettings={onOpenSettings}

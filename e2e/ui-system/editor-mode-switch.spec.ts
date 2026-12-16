@@ -51,7 +51,7 @@ for (const theme of ['light', 'dark'] as const) {
       const palette = page.getByRole('dialog', { name: 'Command palette' })
       const action = label === 'Teams' ? 'Show Teams' : label
       await palette.locator('input').fill(action)
-      await palette.getByRole('option').filter({ has: page.getByText(action, { exact: true }) }).click()
+      await palette.getByRole('option').filter({ has: page.getByText(action, { exact: true }) }).first().click()
       const editor = top.getByRole('button', { name: 'Editor mode', exact: true })
       await expect(editor).toBeDisabled()
       await expect(editor).toHaveAttribute('title', "Editor mode opens a conversation's files")

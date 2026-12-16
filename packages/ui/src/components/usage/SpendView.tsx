@@ -53,6 +53,8 @@ export const SpendView = ({
   const counting = ledgerCountedSoFar(ledger, scan)
   const soFar = counting ? 'so far' : undefined
   const progress = counting ? countingProgress(scan) ?? 'Still counting' : null
+  const accounting = ledger?.accounting
+  const usageCaption = accounting === 'partial' ? 'Known subtotal' : undefined
   return <>
     <Spend
       ledger={ledger}
@@ -72,12 +74,13 @@ export const SpendView = ({
       detailFacts={<DashboardStats facts={[
         { id: 'cost', label: COST_LABEL[ledger?.provenance ?? 'unknown'] ?? 'Usage cost', value: ledger?.totalCost == null ? '—' : formatMoney(ledger.totalCost, ledger.currency),
           ...(ledger?.totalCost == null ? {} : { qualifier: soFar }),
-          caption: progress ?? (ledger && (ledger.totalCost === null ? 'No known cost' : coverage?.unpriced ? 'Known subtotal' : ledger.currency)) },
+          caption: progress ?? (ledger && (ledger.totalCost === null ? 'No known cost' : coverage?.unpriced || usageCaption ? 'Known subtotal' : ledger.currency)) },
         { id: 'priced', label: ledger?.provenance === 'vendorMetered' ? 'Requests with reported cost' : 'Requests with known cost',
-          value: coverage && requests !== null ? `${coverage.priced.toLocaleString()} / ${requests.toLocaleString()}` : '—',
-          ...(coverage && requests !== null ? { qualifier: soFar } : {}) },
-        { id: 'tokens', label: 'Recorded tokens', value: ledger?.totalTokens != null ? formatTokens(ledger.totalTokens) : '—',
-          ...(ledger?.totalTokens != null ? { qualifier: soFar } : {}) },
+          value: accounting === 'unreported' ? 'Not reported' : coverage && requests !== null ? `${coverage.priced.toLocaleString()} / ${requests.toLocaleString()}` : '—',
+          caption: usageCaption,
+          ...(coverage && requests !== null && accounting !== 'unreported' ? { qualifier: soFar } : {}) },
+        { id: 'tokens', label: 'Recorded tokens', value: accounting === 'unreported' ? 'Not reported' : ledger?.totalTokens != null ? formatTokens(ledger.totalTokens) : '—',
+          caption: usageCaption, ...(ledger?.totalTokens != null ? { qualifier: soFar } : {}) },
       ]} />}
     />
 

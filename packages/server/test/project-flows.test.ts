@@ -79,8 +79,8 @@ test('Write and review grants editing and reviews commits before the person appr
     ['reviewer', 0, 'code-reviewer', 'read'],
   ])
   assert.deepEqual(flow.rules.find(rule => rule.id === 'review-it')?.when, { every: ['committed'] })
-  assert.equal(flow.rules.find(rule => rule.id === 'hand-to-the-person')?.then.title, 'Approve publishing the reviewed change')
-  assert.match(flow.seed.detail!, /Do not push or open a pull request/)
+  assert.equal(flow.rules.find(rule => rule.id === 'hand-to-the-person')?.then.title, 'Merge the reviewed change into {{merge.into}}')
+  assert.match(flow.seed.detail!, /Do not create or switch branches, push, or open a pull request/)
 })
 
 test('Side by side gives each card of one round its own isolated implementer seat', async () => {

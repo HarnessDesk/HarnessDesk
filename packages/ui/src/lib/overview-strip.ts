@@ -50,7 +50,7 @@ export const cacheHitRate = (
 }
 
 /**
- * "68% input · 27% output · 5% cache" — the Tokens cell's split caption,
+ * "68% input · 27% output · 5% cached" — the Tokens cell's split caption,
  * covering the same `tokens` total the figure shows: `input + output +
  * cacheRead + cacheWrite`. Cache is folded in explicitly — as its own
  * share, not silently absorbed into "input" or left out of the percentages —
@@ -70,7 +70,7 @@ export const tokenSplitCaption = (
   if (whole <= 0) return null
   const share = (part: number): string => percentWords((part / whole) * 100)
   return cache > 0
-    ? `${share(totals.input)} input · ${share(totals.output)} output · ${share(cache)} cache`
+    ? `${share(totals.input)} input · ${share(totals.output)} output · ${share(cache)} cached`
     : `${share(totals.input)} input · ${share(totals.output)} output`
 }
 

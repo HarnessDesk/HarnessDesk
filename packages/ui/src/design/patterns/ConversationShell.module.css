@@ -22,3 +22,5 @@
   pointer-events: none;
 }
 .dock > * { pointer-events: auto; }
+
+.dockLead { display: flex; justify-content: center; padding-block-end: var(--hd-space-2); }

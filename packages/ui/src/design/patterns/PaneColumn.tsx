@@ -164,8 +164,8 @@ export const useComposerHeightVar = (root: RefObject<HTMLElement | null>): RefCa
 }
 
 /** A notice in the transcript or composer follows the same capped reading measure. */
-export const ReadingMeasure = ({ style, ...props }: ComponentProps<'div'>) => <div
+export const ReadingMeasure = ({ align = 'center', style, ...props }: ComponentProps<'div'> & { align?: 'center' | 'start' }) => <div
   data-slot="reading-measure"
-  style={{ width: '100%', maxWidth: 'var(--hd-column)', marginInline: 'auto', ...style }}
+  style={{ width: '100%', maxWidth: 'var(--hd-column)', marginInline: align === 'start' ? '0' : 'auto', ...style }}
   {...props}
 />

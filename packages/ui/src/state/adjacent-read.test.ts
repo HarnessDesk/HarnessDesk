@@ -39,7 +39,7 @@ it('accepts only observed intermediate streaming values', () => {
 it('accepts observed intermediate index replacements but refuses an unobserved value', () => {
   const changes = new AdjacentReadChanges(), first = session('text', 'A'), middle = session('text', 'B'), last = session('text', 'C')
   changes.observeIndex(first, middle); changes.observeIndex(middle, last)
-  expect(changes.forResume().applyIndex(middle).title).toBe('C')
+  expect(changes.applyIndex(middle).title).toBe('C')
   expect(() => changes.applyIndex(session('text', 'D'))).toThrow(/changed.*Retry/i)
 })
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type {
   Library,
@@ -78,6 +78,12 @@ export type LibraryFlow =
   | { readonly type: 'resolve'; readonly entry: LibraryEntry }
   | { readonly type: 'plan'; readonly title: string; readonly intents: readonly LibraryIntent[] }
 
+export const removeSkillCopy = (name: string, path: string): LibraryFlow => ({
+  type: 'plan',
+  title: `Remove a copy of ${name}`,
+  intents: [{ kind: 'removeCopy', name, path }],
+})
+
 /**
  * The copy an install reads from: loadable, and preferably one some agent
  * actually loads — a stranded copy can still be the source when it is the
@@ -102,10 +108,10 @@ const RUNNABLE = new Set(['create', 'update', 'replace', 'remove'])
 /** What one planned operation says it will do, in one sentence. */
 const verbOf = (op: LibraryPlannedOp, columns: readonly LibraryColumn[]): string => {
   const target = columns.find((one) => one.id === op.targetRuntime)?.label
-  const where = target ?? op.targetPath
+  const where = target ? `for ${target}` : 'at this path'
   switch (op.action) {
     case 'create':
-      return `New for ${where}`
+      return `New ${where}`
     case 'update':
       return target ? `Update the copy ${target} reads` : 'Update the copy'
     // The path used to be inside these sentences and is now beside them, in
@@ -165,7 +171,6 @@ export const PlanDialog = ({
   intents,
   columns,
   cwd,
-  home,
   onClose,
   onApplied,
 }: {
@@ -173,8 +178,6 @@ export const PlanDialog = ({
   intents: readonly LibraryIntent[]
   columns: readonly LibraryColumn[]
   cwd?: string | undefined
-  /** The host's home, so every path here prints the way it is written. */
-  home?: string | undefined
   onClose: () => void
   onApplied: () => void
 }) => {
@@ -186,6 +189,10 @@ export const PlanDialog = ({
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<readonly LibraryOpResult[] | null>(null)
+  const closeResult = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (results) closeResult.current?.focus({ preventScroll: true })
+  }, [results])
 
   useEffect(() => {
     if (!active) return
@@ -243,6 +250,9 @@ export const PlanDialog = ({
   const resultOf = (id: string) => results?.find((one) => one.id === id)
   const done = results?.filter((one) => one.outcome === 'done').length ?? 0
   const failedCount = results?.filter((one) => one.outcome === 'failed').length ?? 0
+  const installedFor = columns.filter(column => plan?.ops.some(op =>
+    op.kind === 'skill' && op.action === 'create' && op.targetRuntime === column.id && resultOf(op.id)?.outcome === 'done'))
+    .map(column => column.label)
 
   return (
     <Dialog
@@ -270,7 +280,7 @@ export const PlanDialog = ({
             {results.length - done - failedCount> 0
               ? `, ${results.length - done - failedCount} skipped`
               : ''}
-            .
+            .{installedFor.length > 0 && ` Installed for ${installedFor.join(', ')}.`}
           </Text>
         ) : plan ? (
           <Text as="p" role="muted">
@@ -282,7 +292,7 @@ export const PlanDialog = ({
       }
       footer={
         results ? (
-          <Button variant="default" onClick={onClose}>
+          <Button ref={closeResult} variant="default" onClick={onClose}>
             Close
           </Button>
         ) : (
@@ -324,8 +334,9 @@ export const PlanDialog = ({
                   disabled={!expandable}
                >
                   <Row title={op.name} mark={<Mark op={op} {...(result ? { result } : {})} />}
-                    desc={<Text role="meta" {...(op.action === 'refuse' ? { tone: 'warning' as const } : {})} title={verbOf(op, columns)}>{verbOf(op, columns)}</Text>}
-                    control={<>{op.targetPath && <CodeText as="code" title={op.targetPath}>{shortPath(op.targetPath, home)}</CodeText>}{expandable && <DisclosureChevron open={open.has(op.id)} />}</>} />
+                    desc={<><Text role="meta" {...(op.action === 'refuse' ? { tone: 'warning' as const } : {})}>{verbOf(op, columns)}</Text>
+                      {op.targetPath && <CodeText as="code" block wrap>{op.targetPath}</CodeText>}</>}
+                    control={expandable ? <DisclosureChevron open={open.has(op.id)} /> : undefined} />
                 </Button>
                 {op.replaceBundle && op.reason && <Note>{op.reason}</Note>}
                 {op.files && <LibraryFiles op={op} />}
@@ -825,7 +836,6 @@ export const LibraryFlows = ({
         intents={flow.intents}
         columns={columns}
         cwd={cwd}
-        home={library?.home}
         onClose={() => setFlow(null)}
         onApplied={onApplied}
       />

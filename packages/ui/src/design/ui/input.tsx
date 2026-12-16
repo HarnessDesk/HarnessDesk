@@ -2,6 +2,7 @@ import type * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
+import { selectAllOnKey } from './select-all'
 
 /*
  * Vendored from shadcn/ui (input); height from the app's measure token.
@@ -54,7 +55,7 @@ type InputProps = Omit<React.ComponentProps<'input'>, 'size'> & {
   measure?: NonNullable<InputVariants['measure']>
 }
 
-const Input = ({ className, type, hidden, variant = 'default', controlSize = 'default', measure = 'auto', ...props }: InputProps) => (
+const Input = ({ className, type, hidden, variant = 'default', controlSize = 'default', measure = 'auto', onKeyDown, ...props }: InputProps) => (
   <input
     type={type ?? 'text'}
     hidden={hidden}
@@ -64,6 +65,7 @@ const Input = ({ className, type, hidden, variant = 'default', controlSize = 'de
     spellCheck={false}
     className={cn(inputVariants({ variant, size: controlSize, measure }), hidden && 'hidden', className)}
     {...props}
+    onKeyDown={selectAllOnKey(onKeyDown)}
   />
 )
 

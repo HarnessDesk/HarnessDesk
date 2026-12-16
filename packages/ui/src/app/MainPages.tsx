@@ -26,7 +26,8 @@ export const MainPages = ({onSignIn,onNewTeam,onChooseFolder=()=>{},libraryImpor
     const owns=():boolean=>active && live.current.mounted && !live.current.suspended && live.current.generation===generation && store.getSnapshot().workbench.navigation.current===page
     const visit=(target:PageDestination):void=>{if(owns())store.openDestination(target)}
     const replace=(target:PageDestination):void=>{if(owns())store.replaceDestination(target)}
-    return <DestinationBody key={page.kind} id={page.kind} active={active} stableGutter={page.kind === 'settings'}>
+    return <DestinationBody key={page.kind} id={page.kind} active={active} stableGutter={page.kind === 'settings' || page.kind === 'dashboard'}
+      scrollKey={page.kind === 'settings' && !(page.route.kind === 'section' && page.route.focus) ? JSON.stringify(page.route) : undefined}>
       <DestinationPageScope owner={`destination:${page.kind}`} active={active}>
         <Suspense fallback={active ? <Page width="reading"><Text as="p" role="meta"><span role="status">Loading page…</span></Text></Page> : null}>
           {MAIN_PAGE_ENTRIES[page.kind]?.({page,visit,replace,onSignIn,onNewTeam,onChooseFolder,libraryImportIntent})}

@@ -1,4 +1,4 @@
-import { checkRetryRefusal, endedOnPersonAnswer, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
+import { ruleTitleWords, checkRetryRefusal, endedOnPersonAnswer, currentTurn, isBusy, isPersonReviewStep, sessionKey, type Session, type SessionKey, type BoardEvidence, type EvidenceView, type FindingRunView, type FindingView, type FlowCheckAttempt, type FlowExecution, type Intent, type TeamSignal } from '@harnessdesk/protocol'
 import { lifecycleWords } from './words.js'
 import { reviewPublication, runPublication, type ReviewPublication } from './review-publication.js'
 import { wordOf } from './words.js'
@@ -211,7 +211,8 @@ const rulesAfter = (execution: FlowExecution, role: string): readonly { role: st
     at = next[0]!.then.role
     seen.add(at)
     // A title with a placeholder in it is the engine's template, not words to show before it has filled it.
-    out.push({ role: at, title: next[0]!.then.title.includes('{{') ? null : next[0]!.then.title })
+    const title = ruleTitleWords(next[0]!.then.title)
+    out.push({ role: at, title: title.includes('{{') ? null : title })
   }
 }
 /** The committed change a Flow's person reads, if its Flow says one does: a rule that waits on a diff and hands on to a person. */

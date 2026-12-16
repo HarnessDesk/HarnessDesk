@@ -4,7 +4,7 @@ import { runtimeId, type FlowEntry, type FlowPolicy, type FlowPreviewSeat, type 
 import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
 import { CONTEST_START_POLICY } from './contest-start-fixture'
 import { unheldChoice } from './agents'
-import { defaultAttemptSeats, firstUseDefaults, identicalAttempts, refusalAtSeat, sharedAttemptRuntime, variedAttempt, varySharedAttempts, teamPlanCardHeight, withReviewHandoff, pickerSections, quickFlowChoices, shapeSummary, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from './team-start'
+import { ANSWER_FIRST, startRefusal, defaultAttemptSeats, firstUseDefaults, identicalAttempts, refusalAtSeat, sharedAttemptRuntime, startingModel, variedAttempt, varySharedAttempts, teamPlanCardHeight, withReviewHandoff, pickerSections, quickFlowChoices, shapeSummary, supportsComparisonJudge, withAttemptCheck, withComparisonJudge } from './team-start'
 
 const entry = (id: string, over: Partial<FlowEntry> = {}): FlowEntry => ({
   id, name: id, origin: 'builtin', path: `${id}.yml`, description: 'First sentence. More details.',
@@ -147,16 +147,20 @@ it('ranks actual starts, breaks ties by the fresh order, and searches names and 
 })
 
 
-it('restores the separate publication handoff after changing the review outcome option', () => {
+it('restores the local merge for a person after changing the review outcome option', () => {
   const automatic = withReviewHandoff(EDIT_TEAM_START_POLICY, 'merge')
   const waiting = withReviewHandoff(automatic, 'wait')
   expect(waiting.roles.find(role => role.id === 'writer')).toMatchObject({ grant: 'edit' })
   expect(waiting.roles.find(role => role.id === 'referee')).toEqual(EDIT_TEAM_START_POLICY.roles.find(role => role.id === 'referee'))
   expect(waiting.roles.find(role => role.id === 'referee')).toMatchObject({ kind: 'person', review: true })
   expect(waiting.rules.find(rule => rule.then.role === 'referee')?.then).toMatchObject({
-    title: 'Approve publishing the reviewed change',
+    title: 'Merge the reviewed change into {{merge.into}}',
     detail: EDIT_TEAM_START_POLICY.rules.find(rule => rule.then.role === 'referee')!.then.detail,
   })
+  // Each choice tells one story: the person's merge is local, the merging agent's is the pull request's (sam-72).
+  const said = (flow: typeof waiting) => { const then = flow.rules.find(rule => rule.then.role === 'referee')!.then; return `${then.title} ${then.detail}` }
+  expect(said(waiting)).not.toMatch(/publish|push|pull request/i)
+  expect(said(automatic)).toContain('Merge the reviewed pull request')
 })
 
 it('does not rank zero starts or usage of shapes absent from this catalogue', () => {
@@ -210,7 +214,7 @@ it('draws the pending plan and the form from the same first-use defaults', () =>
   // The roles the two share are the same, so only the check step is added once the host reports it.
   expect(checked.roles.filter(role => role.id !== 'verify')).toEqual(pending.roles)
   expect(teamPlanCardHeight(1)).toBe(132)
-  expect(teamPlanCardHeight(2)).toBe(184)
+  expect(teamPlanCardHeight(2)).toBe(198)
 })
 
 it('gives the last of two attempts on one runtime another model, else another effort, and says when nothing can vary', () => {
@@ -233,6 +237,24 @@ it('gives the last of two attempts on one runtime another model, else another ef
   expect(identicalAttempts([{ runtime: 'r' }, undefined])).toBe(false)
 })
 
+it('reads a seat that names no model as the model its agent starts with, which the catalogue default need not be', () => {
+  const model = (id: string, over: Partial<ModelInfo> = {}): ModelInfo => ({ id, displayName: id, reasoningLevels: [], supportsImages: false, ...over })
+  const models = [model('large', { isDefault: true }), model('small')]
+  const only = firstUseDefaults(TEAM_START_POLICIES.comparison, { runtimes: [runtime('runtime-alpha', ['edit'])], signedIn: () => true, roster: new Map() })
+  // The agent starts with 'small': the varied attempt takes 'large', not 'small' again.
+  const varied = varySharedAttempts(only, models, 'small')
+  const attempts = varied.roles.find(role => role.id === 'competitor')
+  expect(attempts?.kind === 'agent' && attempts.seats).toEqual([{ runtime: 'runtime-alpha' }, { runtime: 'runtime-alpha', model: 'large' }])
+  expect(variedAttempt({ runtime: 'r' }, models, 'small')).toEqual({ runtime: 'r', model: 'large' })
+  // "Default model" beside the very model it starts with is one setup; beside another, two.
+  expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', model: 'small' }], () => 'small')).toBe(true)
+  expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', model: 'large' }], () => 'small')).toBe(false)
+  expect(identicalAttempts([{ runtime: 'r' }, { runtime: 'r', model: 'small' }])).toBe(false)
+  expect(startingModel({ model: 'small' }, models)).toBe('small')
+  expect(startingModel(null, models)).toBe('large')
+  expect(startingModel(null, [])).toBeNull()
+})
+
 it('says a seat no runtime can take at that seat only, and marks a runtime that cannot hold the access it needs', () => {
   const flow = TEAM_START_POLICIES.comparison
   const plan = (winner: number | null) => ({ id: 'competitor', from: 'prefer', winner, blocked: null, ceiling: null, candidates: [] }) as unknown as SeatPlan
@@ -249,4 +271,12 @@ it('says a seat no runtime can take at that seat only, and marks a runtime that 
   // A runtime that has not started yet has claimed nothing, so the host's own check decides.
   expect(unheldChoice({}, 'edit')).toBeNull()
   expect(unheldChoice({ attachments: {} as never }, 'edit')).toBe('Cannot enforce editing and local commits without publishing')
+})
+
+it('says beside Start the first refusal, and names the independence question rather than repeating it', () => {
+  const question = { level: 'error', at: 'roles.reviewer', text: 'Should the agent that reviews be a different kind?', confirm: { kind: 'independent' } }
+  const refusal = { level: 'error', at: 'roles.writer', text: 'The writer cannot edit here.\nAlpha: passed over' }
+  expect(startRefusal([question])).toBe(ANSWER_FIRST)
+  expect(startRefusal([question, refusal])).toBe('The writer cannot edit here.')
+  expect(startRefusal([{ level: 'warning', text: 'Heads up.' }])).toBeNull()
 })

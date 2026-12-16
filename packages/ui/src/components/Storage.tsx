@@ -2,7 +2,7 @@ import { useDestinationActive } from '../panels/destination-page'
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { splitSessionKey, type SessionKey, type StorageCandidate, type StorageCleanupPreview, type StorageCleanupResult, type StorageConversation, type StorageKeptWorktree, type StorageUsage } from '@harnessdesk/protocol'
-import { Alert, AlertContent, AlertTitle, Button, Chip, ConfirmDialog, Dialog, MiddleTruncate, NativeSelect, Note, NoteList, Row, Rows, RowValue, SectionHead, Switch, FormStack } from '../design'
+import { Alert, AlertContent, AlertTitle, Button, Chip, ConfirmDialog, Dialog, MiddleTruncate, NativeSelect, Note, NoteList, PageExplanation, Row, Rows, RowValue, SectionHead, Switch, FormStack } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { panes } from '../state/layout'
 import { mountedViews } from '../state/workbench'
@@ -90,8 +90,14 @@ export const StorageSection = () => {
     catch (error) { setProblem(String(error)) }
     finally { setBusy(false) }
   }
-  const value = (reading: { bytes: number; computing: boolean; count?: number; error?: string } | undefined) =>
-    <RowValue><span title={reading?.error}>{!reading || reading.computing ? 'Measuring…' : reading.error ? 'Unavailable' : `${reading.count === undefined ? '' : `${reading.count} · `}${bytes(reading.bytes)}`}</span></RowValue>
+  const readingValue = (reading: { bytes: number; computing: boolean; count?: number; error?: string } | undefined, countUnit: 'files' | 'worktrees' = 'files') => {
+    const count = reading?.count
+    const countLabel = count === undefined ? '' : `${count.toLocaleString()} ${count === 1 ? countUnit.slice(0, -1) : countUnit} · `
+    const label = !reading || reading.computing ? 'Measuring…' : reading.error ? 'Unavailable' : `${countLabel}${bytes(reading.bytes)}`
+    return <span title={reading?.error}>{label}</span>
+  }
+  const clearReason = !usage ? 'Measuring cached previews…' : busy ? 'A storage action is in progress.'
+    : usage.cachedPreviews.count === 0 ? 'No cached previews to clear.' : undefined
   const candidates = preview?.candidates ?? [], clean = candidates.filter(row => row.clean), dirty = candidates.filter(row => !row.clean)
   const selected = candidates.filter(row => row.clean || includeDirty)
   const candidate = (row: StorageCandidate, inventory = false) => <Fragment key={row.path}>
@@ -110,13 +116,18 @@ export const StorageSection = () => {
   useEffect(() => { if (!destinationActive) { setReviewing(false); setClearing(false); setDiscarding(null) } }, [destinationActive])
 
   return <>
-
+    <PageExplanation>See what takes up space and clean up cached previews or inactive worktrees.</PageExplanation>
     {problem && !reviewing && <Note tone="bad">{problem}</Note>}
     <Rows>
-      <Row title="Conversation database" control={value(usage?.database)} />
-      <Row title="Snapshots" control={value(usage?.snapshots)} />
-      <Row title="Cached previews" control={<>{value(usage ? { ...usage.cachedPreviews, computing: false } : undefined)}<Button variant="outline" size="sm" disabled={!usage || !usage.cachedPreviews.count || busy} onClick={() => setClearing(true)}>Clear</Button></>} />
-      <Row title="Worktrees" titleChip={usage?.worktrees.kept ? <Chip size="sm" tone="warning">{usage.worktrees.kept} kept</Chip> : undefined} control={value(usage?.worktrees)} />
+      <Row title="Conversation database" reading={readingValue(usage?.database)} />
+      <Row title="Snapshots" reading={readingValue(usage?.snapshots)} />
+      <Row title="Cached previews" reading={readingValue(usage ? { ...usage.cachedPreviews, computing: false } : undefined)} control={
+        <span title={clearReason}>
+          <Button variant="secondary" size="sm" disabled={clearReason !== undefined} aria-description={clearReason}
+            onClick={() => setClearing(true)}>Clear</Button>
+        </span>
+      } />
+      <Row title="Worktrees" titleChip={usage?.worktrees.kept ? <Chip size="sm" tone="warning">{usage.worktrees.kept} kept</Chip> : undefined} reading={readingValue(usage?.worktrees, 'worktrees')} />
     </Rows>
     {!!kept.length && <>
       <SectionHead level="label" name="Kept worktrees" />

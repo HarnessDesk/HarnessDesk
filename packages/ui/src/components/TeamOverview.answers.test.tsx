@@ -32,7 +32,7 @@ const fake = (approvals: readonly Approval[] = [], over: Partial<NeedsYouAnswers
   answerStep: vi.fn().mockResolvedValue(undefined),
   approvalRefusals: () => [],
   respond: vi.fn().mockResolvedValue(undefined),
-  openBoard: vi.fn(),
+  pickAttempt: vi.fn(),
   ...over,
 })
 const draw = (needsYou: NeedsYouItem[], answers?: NeedsYouAnswers, onOpen = vi.fn()) => {
@@ -173,11 +173,11 @@ it('answers a person\'s card with the step\'s own controls, through the same req
   expect(answers.answerStep).toHaveBeenCalledWith(7, 'approved', '')
 })
 
-it('sends a review step to the board', () => {
+it('opens the picker over a review step’s attempts', () => {
   const answers = fake([], { stepDoor: () => ({ kind: 'review', card: 7 }) })
   draw([{ kind: 'card', seat: null, card: 7, summary: 'Pick the best attempt', since: 5 }], answers)
   act(() => buttonsIn(rows()[0]!)[0]!.click())
-  expect(answers.openBoard).toHaveBeenCalledTimes(1)
+  expect(answers.pickAttempt).toHaveBeenCalledExactlyOnceWith(7)
 })
 
 it('draws the same rows with no controls when nothing can answer them, or the door is gone', () => {
@@ -208,8 +208,8 @@ it('keeps the note being written when another request arrives above the step', (
   const answers = fake([command('a1')], { stepDoor: () => door })
   const step: NeedsYouItem = { kind: 'card', seat: null, card: 7, summary: 'Review the change', since: 50 }
   draw([step], answers)
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-  const note = () => box.querySelector<HTMLInputElement>('[aria-label="Needs you"] input[aria-label="Note"]')!
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  const note = () => box.querySelector<HTMLTextAreaElement>('[aria-label="Needs you"] textarea[aria-label="Note"]')!
   act(() => { setter.call(note(), 'Not before the retry has a ceiling.'); note().dispatchEvent(new Event('input', { bubbles: true })) })
   // An older request sorts above it, moving the step down a place.
   draw([item({ since: 10 }), step], answers)

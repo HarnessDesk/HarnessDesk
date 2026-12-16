@@ -65,7 +65,7 @@ export const NeedsYouRow = ({ item, name, answers, onOpenSeat }: {
     : []
   const seat = item.seat
   const controls = step && answers
-    ? <StepAnswer door={step} onAnswer={answers.answerStep} onOpenBoard={answers.openBoard} />
+    ? <StepAnswer door={step} onAnswer={answers.answerStep} onPickAttempt={answers.pickAttempt} />
     : request && answers && item.approval !== undefined
       ? (
         <div data-slot="request-answer" className="flex min-w-0 flex-col gap-2">

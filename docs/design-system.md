@@ -95,9 +95,9 @@ Geist carries the interface, bundled at packages/ui/src/assets/fonts and never f
 | token | value |
 | --- | --- |
 | `--hd-chart-heat-0` | `rgb(245, 245, 245)` |
-| `--hd-chart-heat-1` | `color-mix(in srgb, rgb(0, 126, 63) 26%, rgb(245, 245, 245))` |
-| `--hd-chart-heat-2` | `color-mix(in srgb, rgb(0, 126, 63) 50%, rgb(245, 245, 245))` |
-| `--hd-chart-heat-3` | `color-mix(in srgb, rgb(0, 126, 63) 76%, rgb(245, 245, 245))` |
+| `--hd-chart-heat-1` | `color-mix(in srgb, rgb(0, 126, 63) 40%, rgb(245, 245, 245))` |
+| `--hd-chart-heat-2` | `color-mix(in srgb, rgb(0, 126, 63) 60%, rgb(245, 245, 245))` |
+| `--hd-chart-heat-3` | `color-mix(in srgb, rgb(0, 126, 63) 80%, rgb(245, 245, 245))` |
 | `--hd-chart-heat-4` | `rgb(0, 126, 63)` |
 | `--hd-chart-heat-not-scanned` | `repeating-linear-gradient( 135deg, rgb(255, 255, 255) 0 2px, color-mix(in srgb, rgb(107, 107, 107) 45%, rgb(255, 255, 255)) 2px 3px )` |
 | `--hd-danger` | `rgb(228, 68, 62)` |
@@ -465,6 +465,7 @@ A navigation column is its own small design system, and shadcn treats it as one:
 | `--hd-sidebar-plate` | `rgb(249, 249, 249)` |
 | `--hd-sidebar` | `rgb(249, 249, 249)` |
 | `--hd-sidebar-foreground` | `rgb(27, 27, 27)` |
+| `--hd-left-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
 | `--hd-sidebar-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
 | `--hd-sidebar-muted-foreground` | `rgb(107, 107, 107)` |
 | `--hd-sidebar-border` | `rgba(9, 12, 17, 0.05)` |
@@ -532,7 +533,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-chip-fill-hover` | `color-mix(in srgb, rgb(245, 245, 245) 92%, rgb(27, 27, 27))` |
 | `--hd-toggle-knob` | `rgb(255, 255, 255)` |
 | `--hd-toggle-knob-on` | `rgb(255, 255, 255)` |
-| `--hd-toggle-track` | `rgba(9, 12, 17, 0.14)` |
+| `--hd-toggle-track` | `color-mix(in srgb, rgb(27, 27, 27) 52%, rgb(255, 255, 255))` |
 | `--hd-toggle-on` | `rgb(27, 27, 27)` |
 | `--hd-toggle-width` | `34px` |
 | `--hd-toggle-width-sm` | `30px` |
@@ -542,10 +543,15 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-surface-radius` | `14px` |
 | `--hd-surface-shadow` | `0 24px 60px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(9, 12, 17, 0.12)` |
 | `--hd-scrim` | `rgba(7, 9, 14, 0.28)` |
+| `--hd-scrim-strong` | `color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)` |
+| `--hd-palette-height` | `480px` |
 | `--hd-external-canvas` | `rgb(255, 255, 255)` |
 | `--hd-secondary-foreground` | `rgb(49, 49, 49)` |
 | `--hd-tertiary-foreground` | `rgb(107, 107, 107)` |
 | `--hd-disabled-foreground` | `color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))` |
+| `--hd-sidebar-hover` | `rgba(9, 12, 17, 0.05)` |
+| `--hd-left-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
+| `--hd-sidebar-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
 | `--hd-sidebar-plate` | `rgb(249, 249, 249)` |
 | `--hd-chip-fill-hover` | `color-mix(in srgb, rgb(245, 245, 245) 92%, rgb(27, 27, 27))` |
 | `--hd-shadow-xs` | `0 1px 2px rgba(0, 0, 0, 0.05)` |
@@ -1445,7 +1451,7 @@ Scrollable result list, inset to the panel's content edge.
 
 `packages/ui/src/design/patterns/CommandPalette.tsx`
 
-A title-led palette result with a trailing, right-aligned fact.
+A title-led palette result with a trailing, right-aligned fact. The fact is cut to fit, so hover gives it whole.
 
 ### `CommandPaletteEmpty`
 
@@ -1539,7 +1545,9 @@ Reconcile a held-pointer move before a reply or resize follows, even if its scro
 
 `packages/ui/src/design/patterns/ConversationShell.tsx`
 
-The same floating composer and approval dock in every conversation.
+The same floating composer and approval dock in every conversation. `lead` is one centred control on the dock's own
+ground, at the reading area's bottom edge, such as the way back to the latest: floated over the transcript it
+covered a line of the reply being read.
 
 ### `TranscriptAssistantMessage`
 
@@ -2914,6 +2922,14 @@ of `RowChoice` rows and nothing else is a `ChoiceList` — no card, and each
 row a compact radio row. A radio group of anything else (a branch picker of
 row buttons) keeps its card, its edge and its ground.
 
+### `SubRows`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+Rows that belong to the row above them, set in to its title: the choices a
+step passed over, under the step. They stay rows of the same card — a card
+of their own drew a box inside a box.
+
 ### `Row`
 
 `packages/ui/src/design/patterns/Settings.tsx`
@@ -3224,6 +3240,16 @@ its name, the full path on hover. It takes the width the buttons leave and
 truncates there, so the row stays one row instead of the name taking one
 of its own.
 
+### `ToolBodyPinnedFoot`
+
+`packages/ui/src/design/patterns/ToolBody.tsx`
+
+The controls a card is asking for, pinned to the bottom of the scrolling
+body that holds them: a long proposal scrolls above while its answer, note
+and Abandon stay in view (UX round 12-15, sam-52). It sits on the card's own
+ground, with a hairline over it, so what scrolls under it does not show
+through.
+
 ### `ToolBodyControls`
 
 `packages/ui/src/design/patterns/ToolBody.tsx`
@@ -3302,7 +3328,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1964 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1962 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3368,7 +3394,7 @@ before anyone edits the source.
 | `plugins-capabilities` | 14 | 1 | 0 |
 | `plugins-detail` | 5 | 1 | 0 |
 | `plugins-failed` | 4 | 1 | 0 |
-| `dashboard-overview` | 16 | 2 | 0 |
+| `dashboard-overview` | 17 | 2 | 0 |
 | `dashboard-plans` | 9 | 5 | 0 |
 | `dashboard-spend` | 6 | 2 | 1 |
 | `dashboard-activity` | 7 | 4 | 1 |
@@ -3409,4 +3435,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 719 | 162 | 10 |
+| **total** | 720 | 162 | 10 |

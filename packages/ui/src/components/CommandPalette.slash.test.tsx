@@ -39,7 +39,8 @@ const mount = async (): Promise<void> => {
     runtimes: [],
     workspace: { path: '/repo', name: 'repo' },
     skills: [
-            { name: 'review', description: 'Review the branch.' },
+      { name: 'review', description: 'Review the branch.' },
+      { name: 'audit', description: 'Inspect history for regressions.' },
     ],
   } as unknown as AppSnapshot
   const store = {
@@ -71,13 +72,15 @@ const type = async (value: string): Promise<void> => {
 const options = (): string[] => [...document.body.querySelectorAll('[role="option"]')].map(node => node.textContent ?? '')
 const highlighted = (): string => document.body.querySelector('[role="option"][aria-selected="true"]')?.textContent ?? ''
 
-it('puts the app’s Repository first for "History", above the /history command', async () => {
+it('puts a History name match before description matches and highlights the matching letters', async () => {
   await mount()
   await type('History')
-  expect(highlighted()).toContain('Show Repository')
+  expect(highlighted()).toBe('/history')
   const rows = options()
   const slash = rows.findIndex(row => row.startsWith('/history'))
-  expect(slash).toBeGreaterThan(rows.findIndex(row => row.includes('Show Repository')))
+  expect(slash).toBe(0)
+  expect(rows).toEqual(expect.arrayContaining([expect.stringContaining('Show Repository'), expect.stringContaining('/audit')]))
+  expect(document.body.querySelector('[role="option"][aria-selected="true"] b')?.textContent).toBe('history')
 })
 
 it('puts Show Terminal first for "Terminal", above the /terminal command', async () => {

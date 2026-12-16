@@ -390,12 +390,19 @@ function overlay(): void {
     starts a new line.
   */
   const FIELD_MAX = 96
+  type Spot = { left: number; top: number; width: number; height: number }
+  /** What the open comment is about, so the box can be placed again as it grows. */
+  let about: Spot | null = null
+  const BUBBLE_MAX = 360
   const bubble = make('div', {
     position: 'absolute',
     display: 'none',
+    flexWrap: 'wrap',
     alignItems: 'flex-end',
+    justifyContent: 'flex-end',
     gap: '6px',
-    maxWidth: '360px',
+    boxSizing: 'border-box',
+    maxWidth: BUBBLE_MAX + 'px',
     padding: '6px 6px 6px 10px',
     borderRadius: '10px',
     background: '#ffffff',
@@ -405,7 +412,8 @@ function overlay(): void {
     pointerEvents: 'auto',
   })
   const field = make('textarea', {
-    width: '220px',
+    flex: '1 1 220px',
+    minWidth: '0',
     maxHeight: FIELD_MAX + 'px',
     padding: '3px 0',
     border: 'none',
@@ -421,6 +429,8 @@ function overlay(): void {
   const grow = (): void => {
     field.style.height = 'auto'
     if (field.scrollHeight > 0) field.style.height = Math.min(field.scrollHeight, FIELD_MAX) + 'px'
+    // A taller field may no longer fit where it opened.
+    if (about) placeBubble(about)
   }
   field.addEventListener('input', grow)
   const accept = make('button', {
@@ -461,6 +471,7 @@ function overlay(): void {
 
   const closeBubble = (): void => {
     pending = null
+    about = null
     bubble.style.display = 'none'
     field.value = ''
     field.style.height = ''
@@ -473,21 +484,31 @@ function overlay(): void {
     which a page can size past the window: near the bottom edge the field used
     to drop below the pane and sit on the very thing being commented on.
   */
-  const openBubble = (at: { left: number; top: number; width: number; height: number }): void => {
-    bubble.style.display = 'flex'
+  const placeBubble = (at: Spot): void => {
     const root = document.documentElement
     const seen = {
       width: Math.min(window.innerWidth || Infinity, root.clientWidth || Infinity),
       height: Math.min(window.innerHeight || Infinity, root.clientHeight || Infinity),
     }
+    const gap = 8
+    /* In a pane narrower than the box, the button goes under the field and
+       both stay whole (a 320px pane used to cut "Add comment" in half). An
+       absolute box shrinks to what is right of it, so it is measured from 0. */
+    bubble.style.maxWidth = Math.min(BUBBLE_MAX, Math.max(0, (seen.width - 2 * gap) / ink)) + 'px'
+    bubble.style.left = '0'
     const width = (bubble.offsetWidth || 300) * ink
     const height = (bubble.offsetHeight || 40) * ink
-    const gap = 8
     const below = at.top + at.height + gap
     const above = at.top - height - gap
     const top = below + height + gap <= seen.height ? below : above >= gap ? above : seen.height - height - gap
     bubble.style.left = Math.max(gap, Math.min(at.left, seen.width - width - gap)) + 'px'
     bubble.style.top = Math.max(gap, Math.min(top, seen.height - height - gap)) + 'px'
+  }
+
+  const openBubble = (at: Spot): void => {
+    about = at
+    bubble.style.display = 'flex'
+    placeBubble(at)
     field.focus()
   }
 

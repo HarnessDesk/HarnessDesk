@@ -7,6 +7,18 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Closing New Team keeps what you typed.** Closing the dialog without starting threw the task away; it is there when you open it again, and cancelling a race gives the composer its draft back.
+- **New Team says what would start, and what would not.** The choices a step passed over were drawn as a card inside a card; they now sit under their step, marked **Not used**.
+- **Saving a Flow changes only the lines you changed.** Changing one seat re-quoted names, reordered the file and dropped its comments. The order, quoting and comments you wrote now stay.
+- **A built-in Flow says it makes your own copy.** It opens from **Edit a copy**, and **Save a copy** asks for the copy's name first.
+- **A Flow's route words can be read.** A long condition was cut mid-word, and a word could land on another route's line. Words now wrap and keep clear of steps and lines.
+- **Attempts are named by their model.** The chooser opens on the attempt you picked and shows its answer whole, and a finished race's worktrees carry those names in **Work in**.
+- **Jump to latest no longer covers the reply.** It has its own row above the composer.
+- **A narrow composer stays inside its box.** The folder gives way before anything else is cut, and the model keeps its name where there is room.
+- **Worktree and folder paths keep their last folder.** Settings › Workspaces cut each path at its end, so worktrees read the same; a long path now gives way in the middle.
+- **A conversation whose seat has no recorded folder opens again.** Its composer failed to draw.
+- **An agent using the browser leaves your side pane alone.** Its browser pulled the pane away from Changes or History; it now works in its own tab and what you opened stays.
+- **A local address and a page comment can be read and used.** A bracketed local address in a reply opens in the browser, and a page comment shows every line you typed.
 - **Attach a screenshot or workspace file to an answer.** Use **Attach** on a card that accepts a typed answer, or paste or drop an image onto it. The files follow your answer in one message. When the running turn cannot take that message, it goes through the queue. If queueing fails, you can restore it from the conversation’s composer.
 - **Deny an approval and say why.** A command, file change or permission request with Deny offers **Deny with a reason…**. The field opens below the request and above the buttons. Enter denies and sends your reason as your next message. An empty field is plain Deny, and Escape cancels.
 - **One key to the next conversation that needs you.** **⇧⌘U**, or **Next conversation that needs you** in the command palette, opens the next conversation waiting on an approval or a question, then the unread ones, in the sidebar's order, starting after the one you are in. Press it again for the one after. With nothing waiting it says "Nothing needs you right now."

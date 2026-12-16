@@ -53,7 +53,7 @@ it('visits a wide skill detail and returns to Library through the head and histo
   expect(box.querySelector('[data-slot="page"]')?.getAttribute('data-width')).toBe('wide')
   expect(page()).toBeTruthy(); expect(page().closest('[role="dialog"]')).toBeNull()
   await press('Back to Customize'); expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'library', section: 'skill' })
-  await act(async () => { await store.navigateBack(); await new Promise(resolve => requestAnimationFrame(resolve)) }); expect(page()).toBeTruthy()
+  await act(async () => { await store.navigateForward(); await new Promise(resolve => requestAnimationFrame(resolve)) }); expect(page()).toBeTruthy()
 })
 it('shows one short missing-name state with Back to Customize', async () => {
   await mount([], 'removed'); expect(box.querySelector('[data-slot="empty-state"]')?.textContent).toBe('Skill not foundBack to Customize')
@@ -397,4 +397,21 @@ it('omits a confirmed empty Loaded by card while keeping unread files and update
   expect(card('Files')?.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('Not read')
   expect(card('Files')?.textContent).toContain('No file list to read')
   expect(card('Update')?.textContent).toContain('Could not check: No response.')
+})
+
+it('shows which runtime has the skill on disk before showing another runtime’s note', async () => {
+  await mount([skill({ reach: [
+    { runtime: two, state: 'absent', basis: 'reported', note: 'The runtime did not report this skill.' },
+    { runtime: one, state: 'reaches', basis: 'reported' },
+  ] })])
+  const text = page().textContent!
+  expect(text).toContain('On disk for Runtime 1.')
+  expect(text.indexOf('On disk for Runtime 1.')).toBeLessThan(text.indexOf('The runtime did not report this skill.'))
+})
+
+it('opens the reviewed remove-copy plan directly from the skill details', async () => {
+  const request = await mount()
+  await press('Remove…')
+  expect(request).toHaveBeenCalledWith('library/plan', { intents: [{ kind: 'removeCopy', name: 'review', path: skill().copies[0]!.path }] })
+  expect(request).not.toHaveBeenCalledWith('library/apply', expect.anything())
 })

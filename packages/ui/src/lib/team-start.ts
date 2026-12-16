@@ -128,26 +128,44 @@ const sameSeat = (a: FlowSeat, b: FlowSeat): boolean =>
   a.runtime === b.runtime && (a.model || null) === (b.model || null) && (a.effort || null) === (b.effort || null) && Boolean(a.thinking) === Boolean(b.thinking)
 
 /**
- * A race whose attempts all run one setup: the same agent with the same model and effort. It still starts, but it
- * compares two samples of one model, which the form says in words rather than racing it silently (UX round 12-15).
- * `seats` are the attempts as they will run: the configured seat, else the one the dry run picked.
+ * A seat as it will run: one that names no model runs the model its agent starts with, which the agent's own
+ * configuration settles and the catalogue's default need not match. Without this, a seat left on "Default model"
+ * and one naming that very model read as two setups (UX round 12-15).
  */
-export const identicalAttempts = (seats: readonly (FlowSeat | undefined)[]): boolean =>
-  seats.length > 1 && seats.every((one): one is FlowSeat => one !== undefined) && seats.every(one => sameSeat(one, seats[0]!))
+export const seatAsRun = (seat: FlowSeat, startModel: string | null | undefined): FlowSeat =>
+  seat.model || !startModel ? seat : { ...seat, model: startModel }
 
 /**
- * Another setup of the same agent for a race's later attempt: a model other than the catalogue's default, else the
- * default model at an effort other than the first it offers. Null when the agent offers nothing to vary.
+ * A race whose attempts all run one setup: the same agent with the same model and effort. It still starts, but it
+ * compares two samples of one model, which the form says in words rather than racing it silently (UX round 12-15).
+ * `seats` are the attempts as they will run: the configured seat, else the one the dry run picked. `startModel`
+ * names the model a seat that names none would run, per agent, where it is known.
  */
-export const variedAttempt = (seat: FlowSeat, models: readonly ModelInfo[]): FlowSeat | null => {
+export const identicalAttempts = (seats: readonly (FlowSeat | undefined)[], startModel: (runtime: string) => string | null | undefined = () => null): boolean => {
+  if (seats.length < 2 || !seats.every((one): one is FlowSeat => one !== undefined)) return false
+  const run = seats.map(one => seatAsRun(one, startModel(one.runtime)))
+  return run.every(one => sameSeat(one, run[0]!))
+}
+
+/**
+ * Another setup of the same agent for a race's later attempt: a model other than the one the seat runs (the one it
+ * names, else `startModel`, else the catalogue's default), else that model at an effort other than the first it
+ * offers. Null when the agent offers nothing to vary.
+ */
+export const variedAttempt = (seat: FlowSeat, models: readonly ModelInfo[], startModel?: string | null): FlowSeat | null => {
   const shown = models.filter(one => !one.hidden)
-  const current = shown.find(one => one.id === seat.model) ?? shown.find(one => one.isDefault) ?? shown[0]
+  const running = seat.model || startModel
+  const current = shown.find(one => one.id === running) ?? shown.find(one => one.isDefault) ?? shown[0]
   const other = shown.find(one => one !== current)
   if (other) return { runtime: seat.runtime, model: other.id }
   const levels = current?.reasoningLevels ?? []
   const effort = levels.find(one => one.id !== (seat.effort || levels[0]?.id))
   return current && effort ? { runtime: seat.runtime, model: current.id, effort: effort.id } : null
 }
+
+/** The model an agent's seat runs when it names none: what the agent starts with, else its catalogue's default. */
+export const startingModel = (start: { readonly model: string } | null | undefined, models: readonly ModelInfo[]): string | null =>
+  start?.model ?? models.find(one => one.isDefault)?.id ?? null
 
 /** The one runtime a race's attempts all share with nothing else told apart, if they do: the agent whose models to read. */
 export const sharedAttemptRuntime = (policy: FlowPolicy): string | null => {
@@ -157,21 +175,28 @@ export const sharedAttemptRuntime = (policy: FlowPolicy): string | null => {
 
 /**
  * First-use attempts that landed on one runtime (the only one able to hold the step) differ by model instead: the
- * last attempt takes another model, or another effort, of that runtime. A policy whose attempts already differ, or
+ * last attempt takes a model other than the one the agent starts with (`startModel`), or another effort. A policy whose attempts already differ, or
  * whose agent offers nothing else, is returned unchanged.
  */
-export const varySharedAttempts = (policy: FlowPolicy, models: readonly ModelInfo[]): FlowPolicy => {
+export const varySharedAttempts = (policy: FlowPolicy, models: readonly ModelInfo[], startModel?: string | null): FlowPolicy => {
   const attemptRole = raceRoleId(policy)
   const role = policy.roles.find(one => one.id === attemptRole)
-  if (role?.kind !== 'agent' || !identicalAttempts(role.seats)) return policy
+  if (role?.kind !== 'agent' || !identicalAttempts(role.seats, () => startModel)) return policy
   const last = role.seats.at(-1)!
-  const varied = variedAttempt(last, models)
+  const varied = variedAttempt(last, models, startModel)
   if (!varied) return policy
   return { ...policy, roles: policy.roles.map(one => one === role ? { ...role, seats: [...role.seats.slice(0, -1), varied] } : one) }
 }
 
-/** A Team plan's card height: one shared measure keeps parallel steps aligned and leaves each seat editable. */
-export const teamPlanCardHeight = (mostSeats: number): number => Math.max(132, 32 + Math.max(1, mostSeats) * 76)
+/**
+ * A Team plan's card height: one shared measure keeps parallel steps aligned and leaves each seat editable.
+ * The card's own frame, each seat, and the gap between two seats: leaving the gap out cut the second
+ * attempt's agent line off, behind a scroll, in every two-attempt plan (UX round 12-15).
+ */
+export const teamPlanCardHeight = (mostSeats: number): number => {
+  const seats = Math.max(1, mostSeats)
+  return Math.max(132, 34 + seats * 76 + (seats - 1) * 12)
+}
 
 const FRESH = ['fix-and-review', 'comparison', 'independent-review', 'investigation']
 const USAGE = 'hd-team-shape-starts'
@@ -241,10 +266,10 @@ export const quickFlowChoices = (entries: readonly FlowEntry[], starts: Readonly
   return candidates.filter((entry, index) => candidates.findIndex(one => one.id === entry.id && one.origin === entry.origin) === index).slice(0, 3)
 }
 
-/** Keep the edit-first publication handoff when the review option is toggled. */
+/** Keep the edit-first merge handoff when the review option is toggled. */
 export const withReviewHandoff = (flow: FlowPolicy, value: string): FlowPolicy => {
   const editFirst = flow.roles.some(role => role.id === flow.seed.role && role.kind === 'agent' && role.grant === 'edit')
-  const publish = value !== 'merge' && editFirst
+  const local = value !== 'merge' && editFirst
   return { ...flow,
     roles: flow.roles.map(one => one.id !== 'referee' ? one : value === 'merge'
       ? { id: 'referee', kind: 'agent', uses: ['merger'], seats: [], isolate: false, grant: 'merge', independentOf: [] }
@@ -253,9 +278,9 @@ export const withReviewHandoff = (flow: FlowPolicy, value: string): FlowPolicy =
       ...rule,
       when: value === 'merge' ? { evidence: [{ review: 'approve' }, { pr: 'open' }] } : { every: ['approve'], evidence: [{ review: 'approve' }] },
       then: { ...rule.then,
-        title: value === 'merge' ? 'Merge the reviewed pull request' : publish ? 'Approve publishing the reviewed change' : 'Merge it — the reviewer approved',
-        detail: value === 'merge' ? 'Merge only the approved revision after its required checks pass.' : publish
-          ? 'Review and approve publishing revision {{evidence.review.short}} on {{evidence.review.branch}}. You decide whether to push that branch and open a pull request, then merge after its checks pass, or drop the change. Findings still open: {{findings.open}}. No agent in this Team may push or merge.'
+        title: value === 'merge' ? 'Merge the reviewed pull request' : local ? 'Merge the reviewed change into {{merge.into}}' : 'Merge it — the reviewer approved',
+        detail: value === 'merge' ? 'Merge only the approved revision after its required checks pass.' : local
+          ? 'Merge revision {{evidence.review.short}} on {{evidence.review.branch}} into {{merge.into}}, or drop it. Findings still open: {{findings.open}}. Nothing leaves this computer, and no agent in this Team may merge it.'
           : 'Merging is yours; no agent in this Team may do it.',
       },
     }),
@@ -281,4 +306,18 @@ export const refusalAtSeat = (problem: FlowProblem, flow: FlowPolicy, seats: rea
   const seat = seats.find(one => one.role === role && one.index === index)
   if (!seat || seat.plan.winner !== null || !flow.roles.some(one => one.id === role && one.kind === 'agent')) return null
   return { role, index, label: seatLabel(flow, role, index) }
+}
+
+/** What a start's footer says while the one thing holding it is the independence question shown above it. */
+export const ANSWER_FIRST = 'Answer “One question before it starts” first.'
+
+/**
+ * The line beside Start for a dry run's refusals: the first refusal's first sentence, except the independence
+ * question, which sits with its two answers above and is named, not repeated. Its whole paragraph beside Start
+ * took the footer's height from the task (UX round 12-15, Run again).
+ */
+export const startRefusal = (problems: readonly { readonly level: string; readonly text: string; readonly confirm?: { readonly kind: string } }[]): string | null => {
+  const errors = problems.filter(one => one.level === 'error')
+  const refusal = errors.find(one => one.confirm?.kind !== 'independent')
+  return refusal ? refusal.text.split('\n')[0]! : errors.length ? ANSWER_FIRST : null
 }

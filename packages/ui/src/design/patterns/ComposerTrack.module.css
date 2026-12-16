@@ -33,7 +33,9 @@
 .trackMoreTight { width: var(--hd-composer-track-more-tight); }
 .trackContext { width: var(--hd-composer-track-context-wide); }
 .trackModel { width: var(--hd-composer-track-model); }
+/* Without its chevron the model is its name alone: counted at this floor, it reads whole where the row has room. */
 .trackModelFolded { width: var(--hd-composer-track-model-folded); }
+.trackModelFolded:not([data-tight]) { width: auto; min-width: var(--hd-composer-track-model-folded); max-width: var(--hd-composer-track-model); flex-shrink: 1; }
 .trackModelTight { width: var(--hd-composer-track-model-tight); }
 .trackSend { width: var(--hd-composer-track-send); }
 /* The corner is one coin wide. When it holds two — the message being written
@@ -43,6 +45,13 @@
 .trackSend:has(> :nth-child(2)) {
   width: max-content;
   gap: var(--hd-space-1);
+}
+
+/* Keep the model and the other controls in place when a turn ends.
+   Empty positions have no hit target, and the corner stays outboard. */
+.trackSend[data-reserve-turn-actions] {
+  width: calc(var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 2 * var(--hd-space-1));
+  justify-content: flex-end;
 }
 
 /* Selected values use their full content while the toolbar has room. The

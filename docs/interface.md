@@ -103,7 +103,7 @@ opens under the last picked line, for what should change there, and stays
 beside those lines while the agent is still writing the file. **Add to
 notes** keeps it with the others (**Send note to agent**, the one primary
 button, sends it now). So the note can be found without knowing the line
-number is a button, each code line shows a quiet **+** in a narrow column of
+number is a button, each code line shows a note icon in a narrow column of
 its own between the line numbers and the code while the pointer is over the
 row or the button has the keyboard (Tab reaches it after the line's number);
 it never covers the line's own +/− mark. It picks that line, or keeps a pick that already covers
@@ -185,8 +185,10 @@ Changes and the review page follow the working tree, not only agent turns: they
 re-read when a turn ends, when the window comes back or becomes visible (an
 edit in your own editor), and every ten seconds while the window is in front
 (a git command in a terminal; a rewrite of a file that was already modified
-shows within thirty seconds). A hidden window, or a review page that is not the
-one in view, reads nothing, and an unchanged read redraws nothing.
+shows within thirty seconds). Review marks a cached patch **Updating…** while
+it reads again and clears the file filter when you leave. Changes shows a
+loading message while Git checks the tree after a turn. A hidden window, or a
+review page that is not the one in view, reads nothing.
 
 Diffs wrap by default in the side pane and at full width. Modified lines keep
 their red/green ground and emphasize changed words with a stronger band on
@@ -829,6 +831,8 @@ Every range, measure and chart choice on the Dashboard opens an in-page menu
 the page, where a view of the desk never shows it. Projects' ranking has a
 **Filter projects** field (name or path; ⌘F goes to it) and leads with the
 project open in the window, out of rank, chipped **This project**.
+Projects and Spend label missing token and request readings **Not reported**.
+Where a reading covers only some of the work, the figure is marked as a known subtotal.
 
 Dashboard's Overview names the ledger total **Usage cost**, with a word of its
 basis beside the figure (**list price**, **recorded** or **mixed**) and the
@@ -838,7 +842,8 @@ Paid as if it were billed. The pressed chart
 measure keeps the shared quiet button's visible fill after the pointer leaves,
 without a Selected chip. **What is left** includes
 every account reporting limits, including healthy accounts and limits supplied
-by a host meter. Plan labels come from adapter presentation, with the raw plan
+by a host meter. Cards follow the agent roster order, then account name within
+each agent. Refresh updates their readings in place. Plan labels come from adapter presentation, with the raw plan
 type in the title. Each card leads with the agent, the account on the line
 beside it, and one status word every surface shares — **Ready**, **Low**,
 **Short**, **Out**, **Overdrawn** or **Unknown** (`usageStandingOf` in
@@ -2560,6 +2565,9 @@ pixels. A 400px reading column is protected in this order:
   conversation, so the transcript keeps the window's width. At 1100px and above it docks beside
   the thread as before, and it still floats whenever its column would leave the thread under
   its reading minimum.
+- **Team Work and Home keep their content clear of Details.** The rail takes
+  its own column while there is room beside the page. In narrower windows
+  it sits below the page, where both regions can scroll independently.
 - Conversation activity starts with the latest turn's patch, current plan and
   sub-agents when available. The Changes row opens that turn's patch. Plan and
   Sub-agents reveal their lists in place. Workspace and Conversation group the
@@ -2882,8 +2890,10 @@ disarmed until it is committed and explicitly armed. See
 seat a role would open, every candidate this machine tried and why each was
 passed over, the effective ceiling each seat would hold, every check command
 verbatim with its checkout and timeout, and the plain rule list a round
-would move through — an unevidenced rule (answers alone, no observed fact)
-carries a warning chip rather than reading as already satisfied. Under a seat
+would move through — a rule with no observed fact behind it carries a neutral
+**Answer only** chip, and one line under the list says what that means. Of a
+step's candidates, the one that starts says **Picked** and the spares say
+**Not used**. Under a seat
 whose Agent declares skills or servers, one line says which would load —
 counted, so a name that loads is never written — and names only the ones that
 would not, each in the Agent page's own words; a seat the host refused says its
@@ -2957,9 +2967,10 @@ optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
 two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open. After approval,
-**Approve publishing the reviewed change** hands the reviewed revision and
-branch context to you; you decide whether to push the branch, open a pull
-request and merge it after checks, or drop it.
+**Merge the reviewed change into main** (the branch the answer's dialog merges
+into, named when the card is made) hands the reviewed revision to you: merge it
+there, or drop it. The card, its detail and the dialog's button name one
+destination, so none of them speaks of publishing (UX round 12-15).
 
 When the reviewer's provider, or the writer's, cannot be read, **One question
 before it starts** asks once, in the person's terms, naming both agents when
@@ -3185,7 +3196,7 @@ question with one single choice offers its options; one needing a form leaves
 to its conversation, and so does one that takes a typed answer, whose field
 is on the card there while its choices still answer from the row. A step a Flow addressed to you offers the words its role
 declares, a note the next step reads, and a sentence saying what each answer does before you give
-it (a review step asks you to pick an attempt on the board). A refusal stays on
+it (a review step opens its attempt picker where you are). A refusal stays on
 the row, beside the answer it refused.
 
 ### A Team's Run
@@ -3225,8 +3236,9 @@ Run's state, Flow, progress and elapsed time in Details; recorded start, budget,
 source revision and cost remain in its record disclosure. Missing costs stay
 explicit; an incomplete cost says partial. Standalone Run surfaces retain their
 Timeline · Flow switch; the unified Team Work page shows the Flow directly.
-The timeline shares the conversation's centred reading measure with the need
-card. One continuous rail joins Start, the brief, recorded rounds and End;
+The timeline and need card share a reading measure. In Team Work they start
+at the same inset as the title, Flow and status. One continuous rail joins
+Start, the brief, recorded rounds and End;
 spacing separates steps. A ring centres on each title's first line: finished
 steps and their incoming rail use full ink, active work spins, pending work
 stays faint, and attention or failure carries its tone. An ended round with

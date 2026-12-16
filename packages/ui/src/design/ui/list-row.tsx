@@ -72,6 +72,8 @@ type ListRowProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   size?: 'sm' | 'default'
   /** Record density; compact keeps the same name, facts and trailing reading. */
   density?: 'comfortable' | 'compact'
+  /** Let an enclosing reading column supply the trailing inset. */
+  endInset?: 'none'
   /**
    * One of a set, and the one being shown. Only meaningful in a list that
    * drives something else on screen; a list of readings has no selection, and
@@ -123,6 +125,7 @@ const ListRow = ({
   interactive,
   size = 'default',
   density,
+  endInset,
   selected,
   nav,
   headingFacts,
@@ -224,6 +227,7 @@ const ListRow = ({
     data-slot="list-row"
     data-hd-table={density}
     data-size={size}
+    {...(endInset === 'none' ? { 'data-end-inset': 'none' } : {})}
     {...(below ? { 'data-subtitle-layout': 'below' } : {})}
     {...(as === 'button' ? { type: 'button' as const } : {})}
     /* `aria-current` rather than a class alone: a screen reader moving down a
@@ -270,6 +274,7 @@ const ListRow = ({
         nav &&
         'bg-[var(--hd-sidebar-selected,var(--hd-selected))] hover:bg-[var(--hd-sidebar-selected,var(--hd-selected))] text-[var(--hd-sidebar-selected-foreground,inherit)] [&_[data-slot=list-row-subtitle]]:text-[var(--hd-sidebar-selected-muted-foreground,var(--hd-muted-foreground))] [&_[data-slot=list-row-trail]]:text-[var(--hd-sidebar-selected-muted-foreground,var(--hd-muted-foreground))]',
       below && 'flex-col items-stretch justify-center gap-0',
+      endInset === 'none' && 'pe-0',
       className,
     )}
     {...props}

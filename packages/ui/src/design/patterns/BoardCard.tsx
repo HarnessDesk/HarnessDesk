@@ -27,6 +27,8 @@ export const BoardCard = ({label,title,titleAside,titleProps,detail,detailProps,
  readonly detailLines?:2; readonly marks?:{ readonly label:string; readonly items:readonly BoardCardMark[] }
  readonly finding?:{ readonly text:ReactNode; readonly tone:'warn'|'quiet'; readonly id?:string }
  readonly middle?:ReactNode; readonly footer?:ReactNode; readonly 'aria-describedby'?:string
+ readonly onContextMenu?: ComponentPropsWithoutRef<'button'>['onContextMenu']
+ readonly onKeyDown?: ComponentPropsWithoutRef<'button'>['onKeyDown']
  readonly [attribute: `data-${string}`]: string | number | boolean | undefined
 }) => {
  const marksId = useId()

@@ -10,7 +10,7 @@ import { emptySnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { FlowPreviewReport, FlowStart, IndependentAnswers, type FlowChoice } from './FlowStart'
 import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
-import { withAttemptCheck } from '../lib/team-start'
+import { withAttemptCheck, withComparisonJudge } from '../lib/team-start'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
 import { canvasDOM } from '../test/flow-canvas-dom'
 
@@ -385,6 +385,34 @@ it('gives the selected agent name a tooltip in the seat controls', async () => {
   expect(document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Judge"]')?.title).toBe('Gamma')
 })
 
+it('explains the same read-only refusal before and after a Judge is configured', async () => {
+  const template = TEAM_START_POLICIES.comparison
+  const allowed = { id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: { settings: [], how: 'Native guard' } } }
+  const refused = { id: 'delta', presentation: { name: 'Delta' }, ceilings: {} }
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [allowed, refused] as never })
+  let flow = withComparisonJudge(template, template, null)
+  const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
+    flow, template, preview: { ...emptyPreview(), seats: flow.roles.some(role => role.id === 'judge') ? [seat('judge', true)] : [] },
+    roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {},
+    onPolicy: next => { flow = next; paint() },
+  }} /></StoreProvider>)
+  await act(async () => paint())
+  const choose = async () => {
+    await openConfiguration('Judge')
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Judge"]')!.click())
+    const choices = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+    const unavailable = choices.find(row => row.textContent?.includes('Delta'))!
+    expect(unavailable.getAttribute('aria-disabled')).toBe('true')
+    expect(unavailable.textContent).toContain('Cannot enforce read-only access')
+    return choices.find(row => row.textContent === 'Gamma')!
+  }
+  const eligible = await choose()
+  expect(eligible.getAttribute('aria-disabled')).not.toBe('true')
+  await act(async () => eligible.click())
+  expect(flow.roles.find(role => role.id === 'judge')).toMatchObject({ seats: [{ runtime: 'gamma' }] })
+  await choose()
+}, 30_000)
+
 it('shows what Automatic resolves to, or that no agent can run', async () => {
   const resolved: FlowPreviewSeat = {
     role: 'writer', index: 0, agent: 'builder', isolate: false, reviews: false,
@@ -718,6 +746,27 @@ it('every candidate and effective ceiling remains visible', async () => {
   expect(chips).toEqual(expect.arrayContaining(['Edit', 'Read only · asked, not enforced']))
 })
 
+// UX round 12-15: "It starts 1 agent" was followed by three alike rows, two of them spares.
+it('tells the agent a step starts from the spare choices beside it', async () => {
+  const seat: FlowPreviewSeat = {
+    role: 'reviewer', index: 0, agent: 'reviewer', isolate: false, reviews: true,
+    plan: { id: 'reviewer', from: 'machine', winner: 0, blocked: null, ceiling: { level: 'read', hold: 'asked' }, candidates: [
+      candidate({ state: 'taken', reason: null, fix: null, label: 'Alpha' }),
+      candidate({ state: 'untried', reason: null, fix: null, label: 'Beta' }),
+      candidate({ state: 'untried', reason: null, fix: null, label: 'Gamma' }),
+    ] } as SeatPlan,
+  }
+  const theStore = store({ entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')], source: () => 'version: 2\n', preview: () => ({ ...emptyPreview(), seats: [seat] }) })
+  render(theStore, () => {})
+  await act(async () => {})
+  await select('fix')
+  await act(async () => {})
+  const section = container.querySelector('[aria-label="Agents this would start"]')!
+  expect(section.textContent).toContain('It starts 1 agent')
+  const chips = [...section.querySelectorAll('[data-slot="chip"]')].map(one => one.textContent).filter(one => one === 'Picked' || one === 'Not used')
+  expect(chips).toEqual(['Picked', 'Not used', 'Not used'])
+})
+
 it('renders provider warnings, held-ceiling refusals, and additional provider reasons', async () => {
   const reviewer: FlowPreviewSeat = {
     role: 'reviewer', index: 0, agent: 'reviewer', isolate: false, reviews: true,
@@ -1037,7 +1086,10 @@ it('unevidenced merge is an error and messages are disclosure only', async () =>
 
   await select('members')
   await act(async () => {})
-  expect(container.textContent).toContain('Unevidenced')
+  // Neutral and explained: nothing has run yet, so it is no fault to fix.
+  const answerOnly = [...container.querySelectorAll('[aria-label="Rounds and rules"] [data-slot="chip"]')].find(one => one.textContent === 'Answer only')
+  expect(answerOnly?.getAttribute('data-tone')).toBe('neutral')
+  expect(container.textContent).toContain('Nothing needs fixing before you start.')
   expect(container.textContent).toContain('Members may message each other')
   expect(onChange).toHaveBeenLastCalledWith({ source: 'version: 2\nname: members\n', token: 't', vars: {} })
 
@@ -1398,6 +1450,13 @@ it('says when both attempts run one setup and gives the last attempt another mod
   }} /></StoreProvider>))
   await draw(raced)
   expect(container.textContent).toContain('Both attempts run the same agent with the same model, so this compares two samples of one setup.')
+  // The note comes after the drawing, so its arrival never moves it; the last attempt's row says it in a chip.
+  const graph = container.querySelector('[aria-label="How it runs"], [data-slot="flow-graph"]') ?? [...container.querySelectorAll('*')].find(node => node.textContent === 'How it runs')!
+  const note = [...container.querySelectorAll('*')].filter(node => node.textContent?.startsWith('Both attempts run the same agent')).at(-1)!
+  expect(graph.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const rows = [...container.querySelectorAll('[data-slot="row"]')]
+  expect(rows.find(row => row.textContent?.startsWith('Attempt B'))?.querySelector('[data-slot="row-title-chip"]')?.textContent).toBe('Same setup')
+  expect(rows.find(row => row.textContent?.startsWith('Attempt A'))?.querySelector('[data-slot="row-title-chip"]')).toBeNull()
   const vary = [...container.querySelectorAll('button')].find(button => button.textContent === 'Use another model for Attempt B')!
   await act(async () => vary.click())
   const next = onPolicy.mock.calls.at(-1)![0] as FlowPolicy
@@ -1406,6 +1465,31 @@ it('says when both attempts run one setup and gives the last attempt another mod
   // Two setups say nothing.
   await draw(next)
   expect(container.textContent).not.toContain('two samples of one setup')
+  expect(container.textContent).not.toContain('Same setup')
+})
+
+it('counts a seat on the default model as the model its agent starts with, and varies the last attempt away from it', async () => {
+  const flow = TEAM_START_POLICIES.comparison
+  const competitor = flow.roles.find(role => role.id === 'competitor')!
+  // Attempt A names no model; Attempt B names the one the agent starts with, which is not the catalogue default.
+  const raced = { ...flow, roles: flow.roles.map(role => role === competitor && role.kind === 'agent' ? { ...role, seats: [{ runtime: 'first' }, { runtime: 'first', model: 'small' }] } : role) }
+  const slots = [0, 1].map(index => ({ ...seat('competitor', false), index }) as FlowPreviewSeat)
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'first', presentation: { name: 'First agent' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([
+    { id: 'large', displayName: 'Large model', isDefault: true, hidden: false, reasoningLevels: [], supportsImages: false },
+    { id: 'small', displayName: 'Small model', isDefault: false, hidden: false, reasoningLevels: [], supportsImages: false },
+  ])
+  Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue({ model: 'small', note: null }) })
+  const onPolicy = vi.fn()
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
+    flow: raced, template: flow, preview: { ...emptyPreview(), seats: slots }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
+  }} /></StoreProvider>))
+  expect(container.textContent).toContain('two samples of one setup')
+  const vary = [...container.querySelectorAll('button')].find(button => button.textContent === 'Use another model for Attempt B')!
+  await act(async () => vary.click())
+  const next = onPolicy.mock.calls.at(-1)![0] as FlowPolicy
+  const seats = next.roles.find(role => role.id === 'competitor')
+  expect(seats?.kind === 'agent' && seats.seats).toEqual([{ runtime: 'first' }, { runtime: 'first', model: 'large' }])
 })
 
 it('marks in the Runtime menu an agent that cannot be held to the access its seat needs, with the reason, before it is picked', async () => {
@@ -1427,6 +1511,31 @@ it('marks in the Runtime menu an agent that cannot be held to the access its sea
   expect(delta.getAttribute('aria-disabled') === 'true' || (delta as HTMLButtonElement).disabled).toBe(true)
   const gamma = items.find(item => item.textContent?.includes('Gamma') && !item.textContent.includes('Automatic'))!
   expect(gamma.textContent).not.toContain('Cannot enforce')
+})
+
+it('says "Checking…" in the Runtime menu for an agent that has not said what access it holds, asks it, and offers it only after', async () => {
+  const policy = TEAM_START_POLICIES['fix-and-review']
+  const writer = { ...seat('writer', false), plan: { ...seat('writer', false).plan, ceiling: { level: 'edit', hold: 'held' } } as SeatPlan }
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [
+    { id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: {}, edit: {} } } as never,
+    { id: 'epsilon', presentation: { name: 'Epsilon' } } as never,
+  ] })
+  let answer!: (value: readonly never[]) => void
+  vi.mocked(theStore.modelsFor).mockImplementation(runtime => runtime === 'epsilon' ? new Promise(resolve => { answer = resolve }) : Promise.resolve([]))
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
+    flow: policy, template: policy, preview: { ...emptyPreview(), seats: [writer] },
+    roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+  }} /></StoreProvider>))
+  await openConfiguration('Writes')
+  expect(theStore.modelsFor).not.toHaveBeenCalledWith('epsilon')
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Writes"]')!.click())
+  expect(theStore.modelsFor).toHaveBeenCalledWith('epsilon')
+  const epsilon = () => [...document.body.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]')].find(item => item.textContent?.includes('Epsilon'))!
+  expect(epsilon().textContent).toContain('Checking…')
+  expect(epsilon().getAttribute('aria-disabled') === 'true' || (epsilon() as HTMLButtonElement).disabled).toBe(true)
+  // Answered: the row is no longer held as unknown; what it declared decides it, as for any other runtime.
+  await act(async () => answer([]))
+  expect(epsilon().textContent).not.toContain('Checking…')
 })
 
 it('loads the automatic runtime models and offers menu choices before an agent is picked', async () => {

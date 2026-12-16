@@ -41,7 +41,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  margin-inline: calc(-1 * var(--hd-space-1-5));
+  margin: 0 calc(-1 * var(--hd-space-1-5)) var(--hd-space-2);
 }
 
 .results [data-menu-group] {
@@ -73,7 +73,7 @@
 .resultMeta {
   flex: none;
   max-width: 46%;
-  margin-inline-start: auto;
+  margin-inline-start: var(--hd-space-2); /* desk: auto → 8px, the detail sits beside its name */
   overflow: hidden;
   text-align: end;
   text-overflow: ellipsis;

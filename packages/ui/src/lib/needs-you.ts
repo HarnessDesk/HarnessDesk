@@ -131,8 +131,8 @@ export interface NeedsYouAnswers {
   /** Refused choices persist above the row while the store restores its optimistic request removal. */
   readonly approvalRefusals: (key: SessionKey, approval: Approval) => readonly ApprovalRefusal[]
   readonly respond: (key: SessionKey, approval: Approval, decision: ApprovalDecision, choiceId: string) => Promise<void>
-  /** Opens the board, where a review step's attempt is picked. */
-  readonly openBoard: () => void
+  /** Opens the picker over a review step's attempts, over the view that asked (sam-45). */
+  readonly pickAttempt: (card: number) => void
 }
 
 export interface ApprovalChoice {

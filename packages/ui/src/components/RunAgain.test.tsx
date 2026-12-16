@@ -101,6 +101,9 @@ it('keeps independence confirmation while refreshing a redeemed token after a fa
   const root = createRoot(container)
   try {
     await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Retry checkout" onStarted={onStarted} onClose={() => {}} /></StoreProvider>))
+    // The question is asked once, beside its answers; the line beside Start names it (UX round 12-15: it said it twice).
+    expect(document.getElementById('run-start-reason')?.textContent).toBe('Answer “One question before it starts” first.')
+    expect(document.body.textContent!.split('Treat reviewer as independent?').length - 1).toBe(1)
     const answer = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different kind')!
     await act(async () => answer.click())
     const start = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Start')!

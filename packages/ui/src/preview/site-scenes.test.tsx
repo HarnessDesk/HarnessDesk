@@ -275,7 +275,7 @@ it('renders Activity facts and its busiest weekday from the fictional year', asy
   // Active days says why it trails Days with records: the recorded days that used no tokens.
   expect(facts[2]?.textContent).toBe(`Active days${active}${idle > 0 ? `${idle} ${idle === 1 ? 'day' : 'days'} on record had no tokens` : ''}`)
   const streak = streaksFor(cells, 'tokens')
-  expect(facts[3]?.textContent).toBe(`Recorded streak · best ${streak.best}${streak.current} days`)
+  expect(facts[3]?.textContent).toBe(`Recorded streak${streak.current} daysBest: ${streak.best} days`)
   expect(host.textContent).toContain(`Busiest on ${WEEKDAY_NAMES[busiestWeekday(cells, 'tokens')!]}s`)
   const peak = busiestDay(cells, 'tokens')!
   expect(facts[4]?.textContent).toBe(`Busiest day${formatTokens(peak.tokens)}${dayLabelLong(peak.day)}`)

@@ -535,6 +535,7 @@ test("the writing and comparison shapes' card instructions render with no unreso
       'evidence.review.short': 'a'.repeat(7),
       'evidence.review.branch': 'work',
       'findings.open': '2',
+      'merge.into': 'main',
     }
     for (const step of [flow.seed, ...flow.rules.map(rule => rule.then)]) {
       const remainingSlots = slotsIn(renderFlowTemplate(`${step.title}\n${step.detail ?? ''}`, vars))

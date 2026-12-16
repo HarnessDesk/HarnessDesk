@@ -276,9 +276,9 @@ it('Extensions says so when the agent has none, rather than giving way to Runtim
   // menu that ignored the click.
   await act(async () => route('extensions'))
   expect(page()).toBe('Extensions')
-  expect(document.body.textContent).toContain('Extensions are not available')
-  // It names the agent it speaks for and points at the page that does list its servers.
-  expect(document.body.textContent).toContain('the agent new conversations start on')
+  expect(document.body.textContent).toContain('offers no extensions here')
+  expect(document.body.textContent).toContain('Extensions are plugins, apps and MCP servers')
+  expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Customize › Plugins')).toBe(true)
   expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Open MCP servers in Customize')).toBe(true)
   expect(held()).toBe('extensions')
 
@@ -409,4 +409,16 @@ it('keeps a stable Hooks nav label while its hover text names the runtime', asyn
   expect(new Set(rows.map(one => one.className)).size).toBe(1)
   await act(async () => row.click())
   expect(page()).toBe('Hooks')
+})
+
+it('names the agent default separately from the concrete model and gives each switch its own label', async () => {
+  const store = makeStore([runtime()])
+  Object.assign(store, { listCredentials: async () => [] })
+  const concrete = { id: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false, isDefault: true }
+  Object.assign(store.getSnapshot(), { models: [{ ...concrete, id: 'default', aliasOf: 'large', isDefault: false }, concrete] })
+  await act(async () => root.render(<StoreProvider store={store}><Settings section="models" onSignIn={() => {}} /></StoreProvider>))
+  const titles = [...container.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)
+  expect(titles).toContain('Agent default (now Large model)')
+  expect(titles).toContain('Large modelDefault')
+  expect(container.querySelector('[role="switch"][aria-label="Show Agent default (now Large model) in the composer"]')).toBeTruthy()
 })

@@ -278,9 +278,12 @@ export const heldAccessWords = (level: CeilingLevel): string =>
  * `attachments`, arrive once it has started — so it is left for the host's own check rather than marked.
  */
 export const unheldChoice = (runtime: Pick<RuntimeInfo, 'ceilings' | 'attachments'>, level: CeilingLevel | null | undefined): string | null => {
-  const answered = runtime.ceilings !== undefined || runtime.attachments !== undefined
-  return level && answered && !Object.hasOwn(runtime.ceilings ?? {}, level) ? `Cannot enforce ${heldAccessWords(level)}` : null
+  return level && !ceilingUnknown(runtime) && !Object.hasOwn(runtime.ceilings ?? {}, level) ? `Cannot enforce ${heldAccessWords(level)}` : null
 }
+
+/** Whether a runtime has yet to say what access it can hold: it has not started, so it declares nothing at all. */
+export const ceilingUnknown = (runtime: Pick<RuntimeInfo, 'ceilings' | 'attachments'>): boolean =>
+  runtime.ceilings === undefined && runtime.attachments === undefined
 
 /** The access a front-door seat must be held to: its plan's ceiling, or the level its refusal named. */
 export const seatNeeds = (plan: SeatPlan): CeilingLevel | null =>

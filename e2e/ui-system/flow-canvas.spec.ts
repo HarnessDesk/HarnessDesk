@@ -41,13 +41,13 @@ const checkCanvasGeometry = async (surface: Locator, pathMargin = 1) => surface.
     }
   }
   for (const label of root.querySelectorAll<HTMLElement>('.react-flow__edgelabel-renderer > div')) {
-    const box = label.getBoundingClientRect(), center = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }
+    const box = label.getBoundingClientRect()
     const edge = [...root.querySelectorAll<SVGGElement>('.react-flow__edge')].find(el => el.dataset.id === label.dataset.flowEdgeId)
     const path = edge?.querySelector<SVGPathElement>('path.react-flow__edge-path'), matrix = path?.getScreenCTM()
     let nearest = Infinity
     if (path && matrix) for (let distance = 0; distance <= path.getTotalLength(); distance += 2) {
       const point = new DOMPoint(path.getPointAtLength(distance).x, path.getPointAtLength(distance).y).matrixTransform(matrix)
-      nearest = Math.min(nearest, Math.hypot(center.x - point.x, center.y - point.y))
+      nearest = Math.min(nearest, Math.hypot(Math.max(box.left - point.x, 0, point.x - box.right), Math.max(box.top - point.y, 0, point.y - box.bottom)))
     }
     wordDistances.push({ word: label.textContent ?? '', distance: nearest })
     for (const other of root.querySelectorAll<SVGGElement>('.react-flow__edge')) {

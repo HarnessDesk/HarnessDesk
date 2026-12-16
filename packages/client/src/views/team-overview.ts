@@ -262,10 +262,14 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     const moved = seat.record.closed?.why === 'limit'
     const stuck = moved ? null : seat.stuck ?? null
     const held = input.cards.filter(one => ownerOf(one)?.record.id === seat.record.id)
-    // Its card answered and its Run ended: the turn's last words are not work, so
-    // the seat does not say Working under a Run that already says it stopped.
-    const answered = !card && held.length > 0 && held.every(one => one.state === 'done') &&
-      execution !== null && execution.state !== 'running'
+    // Its cards answered, and either its Run ended or the turn still going is the one that answered the last of
+    // them: the turn's last words are not work, so the seat does not say Working while the board, the Run and
+    // Chat already say its card is done (UX round 12-15: the roster lagged the board by many seconds, per seat).
+    // A turn that began after its last answer is new work, a person's message say, and still says Working.
+    const lastAnswer = Math.max(...held.map(one => one.updatedAt))
+    const turnStart = session ? turn?.startedAt : activity?.since
+    const answered = !card && held.length > 0 && held.every(one => one.state === 'done') && (
+      execution !== null && execution.state !== 'running' || typeof turnStart === 'number' && turnStart <= lastAnswer)
     const state: SeatState = moved ? 'idle' : waiting || blocked || seat.paused || stuck ? 'needs-you'
       : seat.unreadSince !== null ? 'unread'
         : (busy && !answered) || card?.state === 'claimed' ? 'working' : 'idle'

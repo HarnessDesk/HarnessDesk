@@ -1,7 +1,9 @@
 import { sanitizeText } from '../lib/sanitize'
 import {
   useCallback,
+  useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,8 +38,10 @@ import { branchTree, chipWords, commitDate, inFolder, refChips, shortSha, type R
 import { openExternal } from '../lib/desktop'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
+import { distinctFiles } from '../lib/git-view'
+import { useTreeRefresh } from '../lib/tree-refresh'
 import { cn } from '../lib/utils'
-import { useActiveSession, usePane, useSnapshot, useStore } from '../state/context'
+import { KeyboardHereContext, useActiveSession, usePane, useSnapshot, useStore } from '../state/context'
 import { useMount } from '../panels/mount'
 import { ActionError, Alert, Badge, Card, CardContent, ChangeStats, Chip, CodeText, Dialog, DisclosureChevron, Dot, EmptyState, FileState, KeyValue, ListRowDetail, ToolPaneBar, ToolPaneBody, KeyValueRow, Note, PatchHeader, Popover, PopoverGroupLabel, ResizeHandle, Separator, TableHeader, Text, ToolbarGap } from '../design'
 import { Button, buttonVariants, Input, NativeSelect, RefusedAction, Search, Segmented, Switch } from '../design'
@@ -298,7 +302,10 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const [railError, setRailError] = useState<string | null>(null)
   const [branchAt, setBranchAt] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
-  const historyKey = JSON.stringify([root, scope, needle, search, tick])
+  const busy = session?.status.type === 'active'
+  const visible = useContext(KeyboardHereContext) !== false
+  const { tick: treeTick, back } = useTreeRefresh(root !== null && visible)
+  const historyKey = JSON.stringify([root, scope, needle, search, tick, back])
   const [loadedFor, setLoadedFor] = useState('')
   const provenance = useProvenanceBatch(root, loadedFor === historyKey ? commits.map((commit) => commit.sha) : [], historyKey)
 
@@ -323,20 +330,29 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
         (): HistoryPage => ({ commits: [], hasMore: false }),
       ),
       request('git/refs', { root }).catch(() => null),
-      request('git/status', { root }).catch(() => null),
       // A repository with one checkout is the common case, so this stays
       // quiet rather than empty-stating: the rail's section and the toolbar
       // badge both simply do not appear until there is a second one.
       request('git/worktrees', { root }).catch((): readonly GitWorktree[] => []),
-    ]).then(([page, refsResult, status, checkouts]) => {
+    ]).then(([page, refsResult, checkouts]) => {
       if (gen.current !== mine) return
-      setLoadedFor(JSON.stringify([root, scope, needle, search, tick]))
+      setLoadedFor(historyKey)
       setCommits(page.commits)
       setHasMore(page.hasMore)
       setRefsSummary(refsResult)
       setIsRepo(refsResult !== null)
-      setDirtyCount(distinctPaths(status?.files))
       setWorktrees(checkouts)
+      setLoading(false)
+    })
+  }, [root, scope, needle, search, historyKey, request])
+
+  // The quiet tree poll updates the live count without reloading the commit graph.
+  useEffect(() => {
+    if (!root || !visible) return
+    let cancelled = false
+    void request('git/status', { root }).then(status => {
+      if (cancelled || !status) return
+      setDirtyCount(distinctFiles(status.files))
       // The banner is a claim about the tree, so every re-read is allowed to
       // withdraw it: a terminal or another agent can settle the conflicts we
       // announced, and a strip that outlives them offers to send an agent
@@ -348,39 +364,28 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       // started it — a terminal, an agent, a merge from before a reload — and
       // the bar is the one place that offers the way out (#2442). A verb's own
       // words stand while its conflicts do; past them, the tree's words.
-      if (status) {
-        const found = underway(status, root)
-        if (found === null) dismissed.current = null
-        setConflicted((current) => {
-          if (found === null) return null
-          if (current !== null && !current.found && found.conflicts.length > 0) return { ...current, conflicts: found.conflicts }
-          if (current === null && dismissed.current !== null && sameUnderway(dismissed.current, underwayKey(found))) return null
-          // What the bar knew of a merge carries over only while the read is
-          // still that merge: once another operation is underway, an Abort
-          // merge for the one that ended would act on stale state.
-          const still = current !== null && current.merge && found.merge
-          return { ...found, merge: found.merge, stopped: found.stopped ?? (still ? current.stopped : null) }
-        })
-      }
-      setLoading(false)
-    })
-  }, [root, scope, needle, search, tick, request])
+      const found = underway(status, root)
+      if (found === null) dismissed.current = null
+      setConflicted((current) => {
+        if (found === null) return null
+        if (current !== null && !current.found && found.conflicts.length > 0) return { ...current, conflicts: found.conflicts }
+        if (current === null && dismissed.current !== null && sameUnderway(dismissed.current, underwayKey(found))) return null
+        // What the bar knew of a merge carries over only while the read is
+        // still that merge: once another operation is underway, an Abort
+        // merge for the one that ended would act on stale state.
+        const still = current !== null && current.merge && found.merge
+        return { ...found, stopped: found.stopped ?? (still ? current.stopped : null) }
+      })
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [root, scope, needle, search, tick, treeTick, request, visible])
 
-  // The tree just changed under the pane in the two moments that matter:
-  // the agent stopped working, and the window came back. Both re-read.
-  const busy = session?.status.type === 'active'
+  // The end of a turn can move HEAD, so read both history and status now.
   const wasBusy = useRef(busy)
   useEffect(() => {
     if (wasBusy.current && !busy) setTick((value) => value + 1)
     wasBusy.current = busy
   }, [busy])
-  useEffect(() => {
-    const back = (): void => {
-      if (document.visibilityState === 'visible') setTick((value) => value + 1)
-    }
-    window.addEventListener('focus', back)
-    return () => window.removeEventListener('focus', back)
-  }, [])
 
   const loadMore = useCallback((): void => {
     if (!root || !hasMore || loadingMore.current) return
@@ -423,6 +428,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   // ------------------------------------------------------------- selection
 
   const listRef = useRef<HTMLDivElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewport, setViewport] = useState(360)
 
@@ -430,6 +436,12 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     setSelected(sha)
     setSelectedProvenance(sha === null ? undefined : provenance.values.get(sha))
   }, [provenance.values])
+
+  const closeDetail = (): void => {
+    if (selected !== null && commits.some(commit => commit.sha === selected)) setActiveSha(selected)
+    select(null)
+    gridRef.current?.focus({ preventScroll: true })
+  }
 
   const scrollToIndex = useCallback((index: number): void => {
     const list = listRef.current
@@ -698,12 +710,14 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
   const frame = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(900)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = frame.current
     if (!element) return
+    const initial = element.getBoundingClientRect().width
+    if (initial > 0) setWidth(initial)
     const observer = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect
-      if (box) setWidth(box.width)
+      if (box && box.width > 0) setWidth(box.width)
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -1085,7 +1099,11 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
           />
         )}
 
-        <div className={styles.main}>
+        <div className={styles.main} onKeyDown={event => {
+          if (selected === null || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          closeDetail()
+        }}>
           {dirtyCount > 0 && !searching && (
             <Button type="button" variant="row" size="row" className={styles.dirtyRow} onClick={() => store.openChangesFor(root!)}>
               <Dot state="limit" />
@@ -1094,7 +1112,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
             </Button>
           )}
 
-          <div className={styles.historyGrid} role="grid" aria-label="Commits" aria-rowcount={hasMore ? -1 : total + 1} tabIndex={0} onKeyDown={onKeyDown} aria-activedescendant={activeDescendant}>
+          <div ref={gridRef} className={styles.historyGrid} role="grid" aria-label="Commits" aria-rowcount={hasMore ? -1 : total + 1} tabIndex={0} data-focus-ring="inset" onKeyDown={onKeyDown} aria-activedescendant={activeDescendant}>
             <TableHeader as="div" variant="log" role="row" aria-rowindex={1} className={styles.tableHead} onPointerMove={onDragMove} onPointerUp={onRelease}>
               {!searching && (
                 <HeadCell
@@ -1108,7 +1126,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
               )}
               <span role="columnheader" className={styles.headCell} data-flex="">
                 {/* desk: tertiary → secondary, log labels share the table header ink */}
-                <Text role="meta" weight="medium" ink="secondary">Description</Text>
+                <Text role="meta" weight="medium" ink="secondary" className={styles.headLabel}>Description</Text>
               </span>
               {fit.sha && (
                 <HeadCell
@@ -1203,7 +1221,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
               provenance={provenance.error ? selectedProvenance : provenance.values.get(selected)}
               wide={fit.sideBySide}
               remotes={remoteNames}
-              onClose={() => select(null)}
+              onClose={closeDetail}
               onJump={jumpTo}
             />
           )}
@@ -1726,10 +1744,6 @@ const HeadCell = ({
     </span>
   )
 }
-
-/** Files with anything uncommitted, each once: status lists a file staged and changed again twice, one entry a column (#31). */
-const distinctPaths = (files: readonly { readonly path: string }[] | undefined): number =>
-  new Set((files ?? []).map((file) => file.path)).size
 
 /**
  * Why Pull cannot run for this branch, or false when it can. A branch whose

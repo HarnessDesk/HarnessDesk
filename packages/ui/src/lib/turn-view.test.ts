@@ -25,6 +25,14 @@ const item = (type: AgentItem['type'], id: string, extra: Record<string, unknown
 const turn = (items: AgentItem[], extra: Partial<Turn> = {}): Turn => ({ id: turnId('t'), items, status: 'completed', ...extra })
 
 describe('splitTurn', () => {
+  test('omits a standalone limit refusal when the turn has the usage failure', () => {
+    const refusal = item('assistantMessage', 'refusal', { text: "You've hit your weekly limit · resets 5pm (America/Los_Angeles)" })
+    const prior = item('assistantMessage', 'prior', { text: 'I updated the heading.' })
+    const items = [prior, refusal]
+    expect(splitTurn(turn(items, { status: 'failed', error: { code: 'credits', message: 'Usage limit reached.' } })).answer).toEqual([prior])
+    expect(splitTurn(turn(items)).answer).toEqual(items)
+  })
+
   test('prompt, then the work, then the final answer', () => {
     const view = splitTurn(
       turn([
@@ -308,6 +316,21 @@ describe('describeTurnWork', () => {
     expect(described.head).toBe('Worked for 25s')
     expect(described.receipt).toBe('edited 1 file, ran 1 command, read 2 files')
     expect(described.trouble).toBe(false)
+  })
+
+  test('labels the recorded duration as elapsed turn time, which includes approval waits', () => {
+    const work = [item('command', 'approved', { status: 'completed' })]
+    expect(describeTurnWork(done(work), work, started)).toMatchObject({ head: 'Worked for 25s', headTitle: 'Elapsed turn time, including any waits for approval.' })
+  })
+
+  test.each(['direct', 'wrapped', 'serialized'] as const)('keeps the full %s browser address on hover and shortens the middle in the heading', shape => {
+    const url = 'https://example.com/' + 'section/'.repeat(12) + 'destination'
+    const input = { url }
+    const args = shape === 'direct' ? input : { tool_input: shape === 'serialized' ? JSON.stringify(input) : input }
+    const work = [item('toolCall', 'page', { tool: 'new_page', args, status: 'declined' })]
+    const line = describeTurnWork(done(work, { status: 'failed', error: { message: 'Stopped', code: 'interrupted' } }), work, started)
+    expect(line.head).toMatch(/^You declined New page · example\.com\/.*….*destination$/)
+    expect(line.headTitle).toBe(url)
   })
 
   test('a turn cut off by a quit reads as stopped, and its pending step is not counted as a failure', () => {

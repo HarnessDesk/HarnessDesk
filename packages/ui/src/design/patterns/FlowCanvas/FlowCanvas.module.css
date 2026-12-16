@@ -42,7 +42,16 @@
   border-top: var(--hd-border-width) solid var(--hd-border);
 }
 .edge { stroke: var(--hd-muted-foreground); stroke-width: var(--hd-border-width); }
-.word { position: absolute; pointer-events: none; }
+.word { position: absolute; width: max-content; pointer-events: none; }
+.canvas .title,
+.canvas .tools {
+  margin: var(--hd-space-3);
+}
+.title[data-with-controls] {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--hd-btn-h) + 2 * var(--hd-space-1));
+}
 .tools {
   display: flex;
   gap: var(--hd-space-0-5);
@@ -74,12 +83,12 @@
   .canvas :global(.react-flow__minimap) { display: none; }
 }
 .canvas :global(.react-flow__attribution) {
-  color: var(--hd-muted-foreground);
+  color: var(--hd-secondary-foreground); /* desk: muted → secondary ink, small text was too faint on the canvas */
   font-size: var(--hd-text-xs);
   padding: var(--hd-space-0-5) var(--hd-space-1);
 }
 .canvas :global(.react-flow__attribution a) {
-  color: var(--hd-muted-foreground);
+  color: var(--hd-secondary-foreground); /* desk: muted → secondary ink, small text was too faint on the canvas */
   display: inline-flex;
   align-items: center;
   min-height: var(--hd-space-6);

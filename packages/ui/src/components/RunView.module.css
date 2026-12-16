@@ -1,6 +1,9 @@
 .reading,
 .need {
   max-width: var(--hd-column);
+}
+/* Team Work keeps the reading measure flush with its title and Flow. */
+:where([data-slot='run-view']:not([data-unified])) :is(.reading, .need) {
   margin-inline: auto;
 }
 .need {

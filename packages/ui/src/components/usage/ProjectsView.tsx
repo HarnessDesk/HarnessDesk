@@ -4,7 +4,7 @@ import type { InsightReport, LedgerReport, LedgerRow, RuntimeId } from '@harness
 import { Button, DashboardProjectName, DashboardProjectTokens, DashboardTable, EmptyState, PageOptions, Section, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../../design'
 import { formatTokens } from '../../lib/context-usage'
 import { folderName } from '../../lib/projects'
-import { coverageLabel, formatMoney, provenanceLabel } from '../../lib/usage'
+import { coverageLabel, formatMoney, provenanceLabel, reportedCount } from '../../lib/usage'
 import { InsightUsage } from '../InsightUsage'
 import { FIND_EVENT } from '../../lib/transcript-find'
 import { RANGES } from './shared'
@@ -55,7 +55,7 @@ const ProjectRanking = ({ ledger, current, query }: { readonly ledger: LedgerRep
   if (all.length === 0) return <EmptyState tight title="No project usage recorded in this window" />
   if (ranked.length === 0) return <EmptyState tight title={`No project matches “${query.trim()}”`} />
 
-  const hasRequests = ranked.some(row => row.requests !== undefined)
+  const hasRequests = ranked.some(row => row.requests !== undefined || row.accounting === 'unreported')
   const hasCost = ranked.some(row => projectCost(row) !== null)
   const count = ranked.length === all.length
     ? `${all.length.toLocaleString()} ${all.length === 1 ? 'project' : 'projects'}`
@@ -76,21 +76,22 @@ const ProjectRanking = ({ ledger, current, query }: { readonly ledger: LedgerRep
         const parent = lastSlash > 0 ? label.slice(0, lastSlash) : undefined
         const cost = projectCost(row)
         const amount = formatMoney(cost, ledger.currency) ?? '—'
+        const partialCost = row.hasUnpriced || row.accounting === 'partial'
         return <Fragment key={row.key}>
           <TableRow>
             <TableCell><DashboardProjectName name={name} parent={parent} path={row.key || row.label} current={current !== null && row.key === current}
               open={open} controls={open ? detailId : undefined} toggle={() => setExpanded(open ? null : row.key)} /></TableCell>
-            <TableCell numeric><DashboardProjectTokens tokens={row.tokens} peak={peak} value={row.tokens === null ? '—' : formatTokens(row.tokens)} /></TableCell>
-            {hasRequests && <TableCell numeric collapseBelow="sm"><span>{row.requests?.toLocaleString() ?? '—'}</span></TableCell>}
+            <TableCell numeric><DashboardProjectTokens tokens={row.tokens} peak={peak} value={reportedCount(row.tokens === null ? undefined : formatTokens(row.tokens), row.accounting)} /></TableCell>
+            {hasRequests && <TableCell numeric collapseBelow="sm"><span>{reportedCount(row.requests?.toLocaleString(), row.accounting)}</span></TableCell>}
             {hasCost && <TableCell numeric collapseBelow="sm"><Text role="value" numeric>{amount}</Text>
-              {row.hasUnpriced && cost !== null && <Text as="div" role="meta">Known subtotal</Text>}</TableCell>}
+              {partialCost && cost !== null && <Text as="div" role="meta">Known subtotal</Text>}</TableCell>}
           </TableRow>
           {open && <TableRow><TableCell id={detailId} variant="detail" colSpan={2 + Number(hasRequests) + Number(hasCost)}>
             <Text as="div" role="subject">{row.key || row.label}</Text>
             <Text as="div" role="meta">{[
-              row.tokens !== null && `${row.tokens.toLocaleString()} tokens`,
-              row.requests !== undefined && `${row.requests.toLocaleString()} requests`,
-              cost !== null && `${amount}${row.hasUnpriced ? ' known subtotal' : ''}`,
+              row.accounting === 'unreported' ? 'Tokens not reported' : row.tokens !== null && `${row.tokens.toLocaleString()} tokens${row.accounting === 'partial' ? ' known' : ''}`,
+              row.accounting === 'unreported' ? 'Requests not reported' : row.requests !== undefined && `${row.requests.toLocaleString()} requests${row.accounting === 'partial' ? ' known' : ''}`,
+              cost !== null && `${amount}${partialCost ? ' known subtotal' : ''}`,
             ].filter(Boolean).join(' · ')}</Text>
           </TableCell></TableRow>}
         </Fragment>

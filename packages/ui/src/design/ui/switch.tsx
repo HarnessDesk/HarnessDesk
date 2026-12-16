@@ -27,9 +27,8 @@ import { cn } from '@/lib/utils'
  *                         which is what `SwitchShape` below needs.
  *
  * The knob is white at rest, the way a hardware switch's moving part is, and
- * takes `--hd-toggle-knob-on` once the track is the accent — which is not
- * white on every accent, because green and orange are too light to carry it.
- * Both values are tokens; this file states neither.
+ * takes `--hd-toggle-knob-on` on the solid track. The foundation sets
+ * both neutral tracks and the thumb colour for each state.
  */
 
 /*
@@ -77,10 +76,6 @@ const switchThumb = cva(
   {
     variants: {
       size: { default: 'size-4', sm: 'size-3.5' },
-      /* The knob is coloured by what it sits on, not by the theme: white on
-         the grey track at rest, and whatever reads on the accent once the
-         track is the accent — which is not white on every one of them, since
-         green and orange are too light to carry it. */
       on: {
         true: 'translate-x-[calc(100%-2px)] bg-(--hd-toggle-knob-on)',
         false: 'translate-x-0.5 bg-(--hd-toggle-knob)',

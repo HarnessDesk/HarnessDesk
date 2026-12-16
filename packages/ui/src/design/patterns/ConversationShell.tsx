@@ -106,8 +106,14 @@ export const ConversationThread = forwardRef<HTMLDivElement, ComponentProps<'div
   return <PaneColumn inset="reading" clearComposer ref={node} data-slot="conversation-thread" className={`${styles.thread} ${className ?? ''}`}
     onScroll={event => { readScroll(event.currentTarget); onScroll?.(event) }} {...props} />
 })
-/** The same floating composer and approval dock in every conversation. */
-export const ConversationDock = forwardRef<HTMLDivElement, ComponentProps<'div'>>(({ className, ...props }, ref) => <ComposerDock floating ref={ref} data-slot="conversation-dock" className={`${styles.dock} ${className ?? ''}`} {...props} />)
+/**
+ * The same floating composer and approval dock in every conversation. `lead` is one centred control on the dock's own
+ * ground, at the reading area's bottom edge, such as the way back to the latest: floated over the transcript it
+ * covered a line of the reply being read.
+ */
+export const ConversationDock = forwardRef<HTMLDivElement, ComponentProps<'div'> & { readonly lead?: ReactNode }>(({ className, lead, children, ...props }, ref) => <ComposerDock floating ref={ref} data-slot="conversation-dock" className={`${styles.dock} ${className ?? ''}`} {...props}>
+  {lead && <div className={styles.dockLead}>{lead}</div>}{children}
+</ComposerDock>)
 /** Assistant prose has one rendering frame, shared with Items. */
 export const TranscriptAssistantMessage = ({ children, muted = false }: { readonly children: ReactNode; readonly muted?: boolean }) => <Message align="start" rhythm="transcript"><Bubble variant="ghost"><Text as="div" role="prose" {...(muted ? { ink: 'secondary' as const } : {})}>{children}</Text></Bubble></Message>
 

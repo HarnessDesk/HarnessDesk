@@ -1,7 +1,7 @@
 import { RunComparison } from './RunComparison'
 import { CommittedDocumentBlock } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
-import { ToolProse, ToolSection, ToolFold, SectionHead, ListRows, ListRow } from '../design'
+import { ToolProse, ToolSection, ToolFold, ToolBodyPinnedFoot, SectionHead, ListRows, ListRow } from '../design'
 import { AgentIcon, CheckIcon, UserIcon } from './Icons'
 import { openExternal } from '../lib/desktop'
 import type { FindingRoundPublication, FlowCheckAttempt, GoalState } from '@harnessdesk/protocol'
@@ -34,8 +34,8 @@ export interface RunInspectorProps {
   onStop?: (() => void) | undefined
   /** Answers a person's step; rejects with the host's refusal. Without it the step's words are text. */
   onAnswer?: (card: number, outcome: string | null, note: string) => Promise<void>
-  /** Opens the board, where a review step's attempt is chosen. */
-  onOpenBoard?: () => void
+  /** Opens the picker over a review step's attempts. */
+  onPickAttempt?: (card: number) => void
   publication?: FindingRoundPublication | null
   reviewActions?: ReviewActionsTarget
   /**
@@ -68,6 +68,7 @@ import { stepDoor } from '../lib/needs-you'
 import { roundWords } from '../lib/team-run-facts'
 import { AbandonCard } from './AbandonCard'
 import { StepAnswer } from './StepAnswer'
+import { comparisonMergeOf } from '../lib/comparison-merge'
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => <section aria-label={title}><SectionBody spacing="inline"><SectionHead name={title} level="label" />{children}</SectionBody></section>
 const Words = ({ children, fold = false }: { children: string; fold?: boolean }) => {
@@ -107,7 +108,7 @@ const detailWords = (detail: string | null | undefined): string | null => {
 }
 
 /** Frozen step declarations and recorded detail; no transcript copies or guessed results. */
-export const RunInspector = ({ inspectionOnly = false, home, teamState, input, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onOpenBoard, publication, reviewActions, findingsRead, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
+export const RunInspector = ({ inspectionOnly = false, home, teamState, input, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution, cards, evidence } = input
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
@@ -180,22 +181,26 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
     </>
   } else if (selected?.kind === 'person' && card) {
     // A card recorded without its role is still its round's: the round is what opened it.
-    const door = onAnswer && onOpenBoard && round ? stepDoor({ ...card, role: card.role ?? round.role }, execution) : null
+    const door = onAnswer && onPickAttempt && round ? stepDoor({ ...card, role: card.role ?? round.role }, execution) : null
     /* What the person is answering: the handoff of the cards this one waits on, else of the round just before it
        (a plan's approval reads the proposal). The answer was asked with nothing to read but the step's name
        (UX round 12-15, fresh Alignment run). */
     const earlier = round ? execution.rounds.filter(one => one.n < round.n).sort((a, b) => b.n - a.n)[0] : undefined
     const waitedOn = cards.filter(one => one.id !== card.id && card.dependsOn.includes(one.id) && (one.handoff || one.note))
     const answering = waitedOn.length > 0 ? waitedOn : cards.filter(one => earlier?.cards.includes(one.id) && (one.handoff || one.note))
-    body = <><Section title="Step"><Words>{detailWords(card.detail) ?? card.title}</Words></Section>
+    body = <>{detailWords(card.detail) && <Section title="Step"><Words>{detailWords(card.detail)!}</Words></Section>}
       {answering.length > 0 && <Section title="What you are answering">{answering.map(one => answering.length === 1
         ? <Words key={one.id} fold>{(one.handoff || one.note)!}</Words>
         : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}
-      {door && onAnswer && onOpenBoard
-        ? <Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} onAnswer={onAnswer} onOpenBoard={onOpenBoard} /></Section>
+      {door && onAnswer && onPickAttempt
+        // The answer, its note and Abandon stay in view while a long proposal scrolls above them (sam-52).
+        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
+          {abandon}</ToolBodyPinnedFoot>
         : <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(wordOf).join(' · ') : 'Not recorded'}</Words></Section>}
-      {card.outcome && <Section title="Answer"><Words>{wordOf(card.outcome)}</Words></Section>}
-      {abandon}
+      {card.outcome && <Section title="Answer"><Words>{wordOf(card.outcome)}</Words>
+        {/* The note given with the answer, which the next step reads; a merge's receipt is not a note (sam-57). */}
+        {card.handoff && !comparisonMergeOf(execution.id, [card]) && <Words fold>{`${card.outcome === 'revise' ? 'You asked for a revision' : 'Your note'}: ${card.handoff}`}</Words>}</Section>}
+      {!(door && onAnswer && onPickAttempt) && abandon}
     </>
   } else if (selected?.kind === 'findings') {
     body = showFindings
@@ -230,7 +235,8 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
   }
   return <div data-slot="run-inspector" className="min-h-0 min-w-0 flex-1">
     <ToolSection key={selected?.id ?? selectedRow} label={sanitizeText(title)} fold value={selected?.status ? sanitizeText(selected.status) : undefined}><FormStack spacing="section">
-      {card && selected?.status && <ToolProse>{sanitizeText(selected.status)}</ToolProse>}
+      {/* The head carries a state whole; only a sentence, which it cuts, is said again in full. */}
+      {card && selected?.status && selected.status.length > HEAD_STATUS && <ToolProse>{sanitizeText(selected.status)}</ToolProse>}
       {round && <Section title={roundWords(execution, round.n)}><Words>{model.rows.find(row => row.kind === 'round' && row.round === round.n)?.detail ?? 'Progress not recorded'}</Words></Section>}
       {round && onSelect && round.cards.length > 1 && <Section title="Recorded cards"><ListRows>
         {model.rows.filter(row => row.round === round.n && ['card', 'check', 'person'].includes(row.kind)).map(row => <ListRow key={row.id}
@@ -264,6 +270,9 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
     </FormStack></ToolSection>
   </div>
 }
+
+/** How much of a status the panel's head shows before it cuts it. */
+const HEAD_STATUS = 20
 
 /** The Run's summary keeps recorded facts and states an unknown cost explicitly. */
 const RunSummary = ({ input, seats, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {

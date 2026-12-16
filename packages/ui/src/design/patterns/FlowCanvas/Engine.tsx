@@ -22,6 +22,18 @@ const GRID = 16
 const CORNER = 16
 const MIN_ZOOM = 0.05
 const LANE_PITCH = GRID * 2
+const LABEL_GAP = GRID / 4
+const LABEL_MAX_WIDTH = 240
+/** What a step says under its card: its gap, one line of text, and air under it. */
+const LINE_BELOW = GRID * 2
+type LabelPlace = 'above' | 'below' | 'on'
+const LABEL_OFFSET: Record<LabelPlace, { readonly share: string; readonly gap: number }> = {
+  above: { share: '-100%', gap: -LABEL_GAP }, below: { share: '0', gap: LABEL_GAP }, on: { share: '-50%', gap: 0 },
+}
+const routeLabelSize = (label: string) => {
+  const width = label.length * 8 + 24
+  return { width: Math.min(width, LABEL_MAX_WIDTH), height: Math.ceil(width / LABEL_MAX_WIDTH) * GRID + 6 }
+}
 const MINIMAP_INSET = 15
 const MINIMAP_TOOL_RESERVED_HEIGHT = 56
 const MINIMAP_TOOL_RESERVED_WIDTH = 210
@@ -30,7 +42,7 @@ const MINIMAP_SIZES = [{ width: 200, height: 150 }, { width: 160, height: 120 },
 const BatonContext = createContext<(path: string) => void>(() => {})
 const RenderContext = createContext<(props: FlowCanvasNodeProps) => React.ReactNode>(props => <StepCard {...props} />)
 type EngineNode = Node<{ presentation: FlowCanvasNodeProps['node']; readOnly: boolean }, 'step'>
-type EngineEdge = Edge<{ presentation: FlowCanvasEdge; railY?: number; labelX?: number }, 'rule'>
+type EngineEdge = Edge<{ presentation: FlowCanvasEdge; railY?: number; labelX?: number; labelPlace?: LabelPlace }, 'rule'>
 
 const Step = ({ data, selected }: NodeProps<EngineNode>) => {
   const render = useContext(RenderContext)
@@ -71,15 +83,18 @@ const Rule = (props: EdgeProps<EngineEdge>) => {
     <g data-slot="flow-edge" data-edge={props.id} data-kind={edge?.loop ? 'loop' : 'forward'} data-state={edge?.state} data-flow-source={props.source} data-flow-target={props.target} data-flow-rail-y={rail ?? ''}>
       <BaseEdge path={path} markerEnd={props.markerEnd} className={`${styles.edge} ${edge?.state === 'travelled' ? styles.travelled : edge?.state === 'future' ? styles.future : ''}`} style={props.style} />
     </g>
-    {props.label && <EdgeLabelRenderer><div data-slot="flow-word" data-retry={edge?.loop || undefined} data-flow-edge-id={props.id} className={`${styles.word} nodrag nopan`} style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}><FlowRouteLabel travelled={edge?.state === 'travelled'}>{edge?.loop && <RetryIcon size={11} />}{props.label}</FlowRouteLabel></div></EdgeLabelRenderer>}
+    {props.label && <EdgeLabelRenderer><div data-slot="flow-word" data-retry={edge?.loop || undefined} data-flow-edge-id={props.id} className={`${styles.word} nodrag nopan`} style={{
+      transform: `translate(-50%, ${LABEL_OFFSET[props.data?.labelPlace ?? 'above'].share}) translate(${x}px, ${y + LABEL_OFFSET[props.data?.labelPlace ?? 'above'].gap}px)`,
+    }}><FlowRouteLabel travelled={edge?.state === 'travelled'} icon={edge?.loop ? <RetryIcon size={11} /> : undefined} label={String(props.label)} /></div></EdgeLabelRenderer>}
   </>
 }
 const nodeTypes = { step: Step }
 const edgeTypes = { rule: Rule }
 
-const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configuredReadOnly = false, minZoom: configuredMinZoom = MIN_ZOOM, inert = false, positionOnly = false, showControls = true, title, actions, label = 'Flow plan', className, NodeComponent, onNodesChange, onEdgesChange, onConnect, onSelectionChange }: FlowCanvasProps<Data>) => {
+const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configuredReadOnly = false, minZoom: configuredMinZoom = MIN_ZOOM, inert = false, tabStops = true, positionOnly = false, showControls = true, title, actions, label = 'Flow plan', className, NodeComponent, onNodesChange, onEdgesChange, onConnect, onSelectionChange }: FlowCanvasProps<Data>) => {
   const minimumZoom = Number.isFinite(configuredMinZoom) ? Math.max(MIN_ZOOM, Math.min(1, configuredMinZoom)) : MIN_ZOOM
   const readOnly = configuredReadOnly || inert
+  const focusable = !inert && tabStops
   const toolbarOnTop = readOnly && Boolean(title || actions)
   const [measurements, setMeasurements] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map())
   const [tool, setTool] = useState<'select' | 'hand'>('select')
@@ -205,7 +220,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
         needsRail = Math.abs(sourceBox.centerY - targetBox.centerY) >= GRID || gap <= 0
           || blocked || labelWidth > gap || groupSize > 1 || Boolean(edge.loop)
       }
-      return { edge, index, source, target, sourceBox, targetBox, groupSize, groupIndex, needsRail, railY: undefined as number | undefined, labelX: undefined as number | undefined }
+      return { edge, index, source, target, sourceBox, targetBox, groupSize, groupIndex, needsRail, railY: undefined as number | undefined, labelX: undefined as number | undefined, labelPlace: 'above' as LabelPlace }
     })
     // Every crossing predicate changes only at a card's top or bottom. Nearby
     // rail heights in the same interval share a count, including fallback scans.
@@ -319,9 +334,8 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
       ]
     }
     const segmentsByRoute = new Map(routeEdges.map(route => [route, routeSegments(route)]))
-    const labelHitsSegment = (x: number, y: number, halfWidth: number, segment: [number, number, number, number]) => {
+    const labelHitsSegment = (left: number, right: number, top: number, bottom: number, segment: [number, number, number, number]) => {
       const [x1, y1, x2, y2] = segment
-      const left = x - halfWidth, right = x + halfWidth, top = y - 14, bottom = y + 14
       if (y1 === y2) return y1 >= top && y1 <= bottom && Math.max(x1, x2) >= left && Math.min(x1, x2) <= right
       if (x1 === x2) return x1 >= left && x1 <= right && Math.max(y1, y2) >= top && Math.min(y1, y2) <= bottom
       const distance = Math.hypot(x2 - x1, y2 - y1)
@@ -332,6 +346,8 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
       }
       return false
     }
+    const cardRoom = boxes.map(box => box.node.lineBelow ? { ...box, bottom: box.bottom + LINE_BELOW } : box)
+    const placedLabels: Array<{ left: number; right: number; top: number; bottom: number }> = []
     for (const route of routeEdges) {
       if (!route.edge.label || !route.sourceBox || !route.targetBox) continue
       const sourceX = route.sourceBox.right, sourceY = route.sourceBox.centerY
@@ -342,14 +358,31 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
       const preferred = (left + right) / 2
       const candidates = [preferred]
       for (let offset = GRID / 4; offset <= right - left; offset += GRID / 4) candidates.push(preferred - offset, preferred + offset)
-      const halfWidth = route.edge.label.length * 4 + 12
-      route.labelX = candidates.find(candidate => candidate >= left && candidate <= right && routeEdges.every(other =>
-        other === route || (segmentsByRoute.get(other) ?? []).every(segment => !labelHitsSegment(candidate, y, halfWidth, segment)))) ?? preferred
+      const size = routeLabelSize(route.edge.label)
+      const labelBox = (x: number, place: LabelPlace) => {
+        const top = place === 'below' ? y + LABEL_GAP : place === 'above' ? y - LABEL_GAP - size.height : y - size.height / 2
+        return { left: x - size.width / 2, right: x + size.width / 2, top, bottom: top + size.height }
+      }
+      const fits = (x: number, place: LabelPlace) => {
+        if (x < left || x > right) return false
+        const label = labelBox(x, place)
+        return ![...cardRoom, ...placedLabels].some(box => label.left < box.right && label.right > box.left && label.top < box.bottom && label.bottom > box.top)
+          && routeEdges.every(other => place === 'on' && other === route || (segmentsByRoute.get(other) ?? []).every(segment =>
+            !labelHitsSegment(label.left, label.right, label.top, label.bottom, segment)))
+      }
+      // Beside its line, above before below; on the line only where neither side has room.
+      for (const place of ['above', 'below', 'on'] as const) {
+        route.labelX = candidates.find(x => fits(x, place))
+        route.labelPlace = place
+        if (route.labelX !== undefined) break
+      }
+      route.labelX ??= preferred
+      placedLabels.push(labelBox(route.labelX, route.labelPlace))
     }
     return routeEdges.map(route => {
       const { edge, source, target } = route
       return {
-        ...edge, type: 'rule', data: { presentation: edge, ...(route.labelX === undefined ? {} : { labelX: route.labelX }), ...(route.railY === undefined ? {} : { railY: route.railY }) }, deletable: !readOnly && !positionOnly,
+        ...edge, type: 'rule', data: { presentation: edge, labelX: route.labelX, labelPlace: route.labelPlace, railY: route.railY }, deletable: !readOnly && !positionOnly,
         markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12, color: edge.state === 'travelled' ? 'var(--hd-accent)' : 'var(--hd-muted-foreground)' },
         style: edge.kind === 'attachment' ? { strokeDasharray: '6 4' } : undefined,
         ariaLabel: `${source?.data.name ?? edge.source} to ${target?.data.name ?? edge.target}${edge.label ? `: ${edge.label}` : ''}`,
@@ -365,18 +398,26 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
     let left = bounds.x, top = bounds.y, right = bounds.x + bounds.width, bottom = bounds.y + bounds.height
     for (const edge of engineEdges) {
       const rail = edge.data?.railY, source = byId.get(edge.source), target = byId.get(edge.target)
-      if (rail === undefined || !source || !target) continue
+      if (!source || !target) continue
       const exit = source.position.x + (source.measured?.width ?? FLOW_CANVAS_CARD_WIDTH) + GRID
       const entry = target.position.x - GRID
-      const wordWidth = edge.label ? String(edge.label).length * GRID / 2 + GRID * 2 : 0
+      const word = edge.label ? routeLabelSize(String(edge.label)) : { width: 0, height: 0 }
       const wordX = edge.data?.labelX ?? (exit + entry) / 2
-      left = Math.min(left, exit, entry, wordX - wordWidth / 2)
-      right = Math.max(right, exit, entry, wordX + wordWidth / 2)
-      top = Math.min(top, rail - (edge.label ? GRID : 0))
-      bottom = Math.max(bottom, rail + (edge.label ? GRID : 0))
+      const wordY = rail ?? source.position.y + (source.measured?.height ?? 0) / 2
+      left = Math.min(left, exit, entry, wordX - word.width / 2)
+      right = Math.max(right, exit, entry, wordX + word.width / 2)
+      top = Math.min(top, wordY - (edge.label && edge.data?.labelPlace !== 'below' ? word.height + LABEL_GAP : 0))
+      bottom = Math.max(bottom, wordY + (edge.label && edge.data?.labelPlace !== 'above' ? word.height + LABEL_GAP : 0))
     }
     return { x: left, y: top, width: right - left, height: bottom - top }
   }, [flow, engineEdges])
+  // The attribution is the engine's own link, drawn after every node: out of the Tab order with the rest.
+  useEffect(() => {
+    const link = canvasRef.current?.querySelector<HTMLElement>('.react-flow__attribution a')
+    if (!link) return
+    if (focusable) link.removeAttribute('tabindex')
+    else link.setAttribute('tabindex', '-1')
+  }, [focusable])
   // A fitted plan stays below its top title and navigation at every width.
   // Short wide panes can otherwise fit a node directly underneath the title.
   const navigationInset = title || (toolbarOnTop && !inert && showControls) ? GRID * 4 : 0
@@ -536,27 +577,27 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
   }, [nodes, measurements, transform, width, height, toolbarOnTop, titlePanel, titleSize])
   const render = (props: FlowCanvasNodeProps) => NodeComponent
     ? <NodeComponent {...props as FlowCanvasNodeProps<Data>} /> : <StepCard {...props} />
-  return <div ref={canvasRef} className={`${styles.canvas} ${className ?? ''}`} data-slot="flow-canvas" data-readonly={readOnly} data-inert={inert || undefined} data-position-only={positionOnly || undefined} data-tool={readOnly ? 'hand' : tool} tabIndex={inert ? -1 : 0} role="region" aria-label={label} onKeyDownCapture={keyboard}>
+  return <div ref={canvasRef} className={`${styles.canvas} ${className ?? ''}`} data-slot="flow-canvas" data-readonly={readOnly} data-inert={inert || undefined} data-position-only={positionOnly || undefined} data-tool={readOnly ? 'hand' : tool} tabIndex={focusable ? 0 : -1} role="region" aria-label={label} onKeyDownCapture={keyboard}>
     <BatonContext.Provider value={setBatonPath}><RenderContext.Provider value={render}>
       <ReactFlow<EngineNode, EngineEdge> id={instanceId} nodes={engineNodes} edges={engineEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onNodesChange={changeNodes} onEdgesChange={changeEdges} onConnect={connection => { if (!readOnly && !positionOnly) onConnect?.({ source: connection.source, target: connection.target }) }}
         onSelectionChange={inert ? undefined : selectionChanged}
-        nodesDraggable={!readOnly && tool === 'select'} nodesConnectable={!readOnly && !positionOnly && tool === 'select'} nodesFocusable={!inert} edgesFocusable={!inert} elementsSelectable={!inert}
+        nodesDraggable={!readOnly && tool === 'select'} nodesConnectable={!readOnly && !positionOnly && tool === 'select'} nodesFocusable={focusable} edgesFocusable={focusable} elementsSelectable={!inert}
         edgesReconnectable={false} deleteKeyCode={null} panOnDrag={inert ? false : readOnly || tool === 'hand' ? true : [1, 2]} selectionOnDrag={!readOnly && tool === 'select'}
         minZoom={minimumZoom} maxZoom={2} defaultViewport={{ x: 0, y: 0, zoom: 1 }} zoomOnDoubleClick={false}
         zoomOnScroll={!readOnly && !positionOnly} preventScrolling={!readOnly && !positionOnly}
         zoomOnPinch={!inert && !positionOnly} ariaLabelConfig={ariaLabelConfig}>
         {edges.some(edge => edge.current) && batonPath && <EdgeLabelRenderer><FlowBaton path={batonPath} /></EdgeLabelRenderer>}
         <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.5} color="var(--hd-border-strong)" />
-        {title && <Panel ref={titleRef} position="top-left" style={{ margin: 'var(--hd-space-3)' }}><Text role="meta">{title}</Text></Panel>}
+        {title && <Panel ref={titleRef} position="top-left" className={styles.title} data-with-controls={showControls && !inert || undefined}><Text role="meta">{title}</Text></Panel>}
         {showControls && !inert && <Panel position={toolbarOnTop ? "top-right" : "bottom-left"} className={styles.tools}>
           {!readOnly && <>
-            <Button variant="ghost" size="icon" aria-label="Select tool" title="Select steps" aria-pressed={tool === 'select'} onClick={() => setTool('select')}><CanvasSelectIcon /></Button>
-            <Button variant="ghost" size="icon" aria-label="Hand tool" title="Pan the canvas" aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}><CanvasHandIcon /></Button>
+            <Button variant="ghost" size="icon" tabIndex={focusable ? undefined : -1} aria-label="Select tool" title="Select steps" aria-pressed={tool === 'select'} onClick={() => setTool('select')}><CanvasSelectIcon /></Button>
+            <Button variant="ghost" size="icon" tabIndex={focusable ? undefined : -1} aria-label="Hand tool" title="Pan the canvas" aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}><CanvasHandIcon /></Button>
           </>}
-          <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out" onClick={() => void flow.zoomOut()}><ZoomOutIcon /></Button>
-          <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in" onClick={() => void flow.zoomIn()}><ZoomInIcon /></Button>
-          <Button variant="ghost" size="icon" aria-label={minimumZoom > MIN_ZOOM ? "Center plan" : "Fit plan"} title={minimumZoom > MIN_ZOOM ? "Center the plan; pan to see every step" : "Fit to the canvas"} onClick={() => void flow.setViewport(fittedViewport(1))}><CanvasFitIcon /></Button>
+          <Button variant="ghost" size="icon" tabIndex={focusable ? undefined : -1} aria-label="Zoom out" title="Zoom out" onClick={() => void flow.zoomOut()}><ZoomOutIcon /></Button>
+          <Button variant="ghost" size="icon" tabIndex={focusable ? undefined : -1} aria-label="Zoom in" title="Zoom in" onClick={() => void flow.zoomIn()}><ZoomInIcon /></Button>
+          <Button variant="ghost" size="icon" tabIndex={focusable ? undefined : -1} aria-label={minimumZoom > MIN_ZOOM ? "Center plan" : "Fit plan"} title={minimumZoom > MIN_ZOOM ? "Center the plan; pan to see every step" : "Fit to the canvas"} onClick={() => void flow.setViewport(fittedViewport(1))}><CanvasFitIcon /></Button>
           {actions}
         </Panel>}
         {showControls && !inert && minimapLayout && <MiniMap position={minimapLayout.position} style={{ width: minimapLayout.width, height: minimapLayout.height, left: minimapLayout.left - MINIMAP_INSET, top: minimapLayout.top - MINIMAP_INSET, right: 'auto', bottom: 'auto' }} nodeColor="var(--hd-muted)" nodeStrokeColor="var(--hd-border)" maskColor="var(--hd-muted)" maskStrokeColor="var(--hd-border)" nodeBorderRadius={4} />}

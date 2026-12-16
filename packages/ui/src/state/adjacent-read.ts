@@ -128,15 +128,6 @@ export class AdjacentReadChanges {
     }
   }
   applyIndex(snapshot: Session): Session { this.ensureJournal(); return applyFields(snapshot, this.indexFields) }
-  forResume(): AdjacentReadChanges {
-    const next = new AdjacentReadChanges()
-    for (const [key, change] of this.indexFields) next.indexFields.set(key, { ...change, undo: [...change.undo] })
-    next.journalBytes = this.journalBytes
-    next.transitions = this.transitions
-    next.journalInvalid = this.journalInvalid
-    next.journalDiscontinuous = this.journalDiscontinuous
-    return next
-  }
   observeFence(fence: TranscriptWatermark | null): void {
     if (!fence) { this.coverageInvalid = true; return }
     const previous = this.coverage

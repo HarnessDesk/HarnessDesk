@@ -46,7 +46,7 @@ const foldStages = {
     ['context', 'folded'], ['more', 'tight'], ['context', 'tight'],
     ['agent', 'fitted'], ['mode', 'folded'], ['mode', 'tight'],
     ['permissions', 'folded'], ['agent', 'folded'],
-    ['model', 'folded'], ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+    ['permissions', 'tight'], ['agent', 'tight'], ['model', 'folded'], ['model', 'tight'],
   ],
   draft: [
     ['more', 'folded'], ['context', 'folded'],
@@ -249,19 +249,20 @@ it('says the model, and how hard it thinks, when the toolbar has the room', () =
   draw(700)
   expect(model().textContent).toContain('Small')
   expect(model().textContent).toContain('medium')
-  expect(model().title).toBe('Model and reasoning')
+  expect(model().title).toBe('Small · medium · Model and reasoning')
 })
 
-it('folds the model’s name with every other word when the toolbar is narrow', () => {
+it('shows the model name while folded and gives the full value when only the icon fits', () => {
   draw(500)
-  // Both controls drew — an empty list would pass every assertion below.
   expect(triggers()).toHaveLength(2)
-  // Every control down to its mark — the model no longer the one exception.
-  for (const trigger of triggers()) expect(trigger.textContent?.trim()).toBe('')
-  // The words go to the hover text, and with nothing else to name the trigger,
-  // to its accessible name.
-  expect(model().title).toBe('Small · medium — model and reasoning')
-  expect(model().getAttribute('aria-label')).toBe('Small · medium — model and reasoning')
+  expect(model().textContent?.trim()).toBe('Small')
+  expect(model().title).toBe('Small · medium · Model and reasoning')
+  expect(model().getAttribute('aria-label')).toBe('Small medium')
+
+  resize(foldThreshold('model', 'tight') - 1)
+  expect(model().textContent?.trim()).toBe('')
+  expect(model().title).toBe('Small · medium · Model and reasoning')
+  expect(model().getAttribute('aria-label')).toBe('Small medium')
 })
 
 /** The computed track sums are boundaries, so cover both sides of each one. */
@@ -282,8 +283,8 @@ it('folds Permissions and then Model at the sums of their preceding tracks', () 
   resize(modelAt)
   expect(model().textContent).toContain('Small')
   resize(modelAt - 1)
-  expect(model().textContent?.trim()).toBe('')
-  expect(model().title).toBe('Small · medium — model and reasoning')
+  expect(model().textContent?.trim()).toBe('Small')
+  expect(model().title).toBe('Small · medium · Model and reasoning')
 
   // The step moves back when the toolbar widens again.
   resize(modelAt)
@@ -292,16 +293,16 @@ it('folds Permissions and then Model at the sums of their preceding tracks', () 
 
 it('recomputes fold steps when one toolbar switches between draft and live at a fixed width', () => {
   // The draft carries the work-in track; live does not, so the same width
-  // folds the model in one and keeps its name in the other.
+  // hides the model’s qualifiers in one and keeps them in the other.
   const at = foldThreshold('model') - 1
   draw(at, 'draft')
-  expect(model().textContent?.trim()).toBe('')
+  expect(model().textContent?.trim()).toBe('Small')
 
   draw(at, 'live')
-  expect(model().textContent).toContain('Small')
+  expect(model().textContent).toContain('medium')
 
   draw(at, 'draft')
-  expect(model().textContent?.trim()).toBe('')
+  expect(model().textContent?.trim()).toBe('Small')
 })
 
 it('drops the other chips’ chevrons before the model gives up its name', () => {
@@ -333,7 +334,7 @@ it('keeps a chosen permission label in the draft at a width with no collaboratio
   resize(modelAt)
   expect(model().textContent).toContain('Small')
   resize(modelAt - 1)
-  expect(model().textContent?.trim()).toBe('')
+  expect(model().textContent?.trim()).toBe('Small')
   const allFoldedAt = foldThreshold('model', 'tight', ['mode'])
   resize(allFoldedAt)
   expect(container.querySelector('[data-composer-track="model"]')?.hasAttribute('data-tight')).toBe(false)
@@ -434,7 +435,7 @@ it('keeps the chevrons while there is room for them, and folds them at a phone�
 
   resize(300)
   expect(glyphs()).toEqual([1, 1])
-  expect(model().title).toBe('Small · medium — model and reasoning')
+  expect(model().title).toBe('Small · medium · Model and reasoning')
 
   // A 360px box leaves 342px inside the toolbar after its padding. All folded
   // tracks still need the tight token there, so chevrons disappear as well.

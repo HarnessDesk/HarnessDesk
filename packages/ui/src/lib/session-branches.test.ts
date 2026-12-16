@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
-import { runtimeId, sessionId, sessionKey, type FlowExecution, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type FlowExecution, type GoalView, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
 
-import { laneNames, sessionBranches, tellApart } from './session-branches'
+import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart } from './session-branches'
 
 const AGENT = runtimeId('sample-agent')
 const row = (id: string, title: string | null, branch: string | null, state: 'present' | 'removed' | 'kept' = 'present'): SessionSummary => ({
@@ -72,9 +72,38 @@ it('names a Team’s lane worktrees for the Team and the attempt or seat working
     document: { format: 'agents', flow: { roles: [{ id: 'build', kind: 'agent', isolate: true }, { id: 'review', kind: 'agent' }] } },
   } as unknown as FlowExecution
   const named = laneNames(lanes, new Map([['team-1', team]]), new Map([['run-1', execution]]))
-  expect(named.get('/lanes/x')).toEqual({ label: 'Compare two fixes · Attempt A', agent: AGENT })
+  expect(named.get('/lanes/x')).toEqual({ label: 'Compare two fixes · Attempt A', agent: AGENT, model: null })
   expect(named.get('/lanes/y')?.label).toBe('Compare two fixes · Attempt B')
   // A card outside a round of competitors is called by its seat.
   expect(named.get('/lanes/z')?.label).toBe('Compare two fixes · Reviewer')
   expect(named.size).toBe(3)
+})
+
+it('still names the lanes of a finished race, whose cards hold no claim and whose conversations are gone (sam-0374)', () => {
+  const seat = (id: string, openedAt: number, model: string, project = '/code/app') => ({
+    id, agent: { id: 'implementer', name: 'Implementer', origin: 'built-in' }, seat: { runtime: AGENT, model }, openedAt,
+    checkout: { cwd: `/lanes/${id}`, project, branch: `harnessdesk/lane-${id}`, head: null }, session: { runtime: AGENT, sessionId: id },
+  })
+  const team = { name: 'Compare two fixes', intents: [{ id: 1 }, { id: 2 }] } as unknown as Pick<TeamState, 'name' | 'intents' | 'nicknames'>
+  const goals = new Map([['team-1', { members: [], pastMembers: [seat('y', 2, 'model-y'), seat('x', 1, 'model-x'), seat('here', 3, 'model-z', '/lanes/here')] } as unknown as GoalView]])
+  const execution = {
+    goal: 'team-1', rounds: [{ n: 1, role: 'build', cards: [1, 2] }],
+    document: { format: 'agents', flow: { roles: [{ id: 'build', kind: 'agent', isolate: true }] } },
+    operations: [{ key: 'a', kind: 'seat', state: 'finished', card: 1, seat: 'x' }, { key: 'b', kind: 'seat', state: 'finished', card: 2, seat: 'y' }],
+  } as unknown as FlowExecution
+  const teams = new Map([['team-1', team]])
+  const named = laneNames([], teams, new Map([['run-1', execution]]), goals)
+  expect(named.get('/lanes/x')).toEqual({ label: 'Compare two fixes · Attempt A', agent: AGENT, model: 'model-x' })
+  expect(named.get('harnessdesk/lane-y')?.label).toBe('Compare two fixes · Attempt B')
+  // A seat in the project's own folder has no lane to name.
+  expect(named.has('/lanes/here')).toBe(false)
+  // Before the finished run is read, the Team and the seat's agent are known already; the list asks for the rest.
+  expect(laneNames([], teams, new Map(), goals).get('/lanes/x')?.label).toBe('Compare two fixes · Implementer')
+  // A seat whose folder was never recorded names nothing, and costs the other lanes nothing: this list is drawn in the composer.
+  const unplaced = new Map([['team-1', { members: [{ ...seat('z', 0, 'model-x'), checkout: undefined }], pastMembers: [seat('x', 1, 'model-x')] } as unknown as GoalView]])
+  expect([...laneNames([], teams, new Map(), unplaced).keys()]).toEqual(['/lanes/x', 'harnessdesk/lane-x'])
+  const places = [{ path: '/lanes/x', branch: 'harnessdesk/lane-x' }]
+  expect(lanesAwaitingRuns(places, goals, new Map())).toEqual(['team-1'])
+  expect(lanesAwaitingRuns(places, goals, new Map([['run-1', execution]]))).toEqual([])
+  expect(lanesAwaitingRuns([{ path: '/elsewhere', branch: null }], goals, new Map())).toEqual([])
 })

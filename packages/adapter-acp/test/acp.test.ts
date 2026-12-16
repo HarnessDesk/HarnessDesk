@@ -924,6 +924,18 @@ test('grouped choices are read as the choices inside them, by name', async () =>
   }
 })
 
+test('the catalogue keeps a declared model alias distinct from its target', async () => {
+  const runtime = make({ FAKE_ACP_CONFIG_MODEL_ONLY: '1', FAKE_ACP_MODEL_ALIAS: '1' })
+  await runtime.start()
+  try {
+    const models = await runtime.listModels()
+    assert.equal(models.find(model => model.id === 'default')?.aliasOf, 'large')
+    assert.equal(models.find(model => model.id === 'large')?.aliasOf, undefined)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a model declared only through configOptions updates settings after selection', async () => {
   const runtime = make({ FAKE_ACP_CONFIG_MODEL_ONLY: '1' })
   await runtime.start()

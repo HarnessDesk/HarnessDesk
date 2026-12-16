@@ -44,7 +44,8 @@ for (const theme of ['light','dark'] as const) {
    const title=(await page.getByRole('heading',{name:'Teams',exact:true}).boundingBox())!
    expect(Math.abs(create.y+create.height/2-title.y-title.height/2)).toBeLessThanOrEqual(2)
    expect(search.y).toBeGreaterThan(create.y+create.height)
-   expect(search.width).toBeCloseTo(240,0)
+   // Search starts on the title's line, as on every page with one.
+   expect(Math.abs(search.x-title.x)).toBeLessThan(40)
   }
   await expect(board.locator('[data-team-row]')).toHaveCount(5)
   const card=board.locator('[data-team-row="team-2"]')

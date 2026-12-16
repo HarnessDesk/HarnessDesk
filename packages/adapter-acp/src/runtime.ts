@@ -2487,9 +2487,11 @@ export class AcpRuntime implements AgentRuntime {
     const isDefault = (modelId: string): boolean => modelId === this.#catalogDefault
     const catalog = models.map((model): ModelInfo => {
       const own = levelsOfModel(model) ?? levelsOfModelOption(modelOption ?? ({} as AcpConfigOption), model.modelId)
+      const declared = modelOption?.options?.find(option => option.value === model.modelId)
       return {
         id: model.modelId,
         displayName: model.name,
+        ...(declared ? aliasOf(declared, modelOption?.options ?? []) : {}),
         ...(model.description ? { description: model.description } : {}),
         reasoningLevels: own ?? shared,
         // `own` is null exactly when this model's levels came from the

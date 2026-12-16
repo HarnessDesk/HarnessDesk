@@ -22,7 +22,6 @@ import {
   AppIcon,
   Dialog,
   InboxPanel,
-  Keycap,
   Note,
   RowValue,
   Row,
@@ -632,10 +631,10 @@ export const ShortcutsSection = () => (
 
     <SectionHead level="label" name="In the composer" />
     <Rows>
-      <Row title="Send" control={<Keycap>↵</Keycap>} />
+      <Row title="Send" control={<ShortcutKeys keys={['↵']} />} />
       <Row title="New line" control={<ShortcutKeys keys={['⇧','↵']}/>} />
-      <Row title="Commands" control={<Keycap>/</Keycap>} />
-      <Row title="Mention a file" control={<Keycap>@</Keycap>} />
+      <Row title="Commands" control={<ShortcutKeys keys={['/']} />} />
+      <Row title="Mention a file" control={<ShortcutKeys keys={['@']} />} />
     </Rows>
 
     {/* A row's menu holds what its hover buttons do, so the key that opens it is listed (#2397). */}

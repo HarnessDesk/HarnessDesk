@@ -2,10 +2,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { continueStoppedTurnContent, runtimeId, sessionId, sessionKey, turnId, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
+import { continueStoppedTurnContent, itemId, runtimeId, sessionId, sessionKey, turnId, type CarryOnIncidentView, type GoalView, type RuntimeInfo, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { CarryOnNotice } from './CarryOnNotice'
 import { TurnTail } from './TurnTail'
 
 /**
@@ -169,7 +170,7 @@ describe('the remedy beside a failed turn', () => {
 
   const renderFailed = async (turn: Turn, runtime: RuntimeInfo | null = info(), turns?: Turn[]) => {
     const snapshot = { ...emptySnapshot(), runtimes: runtime ? [runtime] : [] } as unknown as AppSnapshot
-    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn() }
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn(), openSession: vi.fn() }
     const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: turns ?? [turn], usage: null } as unknown as Session
     await act(async () => root.render(
       <StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} /></StoreProvider>,
@@ -224,7 +225,7 @@ describe('the remedy beside a failed turn', () => {
   it('Continue asks for the rest of a cut-off answer and quotes where it ended, rather than sending a bare word', async () => {
     const turn = { ...failedTurn(undefined), status: 'interrupted', error: null } as Turn
     const snapshot = { ...emptySnapshot(), runtimes: [info()] } as unknown as AppSnapshot
-    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn() }
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn(), openSession: vi.fn() }
     const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: [turn], usage: null } as unknown as Session
     await act(async () => root.render(
       <StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} answer={'1. Lanterns glow\n2. Over the ba'} /></StoreProvider>,
@@ -266,10 +267,60 @@ describe('the remedy beside a failed turn', () => {
     expect(past.alert?.textContent).not.toContain('It resets at')
   })
 
+  it('shows an earlier weekly-limit wrapper as a usage limit', async () => {
+    const { alert } = await renderFailed(failedTurn('unknown', {
+      error: { code: 'unknown', message: "Internal error: You've hit your weekly limit · resets 5pm (America/Los_Angeles)" },
+    }))
+    expect(alert?.textContent).toContain('Fake Agent reached its usage limit.')
+    expect(alert?.textContent).not.toContain('Internal error')
+  })
+
+  it('says the reset once while the usage-limit decision is shown', async () => {
+    const completedAt = new Date(2026, 10, 21, 14, 0).getTime()
+    vi.useFakeTimers({ now: completedAt, toFake: ['Date'] })
+    const resetsAt = new Date(2026, 10, 21, 17, 0).getTime() - 1_000
+    const turn = failedTurn('credits', {
+      completedAt, error: { code: 'credits', message: 'Fake Agent reached its usage limit.', resetsAt },
+    })
+    const session = { id: sessionId('s1'), runtime: agent, turns: [turn] } as unknown as Session
+    const incident: CarryOnIncidentView = {
+      incidentId: 'limit', runtime: agent, sessionId: session.id, owner: 'chat', cause: 'credits',
+      state: 'asked', from: { name: 'Fake Agent' }, openedAt: completedAt, resetsAt,
+      choices: { wait: true }, others: [], alwaysScope: 'desk',
+    }
+    const snapshot = { ...emptySnapshot(), runtimes: [info()], carryOnIncidents: new Map([[sessionKey(agent, session.id), incident]]) }
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    await act(async () => root.render(
+      <StoreProvider store={store}>
+        <TurnTail turn={turn} session={session} />
+        <CarryOnNotice runtime={agent} sessionId={session.id} />
+      </StoreProvider>,
+    ))
+    const time = new Date(resetsAt + 1_000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    expect(container.textContent?.split('Fake Agent reached its usage limit.')).toHaveLength(2)
+    expect(container.textContent?.split(time)).toHaveLength(2)
+    expect(container.textContent).toContain('Wait until reset')
+  })
+
   it('offers nothing while the runtime is retrying on its own', async () => {
     const turn = failedTurn('rateLimit')
     const { button } = await renderFailed({ ...turn, error: { ...turn.error!, retrying: true } })
     expect(button).toBeNull()
+  })
+
+  it('opens the recorded continuation instead of retrying the request', async () => {
+    const target = { runtime: runtimeId('other'), sessionId: sessionId('continuation') }
+    const original = failedTurn('unknown')
+    const turn: Turn = { ...original, items: [...original.items, {
+      id: itemId('continued'), type: 'carryOn', phase: 'left', cause: 'credits',
+      mode: 'handoff', from: { name: 'Fake Agent' }, to: { name: 'Another Agent' }, link: target,
+    }] }
+    const { alert, button, store } = await renderFailed(turn)
+    expect(alert?.textContent).toContain('Continued with Another Agent.')
+    expect(button?.textContent).toBe('Open continuation')
+    act(() => button!.click())
+    expect(store.openSession).toHaveBeenCalledWith(target.sessionId, { runtime: target.runtime })
+    expect(store.queue).not.toHaveBeenCalled()
   })
 
   it('says it is trying again until the conversation takes the try, and cannot be pressed twice', async () => {
@@ -297,7 +348,7 @@ describe('the remedy beside a failed turn', () => {
   it('says a path under the person’s home from ~/', async () => {
     const turn = failedTurn('unknown', { error: { message: "mkdir '/home/jane/.state/chats/a1'", code: 'unknown' } } as Partial<Turn>)
     const snapshot = { ...emptySnapshot(), home: '/home/jane', runtimes: [info()] } as unknown as AppSnapshot
-    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn() }
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn(), openSession: vi.fn() }
     const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: [turn], usage: null } as unknown as Session
     await act(async () => root.render(<StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} /></StoreProvider>))
     expect(container.querySelector('[data-slot="alert-content"]')?.textContent).toBe("mkdir '~/.state/chats/a1'")

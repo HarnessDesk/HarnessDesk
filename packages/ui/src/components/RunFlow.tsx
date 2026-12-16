@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import type { FlowEntry, FlowExecution, FlowOrigin, SeatRecord, Session, SessionKey } from '@harnessdesk/protocol'
+import type { FlowEntry, FlowExecution, FlowOrigin, FlowPolicy, SeatRecord, Session, SessionKey } from '@harnessdesk/protocol'
 
 import { ActionError, Button, CodeBlock, Dialog, FlowGraph, Note, RefusedAction, Text, type Tint } from '../design'
 import { flowOverlay, type OverlayCheckHistory } from '../lib/flow-overlay'
 import { doingLine, type DoingLine } from '../lib/team-overview'
 import type { Intent } from '@harnessdesk/protocol'
 import { ceilingsOfRun, flowModel } from '../lib/flow-model'
+import { canonicalPolicy } from '../lib/flow-catalogue'
 import { FileIcon } from './Icons'
 import { useSnapshot, useStore } from '../state/context'
 
@@ -17,12 +18,24 @@ const PLACE: Readonly<Record<FlowOrigin, string>> = {
 }
 
 /**
- * The files the catalogue lists now under the name the Run froze: a Run keeps
- * no id or place of its own. More than one is a copy saved under another file
- * name, and the Run cannot say which of them it started from.
+ * The file a Run started from. A Run keeps no id or place of its own, but it
+ * froze its whole Flow, so the catalogue's files are matched on that content
+ * first — the same exact-policy match the library counts Runs by — and only
+ * then on the name. Two files of one name (a copy saved under another file
+ * name) are told apart by what they hold; a file whose name changed since is
+ * still found. Only when content cannot decide does the name, and two files
+ * of one name that both moved on are never guessed between.
  */
-const entriesNamed = (entries: readonly FlowEntry[], name: string): readonly FlowEntry[] =>
-  entries.filter((one) => one.name === name && one.problem === null && one.format !== null)
+export const runFlowEntries = (entries: readonly FlowEntry[], name: string, flow?: FlowPolicy): readonly FlowEntry[] => {
+  const readable = entries.filter((one) => one.problem === null && one.format !== null)
+  if (flow) {
+    const wanted = canonicalPolicy(flow)
+    const exact = readable.filter((one) => one.policy != null && canonicalPolicy(one.policy) === wanted)
+    // Identical files hold the same text: any one of them is the file this Run started from.
+    if (exact.length > 0) return exact.slice(0, 1)
+  }
+  return readable.filter((one) => one.name === name)
+}
 
 /**
  * The Flow layout chosen in the canonical View menu: the Flow the Run started with,
@@ -80,7 +93,12 @@ export const RunFlow = ({ inline = false, execution, root, seats, cards = [], at
 }
 
 /** The catalogue read in Run Details. Never guesses between copies. */
-export const RunFlowFile = ({ root, name, compact = false, icon = false, onProblem }: { root: string | null; name: string; compact?: boolean; icon?: boolean; onProblem?: (problem: string | null) => void }) => {
+export const RunFlowFile = ({ root, name, flow, compact = false, icon = false, onProblem }: {
+  root: string | null; name: string
+  /** The Flow the Run froze, matched against the catalogue's files before the name is. */
+  flow?: FlowPolicy
+  compact?: boolean; icon?: boolean; onProblem?: (problem: string | null) => void
+}) => {
   const store = useStore()
   const [reading, setReading] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -92,7 +110,7 @@ export const RunFlowFile = ({ root, name, compact = false, icon = false, onProbl
     setReading(true)
     reportProblem(null)
     try {
-      const [entry, ...others] = entriesNamed(await store.flowCatalog(root), name)
+      const [entry, ...others] = runFlowEntries(await store.flowCatalog(root), name, flow)
       if (!entry) {
         reportProblem(`No flow called “${name}” is in the catalogue any more.`)
         return
@@ -114,7 +132,12 @@ export const RunFlowFile = ({ root, name, compact = false, icon = false, onProbl
       {icon ? <Button size="icon" variant="ghost" aria-label="Open the file" title="Open the flow file" disabled={reading} onClick={() => void open()}><FileIcon /></Button>
         : <Button size={compact ? 'inline-link' : 'sm'} variant={compact ? 'link' : 'outline'} disabled={reading} onClick={() => void open()}>{compact ? 'Flow file' : 'Open the file'}</Button>}
     </RefusedAction>
-    {!onProblem && problem && <ActionError>{problem}</ActionError>}
+    {/* A link in a fact row has no room beside it for a sentence: squeezed in
+        there it crushed the row's own value to a letter a line. It answers
+        in a dialog of its own instead, as opening the file does. */}
+    {!onProblem && problem && (compact || icon
+      ? <Dialog title="Flow file" onClose={() => reportProblem(null)} footer={<Button variant="default" onClick={() => reportProblem(null)}>Close</Button>}><ActionError>{problem}</ActionError></Dialog>
+      : <ActionError>{problem}</ActionError>)}
       {opened && (
         <Dialog title={opened.entry.name} size="xl" tall onClose={() => setOpened(null)}>
           <Text role="meta" className="break-words">{PLACE[opened.entry.origin]} · {opened.entry.path}</Text>

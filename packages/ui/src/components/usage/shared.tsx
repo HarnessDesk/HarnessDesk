@@ -45,6 +45,7 @@ import {
   provenanceLabel,
   costBasisWords,
   pricedNote,
+  reportedCount,
   reportNeedsAttention,
   spendHint,
   standingSentence,
@@ -274,6 +275,8 @@ export const Card = ({
   const deciding = onDetails && !preference?.pinLaneId && (standing.status === 'short' || standing.status === 'low') ? standing.lane : null
   const options = { maxLanes: allWindows ? Infinity : onDetails ? 0 : 3, preference: deciding ? { ...preference, pinLaneId: deciding.id } : preference }
   const view = hostTime === undefined ? describeReport(drawn, { now, ...options }) : describeHostReport(drawn, hostTime, options)
+  const readLabel = hostTime === undefined ? dashboardReadLabel(drawn.fetchedAt, now, performance.timeOrigin)
+    : view.age === 'read time unverified' ? 'Read time unverified' : `Read ${view.age}`
   const plan = report.planLabel ?? planLabel(report.plan)
   const spend = report.spend
   // A prepaid balance is something to say, so an agent that has one is not
@@ -437,7 +440,7 @@ export const Card = ({
       </DashboardAccountBody>
 
       <DashboardAccountFoot source={speaks ? report.source.label : ''} stale={view.stale || kept}
-        age={(hero || kept) && (speaks || onDetails) ? <Text role="meta" tone={view.stale || kept ? 'warning' : 'neutral'}>{speaks ? '· ' : 'Read '}{hostTime === undefined ? dashboardReadLabel(drawn.fetchedAt, now, performance.timeOrigin) : view.age}</Text> : undefined}
+        age={(hero || kept) && (speaks || onDetails) ? <Text role="meta" tone={view.stale || kept ? 'warning' : 'neutral'}>{readLabel}</Text> : undefined}
         actions={<>{onDetails && <Button variant="link" size="content-min" aria-label={`View plan details for ${account ?? agent}`} onClick={onDetails}>Details</Button>}<Popover
           label={<MoreIcon size={14} />}
           title={`What to do about ${agent}`}
@@ -837,6 +840,8 @@ export const Spend = ({
   const money = (value: number): string => formatMoney(value, currency) ?? '—'
   const words = METRIC_WORDS[metric]
   const unavailableLabel = metric === 'cost' ? 'Cost unavailable' : 'Turns unavailable'
+  const notReportedLabel = metric === 'cost' ? 'Cost not reported' : 'Tokens not reported'
+  const accounting = metric === 'turns' ? undefined : ledger?.accounting
   const compare = comparableReports(ledger, wideLedger, metric)
   const completeCurrent = measure.complete
   const format = metric === 'cost' ? money : metric === 'tokens' ? formatTokens : (value: number) => Math.round(value).toLocaleString()
@@ -901,33 +906,39 @@ export const Spend = ({
         total: day.total,
         parts: day.parts,
         unknown: day.unknown,
-        unknownLabel: day.unknownReason === 'metric-unavailable' ? unavailableLabel : undefined,
+        unknownLabel: day.unknownReason === 'not-reported' ? notReportedLabel : day.unknownReason === 'metric-unavailable' ? unavailableLabel : undefined,
+        qualifier: day.partial && !day.unknown ? 'Known subtotal' : undefined,
       })),
-    [series.days, unavailableLabel],
+    [series.days, unavailableLabel, notReportedLabel],
   )
   const todayIndex = buckets.length - 1
-  const metricCoverage = metric === 'cost' ? 'known cost' : 'turn counts'
+  const metricCoverage = metric === 'cost' ? 'known cost' : metric === 'tokens' ? 'reported tokens' : 'turn counts'
   const showPlot = !reading && (series.peak > 0 || (compare && previous.total > 0)
     || (aggregate && series.days.some(day => !day.unknown)))
   const emptyTitle = () => {
     if (scan?.running) return 'Reading transcripts'
     if (!ledger) return 'Reading usage history'
     if (noRecordedUsage && (aggregate || metric === 'cost')) return 'No usage recorded in this window'
+    if (accounting === 'unreported') return `${notReportedLabel} in this window`
     if (metric === 'cost') return 'No priced usage in this window'
     if (metric === 'turns' && series.days.some(day => day.unknownReason === 'metric-unavailable')) return 'Turn counts unavailable in this window'
     return `${words.empty} in this window`
   }
 
   const periodFigures = <DashboardStats facts={periods.map(period => {
-    const metricUnavailable = series.days.slice(-period.days).some(day => day.unknownReason === 'metric-unavailable')
+    const days = series.days.slice(-period.days)
+    const unreported = days.some(day => day.unknownReason === 'not-reported')
+    const metricUnavailable = days.some(day => day.unknownReason === 'metric-unavailable')
+    const partial = days.some(day => day.partial)
+    if (period.unknown && unreported) return { id: String(period.days), label: period.label, value: '—', caption: notReportedLabel }
     if (counting) return { id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost), qualifier: period.unknown ? undefined : 'so far', caption: 'Still counting' }
     return {
       id: String(period.days), label: period.label, value: period.unknown ? '—' : format(period.cost),
       caption: period.unknown
         ? metricUnavailable ? unavailableLabel : 'No record yet'
         : period.daysRead < period.days
-          ? `${period.daysRead} of ${period.days} ${period.days === 1 ? 'day' : 'days'} with ${metricUnavailable ? metricCoverage : 'history'}`
-          : undefined,
+          ? `${period.daysRead} of ${period.days} ${period.days === 1 ? 'day' : 'days'} with ${metricUnavailable || unreported ? metricCoverage : 'history'}`
+          : partial ? 'Known subtotal' : undefined,
       qualifier: !period.unknown && period.daysRead === period.days ? 'so far' : undefined,
     }
   })} />
@@ -946,7 +957,9 @@ export const Spend = ({
         <TableHeader><TableRow><TableHead>Date</TableHead><TableHead numeric>{`${metric === 'cost' ? 'Known cost' : words.noun}${counting ? ' so far' : ''}`}</TableHead></TableRow></TableHeader>
         <TableBody>{buckets.map(day => <TableRow key={day.label}>
           <TableCell>{day.label}</TableCell>
-          <TableCell numeric>{day.unknown ? day.unknownLabel ?? 'No record yet' : metric === 'cost' ? money(day.total) : day.total.toLocaleString()}</TableCell>
+          <TableCell numeric>{day.unknown ? day.unknownLabel ?? 'No record yet' : reportedCount(
+            metric === 'cost' ? money(day.total) : day.total.toLocaleString(), day.qualifier ? 'partial' : undefined,
+          )}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
     </ChartCard>}
@@ -965,7 +978,8 @@ export const Spend = ({
             <div>
               <ChartTitle figure>{headline}</ChartTitle>
               {counting && countingProgress(scan) && <ChartHint>{countingProgress(scan)}</ChartHint>}
-              {ledger && !reading && !counting && <ChartHint>{coverageLabel(ledger)}</ChartHint>}
+              {ledger && !reading && !counting && <ChartHint>{[accounting === 'partial' && hasTotal && 'Known subtotal',
+                coverageLabel(metric === 'turns' ? { coverage: ledger.coverage } : ledger)].filter(Boolean).join(' · ')}</ChartHint>}
               {/* The figures are every agent's history on this Mac, not only what ran in this app; a reader who
                   missed the page's explanation took them for this app's own spend (blind test round 24). */}
               <ChartHint>
@@ -1050,11 +1064,8 @@ export const Spend = ({
  */
 const coverageSentence = (ledger: LedgerReport | null, metric: ChartMetric): string => {
   if (!ledger) return ''
-  if (metric === 'tokens') {
-    const parts: string[] = []
-    if (ledger.totalTokens !== null) parts.push(`${formatTokens(ledger.totalTokens)} tokens`)
-    return parts.join(' · ')
-  }
+  const tokens = ledger.totalTokens === null ? '' : reportedCount(`${formatTokens(ledger.totalTokens)} tokens`, ledger.accounting)
+  if (metric === 'tokens') return tokens
   if (metric === 'turns') {
     // A runtime-pivot row and a multi-agent project row both have a null
     // runtime. Daily entries preserve the actual contributors across pivots.
@@ -1064,7 +1075,7 @@ const coverageSentence = (ledger: LedgerReport | null, metric: ChartMetric): str
     return parts.join(' · ')
   }
   const parts: string[] = [provenanceLabel(ledger)]
-  if (ledger.totalTokens !== null) parts.push(`${formatTokens(ledger.totalTokens)} tokens`)
+  if (tokens) parts.push(tokens)
   const { priced, unpriced } = ledger.coverage
   if (unpriced > 0) {
     parts.push(
@@ -1134,7 +1145,8 @@ export const Ranked = ({
   const rows = other ? [...shown, {
     ...other,
     turns: tail.every(row => row.turns !== undefined) ? tail.reduce((sum, row) => sum + (row.turns ?? 0), 0) : undefined,
-    requests: tail.every(row => row.requests !== undefined) ? tail.reduce((sum, row) => sum + (row.requests ?? 0), 0) : undefined,
+    requests: (other.accounting === 'partial' ? tail.some(row => row.requests !== undefined) : tail.every(row => row.requests !== undefined))
+      ? tail.reduce((sum, row) => sum + (row.requests ?? 0), 0) : undefined,
   }] : shown
   const total = ordered.reduce((sum, row) => sum + (measured(row) ?? 0), 0)
   // Share uses the same known subtotal as its denominator, even when the
@@ -1153,7 +1165,7 @@ export const Ranked = ({
     : unpriced > 0 ? 'Known cost excludes requests with unavailable pricing.' : null
   const shareTitle = !metric ? 'Share' : metric === 'cost' ? 'Known cost share' : metric === 'turns' ? 'Known turns share' : 'Token share'
   const showChange = !compact && pivot === 'runtime' && (!metric || previous?.complete)
-  const showCount = !compact && metric && (metric === 'turns' || rows.some(row => row.requests !== undefined))
+  const showCount = !compact && metric && (metric === 'turns' || rows.some(row => row.requests !== undefined || row.accounting === 'unreported'))
   const nameOf = (row: LedgerRow): string =>
     row.key === OTHER_KEY
       ? row.label
@@ -1196,8 +1208,8 @@ export const Ranked = ({
             {showChange && <TableCell numeric>{change === null ? <Text role="meta">—</Text> : <Delta value={Math.round(change)} better="down" tone={measure === 'cost' ? undefined : 'neutral'} />}</TableCell>}
             <TableCell numeric><Text role="muted" numeric>{share === null ? '—' : share > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`}</Text></TableCell>
             {!compact && <>
-              <TableCell numeric><Text role="muted" numeric>{row.tokens === null ? '—' : formatTokens(row.tokens)}</Text></TableCell>
-              {showCount && <TableCell numeric><Text role="muted" numeric>{count?.toLocaleString() ?? '—'}</Text></TableCell>}
+              <TableCell numeric><Text role="muted" numeric>{reportedCount(row.tokens === null ? undefined : formatTokens(row.tokens), row.accounting)}</Text></TableCell>
+              {showCount && <TableCell numeric><Text role="muted" numeric>{reportedCount(count?.toLocaleString(), metric === 'turns' ? undefined : row.accounting)}</Text></TableCell>}
               {showCost && <TableCell numeric><Text role="value" numeric>{hasKnownCost(row) ? formatMoney(row.cost, ledger.currency) : '—'}</Text></TableCell>}
             </>}
           </TableRow>

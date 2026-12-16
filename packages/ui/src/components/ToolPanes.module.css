@@ -48,8 +48,11 @@
   object-fit: contain;
 }
 
+/* desk: 0 1 auto → 1 1 0, the row wraps, and a strip that asked for its full
+   width dropped the settings button alone onto a second line. The strip takes
+   what the button leaves, and its own viewport scrolls the tabs. */
 .tabStrip {
-  flex: 0 1 auto;
+  flex: 1 1 0; /* desk: 0 1 auto → 1 1 0, the tabs take the strip so its tools stay at the edge */
   display: flex;
   align-items: center;
   gap: var(--hd-space-0-5);
@@ -97,11 +100,6 @@
   display: inline-flex;
   align-items: center;
   gap: var(--hd-space-1);
-}
-
-.findCount {
-  flex: none;
-  min-width: 62px;
 }
 
 .doing {

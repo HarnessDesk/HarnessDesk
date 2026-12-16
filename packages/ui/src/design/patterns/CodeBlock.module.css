@@ -54,6 +54,11 @@
   overflow-wrap: anywhere;
 }
 
+.body[data-unfolded] {
+  max-height: none;
+  overflow: visible;
+}
+
 .exit {
   color: var(--hd-danger-ink);
 }

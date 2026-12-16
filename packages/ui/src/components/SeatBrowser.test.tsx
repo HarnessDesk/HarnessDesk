@@ -18,7 +18,7 @@ vi.mock('./Conversation', () => ({ Conversation: () => <textarea aria-label="Mes
 vi.mock('./Approvals', () => ({ Approvals: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-it('two tiles borrow separate live profiles, route browser keys and agent focus, and keep guests across expansion', async () => {
+it('two tiles borrow separate live profiles, route browser keys and hand-offs, and keep guests across expansion', async () => {
   const keys = [sessionKey('assistant', 'alpha'), sessionKey('assistant', 'beta')]
   const lanes = ['alpha', 'beta'].map(name => ({ id: name, goal: 'demo', seat: name, cwd: `/workspace/${name}`, browserProfile: sessionBrowserProfile('assistant', name), state: 'active' } as Lane))
   const members = lanes.map(lane => ({ id: lane.seat, board: 'demo', checkout: { cwd: lane.cwd }, session: { runtime: 'assistant', sessionId: lane.id }, closed: null } as SeatRecord))
@@ -80,6 +80,8 @@ it('two tiles borrow separate live profiles, route browser keys and agent focus,
     tileAction('Alpha', 'Expand')
     expect([...container.querySelectorAll('webview')]).toEqual(guests)
     act(() => store.focusDrivenBrowserTab(lanes[1]!.browserProfile))
+    expect(state.expanded).toBe(keys[0])
+    act(() => store.focusDrivenBrowserTab(lanes[1]!.browserProfile, { force: true }))
     expect(state.expanded).toBe(keys[1])
     act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true, cancelable: true })))
     const betaTile = container.querySelectorAll('[data-slot="side-by-side-tile"]')[1]!

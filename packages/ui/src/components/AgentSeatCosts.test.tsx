@@ -252,3 +252,22 @@ it('shares an all-missing cohort note outside the historical Seat rows', async (
  for (const row of container.querySelectorAll('[data-slot="row"]')) expect(row.textContent).not.toContain('Brief cohort unavailable')
  expect([...container.querySelectorAll('[data-slot="note"]')].filter(note => note.textContent === 'Brief cohort unavailable')).toHaveLength(1)
 })
+
+it('groups identical historical costs and gives the scan limit without a range instruction', async () => {
+  const base = report()
+  const seat = base.seats[0]!
+  const seats = [seat, { ...seat, id: 'duplicate' }, { ...seat, id: 'paid' }, { ...seat, id: 'paid-again' }]
+  const shown = withSeatNotes({ ...base, seats, gaps: ['Insight stopped at 64 MiB of source data. Choose a narrower range.'] }, [])
+  const seatBreakdown = shown.breakdowns[0]!
+  const result = { ...shown, breakdowns: [{ ...seatBreakdown, rows: seatBreakdown.rows.map((row, index) => ({
+    ...row, amounts: { ...row.amounts, usd: metric(index < 2 ? null : 12) },
+  })) }] }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, readAgentInsight: async () => result } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><AgentSeatCosts entry={entry} /></StoreProvider>))
+  expect([...container.querySelectorAll('[data-slot="row"]')].map(row => row.textContent)).toEqual([
+    'ExpensiveNo cost recorded', 'Expensive$12.00',
+  ])
+  expect(container.textContent).toContain('Insight stopped at 64 MiB of source data.')
+  expect(container.textContent).not.toContain('Choose a narrower range')
+})

@@ -6,9 +6,10 @@ import {
   BoardMenuButton, Button, Card, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
   DropdownMenuTrigger, Field, FormStack, Input, MenuNote, MenuSearch, NativeSelect, Note, Row, Rows, SectionBody, SectionHead, Textarea,
 } from '../design'
-import { agentName, ceilingWords } from '../lib/agents'
+import { agentName, ceilingWords, unheldChoice } from '../lib/agents'
+import { roleCeiling } from '../lib/team-start'
 import {
-  CEILINGS, defaultRole, exitLines, parseExitLines, parseWordLines, ROLE_KIND_WORDS, ROLE_KINDS, wordLines,
+  CEILINGS, defaultRole, exitLines, parseExitLines, parseWordLines, ROLE_KIND_WORDS, ROLE_KINDS, wordLines, type StepAsk,
 } from '../lib/shapes'
 import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from './Icons'
 
@@ -35,9 +36,11 @@ export interface ShapeStepProps {
   readonly runtimes: readonly RuntimeInfo[]
   readonly onChange: (role: FlowPolicyRole) => void
   readonly embedded?: boolean
+  /** The cards this step is handed (`stepAsks`): what its Agent or person is asked to do, read-only here — each is edited on the rule that hands it over. */
+  readonly asks?: readonly StepAsk[]
 }
 
-export const ShapeStep = ({ role, agents, runtimes, onChange, embedded = false }: ShapeStepProps) => {
+export const ShapeStep = ({ role, agents, runtimes, onChange, embedded = false, asks }: ShapeStepProps) => {
   const [seatQuery, setSeatQuery] = useState('')
   const shownSeats = runtimes.filter(one => one.presentation.name.toLocaleLowerCase().includes(seatQuery.trim().toLocaleLowerCase()))
   const setId = (id: string): void => onChange({ ...role, id })
@@ -58,6 +61,18 @@ export const ShapeStep = ({ role, agents, runtimes, onChange, embedded = false }
               </NativeSelect>
             )}
           </Field>
+
+          {asks && role.kind !== 'check' && (
+            <section aria-label={`What ${role.id} is asked to do`}>
+              <SectionHead level="label" name="Asked to do" />
+              <Rows>
+                {asks.length === 0 && <Row title="No card opens this step yet" desc="Add a rule that hands it work." />}
+                {asks.map((ask, index) => (
+                  <Row key={`${ask.after ?? ''}:${index}`} title={ask.title} desc={<>{ask.after === null ? 'When the Flow starts' : `After ${ask.after}`}{ask.detail ? <> · {ask.detail}</> : null}</>} />
+                ))}
+              </Rows>
+            </section>
+          )}
 
           {role.kind === 'agent' && (
             <>
@@ -108,7 +123,12 @@ export const ShapeStep = ({ role, agents, runtimes, onChange, embedded = false }
                       <DropdownMenuTrigger render={<Button size="sm" variant="outline" aria-label="Add a seat"><PlusIcon size={14} />Add a seat</Button>} />
                       <DropdownMenuContent align="end">
                         {runtimes.length >= 6 && <MenuSearch label="Search runtimes" value={seatQuery} onChange={setSeatQuery} autoFocus />}
-                        {shownSeats.map(one => <DropdownMenuItem key={one.id} label={one.presentation.name} onClick={() => onChange({ ...role, seats: [...role.seats, { runtime: one.id }] })} />)}
+                        {/* A runtime that cannot hold this step's access says so on its own row, as New Team's seat menu does. */}
+                        {shownSeats.map(one => {
+                          const refused = unheldChoice(one, roleCeiling(role, new Map(agents.map(agent => [agent.id, agent]))))
+                          return <DropdownMenuItem key={one.id} label={one.presentation.name} {...(refused ? { disabled: true, title: refused } : {})}
+                            onClick={() => onChange({ ...role, seats: [...role.seats, { runtime: one.id }] })} />
+                        })}
                         {shownSeats.length === 0 && <MenuNote>No runtimes match.</MenuNote>}
                       </DropdownMenuContent>
                     </DropdownMenu>

@@ -298,7 +298,7 @@ export const UsageActivity = ({
         </ChartCard> : scannedCount > 0 && !totalUnpriced && <ChartCard>
           <DashboardStats facts={[
             { id: 'active', label: 'Active days', value: activeCount, ...(quietRecorded > 0 ? { caption: `${quietRecorded} ${quietRecorded === 1 ? 'day' : 'days'} on record had no ${dayMetric === 'tokens' ? 'tokens' : 'known cost'}` } : {}) },
-            { id: 'streak', label: `Recorded streak · best ${streaks.best}`, value: `${streaks.current} ${streaks.current === 1 ? 'day' : 'days'}` },
+            { id: 'streak', label: 'Recorded streak', value: `${streaks.current} ${streaks.current === 1 ? 'day' : 'days'}`, caption: `Best: ${streaks.best} ${streaks.best === 1 ? 'day' : 'days'}` },
             { id: 'busiest', label: 'Busiest day', value: busiest ? format(dayMetric === 'tokens' ? busiest.tokens : busiest.cost) : '—', caption: busiest ? dayLabelLong(busiest.day) : undefined },
             ...(calendarView && leader && total > 0 ? [{ id: 'leader', label: 'Did the most', value: nameOf(leader) }] : []),
           ]} />

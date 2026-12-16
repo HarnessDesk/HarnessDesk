@@ -95,7 +95,7 @@ const mount = async (draftOptions = options, inComposer = false) => {
   return store
 }
 
-const trigger = () => document.querySelector<HTMLButtonElement>('button[title="Model and reasoning"]')!
+const trigger = () => document.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
 
 const open = async () => {
   act(() => trigger().dispatchEvent(new MouseEvent('click', { bubbles: true })))

@@ -62,6 +62,18 @@ for (const theme of WALL_THEMES) {
       const main = page.locator('[data-slot="workbench-main"]')
       await expect(main).not.toHaveAttribute('inert')
       const rail = page.locator('[data-frame-region="rail"]:visible')
+      if (draft) {
+        // A new session's page reflows: its Details take a row of their own below it, never over its actions.
+        const under = async () => {
+          const [page_, facts] = [(await page.locator('[data-frame-region="main"]').boundingBox())!, (await rail.boundingBox())!]
+          return { below: Math.abs(facts.y - page_.y - page_.height) <= 1, width: facts.width === page_.width, whole: facts.y + facts.height <= 900 }
+        }
+        await expect.poll(under).toEqual({ below: true, width: true, whole: true })
+        expect(await main.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        await expect(body).toBeVisible()
+        await page.screenshot({ path: `output/frame-wall/B3-details-${state}-720-${theme}.png` })
+        return
+      }
       await expect.poll(async () => (await rail.boundingBox())!.y).toBe(FRAME.bar.height + FRAME.rail.inset)
       const box = (await rail.boundingBox())!
       expect(box.x + box.width).toBe(720 - FRAME.rail.inset)

@@ -428,11 +428,10 @@ const UserMessageFooter = ({ text, at }: { text: string; at: number | undefined 
   const copyFailed = useCopyFailed()
   return (
     <MessageFooter align="end">
-      {when && <Text as="span" role="meta" numeric>{when}</Text>}
       <span data-message-actions="user" className={styles.actions}>
         <CopyButton text={text} label="Copy this message" onError={copyFailed} />
         {!readOnly && !unavailable && <Button
-          variant="quiet" size="icon-xs" edge="end" edgeGlyph={13}
+          variant="quiet" size="icon-xs"
           title="Edit — puts this message in the composer"
           aria-label="Edit this message"
           onClick={() =>
@@ -442,6 +441,7 @@ const UserMessageFooter = ({ text, at }: { text: string; at: number | undefined 
           <PencilIcon size={13} />
         </Button>}
       </span>
+      {when && <Text as="span" role="meta" numeric>{when}</Text>}
     </MessageFooter>
   )
 }
@@ -880,6 +880,13 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
     : listing ? `${item.status === 'completed' ? 'Listed' : item.status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
       : stripped ? 'Running a command'
       : item.status === 'inProgress' ? activityLabel(item) : described.sentence
+  const output = item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : item.status === 'declined' ? '(not run)' : '(no output)'
+  // The test runner prints its assertion details after the counts. Put that
+  // section first on an open failure card and retain the whole report.
+  const failureHeading = item.status === 'failed' ? /^[✖ℹi]\uFE0F? failing tests:[ \t]*$/m.exec(output) : null
+  const report = failureHeading && output.slice(failureHeading.index + failureHeading[0].length).trim()
+    ? `${output.slice(failureHeading.index).trimEnd()}\n\n${output.slice(0, failureHeading.index).trimEnd()}`.trimEnd()
+    : null
   return (
     <Row
       icon={<TerminalIcon size={14} />}
@@ -898,7 +905,8 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
     >
       <CodeBlock
         {...(stripped ? {} : { command: shellCommandOf(item.command) })}
-        output={item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : item.status === 'declined' ? '(not run)' : '(no output)'}
+        output={report ?? output}
+        unfolded={report !== null}
         exitCode={item.exitCode}
         onCopyError={copyFailed}
       />

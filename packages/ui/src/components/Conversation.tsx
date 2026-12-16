@@ -9,7 +9,7 @@ import { selectOnFocus } from '../lib/select-on-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
-import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session, type UserMessageItem } from '@harnessdesk/protocol'
+import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session, type SessionKey, type UserMessageItem } from '@harnessdesk/protocol'
 
 import {
   KeyboardHereContext,
@@ -34,6 +34,7 @@ import { ConversationDetails } from '../panels/work-details'
 import { handOverToComposer } from '../lib/compose'
 import { dismissOverlays } from '../lib/overlays'
 import { Composer } from './Composer'
+import { chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { Approvals } from './Approvals'
 import { useConversationTopBar } from './use-conversation-top-bar'
 import { WindowControls } from './WindowControls'
@@ -57,6 +58,7 @@ import {
   ReviewIcon,
   TrashIcon,
   NewWorktreeIcon,
+  PlusIcon,
 } from './Icons'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { isRecordConversation, RECORD_REASON } from '../lib/team-record'
@@ -108,6 +110,7 @@ import { FirstRunWelcome } from './FirstRunWelcome'
 import { TurnTail } from './TurnTail'
 import { describeLimits } from '../lib/limits'
 import { sessionLabel } from '../lib/sessions'
+import { activeSegmentKey } from '../state/conversation'
 import { ledBy } from '../lib/agents'
 import { useSeatAgent } from '../state/seat-agent'
 import { SaveAsAgentDialog } from './SaveAsAgent'
@@ -217,18 +220,19 @@ const ConversationEmpty = ({
      height of its own: it hangs in the pane's bottom padding, and the words
      above it stay where they were drawn. */
   const installedOffer = installed.offers.length > 0 ? (
-    <ConversationEmptyAside>
-    <InlineParts role="group" aria-label="Installed on this Mac">
+    <ConversationEmptyAside role="group" aria-label="Installed on this Mac">
       <Text as="span" role="meta">Installed on this Mac, not added yet</Text>
-      {installed.offers.map(template => (
-        <InlineParts key={template.key}><Text as="span" role="row">{template.name}</Text><Button type="button" variant="secondary" size="sm"
-          aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
-          title={addInstalledTitle(template.name)}
-          onClick={() => void installed.add(template.key)}>
-          {installed.busy === template.key ? 'Adding…' : 'Add'}
-        </Button></InlineParts>
-      ))}
-    </InlineParts>
+      {/* One button an agent, its name on it: a name and an Add apart read as a run of loose words once they wrap. */}
+      <InlineParts>
+        {installed.offers.map(template => (
+          <Button key={template.key} type="button" variant="secondary" size="sm"
+            aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
+            title={addInstalledTitle(template.name)}
+            onClick={() => void installed.add(template.key)}>
+            <PlusIcon size={13} />{installed.busy === template.key ? `Adding ${template.name}…` : template.name}
+          </Button>
+        ))}
+      </InlineParts>
     </ConversationEmptyAside>
   ) : null
 
@@ -470,6 +474,10 @@ const trackPointerTranscript = () => {
 const pointerTranscript = (): Element | null =>
   lastPointerTranscript?.isConnected ? lastPointerTranscript : null
 
+const transcriptTurnSelector = '[data-conversation-segment][data-turn]'
+const linksWithHref = (turn: Element, href: string): Element[] =>
+  [...turn.querySelectorAll('a[href]')].filter(link => link.getAttribute('href') === href)
+
 export const Conversation = ({
   onChooseProject,
   onSignIn,
@@ -480,7 +488,7 @@ export const Conversation = ({
   teamMenuOwner,
   mainContent,
 }: {
-  onChooseProject: () => void | Promise<boolean>
+  onChooseProject: ProjectFolderChoice
   onSignIn: (runtime?: RuntimeId) => void
   onOpenUsage: (runtime: RuntimeId) => void
   onOpenRuntimes: () => void
@@ -504,9 +512,21 @@ export const Conversation = ({
   const sessionPresent = Boolean(session)
   const sessionCwd = session?.cwd
   const key = useSessionKey()
+  const awaitingSession = key !== null && !session
+  const matchesSelection = (row: Pick<Session, 'id' | 'runtime'>): boolean => {
+    const listed = sessionKey(row.runtime, row.id)
+    return listed === key || activeSegmentKey(snapshot.conversationLineages, listed) === key
+  }
+  const indexed = awaitingSession ? snapshot.history.find(matchesSelection) ?? snapshot.historyIdentity.find(matchesSelection) : undefined
+  const pendingTitle = awaitingSession ? sanitizeText(sessionLabel(indexed?.title, indexed?.preview, 'Conversation')) : undefined
   const lineage = activeLineage(key ? snapshot.conversationLineages?.get(key) : undefined, session)
   const pane = usePane()
   const scroll = useRef<HTMLDivElement>(null)
+  const readingBeforeFile = useRef<{
+    key: SessionKey
+    top: number
+    anchor?: { turn: string; segment: string; href: string; index: number; offset: number }
+  } | null>(null)
   const transcriptContent = useRef<HTMLDivElement>(null)
   const [pinned, renderPinned] = useState(true)
   // Native scrollend can arrive before React commits the scroll's pin update.
@@ -650,16 +670,48 @@ export const Conversation = ({
       const path = target && filePathInRoot(target.path, sessionCwd!)
       if (path && target) {
         event.preventDefault()
+        const top = element.scrollTop
+        const turn = link.closest<HTMLElement>(transcriptTurnSelector)
+        const anchor = turn?.dataset.turn && turn.dataset.conversationSegment ? {
+          turn: turn.dataset.turn, segment: turn.dataset.conversationSegment, href,
+          index: linksWithHref(turn, href).indexOf(link),
+          offset: link.getBoundingClientRect().top - element.getBoundingClientRect().top,
+        } : undefined
         // A whole-file link asks for the top, even of a file already open and scrolled.
-        store.enterEditorFile(key, path, { view: 'source', line: target.line ?? 1 })
+        if (store.enterEditorFile(key, path, { view: 'source', line: target.line ?? 1 })) {
+          readingBeforeFile.current = { key, top, anchor }
+        }
       }
     }
-  }, [store, key, session])
+  }, [store, key, sessionPresent, sessionCwd])
+
+  useLayoutEffect(() => {
+    const held = readingBeforeFile.current
+    if (!held) return
+    if (held.key !== key) {
+      readingBeforeFile.current = null
+      return
+    }
+    const element = scroll.current
+    if (mainContent || !element?.hasAttribute('data-live-transcript')) return
+    readingBeforeFile.current = null
+    setPinned(false)
+    // The file may have been read at another window width. Find the same
+    // link again so reflow above it does not move the reader to another reply.
+    const { anchor } = held
+    const turn = anchor && [...element.querySelectorAll<HTMLElement>(transcriptTurnSelector)]
+      .find(row => row.dataset.turn === anchor.turn && row.dataset.conversationSegment === anchor.segment)
+    const link = anchor && turn && linksWithHref(turn, anchor.href)[anchor.index]
+    element.scrollTop = link
+      ? element.scrollTop + link.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.offset
+      : held.top
+  }, [key, Boolean(mainContent), items, setPinned])
 
   // Layout effect so the jump happens in the same frame the content grows,
   // rather than as a visible lurch afterwards.
+  const hasTranscript = items.length > 0 || Boolean(lineage || mainContent)
   useLayoutEffect(() => {
-    if (!pinned) return
+    if (!pinned || !hasTranscript) return
     const element = scroll.current
     if (!element) return
     let frame = 0
@@ -680,7 +732,7 @@ export const Conversation = ({
     observer.observe(element)
     if (transcriptContent.current) observer.observe(transcriptContent.current)
     return () => {followTranscript.current = () => {}; observer.disconnect(); cancelAnimationFrame(frame)}
-  }, [items, pinned, key, Boolean(lineage), Boolean(mainContent)])
+  }, [items, pinned, key, hasTranscript, Boolean(lineage), Boolean(mainContent)])
 
   // Switching sessions always starts at the bottom of the new transcript.
   useEffect(() => {
@@ -711,6 +763,9 @@ export const Conversation = ({
     if (element) element.scrollTo({ top: element.scrollHeight, behavior: scriptedScrollBehavior() })
     setPinned(true)
   }, [clearScrollIntent])
+  const jumpShown = !pinned && (items.length > 0 || !!lineage)
+  const jump = <Button type="button" variant="floating" size="sm" onClick={jumpToBottom}>Jump to latest</Button>
+  const docked = workbench.navigation.current.kind === 'work'
 
   // ⌘F: the find bar for the conversation the keyboard is in. `release` stops
   // the transcript following its end, which would otherwise carry the reader
@@ -753,8 +808,8 @@ export const Conversation = ({
   const filePlace = activeFile && session?.cwd && activeFile.startsWith(`${session.cwd}/`)
     ? activeFile.slice(session.cwd.length + 1) : activeFile
   useConversationTopBar(pane?.paneId ?? '', {
-    compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} /><WorkTools menu close={close} draft={!session} /></> },
-    place: filePlace ? sanitizeText(filePlace) : <HeaderTitle session={session} />,
+    compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} />{!awaitingSession && <WorkTools menu close={close} draft={!key} />}</> },
+    place: filePlace ? sanitizeText(filePlace) : pendingTitle ?? <HeaderTitle session={session} />,
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>
@@ -762,14 +817,14 @@ export const Conversation = ({
       <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
       <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
-    tools: <>{session && <PromptOutline turns={session.turns} onJump={jumpToPrompt} />}<WorkTools draft={!session} /></>,
+    tools: awaitingSession ? undefined : <>{session && <PromptOutline turns={session.turns} onJump={jumpToPrompt} />}<WorkTools draft={!key} /></>,
     terminal: true,
-    more: session ? () => null : () => <MenuItem icon={<FolderOpenIcon size={16} />} label="Choose a project folder…" onSelect={onChooseProject} />,
+    more: key ? () => null : () => <MenuItem icon={<FolderOpenIcon size={16} />} label="Choose a project folder…" onSelect={() => chooseProjectForDraft(store, onChooseProject)} />,
     corner: sidebarPlacement({ narrowWindow, sidebarCollapsed, sidebarFloating, workbench }) !== 'column',
   }, header && pane !== null)
   useWorkDetails(pane?.paneId ?? '', <ConversationDetails session={session}
     placeAction={<GitControl onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} />} />,
-    header && pane !== null)
+    header && pane !== null && !awaitingSession)
 
   return (
     <FindQueryContext.Provider value={find.query}>
@@ -790,14 +845,14 @@ export const Conversation = ({
         {/* Beside the transcript, not in it: the rail is a picture of the
             scroller and must not scroll with what it pictures. */}
         {session && <ConversationMap turns={session.turns} scroll={scroll} onNavigate={markScrollIntent} />}
-        {loading && items.length === 0 && !lineage ? (
+        {awaitingSession || (loading && items.length === 0 && !lineage) ? (
           // In the same column as every other empty state here, clear of the
           // composer. Pane-filling empty states keep the word in place;
           // notice-only restores move the explanation up beside their notice.
           <ConversationThread ref={scroll} onScroll={onScroll}>
             <ConversationEmptyState row>
-              <Spinner size="sm" tone="brand" />
-              <Text role="prose" ink="muted">Loading transcript…</Text>
+              {loading && <Spinner size="sm" tone="brand" />}
+              <Text role="prose" ink="muted">{loading ? 'Loading transcript…' : 'Transcript unavailable'}</Text>
             </ConversationEmptyState>
           </ConversationThread>
         ) : session && (items.length > 0 || lineage) ? (
@@ -892,24 +947,13 @@ export const Conversation = ({
           </ConversationThread>
         )}
 
-        {!pinned && (items.length > 0 || lineage) && (
-          <span className={styles.jumpButton}>
-            <Button
-              type="button"
-              variant="floating"
-              size="sm"
-              onClick={jumpToBottom}
-            >
-              Jump to latest
-            </Button>
-          </span>
-        )}
+        {jumpShown && !docked && <span className={styles.jumpButton}>{jump}</span>}
       </div>
 
       {/* `ComposerDock`'s `floating` fade: no other pane holds a scrolling
           transcript under a dock that floats over it — the room's own
           composer sits in flow below its stream instead. */}
-      {workbench.navigation.current.kind === 'work' && <ConversationDock ref={dockArea}>
+      {!awaitingSession && docked && <ConversationDock ref={dockArea} lead={jumpShown && jump}>
         {/* Stacked by lifetime, shortest first: the jobs strip goes when this
             turn does, the queue happens after it. That order puts the thing
             you can act on nearest the composer and the transcript's own

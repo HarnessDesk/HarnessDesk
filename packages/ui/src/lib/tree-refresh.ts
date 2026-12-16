@@ -83,9 +83,12 @@ export const keepIfSame = <T,>(before: T, next: T): T => JSON.stringify(before) 
 export interface WorkingTree {
   /** `undefined` until asked, `null` when it is not a repository or the first read failed. */
   readonly git: GitStatus | null | undefined
+  /** A newer status read is needed before the cached file list can be acted on. */
+  readonly statusPending: boolean
   readonly treeDiff: string
   /** Which view `treeDiff` was read for. */
   readonly diffStaged: boolean
+  readonly diffState: 'reading' | 'read' | 'unavailable'
   /**
    * Moves at each moment the diff is read again however the status looks:
    * the window coming back, and every `TREE_DIFF_EVERY`th poll. A reader of
@@ -101,9 +104,9 @@ export interface WorkingTree {
  * turn. Status is read first on every look; the diff follows only when the
  * status changed, when the window just came back, or on every
  * `TREE_DIFF_EVERY`th poll, because an edit to a file that was already
- * modified changes the diff and not the status. A failed read
- * after a good one keeps what was shown; only a first read, or a new root,
- * clears it. `polling` is off while a turn runs: its end already re-reads.
+ * modified changes the diff and not the status. A failed status check can
+ * keep the last answer for that trigger. A new turn or visit needs a new
+ * answer. `polling` is off while a turn runs: its end already re-reads.
  */
 export const useWorkingTree = (
   root: string | null,
@@ -114,46 +117,72 @@ export const useWorkingTree = (
 ): WorkingTree => {
   const store = useStore()
   const { tick, back, sweep } = useTreeRefresh(enabled && root !== null && polling)
-  const [git, setGit] = useState<GitStatus | null | undefined>(undefined)
-  const [diff, setDiff] = useState<{ readonly staged: boolean; readonly text: string }>({ staged, text: '' })
+  const [statusRead, setStatusRead] = useState<{ root: string; key: string; back: number; status: GitStatus | null } | null>(null)
+  const [diff, setDiff] = useState<{ root: string; staged: boolean; text: string | null; pending: boolean } | null>(null)
   const last = useRef<{ root: string; status: GitStatus | null; force: string } | null>(null)
-  const force = JSON.stringify([root, staged, back, sweep, trigger])
+  const statusKey = JSON.stringify([root, trigger])
+  const force = JSON.stringify([statusKey, staged, back, sweep])
 
   useEffect(() => {
-    if (!enabled) { if (last.current) last.current = { ...last.current, force: '' }; return }
-    if (!root) { last.current = null; setGit(null); setDiff({ staged, text: '' }); return }
+    if (!enabled) {
+      if (last.current) last.current = { ...last.current, force: '' }
+      setStatusRead(before => before ? { ...before, key: '' } : before)
+      return
+    }
+    if (!root) { last.current = null; setStatusRead(null); setDiff(null); return }
     let cancelled = false
-    const fresh = last.current?.root !== root
     const run = async (): Promise<void> => {
       let status: GitStatus | null
       try {
         status = await store.transport.request('git/status', { root })
       } catch {
-        if (!cancelled && fresh) setGit(null)
+        if (!cancelled) {
+          setStatusRead(before => keepIfSame(before, { root, key: statusKey, back, status: before?.key === statusKey ? before.status : null }))
+          setDiff(before => before?.pending ? { ...before, text: null, pending: false } : before)
+        }
         return
       }
       if (cancelled) return
       const known = last.current?.root === root ? last.current : null
       const kept = known ? keepIfSame(known.status, status) : status
-      setGit(kept)
+      setStatusRead(before => keepIfSame(before, { root, key: statusKey, back, status: kept }))
       if (known && kept === known.status && known.force === force) return
+      last.current = { root, status: kept, force: '' }
+      setDiff(before => keepIfSame(before, {
+        root, staged, pending: true, text: before?.root === root && before.staged === staged ? before.text : null,
+      }))
       try {
         const result = await store.transport.request('git/diff', { root, ...(staged ? { staged: true } : {}) })
         if (cancelled) return
-        const next = { staged, text: result.diff }
+        const next = { root, staged, text: result.diff, pending: false }
         setDiff(before => keepIfSame(before, next))
         last.current = { root, status: kept, force }
       } catch {
         if (cancelled) return
-        if (fresh) setDiff({ staged, text: '' })
-        // Remembered as unread, so the next look tries the diff again.
-        last.current = { root, status: kept, force: '' }
+        setDiff({ root, staged, text: null, pending: false })
       }
     }
     void run()
     return () => { cancelled = true }
     // `tick` is a reason to look again; `force` decides whether the diff follows.
-  }, [enabled, root, staged, store, tick, force])
+  }, [enabled, root, staged, store, tick, force, statusKey, back])
 
-  return { git, treeDiff: diff.text, diffStaged: diff.staged, sweep: `${back}:${sweep}` }
+  const currentDiff = diff?.root === root ? diff : null
+  const statusPending = root !== null && (statusRead?.key !== statusKey || statusRead.back !== back)
+  const git = root === null ? null : statusRead?.root === root ? statusRead.status : undefined
+  const diffState = currentDiff?.staged !== staged || currentDiff.pending ? 'reading'
+    : currentDiff.text === null ? 'unavailable' : 'read'
+  return { git, treeDiff: currentDiff?.text ?? '', diffStaged: currentDiff?.staged ?? staged,
+    diffState, statusPending, sweep: `${back}:${sweep}` }
+}
+
+/** True once a read has been out long enough to say so: an answer that lands at once never flashes a word. */
+export const useSlowRead = (pending: boolean, after = 200): boolean => {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!pending) { setSlow(false); return }
+    const timer = setTimeout(() => setSlow(true), after)
+    return () => clearTimeout(timer)
+  }, [pending, after])
+  return pending && slow
 }

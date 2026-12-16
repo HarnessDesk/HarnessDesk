@@ -105,6 +105,9 @@ const ResizeHandle = ({
       tabIndex={0}
       aria-orientation={orientation}
       aria-label={label}
+      /* A line seam draws its own focus: the document's ring around a one-pixel
+         line was a full-height stripe with nothing to say what it was. */
+      {...(appearance === 'line' ? { 'data-focus-ring': 'inline' } : {})}
       aria-valuenow={Math.round(value * 100)}
       aria-valuemin={Math.round(min * 100)}
       aria-valuemax={Math.round(max * 100)}
@@ -118,7 +121,7 @@ const ResizeHandle = ({
         /* A line seam is invisible at rest unless its frame gives it ink
            (`--seam-ink`): the Sheet surface draws the left column's edge here. */
         appearance === 'line' &&
-          'bg-(--seam-ink,transparent) hover:bg-(--hd-accent) data-[dragging]:bg-(--hd-accent) after:absolute after:content-[\'\']',
+          'bg-(--seam-ink,transparent) hover:bg-(--hd-accent) focus-visible:bg-(--hd-accent) data-[dragging]:bg-(--hd-accent) after:absolute after:content-[\'\']',
         orientation === 'vertical'
           ? appearance === 'line'
             ? 'w-(--hd-border-width) cursor-col-resize after:inset-y-0 after:-inset-x-1'
@@ -149,7 +152,25 @@ const ResizeHandle = ({
             orientation === 'vertical' ? 'h-6 w-0.5' : 'h-0.5 w-6',
           )}
         />
-      ) : null}
+      ) : (
+        /* Reached by Tab, a line seam names itself beside the line, the way a
+           pointer learns it from the cursor: which seam this is, and that the
+           arrow keys move it. Hidden from the accessibility tree, which
+           already has the name and the value. */
+        <span
+          aria-hidden
+          data-slot="resize-handle-name"
+          className={cn(
+            'pointer-events-none absolute z-(--hd-z-popover) hidden w-max items-center gap-(--hd-space-1-5) group-focus-visible/resize:flex',
+            'bg-(--hd-tooltip-fill) text-(--hd-tooltip-foreground) rounded-(--hd-radius-sm) px-(--hd-space-2) py-(--hd-space-1) text-xs',
+            orientation === 'vertical'
+              ? cn('top-1/2 -translate-y-1/2', invert ? 'right-full mr-(--hd-space-2)' : 'left-full ml-(--hd-space-2)')
+              : 'left-1/2 -translate-x-1/2 bottom-full mb-(--hd-space-2)',
+          )}
+        >
+          {label}<span className="opacity-70">{orientation === 'vertical' ? '← →' : '↑ ↓'}</span>
+        </span>
+      )}
     </div>
   )
 }

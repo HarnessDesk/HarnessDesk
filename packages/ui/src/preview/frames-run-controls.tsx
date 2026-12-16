@@ -81,7 +81,7 @@ export const RunControlExample = ({ scene }: { scene: RunControlScene }) => {
     <CatalogueRunWorkspace model={runTimeline(input)} number={1} selectedRow={selectedRow} onSelect={() => {}}
       inspector={{ input, findingsRead: undefined,
         seats: [{ id: 'seat-0', name: 'Alpha', cost: { unit: 'turns', value: 4, estimated: false }, onOpen: () => {} }],
-        onAbandon: async () => {}, onAnswer: async () => {}, onOpenBoard: () => {} }} />
+        onAbandon: async () => {}, onAnswer: async () => {}, onPickAttempt: () => {} }} />
   )
   // At a narrow width a selection pushes the detail over the timeline: open it as a person would.
   return scene === 'narrow' ? <Pressed steps={OPEN_DETAIL}>{workspace}</Pressed> : workspace

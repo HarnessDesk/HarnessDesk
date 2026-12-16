@@ -3,7 +3,7 @@ import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/pr
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
-import { Button, Chip, ComposerTrack, Dialog, IssueMark, Row, RowChoice, Text } from '../design'
+import { Button, Chip, ComposerTrack, Dialog, IssueMark, Row, RowChoice, Text, TextMark } from '../design'
 import { Badge } from '../design'
 import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
@@ -11,7 +11,7 @@ import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { startWords, useWorktreeStart } from '../lib/worktree-start'
-import { laneNames, sessionBranches, tellApart } from '../lib/session-branches'
+import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart, type LaneName } from '../lib/session-branches'
 import { isAutomaticWorktreeDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
@@ -162,7 +162,7 @@ const FOLD_STAGES = [
   ['context', 'folded'], ['more', 'tight'], ['context', 'tight'],
   ['agent', 'fitted'], ['mode', 'folded'], ['mode', 'tight'],
   ['permissions', 'folded'], ['agent', 'folded'],
-  ['model', 'folded'], ['permissions', 'tight'], ['agent', 'tight'], ['model', 'tight'],
+  ['permissions', 'tight'], ['agent', 'tight'], ['model', 'folded'], ['model', 'tight'],
 ] as const
 /**
  * A new conversation's order. There the agent is the main choice — the one
@@ -255,7 +255,10 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
       // first and the controls after it keep the places they have live.
       const floor = px(style.getPropertyValue('--hd-composer-track-work-in-folded'), style)
       const whole = width
-      for (const word of track.querySelectorAll<HTMLElement>('[data-composer-yields]'))
+      // The worktree word beside it also shortens, but only as a last resort:
+      // it is counted whole, so the chips fold before it is cut.
+      const folder = track.querySelector('[data-composer-folder-name]')
+      for (const word of folder ? [folder] : track.querySelectorAll('[data-composer-yields]'))
         width -= Math.max(0, word.getBoundingClientRect().width - floor)
       measuredWidths.set('work-in-yields', whole - width)
     }
@@ -921,13 +924,14 @@ export const ModelControl = () => {
           <OptionPopover
             fullWidth={folded || tight}
             tightTrigger={tight}
+            aria-label={known?.displayName ?? 'Model and reasoning'}
             title={`${known ? `${known.displayName} · ` : ''}Model and reasoning — ${waitingFor}`}
             drop="up"
             label={
               <>
-                {known ? <ModelMark model={`${known.id} ${known.displayName}`} agent={agent} size={13} /> : <ModelIcon size={13} />}
-                {!folded && <Text role="row" truncate>{known?.displayName ?? 'Model'}</Text>}
-                {!tight && <Chevron />}
+                {(!folded || tight) && (known ? <ModelMark model={`${known.id} ${known.displayName}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
+                {!tight && <Text role="row" truncate>{known?.displayName ?? 'Model'}</Text>}
+                {!folded && <Chevron />}
               </>
             }
             panelWidth="wide" icons="none"
@@ -1007,16 +1011,12 @@ export const ModelControl = () => {
         <OptionPopover
           fullWidth={folded || tight}
           tightTrigger={tight}
-          /* Narrow, the words go to the hover text — and so, with nothing else
-             to name the trigger, to its accessible name. */
-          title={
-            folded ? `${[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...lanes, ...statuses].filter(Boolean).join(' · ')} — model and reasoning`
-              : ['Model and reasoning', ...(unavailable ? [`${name} — Unavailable`, levelWorthNaming(effort) && effort, ...lanes] : []), ...statuses].filter(Boolean).join(' · ')
-          }
+          aria-label={[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...lanes, ...statuses].filter(Boolean).join(' ')}
+          title={[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...lanes, ...statuses, 'Model and reasoning'].filter(Boolean).join(' · ')}
           drop="up"
           label={
             <>
-              {(!tight || stale.length === 0) && (!session && activeRoute ? (
+              {(!folded || tight && stale.length === 0) && (!session && activeRoute ? (
                 <RouteIcon size={13} />
               ) : model.type === 'select' && selectedChoice(model) ? (
                 <ModelMark
@@ -1029,12 +1029,12 @@ export const ModelControl = () => {
               ))}
               {stale.length > 0 && <DefaultWarning />}
               {/* The model reads as the subject, its effort as the qualifier. */}
-              {!folded && <Text role="row" truncate>{name}</Text>}
+              {!tight && <Text role="row" truncate>{name}</Text>}
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
               {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
                 <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>
               )}
-              {!tight && <Chevron />}
+              {!folded && <Chevron />}
             </>
           }
          panelWidth="wide" icons="none">
@@ -1803,9 +1803,8 @@ export const chooseProjectForDraft = (store: ReturnType<typeof useStore>, choose
      place. Only while a hand-off folder is still outranking the workspace:
      without one, the folder's own default (a new worktree, say) stays. */
   const carried = store.getSnapshot().draftHandoff
-  // A saved target conversation must not replace the draft before the choice
-  // resolves: that would discard its carried context, text and attachments.
-  const choice = carried ? chooseProject({ preserveDraft: true }) : chooseProject()
+  // A saved project page must not replace the draft that opened this picker.
+  const choice = chooseProject({ preserveDraft: true })
   void Promise.resolve(choice).then((chosen) => {
     const now = store.getSnapshot()
     if (chosen === true && carried?.cwd && now.draftHandoff === carried && now.draftPlace === null) store.startDraftIn(null, { remember: false })
@@ -1874,11 +1873,21 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // A worktree still to be cut comes off the project's own checkout, which Details names: the folder chip said the
   // open worktree instead, the parent the new one does not start from (UX round 12-15).
   const source = !carried && start ? start.source : null
-  const folderPicker = <Popover title={carried ?? source ?? workspace?.path ?? `Starts in ${snapshot.chatsFolder}`} drop="up" align="left"
+  const projects = new Map([...snapshot.workspaces, ...(workspace ? [workspace] : [])]
+    .filter(project => !project.requiresOpen && !isChatFolder(project.path, snapshot.chatsFolderRoots))
+    .map(project => [project.path, project] as const))
+  const pickedFolder = carried ?? source
+  const folderPath = pickedFolder ?? workspace?.path
+  const folderLabel = pickedFolder ? pickedFolder.split('/').filter(Boolean).at(-1) ?? pickedFolder : workspace?.name ?? 'No folder'
+  const folderPicker = <Popover title={folderPath ?? `Starts in ${snapshot.chatsFolder}`} aria-label={folderLabel} drop="up" align="left"
     triggerVariant={{ variant: 'ghost', size: 'content-min' }}
-    label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-yields className={sheet.word}>{carried ? carried.split('/').filter(Boolean).at(-1) ?? carried : source ? source.split('/').filter(Boolean).at(-1) ?? source : workspace?.name ?? 'No folder'}</Text></>}>
+    label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-folder-name data-composer-yields className={sheet.word}>{folderLabel}</Text></>}>
     {close => <Menu close={close}>
       <MenuItem label="No folder" selected={!workspace && !carried} title={`Starts in ${snapshot.chatsFolder}`} onSelect={() => store.clearDraftFolder()} />
+      {projects.size > 0 && <MenuSeparator />}
+      {[...projects.values()].map(project => <MenuItem key={project.path} label={project.name} title={project.path}
+        selected={project.path === (carried ?? workspace?.path)}
+        onSelect={() => chooseProjectForDraft(store, options => store.openWorkspace(project.path, options))} />)}
       {onChooseProject && <MenuItem label="Choose folder…" icon={<FolderOpenIcon size={14} />} onSelect={onChooseProject} />}
     </Menu>}
   </Popover>
@@ -1907,11 +1916,19 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const others = snapshot.worktrees.filter((entry) => entry.managed && entry.path !== workspace.path)
   // A race's worktrees share one title; each says what tells it apart, on its own label line.
   // A Team's lane is named for its Team and attempt, not its `harnessdesk/lane-…` id.
-  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions)
+  const lanes = laneNames(snapshot.history, snapshot.teams, snapshot.flowExecutions, snapshot.goals)
+  const laneOf = (entry: { readonly path: string; readonly branch: string | null }): LaneName | undefined =>
+    lanes.get(entry.path) ?? (entry.branch ? lanes.get(entry.branch) : undefined)
+  // A finished race's run is not read until something shows it, and it holds which lane was which attempt.
+  const readLaneRuns = (): void => {
+    const now = store.getSnapshot()
+    const unread = lanesAwaitingRuns(now.worktrees.filter((entry) => entry.managed), now.goals, now.flowExecutions)
+    if (unread.length > 0) void store.loadTeamRunsBatch(unread)
+  }
   const worktreeLabel = (entry: { readonly path: string; readonly branch: string | null }): string =>
-    lanes.get(entry.path)?.label ?? (entry.branch ? sessions.label(entry.branch) : '(detached)')
+    laneOf(entry)?.label ?? (entry.branch ? sessions.label(entry.branch) : '(detached)')
   const worktreeAgent = (entry: { readonly path: string; readonly branch: string | null }): RuntimeId | null =>
-    lanes.get(entry.path)?.agent ?? (entry.branch ? sessions.agent(entry.branch) : null)
+    laneOf(entry)?.agent ?? (entry.branch ? sessions.agent(entry.branch) : null)
   const apart = new Map([...tellApart(others.map((entry) => {
     const agent = worktreeAgent(entry)
     return {
@@ -1921,11 +1938,13 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
       branch: entry.branch,
     }
   }))].map(([row, word]) => [row.path, word] as const))
-  // A lane says whose agent works in it, on the label's own line: attempts are compared by who made them.
+  // A lane says what works in it, on the label's own line: its model, as the attempt is named where one is chosen, else its agent.
   for (const entry of others) {
-    const lane = lanes.get(entry.path)
-    const agent = lane ? snapshot.runtimes.find((runtime) => runtime.id === lane.agent)?.presentation.name : undefined
-    if (agent && !apart.has(entry.path)) apart.set(entry.path, agent)
+    const lane = laneOf(entry)
+    if (!lane) continue
+    const maker = (lane.model ? snapshot.models.find((one) => one.id === lane.model)?.displayName ?? lane.model : null)
+      ?? snapshot.runtimes.find((runtime) => runtime.id === lane.agent)?.presentation.name
+    if (maker) apart.set(entry.path, maker)
   }
   /**
    * The main checkout, offered only from a worktree of it.
@@ -2029,20 +2048,20 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
           title={hover}
           drop="up"
           align="left"
-          onOpenChange={(open) => { if (open) { placePicked.current = false; void store.loadWorktrees(); void store.refreshWorkspaceGit(workspace.path) } }}
+          onOpenChange={(open) => { if (open) { placePicked.current = false; void store.loadWorktrees().then(readLaneRuns); void store.refreshWorkspaceGit(workspace.path) } }}
           triggerRef={placeTrigger}
           returnFocusTo={composerText}
           label={
             <>
             {armed || automatic ? (
-              <Text role="row" tone="brand"><NewWorktreeIcon size={13} /></Text>
+              <TextMark role="row" tone="brand"><NewWorktreeIcon size={12} /></TextMark>
             ) : tagged ? (
               <BranchIcon size={13} />
             ) : (
               <LocalIcon size={13} />
             )}
             {onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? null : armed || automatic
-              ? <Text role="row" tone="brand" className={sheet.word}>{word}</Text>
+              ? <Text role="row" tone="brand" truncate data-composer-yields={onChooseProject ? true : undefined} className={sheet.word}>{word}</Text>
               : <Text role="row" truncate data-composer-yields title={word === 'Local' ? hover : workspace.path} className={sheet.word}>{word}</Text>}
             {tagged && <Badge variant="secondary">worktree</Badge>}
             {(!onChooseProject || carried || checking || automatic || armed || chosen) && <Chevron size={12} />}
@@ -2092,7 +2111,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
             />}
             {others.length > 0 && (
               <>
-                <MenuLabel>Worktrees</MenuLabel>
+                <MenuLabel>Continue earlier work</MenuLabel>
                 {others.map((entry) => (
                   <MenuItem
                     key={entry.path}

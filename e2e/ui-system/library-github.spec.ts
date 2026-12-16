@@ -37,8 +37,10 @@ for (const theme of ['light', 'dark'] as const) test(`GitHub selection and file 
   await expect(plan.getByRole('button', { name: 'Apply 1 change', exact: true })).toBeEnabled()
   if (process.env.HD_LIBRARY_FRAMES) await page.screenshot({ path: `${process.env.HD_LIBRARY_FRAMES}/plan-${theme}.png` })
   expect(await plan.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-  await plan.getByRole('button', { name: 'Apply 1 change', exact: true }).click()
-  await expect(plan.getByTestId('apply-summary')).toHaveText('1 change made.')
+  await expect(plan.getByText('/home/jane/.alpha/skills/code-review', { exact: true })).toBeVisible()
+  await plan.getByRole('button', { name: 'Apply 1 change', exact: true }).press('Enter')
+  await expect(plan.getByTestId('apply-summary')).toHaveText('1 change made. Installed for Alpha.')
+  await expect(plan.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' })).toBeFocused()
 })
 
 test('Library Add skill opens From GitHub after Write a skill', async ({ page }) => {

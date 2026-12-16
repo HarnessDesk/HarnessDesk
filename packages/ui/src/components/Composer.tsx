@@ -87,7 +87,7 @@ import {
   PlusIcon,
   ResourceIcon,
   SendIcon,
-  SteerIcon,
+  AddToTurnIcon,
   SlashIcon,
   SparkIcon,
   StopIcon,
@@ -372,15 +372,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   /* Stop outlives the turn when sub-agents it started are still working: the
      host says so on the session's own status, and only Stop follows it —
      sending, queueing and the placeholder still read the turn as over. */
-  const turnStoppable = session ? isStoppable(session) : false
-  /* Background work the agent left running after its turn — a `sleep 60`, a
-     watcher — keeps the conversation's sidebar row spinning, so the composer
-     offers Stop for it too: a spinner with nothing to stop it read as a turn
-     that could not be ended. Only work the runtime says it can stop counts. */
-  const backgroundStoppable = useMemo(() => key && !turnStoppable
-    ? (snapshot.tasks.get(key) ?? []).filter((task) => task.state === 'running' && task.stoppable).map((task) => task.id)
-    : [], [key, turnStoppable, snapshot.tasks])
-  const stoppable = turnStoppable || backgroundStoppable.length > 0
+  const stoppable = session ? isStoppable(session) : false
   /* One stop at a time: from the press until the turn has actually stopped,
      Stop says it is stopping and takes no second press. And Stop appears in the
      exact place Send just was, so the second click of a double-click on Send
@@ -418,18 +410,14 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // turn ends, so the answer is not the end: Stopping lasts until the turn
     // is no longer stoppable (the effect above). A refusal ends it at once,
     // and a turn that ignores the cancel gets its Stop back for another try.
-    // With no turn or sub-agent left, Stop ends the background work instead.
-    const ending = turnStoppable
-      ? store.interrupt(key)
-      : store.stopTasks(backgroundStoppable, key).then(() => true)
-    void ending.then(
+    void store.interrupt(key).then(
       (accepted) => {
         if (accepted === false) settled(key, ticket)
         else window.setTimeout(() => settled(key, ticket), STOP_RETRY_MS)
       },
       () => settled(key, ticket),
     )
-  }, [key, settled, stopping, store, turnStoppable, backgroundStoppable])
+  }, [key, settled, stopping, store])
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
@@ -627,7 +615,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       const argument = remainder.trim()
       setText('')
       setTrigger({ kind: 'none' })
-      void command.kind.run(store, argument)
+      void command.kind.run(store, argument, `/${command.name}${argument ? ` ${argument}` : ''}`)
       textarea.current?.focus()
     },
     [store, text],
@@ -750,7 +738,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     if (inline) {
       setText('')
       setTrigger({ kind: 'none' })
-      void inline.run(store, inline.argument)
+      void inline.run(store, inline.argument, text.trim())
       return
     }
 
@@ -1025,7 +1013,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           event.preventDefault()
           return
         }
-        if (turnStoppable && key
+        if (stoppable && key
           && !event.currentTarget.closest('[data-slot="side-by-side-tile"][data-expanded]')) {
           event.preventDefault()
           stop()
@@ -1040,7 +1028,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         void submit(event.metaKey || event.ctrlKey ? 'now' : 'auto')
       }
     },
-    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, submit, trigger.kind, turnStoppable],
+    [active, attachments.length, canType, endChord, items, key, menuOpen, pick, session, stop, submit, trigger.kind, stoppable],
   )
 
   // A review action elsewhere — "revise this file" in the changes panel, or
@@ -1168,8 +1156,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       ? undefined
       : busy
         ? canSteer
-          ? 'Sends when this turn ends. ⌘↵ adds it to the turn instead.'
-          : 'Sends when this turn ends'
+          ? 'Queue for after this turn. ⌘↵ adds it to this turn.'
+          : 'Queue for after this turn'
         : waiting > 0
           ? `Goes after the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
           : undefined)
@@ -1394,7 +1382,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
               the ink colour for Stop, and the accent reserved for the send.
               Two saturated coins side by side read as two competing primary
               buttons, which is what this replaces. */}
-          <ComposerTrack name="send">
+          <ComposerTrack name="send" reserveTurnActions={!!session && runtime.capabilities.steer}>
           {/* A wrapped Team's conversation draws its refused send only while
               nothing is running: beside a running turn a dead coin would sit
               next to the Stop that works, and the placeholder already says
@@ -1406,12 +1394,13 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           {/* A draft that is one of the app's own commands runs here and
               now, so there is nothing to time. */}
           {key && canSend && !record && !steering && !typedCommand(text, commands) && (
-            <SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} />
+            <span data-composer-later><SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} /></span>
           )}
           {offerSteer && (
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="Add to this turn"
-              title="Adds it to the running turn now (⌘↵)" onClick={() => void submit('now')}>
-              <SteerIcon size={15} />
+            <Button type="button" variant="ghost" size="icon-sm" data-composer-steer aria-label="Add to this turn"
+              title="Add to this turn (⌘↵)" onClick={() => void submit('now')}>
+              <AddToTurnIcon size={15} />
+              <span data-slot="composer-steer-label">Add to this turn</span>
             </Button>
           )}
           {(!stoppable || canSend) && (
@@ -1420,10 +1409,10 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
               data-when={!canSend ? 'nothing' : steering ? 'steer' : deferred ? 'later' : 'now'}
               disabled={!canSend}
               onClick={(event) => void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')}
-              aria-label={steering ? 'Add to this turn' : deferred ? 'Queue' : 'Send'}
-              {...(record ? { title: RECORD_REASON } : steering ? { title: 'Adds it to the running turn' } : sendTitle ? { title: sendTitle } : {})}
+              aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? 'Queue' : 'Send'}
+              {...(record ? { title: RECORD_REASON } : steering ? { title: 'Add to this turn' } : sendTitle ? { title: sendTitle } : {})}
             >
-              {steering ? <SteerIcon size={15} /> : <SendIcon size={15} />}
+              {steering ? <AddToTurnIcon size={15} /> : <SendIcon size={15} />}
             </ComposerSend>
           )}
           {/* Stopping is not new work. A turn can still be running in a
@@ -1441,7 +1430,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
                 stop()
               }}
               aria-label={stopping ? 'Stopping' : 'Stop'}
-              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : turnStoppable ? 'Stop the sub-agents still working (Esc)' : 'Stop the work still running in the background'}
+              title={stopping ? 'Stopping…' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
             >
               <StopIcon size={12} />
             </ComposerSend>

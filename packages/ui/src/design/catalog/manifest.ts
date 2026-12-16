@@ -1,6 +1,6 @@
 export type CatalogCategory = 'Foundation' | 'Primitives' | 'Patterns' | 'Product Surfaces' | 'Boundary'
 export type CatalogVariant = 'bar' | 'chips' | 'barless' | 'default' | 'secondary' | 'outline' | 'ghost' | 'floating' | 'danger' | 'destructive' | 'link' | 'soft' | 'solid' | 'vertical' | 'horizontal' | 'single' | 'multiple' | 'light' | 'dark' | 'row' | 'navigation' | 'choice' | 'quiet' | 'muted' | 'warning' | 'reveal' | 'subtle' | 'primary' | 'action' | 'filled' | 'chrome' | 'code' | 'editor' | 'inline' | 'composer' | 'border' | 'separator' | 'card' | 'plain' | 'panel' | 'integrated' | 'flush' | 'framed' | 'bordered' | 'tinted' | 'line' | 'section' | 'remaining' | 'ring' | 'stack' | 'sticky' | 'workbench' | 'page' | 'document' | 'summary' | 'start' | 'end' | 'bare'
-export type CatalogSize = 'stack' | 'default' | 'wrap' | 'xs' | 'sm' | 'control' | 'lg' | 'compact' | 'large' | 'icon' | 'icon-xs' | 'icon-sm' | 'icon-label' | 'icon-lg' | 'content' | 'content-min' | 'inline-link' | 'pattern' | 'chip' | 'inline' | 'panel' | 'row' | 'navigation' | 'navigation-edge' | 'fill' | 'icon-circle' | 'log-row' | 'bare' | 'composer' | 'sidebar-nav' | 'paragraphs' | 'turn' | 'header' | 'popover' | 'picker'
+export type CatalogSize = 'stack' | 'default' | 'wrap' | 'xs' | 'sm' | 'control' | 'lg' | 'compact' | 'large' | 'icon' | 'icon-xs' | 'icon-sm' | 'icon-label' | 'icon-lg' | 'content' | 'content-min' | 'inline-link' | 'fold' | 'pattern' | 'chip' | 'inline' | 'panel' | 'row' | 'navigation' | 'navigation-edge' | 'fill' | 'icon-circle' | 'log-row' | 'bare' | 'composer' | 'note' | 'sidebar-nav' | 'paragraphs' | 'turn' | 'header' | 'popover' | 'picker'
 export type CatalogState = 'default' | 'hover' | 'focus-visible' | 'disabled' | 'checked' | 'unchecked' | 'indeterminate' | 'selected' | 'unselected' | 'open' | 'closed' | 'loading' | 'empty' | 'populated' | 'error' | 'success' | 'warning' | 'active' | 'inactive' | 'collapsed' | 'expanded' | 'stale' | 'unknown' | 'derived' | 'draft' | 'merged' | 'passed' | 'failed' | 'running' | 'skipped' | 'timed out' | 'editing' | 'empty-edit' | 'recoverable' | 'memory-only' | 'image-warning' | 'trailing-glyph-rest' | 'trailing-glyph-action' | 'working' | 'needs-you' | 'pinned' | 'worktree' | 'folder-gone' | 'long-title' | 'room-folded' | 'room-expanded' | 'more-sessions' | 'other-projects' | 'filtered' | 'menu-open' | 'folded-state' | 'nested-rail'
 
 type CatalogSymbolAxes = Readonly<Record<string, {
@@ -491,7 +491,7 @@ Object.assign(SIZES, {
   SubjectActionsMenu: ['default'],
   InfoCard: ['default'],
   WideMenu: ['default'],
-  button: ['default', 'wrap', 'xs', 'sm', 'control', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'log-row', 'pattern', 'chip', 'inline', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'],
+  button: ['default', 'wrap', 'xs', 'sm', 'control', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'fold', 'log-row', 'pattern', 'chip', 'inline', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'],
   card: ['default', 'compact'],
   input: ['default', 'compact', 'bare', 'row'],
   attachment: ['sm', 'default', 'lg'],
@@ -499,7 +499,7 @@ Object.assign(SIZES, {
   'disclosure-chevron': ['xs', 'sm', 'default', 'lg'],
   'native-select': ['default', 'compact'],
   switch: ['default', 'sm'],
-  textarea: ['default', 'compact', 'composer', 'paragraphs'],
+  textarea: ['default', 'compact', 'composer', 'note', 'paragraphs'],
   'toggle-group': ['default', 'sm', 'lg'],
   sidebar: ['sm', 'default', 'lg'],
   DisclosureDivider: ['default'],
@@ -706,7 +706,7 @@ const UI_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'delta': ['Delta'],
   'dialog': ['Dialog', 'DialogClose', 'DialogContent', 'DialogDescription', 'DialogOverlay', 'DialogPopup', 'DialogPortal', 'DialogTitle', 'DialogViewport'],
   'disclosure-chevron': ['DisclosureChevron'],
-  'dropdown-menu': ['DropdownMenu', 'DropdownMenuCheckboxControl', 'DropdownMenuCheckboxItem', 'DropdownMenuContent', 'DropdownMenuItem', 'DropdownMenuPopup', 'DropdownMenuPortal', 'DropdownMenuPositioner', 'DropdownMenuSeparator', 'DropdownMenuShortcut', 'DropdownMenuSub', 'DropdownMenuSubContent', 'DropdownMenuSubControl', 'DropdownMenuSubTrigger', 'DropdownMenuTrigger'],
+  'dropdown-menu': ['DropdownMenu', 'DropdownMenuCheckboxControl', 'DropdownMenuCheckboxItem', 'DropdownMenuContent', 'DropdownMenuItem', 'DropdownMenuPopup', 'DropdownMenuPortal', 'DropdownMenuPositioner', 'DropdownMenuRadioGroup', 'DropdownMenuRadioItem', 'DropdownMenuSeparator', 'DropdownMenuShortcut', 'DropdownMenuSub', 'DropdownMenuSubContent', 'DropdownMenuSubControl', 'DropdownMenuSubTrigger', 'DropdownMenuTrigger'],
   'empty-state': ['EmptyState'],
   'field': ['Field'],
   'flow-step': ['FlowBaton', 'FlowDoingLine', 'FlowRouteLabel', 'FlowStepSurface'],
@@ -828,7 +828,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'RefusedAction': ['RefusedAction'],
   'SeatList': ['SeatList'],
   'SelectionAction': ['SelectionAction'],
-  'Settings': ['AppIcon', 'PersonFace', 'AccountMark', 'Chip', 'Clipped', 'CodeText', 'DescLine', 'DescLines', 'DetailMark', 'Dot', 'Face', 'Field', 'FileButton', 'FormStack', 'InlineParts', 'Keycap', 'MetaList', 'Monogram', 'NavigationGroupHeader', 'NavigationList', 'Note', 'NoteList', 'Row', 'RowButton', 'RowChoice', 'RowInput', 'RowMark', 'RowValue', 'Rows', 'Search', 'SectionHead', 'Segmented', 'SegmentedReadout', 'SettingsBack', 'Spinner', 'Text', 'TextMark'],
+  'Settings': ['AppIcon', 'PersonFace', 'AccountMark', 'Chip', 'Clipped', 'CodeText', 'DescLine', 'DescLines', 'DetailMark', 'Dot', 'Face', 'Field', 'FileButton', 'FormStack', 'InlineParts', 'Keycap', 'MetaList', 'Monogram', 'NavigationGroupHeader', 'NavigationList', 'Note', 'NoteList', 'Row', 'RowButton', 'RowChoice', 'RowInput', 'RowMark', 'RowValue', 'Rows', 'Search', 'SectionHead', 'SubRows', 'Segmented', 'SegmentedReadout', 'SettingsBack', 'Spinner', 'Text', 'TextMark'],
   'SettingsChoices': ['AccentChoices', 'PictureChoices', 'RingChoices'],
   'SettingsRowMenu': ['SettingsRowMenu'],
   'SidebarMenuState': ['SidebarMenuState', 'ROW_STATE_TITLE'],
@@ -836,7 +836,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'SubjectActionsMenu': ['SubjectActionsMenu'],
   'TerminalShellTabs': ['TerminalShellTabs'],
   'WorkToolTabBar': ['WorkToolTabBar'],
-  'ToolBody': ['ToolBody', 'ToolBodyControls', 'ToolBodyControlsName', 'ToolBodySections', 'ToolFold', 'ToolGroup', 'ToolProse', 'ToolSection'],
+  'ToolBody': ['ToolBody', 'ToolBodyControls', 'ToolBodyControlsName', 'ToolBodyPinnedFoot', 'ToolBodySections', 'ToolFold', 'ToolGroup', 'ToolProse', 'ToolSection'],
   'ToolFooter': ['ToolFooterOutlet', 'ToolFooterProvider', 'ToolFooterPublisher', 'ToolFooterScope', 'ToolFooterSuppressed'],
   'TopBar': ['TopBar', 'TopBarToolButton'],
   'TurnWork': ['TurnItem', 'TurnWorkBody', 'TurnWorkHeader', 'TurnWorkHeaderLabel', 'TurnWorkLive'],

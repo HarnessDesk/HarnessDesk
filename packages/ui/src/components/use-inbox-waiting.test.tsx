@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { LeadInbox } from '@harnessdesk/protocol'
+import { approvalId, runtimeId, sessionId, sessionKey, type LeadInbox } from '@harnessdesk/protocol'
+import type { AppSnapshot } from '../state/store'
 import { inboxWaiting } from './use-inbox-waiting'
 
 const inbox: LeadInbox = { version: 1, needsYou: 3, items: [
@@ -60,6 +61,40 @@ describe('useInboxWaiting', () => {
 })
 
 describe('useLeadInbox after an answer', () => {
+  it('clears a resolved command approval while the conversation remains open', async () => {
+    const { act } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { StoreProvider } = await import('../state/context')
+    const { AppStore } = await import('../state/store')
+    const { useInboxWaiting } = await import('./use-inbox-waiting')
+    const store = new AppStore('ws://localhost:0/')
+    const id = sessionId('approval-session'), key = sessionKey('test', id)
+    const approval = { id: approvalId('command'), sessionId: id, requestedAt: 1, type: 'command', command: 'echo ready', cwd: '/project', actions: [], options: [] } as const
+    const row = { id: 'chat:test:approval-session', kind: 'chat', target: 'test:approval-session', title: 'Run the check', detail: 'worker-approval', at: 1, needsYou: true } as const
+    const listeners = new Set<() => void>()
+    let snapshot: AppSnapshot = { ...store.getSnapshot(), approvals: [{ key, approval }] }
+    vi.spyOn(store, 'getSnapshot').mockImplementation(() => snapshot)
+    vi.spyOn(store, 'subscribe').mockImplementation(listener => { listeners.add(listener); return () => { listeners.delete(listener) } })
+    vi.spyOn(store.transport, 'request').mockImplementation(async () => ({ version: 1, needsYou: snapshot.approvals.length, items: snapshot.approvals.length ? [row] : [] }) as never)
+    const Probe = () => { const { rows, needs } = useInboxWaiting(); return <div>{needs} {rows.map(entry => entry.detail)}</div> }
+    const host = document.createElement('div'), root = createRoot(host)
+    vi.useFakeTimers()
+    try {
+      act(() => root.render(<StoreProvider store={store}><Probe /></StoreProvider>))
+      await act(async () => { vi.advanceTimersByTime(500) })
+      expect(host.textContent).toBe('1 Waits for your approval')
+      act(() => {
+        snapshot = { ...snapshot, approvals: [] }
+        for (const listener of listeners) listener()
+      })
+      await act(async () => { vi.advanceTimersByTime(500) })
+      expect(host.textContent).toBe('0 ')
+    } finally {
+      act(() => root.unmount())
+      vi.useRealTimers()
+    }
+  })
+
   it('#2105: reads the inbox again when what became of a question changes, so an answered question leaves the bell at once', async () => {
     const { act } = await import('react')
     const { createRoot } = await import('react-dom/client')
@@ -87,4 +122,23 @@ describe('useLeadInbox after an answer', () => {
     vi.useRealTimers()
     expect(reads.length).toBe(before + 1)
   })
+})
+
+it('lists background failures as outcomes, independently of needs-you rows', async () => {
+  const { backgroundFailures } = await import('./use-inbox-waiting')
+  const { emptySnapshot } = await import('../state/store')
+  const key = sessionKey('agent', 'build')
+  const snapshot = { ...emptySnapshot(),
+    history: [{ runtime: runtimeId('agent'), id: sessionId('build'), title: 'Check the build',
+      cwd: '/work', status: { type: 'idle' as const }, createdAt: 1, updatedAt: 2 }],
+    tasks: new Map([[key, [
+      { id: 'check', label: 'Check', kind: 'command', state: 'failed', stoppable: false },
+      { id: 'stopped', label: 'Stopped by the person', kind: 'command', state: 'stopped', stoppable: false },
+    ] as const]]),
+  }
+  const open = vi.fn()
+  const rows = backgroundFailures(snapshot, open)
+  expect(rows).toMatchObject([{ title: 'Check the build', detail: 'Background task failed' }])
+  rows[0]?.onOpen?.()
+  expect(open).toHaveBeenCalledWith('agent', 'build')
 })

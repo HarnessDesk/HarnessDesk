@@ -59,6 +59,9 @@ export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'nee
  const findings = { filter: 'all' as const, rows: ledger, totals: { all: 3, open: 3, blocking: 3 }, next: null, problem: null, loading: false, loadingMore: false, error: null, stale: false }
  const requestedTheme = new URLSearchParams(location.search).get('theme')
  const base=previewStore({theme:requestedTheme==='light'||requestedTheme==='dark'?requestedTheme:'system',findings:seededFindings?new Map([[board.id,findings]]):new Map(),teams:new Map([[board.id,board]]),goals:new Map([[board.id,goal]]),flowExecutions:scene==='no-run'||scene==='unchecked'?new Map():new Map([[run.id,run]]),findingRuns:seededFindings?new Map([[run.id,findingRun]]):new Map(),sessions,history:[...sessions.values()],inbox:[],approvals,...(stuck?{seatCarryOn:new Map([[sessionKey(runtimeId('codex'),'overview-0'),STUCK_INCIDENT]])}:{}),workspace:{path:board.root,name:'Storefront',lastOpenedAt:at},workspaces:[{path:board.root,name:'Storefront',lastOpenedAt:at}],listPrefs:{...previewStore().getSnapshot().listPrefs,collapsed:[],pinned:[]}})
+ if (scene === 'unchecked' && new URLSearchParams(location.search).has('team-overview-wrap')) {
+   base.patch({ flowExecutions: new Map([[run.id, run]]) })
+ }
  const loadFindings = base.loadFindings
  if (seededFindings) Object.assign(base, { loadFindings: async (requestedGoal: string, filter: 'all' | 'open' | 'blocking' = 'all') => {
    if (requestedGoal !== board.id) return loadFindings(requestedGoal, filter)

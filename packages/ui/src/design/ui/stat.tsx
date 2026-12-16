@@ -55,6 +55,9 @@ type StatProps = Omit<React.ComponentProps<'div'>, 'children'> &
     value: React.ReactNode
     /** The period or basis. Earned, not optional decoration — see above. */
     caption?: React.ReactNode
+    /** Short parts of one reading that may wrap between parts. */
+    captionParts?: readonly string[]
+    inset?: 'dense'
     /** Usually a `<Delta>`; anything that qualifies the figure. */
     trend?: React.ReactNode
     /** A glyph. Framed for you — pass the icon, not an `IconTile`. */
@@ -70,6 +73,8 @@ const Stat = ({
   label,
   value,
   caption,
+  captionParts,
+  inset,
   trend,
   icon,
   tone = 'neutral',
@@ -78,7 +83,7 @@ const Stat = ({
   <div
     data-slot="stat"
     data-variant={variant ?? 'bordered'}
-    className={cn(statVariants({ variant, align }), variant === 'tinted' && softTone({ tone }), className)}
+    className={cn(statVariants({ variant, align }), variant === 'tinted' && softTone({ tone }), inset === 'dense' && 'w-full min-w-0 p-(--hd-inset-dense)', className)}
     {...props}
   >
     <div className={cn('flex w-full items-start gap-3', align === 'center' && 'flex-col items-center')}>
@@ -111,21 +116,23 @@ const Stat = ({
         </span>
       )}
     </div>
-    {(caption != null || trend != null) && (
+    {(caption != null || captionParts?.length || trend != null) ? (
       <div className="flex w-full flex-wrap items-center gap-2">
         {trend}
-        {caption != null && (
+        {(caption != null || captionParts?.length) ? (
           <span
             className={cn(
               'text-xs',
               variant === 'tinted' ? 'opacity-70' : 'text-(--hd-muted-foreground)',
             )}
           >
-            {caption}
+            {captionParts?.length ? <span className="inline-flex flex-wrap gap-x-(--hd-space-1-5)">
+              {captionParts.map(part => <span key={part} data-slot="stat-caption-part" className="whitespace-nowrap">{part}</span>)}
+            </span> : caption}
           </span>
-        )}
+        ) : null}
       </div>
-    )}
+    ) : null}
   </div>
 )
 

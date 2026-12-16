@@ -84,12 +84,9 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     })
     expect(geometry.rowOverflow, `composer row should not overflow at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toBeLessThanOrEqual(0)
     expect(geometry.sendOutside, `Send should stay inside the composer at ${width}px in ${theme}`).toBe(false)
-    // Names truncate, sentences never do. Two names may: the folder's, which
-    // is the toolbar's one yielding track, and, since a new conversation keeps
-    // its agent named (c5bd4f91c), the agent's in its fixed track. This
-    // fixture's agent name is far longer than a real one, so it is cut; the
-    // button still carries it whole as its accessible name.
-    const names = new Set(['work-in', 'agent'])
+    // Folder, agent and model names can truncate while their controls keep
+    // their full accessible names.
+    const names = new Set(['work-in', 'agent', 'model'])
     const clipped = geometry.labels.filter(label => label.clipped)
     expect(clipped.filter(label => !names.has(label.track!)), `only names may truncate at ${width}px in ${theme}: ${JSON.stringify(geometry)}`).toEqual([])
     const agentButton = toolbar.locator('[data-composer-track="agent"] button').first()
@@ -110,7 +107,7 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
       expect(agent!.labelWidth, `the agent name keeps most of its place at ${width}px in ${theme}`).toBeGreaterThanOrEqual(agent!.trackWidth / 2)
     }
     if (width === 720) {
-      expect(geometry.folded.filter(track => track.hasVisibleWords), `folded controls should be icon-only at ${width}px in ${theme}`).toEqual([])
+      expect(geometry.folded.filter(track => track.hasVisibleWords && track.track !== 'model'), `other folded controls use icons at ${width}px in ${theme}`).toEqual([])
       for (const track of await toolbar.locator('[data-composer-track][data-folded]').all()) {
         const name = await track.getAttribute('data-composer-track')
         if (name === 'mode' && await track.locator('[data-slot="chip"]').count()) {
@@ -212,7 +209,7 @@ const openInvestigation = async (page: Page, theme: 'light' | 'dark', width: num
     const alignment = await dialog.evaluate(element => {
       const footer = element.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!
       const navigation = footer.querySelector<HTMLElement>('[data-slot="dialog-footer-navigation"]')!
-      const explanation = navigation.querySelector<HTMLElement>('[data-role="muted"]')!
+      const explanation = navigation.querySelector<HTMLElement>(':scope > [data-slot="text"]')!
       const alternative = navigation.querySelector<HTMLButtonElement>('button')!
       const actions = footer.querySelector<HTMLElement>('[data-slot="dialog-footer-actions"]')!
       const range = document.createRange()

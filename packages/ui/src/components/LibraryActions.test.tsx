@@ -147,7 +147,10 @@ it('previews before it applies, and applies exactly what was previewed', async (
   expect(document.body.textContent).toContain('1 change, previewed below')
   expect(calls.map((one) => one.method)).toEqual(['library/plan'])
 
+  expect(document.body.textContent).toContain(ops[0]!.targetPath)
+  buttonNamed('Apply 1 change')!.focus()
   await click(buttonNamed('Apply 1 change'))
+  expect(document.activeElement).toBe(buttonNamed('Close'))
   expect(calls.map((one) => one.method)).toEqual(['library/plan', 'library/apply'])
   expect((calls[1]?.params as { ops: unknown }).ops).toEqual(ops)
   expect(applied).toHaveBeenCalledOnce()
@@ -155,7 +158,7 @@ it('previews before it applies, and applies exactly what was previewed', async (
   vi.mocked(libraryWriteToasts).mock.calls.at(-1)![2]()
   expect(store.openDestination).toHaveBeenCalledWith({ kind: 'library', section: 'changes' })
   expect(document.body.querySelector('[data-testid="apply-summary"]')?.textContent).toContain(
-    '1 change made, 1 skipped.',
+    '1 change made, 1 skipped. Installed for Second Agent.',
   )
 })
 

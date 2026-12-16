@@ -35,11 +35,14 @@ const Tabs = ({
   className,
   orientation = 'horizontal',
   scrollable = false,
+  trailing,
+  children,
   ...props
-}: TabsPrimitive.Root.Props & { scrollable?: boolean }) => (
+}: TabsPrimitive.Root.Props & { scrollable?: boolean; trailing?: React.ReactNode }) => (
   <TabsPrimitive.Root
     data-slot="tabs"
     orientation={orientation}
+    {...(scrollable ? { 'data-scrollable': '' } : {})}
     /*
      * `group/tabs` is how the list and the tabs below read the orientation
      * without being told it a second time — the root is the only place it is
@@ -57,14 +60,18 @@ const Tabs = ({
     className={cn(
       'group/tabs flex gap-2 data-[orientation=horizontal]:flex-col',
       scrollable && '@container/tabs min-w-0 overflow-x-auto',
+      trailing != null && 'items-center data-[orientation=horizontal]:flex-row',
       className,
     )}
     {...props}
-  />
+  >
+    {children}
+    {trailing != null && <div className="shrink-0 whitespace-nowrap">{trailing}</div>}
+  </TabsPrimitive.Root>
 )
 
 const tabsListVariants = cva(
-  'group/tabs-list inline-flex w-fit items-center justify-center text-(--hd-muted-foreground) group-data-[orientation=vertical]/tabs:h-fit group-data-[orientation=vertical]/tabs:flex-col',
+  'group/tabs-list inline-flex w-fit items-center justify-center group-data-[scrollable]/tabs:shrink-0 text-(--hd-muted-foreground) group-data-[orientation=vertical]/tabs:h-fit group-data-[orientation=vertical]/tabs:flex-col',
   {
     variants: {
       variant: {
@@ -127,7 +134,7 @@ const TabsTrigger = ({ className, icon, iconOnly = false, count, children, ...pr
       // Section strips scroll: keep the keyboard outline inside the tab.
       'group-data-[variant=section]/tabs-list:focus-visible:outline-offset-[calc(-1*var(--hd-ring-width))]',
       // So do strips that scroll: their edge would cut the ring (mara-55).
-      'group-data-[scrollable]/tabs-list:focus-visible:outline-offset-[calc(-1*var(--hd-ring-width))]',
+      'group-data-[scrollable]/tabs-list:focus-visible:outline-offset-[calc(-1*var(--hd-ring-width))] group-data-[scrollable]/tabs:focus-visible:outline-offset-[calc(-1*var(--hd-ring-width))]',
       'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
       '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4',
       'group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start',

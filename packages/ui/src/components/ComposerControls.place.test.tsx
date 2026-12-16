@@ -253,6 +253,9 @@ it("offers HarnessDesk's own worktrees of this project to start in", () => {
   const store = rig({ worktrees })
 
   open()
+  const heading = [...document.querySelectorAll('[data-menu-group]')]
+    .find(label => label.textContent === 'Continue earlier work')
+  expect(heading?.nextElementSibling).toBe(row('harnessdesk/parser'))
   expect(row('mine')).toBeUndefined()
   click(row('harnessdesk/parser')!)
 
@@ -261,6 +264,26 @@ it("offers HarnessDesk's own worktrees of this project to start in", () => {
     path: '/state/worktrees/harness-desk-1a/parser',
     branch: 'harnessdesk/parser',
   })
+})
+
+it('names a finished race’s worktree by its Team and the model it ran on, and reads the run for the attempt (sam-0374)', async () => {
+  const lane = { path: '/state/lanes/1', branch: 'harnessdesk/lane-0001' }
+  const seat = { id: 'seat-1', agent: { id: 'implementer', name: 'Implementer', origin: 'built-in' }, openedAt: 1,
+    seat: { runtime: 'sample', model: 'model-x' }, checkout: { cwd: lane.path, project: MAIN.path, branch: lane.branch, head: null },
+    session: { runtime: 'sample', sessionId: 's-1' } }
+  const store = rig({
+    worktrees: [{ ...lane, head: 'b', isMain: false, managed: true }] as Worktree[],
+    teams: new Map([['team-1', { name: 'Compare two fixes', intents: [] }]]) as unknown as AppSnapshot['teams'],
+    goals: new Map([['team-1', { members: [], pastMembers: [seat] }]]) as unknown as AppSnapshot['goals'],
+    models: [{ id: 'model-x', displayName: 'Model X' }] as unknown as AppSnapshot['models'],
+  })
+  store.loadTeamRunsBatch = vi.fn(async () => ({ loaded: new Set<string>(), unavailable: new Set<string>() }))
+
+  open()
+  await act(async () => {})
+  expect(row('harnessdesk/lane-0001')).toBeUndefined()
+  expect(row('Compare two fixes · Implementer')?.textContent).toContain('Model X')
+  expect(store.loadTeamRunsBatch).toHaveBeenCalledWith(['team-1'])
 })
 
 it('omits worktree controls for a folder with no repository', () => {
@@ -480,13 +503,13 @@ const CURRENT = { path: '/work/current-project', name: 'current-project', lastOp
 const PICKED = { path: '/work/picked-project', name: 'picked-project', lastOpenedAt: 2, git: { branch: 'main', sha: 'def5678' }, repo: { root: '/work/picked-project', worktree: false } } as WorkspaceEntry
 
 /** A real store with CURRENT open, optionally holding a draft handed off from a conversation that ran in SOURCE, and PlaceControl wired as the app wires it. */
-const pickerRig = async (handoff: boolean, composer = false, picked: WorkspaceEntry | null | 'failure' = PICKED, savedLayout = false, picker: 'native' | 'in-app' = 'native'): Promise<AppStore> => {
+const pickerRig = async (handoff: boolean, composer = false, picked: WorkspaceEntry | null | 'failure' = PICKED, savedLayout: boolean | 'dashboard' = false, picker: 'native' | 'in-app' = 'native'): Promise<AppStore> => {
   const conversation = (id: string, cwd: string): Session =>
     ({ id: sessionId(id), runtime: AGENT, cwd, status: { type: 'idle' }, createdAt: 0, updatedAt: 0, itemsLoaded: true, turns: [] }) as unknown as Session
   const answers: Partial<Record<HostMethodName, unknown>> = {
     'runtime/sessionDefaults': [],
     'workspace/open': CURRENT,
-    'workspace/recent': [CURRENT, PICKED],
+    'workspace/recent': savedLayout ? [CURRENT, PICKED] : [CURRENT],
     'workspace/pick': picked,
     'worktree/list': [],
     'git/status': { branch: 'main', headSha: 'abc', files: [] },
@@ -505,7 +528,10 @@ const pickerRig = async (handoff: boolean, composer = false, picked: WorkspaceEn
   if (savedLayout) {
     const saved = emptyWorkbench()
     const view = { kind: 'conversation' as const, session: sessionKey(AGENT, sessionId('saved-target')) }
-    answers['app/state/get'] = { layouts: { [PICKED.path]: { ...saved, sidebar: { ...saved.sidebar, size: 312 }, main: only(saved.main, view), navigation: visitDestination(saved.navigation, destinationOf(view)) } } }
+    answers['app/state/get'] = { layouts: { [PICKED.path]: { ...saved, sidebar: { ...saved.sidebar, size: 312 },
+      main: savedLayout === 'dashboard' ? saved.main : only(saved.main, view),
+      navigation: visitDestination(saved.navigation, savedLayout === 'dashboard' ? { kind: 'dashboard', view: 'spend', scope: null } : destinationOf(view)),
+    } } }
     await store.loadPreferences()
   }
   if (handoff) {
@@ -553,13 +579,15 @@ it.each([
   expect(create?.[1]).toMatchObject({ options: { cwd: PICKED.path } })
 })
 
-it.each(['native', 'in-app'] as const)('ordinary Add project selection still restores its saved conversation with %s', async picker => {
+it.each(['native', 'in-app'] as const)('ordinary Add project selection keeps the draft on a saved project with %s', async picker => {
   const store = await pickerRig(false, true, PICKED, true, picker)
+  const before = store.getSnapshot().draftIds
   await act(async () => { container.querySelector<HTMLButtonElement>('button[title="Add"]')!.click() })
   const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent?.includes('Change project folder'))!
   await act(async () => { choice.click() })
   expect(store.getSnapshot().workspace?.path).toBe(PICKED.path)
-  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('saved-target')))
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+  expect(store.getSnapshot().draftIds).toEqual(before)
   expect(store.getSnapshot().draftHandoff).toBeNull()
 })
 
@@ -589,6 +617,32 @@ it.each(['success', 'cancel', 'failure'] as const)('Add preserves the hand-off d
 })
 
 const folderTrigger = (): HTMLButtonElement | null => container.querySelector<HTMLButtonElement>('button[title$="-project"]')
+
+it('lists open projects on the folder chip and keeps the draft when a project is picked', async () => {
+  const store = await pickerRig(false, false, PICKED, 'dashboard')
+  const before = store.getSnapshot().draftIds
+  click(folderTrigger()!)
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')]
+  expect(rows.find(row => row.textContent === CURRENT.name)?.title).toBe(CURRENT.path)
+  const target = rows.find(row => row.textContent === PICKED.name)
+  expect(target?.title).toBe(PICKED.path)
+  await act(async () => { target!.click() })
+  expect(store.getSnapshot().workspace?.path).toBe(PICKED.path)
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  expect(store.getSnapshot().activeSessionKey).toBeNull()
+  expect(store.getSnapshot().draftIds).toEqual(before)
+})
+
+it('keeps the draft when Choose folder opens a folder the project list did not know', async () => {
+  const store = await pickerRig(false)
+  const before = store.getSnapshot().draftIds
+  click(folderTrigger()!)
+  expect(document.querySelector(`[title="${PICKED.path}"]`)).toBeNull()
+  await chooseFolder()
+  expect(store.getSnapshot().workspace?.path).toBe(PICKED.path)
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  expect(store.getSnapshot().draftIds).toEqual(before)
+})
 
 /** Presses Choose folder… in the open menu and lets the whole pick finish. */
 const chooseFolder = async (): Promise<void> => {

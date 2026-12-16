@@ -39,8 +39,7 @@ async function openModelMenu(page: Page) {
   await trigger.focus()
   await page.keyboard.press('Enter')
   await expect(reasoningRow(page)).toBeVisible()
-  await page.keyboard.press('ArrowDown')
-  await expect(page.getByRole('menu').getByRole('menuitemradio').first()).toBeFocused()
+  await expect(page.getByRole('menu').getByRole('menuitemradio', { checked: true })).toBeFocused()
 }
 
 async function stepToReasoning(page: Page) {
@@ -204,4 +203,24 @@ test.describe('a context menu', () => {
       await expect(page.getByRole('menu')).toHaveCount(0)
     }
   })
+})
+
+test('the sidebar start menu opens where it stays', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html?frame-wall=conversation&theme=light')
+  const trigger = page.getByRole('navigation', { name: 'Workspace actions' }).getByRole('button', { name: 'More ways to start', exact: true })
+  await expect(trigger).toBeVisible()
+  // Frame by frame: a jump lasts only the first few. The opening scale moves a row's edge a little, never across.
+  const lefts = await trigger.evaluate(async button => {
+    const seen: number[] = []
+    ;(button as HTMLElement).click()
+    for (let frame = 0; frame < 45; frame += 1) {
+      await new Promise(requestAnimationFrame)
+      const row = document.querySelector('[role="menu"] [role="menuitem"]')
+      if (row) seen.push(row.getBoundingClientRect().left)
+    }
+    return seen
+  })
+  expect(lefts.length).toBeGreaterThan(10)
+  expect(Math.max(...lefts) - Math.min(...lefts)).toBeLessThan(16)
 })

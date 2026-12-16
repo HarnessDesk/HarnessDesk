@@ -15,15 +15,15 @@ const door: StepDoor = { kind: 'answer', card: 7, answers: [
   { outcome: 'approved', effect: 'Approved opens the verify check.' },
   { outcome: 'request-changes', effect: 'Request changes opens a fixer round.' },
 ] }
-const draw = (door_: StepDoor, onAnswer = vi.fn().mockResolvedValue(undefined), onOpenBoard = vi.fn()) => {
-  act(() => root.render(<StepAnswer door={door_} onAnswer={onAnswer} onOpenBoard={onOpenBoard} />))
-  return { onAnswer, onOpenBoard }
+const draw = (door_: StepDoor, onAnswer = vi.fn().mockResolvedValue(undefined), onPickAttempt = vi.fn()) => {
+  act(() => root.render(<StepAnswer door={door_} onAnswer={onAnswer} onPickAttempt={onPickAttempt} />))
+  return { onAnswer, onPickAttempt }
 }
 const buttons = () => [...box.querySelectorAll<HTMLButtonElement>('[role="group"] button')]
 const button = (label: string) => buttons().find((one) => one.textContent === label)!
-const note = () => box.querySelector<HTMLInputElement>('input')!
+const note = () => box.querySelector<HTMLTextAreaElement>('textarea')!
 const typeNote = (text: string) => {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
   if (!setter) throw new Error('no value setter — typing would be a no-op')
   act(() => { setter.call(note(), text); note().dispatchEvent(new Event('input', { bubbles: true })) })
 }
@@ -93,12 +93,12 @@ it('says nothing about what an answer does when the Flow cannot be read that way
   expect(buttons()[0]?.hasAttribute('title')).toBe(false)
 })
 
-it('sends a review step to the board, where its attempt is chosen, and offers no word to answer with', async () => {
-  const { onAnswer, onOpenBoard } = draw({ kind: 'review', card: 7 })
-  expect(box.querySelector('input')).toBeNull()
-  expect(box.textContent).toBe('Pick an attempt on the board')
+it('opens the picker over a review step’s attempts, and offers no word to answer with', async () => {
+  const { onAnswer, onPickAttempt } = draw({ kind: 'review', card: 7 })
+  expect(box.querySelector('textarea')).toBeNull()
+  expect(box.textContent).toBe('Pick an attempt…')
   await act(async () => box.querySelector('button')!.click())
-  expect(onOpenBoard).toHaveBeenCalledTimes(1)
+  expect(onPickAttempt).toHaveBeenCalledExactlyOnceWith(7)
   expect(onAnswer).not.toHaveBeenCalled()
 })
 

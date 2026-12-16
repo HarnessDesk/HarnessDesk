@@ -54,3 +54,9 @@ it('keeps a menu opened from a dialog’s body inside that body, so it never cov
   expect(popoverBoundary(container.querySelector('#in-window'))).toBe(window)
   expect(popoverBoundary(null)).toBeUndefined()
 })
+
+it('keeps a menu opened from another menu’s panel in a dialog inside that dialog’s body, on both axes', () => {
+  container.innerHTML = '<div data-slot="dialog-content"><div data-slot="modal-dialog-body"><button id="seat"></button></div>'
+    + '<div data-slot="popover-portal"><div data-slot="popover-popup"><button id="runtime"></button></div></div></div>'
+  expect(popoverBoundary(container.querySelector('#runtime'))).toBe(container.querySelector('[data-slot="modal-dialog-body"]'))
+})

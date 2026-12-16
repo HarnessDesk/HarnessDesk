@@ -1,12 +1,10 @@
 import { useId, type ReactNode } from 'react'
 import { BoardColumn } from '../ui/board'
 import { Button } from '../ui/button'
-import { Input } from '../ui/input'
 import { Dot, Text } from './Settings'
 import { BoardCard } from './BoardCard'
 import { SegmentMeter, type SegmentStepState } from '../ui/chart'
-import { IssueMark, issueSummary, Menu, MenuItem } from './Menu'
-import { Popover } from './Popover'
+import { IssueMark, issueSummary } from './Menu'
 import { PageOptions } from './PageOptions'
 import { wholeTokens } from '../../lib/whole-tokens'
 import { CaretIcon, PlusIcon } from '../../components/Icons'
@@ -18,13 +16,10 @@ export const TeamsBoardToolbar = ({create,disabled,project,projects,changeProjec
  readonly projects:readonly {readonly id:string;readonly label:string}[]; readonly changeProject:(id:string)=>void
  readonly search:string; readonly changeSearch:(value:string)=>void
 }) => <div data-slot="teams-board-toolbar" className={styles.toolbar}>
- <PageOptions title="Teams" action={{label:'New Team',icon:<PlusIcon/>,disabled:disabled?'Open a project folder first.':false,run:create}}/>
- <div className={styles.filters}>
- <Popover title="Filter Teams by project" label={<>{projects.find(one=>one.id===project)?.label ?? 'All projects'}<CaretIcon/></>} icons="none" triggerVariant={{variant:'ghost',size:'sm'}}>
-  {close=><Menu close={close}>{[{id:'',label:'All projects'},...projects].map(one=><MenuItem key={one.id} label={one.label} selected={one.id===project} onSelect={()=>{changeProject(one.id);close()}}/>)}</Menu>}
- </Popover>
- <Input className={styles.search} type="search" aria-label="Search Teams" placeholder="Search Teams" value={search} onChange={event=>changeSearch(event.target.value)}/>
- </div>
+ <PageOptions title="Teams" action={{label:'New Team',icon:<PlusIcon/>,disabled:disabled?'Open a project folder first.':false,run:create}}
+  choices={[{id:'project',label:'Filter Teams by project',mode:'menu',value:project,change:changeProject,
+   items:[{value:'',label:'All projects'},...projects.map(one=>({value:one.id,label:one.label}))]}]}
+  search={{label:'Search Teams',value:search,change:changeSearch}}/>
 </div>
 
 /** Fixed attention columns retain their order and stack together in a narrow pane. */

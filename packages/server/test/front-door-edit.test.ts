@@ -38,7 +38,7 @@ test('every shipped Agent skips preferences that cannot enforce its default edit
   }
 })
 
-test('Write and review writes and repairs at edit, reviews committed work, then asks the person to publish the reviewed revision', async () => {
+test('Write and review writes and repairs at edit, reviews committed work, then asks the person to merge the reviewed revision', async () => {
   const source = await readFile(join(builtinFlowRoot(), 'fix-and-review.yml'), 'utf8')
   const parsed = parseFlowPolicy(source)
   assert.ok(parsed.document?.format === 'agents')
@@ -49,14 +49,15 @@ test('Write and review writes and repairs at edit, reviews committed work, then 
   assert.ok(writer?.kind === 'agent')
   assert.equal(writer.grant, 'edit')
   assert.deepEqual(flow.rules.find(one => one.id === 'review-it')?.when?.every, ['committed'])
-  assert.match(flow.seed.detail ?? '', /hand over its branch and revision/i)
+  assert.match(flow.seed.detail ?? '', /commit_work on the branch your checkout is on, and hand over that branch and revision/i)
   assert.doesNotMatch(flow.rules.find(one => one.id === 'fix-again')?.then.detail ?? '', /push|publish/i)
   const handoff = flow.rules.find(one => one.id === 'hand-to-the-person')!
   assert.deepEqual(flow.roles.find(one => one.id === handoff.then.role), { id: 'referee', kind: 'person', outcomes: ['merged', 'dropped'], review: true })
-  assert.match(handoff.then.title, /publish/i)
+  assert.equal(handoff.then.title, 'Merge the reviewed change into {{merge.into}}')
   assert.match(handoff.then.detail ?? '', /revision \{\{evidence.review.short\}\} on \{\{evidence.review.branch\}\}/)
   assert.doesNotMatch(handoff.then.detail ?? '', /\{\{evidence.review.at\}\}/, 'the person reads a short revision, never a full one')
-  assert.match(handoff.then.detail ?? '', /approve/i)
+  assert.match(handoff.then.detail ?? '', /or drop it/i)
+  assert.match(handoff.then.detail ?? '', /nothing leaves this computer, and no agent in this Team may merge it/i)
 })
 
 test('required access refusals say what to change without internal seating vocabulary', () => {

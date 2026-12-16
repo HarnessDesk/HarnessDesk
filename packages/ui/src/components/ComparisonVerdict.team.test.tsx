@@ -119,6 +119,13 @@ it('shows the merged summary from the saved person receipt and restores the atte
   expect(box.querySelector('[data-slot="side-by-side-grid"]')).not.toBeNull()
   expect(box.querySelector('[data-slot="comparison-decision"]')).toBeNull()
 })
+it('records a pick that merged nothing as the chosen attempt, in no Git words', async () => {
+  await mount('chosen')
+  expect(box.textContent).toContain('You chose Attempt A')
+  expect(box.textContent).not.toContain('is in main')
+  expect(box.textContent).not.toContain('merged into')
+  expect(box.textContent).not.toContain('View change')
+})
 it('records completion only after a conflict-free merge and retains the merge receipt', async () => {
   const {store} = await mount('picked')
   const intent = vi.spyOn(store, 'teamIntent')

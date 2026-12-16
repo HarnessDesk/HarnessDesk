@@ -137,6 +137,24 @@ const railButton = (label: string): HTMLButtonElement => {
 }
 
 describe('the Dashboard first body row lists views', () => {
+  it('keeps Overview accounts in roster order when refreshed readings and response order change', async () => {
+    const store = makeStore()
+    const snapshot = store.getSnapshot()
+    vi.mocked(store.refreshUsage).mockImplementation(async () => {
+      Object.assign(snapshot, { usage: [reportFor(good, 95), reportFor(low, 20)] })
+    })
+    await render('overview', store)
+    const cards = () => [...host.querySelectorAll('article')].filter(card => card.textContent?.match(/Low Agent|Good Agent/))
+    expect(cards().map(card => card.textContent)).toEqual([expect.stringContaining('Low Agent'), expect.stringContaining('Good Agent')])
+
+    const refresh = [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Refresh')!
+    await act(async () => refresh.click())
+    expect(cards().map(card => card.textContent)).toEqual([
+      expect.stringMatching(/Low Agent.*80%/),
+      expect.stringMatching(/Good Agent.*5%/),
+    ])
+  })
+
   it.each([
     [-3 * 3_600_000, 'Read 3h ago'],
     [60_000, 'Read 2m ago'],
@@ -168,7 +186,7 @@ describe('the Dashboard first body row lists views', () => {
     vi.spyOn(Date, 'now').mockReturnValue(hostNow + offset * 60_000)
     await render('overview', store)
     expect(host.textContent).toContain('Low Agent is running low.')
-    expect(railButton('Plans').textContent).toContain('1 low')
+    expect(host.querySelector('output[aria-label="Plans with little or no room"]')?.textContent ?? '').toContain('1 low')
     const card = [...host.querySelectorAll('article')].find(node => node.textContent?.includes('Low Agent'))
     expect(card?.textContent).toContain('May run out early')
     expect(store.getSnapshot().usage[0]).toBe(reading)
@@ -185,10 +203,10 @@ describe('the Dashboard first body row lists views', () => {
     store.subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener) }
     store.hostTime = () => interval
     await render('overview', store)
-    expect(railButton('Plans').textContent).not.toContain('1 low')
+    expect(host.querySelector('output[aria-label="Plans with little or no room"]')?.textContent ?? '').not.toContain('1 low')
     expect(host.textContent).not.toContain('Low Agent is running low.')
     await act(async () => { interval = { lowerMs: hostNow, upperMs: hostNow + 1 }; snapshot = { ...snapshot }; listeners.forEach(listener => listener()) })
-    expect(railButton('Plans').textContent).toContain('1 low')
+    expect(host.querySelector('output[aria-label="Plans with little or no room"]')?.textContent ?? '').toContain('1 low')
     expect(host.textContent).toContain('Low Agent is running low.')
     const card = [...host.querySelectorAll('article')].find(node => node.textContent?.includes('Low Agent'))
     expect(card?.textContent).toContain('May run out early')
@@ -300,7 +318,7 @@ describe('the Dashboard first body row lists views', () => {
       && node.getAttribute('title')?.includes('Refresh asks again'))).toBe(true)
     expect(host.textContent?.split('whole history on this Mac, not only work done in HarnessDesk').length).toBe(2)
     expect(host.textContent).not.toContain('Low Agent is running low.')
-    expect(railButton('Plans').textContent).not.toContain('1 low')
+    expect(host.querySelector('output[aria-label="Plans with little or no room"]')?.textContent ?? '').not.toContain('1 low')
   })
 
   it.each([true, false])('includes a healthy account with limits (native metering: %s)', async metered => {
@@ -321,13 +339,12 @@ describe('the Dashboard first body row lists views', () => {
     expect(document.body.textContent).not.toContain('What is left')
   })
 
-  it('shows "N low" on Plans, in the warn tone, when an account is spent or low', async () => {
+  it('shows the low count beside the tablist when an account is spent or low', async () => {
     await render('overview')
-    const plans = railButton('Plans')
-    const badge = plans.querySelector('[data-slot="switcher-count"]')
+    const badge = host.querySelector('output[aria-label="Plans with little or no room"]')
     expect(badge?.textContent).toContain('1 low')
-    const figure = badge?.querySelector('[data-tone="warning"]')
-    expect(figure).not.toBeNull()
+    expect(badge?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('warning')
+    expect(badge?.closest('[role="tablist"]')).toBeNull()
   })
 
   it('keeps the shared tabs in view order with one keyboard tab stop', async () => {

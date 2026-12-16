@@ -247,11 +247,12 @@ for (const [look, theme] of [
     const column = dashboard.locator('[data-slot="page"][data-width="wide"]')
     const measurement = await column.evaluate(node => {
       const style = getComputedStyle(node), box = node.getBoundingClientRect()
-      const parent = node.parentElement!.getBoundingClientRect()
+      // What the page stands in: the scroller less the strip it keeps for its scrollbar.
+      const available = node.parentElement!.clientWidth
       const figures = [...node.querySelectorAll<HTMLElement>('[data-role="figure"]')].map(figure => ({ reading: figure.textContent, color: getComputedStyle(figure).color }))
       return {
         gutter: [style.paddingTop, style.paddingLeft, style.paddingRight].map(parseFloat),
-        width: box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), available: parent.width,
+        width: box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), available,
         danger: style.getPropertyValue('--hd-danger-ink').trim(), warning: style.getPropertyValue('--hd-warning-ink').trim(), figures
       }
     })

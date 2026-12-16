@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { DestinationPageScope } from '../panels/destination-page'
-import { TopBarProvider } from '../panels/top-bar'
+import { TopBarOutlet, TopBarProvider } from '../panels/top-bar'
 import { ChangesView } from './Details'
 import { ChangesReview } from './ChangesReview'
 import { TREE_DIFF_EVERY, TREE_POLL_MS } from '../lib/tree-refresh'
@@ -44,6 +44,48 @@ it('the Changes pane re-reads when the window comes back, and shows what a git c
     expect(reads(request, 'git/status')).toBe(before + 1)
     expect(reads(request, 'git/diff')).toBeGreaterThanOrEqual(2)
     expect(host.textContent).not.toContain('a.ts')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+it('does not offer to stage the old uncommitted files while Git checks after a commit', async () => {
+  const { store, request } = world()
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    expect(host.textContent).toContain('Not committed · 1')
+    const answer = request.getMockImplementation()!
+    let finishStatus!: () => void
+    const clean = { root: '/fixture', branch: 'main', ahead: 0, behind: 0, files: [] }
+    request.mockImplementation(method => method === 'git/status'
+      ? new Promise(resolve => { finishStatus = () => resolve(clean) }) : answer(method))
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 250)))
+
+    // The list keeps its place, says it is being read again, and offers nothing on the old answer.
+    expect(host.textContent).toContain('a.ts')
+    expect(host.textContent).toContain('Not committed · Updating…')
+    expect([...host.querySelectorAll('button')].find(one => one.textContent === 'Stage all')?.disabled).toBe(true)
+
+    await act(async () => finishStatus())
+    expect(host.textContent).not.toContain('a.ts')
+    expect(host.textContent).not.toContain('Reading the working tree…')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+it('counts staged-only files in the conversation pane footer and counts each path once', async () => {
+  const { store, request } = world()
+  const answer = request.getMockImplementation()!
+  request.mockImplementation(async method => method === 'git/status' ? {
+    root: '/fixture', branch: 'main', ahead: 0, behind: 0, files: [
+      { path: 'a.ts', status: 'modified', staged: false },
+      { path: 'a.ts', status: 'modified', staged: true },
+      { path: 'b.ts', status: 'modified', staged: true },
+    ],
+  } : answer(method))
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    expect(host.textContent).toContain('2 filesagainst main')
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
@@ -132,13 +174,23 @@ it('a review page that becomes active again re-reads its diff even when the stat
     <DestinationPageScope owner="destination:changes-review" active={active}>
       <ChangesReview root="/fixture" returnTo={{ kind: 'conversation', session: null }} />
     </DestinationPageScope>
+    <TopBarOutlet owner="destination:changes-review" fallback={{ place: null, more: () => null }} />
   </TopBarProvider></StoreProvider>
   try {
     await act(async () => root.render(page(true)))
     await act(async () => root.render(page(false)))
+    const answer = request.getMockImplementation()!
+    let finishDiff!: (value: { diff: string }) => void
+    request.mockImplementation(method => method === 'git/diff' ? new Promise(resolve => { finishDiff = resolve }) : answer(method))
     const diffs = reads(request, 'git/diff')
     await act(async () => root.render(page(true)))
     expect(reads(request, 'git/diff')).toBe(diffs + 1)
+    await act(async () => new Promise(resolve => setTimeout(resolve, 250)))
+    expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Reading|Updating/)
+    const updated = await answer('git/diff') as { diff: string }
+    await act(async () => finishDiff({ diff: updated.diff.replace('+new', '+revised') }))
+    expect(host.textContent).toContain('revised')
+    expect(host.querySelector('[role="status"]')).toBeNull()
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 

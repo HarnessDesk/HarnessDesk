@@ -37,7 +37,7 @@ export function seatBrowserProfile(snapshot: AppSnapshot, key: SessionKey): stri
   const seats = [...snapshot.goals.values()].flatMap(goal => goal.members)
     .filter(seat => sessionKey(seat.session.runtime, seat.session.sessionId) === key && !seat.restored)
   const seat = seats.find(one => one.closed === null) ?? seats.at(-1)
-  const cwd = seat?.checkout.cwd ?? snapshot.sessions.get(key)?.cwd
+  const cwd = seat?.checkout?.cwd ?? snapshot.sessions.get(key)?.cwd
   if (!cwd) return undefined
   const lane = snapshot.lanes.find(one => one.cwd === cwd)
   if (lane?.state === 'released') return undefined

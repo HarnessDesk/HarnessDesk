@@ -284,7 +284,8 @@ describe('conditionFor', () => {
     )
     expect(condition?.tone).toBe('warning')
     expect(condition?.title).toBe('Claude Code will run out before it refills')
-    expect(condition?.detail).toContain('runs out in')
+    expect(condition?.detail).toContain('60% left')
+    expect(condition?.detail).toContain('At the average pace this period')
   })
 
   it('keys a condition on the window, not on the sentence that moves', () => {

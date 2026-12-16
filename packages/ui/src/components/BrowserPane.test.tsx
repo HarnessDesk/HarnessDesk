@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest'
 
-import { sessionBrowserProfile, type Session, type SessionKey } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, sessionKey, type BackgroundTask, type Session, type SessionKey } from '@harnessdesk/protocol'
 
 import type { DesktopBridge } from '../lib/desktop'
 import { StoreProvider } from '../state/context'
@@ -10,7 +10,7 @@ import { MountProvider } from '../panels/mount'
 import { BLANK, addBrowserTab, browserView, conversationPane, patchBrowserTab, show, type BrowserView, type PaneId } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
 import { dockViews } from '../state/workbench'
-import { BrowserPane, normaliseUrl, shownScale, stepZoom, tabName, zoomPercent } from './BrowserPane'
+import { BrowserPane, blankBrowserWords, normaliseUrl, shownScale, stepZoom, tabName, zoomPercent } from './BrowserPane'
 
 describe('normaliseUrl', () => {
   test('turns what a person types into something a browser loads', () => {
@@ -185,6 +185,16 @@ const click = (element: Element | null | undefined): void => {
 }
 
 describe('BrowserPane blank page', () => {
+  test('says, in plain words and by the agent’s own name, who can use the browser and how to ask for a page', () => {
+    const words = blankBrowserWords('Agent A')
+    expect(words).toContain('Type an address above to browse yourself')
+    expect(words).toContain('ask Agent A to open a page, as in “open the app and check the sign-up form”')
+    expect(words).toContain('A tab marked “Agent A” is one Agent A is using: watch it work, and use it yourself any time.')
+    // No jargon a newcomer has to decode.
+    expect(words).not.toMatch(/turn|runtime/i)
+    expect(blankBrowserWords(undefined)).toContain('A tab marked with an agent’s name is one the agent is using')
+  })
+
   test('offers to reopen a closed page from the pane’s own profile, and does', () => {
     const profile = sessionBrowserProfile('fixture', 'alpha')
     const harness = storeOf()
@@ -217,6 +227,26 @@ describe('BrowserPane blank page', () => {
     expect(runProjectInBrowser).not.toHaveBeenCalled()
     click(button)
     await vi.waitFor(() => expect(runProjectInBrowser).toHaveBeenCalledWith({ cwd: '/work/lantern', command: 'pnpm dev', paneId: 'p1', tabId: view.active }))
+  })
+
+  test('offers another conversation’s running server from the same checkout before starting one', async () => {
+    const harness = storeOf()
+    const request = vi.fn(async () => ({ suggestedRun: 'npm run dev' }))
+    const owner = sessionKey('agent', 'origin')
+    const task: BackgroundTask = {
+      id: 'server', kind: 'command', label: 'Development server', command: 'npm run dev',
+      cwd: '/work/lantern', output: 'Ready at http://localhost:4310/\n', state: 'running', stoppable: true,
+    }
+    const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' },
+      tasks: new Map([[owner, [task, { ...task, id: 'other', cwd: '/work/elsewhere', output: 'http://localhost:4311/\n' }]]]) }
+    const stopTask = vi.fn(async () => {})
+    mount(browserView(BLANK), { ...harness, store: { ...harness.store, getSnapshot: () => snapshot, transport: { request }, stopTask } as unknown as AppStore })
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toContain('http://localhost:4310/')
+    expect(container.textContent).not.toContain('http://localhost:4311/')
+    expect(request).not.toHaveBeenCalled()
+    click(container.querySelector('[aria-label="Stop npm run dev"]'))
+    expect(stopTask).toHaveBeenCalledWith('server', owner)
   })
 
   test('installs and then runs, as one press, a checkout whose packages were never installed', async () => {
@@ -301,13 +331,13 @@ describe('BrowserPane', () => {
   it('covers a blank page with an empty state of its own, webview and all', () => {
     mount(browserView())
     expect(webviews()).toHaveLength(1)
-    expect(container.textContent).toContain('Type a URL above')
+    expect(container.textContent).toContain('Type an address above')
   })
 
   it('gets out of the way as soon as there is a page', () => {
     mount(browserView('https://example.com/'))
     expect(webviews()).toHaveLength(1)
-    expect(container.textContent).not.toContain('Type a URL above')
+    expect(container.textContent).not.toContain('Type an address above')
   })
 
   it('shows a failed page with its address and retry, then clears it after navigation succeeds', () => {
@@ -1101,6 +1131,42 @@ describe('BrowserPane keys', () => {
     expect(container.textContent).not.toContain('125%')
   })
 
+  it('uses the same tab zoom for a native shortcut sent while the guest has focus', () => {
+    let shortcut: ((name: string) => void) | undefined
+    window.harnessdesk!.onShortcut = handler => { shortcut = handler; return () => {} }
+    mount(browserView('https://example.com'), storeOf(true, true))
+    const guest = webviews()[0]!
+    const setZoomLevel = vi.fn()
+    Object.assign(guest, { getWebContentsId: () => 5, setZoomLevel })
+    act(() => guest.dispatchEvent(new Event('dom-ready')))
+    act(() => shortcut?.('browser-zoom-in:7'))
+    expect(container.textContent).not.toContain('110%')
+    act(() => shortcut?.('browser-zoom-in:5'))
+    expect(container.textContent).toContain('110%')
+    expect(zoomPercent(setZoomLevel.mock.lastCall?.[0])).toBe(110)
+    act(() => shortcut?.('browser-zoom-reset:5'))
+    expect(container.textContent).not.toContain('110%')
+    expect(setZoomLevel).toHaveBeenLastCalledWith(0)
+  })
+
+  it('consumes Escape in the annotation toolbar, then lets the next Escape reach the pane', () => {
+    window.harnessdesk!.annotateInPage = vi.fn(async () => null)
+    mount(browserView('https://example.com'), storeOf(true, true))
+    const annotate = container.querySelector<HTMLButtonElement>('[aria-label="Annotate the page"]')!
+    click(annotate)
+    expect(annotate.getAttribute('aria-pressed')).toBe('true')
+    const escape = (repeat = false) => {
+      const key = new KeyboardEvent('keydown', { key: 'Escape', repeat, bubbles: true, cancelable: true })
+      act(() => annotate.dispatchEvent(key))
+      return key.defaultPrevented
+    }
+    expect(escape()).toBe(true)
+    expect(annotate.getAttribute('aria-pressed')).toBe('false')
+    expect(document.activeElement).toBe(annotate)
+    expect(escape(true)).toBe(true)
+    expect(escape()).toBe(false)
+  })
+
   it('puts the tab’s zoom back after a navigation, because Chromium drops it', () => {
     // Chromium keeps zoom per origin. Follow a link to another site and it
     // silently returns to 100% — while the bar still claims 150%.
@@ -1439,8 +1505,9 @@ it('reopening the default browser across Teams mounts one bridge subscriber and 
   Object.assign(webviews()[0]!, { getWebContentsId: () => 71 })
   act(() => { webviews()[0]!.dispatchEvent(new Event('dom-ready')) })
   expect(named).toEqual([{ profile: null, webContentsId: 71 }])
+  const focus = store.getSnapshot().workbench.focus
   act(() => store.focusDrivenBrowserTab())
-  expect(store.getSnapshot().workbench.focus).toBe(browsers[0]!.id)
+  expect(store.getSnapshot().workbench.focus).toBe(focus)
   expect(named).toEqual([{ profile: null, webContentsId: 71 }])
   act(() => {
     for (const handler of handlers) handler({ profile: null, url: 'https://example.com/target' })

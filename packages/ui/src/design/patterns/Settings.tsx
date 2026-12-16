@@ -1,7 +1,7 @@
 import { UserIcon } from '../../components/Icons'
 import { FaceBadge } from '../ui/icon-tile'
 import { Button } from '../ui/button'
-import { Children, createContext, createElement, isValidElement, useContext, useEffect, useId, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { Children, createContext, createElement, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 
 import { READINESS_LABEL, type Readiness } from '../../lib/readiness'
 import { type Tint as AccountTint } from '../../lib/accounts'
@@ -412,8 +412,8 @@ export const NavigationList = ({ className, ...props }: ComponentProps<'div'>) =
 )
 
 /** A keyboard name shown as a physical key rather than explanatory copy. */
-export const Keycap = ({ className, ...props }: ComponentProps<'kbd'>) => (
-  <kbd data-slot="keycap" className={cx(styles.keycap, className)} {...props} />
+export const Keycap = ({ className, emphasis, ...props }: ComponentProps<'kbd'> & { emphasis?: boolean }) => (
+  <kbd data-slot="keycap" data-emphasis={emphasis || undefined} className={cx(styles.keycap, className)} {...props} />
 )
 
 /** What `Field` hands its control: the id its label points at, and the wiring to its note. */
@@ -466,7 +466,13 @@ export const Field = ({
     </label>
   )
   return (
-    <div className={styles.formField} data-slot="form-field">
+    // Focus arriving from outside brings the label into view with its control: scrolled so the control showed and
+    // its label sat under the dialog's head, Tab focused the box and left the question it answers cut off (UX round
+    // 12-15, New Team). `nearest` moves nothing when the label already shows.
+    <div className={styles.formField} data-slot="form-field" onFocus={event => {
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+      event.currentTarget.querySelector('label')?.scrollIntoView?.({ block: 'nearest' })
+    }}>
       {optional ? (
         <span className={styles.formLabelRow}>
           {name}
@@ -522,6 +528,7 @@ export const Note = ({
   action,
   inset,
   layout = 'default',
+  measure = 'reading',
   className,
   ...props
 }: Omit<ComponentProps<'p'>, 'children'> & {
@@ -537,6 +544,7 @@ export const Note = ({
   inset?: 'pane-title' | 'row' | 'patch'
   /** Inline content may include a middle-truncated path and uses the whole parent measure. */
   layout?: 'default' | 'inline'
+  measure?: 'reading' | 'container'
   className?: string
 }) => {
   /* In a dialog the form stack spaces the note; a page's note carries its
@@ -549,6 +557,7 @@ export const Note = ({
     className={cx(styles.note, className)}
     data-slot="note"
     data-layout={layout}
+    data-measure={measure}
     {...(inset ? { 'data-inset': inset } : {})}
     {...(inDialog ? { 'data-context': 'dialog' } : {})}
     data-ink={ink}
@@ -785,8 +794,8 @@ export type TextProps = Omit<HTMLAttributes<HTMLElement>, 'role'> & {
   weight?: keyof typeof TEXT_WEIGHT
   align?: 'start' | 'center' | 'end'
   truncate?: boolean
-  /** A list summary; its full sentence remains available in detail. */
-  lines?: 2 | 3
+  /** A list summary; its full sentence remains available in detail. 6 is a passage compared side by side (attempts' answers). */
+  lines?: 2 | 3 | 6
   /** Put the ellipsis at the beginning, so a path keeps the filename end. */
   truncateFrom?: 'start'
   /** Fade a navigation name at its edge without inventing an ellipsis glyph. */
@@ -838,7 +847,7 @@ export const Text = ({
               : TEXT_ROLE_INK[role],
         align === 'center' ? 'text-center' : align === 'end' ? 'text-right' : 'text-left',
         (truncate || truncateFrom) && 'truncate',
-        lines === 2 ? 'line-clamp-2' : lines === 3 ? 'line-clamp-3' : false,
+        lines === 2 ? 'line-clamp-2' : lines === 3 ? 'line-clamp-3' : lines === 6 ? 'line-clamp-6' : false,
         truncateFrom === 'start' && '[direction:rtl] text-left',
         fade && 'overflow-hidden whitespace-nowrap [mask-image:var(--hd-fade)]',
         numeric && 'tabular-nums',
@@ -972,13 +981,22 @@ export const Rows = ({
 }
 
 /**
+ * Rows that belong to the row above them, set in to its title: the choices a
+ * step passed over, under the step. They stay rows of the same card — a card
+ * of their own drew a box inside a box.
+ */
+export const SubRows = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div role="group" aria-label={label} className={styles.subRows} data-slot="sub-rows">{children}</div>
+)
+
+/**
  * A row's second line. A sentence wraps and arrives whole — rule 9's "an
  * earned line has to arrive whole" — so wrapping is the default and the
  * attribute the stylesheet and the tests key on (`data-wrap`) says so. Only a
  * name or a path, whose end is the least of it, gives way on one line.
  */
-const RowDesc = ({ truncate, children }: { truncate: boolean; children: ReactNode }) => (
-  <span className={cx(styles.rowDesc, truncate && styles.rowDescTruncate)} data-slot="row-desc" data-wrap={truncate ? undefined : 'true'}>
+const RowDesc = ({ truncate, balance, children }: { truncate: boolean; balance?: boolean; children: ReactNode }) => (
+  <span className={cx(styles.rowDesc, truncate && styles.rowDescTruncate, balance && !truncate && styles.rowDescBalance)} data-slot="row-desc" data-wrap={truncate ? undefined : 'true'}>
     {children}
   </span>
 )
@@ -1015,6 +1033,8 @@ export const Row = ({
   titleChip,
   desc,
   truncateDesc = false,
+  balanceDesc,
+  reading,
   control,
   className,
   ...props
@@ -1026,7 +1046,7 @@ export const Row = ({
   /** Unavailable record identity is quiet; its reason, state and editing controls remain readable. */
   unavailable?: boolean
   /** Record titles stay whole; narrow rows put metadata and state below. */
-  layout?: 'default' | 'record'
+  layout?: 'default' | 'record' | 'aligned-control'
   /** Keep the trailing control in the same column as row buttons without showing a drill-in mark. */
   reserveChevronSlot?: boolean
   mark?: ReactNode
@@ -1040,16 +1060,21 @@ export const Row = ({
   desc?: ReactNode
   /** The description is a name or a path, which gives way at its end on one line. A sentence never does: by default it wraps and arrives whole. */
   truncateDesc?: boolean
+  balanceDesc?: boolean
+  /** Numeric reading in a trailing column shared with the row's optional action. */
+  reading?: ReactNode
   control?: ReactNode
   className?: string
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) => (
-  <div className={cx(styles.row, layout === 'record' && styles.rowRecord, className)} data-slot="row" data-density={density === 'compact' ? density : undefined} title={tooltip} data-kind={kind} data-unavailable={unavailable || undefined} {...props}>
+  <div className={cx(styles.row, layout === 'record' && styles.rowRecord, layout === 'aligned-control' && styles.rowAlignedControl, className)} data-slot="row" data-density={density === 'compact' ? density : undefined} title={tooltip} data-kind={kind} data-unavailable={unavailable || undefined} {...props}>
     {face ? <span className={styles.rowFace} data-slot="row-face">{face}</span> : mark ? <span className={styles.rowMark} data-slot="row-mark">{mark}</span> : null}
     <span className={styles.rowText}>
       <RowTitle kind={kind} title={title} chip={titleChip} />
-      {desc ? <RowDesc truncate={truncateDesc}>{desc}</RowDesc> : null}
+      {desc ? <RowDesc truncate={truncateDesc} balance={balanceDesc}>{desc}</RowDesc> : null}
     </span>
-    {control ? reserveChevronSlot ? (
+    {reading != null ? <span className={cx(styles.rowCtl, styles.rowReading)} data-slot="row-ctl">
+      <RowValue numeric>{reading}</RowValue>{control}
+    </span> : control ? reserveChevronSlot ? (
       <span className={styles.rowEnd} data-slot="row-end">
         <span className={styles.rowCtl} data-slot="row-ctl"><ChipLook.Provider value="quiet">{control}</ChipLook.Provider></span>
         <span className={styles.rowChev} data-slot="row-chevron-space" aria-hidden="true" />
@@ -1145,6 +1170,7 @@ export const RowButton = ({
       type="button"
       className={cx(styles.row, styles.rowButton, layout === 'record' && styles.rowRecord, className)}
       data-kind={kind}
+      data-focus-ring="inset"
       onClick={onClick}
       {...rest}
     >
@@ -1224,6 +1250,7 @@ export const RowChoice = ({
   truncateDesc = false,
   selected,
   tabStop,
+  autoFocus,
   disabled,
   onClick,
 }: {
@@ -1236,16 +1263,24 @@ export const RowChoice = ({
   selected: boolean
   /** The Tab entry when a radio group has no selected answer. */
   tabStop?: boolean
+  /** Focuses this row once, when it mounts, without scrolling: a list of answers that arrives after its dialog opened. */
+  autoFocus?: boolean
   disabled?: boolean
   onClick: () => void
 }) => {
   const inDialog = useDialogForm()
   const inCard = useContext(RowsCardContext)
+  // Read once, at mount, as `ChoiceRow` does: a re-render does not steal focus back.
+  const focusOnce = useRef(autoFocus)
+  const focusWithoutScrolling = useCallback((node: HTMLButtonElement | null): void => {
+    if (focusOnce.current) node?.focus({ preventScroll: true })
+  }, [])
   if (inDialog && !inCard) {
-    return <ChoiceRow title={title} desc={desc} truncateDesc={truncateDesc} selected={selected} tabStop={tabStop} disabled={disabled} onClick={onClick} />
+    return <ChoiceRow title={title} desc={desc} truncateDesc={truncateDesc} selected={selected} tabStop={tabStop} autoFocus={autoFocus} disabled={disabled} onClick={onClick} />
   }
   return (
   <Button variant="row" size="pattern"
+    ref={focusWithoutScrolling}
     type="button"
     role="radio"
     aria-checked={selected}
@@ -1520,8 +1555,8 @@ export const DescLine = ({ mark, name, children, title }: { mark?: ReactNode; na
 )
 
 /** Inline parts of one value, wrapped together with the shared chip gap. */
-export const InlineParts = ({ children, className, ...props }: HTMLAttributes<HTMLSpanElement> & { children: ReactNode }) => (
-  <span {...props} className={cx(styles.inlineParts, className)} data-slot="inline-parts">{children}</span>
+export const InlineParts = ({ children, className, wrap = true, actionHeight, ...props }: HTMLAttributes<HTMLSpanElement> & { children: ReactNode; wrap?: boolean; actionHeight?: boolean }) => (
+  <span {...props} className={cx(styles.inlineParts, className)} data-slot="inline-parts" data-nowrap={!wrap || undefined} data-action-height={actionHeight || undefined}>{children}</span>
 )
 
 export const AccountMark = ({
