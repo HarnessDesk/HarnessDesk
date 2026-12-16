@@ -642,6 +642,7 @@ export interface HostOptions {
   /** Launch default only; an explicit saved feature choice takes precedence. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
+  readonly mobileUnavailable?: boolean
   readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
@@ -1423,7 +1424,7 @@ export class Host {
         if (state.problem) { this.#leadReady = false; this.#leadLifetime?.seal() }
         this.#push({ method: 'app/features/changed', params: state })
         void this.#intake.followingChanged().catch(() => {})
-      })
+      }, undefined, options.mobileUnavailable ? { mobile: 'Mobile is not available on this machine.' } : {})
     this.#leadEnabled = !this.#features.read().problem && this.#features.read().lead
     this.#unsubscribeChatRoots = this.#state.onChatRootsChanged(snapshot => {
       this.#push({ method: 'chats/rootsChanged', params: snapshot })

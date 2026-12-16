@@ -1,3 +1,4 @@
+import type { MachinesBridge } from './machines'
 import { browserProfileStorageName, isBrowserProfile } from '@harnessdesk/protocol'
 /**
  * The Electron bridge, as the renderer sees it.
@@ -57,6 +58,7 @@ export interface PromptLink {
 export interface AppUpdateFact { readonly label: string; readonly enabled: boolean }
 
 export interface DesktopBridge {
+  readonly machines?: MachinesBridge
   readAppUpdate?(): Promise<AppUpdateFact | null>
   onAppUpdate?(handler: (fact: AppUpdateFact | null) => void): () => void
   appUpdateAction?(): void

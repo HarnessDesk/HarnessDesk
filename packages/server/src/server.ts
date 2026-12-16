@@ -19,6 +19,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 
 import { PreviewFileTooLargeError, type Host } from './host.js'
 import type { Logger } from './log.js'
+import type { ManagedDoor } from './managed-host.js'
 
 /**
  * The loopback host server.
@@ -38,6 +39,7 @@ export interface ServeOptions {
   readonly token?: string
   /** Additional renderer origins explicitly supplied by the desktop shell. */
   readonly allowedOrigins?: readonly string[]
+  readonly management?: ManagedDoor
 }
 
 export interface RunningServer {
@@ -96,6 +98,14 @@ export const serve = async (options: ServeOptions): Promise<RunningServer> => {
     if (!hostMatches(request, port) ||
       (!['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? '') && !originMatches(request, port, allowedOrigins))) {
       response.writeHead(403).end('Forbidden')
+      return
+    }
+    if (options.management && request.url?.startsWith('/__managed/')) {
+      const authorized = options.management.authorize(request.headers['x-harnessdesk-control'] as string | undefined)
+      const status = request.method === 'HEAD' && request.url === '/__managed/status'
+      const stop = request.method === 'POST' && request.url === '/__managed/stop'
+      if (!authorized || (!status && !stop)) { response.writeHead(404).end(); return }
+      response.writeHead(204).end(() => { if (stop) options.management?.stop() })
       return
     }
     void handleHttp(request, response, { uiRoot, token, logger, host: options.host }).catch((error: unknown) => {

@@ -58,6 +58,7 @@ import {
   SidebarIcon,
   SlashIcon,
   SlidersIcon,
+  StashIcon,
   TeamIcon,
   UsageIcon,
   UserIcon,
@@ -89,6 +90,7 @@ const TERMINAL_CHORD = chordParts(SHORTCUTS.find(one => one.action === 'toggle-t
  */
 const SETTINGS_PAGE: Record<Exclude<Section, 'archive'>, { label: string; icon: React.ReactNode; keywords: string }> = {
   lead: { label: 'Lead', icon: <LeadIcon size={14} />, keywords: 'lead dex lex provider key allowances' },
+  machines: { label: 'Machines', icon: <StashIcon size={14} />, keywords: 'ssh remote machine server linux' },
   phone: { label: 'Mobile', icon: <MobileIcon size={14} />, keywords: 'phone iphone pair qr code mobile devices remove use apps' },
   runtimes: { label: 'Runtimes', icon: <ServerIcon size={14} />, keywords: 'runtimes installed agents accounts sign in' },
   profile: { label: 'Account', icon: <UserIcon size={14} />, keywords: 'profile account nickname display name account name picture photo identity' },

@@ -53,7 +53,7 @@ test('the Settings middle keeps preference order across agent capabilities', () 
   const groups = settingsGroups(snapshot, runtime)
   expect(groups.map(group => group.label)).toEqual(['Preferences', 'Agents', 'Conversations', 'Access'])
   expect(groups.flatMap(group => group.entries.map(entry => entry.id))).toEqual([
-    'profile', 'general', 'appearance', 'notifications', 'phone', 'shortcuts',
+    'profile', 'general', 'appearance', 'notifications', 'phone', 'machines', 'shortcuts',
     'runtimes', 'models', 'lead', 'hooks', 'extensions', 'workspaces', 'history', 'archive', 'storage', 'permissions', 'computer', 'simulator', 'browser',
   ])
   const skills = groups.flatMap(group => group.entries).find(entry => entry.id === 'hooks')!

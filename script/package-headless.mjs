@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+
+const targets = new Set(['linux-x64', 'linux-arm64', 'darwin-arm64'])
+const repository = fileURLToPath(new URL('..', import.meta.url))
+const manifest = async directory => JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
+
+const installed = async (name, parent) => {
+  const search = createRequire(join(parent, 'package.json')).resolve.paths(name) ?? []
+  for (const base of search) {
+    const directory = await realpath(join(base, name)).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    if (directory) return directory
+  }
+  throw new Error(`Production dependency ${name} is missing from ${parent}. Install workspace dependencies first.`)
+}
+
+const runtimeFiles = (root, source) => {
+  const segments = relative(root, source).split(sep)
+  if (segments.includes('node_modules') || segments[0] === 'dist' &&
+      (segments[1] === 'test' || segments[1] === 'native' || source.endsWith('.tsbuildinfo') || /\.d\.[cm]?ts(\.map)?$/.test(source))) return false
+  if (/\.(node|dylib|so|dll)(\.\d+)*$/.test(source)) {
+    throw new Error(`Platform-specific dependency needs a target build: ${source}`)
+  }
+  return true
+}
+
+const launcher = `#!/bin/sh
+set -eu
+entry=$0
+while [ -L "$entry" ]; do
+  link=$(readlink "$entry")
+  case "$link" in /*) entry=$link ;; *) entry=$(dirname "$entry")/$link ;; esac
+done
+archive=$(CDPATH='' cd -- "$(dirname "$entry")/.." && pwd)
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64) platform=linux-x64 ;;
+  Linux:aarch64|Linux:arm64) platform=linux-arm64 ;;
+  Darwin:arm64) platform=darwin-arm64 ;;
+  *) echo "This machine does not match a supported host archive." >&2; exit 69 ;;
+esac
+if [ "$platform" != "$(cat "$archive/target")" ]; then
+  echo "Install the $platform host archive on this machine." >&2
+  exit 69
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "HarnessDesk host requires Node.js 22.19 or later on PATH." >&2
+  exit 69
+fi
+exec node "$archive/dist/src/bin.js" "$@"
+`
+
+const install = `#!/bin/sh
+set -eu
+archive=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
+launcher=$archive/bin/harnessdesk-host
+"$launcher" --help >/dev/null
+mkdir -p "$HOME/.local/bin"
+link=$HOME/.local/bin/harnessdesk-host
+if [ -L "$link" ] && [ "$(readlink "$link")" = "$launcher" ]; then
+  echo "Host launcher is already installed."
+  exit 0
+fi
+ln -s "$launcher" "$link"
+echo "Host launcher installed. Run $link start."
+`
+
+/** Assemble the installed production graph without fetching or running dependency scripts. */
+export const stageHeadless = async ({ root, destination, version, target }) => {
+  if (!targets.has(target)) throw new Error('Choose linux-x64, linux-arm64 or darwin-arm64.')
+  const server = await realpath(join(root, 'packages/server'))
+  const copied = new Map()
+
+  const stage = async (source, dest) => {
+    const prior = copied.get(source)
+    if (prior) return prior
+    const path = dest ?? join(destination, '.packages', String(copied.size))
+    copied.set(source, path)
+    await mkdir(path, { recursive: true })
+    const pkg = await manifest(source)
+    if (source.startsWith(join(root, 'packages') + sep)) {
+      // Runtime files for workspace packages come from the existing publish manifest.
+      for (const file of ['package.json', ...pkg.files]) {
+        await cp(join(source, file), join(path, file), { recursive: true, filter: filePath => runtimeFiles(source, filePath) })
+      }
+    } else {
+      await cp(source, path, { recursive: true, filter: filePath => runtimeFiles(source, filePath) })
+    }
+    const peers = Object.keys(pkg.peerDependencies ?? {}).filter(name => !pkg.peerDependenciesMeta?.[name]?.optional)
+    const dependencies = new Set([...Object.keys(pkg.dependencies ?? {}), ...peers])
+    for (const name of dependencies) {
+      const nested = await stage(await installed(name, source))
+      const link = join(path, 'node_modules', name)
+      await mkdir(dirname(link), { recursive: true })
+      await symlink(relative(dirname(link), nested), link, 'dir')
+    }
+    return path
+  }
+
+  await stage(server, destination)
+  const ui = join(root, 'packages/ui/dist')
+  if (!(await stat(join(ui, 'index.html')).then(file => file.isFile(), () => false))) throw new Error('Build the host interface first.')
+  await cp(ui, join(destination, 'ui'), { recursive: true })
+  await mkdir(join(destination, 'bin'))
+  await writeFile(join(destination, 'bin/harnessdesk-host'), launcher, { mode: 0o755 })
+  await writeFile(join(destination, 'install.sh'), install, { mode: 0o755 })
+  await writeFile(join(destination, 'host-version'), version + '\n')
+  await writeFile(join(destination, 'target'), target + '\n')
+  const license = join(root, 'LICENSE')
+  if (await stat(license).then(file => file.isFile(), () => false)) await cp(license, join(destination, 'LICENSE'))
+}
+
+const run = (command, args) => {
+  const result = spawnSync(command, args, { cwd: repository, stdio: 'inherit' })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`${command} exited with ${result.status ?? result.signal}.`)
+}
+const main = async () => {
+  const { values, positionals } = parseArgs({ options: { output: { type: 'string' }, 'skip-build': { type: 'boolean' } }, allowPositionals: true })
+  if (positionals.some(target => !targets.has(target))) throw new Error('Choose linux-x64, linux-arm64 or darwin-arm64.')
+  const output = resolve(values.output ?? 'release/headless')
+  const version = (await manifest(join(repository, 'packages/desktop'))).version
+  if (!values['skip-build']) {
+    run('pnpm', ['exec', 'tsc', '-b'])
+    run('pnpm', ['--filter', '@harnessdesk/ui', 'run', 'build'])
+  }
+  await mkdir(output, { recursive: true })
+  for (const target of new Set(positionals.length ? positionals : targets)) {
+    const temp = await mkdtemp(join(tmpdir(), 'hd-headless-'))
+    const filename = join(output, `harnessdesk-host-${version}-${target}.tar.gz`)
+    const partial = join(output, `.${basename(filename)}.${process.pid}.tmp`)
+    try {
+      await stageHeadless({ root: repository, destination: join(temp, 'harnessdesk-host'), version, target })
+      run('tar', ['-czf', partial, '-C', temp, 'harnessdesk-host'])
+      await rename(partial, filename)
+      process.stdout.write(filename + '\n')
+    } finally {
+      await rm(temp, { recursive: true, force: true })
+      await rm(partial, { force: true })
+    }
+  }
+}
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try { await main() }
+  catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1 }
+}

@@ -1,0 +1,51 @@
+# Open a desk on another machine
+
+The other machine runs the host, its agents and tools, and keeps the files and
+conversations. Your Mac opens a window over SSH.
+
+## Build and install a host
+
+Build the archive for the target from a checkout matching your desktop release.
+This command builds all three archives using the installed workspace dependencies.
+
+```sh
+node script/package-headless.mjs --output /tmp/harnessdesk-host-archives
+```
+
+Choose **linux-x64** for Linux on x86-64, **linux-arm64** for Linux on ARM64,
+or **darwin-arm64** for a Mac with Apple silicon. The target needs Node.js
+22.19 or later on the SSH command's PATH, Git for Git work, and any agent you
+want to use installed and configured there.
+
+Copy the matching archive to the target. On that machine, extract it in a
+directory where you plan to keep it and install its launcher.
+
+```sh
+mkdir -p "$HOME/.local/share"
+cd "$HOME/.local/share"
+tar -xzf "$HOME/harnessdesk-host-0.7.3-linux-x64.tar.gz"
+sh ./harnessdesk-host/install.sh
+"$HOME/.local/bin/harnessdesk-host" start
+```
+
+Use your own version and target in the archive name. `status` prints JSON
+with the version, protocol version, port and private launch token. Keep
+that output private. `stop` shuts down the host and its work. The default
+host data directory is `~/.harnessdesk-host`. If you set
+`HARNESSDESK_HOME`, set it consistently for every launcher command and use a
+dedicated directory. For a replacement archive, stop the old host before
+changing its launcher link, then start the replacement.
+
+## Connect from your Mac
+
+1. Connect once in Terminal with your SSH alias or destination. Verify the host
+   identity and make sure your SSH sign-in works without a password prompt.
+2. Choose **Settings › Machines › Add machine**. Enter a name and the SSH
+   destination, for example `work-box` or `jane@work-box:2222`.
+3. Choose **Check connection**, then **Save machine**. Choose **Open** to work
+   there. If the host is installed and stopped, you can choose **Start**.
+
+Closing the window leaves work running on the host. A dropped tunnel reconnects
+when SSH is reachable again. The host binds only to loopback. Mobile,
+native computer control, simulator control, and features that need the desktop
+encrypted credential store are unavailable in background mode.

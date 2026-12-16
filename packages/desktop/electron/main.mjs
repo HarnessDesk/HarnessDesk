@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor } from '@harnessdesk/server'
+import { createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -34,6 +34,8 @@ import { createComputerControl } from './computer-control.mjs'
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { isAppNavigation } from './navigation.mjs'
 import { helpLinks } from './help-links.mjs'
+import { createMachines } from './machines.mjs'
+import { createRemoteWindow } from './machines-window.mjs'
 
 /**
  * The macOS shell.
@@ -111,6 +113,23 @@ const setDockIcon = createDockIconSetter({
 const sessionUrl = () => (running ? `${running.url}/?token=${running.token}` : null)
 
 let mainWindow = null
+const openExternalLink = url => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {})
+}
+const machines = createMachines({
+  directory: stateDir, sshOptions: { version: app.getVersion(), protocolVersion: PROTOCOL_VERSION, binary: '/usr/bin/ssh' },
+  windowFor: options => createRemoteWindow({ ...options, BrowserWindow, openExternal: openExternalLink }),
+  changed: rows => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('harnessdesk:machines-changed', rows)
+  },
+})
+ipcMain.handle('harnessdesk:machines', async (event, operation, ...args) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+    return { error: 'Machines are managed in the main window.' }
+  }
+  try { return { value: await machines.invoke(operation, ...args) } }
+  catch (error) { return { error: error instanceof Error ? error.message : 'The machine action failed.' } }
+})
 let aboutWindow = null
 let tray = null
 let running = null
@@ -230,7 +249,7 @@ const createWindow = async (url) => {
   // Nothing in this app should navigate away from the host, and nothing should
   // open a window of its own. Links go to the user's browser instead.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (/^https?:\/\//i.test(target)) void shell.openExternal(target)
+    openExternalLink(target)
     return { action: 'deny' }
   })
 
@@ -239,7 +258,7 @@ const createWindow = async (url) => {
     // own prefix and goes to evil.com. See navigation.test.mjs.
     if (!isAppNavigation(url, target)) {
       event.preventDefault()
-      if (/^https?:\/\//i.test(target)) void shell.openExternal(target)
+      openExternalLink(target)
     }
   })
 
@@ -997,8 +1016,8 @@ ipcMain.handle('harnessdesk:browser-clear-data', async (event, request) => {
   await session.fromPartition(partition).clearStorageData()
 })
 
-ipcMain.on('harnessdesk:open-external', (_event, url) => {
-  if (typeof url === 'string' && /^https?:\/\//i.test(url)) void shell.openExternal(url)
+ipcMain.on('harnessdesk:open-external', (event, url) => {
+  if (event.sender === mainWindow?.webContents) openExternalLink(url)
 })
 
 ipcMain.on('harnessdesk:set-title', (_event, title) => {
@@ -1086,6 +1105,7 @@ const disposeAndQuit = async () => {
       catch { /* A broken logger must not turn quitting into a crash either. */ }
     }
   }
+  await step('machines', () => machines.close())
   await step('client door', () => closingDoor?.close())
   await step('server', () => closing?.close())
   await step('host', () => closingHost?.dispose())
@@ -1167,6 +1187,15 @@ const quitController = createQuitController({
     try { logger?.error(message, { error: String(error?.stack ?? error) }) } catch { /* Quitting goes on. */ }
   },
 })
+
+// The regular quit drains Machines before reaching this event. Also cover
+// quits during startup, when the desk has no local host to drain.
+app.once('will-quit', event => {
+  if (quitController.state === 'closing') return
+  event.preventDefault()
+  void machines.close().finally(() => app.quit())
+})
+
 
 app.on('before-quit', (event) => {
   // Held for the person's answer to the quit question (`quit-confirm.mjs`).
