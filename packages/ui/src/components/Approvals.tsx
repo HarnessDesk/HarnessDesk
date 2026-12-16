@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 
 import { splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
+import type { AppSnapshot } from '../state/snapshot'
 import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { wholeFileOf, DiffView } from '../editor'
 import { boardToolPhrase, toolSentences } from '../lib/tool-names'
@@ -300,6 +301,9 @@ const UserInputBody = ({
   </>
 )
 
+/** The reason typed for a deny still on its way, by request: a request that comes back brings its words with it. */
+const unsentReasons = new WeakMap<AppSnapshot['approvals'][number], string>()
+
 /**
  * Rendered inside a pane, for that pane's conversation only: an approval
  * belongs to the agent that asked, and the dialog sits over its transcript so
@@ -402,12 +406,23 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const reasonField = useRef<HTMLInputElement>(null)
   const reasonSent = useRef<string | null>(null)
 
+  const shown = useRef(request)
+  shown.current = request
+
+  // A deny that did not arrive puts its request back, and the words typed for it with it.
   useEffect(() => {
-    setReasoning(false)
-    setReason('')
+    const unsent = shown.current && unsentReasons.get(shown.current)
+    setReasoning(unsent !== undefined)
+    setReason(unsent ?? '')
   }, [approval?.id])
 
-  useEffect(() => { if (reasoning) reasonField.current?.focus() }, [reasoning])
+  // The field takes the keyboard from its own card or from nowhere, never from a sentence being typed elsewhere.
+  useEffect(() => {
+    if (!reasoning) return
+    const at = document.activeElement
+    const card = scope.current?.closest<HTMLElement>('[data-slot="approval-card"]') ?? scope.current
+    if (!at || at === document.body || card?.contains(at)) reasonField.current?.focus()
+  }, [reasoning])
 
   const options: readonly ApprovalOption[] = useMemo(
     () =>
@@ -480,7 +495,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     : undefined
 
   const submitReason = useCallback(async () => {
-    if (!approval || !key || !denyOption) return
+    if (!approval || !key || !denyOption || !request) return
     const text = reason.trim()
     setReasoning(false)
     setReason('')
@@ -489,8 +504,15 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     if (reasonSent.current === approval.id) return
     if (!store.getSnapshot().approvals.some(entry => entry.key === key && entry.approval.id === approval.id)) return
     reasonSent.current = approval.id
+    // Held before the answer goes: the card leaves at once, and is back before a failure is known here.
+    unsentReasons.set(request, text)
     const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: denyOption.id })
-    if (result?.ok !== true) { reasonSent.current = null; return }
+    if (result?.ok !== true) {
+      reasonSent.current = null
+      if (shown.current === request) { setReasoning(true); setReason(text) }
+      return
+    }
+    unsentReasons.delete(request)
     const content = [{ type: 'text' as const, text: `I declined that: ${text}` }]
     const delivered = await store.queue(content, key)
     // A message that went nowhere is not lost: it waits to be restored.
@@ -500,7 +522,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       detail: 'Restore the reason you gave for declining to the composer; your current draft stays available.',
       reason: 'refused',
     })
-  }, [approval, key, denyOption, reason, choose, store])
+  }, [approval, key, denyOption, reason, choose, store, request])
 
   const keyActions = useMemo(
     () => actionOptions.map((option, index) => ({ shortcut: index + 1, onSelect: () => choose(option) })),
@@ -561,6 +583,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
             if (event.key === 'Escape') {
               // Back to the buttons, and nothing is answered: the card's own Escape is a deny.
               event.preventDefault()
+              if (request) unsentReasons.delete(request)
               setReasoning(false)
               setReason('')
               scope.current?.closest<HTMLElement>('[data-slot="approval-card"]')?.focus()

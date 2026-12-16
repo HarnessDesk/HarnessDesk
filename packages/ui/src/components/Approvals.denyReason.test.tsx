@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider } from '../state/context'
-import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { Approvals } from './Approvals'
 
 /** Deny with a reason: the refusal goes exactly as Deny does, then the reason follows as the person's next message. */
@@ -226,8 +226,8 @@ it('lets a failed deny be tried again with its reason', async () => {
   type('first try')
   await key('Enter')
   expect(store.queue).not.toHaveBeenCalled()
+  expect(field()?.value).toBe('first try')
   store.respondToApproval.mockResolvedValueOnce({ ok: true })
-  reveal()
   type('second try')
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenCalledTimes(2)
@@ -239,4 +239,39 @@ it('still denies on Escape when the reason field is not open', async () => {
   const store = mount(command)
   await key('Escape', window)
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
+})
+
+it('brings the reason back with a request that left the screen and returned, and leaves a newer one blank', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const info = { id: RUNTIME, name: 'Agent A', capabilities: {}, presentation: { name: 'Agent A' } } as unknown as RuntimeInfo
+  let held = { ...store.getSnapshot(), status: 'open', activeRuntime: RUNTIME, runtimes: [info], approvals: [{ key: KEY, approval: command }] } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
+  const show = (approvals: readonly unknown[]) => act(() => { held = { ...held, approvals } as unknown as AppSnapshot; listeners.forEach(one => one()) })
+  store.getSnapshot = () => held
+  store.subscribe = (one: () => void) => { listeners.add(one); return () => { listeners.delete(one) } }
+  const queue = vi.spyOn(store, 'queue').mockResolvedValue(true)
+  let refuse: () => void = () => {}
+  const entry = held.approvals[0]!
+  vi.spyOn(store, 'respondToApproval').mockImplementation(() => {
+    show([])
+    return new Promise(resolve => { refuse = () => { show([entry]); resolve({ ok: false, message: 'refused' }) } })
+  })
+  act(() => { root.render(<StoreProvider store={store}>
+    <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><Approvals /></PaneProvider>
+  </StoreProvider>) })
+  reveal()
+  type('use the cache instead')
+  await key('Enter')
+  expect(field()).toBeNull()
+  await act(async () => refuse())
+  expect(field()?.value).toBe('use the cache instead')
+  expect(queue).not.toHaveBeenCalled()
+  show([{ key: KEY, approval: { ...command, id: 'ask-9' } }])
+  expect(field()).toBeNull()
+  show([entry])
+  expect(field()?.value).toBe('use the cache instead')
+  // Given up on: it does not come back again.
+  await key('Escape')
+  show([]); show([entry])
+  expect(field()).toBeNull()
 })
