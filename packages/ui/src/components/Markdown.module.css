@@ -286,6 +286,43 @@
   margin-left: auto;
 }
 
+.diagramMount {
+  display: contents;
+}
+
+.diagramPlate {
+  /* Let the transcript's reading anchor come from the surrounding prose. */
+  overflow-anchor: none;
+}
+
+.diagramPlate .codeHeader {
+  min-height: calc(var(--hd-btn-h-sm) + var(--hd-space-2));
+}
+
+.diagramStage {
+  block-size: calc(var(--hd-space-8) * 7);
+  overflow: auto;
+}
+
+.diagramImage {
+  block-size: 100%;
+  padding: var(--hd-code-inset);
+}
+
+.authoredDiagram {
+  background: var(--hd-diagram-light-fill);
+}
+
+.diagramImage img {
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  object-fit: contain;
+}
+
+.diagramFailure {
+  padding: var(--hd-space-2) var(--hd-code-inset) 0;
+}
+
 .markdown pre {
   margin: 0;
   padding: 0;

@@ -1120,6 +1120,7 @@ Ordinary conversation actions, file approvals, task tooltips and system notifica
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
 
+<<<<<<< HEAD
 During a turn, **No activity for 12 min.** can appear beside the live step
 after five minutes of silence, or after fifteen minutes while a command, tool
 or helper is running. An approval or question from the conversation or its
@@ -1130,6 +1131,17 @@ activity and another full quiet period. If sleep delays the activity timer by
 more than a minute, conversations still waiting for a quiet mark get a fresh
 period. A mark already shown stays until activity resumes or you dismiss it.
 The desk leaves the turn running until you choose to stop it.
+=======
+Completed diagram blocks in replies and Markdown file previews open in **Diagram**
+view. Choose **Code** to read the source, use **Copy** to copy it from either view,
+or select the drawing to open it larger. A fence stays in code view until its
+message finishes. If you are reading inside a long fence when it completes,
+it stays in **Code** until you switch views or scroll past the plate. Diagrams
+with colors set in the source use a light drawing surface in either theme.
+Find in conversation shows the source of matching diagrams and scrolls to the
+matched line. Closing Find brings back your chosen view.
+If a drawing fails, the source stays visible with a short message.
+>>>>>>> feat/reply-diagrams
 
 A table in a reply carries the same small copy button a code block has, titled
 **Copy table**, aligned with the table’s right edge. The button stays in view

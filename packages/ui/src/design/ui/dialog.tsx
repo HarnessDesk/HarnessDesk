@@ -22,8 +22,8 @@ const DialogTrigger = ({ ...props }: React.ComponentProps<typeof DialogPrimitive
   <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
 )
 
-/** Inserts a shell row into its registered host without creating another overlay. */
-const renderShellSlot = (children: React.ReactNode, host: HTMLElement) => createPortal(children, host)
+/** Mounts children in an existing shell or sanitized prose slot without creating an overlay. */
+const renderShellSlot = (children: React.ReactNode, host: HTMLElement, key?: string) => createPortal(children, host, key)
 
 const DialogPortal = ({ ...props }: React.ComponentProps<typeof DialogPrimitive.Portal>) => (
   <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
