@@ -144,7 +144,7 @@ test('models exclude hidden entries and carry reasoning efforts', async (t) => {
   await runtime.start()
   const models = await runtime.listModels()
   assert.equal(models.length, 1, 'hidden models are not offered')
-  assert.equal(models[0]?.id, 'gpt-5.5')
+  assert.equal(models[0]?.id, 'gpt-6.2-sol')
   assert.deepEqual(
     models[0]?.reasoningLevels.map((level) => level.id),
     ['low', 'high'],
@@ -682,8 +682,8 @@ test('a full turn streams through as an ordered event sequence', async (t) => {
   await runtime.start()
   const tape = recorder(runtime)
 
-  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-5.5' })
-  assert.equal(session.settings().model, 'gpt-5.5')
+  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-6.2-sol' })
+  assert.equal(session.settings().model, 'gpt-6.2-sol')
   const permissions = session.options().find((option) => option.id === 'permissions')
   assert.equal(permissions?.currentValue, ':workspace')
 
@@ -730,7 +730,7 @@ test('a stop closes the turn’s open approval before the turn ends, so no card 
   await runtime.start()
   const tape = recorder(runtime)
 
-  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-5.5' })
+  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-6.2-sol' })
   await session.send([{ type: 'text', text: 'List the files here.' }])
   await tape.until((events) => events.some((event) => event.type === 'approval/requested'))
   const requested = tape.events.find(
@@ -761,7 +761,7 @@ test('the tokens Codex reported survive re-reading the session', async (t) => {
   const cold = await runtime.readSession(sessionId('thread-e2e'))
   assert.equal(cold.usage, null)
 
-  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-5.5' })
+  const session = await runtime.createSession({ cwd: '/w', model: 'gpt-6.2-sol' })
   await session.send([{ type: 'text', text: 'List the files here.' }])
   await tape.until((events) => events.some((event) => event.type === 'approval/requested'))
   const requested = tape.events.find(
@@ -1051,7 +1051,7 @@ test('changing the model is reported as a settings change as well as an options 
   await runtime.start()
   const tape = recorder(runtime)
   const session = await runtime.createSession({ cwd: '/w' })
-  await session.updateSettings({ model: 'gpt-5.5' })
+  await session.updateSettings({ model: 'gpt-6.2-sol' })
   // Same model: nothing to announce as a settings change.
   assert.ok(!tape.events.some((e) => e.type === 'session/settings'))
   await assert.rejects(() => session.setOption('model', 'gpt-99'), /not one of the values/)
@@ -1120,7 +1120,7 @@ test('defaultSessionOptions declares the next session before one exists', async 
     const model = options.find((option) => option.id === 'model')
     assert.ok(model, 'a model option is declared with no thread started')
     assert.equal(model.type, 'select')
-    assert.equal(model.currentValue, 'gpt-5.5')
+    assert.equal(model.currentValue, 'gpt-6.2-sol')
 
     // A pick rides along and the list re-declares around it, the same
     // constraint model live sessions use.

@@ -355,7 +355,7 @@ test('a process that crashes while a conversation is opening never registers it 
   await writeFile(hold, '')
   // A named model: with none, the served-model check reads the catalogue before
   // the thread starts, and the hold would stop the open before there is a thread.
-  const opening = d.runtime.createSession({ cwd: d.dir, model: 'gpt-5.5' })
+  const opening = d.runtime.createSession({ cwd: d.dir, model: 'gpt-6.2-sol' })
   const outcome = opening.then((live) => ({ live }), (error: unknown) => ({ error }))
   await until(() => d.events.some((event) => event.type === 'notice' && event.message === 'CATALOGUE_HELD'))
   const child = (await d.children())[0]!

@@ -258,7 +258,7 @@ if (process.env['FAKE_CODEX_CATALOG_WARNING'] === '1') {
   process.stderr.write(
     '\u001b[2m2026-08-22T23:08:07.095731Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_models_manager::manager\u001b[0m\u001b[2m:\u001b[0m ' +
       'failed to refresh available models: stream disconnected before completion: failed to decode models response: ' +
-      'unknown variant `max`, expected one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh` at line 1 column 108801; body: {"models":[{"slug":"gpt-5.5"}]}\n',
+      'unknown variant `max`, expected one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh` at line 1 column 108801; body: {"models":[{"slug":"gpt-6.2-sol"}]}\n',
   )
 }
 
@@ -360,7 +360,7 @@ const settingsState = {
   sandboxPolicy: null,
   // FAKE_CODEX_CONFIGURED_MODEL is `model` in config.toml: what a thread runs
   // when `thread/start` names no model.
-  model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] ?? 'gpt-5.5',
+  model: process.env['FAKE_CODEX_CONFIGURED_MODEL'] ?? 'gpt-6.2-sol',
   serviceTier: null,
   // FAKE_CODEX_CONFIGURED_EFFORT is `model_reasoning_effort` in config.toml.
   effort: process.env['FAKE_CODEX_CONFIGURED_EFFORT'] ?? null,
@@ -2502,12 +2502,12 @@ rl.on('line', (line) => {
         result: {
           data: [
             {
-              id: 'gpt-5.5',
-              model: 'gpt-5.5',
+              id: 'gpt-6.2-sol',
+              model: 'gpt-6.2-sol',
               upgrade: null,
               upgradeInfo: null,
               availabilityNux: null,
-              displayName: 'GPT-5.5',
+              displayName: 'GPT-6.2-Sol',
               description: 'Frontier model',
               hidden: false,
               supportedReasoningEfforts: [
