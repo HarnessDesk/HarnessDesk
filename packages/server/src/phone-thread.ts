@@ -661,7 +661,7 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
     }
     case 'toolCall': return waiting.has(id) ? null : step(id, 'run', item.source.kind === 'mcp' ? `Used ${scrub(item.source.server, 40) || 'a tool'}` : 'Used a tool', {
       ...(item.error ? { detail: scrub(item.error, 300) } : {}),
-      failed: effectiveItemStatus(item) === 'failed' || !!item.error, ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
+      failed: effectiveItemStatus(item) !== 'declined' && (effectiveItemStatus(item) === 'failed' || !!item.error), ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
     })
     case 'subagent': {
       const title = { spawn: 'Started a helper agent', send: 'Messaged a helper agent', wait: 'Waited for a helper agent', cancel: 'Stopped a helper agent' }[item.action] ?? 'Worked with a helper agent'

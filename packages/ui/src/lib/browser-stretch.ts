@@ -1,4 +1,4 @@
-import { bareToolName, browserSiteOf, toolWords, type AgentItem, type ToolCallItem } from '@harnessdesk/protocol'
+import { bareToolName, browserSiteOf, effectiveItemStatus, toolWords, type AgentItem, type ToolCallItem } from '@harnessdesk/protocol'
 
 import { isRenderableImageUrl } from './images'
 import { readToolResult, type ToolResultBlock } from './tool-result'
@@ -148,8 +148,10 @@ export interface BrowserStretch {
   readonly doing: string | null
   /** "Opened localhost:5173", "Used example.com": past tense, a few words. */
   readonly headline: string
-  /** Steps that failed or were refused. */
+  /** Steps that failed. */
   readonly failed: number
+  /** Steps the person turned down: nothing broke, and nothing ran. */
+  readonly declined: number
 }
 
 export const readBrowserStretch = (items: readonly AgentItem[]): BrowserStretch => {
@@ -160,8 +162,15 @@ export const readBrowserStretch = (items: readonly AgentItem[]): BrowserStretch 
   let opened: string | null = null
   let doing: string | null = null
   let failed = 0
+  let declined = 0
   for (const call of calls) {
-    if (call.status === 'failed' || call.status === 'declined') failed += 1
+    const status = effectiveItemStatus(call)
+    if (status === 'declined') {
+      // It opened nothing, so it names no page either.
+      declined += 1
+      continue
+    }
+    if (status === 'failed') failed += 1
     if (call.status === 'inProgress') doing = browserDoing(call)
     const bare = bareToolName(call.tool)
     if (bare === 'browser_open') {
@@ -187,7 +196,7 @@ export const readBrowserStretch = (items: readonly AgentItem[]): BrowserStretch 
     : host
       ? `Used ${host}`
       : 'Used the browser'
-  return { steps: calls.length, running, picture, title, host, doing, headline, failed }
+  return { steps: calls.length, running, picture, title, host, doing, headline, failed, declined }
 }
 
 /** "1 step", "6 steps". */

@@ -36,7 +36,7 @@ export const BrowserStretch = ({
   const host = stretch.host ? sanitizeText(stretch.host) : null
   const count = stepCount(stretch.steps)
   const summary = running ? `${title ?? host ?? 'The browser'} · ${count}` : `${sanitizeText(stretch.headline)} · ${count}`
-  const detail = running ? stretch.doing : stretch.failed > 0 ? `${stretch.failed} failed` : null
+  const detail = running ? stretch.doing : [stretch.failed > 0 && `${stretch.failed} failed`, stretch.declined > 0 && `${stretch.declined} declined`].filter(Boolean).join(', ') || null
   const tooltip = [title, host].filter(Boolean).join(' — ') || undefined
   return (
     <StepGroup

@@ -49,8 +49,36 @@ const failedResult = (value: unknown): boolean => {
   return (reading.kind === 'command' && typeof reading.exitCode === 'number' && reading.exitCode !== 0) || ((reading.kind === 'output' || reading.kind === 'blocks') && reading.error)
 }
 
+/** How the host begins its answer to a browser call the person turned down, once or by a standing rule. */
+export const BROWSER_DECLINED = { now: 'The person did not allow ', always: 'The person does not allow ' } as const
+
+/**
+ * A browser call the person turned down. The host refuses it with an error, so an agent reports the step as failed;
+ * the words are the host's own, and only they can say that nothing broke.
+ */
+const declinedByPerson = (item: AgentItem): boolean => {
+  if (item.type !== 'toolCall' || !/(?:^|[^a-z])browser_[a-z]/.test(item.tool)) return false
+  const said = [item.error, ...(item.result ?? []).flatMap((part) => {
+    if (part.type === 'text') return [part.text]
+    if (part.type !== 'json') return []
+    if (typeof part.value === 'string') return [part.value]
+    const reading = readToolResult(part.value)
+    return reading.kind === 'output' ? [reading.text]
+      : reading.kind === 'blocks' ? reading.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []) : []
+  })]
+  return said.some((text) => {
+    const words = text?.trimStart().replace(/^Error: /, '')
+    return words !== undefined && (words.startsWith(BROWSER_DECLINED.now) || words.startsWith(BROWSER_DECLINED.always))
+  })
+}
+
 /** The status a reader sees after a step has supplied its final result. */
 export const effectiveItemStatus = (item: AgentItem): ItemStatus | undefined => {
+  const status = reportedStatus(item)
+  return status === 'failed' && declinedByPerson(item) ? 'declined' : status
+}
+
+const reportedStatus = (item: AgentItem): ItemStatus | undefined => {
   if (!('status' in item)) return undefined
   if (item.status !== 'completed') return item.status
   if (item.type === 'toolCall' && item.error) return 'failed'
@@ -147,7 +175,7 @@ export const turnWorkCounts = (work: readonly AgentItem[], planWithNoToolCall: b
        refusal has its own count beside the receipt. A failed step did start
        — the command ran and exited non-zero, the edit was attempted — so it
        stays in "ran" and is said again as "1 failed". */
-    if ('status' in item && item.status === 'declined') continue
+    if (effectiveItemStatus(item) === 'declined') continue
     switch (item.type) {
       case 'fileChange':
         for (const change of item.changes) paths.add(change.path)
