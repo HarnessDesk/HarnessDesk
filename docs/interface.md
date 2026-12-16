@@ -1680,8 +1680,10 @@ Escape, Tab or a click outside leave it on the picker.
   **Start from an issue or pull request…** in the command palette opens the
   picker in a new conversation draft. Starting from a linked worktree opens the
   draft in the main checkout and keeps its existing words. Picking a row adds
-  its reference chip and offers an editable message if the draft has no words. Send reads the
-  reference and starts the conversation in the place shown under **Work in**.
+  its reference chip and offers an editable message if the draft has no words. The
+  message opens with the item's number and title, so the conversation and its
+  worktree are named after it. Send reads the reference and starts the
+  conversation in the place shown under **Work in**.
 - **Chips** ride above the textarea and resolve at send: files, images, skills,
   a referenced conversation, a hand-off packet, a plugin's context provider. A
   chip that *fails* to resolve stops the send rather than letting a message go
