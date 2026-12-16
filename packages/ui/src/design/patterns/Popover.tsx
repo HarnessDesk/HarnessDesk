@@ -324,9 +324,12 @@ export const Popover = ({
             collisionBoundary={popoverBoundary(trigger.current)}
             /* A row unfolded may flip to the row's other side, never off to a
                third one: short of room it scrolls under `--available-height`,
-               the way Base UI's own dropdowns do. */
-            {...(heldSide ? { collisionAvoidance: { side: 'none' as const, fallbackAxisSide: 'none' as const } }
-              : panelWidth !== 'content' ? { collisionAvoidance: { fallbackAxisSide: 'none' as const } } : {})}
+               the way Base UI's own dropdowns do.
+               Across, it slides into the window from its first frame on. Left to
+               flip there, it drew on the trigger's other edge and jumped back
+               once its side was held, since holding turns every flip off. */
+            collisionAvoidance={heldSide ? { side: 'none', align: 'shift', fallbackAxisSide: 'none' }
+              : panelWidth !== 'content' ? { align: 'shift', fallbackAxisSide: 'none' } : { align: 'shift' }}
             className={styles.positioner}
             style={panelWidth === 'trigger' ? { width: 'var(--anchor-width)' } : undefined}
           >

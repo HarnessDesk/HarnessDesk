@@ -34,7 +34,7 @@ test('Appearance uses the existing selection ring on the current theme card', as
   await expect(themes.getByRole('radio', { checked: false }).first()).toHaveCSS('box-shadow', 'none')
 })
 
-test('Model controls share a centre line and descriptions balance when they wrap', async ({ page }) => {
+test('Model controls stand on their label’s line and descriptions balance when they wrap', async ({ page }) => {
   await openFrame(page, 'frame-wall=settings&frame-section=models', 'dark', 1040)
   const models = page.locator('[data-page-destination="settings"]:visible')
   const title = models.getByRole('heading', { name: /^Models ·/ })
@@ -42,7 +42,8 @@ test('Model controls share a centre line and descriptions balance when they wrap
   const box = (await title.boundingBox())!
   for (const button of await head.getByRole('button').all()) {
     const action = (await button.boundingBox())!
-    expect(box.y + box.height / 2).toBeCloseTo(action.y + action.height / 2, 0)
+    // Every section head's rule: the label keeps its step over the card, and its controls end where it does.
+    expect(box.y + box.height).toBeCloseTo(action.y + action.height, 0)
   }
   await expect(models.locator('[data-slot="row-desc"]').first()).toHaveCSS('text-wrap-style', 'balance')
 })
