@@ -225,7 +225,7 @@
           "id": "an-agent-opens-the-browser-itself",
           "says": "An agent asks for a browser and the desk shows one, on the page it named — nobody pressed anything.",
           "held": true,
-          "observed": "driven by Claude · address: file://~/code-shane/arcade/game.html · pane was already open: true",
+          "observed": "driven by Claude · address: file://~/code/arcade/game.html · pane was already open: true",
           "pinnedBy": [
             "the pane is driven when the setting says pages open in HarnessDesk",
             "opening a page drops the previous page’s console, because it was a different page",

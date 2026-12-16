@@ -30,8 +30,10 @@ type LabelPlace = 'above' | 'below' | 'on'
 const LABEL_OFFSET: Record<LabelPlace, { readonly share: string; readonly gap: number }> = {
   above: { share: '-100%', gap: -LABEL_GAP }, below: { share: '0', gap: LABEL_GAP }, on: { share: '-50%', gap: 0 },
 }
+/** A route's word at its 12px, with the loop's glyph and its own padding. */
+const routeLabelWidth = (label: string) => label.length * 7 + 24
 const routeLabelSize = (label: string) => {
-  const width = label.length * 8 + 24
+  const width = routeLabelWidth(label)
   return { width: Math.min(width, LABEL_MAX_WIDTH), height: Math.ceil(width / LABEL_MAX_WIDTH) * GRID + 6 }
 }
 const MINIMAP_INSET = 15
@@ -199,11 +201,13 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
         else yield heights[left--]!
       }
     }
+    // A step's branches share its exit. The first that can run straight to the
+    // next card does; the others leave that line for rails of their own.
+    const straight = new Set<string>(), railed = new Map<string, number>()
     const routeEdges = edges.map((edge, index) => {
       const source = byId.get(edge.source), target = byId.get(edge.target)
       const sourceBox = boxById.get(edge.source), targetBox = boxById.get(edge.target)
       const groupSize = outgoingCounts.get(edge.source) ?? 0
-      const groupIndex = edges.slice(0, index).filter(previous => previous.source === edge.source).length
       let needsRail = false
       if (source && target && sourceBox && targetBox) {
         const gap = target.position.x - sourceBox.right
@@ -216,10 +220,13 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
         // An ordinary layout gap is usable road, including when the two
         // cards differ in height. Only detour when the route or its complete
         // label needs more clearance than the gap provides.
-        const labelWidth = edge.label ? edge.label.length * 8 + 24 : 0
+        const labelWidth = edge.label ? routeLabelWidth(edge.label) : 0
         needsRail = Math.abs(sourceBox.centerY - targetBox.centerY) >= GRID || gap <= 0
-          || blocked || labelWidth > gap || groupSize > 1 || Boolean(edge.loop)
+          || blocked || labelWidth > gap || (groupSize > 1 && straight.has(edge.source)) || Boolean(edge.loop)
+        if (!needsRail) straight.add(edge.source)
       }
+      const groupIndex = railed.get(edge.source) ?? 0
+      if (needsRail) railed.set(edge.source, groupIndex + 1)
       return { edge, index, source, target, sourceBox, targetBox, groupSize, groupIndex, needsRail, railY: undefined as number | undefined, labelX: undefined as number | undefined, labelPlace: 'above' as LabelPlace }
     })
     // Every crossing predicate changes only at a card's top or bottom. Nearby
@@ -396,6 +403,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
     const drawn = flow.getNodes(), bounds = flow.getNodesBounds(drawn)
     const byId = new Map(drawn.map(node => [node.id, node]))
     let left = bounds.x, top = bounds.y, right = bounds.x + bounds.width, bottom = bounds.y + bounds.height
+    for (const node of drawn) if (node.data.presentation.lineBelow) bottom = Math.max(bottom, node.position.y + (node.measured?.height ?? 0) + LINE_BELOW)
     for (const edge of engineEdges) {
       const rail = edge.data?.railY, source = byId.get(edge.source), target = byId.get(edge.target)
       if (!source || !target) continue

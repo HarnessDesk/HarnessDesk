@@ -88,7 +88,7 @@ test('a review on a side thread runs inline in a new thread set up like this one
   // Set up like the conversation it was asked from, control for control.
   assert.deepEqual(values(side), values(session))
   assert.deepEqual(values(session), {
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
     effort: 'high',
     mode: 'plan',
     permissions: ':read-only',
@@ -410,7 +410,7 @@ test('a side thread keeps the model route its conversation was opened on', async
     endpoint: 'http://127.0.0.1:9/t/token',
     wireProtocol: 'responses',
     token: 'token',
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
   }
   const session = await runtime.createSession({ cwd: '/w', route })
   const side = await session.review!({ type: 'uncommitted', delivery: 'detached' })

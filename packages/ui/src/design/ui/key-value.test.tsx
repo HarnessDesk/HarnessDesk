@@ -90,7 +90,7 @@ it('gives a path up in the middle, keeping its last segment whole', () => {
 })
 
 it('names the whole path in title while it is cut, and nothing once it fits', () => {
-  const path = '/Users/shane/code/HarnessDesk/.harnessdesk/triggers/review.json'
+  const path = '/Users/jane/code/HarnessDesk/.harnessdesk/triggers/review.json'
   const line = draw(<MiddleTruncate>{path}</MiddleTruncate>)
   const head = line.querySelector('[data-part="head"]')
   const tail = line.querySelector('[data-part="tail"]')
@@ -176,7 +176,7 @@ it('answers a copy that touches the path with the whole path', () => {
 
 it('splits on graphemes and on either separator', () => {
   // A file name longer than the twelve-grapheme fallback, so only the separator can place the cut.
-  expect(splitPath('C:\\Users\\shane\\review-every-pull-request.json')).toEqual(['C:\\Users\\shane', '\\review-every-pull-request.json'])
+  expect(splitPath('C:\\Users\\jane\\review-every-pull-request.json')).toEqual(['C:\\Users\\jane', '\\review-every-pull-request.json'])
   expect(splitPath('~/work/a/b.json')).toEqual(['~/work/a', '/b.json'])
   // A name keeps its last word, where names that share a start differ.
   expect(splitPath('…/sky-night', 'word')).toEqual(['…/sky', '-night'])

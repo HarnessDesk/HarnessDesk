@@ -20,7 +20,7 @@ export const permissionVariants = [
     { id: 'mode', type: 'select', category: 'mode', label: 'Mode', currentValue: 'default',
       choices: [{ value: 'default', label: 'Default' }, { value: 'plan', label: 'Plan' }] },
   ] as ConfigOption[] },
-  { name: 'Claude Code', model: 'Opus 5', options: [permissionMode] },
+  { name: 'Claude Code', model: 'Opus 5.5', options: [permissionMode] },
   // An agent that declares no permission control of its own: the host holds
   // the approvals choice for it.
   { name: 'Cursor', model: 'Composer 2', options: [hostApprovalsOption('ask')] as ConfigOption[] },

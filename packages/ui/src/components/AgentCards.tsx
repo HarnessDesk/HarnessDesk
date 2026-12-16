@@ -815,7 +815,7 @@ const meterOf = (
   }
 }
 
-/** "~/code-shane/HarnessDesk · main" — the ground the session stands on. */
+/** "~/code/HarnessDesk · main" — the ground the session stands on. */
 const groundOf = (cwd: string | null | undefined, branch: string | null | undefined): string | null => {
   const home = cwd ? cwd.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~') : null
   return [home, branch].filter(Boolean).join(' · ') || null

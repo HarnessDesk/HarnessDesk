@@ -229,7 +229,7 @@ export const TurnWork = ({
       </TurnWorkHeader>
       {open && (
         <TurnWorkBody reveal={choice === true} className={styles.body} data-register="light">
-          {inlinePlan && <PlanSteps todos={inlinePlan} />}
+          {inlinePlan && <PlanSteps todos={inlinePlan} surface="turn" />}
           <StoppedStepsScope turn={turn}>
           <StripNamedScope named={running ? shownElsewhere : undefined}>
           <StepNameScope items={shown} root={root}>

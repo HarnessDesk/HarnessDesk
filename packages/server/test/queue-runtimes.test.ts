@@ -42,7 +42,7 @@ const shapes: readonly RuntimeShape[] = [
     initialPrompt: 'initial turn',
     approvalGated: true,
     firstSeatModel: 'gpt-5.6-sol',
-    fallbackSeatModel: 'gpt-5.5',
+    fallbackSeatModel: 'gpt-6.2-sol',
     async create(harness) {
       const home = tempDir('hd-queue-codex-home-')
       let failNextModelPick = false
@@ -60,7 +60,7 @@ const shapes: readonly RuntimeShape[] = [
       runtime.createSession = async (...args) => {
         const forceReadbackMismatch = failNextModelPick && args[0].model !== undefined
         if (forceReadbackMismatch) failNextModelPick = false
-        const session = await createSession({ ...args[0], ...(forceReadbackMismatch ? { model: 'gpt-5.5' } : {}) })
+        const session = await createSession({ ...args[0], ...(forceReadbackMismatch ? { model: 'gpt-6.2-sol' } : {}) })
         const setOption = session.setOption.bind(session)
         session.setOption = async (id, value) => {
           if (id === 'model' && forceReadbackMismatch) {

@@ -44,15 +44,15 @@ export const rigRuntimeId = (id) => id === 'codex' ? id : `shots-${id}`
  * list.
  */
 export const CAST = [
-  { id: 'codex', name: 'Codex', brand: 'codex', tagline: "OpenAI's coding agent.", models: 'gpt-5.6-sol:GPT-5.6-Sol,gpt-5.6:GPT-5.6' },
+  { id: 'codex', name: 'Codex', brand: 'codex', tagline: "OpenAI's coding agent.", models: 'gpt-6.2-sol:GPT-6.2-Sol,gpt-6.3-astra:GPT-6.3-Astra' },
   { id: 'claude-code', name: 'Claude', brand: 'claudecode', tagline: "Anthropic's coding agent.", models: 'opus:Opus,sonnet:Sonnet,haiku:Haiku' },
   { id: 'cursor', name: 'Cursor', brand: 'cursor', tagline: "Cursor's CLI agent.", models: 'composer-2:Composer 2,gemini-3.8-flash:Gemini 3.8 Flash' },
   { id: 'gemini-cli', name: 'Gemini', brand: 'geminicli', tagline: "Google's CLI agent.", models: 'gemini-3.8-pro:Gemini 3.8 Pro,gemini-3.8-flash:Gemini 3.8 Flash' },
-  { id: 'copilot', name: 'Copilot', brand: 'githubcopilot', tagline: "GitHub's coding agent.", models: 'gpt-5.6:GPT-5.6,claude-opus:Claude Opus' },
+  { id: 'copilot', name: 'Copilot', brand: 'githubcopilot', tagline: "GitHub's coding agent.", models: 'gpt-6.2-sol:GPT-6.2-Sol,claude-opus:Claude Opus' },
   { id: 'antigravity', name: 'Antigravity', brand: 'antigravity', tagline: 'Antigravity, over ACP.', models: 'gemini-3.8-pro:Gemini 3.8 Pro' },
   { id: 'amp', name: 'Amp', brand: 'amp', tagline: "Sourcegraph's agent.", models: 'amp-default:Default' },
   { id: 'opencode', name: 'OpenCode', brand: 'opencode', tagline: 'OpenCode, over ACP.', models: 'qwen3-coder:Qwen3 Coder' },
-  { id: 'goose', name: 'Goose', brand: 'goose', tagline: "Block's agent.", models: 'gpt-5.6:GPT-5.6' },
+  { id: 'goose', name: 'Goose', brand: 'goose', tagline: "Block's agent.", models: 'gpt-6.2-sol:GPT-6.2-Sol' },
   { id: 'cline', name: 'Cline', brand: 'cline', tagline: 'Cline, over ACP.', models: 'claude-sonnet:Claude Sonnet' },
   { id: 'windsurf', name: 'Windsurf', brand: 'windsurf', tagline: 'Windsurf, over ACP.', models: 'swe-2:SWE-2' },
   { id: 'openclaw', name: 'OpenClaw', brand: 'openclaw', tagline: 'OpenClaw, over ACP.', models: 'kimi-k2:Kimi K2' },

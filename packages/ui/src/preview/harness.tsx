@@ -927,7 +927,7 @@ export const PREVIEW_PLANS: ReadonlyMap<string, SeatPlan> = new Map([
       ],
     },
   ],
-  ['release-checker', takenOn('release-checker', 'codex', 'Alpha · GPT-5.6 Sol', { level: 'edit', hold: 'held' })],
+  ['release-checker', takenOn('release-checker', 'codex', 'Alpha · GPT-6.2-Sol', { level: 'edit', hold: 'held' })],
   ['implementer', takenOn('implementer', 'claude', 'Beta', { level: 'edit', hold: 'asked' })],
   [
     'security-reviewer',
@@ -1085,8 +1085,8 @@ class PreviewStore {
       // one of them not switchable.
       models: [
         {
-          id: 'gpt-5.6-sol',
-          displayName: 'GPT-5.6 Sol',
+          id: 'gpt-6.2-sol',
+          displayName: 'GPT-6.2-Sol',
           description: 'Best for everyday, complex tasks',
           reasoningLevels: [
             { id: 'low', label: 'Low' },
@@ -1098,8 +1098,8 @@ class PreviewStore {
           isDefault: true,
         },
         {
-          id: 'gpt-5.4-mini',
-          displayName: 'GPT-5.4 mini',
+          id: 'gpt-6-luna',
+          displayName: 'GPT-6-Luna',
           description: 'Fast and affordable agentic coding model',
           reasoningLevels: [
             { id: 'low', label: 'Low' },
@@ -1108,8 +1108,8 @@ class PreviewStore {
           supportsImages: true,
         },
         {
-          id: 'gpt-5.6-luna',
-          displayName: 'GPT-5.6-Luna',
+          id: 'gpt-6.1-terra',
+          displayName: 'GPT-6.1 Terra',
           description: 'Long-context research model',
           reasoningLevels: [],
           supportsImages: false,
@@ -1123,7 +1123,7 @@ class PreviewStore {
           endpoint: 'https://proxy.example.com/v1',
           wireProtocol: 'responses',
           credentialRef: 'cred_r1',
-          model: 'gpt-5.6-sol',
+          model: 'gpt-6.2-sol',
           usable: true,
         },
         {
@@ -1140,7 +1140,7 @@ class PreviewStore {
         {
           id: 'custom-1',
           name: 'High effort, asks first',
-          description: 'GPT-5.6 Sol · High · Read only',
+          description: 'GPT-6.2-Sol · High · Read only',
           runtime: 'codex',
           values: {},
         },
@@ -1216,13 +1216,13 @@ class PreviewStore {
             settings: {
               ...previewSession.settings,
               cwd: previewSession.cwd,
-              model: 'gpt-5.6-sol',
+              model: 'gpt-6.2-sol',
               agent: 'code-reviewer',
               // Not the roster's digest: the file has moved on since this was handed over.
               briefDigest: 'digest-when-it-started',
               ceiling: { level: 'read', hold: 'held' },
               ceilingNote: 'Read-only sandbox; anything past it asks you',
-              seatLabel: 'Alpha · GPT-5.6 Sol',
+              seatLabel: 'Alpha · GPT-6.2-Sol',
               passedOver: [
                 { seat: { runtime: 'cursor' }, label: 'Gamma', runtimeName: 'Gamma', state: 'passed', reason: { kind: 'signedOut' }, fix: { kind: 'signIn', runtime: 'cursor' } },
               ],

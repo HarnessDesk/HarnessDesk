@@ -302,6 +302,8 @@ for (const theme of ['light', 'dark'] as const) {
     const openChat = work.getByRole('button', { name: 'Open Chat', exact: true })
     await expect(openChat).toHaveCount(1)
     await expect(openChat).toBeVisible()
+    const end = async (button: typeof openChat) => { const box = (await button.boundingBox())!; return box.x + box.width }
+    expect(await end(openChat)).toBeCloseTo(await end(team.getByRole('button', { name: 'Full record', exact: true })), 0)
     await captureFrame(page, `after-frame-1440-${theme}`)
     await openChat.click()
     await expect(team.locator('[data-team-page="room"]:visible')).toHaveAttribute('aria-selected', 'true')

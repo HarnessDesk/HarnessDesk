@@ -25,8 +25,8 @@ test('the draft toolbar keeps the folder and model readable in a split', async (
   const folder = row.getByRole('button', { name: 'pricing-service', exact: true })
   const model = row.locator('[data-composer-track="model"] button').first()
   await expect(folder).toHaveAttribute('title', '/work/pricing-service')
-  await expect(model).toHaveAccessibleName(/GPT-5\.5/)
-  await expect(model).toHaveAttribute('title', /GPT-5\.5/)
+  await expect(model).toHaveAccessibleName(/GPT-6\.2-Sol/)
+  await expect(model).toHaveAttribute('title', /GPT-6\.2-Sol/)
   for (const control of [folder, model]) {
     const word = control.locator('[data-role="row"]').first()
     await expect(word).toBeVisible()

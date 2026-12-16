@@ -1,4 +1,4 @@
-import { editedPathOf, toolCallVerb } from '@harnessdesk/protocol'
+import { editedPathOf, effectiveItemStatus, toolCallVerb } from '@harnessdesk/protocol'
 
 import type { AgentItem } from '@harnessdesk/protocol'
 
@@ -51,10 +51,8 @@ export const isPlanCall = (item: AgentItem): boolean => item.type === 'toolCall'
  * A step the person refused. It never started, so no count of what the turn
  * did includes it — "ran 3 commands" over two that ran and one refused
  * overstates the work — and it is said by its own "declined" count instead.
- * Read off the raw status: declining is only ever reported, never inferred
- * from a result the way a failure is.
  */
-export const isDeclined = (item: AgentItem): boolean => 'status' in item && item.status === 'declined'
+export const isDeclined = (item: AgentItem): boolean => effectiveItemStatus(item) === 'declined'
 
 const STEP_TYPES = new Set<AgentItem['type']>([
   'command',

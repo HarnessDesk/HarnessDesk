@@ -752,8 +752,8 @@ export const FrameWall = () => {
     if (['draft', 'conversation'].includes(destination) && query.get('frame-composer-values') === '1') {
       const fullComposerRow = query.get('frame-fix6-folder') !== null
       const solLow = query.get('frame-fix6-model') === 'sol-low'
-      const modelValue = solLow ? 'gpt-6.1-sol' : 'gpt-5.5'
-      const modelLabel = solLow ? 'GPT-6.1-Sol' : 'GPT-5.5'
+      const modelValue = solLow ? 'gpt-6.1-sol' : 'gpt-6.2-sol'
+      const modelLabel = solLow ? 'GPT-6.1-Sol' : 'GPT-6.2-Sol'
       const effortValue = solLow ? 'low' : 'medium'
       const effortLabel = solLow ? 'Low' : 'medium'
       const composerValues: ConfigOption[] = [

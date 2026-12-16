@@ -46,9 +46,9 @@ const modelGroups = [
   { key: 'claude-opus-5', runtime: 'claude', share: 0.270 },
   { key: 'claude-opus-5-5', runtime: 'claude', share: 0.232 },
   { key: 'claude-sonnet-5', runtime: 'claude', share: 0.157 },
-  { key: 'gpt-5.3-codex-xhigh', runtime: 'codex', share: 0.052 },
+  { key: 'gpt-6-astra-xhigh', runtime: 'codex', share: 0.052 },
   { key: 'claude-sonnet-5-5', runtime: 'claude', share: 0.054 },
-  { key: 'gpt-5.6-sol', runtime: 'codex', share: 0.046 },
+  { key: 'gpt-6.2-sol', runtime: 'codex', share: 0.046 },
   ...Array.from({ length: 34 }, (_, index) => ({ key: `demo-model-${index + 1}`, runtime: ['cursor', 'gemini', 'cline', 'opencode', 'claude', 'codex'][index % 6]!,
     share: 0.189 * [0.64, 0.16, 0.08, 0.04, 0.04, 0.04][index % 6]! / (index % 6 < 4 ? 6 : 5) })),
 ]

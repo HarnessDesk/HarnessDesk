@@ -123,10 +123,22 @@ it('bounds routing and label geometry work for a forty-step plan', async () => {
   await draw({ nodes: plan, edges: rules })
   expect(host.querySelectorAll('[data-flow-rail-y]')).toHaveLength(80)
   expect(host.querySelectorAll('[data-flow-edge-id]')).toHaveLength(80)
-  expect([...host.querySelectorAll<SVGGElement>('[data-flow-rail-y]')].every(el => el.dataset.flowRailY !== '' && Number.isFinite(Number(el.dataset.flowRailY)))).toBe(true)
+  // A branch to the next card in the row runs straight; every other route has a rail of its own.
+  expect([...host.querySelectorAll<SVGGElement>('[data-flow-rail-y]')].every(el => el.dataset.flowRailY === '' || Number.isFinite(Number(el.dataset.flowRailY)))).toBe(true)
   // Measured labeled-plan baseline with tight bands: 128,365 comparisons.
   // Allow engine bookkeeping, while rejecting loss of the crossing cache.
   expect(comparisons.mock.calls.length).toBeLessThan(140_000)
+})
+it('runs a branch to the next card straight and sends the other back on a rail', async () => {
+  const size = { width: 232, height: 108 }
+  const row: FlowCanvasNode[] = ['write', 'review', 'land'].map((id, index) => ({ id, position: { x: index * 312, y: 0 }, size, data: { name: id, kind: 'agent' } }))
+  await draw({ nodes: row, edges: [
+    { id: 'again', source: 'review', target: 'write', label: 'request-changes', loop: true },
+    { id: 'on', source: 'review', target: 'land', label: 'approve' },
+  ] })
+  const rail = (id: string) => host.querySelector<SVGGElement>(`[data-edge="${id}"]`)?.dataset.flowRailY
+  expect(rail('on') ?? '').toBe('')
+  expect(Number(rail('again'))).toBeGreaterThan(108)
 })
 it('renders the supplied component and passes the node, selection and read-only state', async () => {
   await draw({ readOnly: true, NodeComponent: ({ node, selected, readOnly }) => <span data-custom={node.id}>{node.data.name}/{String(selected)}/{String(readOnly)}</span> })

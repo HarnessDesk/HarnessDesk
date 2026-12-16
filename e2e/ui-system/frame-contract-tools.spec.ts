@@ -2,7 +2,7 @@ import { applyLeftColumnActions } from './left-column-actions'
 import { expect, test } from '@playwright/test'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { WALL_THEMES, WALL_WIDTHS } from './frame-wall-destinations'
-import { openFrame, resolvedPx } from './frame-contract-helpers'
+import { openFrame } from './frame-contract-helpers'
 import { closeFloatingTeamRail, teamSeats } from './team-frame-actions'
 
 // Contract runs measure the preview; the final wall owns images and recordings.
@@ -212,20 +212,20 @@ for (const theme of WALL_THEMES) for (const width of WALL_WIDTHS) {
 }
 
 for (const theme of WALL_THEMES) {
-  test(`B8 Team reading column caps activity and rail rows contain names in ${theme}`, async ({ page }) => {
+  test(`B8 Team activity ends on the page column's edges and rail rows contain names in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=team', theme)
     const frame = page.locator('[data-slot="fixed-shell"]')
     const run = frame.locator('[data-slot="run-view"]')
     const column = run.locator('[data-slot="run-scroll"] > [data-slot="pane-column"]')
     const reading = run.locator('[data-slot="run-reading"]')
-    // The unified Run owns a reading measure; Seats live in the canonical rail.
+    // Under a Team's Flow the activity shares the Flow's two edges, at any width.
+    // Seats live in the canonical rail.
     for (const width of [1100, 1440, 1800, 2200]) {
       await page.setViewportSize({ width, height: 900 })
       await closeFloatingTeamRail(frame)
-      const cap = await resolvedPx(page, '--hd-column')
       await expect.poll(async () => {
         const available = await column.evaluate(node => node.clientWidth - parseFloat(getComputedStyle(node).paddingLeft) - parseFloat(getComputedStyle(node).paddingRight))
-        return (await reading.boundingBox())!.width - Math.min(available, cap)
+        return (await reading.boundingBox())!.width - available
       }).toBe(0)
       const seats = await teamSeats(frame)
       for (const name of ['Alpha', 'Beta']) {

@@ -31,22 +31,22 @@ test('a model in the More models flyout is taken by clicking it', async ({ page 
   await openMenu(page)
   const more = (await page.getByRole('menuitem', { name: /^More models/ }).boundingBox())!
   await page.mouse.move(more.x + more.width - 40, more.y + more.height / 2, { steps: 4 })
-  const pick = page.locator('[data-slot="dropdown-menu-sub-content"]').getByRole('menuitemradio', { name: /^GPT-5\.2 Codex/ }).first()
+  const pick = page.locator('[data-slot="dropdown-menu-sub-content"]').getByRole('menuitemradio', { name: /^GPT-5\.6-Terra/ }).first()
   await expect(pick).toBeVisible()
   // Sideways out of the row at its own height, into the flyout, then to the model.
   const flyout = (await page.locator('[data-slot="dropdown-menu-sub-content"]').boundingBox())!
   await page.mouse.move(Math.min(Math.max(more.x + more.width - 40, flyout.x + 24), flyout.x + flyout.width - 24), more.y + more.height / 2, { steps: 8 })
   await pressOn(page, (await pick.boundingBox())!)
   await expect(page.getByRole('menuitem', { name: /^More models/ })).toBeHidden()
-  await expect.poll(() => control(page).textContent()).toContain('GPT-5.2 Codex')
+  await expect.poll(() => control(page).textContent()).toContain('GPT-5.6-Terra')
 })
 
 test('a model in the search results is taken by clicking it', async ({ page }) => {
   await openMenu(page)
-  await page.keyboard.type('codex max')
-  const pick = page.getByRole('menuitemradio', { name: /^GPT-5\.1 Codex Max/ }).first()
+  await page.keyboard.type('5.6-luna')
+  const pick = page.getByRole('menuitemradio', { name: /^GPT-5\.6-Luna/ }).first()
   await expect(pick).toBeVisible()
   await pressOn(page, (await pick.boundingBox())!)
   await expect(pick).toBeHidden()
-  await expect.poll(() => control(page).textContent()).toContain('GPT-5.1 Codex Max')
+  await expect.poll(() => control(page).textContent()).toContain('GPT-5.6-Luna')
 })

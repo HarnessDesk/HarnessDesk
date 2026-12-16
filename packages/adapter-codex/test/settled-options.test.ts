@@ -181,22 +181,22 @@ const emptyHome = (t: TestContext) => {
 const modelOf = (session: AgentSession) => session.options().find((option) => option.id === 'model')?.currentValue
 
 test('a conversation runs the model the draft showed when config.toml names one this Codex does not serve', async (t) => {
-  // config.toml says gpt-6.2-sol; the catalogue serves gpt-5.5. The draft
+  // config.toml says gpt-6.2-sol; the catalogue serves gpt-6.2-sol. The draft
   // shows the catalogue's default, so a thread started without a model — a
   // bare Team seat — must be told that model, or Codex runs the configured
   // one and refuses it.
   const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' }, undefined, emptyHome(t))
   const draft = await runtime.defaultSessionOptions('/w')
   const shown = draft.find((option) => option.id === 'model')?.currentValue
-  assert.equal(shown, 'gpt-5.5')
+  assert.equal(shown, 'gpt-6.2-sol')
   const session = await runtime.createSession({ cwd: '/w' })
   assert.equal(modelOf(session), shown)
 })
 
 test('a configured model the catalogue serves is left to Codex', async (t) => {
-  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-5.5' })
+  const { runtime } = await codex(t, { FAKE_CODEX_CONFIGURED_MODEL: 'gpt-6.2-sol' })
   const session = await runtime.createSession({ cwd: '/w' })
-  assert.equal(modelOf(session), 'gpt-5.5')
+  assert.equal(modelOf(session), 'gpt-6.2-sol')
 })
 
 test('a model on another provider is never replaced by the catalogue default', async (t) => {
@@ -233,7 +233,7 @@ test('a model that came from a profile is held to the same check as the configur
   writeFileSync(join(home, 'sol.config.toml'), 'model = "gpt-6.2-sol"\n')
   const { runtime } = await codex(t, {}, undefined, home)
   const shown = (await runtime.defaultSessionOptions('/w', { codexProfile: 'sol' })).find((option) => option.id === 'model')?.currentValue
-  assert.equal(shown, 'gpt-5.5')
+  assert.equal(shown, 'gpt-6.2-sol')
   const session = await runtime.createSession({ cwd: '/w', options: { codexProfile: 'sol' } })
   assert.equal(modelOf(session), shown)
 })

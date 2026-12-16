@@ -22,6 +22,7 @@ import {
   type BrowserSitesChange,
   type BrowserSitesView,
   type ApprovalOption,
+  BROWSER_DECLINED,
 } from '@harnessdesk/protocol'
 
 /**
@@ -388,7 +389,7 @@ export class BrowserAccessGate {
       }
       // A question withdrawn from the person settles nothing, whatever arrived.
       if (pending.controller.signal.aborted) throw unanswered(pending.controller.signal.reason, question)
-      if (answer === BROWSER_REFUSE) throw new BrowserRefusal(`The person did not allow ${accessWords(question)}. ${ASK_IN_CHAT}`)
+      if (answer === BROWSER_REFUSE) throw new BrowserRefusal(`${BROWSER_DECLINED.now}${accessWords(question)}. ${ASK_IN_CHAT}`)
       if (answer === null || !allows(answer)) throw new BrowserRefusal(`Nobody answered whether you may use ${accessWords(question)}, so it was not used.`)
     }
     // The person may have taken the browser while this call waited, for the
@@ -553,7 +554,7 @@ export class BrowserAccessGate {
       // The turn ended or was stopped while the rules were read: nothing is asked for it.
       if (conversation.epoch !== epoch) throw unanswered(conversation.withdrawn, question)
       const standing = ruleFor(stored, site.key, kind)
-      if (standing === 'block') throw new BrowserRefusal(`The person does not allow ${accessWords(question)}. ${ASK_IN_CHAT}`)
+      if (standing === 'block') throw new BrowserRefusal(`${BROWSER_DECLINED.always}${accessWords(question)}. ${ASK_IN_CHAT}`)
       // The local default is for using a local page and running code in it.
       // An upload or a download moves files, so it is asked about anywhere.
       if (site.local && stored.allowLocal && (kind === 'site' || kind === 'devtools')) return null
@@ -565,7 +566,7 @@ export class BrowserAccessGate {
     // may not use a site is not then asked about uploading to it.
     const siteRefused = question.kind !== 'browser' && conversation.turn.get(grantKey({ kind: 'site', site: question.site })) === 'refuse'
     if (siteRefused || conversation.turn.get(key) === 'refuse') {
-      throw new BrowserRefusal(`The person did not allow ${accessWords(siteRefused ? { kind: 'site', site: (question as BrowserSiteQuestion).site } : question)}. ${ASK_IN_CHAT}`)
+      throw new BrowserRefusal(`${BROWSER_DECLINED.now}${accessWords(siteRefused ? { kind: 'site', site: (question as BrowserSiteQuestion).site } : question)}. ${ASK_IN_CHAT}`)
     }
     const asking = conversation.asking.get(key)
     if (asking) return asking

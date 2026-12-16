@@ -1743,9 +1743,10 @@ Escape, Tab or a click outside leave it on the picker.
   names its agent, its model and its permission mode.
   Until a new conversation's agent says which models it offers — one just
   picked may still be starting — the model control names the model it is
-  expected to start on (a saved pick, else the agent's default) and opens to
-  a line saying what it is waiting for, with **Manage models…**; it is refused
-  only when the agent is unavailable. A model picked in a draft shows on the
+  expected to start on (a saved pick, else what the agent last answered for
+  this project, else just **Model**) and opens to a line saying what it is
+  waiting for, with **Manage models…**; it is refused only when the agent is
+  unavailable. A model picked in a draft shows on the
   control at once and is put back if the agent refuses it.
   The Permissions chip names the choice the person moved off the adapter's
   `recommendedValue` (Codex's approvals rather than its sandbox, once changed),
@@ -1768,6 +1769,9 @@ Escape, Tab or a click outside leave it on the picker.
   typed in the field are text. If the refusal does not go through, no message is
   sent; if the message cannot be queued it waits to be restored from the
   composer. Cards on the phone and in Lead are unchanged.
+  Some agents word the refusal itself that way ("No, and tell me what to do
+  differently"). The adapter marks it (`wantsReason`), and the card then opens
+  the same field for it and offers no second button.
 - The composer floats over the transcript with a gradient scrim; the first and
   last lines stay readable at either end of the scroll.
 - **A conversation that cannot be read returns its pane to a fresh draft.**

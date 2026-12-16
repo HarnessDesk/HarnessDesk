@@ -66,12 +66,14 @@ const checkCanvasGeometry = async (surface: Locator, pathMargin = 1) => surface.
   const rails = [...root.querySelectorAll<SVGGElement>('.react-flow__edge [data-flow-source]')].map(route => {
     const source = route.dataset.flowSource ?? ''
     const rail = route.dataset.flowRailY
-    return { source, y: rail ? Number(rail) : Number.NaN }
+    return { source, y: rail ? Number(rail) : null }
   })
   const closeRails: string[] = []
   for (let first = 0; first < rails.length; first += 1) for (let second = first + 1; second < rails.length; second += 1) {
     const a = rails[first]!, b = rails[second]!
-    if (a.source === b.source && (!Number.isFinite(a.y) || !Number.isFinite(b.y) || Math.abs(a.y - b.y) < 12)) {
+    if (a.source !== b.source) continue
+    // One branch may run straight to the next card; a second one there would draw over it.
+    if (a.y === null || b.y === null ? a.y === b.y : Math.abs(a.y - b.y) < 12) {
       closeRails.push(`${a.source} outgoing rails ${a.y} and ${b.y}`)
     }
   }

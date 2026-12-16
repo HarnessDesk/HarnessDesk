@@ -735,6 +735,19 @@ describe('effectiveItemStatus', () => {
     expect(effectiveItemStatus(toolCall({ content: [{ type: 'text', text: 'denied' }], isError: true }))).toBe('failed')
     expect(effectiveItemStatus(toolCall({ output: 'ok', isError: false }))).toBe('completed')
   })
+
+  test('a browser call the person turned down reads as declined, and only the desk\'s own words say so', () => {
+    const call = (tool: string, text: string, status = 'failed') =>
+      ({ id: 't', type: 'toolCall', source: { kind: 'mcp', server: 'harnessdesk' }, status, tool, args: {}, result: [{ type: 'text', text }] }) as unknown as AgentItem
+    const refused = 'The person did not allow developer access on example.com. If the task needs it, ask them in chat.'
+    expect(effectiveItemStatus(call('mcp__harnessdesk__browser_run', refused))).toBe('declined')
+    expect(effectiveItemStatus(call('browser_open', `Error: ${refused}`))).toBe('declined')
+    expect(effectiveItemStatus(call('browser_open', 'The person does not allow example.com.'))).toBe('declined')
+    expect(effectiveItemStatus(call('browser_open', 'The page did not load.'))).toBe('failed')
+    // A page that happens to say it, and another tool that does, are what they report.
+    expect(effectiveItemStatus(call('browser_read', refused, 'completed'))).toBe('completed')
+    expect(effectiveItemStatus(call('deploy', refused))).toBe('failed')
+  })
 })
 
 test('runtime information after an answer stays visible outside the work fold', () => {

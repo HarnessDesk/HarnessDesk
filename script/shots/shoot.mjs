@@ -704,7 +704,7 @@ inputs:
 roles:
   fixer:
     kind: agent
-    seat: ${NATIVE_CODEX ? `${rigRuntimeId('claude-code')}=opus` : 'codex=gpt-5.6-sol'}
+    seat: ${NATIVE_CODEX ? `${rigRuntimeId('claude-code')}=opus` : 'codex=gpt-6.2-sol'}
     permission: publish
     outcomes: [published, cannot]
     order: |

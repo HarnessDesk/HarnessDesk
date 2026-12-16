@@ -14,8 +14,10 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
 
 {
   const models = [
-    { model: 'gpt-5.5', modelName: 'GPT-5.5 medium' },
-    { model: 'sol-low', modelName: 'GPT-6.1-Sol Low' },
+    // The longest usual model name beside an agent named in 52 letters is the one
+    // pairing 1280 has no room for: there the level is its shield, still named.
+    { model: 'gpt-6.2-sol', modelName: 'GPT-6.2-Sol medium', levelWord: false },
+    { model: 'sol-low', modelName: 'GPT-6.1-Sol Low', levelWord: true },
   ] as const
   const states = ['storefront', 'pricing-service'].flatMap(folder => models.map(model => ({ folder, ...model })))
   for (const [item0, theme] of (['light', 'dark'] as const).entries()) for (const [item1, state] of (states).entries()) for (const [item2, width] of ([1280, 1100, 720]).entries()) test(`R12.1 second pass: the composer preserves labels and folds controls across real values [item ${[item0, item1, item2].join('-')}]`, async ({ page }) => {
@@ -130,8 +132,12 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
       await expect(toolbar.locator('[data-composer-track="work-in"]').getByRole('button', { name: state.folder, exact: true }))
         .toHaveAttribute('title', `/work/${state.folder}`)
       const permissions = toolbar.locator('[data-composer-track="permissions"]')
-      await expect(permissions).not.toHaveAttribute('data-folded')
-      await expect(permissions.locator('[data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
+      if (state.levelWord) {
+        await expect(permissions).not.toHaveAttribute('data-folded')
+        await expect(permissions.locator('[data-slot="text"][data-role="row"]')).toHaveText('Workspace write')
+      } else {
+        await expect(permissions.locator('button').first()).toHaveAccessibleName(/Workspace write/)
+      }
       const mode = toolbar.locator('[data-composer-track="mode"]')
       if (await mode.getAttribute('data-folded') !== null) {
         await expect(mode.locator('button')).toHaveAccessibleName(/Default/)

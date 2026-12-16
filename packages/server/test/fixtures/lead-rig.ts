@@ -267,8 +267,8 @@ export async function createLeadRig(options: LeadRigOptions = {}) {
       restoreFakes.push(() => { LeadAssembly.prototype.ensure = ensure })
     }
     const assignments = [
-      { role: 'implement', agent: 'implementer', seat: { runtime: 'rig-writer', model: 'gpt-5.5' }, ceiling: 'edit' },
-      { role: 'review', agent: 'code-reviewer', seat: { runtime: 'rig-reviewer', model: 'gpt-5.5' }, ceiling: 'read' },
+      { role: 'implement', agent: 'implementer', seat: { runtime: 'rig-writer', model: 'gpt-6.2-sol' }, ceiling: 'edit' },
+      { role: 'review', agent: 'code-reviewer', seat: { runtime: 'rig-reviewer', model: 'gpt-6.2-sol' }, ceiling: 'read' },
     ]
     const proposal = parseLeadAcceptanceContract({ version: 1, revision: 1, digest: 'a'.repeat(64), goal: task, project, policyRevision: 1, ...(options.repeat ? { repeat: { every: 'day', at: '09:00' } } : {}), ...(options.publication ? { publicationRepository: 'acme/widgets' } : {}),
       steps: (options.manualChecks || options.publication ? ['first'] : ['first', 'second']).map(id => ({ id, title: `Review ${id} repair`, flow: 'lead-reviewed-result', sourceRevision: 'recipe-2', variables: {}, attendance: 'attended', assignments })),

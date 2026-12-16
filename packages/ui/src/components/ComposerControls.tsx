@@ -17,6 +17,7 @@ import { withCarriedLevels } from '../lib/carried-levels'
 import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
+import { draftLastModel } from '../lib/last-models'
 import { defaultValues, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
@@ -881,14 +882,17 @@ export const ModelControl = () => {
   // A new conversation's agent can take seconds to say what it offers — one
   // that has only just been picked is still starting. A greyed control read
   // as broken; this one opens, and says what it is waiting for. It names a
-  // model only when it is the person's own remembered pick: the catalogue's
+  // model only when it is the person's own remembered pick, or what this agent
+  // last answered for this project (`lib/last-models`): the catalogue's
   // default was read in another folder, and the agent's default for this one
   // can differ, so the chip read "Sonnet 5.5" and then, on its own, "Opus
   // 5.5" (blind test round 17). The same tree as the loaded control below,
   // so a menu opened while waiting stays open when the list arrives.
   if (waitingOpen || (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable')) {
     const saved = Object.values(snapshot.draftValues ?? {})
-    const known = (snapshot.models ?? []).find((one) => one.id === earlyPick) ?? (snapshot.models ?? []).find((one) => saved.includes(one.id))
+    const listed = (snapshot.models ?? []).find((one) => one.id === earlyPick) ?? (snapshot.models ?? []).find((one) => saved.includes(one.id))
+    const last = listed || earlyPick !== null ? null : draftLastModel(snapshot)
+    const known = listed ? { id: listed.id, name: listed.displayName } : last ? { id: last.id, name: last.label } : null
     // Reading this folder's list opens a conversation on the agent, which can
     // take seconds (blind test round 18). The catalogue the desk already holds
     // is offered meanwhile, so a pick need not wait for it: it goes through the
@@ -924,13 +928,13 @@ export const ModelControl = () => {
           <OptionPopover
             fullWidth={folded || tight}
             tightTrigger={tight}
-            aria-label={known?.displayName ?? 'Model and reasoning'}
-            title={`${known ? `${known.displayName} · ` : ''}Model and reasoning — ${waitingFor}`}
+            aria-label={known?.name ?? 'Model and reasoning'}
+            title={`${known ? `${known.name} · ` : ''}Model and reasoning — ${waitingFor}`}
             drop="up"
             label={
               <>
-                {(!folded || tight) && (known ? <ModelMark model={`${known.id} ${known.displayName}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                {!tight && <Text role="row" truncate>{known?.displayName ?? 'Model'}</Text>}
+                {(!folded || tight) && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
+                {!tight && <Text role="row" truncate>{known?.name ?? 'Model'}</Text>}
                 {!folded && <Chevron />}
               </>
             }

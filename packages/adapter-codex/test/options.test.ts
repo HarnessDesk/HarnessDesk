@@ -46,12 +46,12 @@ test("Codex holds read and edit with controls its own options accept, and every 
  */
 
 const model = (overrides: Partial<CodexProtocol.v2.Model> = {}): CodexProtocol.v2.Model => ({
-  id: 'gpt-5.5',
-  model: 'gpt-5.5',
+  id: 'gpt-6.2-sol',
+  model: 'gpt-6.2-sol',
   upgrade: null,
   upgradeInfo: null,
   availabilityNux: null,
-  displayName: 'GPT-5.5',
+  displayName: 'GPT-6.2-Sol',
   description: 'Frontier',
   modelSpecialty: null,
   hidden: false,
@@ -88,7 +88,7 @@ const catalog: Catalog = {
 const state: ThreadState = {
   cwd: '/w',
   workspaceRoots: ['/w'],
-  model: 'gpt-5.5',
+  model: 'gpt-6.2-sol',
   modelProvider: 'openai',
   effort: null,
   approvalPolicy: 'on-request',
@@ -109,7 +109,7 @@ test('a thread started with a sandbox still reports a profile, from the built-in
   const fromSandbox = stateFromStartResponse({
     cwd: '/w',
     runtimeWorkspaceRoots: ['/w'],
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
     modelProvider: 'openai',
     serviceTier: null,
     approvalPolicy: 'on-request',
@@ -241,7 +241,7 @@ test('setting a mode sends the preset effort, and the standard tier clears the f
   const mode = settingsUpdateFor('mode', 'plan', state, catalog)
   assert.deepEqual(mode.collaborationMode, {
     mode: 'plan',
-    settings: { model: 'gpt-5.5', reasoning_effort: 'medium', developer_instructions: null },
+    settings: { model: 'gpt-6.2-sol', reasoning_effort: 'medium', developer_instructions: null },
   })
   assert.deepEqual(settingsUpdateFor('serviceTier', 'standard', state, catalog), { serviceTier: null })
   assert.deepEqual(settingsUpdateFor('serviceTier', 'priority', state, catalog), { serviceTier: 'priority' })
@@ -252,7 +252,7 @@ test('setting a mode sends the preset effort, and the standard tier clears the f
 
 test('initial options split into what thread/start takes and what must follow', () => {
   const { start, after } = splitStartOptions({
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
     permissions: ':read-only',
     approvals: 'never',
     effort: 'high',
@@ -260,7 +260,7 @@ test('initial options split into what thread/start takes and what must follow', 
     serviceTier: 'standard',
   })
   assert.deepEqual(start, {
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
     permissions: ':read-only',
     approvalPolicy: 'never',
     serviceTier: null,
@@ -350,14 +350,14 @@ const emptyConfig = config()
 
 test('an empty config drafts the catalogue default model at its own effort', () => {
   const state = stateFromConfig(emptyConfig, draftCatalog, '/repo')
-  assert.equal(state.model, 'gpt-5.5')
+  assert.equal(state.model, 'gpt-6.2-sol')
   assert.equal(state.effort, 'medium')
   assert.equal(state.permissions, ':workspace')
   assert.equal(state.approvalPolicy, 'on-request')
   // The declared options include the model select with the default current.
   const options = sessionOptions(state, draftCatalog)
   const modelOption = options.find((option) => option.id === 'model')
-  assert.equal(modelOption?.currentValue, 'gpt-5.5')
+  assert.equal(modelOption?.currentValue, 'gpt-6.2-sol')
 })
 
 test('a config naming a model this Codex does not serve falls back to the default, and says so', () => {
@@ -366,14 +366,14 @@ test('a config naming a model this Codex does not serve falls back to the defaul
   // the model option rather than made silently.
   const configured = config({ model: 'gpt-9-sol' })
   const state = stateFromConfig(configured, draftCatalog, '/repo')
-  assert.equal(state.model, 'gpt-5.5')
+  assert.equal(state.model, 'gpt-6.2-sol')
   const noted = noteUnservedModel(sessionOptions(state, draftCatalog), configured.model, draftCatalog)
   const modelOption = noted.find((option) => option.id === 'model')
   assert.match(modelOption?.description ?? '', /gpt-9-sol/)
   assert.match(modelOption?.description ?? '', /does not offer/)
   // Nothing else is touched, and a served model draws no note.
   assert.equal(noted.find((option) => option.id === 'permissions')?.description, 'What the agent may touch without asking.')
-  const served = noteUnservedModel(sessionOptions(state, draftCatalog), 'gpt-5.5', draftCatalog)
+  const served = noteUnservedModel(sessionOptions(state, draftCatalog), 'gpt-6.2-sol', draftCatalog)
   assert.equal(served.find((option) => option.id === 'model')?.description, undefined)
 })
 
@@ -441,7 +441,7 @@ test('a thread set up like another starts with every setting thread/start takes,
   assert.deepEqual(like, {
     cwd: '/repo/app',
     runtimeWorkspaceRoots: ['/repo/app', '/repo/lib'],
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
     modelProvider: 'azure',
     // Null is the standard tier: said, so the configured one is not taken instead.
     serviceTier: null,
@@ -460,7 +460,7 @@ test('a thread its configuration set a sandbox for is started in that sandbox, n
   const configured = stateFromStartResponse({
     cwd: '/w',
     runtimeWorkspaceRoots: ['/w'],
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
     modelProvider: 'openai',
     serviceTier: null,
     approvalPolicy: 'on-request',
@@ -553,19 +553,19 @@ test('permission profiles from configuration have a named group and keep their s
 
 test('new-conversation recommendations come from the catalogue, independent of live settings', () => {
   const options = sessionOptions({ ...state, model: 'secret', effort: 'high', permissions: ':danger-full-access' }, catalog)
-  assert.equal((findOption(options, 'model') as { recommendedValue?: string }).recommendedValue, 'gpt-5.5')
+  assert.equal((findOption(options, 'model') as { recommendedValue?: string }).recommendedValue, 'gpt-6.2-sol')
   assert.equal((findOption(options, 'effort') as { recommendedValue?: string }).recommendedValue, 'medium')
   assert.equal((findOption(options, 'permissions') as { recommendedValue?: string }).recommendedValue, ':workspace')
   assert.equal(findOption(options, 'permissions')?.currentValue, ':danger-full-access')
 })
 
 const started = (over: Partial<Parameters<typeof stateFromStartResponse>[0]> = {}) => stateFromStartResponse({
-  cwd: '/w', runtimeWorkspaceRoots: ['/w'], model: 'gpt-5.5', modelProvider: 'openai', serviceTier: null,
+  cwd: '/w', runtimeWorkspaceRoots: ['/w'], model: 'gpt-6.2-sol', modelProvider: 'openai', serviceTier: null,
   approvalPolicy: 'on-request', approvalsReviewer: 'user',
   sandbox: { type: 'workspaceWrite', writableRoots: ['/w/extra'], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: true },
   activePermissionProfile: null, reasoningEffort: null, ...over,
 })
-const single = { models: [{ id: 'gpt-5.5', multiAgentVersion: null }] } as unknown as Pick<Catalog, 'models'>
+const single = { models: [{ id: 'gpt-6.2-sol', multiAgentVersion: null }] } as unknown as Pick<Catalog, 'models'>
 
 test('write roots read back from the kept sandbox when no profile is active: its writable roots and the working folder', () => {
   assert.deepEqual(writeRootsReadback(started(), single, false), { roots: ['/w/extra', '/w'], temporary: true, helpers: 'none', why: null })
@@ -585,7 +585,7 @@ test('a read-only sandbox writes nothing: no roots, held by the list trivially',
   assert.deepEqual(writeRootsReadback(started({ sandbox: { type: 'readOnly', networkAccess: false } }), single, false), { roots: [], temporary: false, helpers: 'none', why: null })
 })
 test('a model that can start helpers makes write asked: they are not shown to keep the folders', () => {
-  const multi = { models: [{ id: 'gpt-5.5', multiAgentVersion: 'v1' }] } as unknown as Pick<Catalog, 'models'>
+  const multi = { models: [{ id: 'gpt-6.2-sol', multiAgentVersion: 'v1' }] } as unknown as Pick<Catalog, 'models'>
   assert.equal(writeRootsReadback(started(), multi, false).helpers, 'unknown')
 })
 test('the write control sets the person as reviewer, needs the working folder, and says what turning a folder off does', () => {
