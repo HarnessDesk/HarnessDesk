@@ -17,6 +17,10 @@ for (const width of [1024, 1440]) {
     const words = add.locator('[data-slot="composer-steer-label"]')
     if (width === 1440) await expect(words).toBeVisible()
     else await expect(words).toBeHidden()
+    // A narrow corner has no room for a fourth control while the turn runs.
+    const later = tools.getByRole('button', { name: 'Send later', exact: true })
+    if (width === 1440) await expect(later).toBeVisible()
+    else await expect(later).toBeHidden()
     const [toolbar, modelAfterTyping] = await Promise.all([tools.boundingBox(), model.boundingBox()])
     expect(toolbar!.height).toBeCloseTo(beforeTyping!.height, 0)
     expect(modelAfterTyping!.x).toBeCloseTo(modelBeforeTyping!.x, 0)
@@ -32,6 +36,7 @@ for (const width of [1024, 1440]) {
     })
     await expect(add).toHaveCount(0)
     await expect(tools.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+    await expect(later).toBeVisible()
     await expect.poll(async () => Math.abs((await model.boundingBox())!.x - before.x)).toBeLessThanOrEqual(0.5)
     await page.mouse.click(aim.x + aim.width / 2, aim.y + aim.height / 2)
     await expect(model).toHaveAttribute('aria-expanded', 'false')

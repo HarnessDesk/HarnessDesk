@@ -83,7 +83,7 @@ test.describe('the approval dialog', () => {
     })).toBe(true)
   })
 
-  test('wraps four command choices without breaking words in a narrow pane', async ({ page }) => {
+  test('wraps every command choice without breaking words in a narrow pane', async ({ page }) => {
     await page.goto('/preview.html?frame-wall=conversation&frame-narrow-approval=1&theme=light')
     const scope = page.locator('[data-slot="approval-dialog-scope"]')
     await expect(scope).toBeVisible()
@@ -91,7 +91,8 @@ test.describe('the approval dialog', () => {
     await page.evaluate(async () => { await document.fonts.ready })
     const actions = scope.locator('[data-part="decision-actions"]')
     const buttons = actions.getByRole('button')
-    await expect(buttons).toHaveCount(4)
+    // Four choices, and Deny with a reason.
+    await expect(buttons).toHaveCount(5)
     const layout = await buttons.evaluateAll(nodes => nodes.map(button => {
       const row = button.parentElement!.getBoundingClientRect()
       const box = button.getBoundingClientRect()

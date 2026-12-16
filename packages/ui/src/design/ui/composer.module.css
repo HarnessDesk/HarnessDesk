@@ -40,9 +40,21 @@
   display: none;
 }
 
+.tools [data-composer-later] {
+  display: flex;
+}
+
+/* Short of room while a turn runs, the corner already holds Add to this turn, the queue and Stop. Send later beside
+   them drew over the model's name; it is back as soon as the turn ends. */
+@container composer-tools (max-width: 599.98px) {
+  .tools [data-composer-later]:has(~ [data-composer-steer]) {
+    display: none;
+  }
+}
+
 @container composer-tools (min-width: 600px) {
   .tools [data-reserve-turn-actions][data-composer-track='send'] {
-    width: calc(5 * var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 2 * var(--hd-space-1));
+    width: calc(6 * var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 3 * var(--hd-space-1));
   }
 
   .tools [data-composer-track='send'] [data-composer-steer] {

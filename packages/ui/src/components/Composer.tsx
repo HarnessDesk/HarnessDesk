@@ -1394,7 +1394,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           {/* A draft that is one of the app's own commands runs here and
               now, so there is nothing to time. */}
           {key && canSend && !record && !steering && !typedCommand(text, commands) && (
-            <SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} />
+            <span data-composer-later><SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} /></span>
           )}
           {offerSteer && (
             <Button type="button" variant="ghost" size="icon-sm" data-composer-steer aria-label="Add to this turn"
