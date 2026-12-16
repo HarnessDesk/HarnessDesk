@@ -15,7 +15,7 @@ const turn = { id: turnId('turn'), status: 'inProgress', items: [] } as const
 const minute = 60_000
 const command: AgentItem = { id: itemId('step'), type: 'command', status: 'inProgress', command: 'ls', cwd: '/work', actions: [], origin: 'agent' }
 const tool: AgentItem = { id: itemId('tool'), type: 'toolCall', status: 'inProgress', tool: 'read', source: { kind: 'builtin' }, args: null }
-const delegate: AgentItem = { id: itemId('delegate'), type: 'subagent', status: 'completed', action: 'spawn',
+const delegate: Extract<AgentItem, { type: 'subagent' }> = { id: itemId('delegate'), type: 'subagent', status: 'completed', action: 'spawn',
   members: [{ sessionId: child, state: 'running' }] }
 const delta = (sessionId = session): AgentEvent => ({
   type: 'item/delta', sessionId, turnId: turn.id, itemId: itemId('text'), delta: { kind: 'assistantText', text: 'More' },
@@ -23,11 +23,13 @@ const delta = (sessionId = session): AgentEvent => ({
 
 function fixture() {
   let now = 1000
+  let schedules = 0
   const alarms = new Map<() => void, number>()
   const changes: { key: SessionKey; since: number | undefined }[] = []
   const tracker = new QuietRuns((key, since) => changes.push({ key, since }), {
     now: () => now,
     schedule: (delay, fire) => {
+      schedules++
       alarms.set(fire, now + delay)
       assert.equal(alarms.size, 1)
       return () => { alarms.delete(fire) }
@@ -38,11 +40,32 @@ function fixture() {
     for (const [fire, at] of alarms) if (at <= until) { now = Math.max(now, at); alarms.delete(fire); fire() }
     now = until
   }
-  const observe = (event: AgentEvent, parent?: SessionKey) => tracker.observe(runtime, event, parent ? [parent] : [])
-  const start = (sessionId = session, parent?: SessionKey) => observe({ type: 'turn/started', sessionId, turn }, parent)
+  const observe = (event: AgentEvent) => tracker.observe(runtime, event)
+  const start = (sessionId = session) => observe({ type: 'turn/started', sessionId, turn })
   const item = (item: AgentItem, type: 'item/started' | 'item/completed' = 'item/started') => observe({ type, sessionId: session, turnId: turn.id, item })
-  return { tracker, changes, alarms, advance, observe, start, item, now: () => now, sleep: (ms: number) => { now += ms } }
+  const link = (parent = session, helper = child) => observe({
+    type: 'item/completed', sessionId: parent, turnId: turn.id,
+    item: { ...delegate, members: [{ sessionId: helper, state: null }] },
+  })
+  return { tracker, changes, alarms, advance, observe, start, item, link, now: () => now,
+    schedules: () => schedules, sleep: (ms: number) => { now += ms } }
 }
+
+test('streaming keeps the earlier wakeup and recomputes only when it fires', () => {
+  const f = fixture()
+  f.start()
+  for (let i = 0; i < 20; i++) {
+    f.advance(1000)
+    f.observe(delta())
+  }
+  assert.equal(f.schedules(), 1)
+  const activity = f.now()
+  f.advance(5 * minute - 20_000)
+  assert.equal(f.schedules(), 2)
+  assert.deepEqual(f.changes, [])
+  f.advance(20_000)
+  assert.deepEqual(f.changes, [{ key, since: activity }])
+})
 
 test('streaming delays quiet and bookkeeping does not; a transition is sent once', () => {
   const f = fixture()
@@ -74,7 +97,7 @@ test('a command, tool or running helper gets fifteen minutes; the next short per
     f.advance(1)
     assert.deepEqual(f.changes, [{ key, since: 1000 }])
     if (step.type === 'subagent')
-      f.observe({ type: 'turn/completed', sessionId: child, turn: { ...turn, status: 'completed' } }, key)
+      f.observe({ type: 'turn/completed', sessionId: child, turn: { ...turn, status: 'completed' } })
     else f.item({ ...step, status: 'completed' }, 'item/completed')
     f.advance(5 * minute - 1)
     assert.equal(f.changes.length, 2)
@@ -92,13 +115,14 @@ test('an approval or question from the conversation or a helper pauses it until 
   f.advance(5 * minute)
   f.observe({ type: 'approval/requested', approval: { type: 'userInput', id: question, sessionId: session, turnId: turn.id,
     requestedAt: f.now(), tool: 'ask', questions: [] } })
+  f.link()
   f.observe({ type: 'approval/requested', approval: { type: 'command', id: permission, sessionId: child, turnId: turn.id,
-    requestedAt: f.now(), command: 'ls', cwd: '/work', actions: [], options: [] } }, key)
+    requestedAt: f.now(), command: 'ls', cwd: '/work', actions: [], options: [] } })
   assert.deepEqual(f.changes.at(-1), { key, since: undefined })
   f.advance(30 * minute)
   f.observe({ type: 'approval/resolved', approvalId: question, sessionId: session, resolution: decide })
   assert.equal(f.alarms.size, 0)
-  f.observe({ type: 'approval/resolved', approvalId: permission, sessionId: child, resolution: decide }, key)
+  f.observe({ type: 'approval/resolved', approvalId: permission, sessionId: child, resolution: decide })
   f.advance(5 * minute - 1)
   assert.equal(f.changes.length, 2)
   f.advance(1)
@@ -116,7 +140,7 @@ test('a helper delta, plan, diff and usage reset the same period', () => {
     { type: 'usage/updated', sessionId: child, usage: { total: { input: 1 } } },
   ] as AgentEvent[]) {
     f.advance(14 * minute)
-    f.observe(event, key)
+    f.observe(event)
     assert.deepEqual(f.changes, [])
   }
   f.advance(15 * minute)
@@ -164,17 +188,18 @@ test('a running helper carries across turns and an update tagged with its origin
 for (const end of ['answer', 'detach'] as const) test(`a helper question survives idle and turn completion until ${end}`, () => {
   const f = fixture()
   f.start()
-  f.start(child, key)
+  f.link()
+  f.start(child)
   const id = approvalId('question')
   f.observe({ type: 'approval/requested', approval: { type: 'userInput', id, sessionId: child, turnId: turn.id,
-    requestedAt: f.now(), tool: 'ask', questions: [] } }, key)
-  f.observe({ type: 'turn/completed', sessionId: child, turn: { ...turn, status: 'completed' } }, key)
-  f.observe({ type: 'session/status', sessionId: child, status: { type: 'idle' } }, key)
+    requestedAt: f.now(), tool: 'ask', questions: [] } })
+  f.observe({ type: 'turn/completed', sessionId: child, turn: { ...turn, status: 'completed' } })
+  f.observe({ type: 'session/status', sessionId: child, status: { type: 'idle' } })
   f.advance(20 * minute)
   assert.deepEqual(f.changes, [])
   if (end === 'answer') f.observe({ type: 'approval/resolved', approvalId: id, sessionId: child,
-    resolution: { outcome: 'abandoned', reason: 'Withdrawn' } }, key)
-  else f.observe({ type: 'session/closed', sessionId: child }, key)
+    resolution: { outcome: 'abandoned', reason: 'Withdrawn' } })
+  else f.observe({ type: 'session/closed', sessionId: child })
   const activity = f.now()
   f.advance(5 * minute)
   assert.deepEqual(f.changes, [{ key, since: activity }])
@@ -183,9 +208,10 @@ for (const end of ['answer', 'detach'] as const) test(`a helper question survive
 test('reopening a parent still observes a question held by its attached helper', () => {
   const f = fixture()
   f.start()
-  f.start(child, key)
+  f.link()
+  f.start(child)
   f.observe({ type: 'approval/requested', approval: { type: 'userInput', id: approvalId('question'), sessionId: child, turnId: turn.id,
-    requestedAt: f.now(), tool: 'ask', questions: [] } }, key)
+    requestedAt: f.now(), tool: 'ask', questions: [] } })
   f.observe({ type: 'session/detached', sessionId: session })
   f.start()
   f.advance(16 * minute)
@@ -204,6 +230,7 @@ for (const wake of ['read', 'alarm'] as const) test(`a late ${wake} restarts eve
   f.observe({ type: 'turn/started', sessionId: toolOwner, turn: { ...turn, items: [command] } })
   f.sleep(7 * minute)
   if (wake === 'alarm') f.advance(0)
+  else f.tracker.reconcileWake()
   assert.equal(f.tracker.since(otherKey), undefined)
   assert.equal(f.tracker.since(key), 1000)
   const resumed = f.now()
@@ -213,13 +240,16 @@ for (const wake of ['read', 'alarm'] as const) test(`a late ${wake} restarts eve
   assert.equal(f.tracker.since(toolKey), resumed)
 })
 
-test('a read reconciles a deadline before the shared alarm callback runs', () => {
+test('reading a Quiet fact leaves due transitions to the shared alarm', () => {
   const f = fixture()
+  const other = sessionId('other')
   f.start()
+  f.start(other)
   f.sleep(6 * minute)
-  assert.equal(f.tracker.since(key), 1000, 'exactly one minute late still counts as observed silence')
+  assert.equal(f.tracker.since(key), undefined)
+  assert.deepEqual(f.changes, [])
   f.advance(0)
-  assert.deepEqual(f.changes, [{ key, since: 1000 }])
+  assert.deepEqual(f.changes, [{ key, since: 1000 }, { key: sessionKey(runtime, other), since: 1000 }])
 })
 
 test('completion, accepted stop and runtime exit clear quiet, with no alarm left behind', () => {
@@ -268,9 +298,12 @@ test('nested helper activity reaches each live ancestor and a delayed stop leave
   const f = fixture()
   const childKey = sessionKey(runtime, child)
   f.start()
-  f.start(child, key)
+  f.link()
+  f.start(child)
+  const nested = sessionId('nested')
+  f.link(child, nested)
   f.advance(4 * minute)
-  f.tracker.observe(runtime, delta(sessionId('nested')), [childKey, key])
+  f.observe(delta(nested))
   f.advance(4 * minute)
   assert.equal(f.tracker.since(childKey), undefined)
 

@@ -4,10 +4,11 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
-import { itemId, sessionId, turnId, type GoalView, type HostToClient, type Page, type Session, type SessionSummary, type WireNotification } from '@harnessdesk/protocol'
+import { NO_LIMITS, approvalId, itemId, sessionId, turnId, type AgentEvent, type GoalView, type HostToClient, type Page, type Session, type SessionSummary, type WireNotification } from '@harnessdesk/protocol'
 
 import { Host } from '../src/host.js'
 import { SessionIndex } from '../src/session-index.js'
+import { ConversationSegments } from '../src/conversation-segments.js'
 import { StateStore } from '../src/state.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { Client, silent, start, stop, until } from './fixtures/harness.js'
@@ -68,13 +69,14 @@ function quietClock() {
       const until = now + ms
       while (alarm && alarm.at <= until) {
         const { at, fire } = alarm
-        now = at
+        now = Math.max(now, at)
         alarm = undefined
         fire()
       }
       now = until
     },
     armed: () => alarm !== undefined,
+    sleep: (ms: number) => { now += ms },
   }
 }
 
@@ -190,14 +192,121 @@ test('a second reporter cannot take quiet activity from the first parent', async
   report(first)
   time.advance(14 * minute)
   await send(second)
+  await host.call('session/grant/set', { ...addr(second), grant: { ...NO_LIMITS, level: 'edit', write: [stateDir] } })
+  const question = approvalId('helper-question')
+  runtime.emit({ type: 'approval/requested', approval: { id: question, type: 'userInput', sessionId: helper,
+    turnId: turnId('helper-turn'), requestedAt: time.now(), tool: 'ask', questions: [] } })
   report(second)
   const secondActivity = time.now()
   time.advance(30_000)
   report(second)
-  runtime.emit({ type: 'item/delta', sessionId: helper, turnId: turnId('helper-turn'), itemId: itemId('text'), delta: { kind: 'assistantText', text: 'More' } })
-  time.advance(5 * minute - 30_000)
-  assert.equal((await host.call('session/read', addr(first))).quietSince, undefined)
+  runtime.emit({ type: 'turn/completed', sessionId: helper, turn: { id: turnId('helper-turn'), status: 'completed', items: [] } })
+  runtime.emit({ type: 'approval/resolved', sessionId: helper, approvalId: question, resolution: { outcome: 'abandoned', reason: 'Answered' } })
+  const firstActivity = time.now()
+  time.advance(5 * minute)
+  assert.equal((await host.call('session/read', addr(first))).quietSince, firstActivity)
   assert.equal((await host.call('session/read', addr(second))).quietSince, secondActivity)
+})
+
+test('a helper linked without a reported status still counts as running for the next parent turn', async (t) => {
+  const time = quietClock()
+  const rig = await start({ quietRunClock: time })
+  t.after(() => stop(rig))
+  const { host, runtime, stateDir } = rig
+  const parent = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: stateDir } })
+  const at = { runtime: parent.runtime, sessionId: parent.id }
+  const send = () => host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Work on this fixture' }] })
+  const helper = sessionId('early-helper')
+  const helperTurn = { id: turnId('helper-turn'), status: 'inProgress', items: [] } as const
+  runtime.emit({ type: 'turn/started', sessionId: helper, turn: helperTurn })
+  await send()
+  const live = runtime.sessions.get(parent.id)!
+  runtime.emit({ type: 'item/completed', sessionId: parent.id, turnId: host.registry.get(parent.runtime, parent.id)!.session.turns.at(-1)!.id,
+    item: { id: itemId('delegate'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: helper, state: null }] } })
+  live.finish('Done')
+  await send()
+  time.advance(5 * minute)
+  assert.equal((await host.call('session/read', at)).quietSince, undefined)
+  time.advance(10 * minute)
+  assert.equal((await host.call('session/read', at)).quietSince, 1000)
+})
+
+test('desktop sockets see the parent Quiet transition without an unregistered helper ID', async (t) => {
+  const time = quietClock()
+  const rig = await start({ quietRunClock: time })
+  const client = await Client.connect(rig.server)
+  t.after(async () => { client.close(); await stop(rig) })
+  const { host, runtime, stateDir } = rig
+  const parent = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: stateDir } })
+  const at = { runtime: parent.runtime, sessionId: parent.id }
+  const helper = sessionId('unregistered-helper')
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Work on this fixture' }] })
+  runtime.emit({ type: 'item/completed', sessionId: parent.id, turnId: host.registry.get(parent.runtime, parent.id)!.session.turns.at(-1)!.id,
+    item: { id: itemId('delegate'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: helper, state: 'running' }] } })
+  runtime.emit({ type: 'turn/started', sessionId: helper, turn: { id: turnId('helper-turn'), status: 'inProgress', items: [] } })
+  time.advance(15 * minute)
+  await client.call('session/read', at)
+  assert.deepEqual(quietTransitions(client.notifications, helper), [])
+  assert.deepEqual(quietTransitions(client.notifications, parent.id), [1000])
+})
+
+test('retiring a handle that closes silently drops its tasks before reopening', async (t) => {
+  const time = quietClock()
+  const rig = await start({ quietRunClock: time })
+  t.after(() => stop(rig))
+  const { host, runtime, stateDir } = rig
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: stateDir } })
+  const at = { runtime: session.runtime, sessionId: session.id }
+  const send = () => host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Work on this fixture' }] })
+  const live = runtime.sessions.get(session.id)!
+  await send()
+  runtime.emit({ type: 'session/tasks', sessionId: session.id,
+    tasks: [{ id: 'retired-job', kind: 'command', state: 'running', label: 'Build', stoppable: true }] })
+  live.finish('Done')
+  t.mock.method(live, 'close', async () => { runtime.sessions.delete(session.id) })
+  await host.call('session/close', at)
+  assert.equal(host.syncPayload().params.tasks.some(entry => entry.sessionId === session.id), false)
+  await host.call('session/resume', at)
+  await send()
+  time.advance(5 * minute)
+  assert.equal((await host.call('session/read', at)).quietSince, 1000)
+})
+
+test('a due timer cannot send a Quiet change before the initial desktop sync', async (t) => {
+  const time = quietClock()
+  const rig = await start({ quietRunClock: time })
+  t.after(() => stop(rig))
+  const { host, runtime, stateDir } = rig
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: stateDir } })
+  const at = { runtime: session.runtime, sessionId: session.id }
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Work on this fixture' }] })
+  time.sleep(5 * minute)
+  const client = await Client.connect(rig.server)
+  t.after(() => client.close())
+  await client.call('session/read', at)
+  const first = client.notifications[0]
+  assert.equal(first && 'method' in first ? first.method : null, 'sync')
+  time.advance(0)
+  await client.call('session/read', at)
+  assert.deepEqual(quietTransitions(client.notifications, session.id), [1000])
+})
+
+test('streaming helper activity does not query stored parent edges', async (t) => {
+  const rig = await start({ quietRunClock: quietClock() })
+  t.after(() => stop(rig))
+  const { host, runtime, stateDir } = rig
+  const parent = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: stateDir } })
+  const at = { runtime: parent.runtime, sessionId: parent.id }
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Work on this fixture' }] })
+  const helper = sessionId('streaming-helper')
+  const turn = host.registry.get(parent.runtime, parent.id)!.session.turns.at(-1)!.id
+  runtime.emit({ type: 'item/completed', sessionId: parent.id, turnId: turn,
+    item: { id: itemId('delegate'), type: 'subagent', action: 'spawn', status: 'completed', members: [{ sessionId: helper, state: 'running' }] } })
+  const lookup = t.mock.method(ConversationSegments.prototype, 'parentOf')
+  const delta: AgentEvent = { type: 'item/delta', sessionId: helper, turnId: turnId('helper-turn'),
+    itemId: itemId('text'), delta: { kind: 'assistantText', text: 'More' } }
+  for (let i = 0; i < 20; i++) runtime.emit(delta)
+  assert.equal(lookup.mock.callCount(), 0)
 })
 
 test('a mapped web search extends silence to fifteen minutes until it completes', async (t) => {

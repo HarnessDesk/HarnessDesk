@@ -8,6 +8,7 @@ move is real work and is not news to a person weighing an upgrade.
 ## Unreleased
 
 - **See when a running conversation has gone quiet.** Its sidebar row shows a clock, and the conversation says how long it has had no activity. Quiet updates across windows, including Team seats and sidebar search. Choose **Stop** or **Keep waiting** beside the live step.
+- **Quiet follows live helper work and questions.** A helper already at work counts when its parent learns about it. Answered questions and tasks from closed sessions stop affecting when Quiet appears.
 
 - **Attach a screenshot or workspace file to an answer.** Use **Attach** on a card that accepts a typed answer, or paste or drop an image onto it. The files follow your answer in one message. When the running turn cannot take that message, it goes through the queue. If queueing fails, you can restore it from the conversation’s composer.
 - **Deny an approval and say why.** A command, file change or permission request with Deny offers **Deny with a reason…**. The field opens below the request and above the buttons. Enter denies and sends your reason as your next message. An empty field is plain Deny, and Escape cancels.

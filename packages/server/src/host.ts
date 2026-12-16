@@ -1399,6 +1399,8 @@ export class Host {
   constructor(private readonly options: HostOptions) {
     this.#quietRuns = new QuietRuns((key, since) => {
       const { runtime, id } = splitSessionKey(key)
+      if (!this.registry.get(runtime, id) && !this.#sessionIndex.isOwn(runtime, id, true) && !this.#indexTeamOf(runtime, id)) return
+      if (this.#hiddenConsult(key) || this.#consultHeldKeys.has(key) || this.#consultOf(String(runtime), String(id)) !== null) return
       this.#push({ method: 'session/quietChanged', params: { runtime, sessionId: id, quietSince: since ?? null } })
     }, options.quietRunClock)
     this.#recoveryDescriptors = new DescriptorCache(options.transcriptDescriptorBudgetBytes ?? 8 * 1024 * 1024)
@@ -1408,6 +1410,12 @@ export class Host {
     this.registry.onBodyChanged(record => {
       if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record)
       this.#rootsJudge.judge(record)
+    })
+    this.registry.onHandleRetired((record, hadTasks) => {
+      if (this.#disposed) return
+      this.#quietRuns.detach(sessionKey(record.runtime, record.session.id))
+      if (hadTasks) this.#push({ method: 'event',
+        params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: [] } } })
     })
     this.registry.onDeleted(record => {
       this.#transcripts.unbindBase(record.session, record.bodyGeneration)
@@ -5880,6 +5888,7 @@ export class Host {
 
   /** The payload a freshly connected client needs before it can render. */
   syncPayload(): Extract<WireNotification, { method: 'sync' }> {
+    this.#quietRuns.reconcileWake()
     return {
       method: 'sync',
       params: {
@@ -6019,6 +6028,8 @@ export class Host {
   }
 
   async #call<M extends HostMethodName>(method: M, params: HostParams<M>, context = this.#context): Promise<HostResult<M>> {
+    if (method === 'session/read' || method === 'session/list' || method === 'session/index' || method === 'session/search')
+      this.#quietRuns.reconcileWake()
     if (method === 'approval/respond') {
       const addressed = params as HostParams<'approval/respond'>
       if (this.#unfinalizedFor(addressed.runtime, addressed.sessionId)) {
@@ -9679,7 +9690,7 @@ export class Host {
           // Best effort: the conversation is discarded next either way.
           this.#browserTurnStopped(consult.runtime, consult.sessionId)
           this.options.computer?.engine.stop(JSON.stringify([String(consult.runtime), String(consult.sessionId)]))
-          void this.#teamLive(runtimeId(consult.runtime), consult.sessionId).then(live => this.#interruptLive(runtimeId(consult.runtime), live)).catch(() => undefined)
+          void this.#teamLive(runtimeId(consult.runtime), consult.sessionId).then((live) => live.interrupt()).catch(() => undefined)
           reject(signal.reason)
         }
         if (signal.aborted) { stop(); return }
@@ -10071,7 +10082,7 @@ export class Host {
   })
 
   /** A reported child conversation to the conversation that delegated it. */
-  readonly #delegatedBy = new Map<SessionKey, { readonly root: Conversation; readonly firstReporter: SessionKey }>()
+  readonly #delegatedBy = new Map<SessionKey, { readonly runtime: string; readonly sessionId: string }>()
   /** A bounded association was lost, so an otherwise unknown caller is unsafe. */
   readonly #delegationUncertainRuntimes = new Set<string>()
 
@@ -10091,7 +10102,7 @@ export class Host {
       const edge = this.#sessionIndex.conversations.parentOf(id.runtime, id.sessionId)
       if (edge) return { runtime: String(edge.runtime), sessionId: String(edge.sessionId) }
       if (this.registry.get(id.runtime, id.sessionId)) return null
-      return this.#delegatedBy.get(sessionKey(id.runtime, id.sessionId))?.root ?? null
+      return this.#delegatedBy.get(sessionKey(id.runtime, id.sessionId)) ?? null
     },
     registered: (at) => this.registry.get(runtimeId(at.runtime), makeSessionId(at.sessionId)) !== undefined,
     narrowsAny: (runtime) =>
@@ -10598,39 +10609,9 @@ export class Host {
     }
   }
 
-  #quietParent(runtime: RuntimeId, id: SessionId): SessionKey | undefined {
-    const parent = this.#sessionIndex.conversations.parentOf(runtime, id)
-    return parent ? sessionKey(parent.runtime, parent.sessionId) : this.#delegatedBy.get(sessionKey(runtime, id))?.firstReporter
-  }
-
   #noteQuietActivity(runtime: RuntimeId, event: AgentEvent, asksPerson = true): void {
-    const id = event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
-    if (id === undefined) return
-    const owner = sessionKey(runtime, id)
-    let key = owner
-    const parents: SessionKey[] = []
-    const seen = new Set([key])
-    for (let depth = 0; depth < 8; depth++) {
-      const from = splitSessionKey(key)
-      const parent = this.#quietParent(from.runtime, from.id)
-      if (!parent || seen.has(parent)) break
-      key = parent
-      seen.add(key)
-      parents.push(key)
-    }
-    if ((event.type === 'item/started' || event.type === 'item/completed') && event.item.type === 'subagent') {
-      const members = event.item.members.filter(member => {
-        if (!member.sessionId) return true
-        const parent = this.#quietParent(runtime, makeSessionId(member.sessionId))
-        return member.sessionId !== id && (parent === undefined || parent === owner)
-      })
-      if (members.length !== event.item.members.length) {
-        if (!members.length) return
-        event = { ...event, item: { ...event.item, members } }
-      }
-    }
-    const tasks = event.type === 'turn/started' ? this.registry.get(runtime, id)?.tasks : undefined
-    this.#quietRuns.observe(runtime, event, parents, asksPerson, tasks)
+    const record = event.type === 'turn/started' ? this.registry.get(runtime, event.sessionId) : undefined
+    this.#quietRuns.observe(runtime, event, asksPerson, record?.live ? record.tasks : undefined)
   }
 
   #noteDelegation(runtime: RuntimeId, event: AgentEvent): void {
@@ -10676,10 +10657,7 @@ export class Host {
           })
         } catch { this.#consultAuthorityFailed = true }
       }
-      if (root !== null) {
-        const child = sessionKey(runtime, makeSessionId(member.sessionId))
-        this.#delegatedBy.set(child, { root, firstReporter: this.#delegatedBy.get(child)?.firstReporter ?? parentKey })
-      }
+      if (root !== null) this.#delegatedBy.set(sessionKey(runtime, makeSessionId(member.sessionId)), root)
       // The id is the agent's word, and the edge is written down for good and read before anything else. A conversation the
       // desk already holds under that id is its own, with a place nobody here gave it, so only a helper no conversation
       // holds is placed under its parent: the edge is for a conversation not yet announced.
@@ -10729,7 +10707,7 @@ export class Host {
       const key = sessionKey(runtimeId(at.runtime), makeSessionId(at.sessionId))
       if (seen.has(key)) return null
       seen.add(key)
-      const parent = this.#delegatedBy.get(key)?.root
+      const parent = this.#delegatedBy.get(key)
       if (!parent) return this.#delegationUncertainRuntimes.has(runtime) ? null : at
       at = parent
     }
@@ -10748,7 +10726,7 @@ export class Host {
       if (consult !== undefined) return consult
       const cold = this.#coldConsult(key)
       if (cold) return cold.incarnation
-      const parent = this.#delegatedBy.get(key as SessionKey)?.root
+      const parent = this.#delegatedBy.get(key as SessionKey)
       if (!parent) return null
       key = sessionKey(runtimeId(parent.runtime), makeSessionId(parent.sessionId))
     }
@@ -13472,7 +13450,7 @@ export class Host {
       if (this.#consultFamily.has(key)) return null
       const cold = this.#coldConsult(key)
       if (cold) return { ...cold, key }
-      const parent = this.#delegatedBy.get(key as SessionKey)?.root
+      const parent = this.#delegatedBy.get(key as SessionKey)
       if (!parent) return null
       key = sessionKey(runtimeId(parent.runtime), makeSessionId(parent.sessionId))
     }
@@ -15202,9 +15180,8 @@ export class Host {
     // question reaches a human. A matched approval never renders: it is
     // answered here, audited here, and reported as a notice.
     if (event.type === 'approval/requested') {
-      if (this.#declineConsultApproval(runtime, event.approval) ||
-          this.#answerFlowBoardTool(runtime, event.approval) ||
-          this.#answerDeskBrowserTool(runtime, event.approval)) {
+      if (this.#declineConsultApproval(runtime, event.approval)) return
+      if (this.#answerFlowBoardTool(runtime, event.approval) || this.#answerDeskBrowserTool(runtime, event.approval)) {
         this.#noteQuietActivity(runtime, event, false)
         return
       }
@@ -17491,7 +17468,6 @@ export class Host {
         return notification
       }
       case 'session/removed':
-      case 'session/quietChanged':
       case 'session/cache-invalidated': {
         const key = sessionKey(notification.params.runtime, notification.params.sessionId)
         if (notification.method === 'session/removed') {

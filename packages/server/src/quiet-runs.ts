@@ -1,8 +1,13 @@
-import { sessionKey, splitSessionKey, type AgentEvent, type AgentItem, type BackgroundTask, type ItemId, type RuntimeId, type SessionKey, type TurnId } from '@harnessdesk/protocol'
+import {
+  sessionKey, splitSessionKey, type AgentEvent, type AgentItem, type BackgroundTask,
+  type ItemId, type RuntimeId, type SessionKey, type TurnId,
+} from '@harnessdesk/protocol'
 
 const BETWEEN_STEPS_MS = 5 * 60_000
 const DURING_STEP_MS = 15 * 60_000
 const ALARM_LATE_MS = 60_000
+const SESSION_LIMIT = 2000
+const ITEM_LIMIT = 256
 
 export interface QuietRunClock {
   now(): number
@@ -26,49 +31,34 @@ interface Run {
   steps: Set<ItemId>
 }
 
-/** Live work and requests can outlast the turn that first reported them. */
-interface OutlastingWork {
-  children: Set<SessionKey>
-  tasks: Map<SessionKey, Set<ItemId>>
-  approvals: Map<SessionKey, Set<string>>
+interface Activity {
+  run?: Run
+  reportedRunning?: boolean
+  tasks?: Set<ItemId>
+  requests?: Set<string>
 }
-
-const childWorking = (status: string) =>
-  ['pendingInit', 'running', 'active', 'started', 'working'].includes(status)
 
 function recordStep(run: Run, item: AgentItem): void {
   if (item.type !== 'command' && item.type !== 'toolCall' && item.type !== 'subagent' && item.type !== 'webSearch') return
-  if (item.status === 'inProgress') run.steps.add(item.id)
-  else run.steps.delete(item.id)
+  if (item.status !== 'inProgress') run.steps.delete(item.id)
+  else if (run.steps.size < ITEM_LIMIT) run.steps.add(item.id)
 }
 
-function recordChildren(work: OutlastingWork, runtime: RuntimeId, item: AgentItem): void {
-  if (item.type !== 'subagent') return
-  for (const member of item.members) {
-    if (!member.sessionId) continue
-    const key = sessionKey(runtime, member.sessionId)
-    if (member.state == null) continue
-    if (childWorking(member.state)) work.children.add(key)
-    else work.children.delete(key)
+function runningTasks(tasks: readonly BackgroundTask[]): Set<ItemId> | undefined {
+  let items: Set<ItemId> | undefined
+  for (const task of tasks) {
+    if (task.state !== 'running' || (task.kind !== 'command' && task.kind !== 'agent')) continue
+    items ??= new Set()
+    if (task.itemId !== undefined) items.add(task.itemId)
+    if (items.size >= ITEM_LIMIT) break
   }
-}
-
-function recordTasks(work: OutlastingWork, sender: SessionKey, tasks: readonly BackgroundTask[]): void {
-  const running = tasks.filter(task => task.state === 'running' && (task.kind === 'command' || task.kind === 'agent'))
-  if (running.length) work.tasks.set(sender, new Set(running.flatMap(task => task.itemId === undefined ? [] : [task.itemId])))
-  else work.tasks.delete(sender)
-}
-
-function due(run: Run, work: OutlastingWork | undefined): number {
-  if (work?.approvals.size || run.dismissed || run.quietSince !== undefined) return Infinity
-  const inStep = run.steps.size || work?.children.size || work?.tasks.size
-  return run.lastActivity + (inStep ? DURING_STEP_MS : BETWEEN_STEPS_MS)
+  return items
 }
 
 /** The host's in-memory observation of silence during live turns. */
 export class QuietRuns {
-  readonly #runs = new Map<SessionKey, Run>()
-  readonly #work = new Map<SessionKey, OutlastingWork>()
+  readonly #activity = new Map<SessionKey, Activity>()
+  readonly #parents = new Map<SessionKey, SessionKey>()
   #alarm?: { at: number; cancel: () => void }
 
   constructor(
@@ -77,117 +67,135 @@ export class QuietRuns {
   ) {}
 
   since(key: SessionKey): number | undefined {
-    this.#reconcile()
-    return this.#runs.get(key)?.quietSince
+    return this.#activity.get(key)?.run?.quietSince
   }
 
-  observe(runtime: RuntimeId, event: AgentEvent, parents: readonly SessionKey[] = [], asksPerson = true, initialTasks?: readonly BackgroundTask[]): void {
+  /** Before sampling a snapshot, account for a delayed wake without publishing changes. */
+  reconcileWake(): void {
+    const now = this.time.now()
+    if (this.#alarm && now - this.#alarm.at > ALARM_LATE_MS) this.#restartPeriods(now)
+  }
+
+  observe(runtime: RuntimeId, event: AgentEvent, asksPerson = true, initialTasks?: readonly BackgroundTask[]): void {
     const id = event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : undefined
     if (id === undefined) return
     const key = sessionKey(runtime, id)
-    this.#reconcile(true)
-    this.#observe(key, key, runtime, event, asksPerson, initialTasks)
-    for (const parent of parents) this.#observe(parent, key, runtime, event, asksPerson)
-    this.#schedule()
-  }
-
-  #observe(owner: SessionKey, sender: SessionKey, runtime: RuntimeId, event: AgentEvent, asksPerson: boolean, initialTasks?: readonly BackgroundTask[]): void {
-    const run = this.#runs.get(owner)
-    const isChild = owner !== sender
-    const work = this.#work.get(owner) ?? { children: new Set(), tasks: new Map(), approvals: new Map() }
-    if (event.type === 'turn/started' && !isChild) {
-      if (event.turn.status !== 'inProgress' || run?.turn === event.turn.id) return
-      if (run) this.end(owner)
-      const next = { turn: event.turn.id, lastActivity: this.time.now(), dismissed: false, steps: new Set<ItemId>() }
-      for (const item of event.turn.items) {
-        recordStep(next, item)
-        recordChildren(work, runtime, item)
-      }
-      if (initialTasks) recordTasks(work, sender, initialTasks)
-      this.#keepWork(owner, work)
-      this.#runs.set(owner, next)
-      return
-    }
-    const current = !isChild && run && (!('turnId' in event) || event.turnId === run.turn)
+    this.reconcileWake()
+    const activity = this.#activity.get(key) ?? {}
+    const run = activity.run
+    const current = !('turnId' in event) || event.turnId === run?.turn
+    let renewSelf = true
     switch (event.type) {
-      case 'turn/started':
-        if (event.turn.status !== 'inProgress') return
-        work.children.add(sender)
-        break
-      case 'turn/completed':
-        if (!isChild) {
-          if (event.turn.id === run?.turn) this.end(owner)
-          return
+      case 'turn/started': {
+        if (event.turn.status !== 'inProgress' || run?.turn === event.turn.id) return
+        this.#finish(key, activity)
+        const next = { turn: event.turn.id, lastActivity: this.time.now(), dismissed: false, steps: new Set<ItemId>() }
+        for (const item of event.turn.items) {
+          if (this.#recordDelegation(runtime, key, item)) recordStep(next, item)
         }
-        work.children.delete(sender)
+        activity.run = next
+        if (initialTasks) activity.tasks = runningTasks(initialTasks)
+        break
+      }
+      case 'turn/completed':
+        if (run && run.turn !== event.turn.id) return
+        this.#finish(key, activity)
         break
       case 'session/closed':
       case 'session/detached':
-        work.children.delete(sender)
-        work.tasks.delete(sender)
-        work.approvals.delete(sender)
-        if (!isChild) {
-          this.#keepWork(owner, work)
-          this.end(owner)
-          return
-        }
-        break
+        this.detach(key)
+        return
       case 'session/status':
         if (event.status.type !== 'idle' && event.status.type !== 'error') return
-        if (!isChild) { this.end(owner); return }
-        work.children.delete(sender)
-        this.#keepWork(owner, work)
+        this.#finish(key, activity)
+        this.#keep(key, activity)
+        this.#schedule()
         return
       case 'item/started':
       case 'item/completed':
         if (event.item.type === 'notice' || event.item.type === 'userMessage') return
-        if (current) recordStep(run, event.item)
-        if (event.item.type === 'subagent') recordChildren(work, runtime, event.item)
-        else if (!current && !isChild && !work.tasks.get(sender)?.has(event.item.id)) return
+        if (!this.#recordDelegation(runtime, key, event.item)) return
+        if (run && current) recordStep(run, event.item)
+        renewSelf = !!(run && current) || event.item.type === 'subagent' || !!activity.tasks?.has(event.item.id)
         break
-      case 'approval/requested': {
+      case 'approval/requested':
         if (asksPerson) {
-          const waiting = work.approvals.get(sender) ?? new Set<string>()
-          waiting.add(event.approval.id)
-          work.approvals.set(sender, waiting)
+          const requests = activity.requests ??= new Set()
+          if (requests.size < ITEM_LIMIT) requests.add(event.approval.id)
         }
         break
-      }
-      case 'approval/resolved': {
-        const waiting = work.approvals.get(sender)
-        waiting?.delete(event.approvalId)
-        if (waiting?.size === 0) work.approvals.delete(sender)
+      case 'approval/resolved':
+        activity.requests?.delete(event.approvalId)
         break
-      }
       case 'session/tasks':
-        recordTasks(work, sender, event.tasks)
+        activity.tasks = runningTasks(event.tasks)
         break
       case 'item/delta':
-        if (!current && !isChild && !work.tasks.get(sender)?.has(event.itemId)) return
+        renewSelf = !!(run && current) || !!activity.tasks?.has(event.itemId)
         break
       case 'turn/plan':
       case 'turn/diff':
-        if (!current && !isChild) return
+        renewSelf = !!(run && current)
         break
       case 'usage/updated':
         break
       default:
         return
     }
-    this.#keepWork(owner, work)
-    if (!run) return
-    run.lastActivity = this.time.now()
-    run.dismissed = false
-    this.#publish(owner, run, undefined)
+    this.#keep(key, activity)
+    this.#renew(renewSelf ? key : this.#parents.get(key))
+    this.#schedule()
   }
 
-  #keepWork(owner: SessionKey, work: OutlastingWork): void {
-    if (work.children.size || work.tasks.size || work.approvals.size) this.#work.set(owner, work)
-    else this.#work.delete(owner)
+  #recordDelegation(runtime: RuntimeId, parent: SessionKey, item: AgentItem): boolean {
+    if (item.type !== 'subagent') return true
+    let relevant = item.members.length === 0
+    for (const member of item.members) {
+      if (!member.sessionId) { relevant = true; continue }
+      const child = sessionKey(runtime, member.sessionId)
+      const owner = this.#parents.get(child)
+      if (owner === undefined) {
+        if (this.#parents.size >= SESSION_LIMIT) continue
+        let ancestor: SessionKey | undefined = parent
+        while (ancestor !== undefined && ancestor !== child) ancestor = this.#parents.get(ancestor)
+        if (ancestor === child) continue
+        this.#parents.set(child, parent)
+      } else if (owner !== parent) continue
+      relevant = true
+      if (member.state == null) continue
+      const activity = this.#activity.get(child) ?? {}
+      activity.reportedRunning = ['pendingInit', 'running', 'active', 'started', 'working'].includes(member.state)
+      this.#keep(child, activity)
+    }
+    return relevant
+  }
+
+  #keep(key: SessionKey, activity: Activity): void {
+    if (!activity.run && !activity.tasks && !activity.requests?.size && !activity.reportedRunning) {
+      this.#activity.delete(key)
+      return
+    }
+    if (!this.#activity.has(key) && this.#activity.size >= SESSION_LIMIT) {
+      const [oldest, discarded] = this.#activity.entries().next().value!
+      this.#activity.delete(oldest)
+      this.#finish(oldest, discarded)
+    }
+    this.#activity.set(key, activity)
+  }
+
+  #renew(key: SessionKey | undefined): void {
+    const now = this.time.now()
+    for (; key !== undefined; key = this.#parents.get(key)) {
+      const run = this.#activity.get(key)?.run
+      if (!run) continue
+      run.lastActivity = now
+      run.dismissed = false
+      this.#publish(key, run, undefined)
+    }
   }
 
   keepWaiting(key: SessionKey, since: number): void {
-    const run = this.#runs.get(key)
+    const run = this.#activity.get(key)?.run
     if (!run || run.quietSince !== since) return
     run.dismissed = true
     this.#publish(key, run, undefined)
@@ -196,29 +204,50 @@ export class QuietRuns {
 
   /** Capture the turn before the interrupt; a late acknowledgement must not clear its successor. */
   stopped(key: SessionKey): () => void {
-    const run = this.#runs.get(key)
-    return () => { if (this.#runs.get(key) === run) this.end(key) }
+    const run = this.#activity.get(key)?.run
+    return () => {
+      const activity = this.#activity.get(key)
+      if (!activity || !run || activity.run !== run) return
+      this.reconcileWake()
+      this.#finish(key, activity)
+      this.#keep(key, activity)
+      this.#schedule()
+    }
+  }
+
+  detach(key: SessionKey): void {
+    const activity = this.#activity.get(key)
+    const parent = this.#parents.get(key)
+    if (!activity && parent === undefined) return
+    this.reconcileWake()
+    this.#activity.delete(key)
+    this.#parents.delete(key)
+    if (activity) this.#finish(key, activity)
+    this.#renew(parent)
+    this.#schedule()
   }
 
   runtimeExited(runtime: RuntimeId): void {
-    for (const key of this.#work.keys()) if (splitSessionKey(key).runtime === runtime) this.#work.delete(key)
-    for (const key of this.#runs.keys()) if (splitSessionKey(key).runtime === runtime) this.end(key)
+    for (const key of this.#parents.keys()) if (splitSessionKey(key).runtime === runtime) this.#parents.delete(key)
+    for (const [key, activity] of this.#activity) {
+      if (splitSessionKey(key).runtime !== runtime) continue
+      this.#activity.delete(key)
+      this.#finish(key, activity)
+    }
+    this.#schedule()
   }
 
   dispose(): void {
-    this.#runs.clear()
-    this.#work.clear()
-    this.#alarm?.cancel()
-    this.#alarm = undefined
+    this.#activity.clear()
+    this.#parents.clear()
+    this.#clearAlarm()
   }
 
-  end(key: SessionKey): void {
-    const run = this.#runs.get(key)
-    if (!run) return
-    this.#reconcile(true)
-    this.#runs.delete(key)
-    this.#publish(key, run, undefined)
-    this.#schedule()
+  #finish(key: SessionKey, activity: Activity): void {
+    const run = activity.run
+    delete activity.run
+    delete activity.reportedRunning
+    if (run) this.#publish(key, run, undefined)
   }
 
   #publish(key: SessionKey, run: Run, since: number | undefined): void {
@@ -227,34 +256,54 @@ export class QuietRuns {
     this.changed(key, since)
   }
 
-  #schedule(): void {
-    let at = Infinity
-    for (const [key, run] of this.#runs) at = Math.min(at, due(run, this.#work.get(key)))
-    if (at === this.#alarm?.at) return
+  *#deadlines(): IterableIterator<[SessionKey, Run, number]> {
+    // Walk each helper's live facts up to its parents. Only the deadline
+    // calculation carries these facts across sessions.
+    const working = new Set<SessionKey>()
+    const waiting = new Set<SessionKey>()
+    for (const [key, activity] of this.#activity) {
+      if (activity.requests?.size) {
+        for (let owner: SessionKey | undefined = key; owner !== undefined && !waiting.has(owner); owner = this.#parents.get(owner))
+          waiting.add(owner)
+      }
+      if (activity.run || activity.tasks || activity.reportedRunning) {
+        for (let owner = this.#parents.get(key); owner !== undefined && !working.has(owner); owner = this.#parents.get(owner))
+          working.add(owner)
+      }
+    }
+    for (const [key, { run, tasks }] of this.#activity) {
+      if (!run || run.dismissed || run.quietSince !== undefined || waiting.has(key)) continue
+      const inStep = run.steps.size || tasks || working.has(key)
+      yield [key, run, run.lastActivity + (inStep ? DURING_STEP_MS : BETWEEN_STEPS_MS)]
+    }
+  }
+
+  #clearAlarm(): void {
     this.#alarm?.cancel()
     this.#alarm = undefined
+  }
+
+  #schedule(): void {
+    let at = Infinity
+    for (const [, , due] of this.#deadlines()) at = Math.min(at, due)
+    if (at < Infinity && this.#alarm && this.#alarm.at <= at) return
+    this.#clearAlarm()
     if (at === Infinity) return
     this.#alarm = { at, cancel: this.time.schedule(Math.max(0, at - this.time.now()), () => {
-      if (this.time.now() < at) {
-        this.#alarm = undefined
+      this.#alarm = undefined
+      const now = this.time.now()
+      if (now - at > ALARM_LATE_MS) this.#restartPeriods(now)
+      else {
+        for (const [key, run, due] of this.#deadlines()) if (due <= now) this.#publish(key, run, run.lastActivity)
         this.#schedule()
-      } else this.#reconcile()
+      }
     }) }
   }
 
-  #reconcile(lateOnly = false): void {
-    const alarm = this.#alarm
-    if (!alarm) return
-    const now = this.time.now()
-    if (now < alarm.at) return
-    const late = now - alarm.at > ALARM_LATE_MS
-    if (lateOnly && !late) return
-    alarm.cancel()
-    this.#alarm = undefined
-    for (const [key, run] of this.#runs) {
-      if (late) {
-        if (run.quietSince === undefined) run.lastActivity = now
-      } else if (due(run, this.#work.get(key)) <= now) this.#publish(key, run, run.lastActivity)
+  #restartPeriods(now: number): void {
+    this.#clearAlarm()
+    for (const { run } of this.#activity.values()) {
+      if (run && run.quietSince === undefined) run.lastActivity = now
     }
     this.#schedule()
   }

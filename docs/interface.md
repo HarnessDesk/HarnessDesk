@@ -1122,8 +1122,9 @@ Customize batch-install previews count runtime targets for both skills and MCP s
 
 During a turn, **No activity for 12 min.** can appear beside the live step
 after five minutes of silence, or after fifteen minutes while a command, tool
-or helper is running. An approval or question pauses the clock until it is
-answered. **Stop** uses the conversation's usual Stop action. **Keep waiting**
+or helper is running. An approval or question from the conversation or its
+helpers pauses the clock until it is answered or withdrawn.
+**Stop** uses the conversation's usual Stop action. **Keep waiting**
 clears the quiet mark in every window, including for Team seats, until new
 activity and another full quiet period. If sleep delays the activity timer by
 more than a minute, conversations still waiting for a quiet mark get a fresh

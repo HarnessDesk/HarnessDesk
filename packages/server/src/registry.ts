@@ -328,12 +328,14 @@ export class SessionRegistry {
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
+  #handleRetired: ((record: SessionRecord, hadTasks: boolean) => void) | undefined
   #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
+  onHandleRetired(listener: (record: SessionRecord, hadTasks: boolean) => void): void { this.#handleRetired = listener }
   onLiveChanged(listener: (previous: AgentSession | null, next: AgentSession | null) => void): void {
     this.#liveChanged = listener
   }
@@ -491,8 +493,14 @@ export class SessionRegistry {
         if (next && changed) liveAttaches++
         heldLive = next
         if (next) heldCacheClosed = false
+        const retired = changed && previous !== null
+        const hadTasks = heldTasks.length > 0
+        if (retired) heldTasks = []
         bodyRevision++
-        if (changed && registry.get(record.runtime, record.session.id) === record) registry.#liveChanged?.(previous, next)
+        if (changed && registry.get(record.runtime, record.session.id) === record) {
+          registry.#liveChanged?.(previous, next)
+          if (retired) registry.#handleRetired?.(record, hadTasks)
+        }
         registry.#bodyChanged?.(record)
       },
       get liveAttaches() { return liveAttaches },

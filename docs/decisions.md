@@ -20,12 +20,14 @@ and waits longer while a command, tool or helper runs. An answer starts a
 fresh period. Keep waiting dismisses the current period in every window, and
 new activity starts the next one. A finished turn clears the observation.
 
-Live tasks, helpers and unanswered requests carry into the next turn. Quiet
-changes travel directly to the windows that display sessions, including Team
-seats and search results. The shared timer treats a delay of more than a minute
-beyond its deadline as a pause in observation. A read uses the same rule before
-returning the fact, so a window opening after wake can start a fresh period
-even before the timer callback runs.
+Each session holds its own live work and unanswered requests. A helper's first
+observed parent owns its activity until the helper detaches or the runtime
+exits. Still-live work carries into the next turn. Retiring a session handle
+clears its tasks. Quiet changes travel directly to windows for listed sessions
+and Team seats. An earlier shared wakeup stays armed as updates move the
+deadline later. A delay of more than a minute beyond the wakeup restarts
+pending periods. The host checks for that delay before sampling a snapshot,
+and an ordinary due transition is published by the timer.
 
 ---
 
