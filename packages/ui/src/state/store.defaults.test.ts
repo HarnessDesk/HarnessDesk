@@ -938,3 +938,32 @@ describe('a permission level picked in a conversation (blind test round 23)', ()
     expect(draftCarriedOf({ ...store.getSnapshot(), workspace: projects[0]!, draftOptions: [ranked], draftValues: { approvals: 'on-request' } })).toBeNull()
   })
 })
+
+it('keeps the model an agent answers for a project, and has it before the next answer', async () => {
+  let saved: Record<string, unknown> = {}
+  const open = () => {
+    const store = new AppStore('ws://localhost:0/')
+    const workspace = { path: '/project-a', name: 'project-a', lastOpenedAt: 0 }
+    Object.assign(store.getSnapshot(), { activeRuntime: runtime, workspace, workspaces: [workspace] })
+    vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { patch?: Record<string, unknown> }) => {
+      if (method === 'runtime/sessionDefaults') return [{ ...declared[0]!, currentValue: 'current' }]
+      if (method === 'app/state/get') return saved
+      if (method === 'app/state/set') saved = { ...saved, ...params.patch }
+      return null
+    }) as never)
+    return store
+  }
+  const store = open()
+  await store.newSessionDefaultsFor(runtime)
+  const kept = { [runtime]: { '/project-a': { option: 'model', id: 'current', label: 'Current model' } } }
+  expect(store.getSnapshot().lastModels).toEqual(kept)
+
+  // An answer for another folder is not this project's.
+  await store.newSessionDefaultsFor(runtime, '/elsewhere')
+  expect(store.getSnapshot().lastModels).toEqual(kept)
+
+  const reloaded = open()
+  await reloaded.loadPreferences()
+  expect(reloaded.getSnapshot().lastModels).toEqual(kept)
+  expect(reloaded.getSnapshot().draftOptions).toBeNull()
+})

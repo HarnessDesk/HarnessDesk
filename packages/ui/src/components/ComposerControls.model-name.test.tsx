@@ -52,7 +52,7 @@ const model = (currentValue: string): ConfigOption => ({
   ],
 })
 
-const render = (options: ConfigOption[] | null): void => {
+const render = (options: ConfigOption[] | null, over: Partial<AppSnapshot> = {}): void => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -61,6 +61,7 @@ const render = (options: ConfigOption[] | null): void => {
     draftOptions: options,
     models: catalog,
     health: { state: 'ready' },
+    ...over,
   } as unknown as AppSnapshot
   const store = {
     subscribe: () => () => {},
@@ -127,4 +128,24 @@ it('never names one model while waiting and another once the agent answers', () 
   expect(loaded).toContain('Opus 5.5')
   expect(waiting).not.toContain('Sonnet 5.5')
   expect(waiting).not.toContain('Opus 5.5')
+})
+
+/** A draft that read "Model" until the agent answered hid what Send would start on (blind test, 2026-12-15). */
+it('names what the agent last answered for this project while its list is read', () => {
+  const workspace = { path: '/project-a', name: 'project-a', lastOpenedAt: 0 } as unknown as AppSnapshot['workspace']
+  const other = { ...workspace!, path: '/project-b', name: 'project-b' }
+  const workspaces = [workspace!, other]
+  const lastModels = { alpha: { '/project-a': { option: 'model', id: 'opus', label: 'Opus 5.5' } } }
+  render(null, { workspace, workspaces, lastModels })
+  expect(trigger().textContent).toContain('Opus 5.5')
+
+  // Another project's answer is not this one's.
+  render(null, { workspace: other, workspaces, lastModels })
+  expect(trigger().textContent).toContain('Model')
+
+  // A pick saved since is what the conversation starts on.
+  render(null, { workspace, workspaces, lastModels, draftValues: { model: 'haiku' } })
+  expect(trigger().textContent).toContain('Haiku 4.5')
+  render(null, { workspace, workspaces, lastModels, draftValues: { model: 'unlisted' } })
+  expect(trigger().textContent).not.toContain('Opus 5.5')
 })

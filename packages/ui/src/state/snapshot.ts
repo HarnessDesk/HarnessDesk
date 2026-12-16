@@ -437,6 +437,8 @@ export interface AppSnapshot {
   readonly draftApprovals: import('../lib/folder-approvals').HostApprovals | null
   /** Permission levels kept per agent and project from a conversation (`lib/carried-levels`). */
   readonly carriedLevels: import('../lib/carried-levels').CarriedLevels
+  /** The model each agent last said a project's new conversation starts on (`lib/last-models`). */
+  readonly lastModels: import('../lib/last-models').LastModels
   /**
    * The kept levels the draft's controls show and the next conversation from
    * the composer starts on, or null. Derived on every change (`draftCarriedOf`).
@@ -1090,6 +1092,7 @@ const EMPTY: AppSnapshot = {
   draftApprovalsPick: null,
   draftApprovals: null,
   carriedLevels: {},
+  lastModels: {},
   draftCarried: null,
   teamsPrefs: { hidden: {} },
   hiddenModels: {},

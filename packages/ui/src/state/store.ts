@@ -10,6 +10,7 @@ import { newSessionRootOf } from '../lib/projects'
 import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
+import { readLastModels, startingModel, withLastModel } from '../lib/last-models'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
@@ -10128,8 +10129,22 @@ export class AppStore {
         throw new Error(`The runtime did not accept its recommended ${findOption(options, id)?.label ?? id}. Choose a default in Settings and try again.`)
       }
     }
+    this.#rememberStartingModel(runtime, cwd, options)
     await this.#rememberDraftDefaults(runtime, asked, options)
     return options
+  }
+
+  /** Keeps the model an answer names for the window's project, so the next draft there can say it before the agent does. */
+  #rememberStartingModel(runtime: RuntimeId, cwd: string | null | undefined, options: readonly ConfigOption[]): void {
+    const model = startingModel(options)
+    // An answer read for another folder than the draft's own says nothing about this one.
+    if (!model || !cwd || cwd !== draftStartFolder(this.#snapshot)) return
+    const project = draftApprovalsProject(this.#snapshot)
+    if (!project) return
+    const lastModels = withLastModel(this.#snapshot.lastModels, runtime, project, model)
+    if (lastModels === this.#snapshot.lastModels) return
+    this.#patch({ lastModels })
+    void this.#writePreference({ lastModels }, 'The model this project starts on', false)
   }
 
   /** Recovery menus may show declarations even when applying recommendations fails.
@@ -10260,6 +10275,7 @@ export class AppStore {
       }
       const refused = findOption(options, id)
       if (refused?.disabled && !(id in values)) this.resultNotice('info', refused.disabled)
+      this.#rememberStartingModel(runtime, params.cwd, options)
       await this.#rememberDraftDefaults(runtime, asked, options, id)
       return options
     } catch (error) {
@@ -10992,6 +11008,7 @@ export class AppStore {
         this.#showApprovals()
       }
       if ('carriedLevels' in preferences) this.#patch({ carriedLevels: readCarriedLevels(preferences['carriedLevels']) })
+      if ('lastModels' in preferences) this.#patch({ lastModels: readLastModels(preferences['lastModels']) })
       const localFolders = preferences['localDraftFolders']
       if (Array.isArray(localFolders)) {
         this.#localDraftFolders = new Set(localFolders.filter((path): path is string => typeof path === 'string'))
