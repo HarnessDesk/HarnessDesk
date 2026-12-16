@@ -1768,6 +1768,9 @@ Escape, Tab or a click outside leave it on the picker.
   typed in the field are text. If the refusal does not go through, no message is
   sent; if the message cannot be queued it waits to be restored from the
   composer. Cards on the phone and in Lead are unchanged.
+  Some agents word the refusal itself that way ("No, and tell me what to do
+  differently"). The adapter marks it (`wantsReason`), and the card then opens
+  the same field for it and offers no second button.
 - The composer floats over the transcript with a gradient scrim; the first and
   last lines stay readable at either end of the scroll.
 - **A conversation that cannot be read returns its pane to a fresh draft.**

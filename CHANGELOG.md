@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.
 - **Closing New Team keeps what you typed.** Closing the dialog without starting threw the task away; it is there when you open it again, and cancelling a race gives the composer its draft back.
 - **New Team says what would start, and what would not.** The choices a step passed over were drawn as a card inside a card; they now sit under their step, marked **Not used**.
 - **Saving a Flow changes only the lines you changed.** Changing one seat re-quoted names, reordered the file and dropped its comments. The order, quoting and comments you wrote now stay.

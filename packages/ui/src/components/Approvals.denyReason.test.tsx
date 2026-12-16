@@ -275,3 +275,39 @@ it('brings the reason back with a request that left the screen and returned, and
   show([]); show([entry])
   expect(field()).toBeNull()
 })
+
+const promises = {
+  ...command,
+  id: 'ask-3',
+  options: [
+    { id: 'yes', label: 'Yes, proceed', intent: 'approve' },
+    { id: 'never', label: "No, and don't ask again", intent: 'deny' },
+    { id: 'no', label: 'No, and tell the agent what to do differently', intent: 'deny', wantsReason: true },
+  ],
+} as unknown as Approval
+const choice = (label: string): HTMLButtonElement =>
+  [...container.querySelectorAll('button')].find(button => button.textContent?.includes(label))!
+
+it('asks for the words a refusal promises to take, and sends them with it', async () => {
+  const store = mount(promises)
+  // One way to say why, not two.
+  expect(reasonButton()).toBeUndefined()
+  act(() => choice('tell the agent').click())
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  expect(field()?.placeholder).toBe('What should it do instead?')
+  type('run only the unit tests')
+  await act(async () => choice('tell the agent').click())
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-3', DENY)
+  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: run only the unit tests' }], KEY)
+})
+
+it('leaves the other refusals as they are, and takes the promised one without words', async () => {
+  const store = mount(promises)
+  await act(async () => choice("don't ask again").click())
+  expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-3', { type: 'option', optionId: 'never' })
+  expect(field()).toBeNull()
+  act(() => choice('tell the agent').click())
+  await key('Enter')
+  expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-3', DENY)
+  expect(store.queue).not.toHaveBeenCalled()
+})

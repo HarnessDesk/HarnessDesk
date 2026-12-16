@@ -5880,6 +5880,13 @@ export const permissionChoiceLabel = (option: { readonly name: string; readonly 
 }
 
 /**
+ * A refusal that promises to take words. ACP has no field for them and no kind that says so — the option id is the
+ * plain `reject-once` — so the agent's own name for the choice is the only place it is said.
+ */
+export const refusalWantsReason = (option: { readonly name: string; readonly kind: string }): boolean =>
+  (option.kind === 'reject_once' || option.kind === 'reject_always') && /\btell\b.*\b(?:differently|instead|why)\b/i.test(option.name)
+
+/**
  * A skill's shell command, as the bridge's PreSkillShellCommand hook claims
  * it. Trusted only from a bridge HarnessDesk ships, which strips the same
  * claim from every request it relays; the title never confers it.
@@ -7694,6 +7701,7 @@ class AcpSession implements AgentSession {
           id: option.optionId,
           once: option.kind === 'reject_once' || option.kind === 'allow_once',
           label: permissionChoiceLabel(option),
+          ...(refusalWantsReason(option) ? { wantsReason: true as const } : {}),
           ...(geminiGrant ? { description: geminiGrant.description, grant: geminiGrant.grant } : {}),
           intent:
             option.kind === 'allow_once'
