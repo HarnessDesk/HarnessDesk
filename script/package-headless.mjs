@@ -51,18 +51,25 @@ if [ "$platform" != "$(cat "$archive/target")" ]; then
   echo "Install the $platform host archive on this machine." >&2
   exit 69
 fi
-if ! command -v node >/dev/null 2>&1; then
-  echo "HarnessDesk host requires Node.js 22.19 or later on PATH." >&2
+# An SSH command often misses the PATH a version manager sets in an interactive
+# shell, so the installer records the Node it ran with.
+node=
+if [ -f "$archive/node-path" ]; then node=$(cat "$archive/node-path"); fi
+if [ ! -x "$node" ]; then node=$(command -v node || true); fi
+if [ -z "$node" ]; then
+  echo "HarnessDesk host requires Node.js 22.19 or later. Install it, then run install.sh again." >&2
   exit 69
 fi
-exec node "$archive/dist/src/bin.js" "$@"
+exec "$node" "$archive/dist/src/bin.js" "$@"
 `
 
 const install = `#!/bin/sh
 set -eu
 archive=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 launcher=$archive/bin/harnessdesk-host
+rm -f "$archive/node-path"
 "$launcher" --help >/dev/null
+node -p process.execPath > "$archive/node-path"
 mkdir -p "$HOME/.local/bin"
 link=$HOME/.local/bin/harnessdesk-host
 if [ -L "$link" ] && [ "$(readlink "$link")" = "$launcher" ]; then
@@ -118,6 +125,12 @@ export const stageHeadless = async ({ root, destination, version, target }) => {
   if (await stat(license).then(file => file.isFile(), () => false)) await cp(license, join(destination, 'LICENSE'))
 }
 
+/** macOS tar otherwise stores extended attributes that make Linux tar warn once per file. */
+export const archiveArgs = (file, directory) => [
+  ...(process.platform === 'darwin' ? ['--no-xattrs', '--no-mac-metadata'] : []),
+  '-czf', file, '-C', directory, 'harnessdesk-host',
+]
+
 const run = (command, args) => {
   const result = spawnSync(command, args, { cwd: repository, stdio: 'inherit' })
   if (result.error) throw result.error
@@ -139,7 +152,7 @@ const main = async () => {
     const partial = join(output, `.${basename(filename)}.${process.pid}.tmp`)
     try {
       await stageHeadless({ root: repository, destination: join(temp, 'harnessdesk-host'), version, target })
-      run('tar', ['-czf', partial, '-C', temp, 'harnessdesk-host'])
+      run('tar', archiveArgs(partial, temp))
       await rename(partial, filename)
       process.stdout.write(filename + '\n')
     } finally {

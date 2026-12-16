@@ -14,8 +14,10 @@ node script/package-headless.mjs --output /tmp/harnessdesk-host-archives
 
 Choose **linux-x64** for Linux on x86-64, **linux-arm64** for Linux on ARM64,
 or **darwin-arm64** for a Mac with Apple silicon. The target needs Node.js
-22.19 or later on the SSH command's PATH, Git for Git work, and any agent you
-want to use installed and configured there.
+22.19 or later, Git for Git work, and any agent you want to use installed and
+configured there. The installer records the Node it runs with, so a Node from a
+version manager works too. Run `install.sh` again after you remove or replace
+that Node.
 
 Copy the matching archive to the target. On that machine, extract it in a
 directory where you plan to keep it and install its launcher.
