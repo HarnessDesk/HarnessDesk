@@ -90,9 +90,10 @@ export const conversationRows = (
     if (seen.has(lineage.conversationId)) return []
     seen.add(lineage.conversationId)
     const root = byKey.get(segmentKey(first)) ?? row
-    const active = byKey.get(segmentKey(last)) ?? row
+    const latest = byKey.get(segmentKey(last))
+    const active = latest ?? row
     return [{ ...root, id: first.sessionId, runtime: first.runtime, conversation: lineage,
-      updatedAt: Math.max(root.updatedAt, active.updatedAt), status: active.status,
+      updatedAt: Math.max(root.updatedAt, active.updatedAt), status: active.status, quietSince: latest?.quietSince,
       lastCompletedAt: active.lastCompletedAt ?? root.lastCompletedAt, lastOpenedAt: active.lastOpenedAt ?? root.lastOpenedAt }]
   })
 }

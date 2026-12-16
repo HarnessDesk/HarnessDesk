@@ -119,9 +119,9 @@ export class AdjacentReadChanges {
   unseen = false
   coverage: TranscriptWatermark | null = null
   coverageInvalid = false
-  /** Index notifications own only their applied title/archive metadata. */
+  /** Index notifications own the metadata they applied to the open conversation. */
   observeIndex(before: Session, after: Session): void {
-    for (const key of ['title', 'archived']) {
+    for (const key of ['title', 'archived', 'quietSince']) {
       const first = field(before, key), last = field(after, key)
       if (same(first, last)) continue
       this.indexFields.set(key, this.update(this.indexFields.get(key), first, last))

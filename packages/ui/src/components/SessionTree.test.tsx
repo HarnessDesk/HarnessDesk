@@ -9,6 +9,7 @@ import {
   sessionId,
   sessionKey,
   wrapContext,
+  type ConversationLineage,
   type RuntimeInfo,
   type GoalView,
   type FlowExecution,
@@ -571,6 +572,7 @@ const treeWith = (
   goals: ReadonlyMap<string, GoalView> = new Map(),
   /** Extra store methods a test needs answered — `RoomOrigin`'s `triggerGoal`, say. */
   storeOverrides: Partial<AppStore> = {},
+  now = 3,
 ): { container: HTMLElement; store: AppStore; update: (patch: Partial<AppSnapshot>) => void } => {
   let snapshot = {
     ...emptySnapshot(),
@@ -604,7 +606,7 @@ const treeWith = (
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <SessionTree now={3} />
+        <SessionTree now={now} />
       </StoreProvider>,
     )
   })
@@ -3616,4 +3618,28 @@ it('offers Mark as unread only on a conversation that finished a turn and is not
   act(() => menu.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Mark as unread'))!.click())
   expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'seen' })
+})
+
+it('shows a neutral quiet mark on the original row, below waiting, failed and folder gone', () => {
+  const first = summary({ id: 'first', runtime: runtimeId('fixture') })
+  const last = summary({ id: 'last', runtime: runtimeId('second-fixture'), status: { type: 'active' }, quietSince: 1 })
+  const rootKey = sessionKey(first.runtime, first.id), activeKey = sessionKey(last.runtime, last.id)
+  const lineage = { conversationId: 'linked', segments: [{ runtime: first.runtime, sessionId: first.id }, { runtime: last.runtime, sessionId: last.id }] } as ConversationLineage
+  const view = treeWith([], [first, last], [], { pinnedSessions: [rootKey] }, undefined, null, new Map(), {}, 12 * 60_000 + 1)
+  view.update({ conversationLineages: new Map([[rootKey, lineage], [activeKey, lineage]]) })
+  const byKey = (key: string) => [...view.container.querySelectorAll<HTMLElement>('[data-session-key]')]
+    .find(row => row.dataset.sessionKey === key)
+  const mark = () => byKey(rootKey)?.querySelector('[data-left-mark]')
+  expect(mark()?.getAttribute('aria-label')).toBe('Quiet')
+  expect(mark()?.getAttribute('title')).toBe('No activity for 12 min. It may still be working. Open it to check.')
+  expect(byKey(rootKey)?.querySelector('button')?.title).toContain('No activity for 12 min.')
+  expect(byKey(activeKey)).toBeUndefined()
+  expect(view.container.querySelector('[aria-label="Needs you"]')).toBeNull()
+
+  view.update({ history: [first, { ...last, status: { type: 'error' } }] })
+  expect(mark()?.getAttribute('aria-label')).toBe('Failed')
+  view.update({ history: [first, last], foldersGone: new Map([[first.cwd, 'Folder no longer exists.']]) })
+  expect(mark()?.getAttribute('aria-label')).toContain('Folder no longer exists.')
+  view.update({ queues: new Map([[activeKey, { status: 'paused', messages: [] }]]) })
+  expect(mark()?.getAttribute('aria-label')).toBe('Needs you')
 })

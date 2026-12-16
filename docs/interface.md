@@ -593,7 +593,12 @@ conversation history all remain in the same sidebar column.
 Running or Thinking — and shows a spinner. Needs you and
 an error take priority over the spinner; branch, worktree and pin facts stay on hover. A conversation waiting for an approval,
 a held queue or an answer says **Needs you** beside its own title. Neither state
-moves it into a separate band. Stored conversations say when they last ran on
+moves it into a separate band. A running conversation that has been quiet
+shows a still clock. Its hover says how long it has had no activity and that
+it may still be working. A request waiting for you, a failure or a missing
+folder takes priority. The quiet mark is left out of the Needs you count and
+shortcut. A conversation that changed agents keeps its original row and shows
+the newest agent's activity. Stored conversations say when they last ran on
 hover instead. Unread loose-conversation output stays in the Inbox.
 
 **Teams and their Seats.** Each active Team, and each finished Team until it is
@@ -1114,6 +1119,13 @@ the host limits completed rescans to once a minute.
 Ordinary conversation actions, file approvals, task tooltips and system notification
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
+
+During a turn, **No activity for 12 min.** can appear beside the live step
+after five minutes of silence, or after fifteen minutes while a command, tool
+or helper is running. An approval or question pauses the clock until it is
+answered. **Stop** uses the conversation's usual Stop action. **Keep waiting**
+clears the quiet mark in every window until new activity and another full
+quiet period. The desk leaves the turn running until you choose to stop it.
 
 A table in a reply carries the same small copy button a code block has, titled
 **Copy table**, aligned with the table’s right edge. The button stays in view

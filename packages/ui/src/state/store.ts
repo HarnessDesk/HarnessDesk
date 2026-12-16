@@ -3509,6 +3509,12 @@ export class AppStore {
       .catch(error => { this.#markedUnread.delete(target); this.resultNotice('error', describe(error)) })
   }
 
+  keepWaiting(key: SessionKey, quietSince: number): void {
+    const target = activeSegmentKey(this.#snapshot.conversationLineages, key)
+    void this.transport.request('session/keepWaiting', { ...address(target), quietSince })
+      .catch(error => this.resultNotice('warning', describe(error)))
+  }
+
   /** Pins a session to the top of its group, or unpins it. */
   toggleSessionPinned(key: string): void {
     void this.transport.request('session/pin', { ...address(key as SessionKey), pinned: !this.#snapshot.listPrefs.pinnedSessions.includes(key) })
@@ -4547,9 +4553,9 @@ export class AppStore {
       if (!live) continue
       const title = row.title === undefined ? live.title : row.title
       const archived = row.archived === undefined ? live.archived : row.archived
-      if (live.title === title && live.archived === archived) continue
+      if (live.title === title && live.archived === archived && live.quietSince === row.quietSince) continue
       const next = new Map(sessions)
-      const indexed = { ...live, title, archived }
+      const indexed = { ...live, title, archived, quietSince: row.quietSince }
       next.set(key, indexed)
       const owner = this.#adjacentReadChanges
       if (owner?.key === key) {

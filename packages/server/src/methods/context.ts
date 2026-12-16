@@ -168,6 +168,9 @@ export interface HostContext {
     /** Keeps an option change the conversation should come back to after a restart (its Approvals choice). */
     rememberOptionChange(params: HostParams<'session/options/set'>): void
   }
+  readonly quietRuns: {
+    keepWaiting(runtime: RuntimeId, id: SessionId, since: number): void
+  }
   readonly sessionIndex: {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
@@ -458,6 +461,7 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    interrupt(runtime: RuntimeId, live: AgentSession): Promise<void>
     archive(params: HostParams<'session/archive'>): Promise<HostResult<'session/archive'>>
     delete(params: HostParams<'session/delete'>): Promise<HostResult<'session/delete'>>
     terminalFolder(runtime: RuntimeId, id: SessionId, cwd: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding>

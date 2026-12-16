@@ -710,3 +710,34 @@ describe('a turn of described steps', () => {
     expect(container.textContent).toContain('Fix the cart total')
   })
 })
+
+it('shows the quiet line by the live line and addresses both actions to the newest segment', () => {
+  vi.spyOn(Date, 'now').mockReturnValue(13 * 60_000)
+  try {
+    const runtime = runtimeId('fixture'), next = runtimeId('second-fixture')
+    const first = sessionId('first'), last = sessionId('last')
+    const rootKey = sessionKey(runtime, first), activeKey = sessionKey(next, last)
+    const lineage = { conversationId: 'linked', segments: [{ runtime, sessionId: first }, { runtime: next, sessionId: last }] }
+    const turn: Turn = { id: turnId('working'), status: 'inProgress', items: [] }
+    const row = { runtime: next, id: last, cwd: '/work', createdAt: 1, updatedAt: 1, status: { type: 'active' }, quietSince: 60_000 } as const
+    const snapshot = { ...emptySnapshot(), activeSessionKey: activeKey,
+      conversationLineages: new Map([[rootKey, lineage], [activeKey, lineage]]), historyIdentity: [row],
+      sessions: new Map([[activeKey, { ...row, itemsLoaded: true, turns: [turn] }]]) }
+    const interrupt = vi.fn(), keepWaiting = vi.fn()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, interrupt, keepWaiting } as unknown as AppStore
+    const draw = (value: Turn) => act(() => root.render(<StoreProvider store={store}><TurnWork turn={value} work={[]} root="/work" /></StoreProvider>))
+    draw(turn)
+    const line = container.querySelector('[data-slot="conversation-quiet"]')
+    expect(line?.textContent).toContain('No activity for 12 min.')
+    expect(container.textContent).toContain('Thinking')
+    const buttons = [...line!.querySelectorAll('button')]
+    act(() => buttons.find(button => button.textContent === 'Stop')!.click())
+    act(() => buttons.find(button => button.textContent === 'Keep waiting')!.click())
+    expect(interrupt).toHaveBeenCalledExactlyOnceWith(activeKey)
+    expect(keepWaiting).toHaveBeenCalledExactlyOnceWith(activeKey, 60_000)
+    draw({ ...turn, status: 'completed' })
+    expect(container.querySelector('[data-slot="conversation-quiet"]')).toBeNull()
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
