@@ -2757,6 +2757,12 @@ conversation and back finds its pages where they were.
 
 An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. A bare address on a bracketed IPv6 host (`http://[::1]:5173/`), which GFM's autolink leaves as text, is read as a link too. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
 
+**Device sizes** shows a tab's preset or the custom viewport its agent set. The
+pane fits a large page into the available space while the agent's screenshots
+and clicks use the full size. The custom size is saved with the tab. Choosing
+any preset takes over that tab's size. An agent reset restores the previous
+preset if the custom size is still in use.
+
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person
 opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last

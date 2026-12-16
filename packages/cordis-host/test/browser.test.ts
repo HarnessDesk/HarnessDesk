@@ -44,6 +44,10 @@ const recordingEngine = () => {
             // A Retina page: the screenshot is twice the size of the
             // coordinate space a click is dispatched in.
             if (expression === 'window.devicePixelRatio') return { result: { value: 2 } }
+            if (expression.includes('innerWidth')) {
+              const reset = calls.some(call => call.method === 'Emulation.clearDeviceMetricsOverride')
+              return { result: { value: reset ? { width: 1024, height: 768 } : { width: 916, height: 576 } } }
+            }
             return expression.startsWith('JSON.stringify')
               ? { result: { value: JSON.stringify({ url: 'http://x/', title: 'X' }) } }
               : expression === 'boom'
@@ -363,10 +367,14 @@ const runProbe = async (
   t: { after: (fn: () => unknown) => void },
   engine: BrowserEngine,
   body: (browser: any) => Promise<unknown>,
+  placement: 'pane' | 'window' = 'pane',
 ) => {
-  setBrowserEngine(engine)
-  setBrowserSettings({ placement: 'pane' })
-  t.after(() => setBrowserEngine(null))
+  setBrowserEngine(engine, { everyPlacement: placement === 'window' })
+  setBrowserSettings({ placement })
+  t.after(() => {
+    setBrowserEngine(null)
+    setBrowserSettings({ placement: 'pane' })
+  })
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
   await kernel.load(probe(body))
@@ -376,6 +384,86 @@ const runProbe = async (
   const text = result.ok ? result.content.map((part: any) => (part.type === 'text' ? part.text : '')).join('') : ''
   return { result, value: result.ok ? (JSON.parse(text) as unknown) : undefined, said: result.ok ? '' : result.error }
 }
+
+test('window emulation keeps the native metrics override and reports the page viewport on reset', async (t) => {
+  const { engine, calls } = recordingEngine()
+  const { value } = await runProbe(t, engine, async browser => [
+    await browser.emulate({ width: 916, mobile: true, deviceScaleFactor: 2, touch: true }),
+    await browser.emulate({ reset: true }),
+  ], 'window')
+  assert.deepEqual(value, [{ width: 916, height: 576 }, { width: 1024, height: 768 }])
+  assert.deepEqual(calls.find(call => call.method === 'Emulation.setDeviceMetricsOverride')?.params, {
+    width: 916, height: 0, mobile: true, deviceScaleFactor: 2,
+  })
+  assert.deepEqual(calls.filter(call => call.method === 'Emulation.setTouchEmulationEnabled').map(call => call.params), [
+    { enabled: true }, { enabled: false },
+  ])
+  assert.ok(calls.some(call => call.method === 'Emulation.clearDeviceMetricsOverride'))
+})
+
+test('an emulation screenshot uses the same in-place guest after its viewport settles', async (t) => {
+  const steps: string[] = []
+  const engine: BrowserEngine = {
+    async ensure(_identity, options) {
+      assert.deepEqual(options, { inPlace: true })
+      return {
+        async paneViewport() {
+          steps.push('settled')
+          return { width: 916, height: 576, scale: 0.43 }
+        },
+        async send(method) {
+          steps.push(method)
+          return { data: 'AAAA' }
+        },
+      }
+    },
+    async close() {},
+  }
+  const { value } = await runProbe(t, engine, browser => browser.emulate({ width: 916, height: 576, screenshot: true }))
+  assert.deepEqual(steps, ['settled', 'Page.captureScreenshot'])
+  assert.deepEqual(value, { width: 916, height: 576, scale: 0.43, screenshot: 'data:image/png;base64,AAAA' })
+})
+
+test('emulation refuses invalid dimensions before asking the engine to act', async (t) => {
+  const { engine, calls } = recordingEngine()
+  const { value } = await runProbe(t, engine, async browser => {
+    const errors = []
+    for (const size of [{ width: 0 }, { height: 4097 }, { width: 1.5 }, { height: -1 }, { width: Infinity }]) {
+      try { await browser.emulate(size) }
+      catch (error) { errors.push((error as Error).message) }
+    }
+    return errors
+  })
+  assert.deepEqual(value, ['Width', 'Height', 'Width', 'Height', 'Width'].map(axis => `${axis} must be a whole number from 1 to 4096 pixels.`))
+  assert.deepEqual(calls, [])
+})
+
+test('raw metrics size and clear use the pane viewport path after reaching it in place', async (t) => {
+  const { engine, calls } = recordingEngine()
+  const viewportCalls: unknown[] = []
+  const reachOptions: unknown[] = []
+  const pane: BrowserEngine = {
+    ...engine,
+    async ensure(_identity?: unknown, options?: unknown) {
+      reachOptions.push(options)
+      return {
+        ...await engine.ensure(),
+        async paneViewport(options: unknown) {
+          viewportCalls.push(options)
+          return { width: 916, height: 576, scale: 0.43 }
+        },
+      }
+    },
+  }
+  const { value } = await runProbe(t, pane, async browser => [
+    await browser.cdp('Emulation.setDeviceMetricsOverride', { width: 916, height: 576, deviceScaleFactor: 2, mobile: true }),
+    await browser.cdp('Emulation.clearDeviceMetricsOverride'),
+  ])
+  assert.deepEqual(value, [{}, {}])
+  assert.deepEqual(reachOptions, [{ inPlace: true }, { inPlace: true }])
+  assert.deepEqual(viewportCalls, [{ width: 916, height: 576, deviceScaleFactor: 2, mobile: true }, { reset: true }])
+  assert.deepEqual(calls, [])
+})
 
 test('a reference is already in CSS pixels and must not be scaled a second time', async (t) => {
   const { engine, calls } = eventingEngine()

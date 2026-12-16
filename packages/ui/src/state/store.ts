@@ -1,4 +1,5 @@
 import type { ScanProgress } from '@harnessdesk/protocol'
+import type { BrowserPageSize } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
 import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
 import type { ConversationLineage } from '@harnessdesk/protocol'
@@ -6935,7 +6936,13 @@ export class AppStore {
   }
 
   setBrowserDevice(paneId: PaneId, tabId: string, device: BrowserDevice): void {
-    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { device })))
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { device, pageSize: undefined })))
+  }
+
+  setBrowserPageSize(paneId: PaneId, tabId: string, size: BrowserPageSize | null): void {
+    this.#patchBrowser(paneId, (view) => view.driven === tabId
+      ? patchBrowserTab(view, tabId, { pageSize: size ?? undefined })
+      : view)
   }
 
   /**

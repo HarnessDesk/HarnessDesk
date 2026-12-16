@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
 import { answered } from './deadline.mjs'
 import { printOptions, printResult } from './pdf.mjs'
 
 const profileKey = (profile) => profile ?? 'default'
+const VIEWPORT_WORLD = 1014
 
 export function browserPartition(profile, keep) {
   if (profile === null) return keep ? 'persist:harnessdesk-browser' : 'harnessdesk-browser-once'
@@ -29,11 +31,14 @@ export function createProfileBrowserEngine({
   keep = () => true,
   readyTimeoutMs = 10_000,
   screenshotTimeoutMs = 5_000,
+  viewportTimeoutMs = 2_000,
 }) {
   const guests = new Map()
   const known = new Map()
   const waiters = new Map()
   const focused = new Map()
+  const viewports = new Map()
+  const deviceMetrics = new WeakMap()
   const banked = new WeakMap()
   const partitionProfiles = new Map()
   const profilesByPartition = new Map()
@@ -56,7 +61,7 @@ export function createProfileBrowserEngine({
     profilesByPartition.set(value, profile)
     return value
   }
-  const pending = (map, key, message) => {
+  const pending = (map, key, message, timeoutMs = readyTimeoutMs) => {
     let entry = map.get(key)
     if (entry) return entry.promise
     let resolve
@@ -68,7 +73,7 @@ export function createProfileBrowserEngine({
     const timer = setTimeout(() => {
       map.delete(key)
       reject(new Error(message))
-    }, readyTimeoutMs)
+    }, timeoutMs)
     entry = {
       promise,
       resolve: (value) => {
@@ -135,6 +140,16 @@ export function createProfileBrowserEngine({
     if (!deskSender(event)) return
     focused.get(request?.request)?.resolve(null)
   })
+  ipc.on('harnessdesk:browser-viewport-ready', (event, reply) => {
+    if (!deskSender(event)) return
+    const entry = viewports.get(`${reply?.request}:${reply?.webContentsId}`)
+    if (!entry) return
+    const { width, height, scale, error } = reply
+    if (typeof error === 'string') entry.reject(new Error(error))
+    else if (Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0 && scale > 0 && scale <= 1) {
+      entry.resolve({ width, height, scale })
+    }
+  })
   const front = async (profile) => {
     const window = currentWindow()
     if (!window || window.isDestroyed()) throw new Error('The browser window is closed.')
@@ -199,14 +214,75 @@ export function createProfileBrowserEngine({
       return { data: image.toPNG().toString('base64') }
     }
   }
-  const senderFor = async (profile, wc) => {
+  const measureViewport = (wc, timeoutMs) => {
+    // A mobile page can lay out wider and shrink into its visible viewport.
+    // Measure the surface before that page scale, in a world the page cannot modify.
+    const code = deviceMetrics.get(wc)?.mobile
+      ? '(() => { const v = visualViewport; return { width: Math.round(v.width * v.scale), height: Math.round(v.height * v.scale) }; })()'
+      : '({ width: innerWidth, height: innerHeight })'
+    return answered('its viewport', wc.executeJavaScriptInIsolatedWorld(VIEWPORT_WORLD, [{ code }]), timeoutMs)
+  }
+  const paneViewport = async (profile, wc, { width, height, reset, mobile, deviceScaleFactor } = {}) => {
+    assertGuest(profile, wc)
+    const key = profileKey(profile)
+    const assertDriven = () => {
+      if (guests.get(key) !== wc || wc.isDestroyed()) throw new Error('The driven browser tab changed while sizing it.')
+    }
+    assertDriven()
+    if (!reset && (width === undefined) !== (height === undefined)) {
+      const current = await measureViewport(wc, viewportTimeoutMs)
+      assertDriven()
+      width ??= current.width
+      height ??= current.height
+    }
+    const request = ++nextRequest
+    const requestKey = `${request}:${wc.id}`
+    const expiresAt = Date.now() + viewportTimeoutMs
+    const ready = pending(viewports, requestKey, 'The browser pane did not answer the size request in time.', viewportTimeoutMs)
+    try {
+      currentWindow().webContents.send('harnessdesk:browser-viewport', { request, profile, webContentsId: wc.id, width, height, reset, expiresAt })
+    } catch (error) {
+      viewports.get(requestKey)?.reject(error)
+    }
+    const expected = await ready
+    assertDriven()
+    const send = (method, params) => answered(method, wc.debugger.sendCommand(method, params), viewportTimeoutMs)
+    if (reset) {
+      await send('Emulation.clearDeviceMetricsOverride', {})
+      deviceMetrics.delete(wc)
+    } else if (mobile !== undefined || deviceScaleFactor !== undefined) {
+      const previous = deviceMetrics.get(wc)
+      const flags = { mobile: mobile ?? previous?.mobile ?? false, deviceScaleFactor: deviceScaleFactor ?? previous?.deviceScaleFactor ?? 0 }
+      // Let the renderer's guest box own both dimensions.
+      await send('Emulation.setDeviceMetricsOverride', { ...flags, width: 0, height: 0, dontSetVisibleSize: true })
+      deviceMetrics.set(wc, flags)
+    }
+
+    const deadline = Date.now() + viewportTimeoutMs
+    const message = `The page did not reach ${expected.width} x ${expected.height} in time.`
+    while (Date.now() < deadline) {
+      assertDriven()
+      const size = await measureViewport(wc, Math.max(1, deadline - Date.now())).catch(error => {
+        if (Date.now() >= deadline) throw new Error(message, { cause: error })
+        throw error
+      })
+      assertDriven()
+      if (size?.width === expected.width && size?.height === expected.height) return expected
+      await pause(25)
+    }
+    throw new Error(message)
+  }
+  const senderFor = async (profile, wc, { inPlace = false } = {}) => {
     assertGuest(profile, wc)
     await attach(wc)
     return {
       send: (method, params) =>
         serial(async () => {
           assertGuest(profile, wc)
-          await front(profile)
+          if (!inPlace) await front(profile)
+          if (inPlace && guests.get(profileKey(profile)) !== wc) {
+            throw new Error('The driven browser tab changed while sizing it.')
+          }
           assertGuest(profile, wc)
           if (method.startsWith('Input.')) wc.focus()
           if (method === 'Page.captureScreenshot') return screenshot(wc, params ?? {})
@@ -221,6 +297,7 @@ export function createProfileBrowserEngine({
         assertGuest(profile, wc)
         return (banked.get(wc) ?? []).splice(0)
       },
+      paneViewport: (options) => serial(() => paneViewport(profile, wc, options)),
     }
   }
   // Discovery and clearing authorize a storage name without selecting it as
@@ -294,12 +371,13 @@ export function createProfileBrowserEngine({
       const shot = await sender.send('Page.captureScreenshot', { format: 'png' })
       return Buffer.from(shot.data, 'base64')
     },
-    async ensure(identity) {
+    async ensure(identity, options) {
       const profile = identity && identity.profile !== 'default' ? identity.profile : null
       partition(profile)
       const key = profileKey(profile)
       let wc = guests.get(key)
       if (!wc || wc.isDestroyed()) {
+        if (options?.inPlace) throw new Error('Open the browser pane before changing its page size.')
         const window = (await show()) ?? currentWindow()
         if (!window) throw new Error('HarnessDesk has no window to show a browser in.')
         const ready = pending(waiters, key, 'The browser pane did not open in time.')
@@ -310,7 +388,7 @@ export function createProfileBrowserEngine({
         }
         wc = await ready
       }
-      return senderFor(profile, wc)
+      return senderFor(profile, wc, options)
     },
     async close(identity) {
       const profile = identity && identity.profile !== 'default' ? identity.profile : null

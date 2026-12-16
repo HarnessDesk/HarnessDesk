@@ -16,6 +16,7 @@ import type {
   CdpEvent,
   ConsoleEntry,
   EmulateOptions,
+  EmulateResult,
   NetworkEntry,
   PointerOptions,
   PointerTarget,
@@ -116,7 +117,7 @@ export interface HarnessContext {
     readPage(options?: ReadPageOptions): Promise<string>
     history(direction: 'back' | 'forward' | 'reload'): Promise<{ url: string; title: string }>
     waitFor(options?: WaitOptions): Promise<boolean>
-    emulate(options?: EmulateOptions): Promise<void>
+    emulate(options?: EmulateOptions): Promise<EmulateResult>
     console(options?: {
       limit?: number
       onlyErrors?: boolean

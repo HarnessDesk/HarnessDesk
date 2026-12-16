@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Agent page sizes fit the Browser pane.** Screenshots and clicks use the full page size, and you can see the custom size or choose a preset in Device sizes.
 - **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.
 - **A permission card's answers line up.** The answers sat in rows of different shapes, some with an edge and some as bare centred words. Every answer but the primary one now has the same outlined button, and Reject is no longer red: it is the safe choice.
 - **A browser step you turned down says declined.** It read “failed” in the conversation, as if something had broken. The steps beside it are still counted, and a page you refused is no longer named as opened.

@@ -1,4 +1,12 @@
-import { browserAddressRefusal, browserProfileStorageName, browserSiteOf, type BrowserCallKind } from '@harnessdesk/protocol'
+import {
+  browserAddressRefusal,
+  browserProfileStorageName,
+  browserSiteOf,
+  isBrowserPageDimension,
+  MAX_BROWSER_PAGE_DIMENSION,
+  type BrowserCallKind,
+  type BrowserViewport,
+} from '@harnessdesk/protocol'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -127,6 +135,8 @@ export interface CdpEvent {
  */
 export interface CdpSender {
   send(method: string, params?: Record<string, unknown>): Promise<unknown>
+  /** Embedded guests size the element that hosts the page. */
+  paneViewport?(options: ViewportOptions): Promise<BrowserViewport>
   /**
    * The events buffered since the last drain, emptied by the reading.
    *
@@ -140,7 +150,7 @@ export interface CdpSender {
 
 export interface BrowserEngine {
   /** The page to drive, started or shown if need be, with `Page` and `Runtime` domains enabled. */
-  ensure(identity?: BrowserIdentity): Promise<CdpSender>
+  ensure(identity?: BrowserIdentity, options?: { readonly inPlace?: boolean }): Promise<CdpSender>
   close(identity?: BrowserIdentity): Promise<void>
 }
 
@@ -756,8 +766,69 @@ export interface EmulateOptions {
   readonly colorScheme?: 'light' | 'dark'
   readonly offline?: boolean
   readonly touch?: boolean
+  readonly screenshot?: boolean
   /** Drop every override and let the page be itself again. */
   readonly reset?: boolean
+}
+
+export interface EmulateResult extends BrowserViewport {
+  readonly screenshot?: string
+}
+
+type ViewportOptions = Pick<EmulateOptions, 'width' | 'height' | 'mobile' | 'deviceScaleFactor' | 'reset'>
+
+const pageDimension = (axis: 'Width' | 'Height', value: unknown): number | undefined => {
+  if (value === undefined) return
+  if (!isBrowserPageDimension(value)) {
+    throw new Error(`${axis} must be a whole number from 1 to ${MAX_BROWSER_PAGE_DIMENSION} pixels.`)
+  }
+  return value
+}
+
+const RAW_PANE_METRICS = new Set(['width', 'height', 'mobile', 'deviceScaleFactor'])
+const pageScaleFactor = (value: unknown): number | undefined => {
+  if (value === undefined) return
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error('Device scale factor must be a nonnegative number.')
+  }
+  return value
+}
+
+const rawPaneMetrics = (params: Readonly<Record<string, unknown>>): ViewportOptions => {
+  if (Object.keys(params).some(key => !RAW_PANE_METRICS.has(key))) {
+    throw new Error('The Browser pane supports width, height, mobile and deviceScaleFactor for device metrics.')
+  }
+  // Zero has a special meaning for the raw protocol. Keep that axis at
+  // its current size, as for an omitted dimension.
+  const width = pageDimension('Width', params['width'] === 0 ? undefined : params['width'])
+  const height = pageDimension('Height', params['height'] === 0 ? undefined : params['height'])
+  const mobile = params['mobile']
+  const deviceScaleFactor = pageScaleFactor(params['deviceScaleFactor'])
+  if (mobile !== undefined && typeof mobile !== 'boolean') throw new Error('Mobile must be true or false.')
+  return {
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(mobile !== undefined ? { mobile } : {}),
+    ...(deviceScaleFactor !== undefined ? { deviceScaleFactor } : {}),
+  }
+}
+
+const readViewport = async (cdp: CdpSender): Promise<BrowserViewport> => {
+  const response = await cdp.send('Runtime.evaluate', {
+    expression: '({ width: innerWidth, height: innerHeight })',
+    returnByValue: true,
+  }) as { result?: { value?: BrowserViewport } } | undefined
+  const value = response?.result?.value
+  if (!value || !Number.isInteger(value.width) || !Number.isInteger(value.height) || value.width < 1 || value.height < 1) {
+    throw new Error('Could not read the size of the page.')
+  }
+  return { width: value.width, height: value.height }
+}
+
+const captureScreenshot = async (cdp: CdpSender, params: Record<string, unknown>): Promise<string> => {
+  const result = (await cdp.send('Page.captureScreenshot', params)) as { data?: string }
+  if (!result.data) throw new Error('The browser returned no screenshot data.')
+  return `data:image/png;base64,${result.data}`
 }
 
 export interface ConsoleEntry {
@@ -925,7 +996,10 @@ export class BrowserService extends Service {
    * The whole browser is admitted without reading where the page is.
    */
   private async acting(...kinds: readonly BrowserCallKind[]): Promise<CdpSender> {
-    const cdp = await this.reach()
+    return this.admitted(await this.reach(), kinds)
+  }
+
+  private async admitted(cdp: CdpSender, kinds: readonly BrowserCallKind[]): Promise<CdpSender> {
     if (!access || currentActor() !== 'agent') return cdp
     const site = kinds.some((kind) => kind !== 'browser')
     await admitBrowserRequests(
@@ -944,16 +1018,24 @@ export class BrowserService extends Service {
   }
 
   /** The gate, then the page — the two lines every call below starts with. */
-  private async reach(): Promise<CdpSender> {
+  private async reach(options?: { readonly inPlace?: boolean }): Promise<CdpSender> {
     this.runtime.owner(this.ctx).gate.assertBrowser()
     const identity = currentBrowserIdentity(currentActor() === 'agent')
     const state = scopes.current()
-    const sender = await engine(state).ensure(identity)
+    const sender = await engine(state).ensure(identity, options)
     const cdp: CdpSender = {
       send: (method, params) => {
         currentBrowserIdentity(currentActor() === 'agent')
         return sender.send(method, params)
       },
+      ...(sender.paneViewport
+        ? {
+            paneViewport: (viewport: ViewportOptions) => {
+              currentBrowserIdentity(currentActor() === 'agent')
+              return sender.paneViewport!(viewport)
+            },
+          }
+        : {}),
       ...(sender.drain
         ? {
             drain: () => {
@@ -1033,9 +1115,7 @@ export class BrowserService extends Service {
         params['captureBeyondViewport'] = true
       }
     }
-    const result = (await cdp.send('Page.captureScreenshot', params)) as { data?: string }
-    if (!result.data) throw new Error('The browser returned no screenshot data.')
-    return `data:image/png;base64,${result.data}`
+    return captureScreenshot(cdp, params)
   }
 
   /**
@@ -1353,10 +1433,19 @@ export class BrowserService extends Service {
   }
 
   /** Device metrics, user agent, colour scheme, and being offline. */
-  async emulate(options: EmulateOptions = {}): Promise<void> {
-    const cdp = await this.acting('site')
+  async emulate(options: EmulateOptions = {}): Promise<EmulateResult> {
+    if (!options.reset) {
+      pageDimension('Width', options.width)
+      pageDimension('Height', options.height)
+      pageScaleFactor(options.deviceScaleFactor)
+    }
+    const cdp = await this.admitted(await this.reach({ inPlace: true }), ['site'])
+    const finish = async (viewport: BrowserViewport): Promise<EmulateResult> => {
+      if (!options.screenshot) return viewport
+      await this.admitted(cdp, ['site'])
+      return { ...viewport, screenshot: await captureScreenshot(cdp, { format: 'png' }) }
+    }
     if (options.reset) {
-      await cdp.send('Emulation.clearDeviceMetricsOverride')
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: '' })
       await cdp.send('Emulation.setEmulatedMedia', { features: [] })
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false })
@@ -1366,9 +1455,13 @@ export class BrowserService extends Service {
         downloadThroughput: -1,
         uploadThroughput: -1,
       })
-      return
+      if (cdp.paneViewport) return finish(await cdp.paneViewport({ reset: true }))
+      await cdp.send('Emulation.clearDeviceMetricsOverride')
+      await settle(200)
+      return finish(await readViewport(cdp))
     }
-    if (options.width || options.height) {
+    if (!cdp.paneViewport && (options.width !== undefined || options.height !== undefined ||
+        options.mobile !== undefined || options.deviceScaleFactor !== undefined)) {
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width: options.width ?? 0,
         height: options.height ?? 0,
@@ -1393,7 +1486,9 @@ export class BrowserService extends Service {
         uploadThroughput: -1,
       })
     }
+    if (cdp.paneViewport) return finish(await cdp.paneViewport(options))
     await settle(200)
+    return finish(await readViewport(cdp))
   }
 
   /** What the page has logged, including what the browser logged about it. */
@@ -1455,9 +1550,17 @@ export class BrowserService extends Service {
     // A raw protocol call can reach every tab, cookie and download in this
     // browser, so it is asked about as the whole browser — naming the method
     // and the page it opens or acts on, so the person reads what that is.
-    const cdp = await this.reach()
+    const clearMetrics = method === 'Emulation.clearDeviceMetricsOverride'
+    const setMetrics = method === 'Emulation.setDeviceMetricsOverride'
+    const cdp = await this.reach(clearMetrics || setMetrics ? { inPlace: true } : undefined)
     if (access && currentActor() === 'agent') await this.admit('browser', await browserWholeAddress(cdp, params), method)
-    const result = await cdp.send(method, params)
+    let result: unknown
+    if ((clearMetrics || setMetrics) && cdp.paneViewport) {
+      await cdp.paneViewport(clearMetrics ? { reset: true } : rawPaneMetrics(params))
+      result = {}
+    } else {
+      result = await cdp.send(method, params)
+    }
     await pump(cdp)
     return result ?? null
   }
@@ -2035,7 +2138,7 @@ export const placedBrowserEngine = (pane: BrowserEngine | null): BrowserEngine =
     }
   }
   return {
-    ensure: (identity) => placed(identity).ensure(identity),
+    ensure: (identity, options) => placed(identity).ensure(identity, options),
     close: (identity) => placed(identity).close(identity),
   }
 }

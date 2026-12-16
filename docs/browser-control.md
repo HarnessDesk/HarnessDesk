@@ -38,7 +38,7 @@ turn.
 | `browser_key {key, count?, modifiers?}` | keyboard (`Enter`, `ArrowLeft`, `⌘A`…) | screenshot after settle |
 | `browser_type {text, ref?, submit?}` | types a string into a field | screenshot after settle |
 | `browser_fill {ref, value}` | sets a control — text, select, checkbox | screenshot after settle |
-| `browser_page {action, …}` | back · forward · reload · wait · emulate · pdf · upload | screenshot after settle; for pdf, a sentence with the saved file's path |
+| `browser_page {action, …}` | back · forward · reload · wait · emulate · pdf · upload | screenshot after settle, plus the measured size for emulate, or the saved path for pdf |
 | `browser_console {onlyErrors?, pattern?}` | what the page logged, and what the browser logged about it | text |
 | `browser_network {urlPattern?, requestId?}` | what the page fetched; one body in full by id | text |
 | `browser_evaluate {expression}` | reads page state (a score, a DOM fact) | JSON text |
@@ -46,9 +46,8 @@ turn.
 | `browser_close` | closes the driven browser | text |
 | `browser_handoff {reason}` | gives the browser to the person for a sign-in, a CAPTCHA, a code or a payment, and waits | text, once they hand it back |
 
-**Every interaction tool returns a fresh screenshot**, because the next thing
-an agent does after acting is look. Folding the look into the act halves the
-round trips — the computer-use convention.
+Interaction tools return a fresh screenshot so the agent can see the result.
+Emulation measures and photographs the driven tab without bringing it forward.
 
 ### Two ways to aim, and the second is better
 
@@ -296,6 +295,30 @@ the page — deliberately, since that is what makes such a gate run again.
 Tablet, desktop and responsive share the desktop UA and only resize, so
 switching between them keeps the page's state. Touch-point emulation is *not*
 claimed: the viewport and the UA are what this does.
+
+`browser_page {action:"emulate", width:916, height:576}` sizes the open
+driven tab the same way. Each supplied dimension must be a whole number from
+1 to 4096 CSS pixels. Leave out an axis to keep its current size. The tool
+waits up to two seconds for the page to report the requested viewport after
+the pane acknowledges the change. It reports the size and any fit percentage.
+Fitting the page leaves screenshot pixels and click coordinates at full size.
+Where the display is dense, the answer also gives the screenshot's own size,
+because a click is aimed in those pixels rather than the page's.
+The separate browser window continues to size pages through its device
+metrics override and reports its measured viewport.
+
+**Device sizes** shows the custom size. The layout saves it with the tab and
+its previous preset. Pick any preset to take over the tab's size. Emulation
+with `reset:true` clears the custom size and reports the preset or responsive
+size now in effect. A later preset choice stays in effect when the agent resets.
+Custom sizes start at 100% page zoom. You can zoom the custom page as usual,
+and the previous preset keeps its own zoom when restored.
+The emulation options also support `mobile`, `deviceScaleFactor` and `touch`.
+
+In the pane, the raw `Emulation.setDeviceMetricsOverride` and
+`Emulation.clearDeviceMetricsOverride` commands use the same sizing path.
+The set command accepts `width`, `height`, `mobile` and `deviceScaleFactor`.
+An omitted or zero dimension keeps that axis at its current size.
 
 ### Annotating: pointing at the thing you mean
 

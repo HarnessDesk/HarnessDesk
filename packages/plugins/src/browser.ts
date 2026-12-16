@@ -1,4 +1,5 @@
 import type { HarnessContext, HarnessPlugin, NetworkEntry, PointerTarget } from '@harnessdesk/cordis-host'
+import { MAX_BROWSER_PAGE_DIMENSION } from '@harnessdesk/protocol'
 
 /**
  * A browser the agent can drive, as tools every agent can call.
@@ -61,6 +62,14 @@ const networkLine = (entry: {
     : (entry.status?.toString() ?? 'pending')
   const size = entry.bytes ? ` ${kilobytes(entry.bytes)}` : ''
   return `${entry.method} ${outcome} ${entry.mimeType ?? ''}${size} ${entry.url}  #${entry.requestId}`
+}
+
+/** A PNG's own size, from its header. */
+const pngSize = (url: string | undefined): { width: number; height: number } | null => {
+  const bytes = Buffer.from(url?.slice(url.indexOf(',') + 1, url.indexOf(',') + 33) ?? '', 'base64')
+  return bytes.length === 24 && bytes.toString('latin1', 1, 4) === 'PNG'
+    ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+    : null
 }
 
 export const browserPlugin: HarnessPlugin = {
@@ -384,9 +393,11 @@ export const browserPlugin: HarnessPlugin = {
             text: { type: 'string', description: 'wait: text that must appear on the page.' },
             gone: { type: 'string', description: 'wait: a CSS selector that must disappear.' },
             timeoutMs: { type: 'number', description: 'wait: how long to allow (default 10000).' },
-            width: { type: 'number', description: 'emulate: viewport width.' },
-            height: { type: 'number', description: 'emulate: viewport height.' },
+            width: { type: 'integer', minimum: 1, maximum: MAX_BROWSER_PAGE_DIMENSION, description: 'emulate: viewport width in CSS pixels.' },
+            height: { type: 'integer', minimum: 1, maximum: MAX_BROWSER_PAGE_DIMENSION, description: 'emulate: viewport height in CSS pixels.' },
+            deviceScaleFactor: { type: 'number', description: 'emulate: device pixel ratio (0 uses the default).' },
             mobile: { type: 'boolean', description: 'emulate: a phone rather than a desktop.' },
+            touch: { type: 'boolean', description: 'emulate: enable touch input.' },
             userAgent: { type: 'string', description: 'emulate: override the user agent.' },
             colorScheme: { type: 'string', enum: ['light', 'dark'], description: 'emulate: prefers-color-scheme.' },
             offline: { type: 'boolean', description: 'emulate: pretend the network is gone.' },
@@ -419,17 +430,33 @@ export const browserPlugin: HarnessPlugin = {
               // and the screenshot beside it is the evidence.
               return look(reached ? 'Appeared' : 'Timed out waiting; the page is as shown')
             }
-            case 'emulate':
-              await ctx.browser.emulate({
-                ...(args['width'] ? { width: Number(args['width']) } : {}),
-                ...(args['height'] ? { height: Number(args['height']) } : {}),
+            case 'emulate': {
+              const viewport = await ctx.browser.emulate({
+                screenshot: true,
+                ...(args['width'] !== undefined ? { width: Number(args['width']) } : {}),
+                ...(args['height'] !== undefined ? { height: Number(args['height']) } : {}),
+                ...(args['deviceScaleFactor'] !== undefined ? { deviceScaleFactor: Number(args['deviceScaleFactor']) } : {}),
                 ...(args['mobile'] !== undefined ? { mobile: Boolean(args['mobile']) } : {}),
                 ...(args['userAgent'] ? { userAgent: String(args['userAgent']) } : {}),
                 ...(args['colorScheme'] ? { colorScheme: args['colorScheme'] as 'light' | 'dark' } : {}),
                 ...(args['offline'] !== undefined ? { offline: Boolean(args['offline']) } : {}),
+                ...(args['touch'] !== undefined ? { touch: Boolean(args['touch']) } : {}),
                 ...(args['reset'] ? { reset: true } : {}),
               })
-              return look('Emulating')
+              const shot = pngSize(viewport.screenshot)
+              const fit = viewport.scale !== undefined && viewport.scale < 1
+                ? `, shown at ${Math.min(99, Math.round(viewport.scale * 100))}% in the pane`
+                : ''
+              // A dense display photographs the page in more pixels than its CSS
+              // size, and a click is aimed in the photograph's.
+              const aim = shot && (shot.width !== viewport.width || shot.height !== viewport.height)
+                ? ` Screenshots are ${shot.width} x ${shot.height}; aim x and y in those pixels.`
+                : fit ? ' Screenshots and clicks use the full size.' : ''
+              return [
+                { type: 'text' as const, text: `The page is now ${viewport.width} x ${viewport.height}${fit}.${aim}` },
+                ...(viewport.screenshot ? [{ type: 'image' as const, url: viewport.screenshot, mimeType: 'image/png' }] : []),
+              ]
+            }
             case 'pdf': {
               /* A file, and a sentence naming it. As an image part the PDF
                  went to the model as an image, which no model reads (#51),
