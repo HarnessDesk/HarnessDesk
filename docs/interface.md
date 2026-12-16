@@ -596,7 +596,8 @@ a held queue or an answer says **Needs you** beside its own title. Neither state
 moves it into a separate band. A running conversation that has been quiet
 shows a still clock. Its hover says how long it has had no activity and that
 it may still be working. A request waiting for you, a failure or a missing
-folder takes priority. The quiet mark is left out of the Needs you count and
+folder takes priority. **Show more** carries the same clock while a conversation
+folded under it is quiet. The quiet mark is left out of the Needs you count and
 shortcut. A conversation that changed agents keeps its original row and shows
 the newest agent's activity. Stored conversations say when they last ran on
 hover instead. Unread loose-conversation output stays in the Inbox.
