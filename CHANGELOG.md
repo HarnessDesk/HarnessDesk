@@ -8,7 +8,7 @@ move is real work and is not news to a person weighing an upgrade.
 ## Unreleased
 
 - **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.
-- **A permission card's answers line up.** The answers sat in rows of different shapes, some with an edge and some as bare centred words. Every answer but the primary one now has the same outlined button, and Reject is no longer red: it is the safe choice.
+- **A permission dialog's answers line up.** The answers sat in rows of different shapes, some with an edge and some as bare centred words. Every answer in the dialog but the primary one now has the same outlined button, and Reject is no longer red: it is the safe choice. The card over the composer keeps its quieter answers.
 - **A browser step you turned down says declined.** It read “failed” in the conversation, as if something had broken. The steps beside it are still counted, and a page you refused is no longer named as opened.
 - **A new chat says its model sooner.** The model button read “Model” until the agent had answered for the folder, which can take seconds. In a project you have used before, it now names the model the agent last started there, or your own pick.
 - **A Flow's next step reads straight across.** A step with a way back drew even its way forward as a loop under the cards; the forward route is now one straight line, and only the way back goes round. On a Team's Work page, Wrap, Full record and the activity below also end on the same edge as the Flow above them.
