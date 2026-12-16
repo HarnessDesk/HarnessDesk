@@ -128,8 +128,10 @@ const trackSelect = (event: Event): void => {
   const select = singleSelect(event.target)
   if (event.type === 'mousedown') {
     pressed = true
-    // A press on the open select's own face closes it again.
-    openSelect = select && select !== openSelect && !select.disabled ? select : null
+    // A press on the open select's own face closes it again. Only the main
+    // button opens one; any other leaves the next Escape to the page.
+    const main = event instanceof MouseEvent && event.button === 0
+    openSelect = main && select && select !== openSelect && !select.disabled ? select : null
     return
   }
   // Choosing the value already chosen sends no change and keeps focus, so the
