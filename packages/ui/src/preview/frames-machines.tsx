@@ -12,11 +12,11 @@ const states: readonly MachineRow[] = [
   { ...lab, state: 'connected' },
   { ...lab, state: 'ready' },
   lab,
-  { ...lab, state: 'not-running', detail: 'Start the host on that machine to open its window.' },
+  { ...lab, state: 'not-running' },
   { ...lab, state: 'not-installed', detail: 'Extract the matching host archive on that machine, then run the install command there.',
     command: 'sh ./harnessdesk-host/install.sh' },
   { ...lab, state: 'different-version', detail: 'This app is 1.2.3. The host is 1.2.2. Install a matching release.' },
-  { ...lab, state: 'reconnecting' },
+  { ...lab, state: 'reconnecting', detail: 'Could not reach the machine over SSH.' },
 ]
 
 const MachineFrame = ({ row }: { row: MachineRow }) => {

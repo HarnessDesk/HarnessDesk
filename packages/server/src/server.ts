@@ -61,6 +61,9 @@ const MIME: Record<string, string> = {
   '.map': 'application/json; charset=utf-8',
 }
 
+/** How long a closing host waits for its windows to say goodbye. */
+const closeGraceMs = 2_000
+
 /**
  * Constant-time comparison so a caller cannot recover the token by timing
  * repeated guesses.
@@ -156,8 +159,16 @@ export const serve = async (options: ServeOptions): Promise<RunningServer> => {
     token,
     close: async () => {
       for (const client of sockets.clients) client.close(1001, 'host shutting down')
-      await new Promise<void>((done) => sockets.close(() => done()))
-      await new Promise<void>((done) => http.close(() => done()))
+      // A window that dropped off the network never answers the close, and
+      // waiting for it would hold the shutdown for half a minute.
+      const drop = setTimeout(() => {
+        for (const client of sockets.clients) client.terminate()
+        http.closeAllConnections()
+      }, closeGraceMs)
+      try {
+        await new Promise<void>((done) => sockets.close(() => done()))
+        await new Promise<void>((done) => http.close(() => done()))
+      } finally { clearTimeout(drop) }
     },
   }
 }

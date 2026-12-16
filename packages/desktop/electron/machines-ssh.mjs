@@ -39,7 +39,7 @@ const fromSshError = (error, address) => {
     detail: 'Extract the matching host archive on that machine, then run the install command there.',
     command: 'sh ./harnessdesk-host/install.sh' }
   if (error.code === 69) return notConnected('Check that the host archive matches that machine. It needs Node.js 22.19 or later; after installing Node, run install.sh there again.')
-  if (error.code === 3) return { state: 'not-running', detail: 'Start the host on that machine to open its window.' }
+  if (error.code === 3) return { state: 'not-running' }
   if (/host key|permission denied|authentication failed/i.test(String(error.stderr ?? ''))) {
     return { ...notConnected('Connect once in Terminal, then try again.'), command: terminalHelp(address) }
   }

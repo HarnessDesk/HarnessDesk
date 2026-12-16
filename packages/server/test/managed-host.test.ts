@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { connect } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
@@ -49,4 +51,21 @@ test('managed host ignores a stale state file and serializes concurrent starts',
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
   assert.match(JSON.stringify(results.find(result => result.status === 'rejected')), /already running or starting/)
   assert.match((await cli('status')).stdout, /1\.2\.3/)
+})
+
+test('managed host stops promptly when a window dropped off the network never answers', async t => {
+  const home = tempDir('hd-managed-')
+  const cli = (command: string) => exec(process.execPath, [fixture.pathname, home, command], { timeout: 20_000 })
+  t.after(async () => { await cli('stop').catch(() => {}) })
+  await cli('start')
+  const { port, token } = JSON.parse((await cli('status')).stdout)
+  // A raw socket upgrades like a window, then says nothing more, not even to a close.
+  const lost = connect(port, '127.0.0.1')
+  t.after(() => lost.destroy())
+  lost.write(`GET /ws?token=${token} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+    'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n')
+  assert.match(String((await once(lost, 'data'))[0]), /101 Switching Protocols/)
+  const began = Date.now()
+  assert.match((await cli('stop')).stdout, /Host stopped/)
+  assert.ok(Date.now() - began < 10_000, `stop took ${Date.now() - began} ms`)
 })

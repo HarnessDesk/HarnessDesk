@@ -138,7 +138,7 @@ test('remote window has its own ephemeral partition and no shell bridge or webvi
 
 test('desktop saves a checked machine locally, and app quit ends its tunnel without stopping the host', async t => {
   const { createMachines } = await import('./machines.mjs')
-  const { options, statusData, pidFile, calls } = await rig(t)
+  const { options, mode, statusData, pidFile, calls } = await rig(t)
   const path = await mkdtemp(join(tmpdir(), 'hd-machine-list-'))
   t.after(() => rm(path, { recursive: true, force: true }))
   const upstream = createServer((_req, res) => res.end('remote'))
@@ -158,6 +158,15 @@ test('desktop saves a checked machine locally, and app quit ends its tunnel with
   assert.doesNotMatch(await readFile(join(path, 'machines.json'), 'utf8'), new RegExp(token))
   await manager.invoke('open', saved.id)
   await until(() => changes.at(-1)?.[0]?.state === 'connected')
+  // While the machine cannot be reached the row says it is retrying, and why.
+  const before = changes.length
+  await writeFile(mode, 'network')
+  process.kill(Number(await readFile(pidFile, 'utf8')), 'SIGTERM')
+  await until(() => changes.at(-1)?.[0]?.detail)
+  assert.deepEqual([...new Set(changes.slice(before).map(rows => rows[0].state))], ['reconnecting'])
+  await writeFile(mode, 'ready')
+  await until(() => changes.at(-1)?.[0]?.state === 'connected')
+  assert.equal(changes.at(-1)[0].detail, undefined)
   const pid = Number(await readFile(pidFile, 'utf8'))
   await manager.close()
   await until(() => { try { process.kill(pid, 0); return false } catch { return true } })

@@ -11,7 +11,9 @@ process.exitCode = await managedHostCommand({
   serveHost: async management => {
     await writeFile(join(home, 'index.html'), 'Fake host')
     const running = await serve({
-      host: {} as Parameters<typeof serve>[0]['host'],
+      // Only what a window needs to connect.
+      host: { addBroadcaster: () => () => {}, syncPayload: () => ({}), editorPlaneNotification: () => ({}),
+        teamNotifications: () => [], pendingApprovalEvents: () => [] } as unknown as Parameters<typeof serve>[0]['host'],
       logger: new Logger('fixture', { console: false }),
       uiRoot: home,
       management,
