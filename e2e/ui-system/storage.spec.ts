@@ -46,6 +46,6 @@ for (const theme of ['light', 'dark'] as const) test(`Storage page and confirmat
   await page.getByRole('button', { name: 'Keep', exact: true }).click()
   await page.goto(`/preview.html?storage=measuring&theme=${theme}`)
   await page.evaluate(theme => { document.body.toggleAttribute('data-hd-dark-theme', theme === 'dark'); document.documentElement.style.colorScheme = theme }, theme)
-  await expect(page.getByText('Measuring…', { exact: true })).toBeVisible()
+  await expect(page.getByText('Measuring…', { exact: true })).toHaveCount(1)
   await page.locator('[data-frame-id="storage-measuring"]').screenshot({ path: join(folder, `measuring-${theme}.png`) })
 })

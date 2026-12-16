@@ -10,7 +10,7 @@ const exec = promisify(execFile)
 
 // Actual host, shipping controls and fake agent processes: no invented publish
 // control or real account. Capture the whole dialog, before starting any work.
-test('New Team starts an edit-only writer automatically and asks the person to publish after review', async ({ browser }, info) => {
+test('New Team starts an edit-only writer automatically and asks the person to merge after review', async ({ browser }, info) => {
   test.setTimeout(180_000)
   const ui = info.outputPath('renderer')
   await exec('pnpm', ['--filter', '@harnessdesk/ui', 'exec', 'vite', 'build', '--outDir', ui, '--emptyOutDir'], {
