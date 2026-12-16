@@ -21,7 +21,8 @@ for (const theme of ['light', 'dark'] as const) for (const family of families) {
     await openFrame(page, 'bands' in family ? family.bands : family.query, theme)
     if ('tab' in family) await applyFrameActions(page, { tab: family.tab })
     await expect(page.locator('h1, h2').first()).toBeVisible()
-    if ('frame' in family) await expect(page.locator(`${family.frame} .react-flow__node`).first()).toBeVisible()
+    // This page lays out every graph scene at once, which takes a shared runner about the default wait.
+    if ('frame' in family) await expect(page.locator(`${family.frame} .react-flow__node`).first()).toBeVisible({ timeout: 30_000 })
     await mkdir('output/frames/s2', { recursive: true })
     await ('frame' in family ? page.locator(family.frame) : page).screenshot({ path: `output/frames/s2/${process.env.S2_FRAME_PHASE ?? 'after'}-${family.id}-${theme}.png` })
   })
