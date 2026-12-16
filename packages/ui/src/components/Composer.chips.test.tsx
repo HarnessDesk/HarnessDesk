@@ -31,6 +31,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  sessionStorage.clear()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -183,7 +184,7 @@ const send = async (): Promise<void> => {
 beforeEach(() => {
   queue.mockClear()
   notice.mockClear()
-  request.mockClear()
+  request.mockReset()
 })
 
 describe('a chip that resolves to an image', () => {
@@ -351,6 +352,8 @@ it('picks the current search result with the keyboard and drops a late answer', 
   expect(row.getAttribute('aria-selected')).toBe('true')
   pickerKey('Enter')
   expect(container.textContent).toContain('#42 Fix <b>drawer</b>')
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(document.activeElement).toBe(container.querySelector('textarea'))
   expect(request).not.toHaveBeenCalledWith('context/resolve', expect.anything())
 })
 
@@ -363,6 +366,47 @@ it('keeps a typed reference usable when suggestions fail', async () => {
   changePicker('#123')
   pickerKey('Enter')
   expect(container.textContent).toContain('Git issue: #123')
+})
+
+it.each(['Enter', 'Attach'])('confirms the exact returned number with %s', async action => {
+  request.mockResolvedValueOnce([]).mockResolvedValueOnce([PICKED])
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  changePicker('#42')
+  await PAUSE()
+  if (action === 'Enter') pickerKey('Enter')
+  else click([...document.querySelectorAll('button')].find(button => button.textContent === 'Attach'))
+  expect(container.textContent).toContain('#42 Fix <b>drawer</b>')
+})
+
+it('does not attach an unmatched title with Enter or Attach', async () => {
+  request.mockResolvedValueOnce([]).mockResolvedValueOnce([])
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  changePicker('missing title')
+  await PAUSE()
+  pickerKey('Enter')
+  expect(pickerInput()).not.toBeNull()
+  const attach = [...document.querySelectorAll('button')].find(button => button.textContent === 'Attach')!
+  click(attach)
+  expect(attach.disabled).toBe(true)
+  expect(pickerInput()).not.toBeNull()
+})
+
+it('attaches a direct URL with Attach after a list failure', async () => {
+  const ref = 'https://github.com/acme/widgets/pull/51'
+  request.mockRejectedValueOnce(new Error('The repository could not be read.'))
+    .mockRejectedValueOnce(new Error('The repository could not be read.'))
+  mount(true, undefined, [PICKER])
+  openPicker()
+  await PAUSE()
+  changePicker(ref)
+  await PAUSE()
+  click([...document.querySelectorAll('button')].find(button => button.textContent === 'Attach'))
+  expect(container.textContent).toContain(`Git issue: ${ref}`)
+  expect(pickerInput()).toBeNull()
 })
 
 it('distinguishes an empty repository from an unmatched search and closes on Escape', async () => {

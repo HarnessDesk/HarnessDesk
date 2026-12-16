@@ -8,6 +8,7 @@ import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { localSessionCloseOrigin } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
@@ -411,7 +412,7 @@ export interface ExtensionHost extends CapabilityRegistry {
     ref: string | undefined,
     scope: ScopeQuery,
   ): Promise<{ label: string; text: string; image?: ContextImage } | null>
-  suggest(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null>
+  suggest(id: ContributionId, query: string, scope: ScopeQuery, admission?: WorkspaceAdmission): Promise<readonly ContextSuggestion[] | null>
   /** `admitted`: the checkouts a conversation in this folder is admitted to, as real paths, so a call there runs in it. */
   setWorkspace(state: { root: string | null; branch: string | null; admitted?: readonly string[] }): void
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
@@ -1684,14 +1685,12 @@ export class Host {
     this.#forge = new ForgePlane(
       {
         gitGateway: this.#gitGateway,
+        contextCheckoutOf: (scope) => {
+          const read = this.#contextSuggestion.getStore()
+          return read && scope.runtime === read.runtime && scope.sessionId === read.sessionId &&
+            scope.workspaceRoot !== undefined && samePath(scope.workspaceRoot, read.checkout.cwd) ? read.checkout : undefined
+        },
         checkoutOf: async (scope) => {
-          if (scope.actor === 'context' && !scope.sessionId) {
-            const admitted = await this.#shellWorkspace({})
-            const cwd = typeof admitted === 'string' ? admitted : admitted?.root
-            if (!cwd || !scope.workspaceRoot || !samePath(cwd, scope.workspaceRoot)) return null
-            const root = await this.#boardRootOf(cwd)
-            return root ? { cwd, root } : null
-          }
           if (!scope.runtime || !scope.sessionId) return null
           await this.#shellWorkspace({ runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId) })
           const cwd = this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.shellCheckout?.cwd
@@ -6587,6 +6586,56 @@ export class Host {
     return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
   }
 
+  readonly #contextSuggestion = new AsyncLocalStorage<{
+    runtime?: RuntimeId; sessionId?: SessionId; checkout: { cwd: string; root: string }
+  }>()
+
+  async #suggestContext(id: ContributionId, query: string, { runtime, sessionId, workspaceRoot }: ScopeQuery) {
+    const problem = sessionId === undefined ? 'Open a project to browse its issues and pull requests.'
+      : 'Open this conversation’s checkout to browse its issues and pull requests.'
+    const checkout = await this.#contextCheckout(runtime, sessionId, workspaceRoot).catch(() => null)
+    if (!checkout) throw new Error(problem)
+    if (sessionId !== undefined && workspaceRoot !== undefined) {
+      const folder = isAbsolute(workspaceRoot) ? await realpath(workspaceRoot).catch(() => null) : null
+      const shown = folder ? await shellCheckoutIdentity(folder).catch(() => null) : null
+      const root = shown?.checkoutRoot ?? folder
+      if (!root || (!samePath(root, checkout.root) && !samePath(root, checkout.cwd))) {
+        throw new Error('This conversation does not belong to this project.')
+      }
+    }
+    const identity = { ...(runtime ? { runtime } : {}), ...(sessionId ? { sessionId } : {}) }
+    return this.#contextSuggestion.run({ ...identity, checkout }, () =>
+      this.#requireExtensions().suggest(id, query, identity, { root: checkout.cwd, enterCheckout: true }))
+  }
+
+  async #contextCheckout(runtime: RuntimeId | undefined, sessionId: SessionId | undefined, workspaceRoot: string | undefined) {
+    let candidate = workspaceRoot
+    let placement: { readonly project: string; readonly cwd: string } | undefined
+    if (sessionId !== undefined) {
+      const record = runtime ? this.registry.get(runtime, sessionId) : undefined
+      if (!record) return null
+      // An earlier shell call may have fallen back to the last open project.
+      const own = record.shellCheckout?.source === 'own' ? record.shellCheckout : undefined
+      const kept = this.#evidence.seats.latestKeptOf(record.runtime, record.session.id)
+      const seated = record.seatedAs || this.#seating.has(sessionKey(record.runtime, record.session.id))
+      placement = own ?? kept?.checkout
+      const boundFolder = placement || seated ? undefined : record.session.folderBinding
+      if (boundFolder) await readWorkspaceFolder(boundFolder.path, boundFolder)
+      candidate = placement?.cwd ?? (seated ? undefined : boundFolder?.path ?? record.session.cwd)
+    }
+    if (!candidate || !isAbsolute(candidate)) return null
+    const folder = await realpath(candidate)
+    const observed = await shellCheckoutIdentity(folder)
+    const cwd = observed?.checkoutRoot ?? folder
+    const identity = await this.#admitShellProject(sessionId === undefined ? folder : cwd, cwd)
+    if (!identity) return null
+    if (observed ? !identity.gitCommonDir || !samePath(observed.gitCommonDir, identity.gitCommonDir) : identity.gitCommonDir !== null) return null
+    if (placement && !samePath(identity.project, await realpath(placement.project))) return null
+    // A missing or ineligible linked checkout must never become the main checkout.
+    const admitted = await this.#worktrees.shellRoot(identity.project, cwd, identity.gitCommonDir, identity.checkoutRoot)
+    return samePath(admitted, cwd) ? { cwd, root: identity.project } : null
+  }
+
   /** The folder a live session works in, straight off the registry; null when that session is not live. */
   #sessionCwd(runtime: string, sessionId: string): string | null {
     return this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.session.cwd ?? null
@@ -7979,6 +8028,7 @@ export class Host {
       },
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
+      suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
         resolve: (params) => this.#runtime(params),

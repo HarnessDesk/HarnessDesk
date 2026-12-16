@@ -433,9 +433,9 @@ export class ExtensionKernel implements CapabilityRegistry {
     this.#shellWorkspaceResolver = resolve
   }
 
-  async #shellScope(scope: ScopeQuery): Promise<{ readonly scope: ScopeQuery; readonly enterCheckout: boolean }> {
+  async #shellScope(scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<{ readonly scope: ScopeQuery; readonly enterCheckout: boolean }> {
     const { workspaceRoot: _hint, enterCheckout: _mode, ...identity } = scope
-    const admitted = await this.#shellWorkspaceResolver(scope)
+    const admitted = verified ?? await this.#shellWorkspaceResolver(scope)
     const workspaceRoot = typeof admitted === 'string' ? admitted : admitted?.root
     const enterCheckout = typeof admitted === 'object' && admitted.enterCheckout
     return {
@@ -611,8 +611,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     }
   }
 
-  async suggest(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null> {
-    const admission = await this.#shellScope(scope)
+  async suggest(id: ContributionId, query: string, scope: ScopeQuery, verified?: WorkspaceAdmission): Promise<readonly ContextSuggestion[] | null> {
+    const admission = await this.#shellScope(scope, verified)
     scope = admission.scope
     const entry = this.#store.get(id)
     if (entry?.contribution.kind !== 'context' || !entry.contribution.chip?.suggests || !entry.suggest ||

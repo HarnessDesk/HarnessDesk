@@ -144,6 +144,16 @@ they use the existing host forge login. No review text or local journal is
 sent with these reads. The observation is point-in-time and is not an atomic
 lease on the destination branch.
 
+Opening the issue and pull request picker or changing its search reads from
+github.com using the existing `gh` login and shell grant. The host verifies
+the draft’s project or conversation checkout locally. It uses the project’s
+pin or reads the checkout’s raw GitHub origin locally for this lookup. The
+request sends the repository name and either an item number, a title search
+of up to 300 characters, or the request for the latest open items. The
+picker returns up to 30 open references with their titles and kinds. The
+lookup creates no pin or publication authority. Send reads the chosen
+reference’s title, body and discussion through the same login.
+
 When a detached conversation omits the PR number in view, checks, review or comment, the host reads that conversation's intact successful creation records locally and asks the pinned GitHub repository for each recorded PR's number, state and head branch. The outbound request names the repository and PR number and uses the host's existing forge login; the local journal and conversation identity are not sent. Follow-on plugin view and checks reads explicitly name the pinned repository on github.com through the existing shell grant; the review-link API read also names github.com as its hostname. This is on demand, with no background polling. Only a unique open matching creation is selected; the capability returns minimal selection metadata, and the existing tool reads and write checks still apply.
 
 Settling review threads adds three GraphQL requests to the pinned GitHub repository, all on the host's existing forge login and all on demand. Before a settle, and when a plugin lists them, the host reads the pull request's review threads: one fixed query naming the repository and PR number as variables, returning the signed-in login, up to 100 threads with their id, path, line, resolved state, and each comment's author login, author type and body, and whether more threads or comments exist. A fixed thread is resolved with `resolveReviewThread`, which sends only the thread id. A declined thread is answered with `addPullRequestReviewThreadReply`, which sends the thread id and the one-sentence answer with the desk's marker line before it. Review text read back stays in memory for the call; only the first comment, bounded, goes to the plugin. `review-threads.json` in the host state folder keeps, per repository and PR, the repair rounds in which each bot reviewer's threads were settled and the ids of threads the desk answered. It holds no review text. A pull request's entries are dropped seven days after a read first sees it closed or merged (a reopen cancels that), or after 90 days with no settle on it, so the file stays small. A copy that cannot be read is renamed `review-threads.json.corrupt-<time>` beside it and kept for the person to inspect or remove.

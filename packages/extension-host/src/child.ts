@@ -31,6 +31,7 @@ import {
   type TeamEngine,
   type AgentsEngine,
   type ForgeEngine,
+  type ForgeScope,
 } from '@harnessdesk/cordis-host'
 import {
   EXTENSION_PROTOCOL_VERSION,
@@ -371,25 +372,30 @@ const remoteAgentsEngine: AgentsEngine = {
 setAgentsEngine(remoteAgentsEngine)
 
 /** `ctx.forge` for plugins in this process: the seat and the record live with the host, so every verb crosses. */
+const suggestionForgeLease = new AsyncLocalStorage<string | undefined>()
+const forgeScope = (scope: ForgeScope) => {
+  const forgeLease = suggestionForgeLease.getStore()
+  return forgeLease === undefined ? scope : { ...scope, forgeLease }
+}
 const remoteForgeEngine: ForgeEngine = {
-  push: (args, scope) => askHost('forge/push', { args, scope }),
+  push: (args, scope) => askHost('forge/push', { args, scope: forgeScope(scope) }),
   pullRequest: {
-    create: (args, scope) => askHost('forge/create', { args, scope }),
-    update: (args, scope) => askHost('forge/update', { args, scope }),
-    merge: (args, scope) => askHost('forge/merge', { args, scope }),
+    create: (args, scope) => askHost('forge/create', { args, scope: forgeScope(scope) }),
+    update: (args, scope) => askHost('forge/update', { args, scope: forgeScope(scope) }),
+    merge: (args, scope) => askHost('forge/merge', { args, scope: forgeScope(scope) }),
   },
-  review: (args, scope) => askHost('forge/review', { args, scope }),
-  comment: (args, scope) => askHost('forge/comment', { args, scope }),
-  repository: scope => askHost('forge/repository', { args: {}, scope }),
-  associatedPullRequest: scope => askHost('forge/associatedPullRequest', { args: {}, scope }),
-  record: (args, scope) => askHost('forge/record', { args, scope }),
-  attribute: (args, scope) => askHost('forge/attribute', { args, scope }),
-  reviewThreads: (args, scope) => askHost('forge/reviewThreads', { args, scope }),
-  settleThread: (args, scope) => askHost('forge/settleThread', { args, scope }),
-  seat: (scope) => askHost('forge/seat', { scope }),
-  identity: (scope) => askHost('forge/identity', { scope }),
-  publish: async (reference, scope) => void (await askHost('forge/publish', { scope, reference })),
-  publicationAllowed: (scope) => askHost('forge/publicationAllowed', { scope }),
+  review: (args, scope) => askHost('forge/review', { args, scope: forgeScope(scope) }),
+  comment: (args, scope) => askHost('forge/comment', { args, scope: forgeScope(scope) }),
+  repository: scope => askHost('forge/repository', { args: {}, scope: forgeScope(scope) }),
+  associatedPullRequest: scope => askHost('forge/associatedPullRequest', { args: {}, scope: forgeScope(scope) }),
+  record: (args, scope) => askHost('forge/record', { args, scope: forgeScope(scope) }),
+  attribute: (args, scope) => askHost('forge/attribute', { args, scope: forgeScope(scope) }),
+  reviewThreads: (args, scope) => askHost('forge/reviewThreads', { args, scope: forgeScope(scope) }),
+  settleThread: (args, scope) => askHost('forge/settleThread', { args, scope: forgeScope(scope) }),
+  seat: (scope) => askHost('forge/seat', { scope: forgeScope(scope) }),
+  identity: (scope) => askHost('forge/identity', { scope: forgeScope(scope) }),
+  publish: async (reference, scope) => void (await askHost('forge/publish', { scope: forgeScope(scope), reference })),
+  publicationAllowed: (scope) => askHost('forge/publicationAllowed', { scope: forgeScope(scope) }),
 }
 
 setForgeEngine(remoteForgeEngine)
@@ -531,8 +537,9 @@ const handlers: Handlers = {
     kernel.resolveWorkspaceRoots(params.roots)
     return null
   },
-  'context/suggest': (params) => withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
-    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope))))),
+  'context/suggest': (params) => suggestionForgeLease.run(params.forgeLease, () =>
+    withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope)))))),
   'workspace/set': (params) => {
     kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
     return null

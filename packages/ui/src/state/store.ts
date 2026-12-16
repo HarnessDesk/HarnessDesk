@@ -3383,7 +3383,8 @@ export class AppStore {
     const here = workspace?.realPath ?? workspace?.path ?? null
     const root = here ? newSessionRootOf(workspace, here) : null
     if (root && root !== here && !requiresWorkspaceOpen(this.#snapshot, root)) {
-      void this.startSessionIn(root, options)
+      if (options) void this.startSessionIn(root, options)
+      else void this.startSessionIn(root)
       return
     }
     this.newDraft(options)
@@ -3405,7 +3406,8 @@ export class AppStore {
       // Choosing the open folder also retires an older switch that is still waiting.
       this.#navigationEpoch += 1
     } else {
-      const selected = await this.#selectWorkspace(path, false, projectActionFolder(this.#snapshot, path) ?? { path })
+      const selected = await this.#selectWorkspace(path, options?.contextPicker !== undefined,
+        projectActionFolder(this.#snapshot, path) ?? { path })
       if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
     }
     this.newDraft(options)

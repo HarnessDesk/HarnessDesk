@@ -1491,5 +1491,5 @@ test('the reference picker reads open items from the pinned repository through f
   writeFileSync(join(bin, 'refuse'), '')
   await assert.rejects(suggest('', scope), /not signed in/)
   pinned = null
-  await assert.rejects(suggest('', scope), /pinned repository/)
+  await assert.rejects(suggest('', scope), /no GitHub repository/)
 })

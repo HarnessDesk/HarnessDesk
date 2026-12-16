@@ -302,6 +302,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const pane = usePane()
   // The draft this composer's pane holds; a fresh one gets a new id.
   const draftId = draftIdOf(snapshot, pane?.paneId.split(':')[0])
+  const openingReferenceDraft = !key && snapshot.draftContextPicker?.draftId === draftId
   const draftStarting = key === null && snapshot.draftsStarting.has(draftId)
   const record = isRecordConversation(goals.values(), key)
   const focused = useIsFocusedPane()
@@ -346,7 +347,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   }, [drafts, key, draftKey, text, attachments, imageReloadWarning])
   useLayoutEffect(() => {
     if (draftOf.current === key && storedUnder.current === draftKey) return
-    let held = key ? drafts.live(draftKey) : null
+    let held = key || openingReferenceDraft ? drafts.live(draftKey) : null
     // A deep link can reveal its lineage after the person starts typing.
     // Keep those new words in the box and make an existing saved draft recoverable.
     if (key && draftOf.current === key && storedUnder.current !== draftKey) {
@@ -364,7 +365,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     setText(held?.text ?? '')
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
-  }, [drafts, key, draftKey])
+  }, [drafts, key, draftKey, openingReferenceDraft])
   const [preview, setPreview] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const triggerMenuId = useId()
@@ -476,7 +477,12 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   )
   const [refPrompt, setRefPrompt] = useState<{ id: string; target: string; fromPalette: boolean } | null>(null)
   const { runtime: scopeRuntime, sessionId: scopeSession, workspaceRoot: scopeRoot } = scope
-  const promptTarget = JSON.stringify([key, key ? null : draftId, scopeRuntime, scopeRoot])
+  const place = snapshot.draftPlace
+  const draftProject = key || place?.kind === 'chats' ? undefined
+    : place?.kind === 'existing' ? place.path
+    : place?.kind === 'worktree' ? place.root
+    : draftHandoff?.cwd ?? scopeRoot
+  const promptTarget = JSON.stringify([key, key ? null : draftId, scopeRuntime, draftProject])
   const activePrompt = refPrompt?.target === promptTarget ? chipProviders.find(provider => provider.id === refPrompt.id) : undefined
   useLayoutEffect(() => {
     setRefPrompt(current => current?.target === promptTarget ? current : null)
@@ -493,8 +499,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     id: promptProviderId ?? '', query,
     ...(scopeRuntime ? { runtime: scopeRuntime } : {}),
     ...(scopeSession ? { sessionId: scopeSession } : {}),
-    ...(scopeRoot ? { workspaceRoot: scopeRoot } : {}),
-  }), [promptProviderId, scopeRuntime, scopeSession, scopeRoot, store])
+    ...(draftProject ? { workspaceRoot: draftProject } : {}),
+  }), [promptProviderId, scopeRuntime, scopeSession, draftProject, store])
   // Whether the agent this draft will go to can look at an image at all. The
   // pane's runtime for an open session, the chosen one for a draft — so an
   // agent switch on the draft re-evaluates the tiles already attached.

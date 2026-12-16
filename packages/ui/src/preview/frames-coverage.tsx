@@ -1,6 +1,6 @@
 import { RetainedComponentsCoverage } from './coverage-retained-components'
 import { LibraryChangesFixture } from './library-destination-fixture'
-import { Notice, NoticeHost, Input, Text, ToolSection } from '../design'
+import { ComposerShell, ComposerText, Notice, NoticeHost, Input, Text, ToolSection } from '../design'
 import { libraryNoticeResults } from './notice-fixture'
 import { SettingsPreviewScope } from './settings-pages'
 import { MessageActions } from '../components/MessageActions'
@@ -241,10 +241,37 @@ const DIALOGS = ['off', 'edit agent', 'prefer agent', 'handoff', 'confirm', 'wor
 type Dialog = (typeof DIALOGS)[number]
 
 const issueReferences = async (query: string) => [
-  { ref: '#42', title: '#42 Preserve the draft when changing folders', detail: 'Issue' },
-  { ref: '#37', title: '#37 Show review progress in the conversation', detail: 'Pull request' },
-  { ref: '#24', title: '#24 Keep the active row visible during search', detail: 'Issue' },
+  { ref: 'https://github.com/acme/widgets/issues/42', title: '#42 Preserve the draft when changing folders', detail: 'Issue' },
+  { ref: 'https://github.com/acme/widgets/pull/37', title: '#37 Show review progress in the conversation', detail: 'Pull request' },
+  { ref: 'https://github.com/acme/widgets/issues/24', title: '#24 Keep the active row visible during search', detail: 'Issue' },
 ].filter(row => row.title.toLowerCase().includes(query.toLowerCase()))
+
+const IssuePickerCoverage = () => {
+  const [open, setOpen] = useState(true)
+  const [picked, setPicked] = useState<{ ref: string; title?: string }>()
+  const message = useRef<HTMLTextAreaElement>(null)
+  return <>
+    <ComposerShell>
+      {picked && <output aria-label="Attached reference">
+        <Text>{picked.title}</Text>
+        <Text>{picked.ref}</Text>
+      </output>}
+      <ComposerText ref={message} aria-label="Message" rows={1} />
+    </ComposerShell>
+    {open && <ContextReferencePicker
+      label="Issue or pull request"
+      placeholder="Search by title, or enter a URL or #123"
+      emptyLabel="No open issues or pull requests."
+      suggest={issueReferences}
+      returnFocus={() => message.current}
+      onPick={(ref, title) => {
+        setPicked({ ref, title })
+        setOpen(false)
+      }}
+      onClose={() => setOpen(false)}
+    />}
+  </>
+}
 
 
 const flowSceneStore = (preview: FlowPreview): AppStore => new Proxy(store, {
@@ -321,14 +348,7 @@ export const CoverageFrames = () => {
         {dialog === 'confirm' && <ConfirmDialog title="Confirm this change" body="Review the change before continuing." confirmLabel="Continue" act={async () => null} onDone={() => setDialog('off')} />}
         {dialog === 'worktree' && <AddWorktreeDialog root={PREVIEW_ROOT} refs={null} onDone={() => setDialog('off')} />}
         {dialog === 'session branches' && <SessionBranchesDialog root={PREVIEW_ROOT} onDone={() => setDialog('off')} />}
-        {dialog === 'issue picker' && <ContextReferencePicker
-          label="Issue or pull request"
-          placeholder="Search by title, or enter a URL or #123"
-          emptyLabel="No open issues or pull requests."
-          suggest={issueReferences}
-          onPick={() => setDialog('off')}
-          onClose={() => setDialog('off')}
-        />}
+        {dialog === 'issue picker' && <IssuePickerCoverage />}
         {dialog === 'import' && <ImportDialog library={LIBRARY as never} columns={COLUMNS} onClose={() => setDialog('off')} onPlan={() => setDialog('plan')} />}
         {dialog === 'resolve' && <ResolveDialog entry={LIBRARY.entries[0]! as never} columns={COLUMNS} onClose={() => setDialog('off')} onPlan={() => setDialog('plan')} />}
         {dialog === 'plan' && <PlanDialog title="Preview library change" intents={[]} columns={COLUMNS} cwd={PREVIEW_ROOT} onClose={() => setDialog('off')} onApplied={() => setDialog('off')} />}

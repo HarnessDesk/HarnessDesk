@@ -448,8 +448,10 @@ ctx.context.register({
   URL becomes a chip instead of a line of text, the way Codex treats one.
 - A chip provider can also register `suggest(scope, query)`. The host
   advertises this with `chip.suggests` and dispatches `context/suggest { id,
-  query, runtime?, sessionId?, workspaceRoot? }` under the same admission and
-  permissions as resolution. A blank query asks for the initial list. Return
+  query, runtime?, sessionId?, workspaceRoot? }` under the provider’s existing
+  permissions. A draft supplies the project it shows. The host verifies that
+  project against its open workspaces or uses the addressed conversation’s own
+  admitted checkout. A blank query asks for the initial list. Return
   rows with `ref` and `title`, plus optional `detail` and `state` text. The
   host returns at most 30 distinct references, discards references longer
   than 1,024 characters, and caps titles at 300, details at 200 and states

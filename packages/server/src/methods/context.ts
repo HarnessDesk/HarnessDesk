@@ -13,6 +13,8 @@ import type {
   ApprovalDecision,
   AttachmentReview,
   CapabilityGrant,
+  ContextSuggestion,
+  ContributionId,
   CeilingLevel,
   ArchiveFilter,
   BackupFile,
@@ -41,6 +43,7 @@ import type {
   RuntimeFiles,
   RuntimeId,
   RuntimeInfo,
+  ScopeQuery,
   SeatAttachmentsRecord,
   SeatId,
   SeatLeft,
@@ -424,6 +427,7 @@ export interface HostContext {
 
   /** The extension kernel, or a refusal that names the build. */
   extensions(): ExtensionHost
+  suggestContext(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null>
 
   /** Fans a notification out to every connected client. */
   push(notification: WireNotification): void

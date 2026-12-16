@@ -63,12 +63,15 @@ export const ContextReferencePicker = ({
   }, [active])
 
   const pick = (row: ContextSuggestion) => onPick(row.ref, row.title)
-  const confirm = (allowManual: boolean): void => {
-    const selected = rows[active]
+  const direct = isDirectReference(query)
+  const number = /^#?(\d+)$/.exec(query)?.[1]
+  const exact = number && Number.isSafeInteger(Number(number))
+    ? rows.filter(row => Number(/(?:^#?|\/)(\d+)$/.exec(row.ref)?.[1]) === Number(number))
+    : []
+  const selected = rows[active] ?? (direct ? (exact.length === 1 ? exact[0] : undefined) : rows[0])
+  const confirm = (): void => {
     if (selected) pick(selected)
-    else if (isDirectReference(query)) onPick(query)
-    else if (rows[0]) pick(rows[0])
-    else if (allowManual && query) onPick(query)
+    else if (direct) onPick(query)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.nativeEvent.isComposing) return
@@ -78,7 +81,7 @@ export const ContextReferencePicker = ({
       setActive(index => index < 0 ? (step > 0 ? 0 : rows.length - 1) : (index + step + rows.length) % rows.length)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      confirm(false)
+      confirm()
     }
   }
 
@@ -92,7 +95,7 @@ export const ContextReferencePicker = ({
     onClose={onClose}
     {...(returnFocus ? { finalFocus: returnFocus } : {})}
     footer={<>
-      <Button disabled={!query && !rows[active]} onClick={() => confirm(true)}>Attach</Button>
+      <Button disabled={!selected && !direct} onClick={confirm}>Attach</Button>
       <Button variant="secondary" onClick={onClose}>Cancel</Button>
     </>}
   >

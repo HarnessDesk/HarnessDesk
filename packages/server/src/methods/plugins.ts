@@ -111,9 +111,10 @@ export const pluginMethods = {
   },
 
   'context/suggest': async (ctx, params) => {
-    const rows = await ctx.extensions().suggest(params.id as ContributionId, params.query, {
-      ...(params.runtime ? { runtime: params.runtime } : {}),
-      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+    const rows = await ctx.suggestContext(params.id as ContributionId, params.query, {
+      ...(params.runtime === undefined ? {} : { runtime: params.runtime }),
+      ...(params.sessionId === undefined ? {} : { sessionId: params.sessionId }),
+      ...(params.workspaceRoot === undefined ? {} : { workspaceRoot: params.workspaceRoot }),
     })
     if (rows === null) throw new Error('That context provider is no longer available.')
     if (!Array.isArray(rows)) throw new Error('The context provider returned an invalid list.')

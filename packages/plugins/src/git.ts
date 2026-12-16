@@ -1756,7 +1756,7 @@ export const gitPlugin: HarnessPlugin = {
         },
         suggest: async (scope, query) => {
           const repository = await ctx.forge.repository(scope)
-          if (!repository) throw new Error('This project has no pinned repository for issues and pull requests.')
+          if (!repository) throw new Error('This checkout has no GitHub repository for issues and pull requests.')
           const needle = query.trim()
           const number = /^#?(\d+)$/.exec(needle)?.[1]
           const issuePath = `repos/${repository}/issues`

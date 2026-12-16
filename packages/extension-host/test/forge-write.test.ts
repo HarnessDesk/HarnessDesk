@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { ExtensionKernel, type ForgeEngine, type ForgeScope } from '@harnessdesk/cordis-host'
+import { runtimeId, sessionId } from '@harnessdesk/protocol'
 import { SupervisedExtensionHost } from '../src/index.js'
 
 const plugin = `
@@ -36,6 +37,15 @@ export const plugin = { name: 'writer', inject: ['tools', 'context', 'forge'], a
     return JSON.stringify(await ctx.forge[args.verb](args.input, scope))
   } })
   ctx.context.register({ label: 'Record', resolve: async scope => JSON.stringify(await ctx.forge.record({}, scope)) })
+  ctx.context.register({
+    label: 'References', chip: { prompt: 'Reference' }, scope: { kind: 'workspace', root: '/project' },
+    resolve: () => '',
+    async suggest(scope, query) {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      return [{ ref: query, title: await ctx.forge.repository(scope) }]
+    },
+  })
+  ctx.context.register({ label: 'Typed only', chip: { prompt: 'Reference' }, resolve: () => '' })
 } }
 `
 
@@ -167,6 +177,50 @@ test('forge writes cross the child only with a write grant, valid shapes, and a 
       assert.ok(heard.every(one => one.signal?.aborted), 'the parent closes every invocation lease')
     } finally { await host.dispose(); await rm(root, { recursive: true, force: true }) }
   }
+})
+
+test('the parent admits only suggesting context providers and isolates overlapping repository reads', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-forge-suggest-'))
+  const directory = join(root, 'writer')
+  await mkdir(directory)
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'writer', name: 'Writer', main: './index.mjs', permissions: { forge: true },
+  }))
+  await writeFile(join(directory, 'index.mjs'), plugin)
+  const reads: ForgeScope[] = []
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), {
+    env: { HARNESSDESK_PLUGINS: root },
+    forgeEngine: { repository: async (scope: ForgeScope) => {
+      reads.push(scope)
+      return 'acme/widgets'
+    } } as ForgeEngine,
+  })
+  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
+  await host.loadInstalledPlugins()
+  const tool = host.list('tool')[0]!
+  const contexts = host.list('context', { workspaceRoot: '/project' })
+  const provider = contexts.find(entry => entry.label === 'References')!
+  const typed = contexts.find(entry => entry.label === 'Typed only')!
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: '/project' }
+  let browserLookups = 0
+  host.setBrowserResolver(() => { browserLookups++; return undefined })
+  await t.test('wrong kind, missing flag and wrong scope are refused before lease setup', async () => {
+    assert.equal(await host.suggest(tool.id, '', scope), null)
+    assert.equal(await host.suggest(typed.id, '', scope), null)
+    assert.equal(await host.suggest(provider.id, '', { ...scope, workspaceRoot: '/other' }), null)
+    assert.equal(browserLookups, 0)
+    assert.deepEqual(reads, [])
+  })
+  await t.test('two conversation searches retain their own lifetimes', async () => {
+    const rows = await Promise.all(['one', 'two'].map(query => host.suggest(provider.id, query, scope)))
+    assert.deepEqual(rows.flat(), [{ ref: 'one', title: 'acme/widgets' }, { ref: 'two', title: 'acme/widgets' }])
+    assert.equal(new Set(reads.map(read => read.signal)).size, 2)
+    assert.ok(reads.every(read => read.signal?.aborted))
+  })
+  await t.test('a draft search can read the repository without a conversation lease', async () => {
+    assert.deepEqual(await host.suggest(provider.id, 'draft', { workspaceRoot: '/project' }), [{ ref: 'draft', title: 'acme/widgets' }])
+    assert.equal(reads.at(-1)?.workspaceRoot, '/project')
+  })
 })
 
 
