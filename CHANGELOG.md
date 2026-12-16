@@ -17,6 +17,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **A Flow's next step reads straight across.** A step with a way back drew even its way forward as a loop under the cards; the forward route is now one straight line, and only the way back goes round. On a Team's Work page, Wrap, Full record and the activity below also end on the same edge as the Flow above them.
 - **Review can show a walkthrough of your change.** Ask in the original conversation for an ordered explanation, jump to the relevant diff lines, and see which parts the walkthrough left out.
 - **Open a desk on another machine.** Add a Linux or Mac host in Settings › Machines to run conversations, open files, and use the terminal and Git there. Closing the window leaves its work running.
+- **Your phone can tell you when a Team's Run finishes.** The alert says whether the Team is ready to wrap, has work left, or still has known work running. Control it in Settings › Notifications › **Goals ready to wrap**.
 - **Closing New Team keeps what you typed.** Closing the dialog without starting threw the task away; it is there when you open it again, and cancelling a race gives the composer its draft back.
 - **New Team says what would start, and what would not.** The choices a step passed over were drawn as a card inside a card; they now sit under their step, marked **Not used**.
 - **Saving a Flow changes only the lines you changed.** Changing one seat re-quoted names, reordered the file and dropped its comments. The order, quoting and comments you wrote now stay.

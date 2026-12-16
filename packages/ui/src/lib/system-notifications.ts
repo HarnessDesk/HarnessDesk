@@ -44,7 +44,7 @@ export const SYSTEM_NOTIFICATION_KINDS: readonly SystemNotificationKind[] = [
   {
     kind: 'goalReadyToWrap',
     title: 'Goals ready to wrap',
-    detail: 'A Goal settled and is ready for its receipt.',
+    detail: 'A Goal is ready for its receipt. This also controls Team completion alerts on your phone.',
   },
   {
     kind: 'triggerAttention',

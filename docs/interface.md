@@ -984,6 +984,14 @@ remain available while local Mobile is off or feature settings need repair,
 so access can still be reduced. Account sign-in and sign-out retain their
 independent lifetime.
 
+An account-linked phone can receive one alert when a Team's Run finishes.
+It names the Team and says whether it is ready to wrap or has work left.
+The desk waits for known helpers and background tasks. After 20 minutes
+without new activity it sends the alert with what is still running. A Run
+you stop sends no completion alert. A Run that needs your attention keeps
+its existing alert. **Settings › Notifications › Goals ready to wrap**
+also controls Team completion alerts on your phone.
+
 A paired phone can page through active and archived sessions, open their
 redacted conversations, and, with Run granted, start a session, reply or stop
 a running turn. Starting uses the desk's selected agent and an admitted project
