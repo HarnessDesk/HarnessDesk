@@ -176,7 +176,7 @@ export const COMMANDS = [
   {
     name: 'flow start', tier: 'run', methods: ['flow/source', 'flow/preview', 'flow/start-goal'], flags: ['target', 'project', 'title', 'briefFile', 'input', 'seat', 'unattended', 'yes'], execute: startFlow,
     usage: 'flow start <flow> [--project PATH] [--title TEXT] [--brief-file PATH] [--input NAME=VALUE] [--seat ROLE=RUNTIME] [--unattended] [--yes]',
-    description: "Starts a Team running a flow, after showing a preview. It previews first, then on a terminal asks `Start this Flow? [y/N]`; `--yes` answers for you, and is needed when there is no terminal. Prints the new run and its Team. Starting spends: the flow's seats run commands, within their ceilings.",
+    description: "Starts a Team running a flow, after showing a preview. It previews first, then on a terminal asks `Start this Flow? [y/N]`; `--yes` answers for you, and is needed when there is no terminal. Prints the new run and its Team. Starting spends: the flow's seats run commands, within their ceilings. For a play test, declare a text input named `plantedFaults` in the flow. Pass `--input plantedFaults=@faults.txt` with one description per line. The trust table uses the first 20 nonempty lines. Leave this input out of tester prompts.",
     arguments: [FLOW_ARGUMENT],
     options: [...FLOW_OPTIONS, YES_OPTION],
     json: '`{ "run": "<run id>", "team": "<Team id>" }` on stdout. The preview and the confirmation prompt go to stderr, so a pipe sees only this.',
@@ -218,16 +218,16 @@ export const COMMANDS = [
       { flag: '--timeout', value: 'SECONDS', description: 'Limit the wait as in `run wait`. The turn keeps running if the wait expires. Requires `--wait`.' },
       YES_OPTION,
     ],
-    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
+    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
     exits: { 0: 'Started, or finished with `--wait`.', 2: 'Invalid flags or no terminal and no `--yes`.', 4: 'You declined or the desk refused the start.', 5: '`asked` or `blocked`.', 7: '`stopped` or `failed`.', 8: '`timedOut`.' },
   },
   {
     name: 'run show', tier: 'read', methods: ['brief/read', 'flow/execution', 'client/subscribe', 'evidence/board', 'finding/list', 'finding/run', 'goal/read', 'session/loadout', 'attachment/seat'], flags: ['target'], execute: showRun,
     usage: 'run show <run>',
-    description: 'Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON keeps the execution unchanged.',
+    description: 'Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON includes the tester trust table for play runs.',
     arguments: [RUN_ARGUMENT],
     options: [],
-    json: "For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the run exactly as the desk holds it: `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`.",
+    json: "For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the execution includes `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`. A play run adds `play.findings`, `play.faults` and `play.trust`.",
     exits: { 0: 'Done.' },
   },
   {
@@ -1023,6 +1023,7 @@ async function printBrief(args: Arguments, io: CommandIo, result: HostResult<'br
     if ('outcome' in result) {
       if (result.lastMessage) io.out(terminalText(result.lastMessage, true) + '\n')
       if (result.error) line(io, ['Error', result.error])
+      for (const report of result.findings ?? []) line(io, [report.confidence, report.title, report.where, report.commit])
       for (const file of result.filesChanged) line(io, ['Changed', file])
       for (const server of result.servers) line(io, [server.name, server.url])
       if (result.usage) line(io, ['Usage', result.usage])
@@ -1073,7 +1074,10 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io, undefined, args.json ? undefined : { topics: ['cards', 'teams'], scope: { run: args.target! } })
   try {
     if (args.json) {
-      output(io, args, await client.call('flow/execution', { run: args.target! }), () => {})
+      const execution = await client.call('flow/execution', { run: args.target! })
+      const play = execution.document.format === 'agents'
+        ? (await client.call('finding/run', { goal: execution.goal, run: execution.id })).play : undefined
+      output(io, args, play ? { ...execution, play } : execution, () => {})
       return 0
     }
     await client.synced()
@@ -1094,6 +1098,7 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
     line(io, [header.run, header.flow, header.state, run.attended === false ? 'unattended' : 'attended',
       header.revision ? `revision ${header.revision}` : null, header.continues ? `continues ${header.continues}` : null,
       header.publication?.label, header.needsYou ? 'Needs you' : null])
+    for (const report of findingRun.play?.findings ?? []) line(io, [report.verdict ?? 'open', report.title, report.where, report.commit])
     for (const row of timeline.rows) line(io, [row.title, row.status, row.publication?.label, row.detail,
       row.durationMs === null ? null : `${row.durationMs}ms`])
     for (const [role, seats] of Object.entries(run.overrides ?? {})) line(io, [role, 'override', seats.map(seatSpec).join(', ')])

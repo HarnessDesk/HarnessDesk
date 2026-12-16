@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
 import { approvalId, itemId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
+import { encode } from '../src/picture-sheet.js'
 import { Host, StateStore } from '../src/index.js'
 import { CarryOnService } from '../src/carry-on/service.js'
 import { GatedRegistry } from '../src/ceilings/gate.js'
@@ -558,4 +559,85 @@ test('a brief uses the selected agent and saved model unless the seat overrides 
   assert.equal(next.runtime, runtime)
   assert.equal(agent.held.at(-1)?.settings().model, 'fake-1')
   await assert.rejects(host.call('brief/start', { cwd: join(cwd, 'serve.cjs'), brief: 'Bad folder' }))
+})
+
+test('read-only play evidence survives archive, follows deletion, pins the commit and reaches brief reads', async t => {
+  const { host, kernel, gated, runtime, cwd, hash, agent, git, owner } = await testRepo(t)
+  const run = await host.call('brief/start', { cwd, mode: 'read', commit: 'HEAD', brief: 'Try the menu' })
+  const at = { runtime, sessionId: run.sessionId }
+  const png = 'data:image/png;base64,' + encode({ width: 2, height: 2, data: Buffer.alloc(16, 255) }).toString('base64')
+  const plugin = builtinPlugins.find(entry => entry.manifest.id === 'browser')!
+  // Run the built-in tools through the real invocation gate. Only the page is scripted.
+  await kernel.load({ manifest: plugin.manifest, plugin: {
+    name: 'browser', inject: ['tools', 'pictures'], apply(ctx: any) {
+      plugin.plugin.apply({ tools: ctx.tools, pictures: ctx.pictures, context: { register() {} },
+        browser: {
+          screenshot: async () => png, page: async () => ({ title: 'Menu', url: 'http://localhost/' }),
+          console: async () => [{ level: 'error', text: 'Page failed' }],
+          sequence: (run: () => Promise<unknown>) => run(),
+          key: async () => ({ requested: 2, frames: [20, 40].map(elapsedMs => ({ elapsedMs, url: png, factor: 1 })) }),
+        },
+      } as never)
+    },
+  } })
+  await until(() => kernel.list('tool').some(tool => tool.name === 'report_play_finding'))
+  const invoke = (name: string, args: Record<string, unknown>, who = at) =>
+    gated.invokeTool(kernel.list('tool').find(tool => tool.name === name)!.id, args, who)
+  const capture = async (name: string, args: Record<string, unknown>) => {
+    const result = await invoke(name, args)
+    assert.ok(result.ok, result.ok ? '' : result.error)
+    return result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+  }
+  const shot = await capture('browser_screenshot', { saveAs: '../../nested/shot' })
+  const receipt = /Saved picture (\S+) nested-shot (.+)/.exec(shot)
+  assert.ok(receipt, shot)
+  const saved = { id: receipt[1]!, path: receipt[2]! }
+  assert.match(saved.path, /\/pictures\/[0-9a-f]{64}\/[^/]+\.png$/)
+  assert.ok(!saved.path.startsWith(cwd))
+  await access(saved.path)
+  assert.deepEqual(await host.call('finding/picture', { id: saved.id }), { name: 'nested-shot', url: png })
+  const frames = await capture('browser_steps', { saveAs: 'jump', shot: 'none',
+    steps: [{ kind: 'key', key: 'a', holdMs: 50, frames: 2 }] })
+  assert.match(frames, /Saved picture \S+ jump-1 /)
+  assert.match(frames, /Saved picture \S+ jump-2 /)
+  const comparison = await capture('picture_compare', { pictures: [saved.id, 'jump-1'], labels: ['Before', 'After'], markChanges: true })
+  assert.match(comparison, /Saved picture \S+ comparison /)
+  assert.match(comparison, /"changedShare":0/)
+  git(cwd, 'commit', '--allow-empty', '-qm', 'Next')
+  const send = (who: typeof at, pictures: string[]) => invoke('report_play_finding',
+    { title: 'Menu stuck', steps: 'Open twice', where: '/menu', confidence: 'sure', pictures }, who)
+  const after = await capture('browser_screenshot', { saveAs: 'after' })
+  const afterId = /Saved picture (\S+) after /.exec(after)![1]!
+  const named = await send(at, ['after'])
+  assert.ok(named.ok, named.ok ? '' : named.error)
+  assert.deepEqual((await host.call('finding/conversation', at))[0]?.pictures, [afterId])
+  const foreign = await send(owner, ['after'])
+  assert.ok(!foreign.ok)
+  assert.match(foreign.error, /unknown.*after.*no saved pictures/i)
+  assert.doesNotMatch(foreign.error, /jump-1|nested-shot|ENOENT/)
+  await capture('browser_screenshot', { saveAs: 'after' })
+  for (const [ref, reason] of [['after', /ambiguous.*after.*id/i], ['missing', /unknown.*missing/i]] as const) {
+    const pictures = [saved.id, ref]
+    for (const result of [await send(at, pictures), await invoke('picture_compare', { pictures, labels: ['Before', 'After'] })]) {
+      assert.ok(!result.ok)
+      assert.match(result.error, reason)
+      assert.match(result.error, /saved names.*after, comparison, jump-1, jump-2, nested-shot/i)
+    }
+  }
+  assert.equal((await host.call('finding/conversation', at)).length, 1)
+  assert.equal((await send(owner, [saved.id])).ok, false)
+  assert.equal((await send(owner, [])).ok, true)
+  assert.equal((await host.call('finding/conversation', owner))[0]?.commit, git(cwd, 'rev-parse', 'HEAD'))
+  const waiting = host.call('brief/read', { run: run.run, wait: true })
+  assert.equal((await send(at, [saved.id, 'nested-shot', afterId])).ok, true)
+  agent.held.at(-1)!.answer('Done')
+  const { findings } = await waiting
+  assert.deepEqual(findings, (await host.call('brief/read', { run: run.run })).findings)
+  assert.equal(findings[0]?.commit, hash)
+  assert.deepEqual(findings[0]?.consoleErrors, ['Page failed'])
+  assert.deepEqual(findings.map(report => report.pictures), [[afterId], [saved.id, saved.id, afterId]])
+  await host.call('session/archive', { ...at, archived: true })
+  await access(saved.path)
+  await host.call('session/delete', at)
+  await assert.rejects(access(saved.path))
 })

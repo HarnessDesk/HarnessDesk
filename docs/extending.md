@@ -70,6 +70,7 @@ never runs half-wired.
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
 | `ctx.http` | Network access, limited to declared hosts |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
+| `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. Comparing and reporting require the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
 | `ctx.browser` | A real browser in the DevTools protocol — see [browser control](browser-control.md) |
 | `ctx.editor` | The file the person is looking at — show it, mark it, edit it |
@@ -958,10 +959,18 @@ privileged path:
 | web | `ctx.http` | fetch a page as text |
 | servers | `ctx.servers` | `server_start`, `server_logs`, `server_stop` and `server_list` |
 | computer | `ctx.computer` | inspect and operate desktop apps |
-| browser | `ctx.browser` (CDP) | open, look, click, type, hold keys, use touch, run [browser steps](browser-control.md#trying-a-moving-page), read refs, console, network, and any DevTools method |
-| iOS simulator | `ctx.ios` (simctl) | setup diagnosis, devices, boot, install, launch, terminate, screenshot, headless input, open URL, appearance |
-| Android | `ctx.android` (adb) | devices, install, launch, screenshot, tap, key, text, logcat |
+| browser | `ctx.browser` (CDP), `ctx.pictures` | `browser_screenshot` and `browser_steps` with `saveAs`, `picture_compare`, `report_play_finding`, open, look, click, type, hold keys, use touch, run [browser steps](browser-control.md#trying-a-moving-page), read refs, console, network, and any DevTools method |
+| iOS simulator | `ctx.ios` (simctl), `ctx.pictures` for `ios_screenshot` with `saveAs` | setup diagnosis, devices, boot, install, launch, terminate, screenshot, headless input, open URL, appearance |
+| Android | `ctx.android` (adb), `ctx.pictures` for `android_screenshot` with `saveAs` | devices, install, launch, screenshot, tap, key, text, logcat |
 | tests | `ctx.shell` | `run_tests` with the framework detected, structured pass/fail; the `/test` command |
+
+Pass the tool invocation scope to `ctx.pictures.save(pngUrl, name, scope)`,
+`ctx.pictures.compare(options, scope)` and
+`ctx.pictures.report(input, errors, scope)`. The host checks the caller,
+resolves picture references and chooses the destination. Both
+`picture_compare` and `report_play_finding` accept saved picture ids or names
+in `pictures`. Use an id if a name repeats within the conversation.
+The capability accepts no path.
 
 The built-in server tools call `ctx.servers.manage(request, scope)` with the
 tool’s invocation scope. The service checks the manifest’s `shell` grant on

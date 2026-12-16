@@ -1036,6 +1036,7 @@ export interface BriefRun {
   readonly commit?: string
 }
 export interface BriefResult extends BriefRun {
+  readonly findings: readonly import('./findings.js').PlayFinding[]
   /** Null only for an observation of a turn still in progress. */
   readonly outcome: 'finished' | 'blocked' | 'asked' | 'failed' | 'timedOut' | 'stopped' | null
   readonly lastMessage: string | null
@@ -1276,6 +1277,9 @@ export interface HostMethods {
    * never expose a Seat's own read (`readForSeat` in the findings plane),
    * which is scoped through the extension protocol instead.
    */
+  'finding/picture': { params: { id: string; reveal?: boolean }; result: { name: string; url: string } }
+  'finding/conversation': { params: { runtime: RuntimeId; sessionId: SessionId }; result: readonly import('./findings.js').PlayFinding[] }
+  'finding/play': { params: import('./findings.js').PlayDecision; result: import('./findings.js').PlayRun }
   'finding/list': {
     params: { readonly goal: GoalId; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking' }
     result: FindingPage

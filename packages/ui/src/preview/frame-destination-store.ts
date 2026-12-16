@@ -193,6 +193,8 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     if (method === 'agent/seat/dry') return (detail.ids ?? [...seed.agentPlans.keys()]).map(id => seed.agentPlans.get(id)).filter(Boolean)
     if (method === 'agent/seating/read') return seed.seating
     if (method === 'insight/goals') return fixture.readGoalInsights(detail.goals)
+    if (method === 'finding/conversation') return []
+    if (method === 'finding/picture') return { name: 'Cart after adding', url: (await import('./browser-work-fixture')).PREVIEW_PAGE_PICTURE }
     if (method === 'finding/run') {
       const {goal,run} = params as {goal:string;run:string}
       const reading = fixture.getSnapshot().findingRuns.get(run)

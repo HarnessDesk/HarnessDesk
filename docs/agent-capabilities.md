@@ -88,6 +88,29 @@ Codex is the fullest column because it is the one HarnessDesk speaks to
 natively; everything else reaches it through ACP, which carries less. That is
 a property of the protocol, not a ranking of the agents.
 
+## Play evidence
+
+Give `browser_screenshot`, `browser_steps`, `ios_screenshot` or
+`android_screenshot` a short `saveAs` name. Use `picture_compare` with
+2–9 saved picture ids or names from the same conversation to make a
+labelled sheet. See [picture options](browser-control.md#saved-pictures).
+
+Call `report_play_finding` with a title, reproduction steps as text,
+`where` (a URL, position or app state), `confidence` (`sure` or `unsure`)
+and optionally up to nine saved picture ids or names in `pictures`. Both
+tools accept a name only when it identifies one picture. Use the id if
+the name repeats. Reports keep the resolved ids. The host uses
+the pinned commit, otherwise the checkout HEAD at report time, or null
+outside a repository. It attaches up to ten recent captured console errors,
+each limited to 512 characters. An individual brief returns reports from
+its own turn. A Team tester must hold one active card.
+
+A Lead can use `list_findings` on its run and `decide_finding` with the
+report id and state `real`, `not real` or `intended`. Include the zero-based
+`fault` index with `real` to mark a match. Use `split` with an attached id
+to separate it, or `card` with a real finding to add it to the board.
+These decisions leave code review verdicts unchanged.
+
 ## Named development servers
 
 The built-in `servers` plugin offers four tools through the agent’s tool

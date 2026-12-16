@@ -372,7 +372,9 @@ export interface HostContext {
    * verdict tools stay behind the Team capability (`Team.attachFindings`),
    * never reachable through a wire method.
    */
+  readonly pictures: import('../pictures.js').Pictures
   readonly findings: {
+    play(input: HostParams<'finding/play'>): Promise<HostResult<'finding/play'>>
     list(input: { readonly goal: GoalId; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking' }): Promise<FindingPage>
     read(input: { readonly goal: GoalId; readonly finding: FindingId; readonly cursor?: string }): Promise<FindingDetailPage>
     carry(input: CarryFindingsInput): Promise<readonly FindingView[]>

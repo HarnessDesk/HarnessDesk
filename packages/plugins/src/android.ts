@@ -1,3 +1,4 @@
+import { saveAs, savePictures } from './pictures.js'
 import type { HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
 
 /**
@@ -35,7 +36,7 @@ export const androidPlugin: HarnessPlugin = {
   },
   plugin: {
     name: 'android',
-    inject: ['tools', 'android'],
+    inject: ['tools', 'android', 'pictures'],
     apply(ctx: HarnessContext) {
       const look = async (note: string, serial: string | undefined) => {
         const shot = await ctx.android.screenshot(serial)
@@ -93,8 +94,8 @@ export const androidPlugin: HarnessPlugin = {
         name: 'android_screenshot',
         title: 'Screenshot the Android device',
         description: 'Screenshot the device. Tap coordinates use these exact pixels.',
-        inputSchema: { type: 'object', properties: { serial: SERIAL } },
-        execute: (args: { serial?: string }) => look('', serialOf(args)),
+        inputSchema: { type: 'object', properties: { serial: SERIAL, saveAs } },
+        execute: async (args: { serial?: string; saveAs?: string }, scope) => savePictures(ctx, scope, args.saveAs, await look('', serialOf(args))),
       })
 
       ctx.tools.register({

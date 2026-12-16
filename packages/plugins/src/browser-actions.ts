@@ -1,9 +1,12 @@
 import type { HarnessContext, PointerTarget } from '@harnessdesk/cordis-host'
 import type { ToolResultPart } from '@harnessdesk/protocol'
 
+import { saveAs, savePictures } from './pictures.js'
+
 type Shot = 'full' | 'small' | 'none'
 type Target = { ref?: string; x?: number; y?: number }
 type Step = Target & {
+  saveAs?: string
   kind?: string
   action?: string
   toRef?: string
@@ -50,7 +53,7 @@ const pointerFields = {
   ...motion, touch: boolean, durationMs: integer, scale: number,
 }
 const typeFields = { text: string, ref, submit: boolean }
-const screenshotFields = { fullPage: boolean, ref, shot }
+const screenshotFields = { saveAs, fullPage: boolean, ref, shot }
 const instructions = 'Run up to 20 steps in 45 seconds. Use the matching tool fields, wait with ms or page conditions. Evaluate returns unredacted values. One final picture by default.'
 const stepFields = {
   kind: { type: 'string', enum: ['key', 'pointer', 'click', 'type', 'wait', 'evaluate', 'screenshot'] },
@@ -198,9 +201,9 @@ export function browserActions(ctx: HarnessContext) {
       name: 'browser_steps', title: 'Run browser steps', description: instructions,
       inputSchema: {
         type: 'object', required: ['steps'],
-        properties: { shot, steps: { type: 'array', items: { type: 'object', properties: stepFields, required: ['kind'] } } },
+        properties: { shot, saveAs, steps: { type: 'array', items: { type: 'object', properties: stepFields, required: ['kind'] } } },
       },
-      execute: async ({ steps, shot }: { steps: Step[]; shot?: Shot }) => {
+      execute: async ({ steps, shot, saveAs }: { steps: Step[]; shot?: Shot; saveAs?: string }, scope) => {
         const mode = shotMode(shot)
         if (!Array.isArray(steps) || !steps.length || steps.length > 20) throw new Error('Give 1 to 20 browser steps.')
         if (steps.reduce((sum, step) => sum + Math.max(0, step?.frames ?? 0), 0) > 12) {
@@ -213,6 +216,7 @@ export function browserActions(ctx: HarnessContext) {
           try {
             for (const step of steps) {
               index++
+              const start = parts.length
               const screenshot = step?.kind === 'screenshot'
               const automatic = index === steps.length ? mode : 'none'
               const explicit = mode === 'none' ? 'full' : mode
@@ -224,6 +228,11 @@ export function browserActions(ctx: HarnessContext) {
                 const photo = await picture(selected)
                 lines[index - 1] += photo.note
                 parts.push(...photo.parts)
+              }
+              if (step.saveAs !== undefined || saveAs !== undefined) {
+                const name = step.saveAs ?? (steps.length === 1 ? saveAs : saveAs!.slice(0, 56) + '-' + index)
+                const saved = await savePictures(ctx, scope, name, parts.slice(start))
+                parts.splice(start, parts.length - start, ...saved)
               }
             }
           } catch (error) {

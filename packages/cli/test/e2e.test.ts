@@ -877,7 +877,7 @@ test('run show human output is the shared timeline, with attendance and override
   assert.equal(await json.exit, 0, json.output().stderr)
   assert.deepEqual(json.lines()[0], await r.h.host.call('flow/execution', { run: r.run.id }))
   const jsonSent = json.output().stderr.trim().split('\n').map(line => JSON.parse(line)).filter(e => e.direction === 'send')
-  assert.deepEqual(jsonSent.map(e => e.message.method), ['client/hello', 'flow/execution'])
+  assert.deepEqual(jsonSent.map(e => e.message.method), ['client/hello', 'flow/execution', 'finding/run'])
 })
 
 
@@ -1010,6 +1010,8 @@ test('built CLI starts, reads and continues single turns without a window', { ti
   const second = await run(0, ...startArgs, '--continue', first.run, '--out', 'answer.json', '--wait')
   assert.equal(second.sessionId, first.sessionId)
   assert.equal(second.lastMessage, 'Answered')
+  assert.deepEqual(second.findings, [])
+  assert.deepEqual((await run(0, 'run', 'show', first.run)).findings, [])
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'answer.json'), 'utf8')), second)
   for (const [outcome, code] of [['blocked', 5], ['asked', 5], ['failed', 7], ['stopped', 7], ['timedOut', 8]] as const) {
     agent.onSend = session => {

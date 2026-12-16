@@ -31,13 +31,15 @@ turn.
 | Tool | Does | Returns |
 | --- | --- | --- |
 | `browser_open {url}` | starts or reveals a browser, navigates | title/url + screenshot |
-| `browser_screenshot {fullPage?, ref?}` | looks — viewport, document, or one element | title/url + screenshot |
+| `browser_screenshot {fullPage?, ref?, shot?, saveAs?}` | looks — viewport, document, or one element | title/url + screenshot |
 | `browser_read_page {format?, query?, filter?}` | the page as named parts with `ref_N` handles, or as text | text |
 | `browser_click {ref\|x,y, button?, count?, modifiers?}` | mouse press+release | screenshot after settle |
 | `browser_pointer {action, …}` | hover · scroll · press · drag · pinch | screenshot after settle |
 | `browser_key {key or keys, holdMs?, count?, modifiers?}` | keyboard (`Enter`, `ArrowLeft`, `⌘A`…) | screenshot after settle |
 | `browser_type {text, ref?, submit?}` | types a string into a field | screenshot after settle |
-| `browser_steps {steps, shot?}` | run actions in order on the same tab | one line per step and requested pictures |
+| `browser_steps {steps, shot?, saveAs?}` | run actions in order on the same tab | one line per step and requested pictures |
+| `picture_compare {pictures, labels, markChanges?, saveAs?}` | make a grid from saved picture ids or names | saved sheet and optional change measurements |
+| `report_play_finding {title, steps, where, confidence, pictures?}` | record an observation with saved picture ids or names | play report |
 | `browser_fill {ref, value}` | sets a control — text, select, checkbox | screenshot after settle |
 | `browser_page {action, …}` | back · forward · reload · wait · emulate · pdf · upload | screenshot after settle, plus the measured size for emulate, or the saved path for pdf |
 | `browser_console {onlyErrors?, pattern?}` | what the page logged, and what the browser logged about it | text |
@@ -46,6 +48,33 @@ turn.
 | `browser_cdp {method, params}` | any DevTools method at all; `events: true` reads the raw stream | JSON text (or text for events) |
 | `browser_close` | closes the driven browser | text |
 | `browser_handoff {reason}` | gives the browser to the person for a sign-in, a CAPTCHA, a code or a payment, and waits | text, once they hand it back |
+
+### Saved pictures
+
+Set `saveAs` to a short name such as `landing` to keep a PNG and get its
+id and path. On `browser_steps` the name applies to all returned pictures.
+Multiple steps and multiple frames get numbered suffixes. A step can supply
+its own name. A step with no pictures saves nothing.
+
+For example, call `picture_compare` with
+`{"pictures":["before","after"],"labels":["Start","After jump"],"markChanges":true}`.
+Choose 2–9 ids or names in this conversation and one label per
+picture. Labels appear below each picture in uppercase, up to 48 letters,
+digits, spaces or simple punctuation. The sheet keeps native pixel sizes,
+up to 24 million pixels total. Its default name is `comparison`.
+
+Use the same names in `report_play_finding`, for example
+`"pictures":["after","comparison"]`. Both tools accept a mix of ids and
+names. If a name is unknown or ambiguous, the error identifies it and
+lists the conversation’s saved names. Use the id from the capture when
+names repeat. Reports store ids, so reusing a name later keeps the
+original evidence attached.
+
+For two equally sized pictures, `markChanges` draws up to eight merged
+outlines on the second picture in the sheet. The originals stay unchanged.
+`boxes` uses top-left pixel coordinates and dimensions. `changedShare` is
+the fraction of pixels where any channel changed by more than 12 out of 255.
+Other layouts return a plain sheet.
 
 ### Trying a moving page
 

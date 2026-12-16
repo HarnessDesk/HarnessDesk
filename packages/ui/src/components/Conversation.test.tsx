@@ -187,6 +187,24 @@ const expectNoticeBelowEmptyState = () => {
   expect(empty!.compareDocumentPosition(notice!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 }
 
+it('shows play findings in an individual conversation without a Team', async () => {
+  const { store } = rig(session({ turns: [{ id: turnId('play'), status: 'completed', items: [
+    { id: itemId('play'), type: 'userMessage', content: [{ type: 'text', text: 'Test the start button' }] },
+  ] }] }))
+  Object.assign(store.transport, { request: async (method: string) => method === 'finding/conversation' ? [{
+    id: 'finding-a', title: 'Start does nothing', where: '/home', confidence: 'sure', tester: 'Tester',
+    steps: 'Tap Start twice', commit: null, pictures: ['after'], consoleErrors: ['Start failed'], alsoSeenBy: [],
+  }] : method === 'finding/picture' ? { name: 'After', url: 'data:image/png;base64,AAAA' } : { run: null } })
+  await act(async () => render(store))
+  const body = container.querySelector('[aria-label="Play findings"] [data-slot="row-body"]')
+  expect(body?.textContent).toContain('Tap Start twice')
+  expect(body?.querySelector('[data-slot="alert-description"]')?.textContent).toContain('Start failed')
+  const preview = body?.querySelector('[data-slot="attachment-viewport"]')
+  expect(preview?.querySelector('img[alt="After"]')).toBeTruthy()
+  expect(preview?.nextElementSibling?.textContent).toContain('After')
+  expect(preview?.nextElementSibling?.textContent).toContain('Show in Finder')
+})
+
 it('a session that has never been used is not reported as a broken one', () => {
   // `updatedAt === createdAt`: the host made it and nothing has happened since.
   render(rig(session()).store)

@@ -16,9 +16,17 @@ const fixture = (appearance = 'light') => {
     getAppearance: record('getAppearance', 'light'), setAppearance: record('setAppearance', appearance),
   }
   const tools = new Map<string, Tool>()
-  simulatorPlugin.plugin.apply({ tools: { register: (tool: Tool) => tools.set(tool.name, tool) }, ios } as never)
+  simulatorPlugin.plugin.apply({ tools: { register: (tool: Tool) => tools.set(tool.name, tool) }, ios,
+    pictures: { save: record('save', { id: 'id', name: 'menu', path: '/evidence/menu.png' }) } } as never)
   return { calls, tools, run: (name: string, args: Record<string, unknown> = {}) => tools.get(name)!.execute(args) }
 }
+
+test('saving a named simulator frame preserves its metadata and picture', async () => {
+  const { run, calls } = fixture()
+  const result = await run('ios_screenshot', { udid: 'B', saveAs: 'menu' })
+  assert.deepEqual(calls.at(-1)?.slice(0, 3), ['save', pngUrl, 'menu'])
+  assert.match(JSON.stringify(result), /frame-B.*Saved picture id menu .*image\/png/)
+})
 
 test('explicit target is used by action and screenshot at the tool surface', async () => {
   const { calls, run, tools } = fixture()

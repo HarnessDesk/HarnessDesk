@@ -7,6 +7,39 @@ the rule is the last line of its section.
 
 ---
 
+## Play evidence belongs to the conversation and the run — 2026-12-16
+
+A read-only tester needs somewhere to keep a frame even after its checkout
+goes away. The host uses its evidence store under
+`evidence/pictures/<digest>/`. The digest is SHA-256 of the JSON pair of
+runtime and conversation ids. Each PNG has a fresh UUID and a cleaned name.
+The digest and UUID form its stable id. Only the host chooses a directory.
+A repeated name needs an id to disambiguate it. Archiving keeps the folder.
+Deleting the conversation removes it alongside the transcript.
+
+The desktop image API is unavailable to a windowless host. The capture
+tools already supply PNG, so the host uses the built-in compression and
+checksum routines with a bounded 8-bit PNG reader and a fixed bitmap
+alphabet. Sheets work without a display, installed fonts or a new dependency.
+The tradeoffs are short uppercase labels and a 24-million-pixel sheet limit.
+
+A review finding requires a candidate and a review card. A play report
+can come from an ordinary read-only turn, so `report_play_finding` takes
+observations while the host supplies identity, time, revision and captured
+errors. The same findings plane serializes reports and decisions through
+the evidence store's `play.ndjson` journal. For a brief it lives with
+the pictures. A Team keeps it under the project's evidence key, grouped
+by run, so losing a picture leaves the verdict and tester counts intact.
+The run view reads both kinds. Play reports stay out of review publication,
+repair rounds and merge requirements. A Lead uses its run-scoped client
+to judge reports. A testing seat cannot grant itself that power.
+
+Two testers reporting the same normalized location share an open row
+when the sets of words in both titles and both sets of steps each score
+at least 0.75 by the Sørensen–Dice coefficient. Attachments keep their
+original ids and times. A split restores an independent open report, so
+every tester's totals can be recomputed from the journal.
+
 ## A named development server belongs to the conversation that starts it — 2026-12-16
 
 A web test can span several turns. A shell line left running gives the next

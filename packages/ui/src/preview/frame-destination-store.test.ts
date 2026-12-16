@@ -8,6 +8,19 @@ import { overviewTeamStore } from './team-overview-fixture'
 import { PREVIEW_SESSION_KEY } from './harness'
 import { reviewPageStore } from './review-page-fixture'
 
+it('reads the play report, trust table and picture for the Findings frame', async () => {
+  const store = frameDestinationStore(overviewTeamStore('findings-and-posting'))
+  const run = [...store.getSnapshot().flowExecutions.values()][0]!
+  expect(run.findings).toBeDefined()
+  await store.loadFindingRun(run.goal, run.id)
+  const play = store.getSnapshot().findingRuns.get(run.id)!.play!
+  expect(play.trust[0]).toMatchObject({ tester: 'Scout', found: 1 })
+  expect(play.findings[0]?.title).toBe('Cart stays empty')
+  const picture = await store.transport.request('finding/picture', { id: play.findings[0]!.pictures[0]! })
+  expect(picture.name).toBe('Cart after adding')
+  expect(picture.url).toMatch(/^data:image\/png;base64,/)
+})
+
 it('admits a selected project for terminal requests without switching the fixture workspace', async () => {
   const store = frameDestinationStore(previewStore())
   const before = store.getSnapshot().workspace

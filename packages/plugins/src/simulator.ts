@@ -1,4 +1,5 @@
 import type { IosAction, IosFrame, HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
+import { saveAs, savePictures } from './pictures.js'
 import { IOS_TAP_SEQUENCE } from '@harnessdesk/protocol'
 
 /**
@@ -21,7 +22,7 @@ export const simulatorPlugin: HarnessPlugin = {
   },
   plugin: {
     name: 'simulator',
-    inject: ['tools', 'ios'],
+    inject: ['tools', 'ios', 'pictures'],
     apply(ctx: HarnessContext) {
       const udidSchema = { type: 'string', minLength: 1, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', description: 'The device udid. If omitted, use the selected default or the only booted simulator.' }
       const bundleId = (value: string): string => {
@@ -133,11 +134,12 @@ export const simulatorPlugin: HarnessPlugin = {
         title: 'Screenshot the iOS simulator',
         description: [
           'Screenshot the booted simulator. Tap coordinates use these exact pixels.',
+          'With saveAs, an extra Saved picture line before the PNG gives its id, name and local path. Without saveAs:',
           'In a scripting wrapper, a string result is caption + newline + PNG data URL. Split at the first newline, emit the caption with text() and the PNG with image(). Avoid printing the raw string.',
           'The frame ID is the last field of the caption (caption.split(" · ").at(-1)). Pass it verbatim and reuse the frame returned by input tools.',
         ].join(' '),
-        inputSchema: { type: 'object', properties: { udid: udidSchema }, additionalProperties: false },
-        execute: (args: { udid?: string }) => look('', args.udid),
+        inputSchema: { type: 'object', properties: { udid: udidSchema, saveAs }, additionalProperties: false },
+        execute: async (args: { udid?: string; saveAs?: string }, scope) => savePictures(ctx, scope, args.saveAs, await look('', args.udid)),
       })
 
       const ref = (name: string) => ({ $ref: `#/$defs/${name}` })

@@ -167,7 +167,7 @@ const storeFor = (destination: Destination): AppStore => {
     case 'team-run-not-reached': return showing(frameRunStore('empty'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-equivalent': return showing(frameEquivalentRunStore(), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-repeated': return showing(frameRunStore('many'), { kind: 'room', room: 'overview-team' }, null)
-    case 'team': return showing(overviewTeamStore((new URLSearchParams(location.search).has('frame-fix8-stop') || new URLSearchParams(location.search).has('frame-fix9-stop') || new URLSearchParams(location.search).has('frame-fix10-stop')) ? 'needs-you' : 'running'), { kind: 'room', room: 'overview-team' }, null)
+    case 'team': return showing(overviewTeamStore(new URLSearchParams(location.search).has('frame-play') ? 'findings-and-posting' : (new URLSearchParams(location.search).has('frame-fix8-stop') || new URLSearchParams(location.search).has('frame-fix9-stop') || new URLSearchParams(location.search).has('frame-fix10-stop')) ? 'needs-you' : 'running'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-trigger': return showing(triggerTeamStore(), { kind: 'room', room: 'overview-team' }, null)
     case 'team-receipt': return showing(teamRecordStore('wrapped'), { kind: 'room', room: 'overview-team' }, null)
     case 'teams': {

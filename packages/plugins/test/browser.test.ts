@@ -25,6 +25,16 @@ const withBrowser = (browser: Record<string, unknown>) => {
   return tools
 }
 
+test('both picture tools advertise ids or names in their descriptions and schemas', () => {
+  const tools = withBrowser({})
+  for (const name of ['picture_compare', 'report_play_finding']) {
+    const tool = tools.get(name)!
+    const pictures = tool.inputSchema!.properties['pictures'] as { description?: string }
+    assert.match(tool.description ?? '', /ids or names/)
+    assert.match(pictures.description ?? '', /ids or names/)
+  }
+})
+
 test('browser tools publish short human titles beside their descriptions', () => {
   const tools = withBrowser({})
   assert.deepEqual(
@@ -46,6 +56,8 @@ test('browser tools publish short human titles beside their descriptions', () =>
       ['browser_cdp', 'Use browser protocol'],
       ['browser_handoff', 'Hand the browser to the person'],
       ['browser_close', 'Close the browser'],
+      ['picture_compare', 'Compare pictures'],
+      ['report_play_finding', 'Report a play finding'],
     ],
   )
 })

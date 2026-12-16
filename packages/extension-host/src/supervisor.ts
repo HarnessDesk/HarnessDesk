@@ -2381,11 +2381,15 @@ export class SupervisedExtensionHost {
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
 
-  /** Resolve in the parent: installed plugins never get a shell-root setter. */
+  setPictureEngine(engine: import('@harnessdesk/cordis-host').PictureEngine): void {
+    this.#kernel.setPictureEngine(engine)
+  }
+
   setServerEngine(engine: import('@harnessdesk/cordis-host').ServerEngine): void {
     this.#kernel.setServerEngine(engine)
   }
 
+  /** Resolve in the parent: installed plugins never get a shell-root setter. */
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void {
     this.#shellWorkspaceResolver = resolve
     this.#kernel.setShellWorkspaceResolver(resolve)

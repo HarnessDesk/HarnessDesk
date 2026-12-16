@@ -293,6 +293,7 @@ import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } fr
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
 import { GhFindingForge, type GhApiRunner } from './findings/forge.js'
+import { Pictures } from './pictures.js'
 import { FindingsPlane } from './findings/plane.js'
 import { gapOf, Publications, type FindingForgePort } from './findings/publication.js'
 import { QuestionDeadline, type QuestionPort } from './findings/rounds.js'
@@ -417,6 +418,7 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
   setBrowserSettings(settings: BrowserSettings): void
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
+  setPictureEngine?(engine: import('@harnessdesk/cordis-host').PictureEngine): void
   setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Reads a manifest for the consent dialog; imports nothing. */
@@ -1224,6 +1226,7 @@ export class Host {
   readonly #goalStore: GoalStore
   readonly #goalSerial = new Serial()
   readonly #goals: GoalPlane
+  readonly #pictures: Pictures
   /** The findings ledger's one writer: every finding event is appended through it, one project at a time. */
   readonly #findings: FindingsPlane
   /** Host enforcement outlives the child; a missing journal refuses recovered dispatch. */
@@ -2323,6 +2326,10 @@ export class Host {
        Seat calls a finding tool or a person carries findings, well after the
        constructor has made every plane it names. */
     this.#findings = new FindingsPlane({
+      addPlayCard: (goal, title, detail, id) => {
+        const existing = this.#team.stateFor(goal).intents.find(card => card.detail?.endsWith('\n' + id))
+        return existing?.id ?? this.#team.addIntentAsUser(goal, { title, detail }).id
+      },
       store: this.#evidence.store,
       seats: this.#evidence.seats,
       flows: {
@@ -2364,6 +2371,26 @@ export class Host {
         this.#push({ method: 'finding/changed', params: { goal, revision: Date.now() } })
       },
       log: (message, details) => this.#logger.warn(message, details ?? {}),
+    })
+    this.#pictures = new Pictures(this.#evidence.store, this.#findings, scope => {
+      const { runtime, sessionId } = scope
+      if (!runtime || !sessionId) throw new Error('Choose a conversation.')
+      const record = this.registry.get(runtime, sessionId)
+      if (!record) throw new Error('This conversation has closed.')
+      const seat = this.#evidence.seats.latestKeptOf(runtime, sessionId)
+      const goal = seat?.board
+      const cards = goal ? this.#team.stateFor(goal).intents.filter(card => card.state === 'claimed' &&
+        card.claim?.runtime === runtime && card.claim.sessionId === sessionId) : []
+      const binding = () => {
+        const card = cards.length === 1 ? cards[0]?.id : undefined
+        const held = goal && card ? this.#flows.findingBinding(goal, card, { runtime, sessionId }) : null
+        if (!goal || !held?.held || seat?.closed || seat?.id !== held.seat || findingDecisionRefusal(this.#goalStore, goal))
+          throw new Error('Hold one active card on this Team to report play findings.')
+        return { ...held, goal, project: seat.checkout.project }
+      }
+      return { goal, binding, cwd: record.live?.settings().cwd || record.session.cwd,
+        pin: this.#sessionIndex.testCheckout(runtime, sessionId)?.hash ?? record.session.testCommit?.hash,
+        turn: scope.turnId ?? record.session.turns.at(-1)?.id ?? '' }
     })
     this.#team.attachFindings(this.#findings)
     this.#publications = new Publications({
@@ -2831,6 +2858,7 @@ export class Host {
       },
     })
     this.#extensions = options.extensions ?? null
+    this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
@@ -7954,7 +7982,9 @@ export class Host {
         },
         forkRefusal: (runtime, id) => this.#forkRefusal(runtime, id),
       },
+      pictures: this.#pictures,
       findings: {
+        play: input => this.#findings.decidePlay(input),
         list: (input) => this.#findings.list(input),
         read: (input) => this.#findings.read(input),
         carry: (input) => this.#findings.carry(input),
@@ -13944,6 +13974,7 @@ export class Host {
   async #forgetSeat(runtime: RuntimeId, id: SessionId, left: SeatLeft | null): Promise<void> {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
+      forgets.push(['pictures', () => this.#pictures.forget({ runtime, sessionId: id })])
       forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
     }
     for (const [what, forget] of forgets) {

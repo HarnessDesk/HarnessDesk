@@ -7,6 +7,10 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Keep pictures from a play test.** Agents can save browser and phone screenshots with the conversation and make labelled comparison sheets. For a pair of matching sizes, they can outline what changed.
+
+- **Compare play reports in Findings.** See the tested commit, steps, pictures and console errors together. Split reports that were grouped by mistake, mark a verdict and add a real issue to the board. Declare planted faults to compare testers. Individual briefs also return findings.
+
 - **Run a brief from the command line.** Give one agent a file with `harnessdesk run start --brief FILE`. Wait for its answer, save the result as JSON, or continue the conversation later. The desk can run it with the window closed. Older builds cannot open the updated local session index.
 
 - **Test this commit** starts a read-only conversation in a separate checkout. Choose a hash, branch or tag, or leave it at HEAD. The title and handoff keep the tested commit while you continue editing. Older builds cannot open the updated local session index.

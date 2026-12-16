@@ -299,7 +299,7 @@ The preview exactly as the desk returns it: `token` (what a start redeems; `null
 harnessdesk flow start <flow> [--project PATH] [--title TEXT] [--brief-file PATH] [--input NAME=VALUE] [--seat ROLE=RUNTIME] [--unattended] [--yes]
 ```
 
-Starts a Team running a flow, after showing a preview. It previews first, then on a terminal asks `Start this Flow? [y/N]`; `--yes` answers for you, and is needed when there is no terminal. Prints the new run and its Team. Starting spends: the flow's seats run commands, within their ceilings.
+Starts a Team running a flow, after showing a preview. It previews first, then on a terminal asks `Start this Flow? [y/N]`; `--yes` answers for you, and is needed when there is no terminal. Prints the new run and its Team. Starting spends: the flow's seats run commands, within their ceilings. For a play test, declare a text input named `plantedFaults` in the flow. Pass `--input plantedFaults=@faults.txt` with one description per line. The trust table uses the first 20 nonempty lines. Leave this input out of tester prompts.
 
 Needs the **run** tier.
 
@@ -383,7 +383,7 @@ Needs the **run** tier.
 
 **With `--json`**
 
-Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.
+Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.
 
 **Exit codes**
 
@@ -400,7 +400,7 @@ Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mod
 harnessdesk run show <run>
 ```
 
-Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON keeps the execution unchanged.
+Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON includes the tester trust table for play runs.
 
 Needs the **read** tier.
 
@@ -410,7 +410,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the run exactly as the desk holds it: `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`.
+For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the execution includes `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`. A play run adds `play.findings`, `play.faults` and `play.trust`.
 
 **Exit codes**
 

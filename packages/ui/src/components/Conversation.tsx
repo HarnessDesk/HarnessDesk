@@ -33,6 +33,7 @@ import { WorkTools } from '../panels/WorkTools'
 import { ConversationDetails } from '../panels/work-details'
 import { handOverToComposer } from '../lib/compose'
 import { dismissOverlays } from '../lib/overlays'
+import { ConversationFindings } from './PlayFindings'
 import { Composer } from './Composer'
 import { chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { Approvals } from './Approvals'
@@ -926,6 +927,7 @@ export const Conversation = ({
                 </div>
               )
             })}
+            <ConversationFindings key={key} session={session} />
             </Page></div>
             {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}
           </ConversationThread>

@@ -1364,6 +1364,24 @@ see each action in order, where it stopped and any pictures requested
 during a hold or drag. A small picture gives the factor for aiming in
 full screenshot pixels. Stop and handing the browser to you end held input.
 
+A saved picture appears with its name on the tool row. **Show in Finder**
+reveals the PNG on the desktop. An individual conversation shows play
+reports with the steps, location, confidence, tested commit, pictures
+and captured console errors.
+
+In a Team, open **Findings** and select the run. **Also seen by** keeps
+each tester’s evidence together. Use **Split into separate finding** when
+two problems were grouped together. Choose **Real**, **Not real** or
+**Intended**. A real finding offers **Add to board** and, when the run
+declares faults, a **Planted fault** selector.
+
+The trust table includes testers who filed reports, seats in the same
+role and seats with “test” or “play” in the role name, even if they filed
+nothing. It counts distinct planted faults found, reports judged
+not real, and all sure and unsure reports per tester. Attached reports
+share the row’s verdict until split. First finding measures elapsed time
+from the start of the run. A dash means no report yet.
+
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and
 full standing order; other housekeeping notices stay on their plain rows.

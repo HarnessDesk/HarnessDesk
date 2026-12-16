@@ -94,6 +94,7 @@ import {
   toolCallVerb,
   type ToolCallVerb,
 } from '../lib/group-items'
+import { Picture, PictureLink } from './PlayFindings'
 import { editOf } from '../lib/handoff'
 import { findTodos, planOf, todoState, type Todo } from '../lib/todos'
 import { readableJson, readToolResult, resultPartsToDraw } from '../lib/tool-result'
@@ -1131,13 +1132,16 @@ const resultPartDraws = (part: ToolResultContent): boolean => {
   return true
 }
 
-const resultPartView = (part: ToolResultContent, key: string): ReactNode => {
+const resultPartView = (part: ToolResultContent, key: string, hasImage = false): ReactNode => {
   // Nothing to show draws nothing, in any of a result's shapes (see the
   // `{output}` case below).
   if (part.type === 'text' && part.text.trim() === '') return null
   if (part.type === 'json' && typeof part.value === 'string' && part.value.trim() === '') return null
-  if (part.type === 'text') {
-    return <CodeBlock key={key} output={stripAnsi(part.text)} />
+  if (part.type === 'text' || (part.type === 'json' && typeof part.value === 'string')) {
+    const text = part.type === 'text' ? part.text : String(part.value)
+    const saved = /^Saved picture ([a-f0-9]{64}-[a-f0-9-]{36}) ([A-Za-z0-9_-]{1,64}) [^\n]+$/.exec(text)
+    if (saved) return hasImage ? <PictureLink key={key} id={saved[1]!} name={saved[2]!} /> : <Picture key={key} id={saved[1]!} />
+    return <CodeBlock key={key} output={stripAnsi(text)} />
   }
   if (part.type === 'image') {
     // An <img> only for what one can draw: a PDF in one was a broken image
@@ -1145,19 +1149,13 @@ const resultPartView = (part: ToolResultContent, key: string): ReactNode => {
     // Anything else is named, with its type and size.
     return <ResultImage key={key} url={part.url} mimeType={part.mimeType} />
   }
-  // A JSON part carrying a bare string is output, not a document. Encoding it
-  // turns every newline into a literal \n and every quote into \" — the
-  // shell transcript arrives as its own source.
-  if (typeof part.value === 'string') {
-    return <CodeBlock key={key} output={stripAnsi(part.value)} />
-  }
   const reading = readToolResult(part.value)
   if (reading.kind === 'blocks') {
     // Some runtimes (Claude Code's Agent tool among them) answer a call with
     // an MCP content array rather than the plain value the call produced.
     // Unwrapped, its blocks draw exactly as a top-level result would; still
     // wrapped, a person sees the array's own `"type": "text"` punctuation.
-    return <Fragment key={key}>{reading.blocks.map((block, index) => resultPartView(block, `${key}-${index}`))}</Fragment>
+    return <Fragment key={key}>{reading.blocks.map((block, index) => resultPartView(block, `${key}-${index}`, reading.blocks.some(one => one.type === 'image')))}</Fragment>
   }
   if (reading.kind === 'command') {
     // A command's own record (Antigravity's shell tool, among others) draws
@@ -1278,6 +1276,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   const command = toolCallCommandOf(item)
   const recordsCommand = item.result?.some((part) => part.type === 'json' && readToolResult(part.value).kind === 'command') ?? false
   const resultParts = resultPartsToDraw(item.result ?? [])
+  const hasImage = resultParts.some(({ part }) => part.type === 'image')
   const commandOutputParts = command ? resultParts.map(({ part }) => {
     if (part.type === 'text') return stripAnsi(part.text)
     if (part.type === 'json' && typeof part.value === 'string') return stripAnsi(part.value)
@@ -1421,7 +1420,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
               the agent's echo of it ("Updated todo list: …") says it twice. */}
           {commandOutput === undefined &&
             !(planOf(item.args) !== null && effectiveItemStatus(item) !== 'failed') &&
-            resultParts.map(({ part, index }) => resultPartView(part, String(index)))}
+            resultParts.map(({ part, index }) => resultPartView(part, String(index), hasImage))}
         </>
       )}
       </>)}

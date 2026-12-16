@@ -602,6 +602,10 @@ const findingPublishAction = taggedUnion<FindingPublishAction, 'kind'>('kind', {
 })
 
 const findingValidators = {
+  'finding/picture': goalShape({ id: atMost(101, isFilled), reveal: optional(isBoolean) }),
+  'finding/conversation': goalShape({ runtime: isFilled, sessionId: isFilled }),
+  'finding/play': goalShape({ goal: goalId, run: findingRun, finding: findingId,
+    state: literalUnion('real', 'not real', 'intended', 'split', 'card'), fault: optional(goalInteger(0)) }),
   'finding/list': goalShape({
     goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')),
   }),

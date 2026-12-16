@@ -570,6 +570,7 @@ export const sessionMethods = {
     // Then everything the host was holding about it. A transcript left
     // behind would be re-enriched onto the next session that reused the
     // id, and an archive mark left behind is a row hidden forever.
+    await ctx.pictures.forget({ runtime: runtime.info.id, sessionId: id })
     await ctx.transcripts.forget(runtime.info.id, id, { deleteIndex: true })
     ctx.sessions.discardConflictOwners(conflictOwners)
     await ctx.loadouts.forget(runtime.info.id, id)

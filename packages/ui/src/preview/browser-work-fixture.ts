@@ -57,7 +57,10 @@ export const browserStretchTurn = (): Turn => ({
     call('frame-browser-1', 'mcp__harnessdesk__browser_open', { url: ADDRESS }, look('Opened')),
     call('frame-browser-2', 'mcp__harnessdesk__browser_read_page', {}, [{ type: 'text', text: `Storefront — ${ADDRESS}\n- heading "Storefront"\n- button "Add to cart"` }]),
     call('frame-browser-3', 'mcp__harnessdesk__browser_click', { ref: 'e12' }),
-    call('frame-browser-4', 'mcp__harnessdesk__browser_screenshot', {}, look('Clicked')),
+    call('frame-browser-4', 'mcp__harnessdesk__browser_screenshot', { saveAs: 'cart' }, [
+      { type: 'text', text: 'Saved picture ' + 'a'.repeat(64) + '-12345678-1234-1234-1234-123456789abc cart /demo/cart.png' },
+      ...look('Clicked'),
+    ]),
     call('frame-browser-5', 'mcp__harnessdesk__browser_steps', {
       steps: [{ kind: 'key', key: 'Escape' }, { kind: 'wait', gone: '.drawer' }], shot: 'none',
     }, [{ type: 'text', text: '1. Pressed Escape\n2. Disappeared' }]),

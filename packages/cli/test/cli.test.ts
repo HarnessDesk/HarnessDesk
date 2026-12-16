@@ -614,6 +614,30 @@ test('run show prints each distinct Seat report, closed roster members, allowlis
   ])
 })
 
+test('run start --wait and run show preserve nonempty findings for one brief', async t => {
+  const receipt = { run: 'brief-1234', runtime: 'runtime-a', sessionId: 'test', mode: 'read' }
+  const findings = [{ kind: 'play', title: 'Menu stuck', confidence: 'sure', pictures: ['picture-1'] }]
+  const { directory } = await libraryDesk(t, [], {}, {}, {
+    'brief/start': receipt, 'brief/read': { ...receipt, outcome: 'finished', findings, filesChanged: [], servers: [] },
+  })
+  const brief = join(directory, 'task.md')
+  await writeFile(brief, 'Try the menu')
+  for (const args of [['run', 'start', '--brief', brief, '--yes', '--wait'], ['run', 'show', receipt.run]]) {
+    const result = await runCli(t, [...args, '--json'])
+    assert.equal(result.code, 0, result.stderr)
+    assert.deepEqual(JSON.parse(result.stdout).findings, findings)
+  }
+})
+
+test('run show --json includes play findings and trust for a tester run', async t => {
+  const run = { ...runLoadoutFixture(), document: { format: 'agents' } }
+  const play = { findings: [{ title: 'Missing door' }], faults: ['Door missing'], trust: [{ tester: 'Scout', found: 1 }] }
+  await libraryDesk(t, [], {}, {}, { 'flow/execution': run, 'finding/run': { play } })
+  const result = await runCli(t, ['run', 'show', run.id, '--json'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout).play, play)
+})
+
 test('run show --json is byte-for-byte the execution and never reads Seat loadouts', async t => {
   const run = runLoadoutFixture()
   const rig = await libraryDesk(t, [], {}, {}, { 'flow/execution': run })

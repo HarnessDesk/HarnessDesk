@@ -27,6 +27,7 @@ const LEAD_METHOD_LABELS: Readonly<Record<LeadMethod, { readonly permission: str
   'flow/execution': { permission: 'Read a run', activity: 'Checking work' },
   'flow/execution/stop': { permission: 'Stop a run', activity: 'Stopping work' },
   'flow/executions': { permission: 'List runs', activity: 'Checking runs' },
+  'finding/play': { permission: 'Judge a play finding' },
   'finding/run': { permission: 'Read run findings' },
   'finding/list': { permission: 'List findings' },
   'evidence/board': { permission: 'Read board evidence', activity: 'Reading the board' },

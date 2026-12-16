@@ -34,10 +34,19 @@ const withAndroid = () => {
     logcat: record('logcat', 'I/Tag: hello'),
   }
   const tools = new Map<string, Tool>()
-  androidPlugin.plugin.apply({ tools: { register: (tool: Tool) => tools.set(tool.name, tool) }, android } as never)
+  androidPlugin.plugin.apply({ tools: { register: (tool: Tool) => tools.set(tool.name, tool) }, android,
+    pictures: { save: record('save', { id: 'id', name: 'home', path: '/evidence/home.png' }) } } as never)
   const run = (name: string, args: Record<string, unknown>) => tools.get(name)!.execute(args)
   return { tools, calls, run }
 }
+
+test('a named screenshot saves the chosen device’s picture', async () => {
+  const { run, calls } = withAndroid()
+  const result = await run('android_screenshot', { serial: 'emulator-5556', saveAs: 'home' })
+  assert.deepEqual(calls[0], ['screenshot', 'emulator-5556'])
+  assert.deepEqual(calls.at(-1)?.slice(0, 3), ['save', 'data:image/png;base64,AAAA', 'home'])
+  assert.match(JSON.stringify(result), /Saved picture id home .*image\/png/)
+})
 
 test('every tool that acts on a device takes a serial', () => {
   const { tools } = withAndroid()

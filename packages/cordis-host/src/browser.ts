@@ -1559,7 +1559,11 @@ export class BrowserService extends Service {
   }
 
   /** What the page has logged, including what the browser logged about it. */
-  async console(options: { limit?: number; onlyErrors?: boolean; pattern?: string } = {}): Promise<readonly ConsoleEntry[]> {
+  async console(options: { limit?: number; onlyErrors?: boolean; pattern?: string; capturedOnly?: boolean } = {}): Promise<readonly ConsoleEntry[]> {
+    if (options.capturedOnly) {
+      this.runtime.owner(this.ctx).gate.assertBrowser()
+      if (!currentBrowserIdentity() || !scopes.current().events.length) return []
+    }
     const cdp = await this.acting('site')
     this.assertSubscribable(cdp, 'console messages')
     const state = scopes.current()

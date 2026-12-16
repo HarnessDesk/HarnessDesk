@@ -122,21 +122,24 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
       return path ? [path] : []
     }) ?? []
     return {
-      ...receipt, outcome, lastMessage: message ? terminalText(message.text, true) : null,
+      findings: [], ...receipt, outcome, lastMessage: message ? terminalText(message.text, true) : null,
       filesChanged: [...new Set(paths)],
       servers: ctx.servers.merge(receipt, []).flatMap(task => task.state === 'running' && task.server ? [task.server] : []),
       ...(session?.usage ? { usage: session.usage } : {}),
       ...(turn?.error ? { error: terminalText(turn.error.message, true) } : {}),
     }
   }
+  const withFindings = async (result: BriefResult) => ({
+    ...result, findings: await ctx.pictures.findings(receipt, id),
+  })
   const first = snapshot(params.wait && params.timeoutMs === 0)
-  if (!params.wait || first.outcome) return first
+  if (!params.wait || first.outcome) return withFindings(first)
   return new Promise((resolve, reject) => {
     const finish = (expired = false) => {
       try {
         const result = snapshot(expired)
         if (!result.outcome) return
-        resolve(result)
+        resolve(withFindings(result))
       } catch (error) { reject(error) }
       cleanup()
     }

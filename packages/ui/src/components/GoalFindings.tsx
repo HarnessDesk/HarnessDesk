@@ -29,6 +29,7 @@ import { runPublication } from '../lib/review-publication'
 import { goalRunLabel, goalRunOf, goalRunsOf } from '../lib/goal-run'
 import { usePane, useSnapshot, useStore } from '../state/context'
 import { useTopBarView } from '../panels/top-bar'
+import { PlayFindings } from './PlayFindings'
 import { FindingDecision } from './FindingDecision'
 import { FindingDetail } from './FindingDetail'
 import { FindingPublications } from './FindingPublications'
@@ -124,7 +125,8 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
   const loadingFirstPage = !state || (state.loading && rows.length === 0)
   const noFindings = Boolean(state && !loadingFirstPage && !state.problem && !state.error && state.next === null
     && state.totals?.all === 0 && rows.length === 0 && (runView?.open ?? 0) === 0 && (runView?.blocking ?? 0) === 0)
-  const hasCountedFindings = rows.length > 0 || (state?.totals?.all ?? 0) > 0
+  const reports = runView?.play?.findings ?? []
+  const hasCountedFindings = reports.length > 0 || rows.length > 0 || (state?.totals?.all ?? 0) > 0
   // Other runs' open findings stay decidable, each against its own run.
   const fromEarlier = run
     ? rows.filter((one) => one.origin.goal === goal && one.origin.run !== run.id && runs.some((other) => other.id === one.origin.run) &&
@@ -147,9 +149,9 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
       <ToolPaneBody bleed>
         <Page width="reading">
         {hasCountedFindings && <SummaryList aria-label="Findings summary">
-          <SummaryItem label="Open">{state?.totals?.open ?? 'Not recorded'}</SummaryItem>
+          <SummaryItem label="Open">{(state?.totals?.open ?? 0) + reports.filter(one => !one.verdict).length}</SummaryItem>
           <SummaryItem label="Blocking">{state?.totals?.blocking ?? 'Not recorded'}</SummaryItem>
-          <SummaryItem label="All">{state?.totals?.all ?? 'Not recorded'}</SummaryItem>
+          <SummaryItem label="All">{(state?.totals?.all ?? 0) + reports.length}</SummaryItem>
         </SummaryList>}
         {runs.length > 1 && run && (
           <NativeSelect aria-label="Run" value={run.id} onChange={(event) => setChosen(event.target.value)}>
@@ -200,12 +202,15 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
         {state?.stale && state.error && (
           <Banner tone="danger" title="These findings could not be reloaded">{state.error}</Banner>
         )}
+        {runView?.play && <PlayFindings key={runView.run} play={runView.play} goal={goal} run={runView.run}
+          editable={goalOpen && !record} filter={filter} />}
         {loadingFirstPage ? (
           <ToolPaneMessage>Reading findings…</ToolPaneMessage>
         ) : state!.problem ? (
           <Banner tone="warning" title="This ledger cannot be shown as complete">{state!.problem}</Banner>
         ) : rows.length === 0 ? (
-          <ToolPaneEmptyState icon={<ReviewIcon />} title="No findings recorded" />
+          reports.some(one => filter === 'all' || (filter === 'open' && !one.verdict)) ? null :
+            <ToolPaneEmptyState icon={<ReviewIcon />} title="No findings recorded" />
         ) : (
           <Rows>
             {rows.map((row) => (

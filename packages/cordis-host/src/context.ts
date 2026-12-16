@@ -76,6 +76,7 @@ export interface HarnessContext {
   readonly shell: {
     run(command: string, args?: readonly string[], options?: { cwd?: string; timeoutMs?: number }): Promise<ShellResult>
   }
+  readonly pictures: import('./pictures.js').PictureEngine
   readonly servers: Pick<import('./servers.js').ServersService, 'manage'>
   readonly workspace: { readonly root: string | null; readonly branch: string | null }
   /**
@@ -125,6 +126,7 @@ export interface HarnessContext {
     waitFor(options?: WaitOptions): Promise<boolean>
     emulate(options?: EmulateOptions): Promise<EmulateResult>
     console(options?: {
+      capturedOnly?: boolean
       limit?: number
       onlyErrors?: boolean
       pattern?: string

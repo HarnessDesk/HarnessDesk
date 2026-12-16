@@ -1,5 +1,6 @@
 import type { HarnessContext, HarnessPlugin, NetworkEntry } from '@harnessdesk/cordis-host'
 import { MAX_BROWSER_PAGE_DIMENSION } from '@harnessdesk/protocol'
+import { registerPictures, savePictures } from './pictures.js'
 import { aimNote, browserActions, shot, shotMode } from './browser-actions.js'
 
 /**
@@ -87,7 +88,7 @@ export const browserPlugin: HarnessPlugin = {
   },
   plugin: {
     name: 'browser',
-    inject: ['tools', 'context', 'browser'],
+    inject: ['tools', 'context', 'browser', 'pictures'],
     apply(ctx: HarnessContext) {
       // "Why does it look like this" starts with the page in front of the
       // person; the chip carries it as an image where the agent takes one,
@@ -146,8 +147,8 @@ export const browserPlugin: HarnessPlugin = {
         description:
           'Screenshot the browser as it is right now — the viewport, the whole scrollable page, or one element.',
         inputSchema: { type: 'object', properties: screenshotFields },
-        execute: (args: { fullPage?: boolean; ref?: string; shot?: 'full' | 'small' | 'none' }) =>
-          look('', shotMode(args.shot), args),
+        execute: async (args: { fullPage?: boolean; ref?: string; shot?: 'full' | 'small' | 'none'; saveAs?: string }, scope) =>
+          savePictures(ctx, scope, args.saveAs, await look('', shotMode(args.shot), args)),
       })
 
       ctx.tools.register({
@@ -455,6 +456,7 @@ export const browserPlugin: HarnessPlugin = {
           return 'Closed.'
         },
       })
+      registerPictures(ctx)
     },
   },
 }
