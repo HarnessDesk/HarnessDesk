@@ -225,7 +225,7 @@ it('reading the card does not dismiss it', () => {
               name: 'A chat about the limiter',
               tint: 'blue',
               mark: <svg />,
-              on: { where: '~/code-shane/checkout-api · main' },
+              on: { where: '~/code/checkout-api · main' },
               actions: [{ label: 'Open', onSelect: () => {} }],
             }}
           />
@@ -239,7 +239,7 @@ it('reading the card does not dismiss it', () => {
   // A press on the path — the thing somebody opened the card to read — is not
   // a verb, and must not take the card away mid-read.
   const path = [...document.querySelectorAll('div')].find((d) =>
-    d.textContent === '~/code-shane/checkout-api · main',
+    d.textContent === '~/code/checkout-api · main',
   )
   act(() => path?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(trigger().hasAttribute('data-popup-open')).toBe(true)

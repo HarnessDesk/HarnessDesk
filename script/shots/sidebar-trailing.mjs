@@ -18,7 +18,7 @@ try {
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1500 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: 'reduce' })
     await page.goto(`${origin}/design.html?view=sidebar`)
-    await page.evaluate(TILDIFY('/Users/shane/code/HarnessDesk/.claude/worktrees', '/work/checkouts'))
+    await page.evaluate(TILDIFY('/Users/jane/code/HarnessDesk/.claude/worktrees', '/work/checkouts'))
     await page.evaluate(TILDIFY('~/.codex/worktrees', '/work/checkouts'))
     const sidebar = page.locator('[data-catalog-example="sidebar"] [data-region="sidebar-header"]').first()
       .locator('xpath=ancestor::div[contains(@class,"sidebar_")][last()]')
@@ -33,7 +33,7 @@ try {
       await sidebar.scrollIntoViewIfNeeded()
       await sidebar.locator('[data-region="sidebar-content"]').evaluate(node => { node.scrollTop = 0 })
       const capture = async state => {
-        await page.evaluate(TILDIFY('/Users/shane/code/HarnessDesk/.claude/worktrees', '/work/checkouts'))
+        await page.evaluate(TILDIFY('/Users/jane/code/HarnessDesk/.claude/worktrees', '/work/checkouts'))
         assert.deepEqual(textReasons(await page.evaluate(COLLECT), { user: USER }), [], 'frame privacy audit')
         const measured = await sidebar.evaluate(measureSidebarRail)
         assert.ok(measured.rail <= measured.sidebarRight - 20, 'visible rail must be inset')
