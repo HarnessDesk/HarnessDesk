@@ -4989,6 +4989,12 @@ export class Host {
       })),
       noteDispatchNotStarted: id => journal.noteDispatchNotStarted(id),
       member: () => this.#leadBudgets.port.member(project),
+      testFolder: async (runtime, id, root, cwd) => {
+        const test = this.#sessionIndex.testCheckout(runtime, id)
+        if (!test || !samePath(test.source, root) || !samePath(test.path, cwd)) return false
+        await this.#sessionWorktrees.verifyTest(test, cwd)
+        return true
+      },
       context: async call => {
         const desk = journal.state.policy
         if (!desk) throw new Error('lead-policy-unavailable')
@@ -5893,7 +5899,7 @@ export class Host {
         // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
         sessions: this.registry.snapshot()
           .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
-          .map((session) => grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
+          .map((session) => grantedSession(this.#withTestCommit(session), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -6537,6 +6543,8 @@ export class Host {
 
   async #shellWorkspace(scope: ScopeQuery): Promise<WorkspaceAdmission | undefined> {
     const record = scope.runtime && scope.sessionId ? this.registry.get(scope.runtime, scope.sessionId) : undefined
+    const test = record && this.#sessionIndex.testCheckout(record.runtime, record.session.id)
+    if (test) await this.#sessionWorktrees.verifyTest(test, record.session.cwd)
     // Durable records are candidates, re-admitted against person-opened projects on every invocation.
     const retained = record ? this.#evidence.seats.latestKeptOf(record.runtime, record.session.id) : null
     const kept = record && !record.shellCheckout ? retained : null
@@ -6570,12 +6578,13 @@ export class Host {
     admitted ??= await this.#admitShellProject(checkout?.project, checkout?.cwd)
     const identity = admitted ?? await this.#admitShellProject(this.#shellProject)
     if (!identity) {
-      if (this.#shellProject) throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
+      if (test || this.#shellProject) throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
       return undefined
     }
     // A foreign or stale project loses its cwd as well; it cannot authorize a lane of the fallback project.
     const project = identity.project
     const cwd = ordinaryRoot ?? await this.#worktrees.shellRoot(project, admitted ? checkout?.cwd : undefined, identity.gitCommonDir, identity.checkoutRoot)
+    if (test && !samePath(cwd, test.path)) throw new Error('The test checkout is no longer available.')
     // A Seat owns its placement only while shellRoot can still return that admitted checkout.
     const placement = checkout && (kept ? await realpath(checkout.cwd).catch(() => undefined) : checkout.cwd)
     const source = admitted && checkout && placement && samePath(cwd, placement)
@@ -7621,6 +7630,10 @@ export class Host {
         },
         assertOptionChange: (params, options) => {
           const option = options.find(one => one.id === params.optionId)
+          if (this.#sessionIndex.testCheckout(params.runtime, params.sessionId) &&
+              (this.#infoOf(this.#runtime(params)).ceilings?.read?.settings.some(setting => setting.option === params.optionId) ||
+                option && (isSwitchPermission(option) || option.category === '_profile')))
+            throw new Error('A conversation testing a commit must stay read-only.')
           if (this.#sessionIndex.conversations.scope(params) && option &&
               (option.category === '_profile' || isSwitchPermission(option)))
             throw new Error('Send the first message after switching before changing permissions, mode, or profile. The handoff still uses the settings you confirmed.')
@@ -10038,6 +10051,7 @@ export class Host {
   readonly #ceilingGate = new CeilingGate({
     refused: (call, reason) => this.#forge.refuseTool(call.tool, call.args, { runtime: String(call.scope.runtime), sessionId: String(call.scope.sessionId) }, reason, call.startedAt),
     rootOf: (runtime, sessionId) => this.#rootOf(runtime, sessionId),
+    testing: (runtime, sessionId) => !!this.#sessionIndex.testCheckout(runtime, sessionId),
     ceilingOf: (runtime, sessionId) => this.#ceilingOf(runtime, sessionId),
     closedOf: (runtime, sessionId) => this.#unfinalizedFor(runtime, sessionId)
       ? 'This conversation is still completing its reopen.'
@@ -12476,12 +12490,18 @@ export class Host {
         if (key === 'resumeSession') return (_id: SessionId, selected: Partial<import('@harnessdesk/protocol').SessionOptions>) => start(selected)
         return Reflect.get(target, key, target)
       } }) : runtime
+      const test = this.#sessionIndex.testCheckout(runtime.info.id, id)
+      const control = this.#infoOf(runtime).ceilings?.read
+      if (test && !control) throw new Error('This agent cannot run a read-only test.')
       live = await resumeSeatSession(adapter, id, {
         ...options,
         ...(restored.cwd ? { cwd: restored.cwd, knownCwd: restored.cwd } : {}),
         ...(route ? { route } : {}),
         ...(frozen?.runtimeServers !== undefined ? { runtimeServers: frozen.runtimeServers } : {}),
         ...(standing?.kind === 'ceiling' ? { requestedCeiling: standing.level } : {}),
+        ...(test && control ? { requestedCeiling: 'read', testCheckout: true, workspaceRoots: [], options: {
+          ...options.options, ...Object.fromEntries(control.settings.map(setting => [setting.option, setting.value])),
+        } } : {}),
         // Whether limits a person stored narrow it is said to the agent as it is opened, by the host's runtime (`register`): it answers
         // nothing on its own in a conversation they narrow.
         ...(environment ? { environment } : {}),
@@ -12492,6 +12512,8 @@ export class Host {
         ...Object.keys(options.options ?? {}),
         ...(options.model || options.route?.model ? ['model'] : []),
       ]))
+      check()
+      if (test) await this.#sessionWorktrees.holdTest(test, live, control)
       check()
     } catch (error) {
       // The adapter hands a handle it still holds to the next resume, picks and
@@ -13102,6 +13124,8 @@ export class Host {
       const send = async (live: AgentSession) => {
         const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
         if (scope) await readWorkspaceFolder(live.settings().cwd, scope.folder)
+        const test = this.#sessionIndex.testCheckout(record.runtime, record.session.id)
+        if (test) await this.#sessionWorktrees.holdTest(test, live, this.#infoOf(this.#runtime(record)).ceilings?.read)
         if (admitLive) await admitLive(live)
         admitLive?.assertDispatch?.()
         // Before the agent can commit: the review of this conversation's work diffs from here.
@@ -13164,7 +13188,10 @@ export class Host {
     const seen = retiredId ? this.#seenTurnIds.get(record) : null
     const priorTurns = retiredId && seen !== null ? new Set([...(seen ?? []), ...record.session.turns.map(turn => String(turn.id))]) : null
     const at = { runtime: record.runtime, sessionId: record.session.id }
-    const turn = await live.send(packet ? [deskContextContent(packet), ...input] : input)
+    const test = this.#sessionIndex.testCheckout(at.runtime, at.sessionId)
+    const message = packet ? [deskContextContent(packet), ...input] : input
+    const turn = await live.send(test ? [deskContextContent(wrapContext('Test this commit',
+      `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message)
     if (packet) this.#sessionIndex.conversations.acceptSend(at)
     const active = [...record.running].some(id => String(id) === String(turn))
     const completed = record.session.turns.some(one => String(one.id) === String(turn) && one.status !== 'inProgress')
@@ -13292,6 +13319,8 @@ export class Host {
           sendingAdmission = admit
           const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
           if (scope) await readWorkspaceFolder(current.settings().cwd, scope.folder)
+          const test = this.#sessionIndex.testCheckout(record.runtime, record.session.id)
+          if (test) await this.#sessionWorktrees.holdTest(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
           if (!record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
           admit?.assertDispatch?.()
@@ -14204,7 +14233,16 @@ export class Host {
     }
   }
 
+  #withTestCommit<T extends Session | SessionSummary>(native: T): T {
+    const test = this.#sessionIndex.testCheckout(native.runtime, native.id)
+    if (test) return { ...native, testCommit: { hash: test.hash, subject: test.subject } }
+    if (!('testCommit' in native)) return native
+    const { testCommit: _untrusted, ...clean } = native
+    return clean as T
+  }
+
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
+    native = this.#withTestCommit(native)
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
       if (native.conversation === undefined) return native
@@ -14542,6 +14580,8 @@ export class Host {
   }
 
   async #terminalFolder(runtime: RuntimeId, id: SessionId, requested: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding> {
+    const test = this.#sessionIndex.testCheckout(runtime, id)
+    if (test) await this.#sessionWorktrees.verifyTest(test, requested)
     const saved = this.#sessionIndex.folder(runtime, id)
     const record = this.registry.get(runtime, id)
     const raw = record?.live?.settings().cwd || record?.session.cwd || this.#sessionIndex.get(runtime, id)?.cwd
@@ -15340,7 +15380,7 @@ export class Host {
       // window connected. The adapter's summary has never seen those rows.
       // The grant on its settings is the host's to say here as well: the fold above is the registry's, which keeps
       // what the agent echoed, and an agent that announces a conversation could name any grant for it.
-      const session = grantedSession(record?.session ?? seatedSession(event.session, null), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
+      const session = grantedSession(this.#withTestCommit(record?.session ?? seatedSession(event.session, null)), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
       if (session !== event.session) outgoing = { ...event, session }
     }
     if (record && event.type === 'turn/completed' && published.length > 0) {
@@ -15476,7 +15516,8 @@ export class Host {
       }
     }
     // A turn that ended on a usage limit opens a carry-on incident; one that continued a move settles it.
-    if (event.type === 'turn/completed' && !this.#disposed) {
+    // A replacement account would reopen the checkout without this conversation's read controls.
+    if (event.type === 'turn/completed' && !this.#disposed && !this.#sessionIndex.testCheckout(runtime, event.sessionId)) {
       const at = { runtime: String(runtime), sessionId: String(event.sessionId) }
       const mayTake = carryOnMayTake(event.turn)
       const deciding = carryOnKey(at.runtime, at.sessionId)

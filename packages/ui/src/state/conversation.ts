@@ -46,7 +46,7 @@ export const canSwitchConversation = (snapshot: AppSnapshot, session: Session): 
   // person wants another agent: nothing is running and the history is whole.
   const resting = session.status.type === 'error' || session.status.type === 'idle' && !session.status.subagentsRunning
   return resting && !isBusy(session) &&
-    !session.archived && !session.deskCopy && !session.historyPending && session.itemsLoaded &&
+    !session.testCommit && !session.archived && !session.deskCopy && !session.historyPending && session.itemsLoaded &&
     !session.settings?.agent && !session.settings?.ceiling && !holdsRequestedRoots(session) &&
     (!session.goal || session.goal.status === 'complete') &&
     !snapshot.switchingConversations.has(key) && !snapshot.loadingSessions.has(key) &&

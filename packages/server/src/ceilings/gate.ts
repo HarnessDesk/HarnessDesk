@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isAbsolute } from 'node:path'
 import {
-  allowsWrite,
+  allowsWrite, testRunTool,
   narrower,
   reaches,
   type CapabilityContribution,
@@ -29,6 +29,7 @@ import { beyondFolders, publishesToForge, TOOL_WORDS, toolCeiling } from './tool
 export interface CeilingGatePort {
   /** `null` means a reported delegated caller lost its authoritative root. */
   rootOf(runtime: string, sessionId: string): Conversation | null
+  testing?(runtime: string, sessionId: string): boolean
   ceilingOf(runtime: string, sessionId: string): SeatCeiling | null
   causeOf(runtime: string, sessionId: string, turnId?: string): TurnCause
   nameOf(runtime: string, sessionId: string): string
@@ -72,6 +73,8 @@ export interface GatedCall {
   readonly startedAt?: number
   readonly args?: unknown
   readonly tool: string
+  /** Only the registry may identify a built-in that runs or exercises the app. */
+  readonly testAction?: boolean
   readonly needs: CeilingLevel
   readonly scope: ScopeQuery
   /** True for a desk tool that posts to a forge: a blind round's embargo holds it back, for the caller and its root. */
@@ -215,6 +218,10 @@ export class CeilingGate {
       root = this.port.rootOf(String(runtime), String(sessionId))
       if (root === null) return this.#refused(call, unresolvedDelegationRefusal)
     }
+    if (call.needs !== 'read' && !call.testAction && (this.port.testing?.(root.runtime, root.sessionId) ||
+        this.port.testing?.(String(runtime), String(sessionId)))) {
+      return this.#refused(call, 'This conversation is testing a commit in read-only mode. It cannot edit files, commit or publish changes.')
+    }
     if (call.publishes) {
       // A delegated call is held to its root's embargo too: a blind reviewer cannot publish through a helper.
       const embargo = this.port.embargoOf?.(String(runtime), String(sessionId)) ?? this.port.embargoOf?.(root.runtime, root.sessionId) ?? null
@@ -344,6 +351,7 @@ export class GatedRegistry implements CapabilityRegistry {
         const beyond = beyondFolders(tool, plugin)
         const call: GatedCall = {
           startedAt: Date.now(), tool: tool.name, args, needs: toolCeiling(tool, plugin), scope, publishes: publishesToForge(tool, plugin),
+          testAction: plugin?.identity.source.kind === 'builtin' && testRunTool(plugin.identity.id, tool.name),
           ...(beyond !== undefined ? { beyondFolders: beyond } : {}),
         }
         const admitted = await gate.admit(call)

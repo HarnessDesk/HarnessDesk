@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { splitContext } from '@harnessdesk/protocol'
 
-const SCHEMA_VERSION = 16
+const SCHEMA_VERSION = 17
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -199,6 +199,13 @@ export function openSessionDatabase(file: string): DatabaseSync {
         CREATE TABLE conversation_parents (runtime TEXT NOT NULL, id TEXT NOT NULL, parent_runtime TEXT NOT NULL,
           parent_id TEXT NOT NULL, PRIMARY KEY(runtime,id));
         PRAGMA user_version = 16`)
+    })
+    if (version < 17) migrate(17, () => {
+      // Cleanup needs the pin after the session row is deleted. It retires the pin last.
+      db.exec(`CREATE TABLE session_tests(runtime TEXT NOT NULL, id TEXT NOT NULL, hash TEXT NOT NULL,
+        subject TEXT NOT NULL, source TEXT NOT NULL, path TEXT NOT NULL, identity TEXT NOT NULL,
+        PRIMARY KEY(runtime,id));
+        PRAGMA user_version = 17`)
     })
     return db
   } catch (error) { db.close(); throw error }

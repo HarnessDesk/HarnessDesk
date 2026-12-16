@@ -2251,3 +2251,13 @@ describe('agent switch history', () => {
     expect(container.textContent).not.toContain('Leaked question')
   })
 })
+
+it('keeps the tested hash and subject on the title line when the folder HEAD moves', () => {
+  const testCommit = { hash: 'a1234567' + 'b'.repeat(32), subject: 'First version' }
+  for (const sha of [testCommit.hash, 'f'.repeat(40)]) {
+    render(rig(session({ testCommit, git: { branch: 'main', sha } as Session['git'] })).store)
+    const chip = container.querySelector('[data-topbar-title] [title*="First version"]')
+    expect(chip?.textContent).toBe('Testing a1234567')
+    expect(chip?.getAttribute('title')).toContain(testCommit.hash)
+  }
+})

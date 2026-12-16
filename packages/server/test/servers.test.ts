@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { realpath, unlink, writeFile } from 'node:fs/promises'
+import { execFileSync, spawn } from 'node:child_process'
+import { access, realpath, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
 import type { RuntimeProcesses, SessionId } from '@harnessdesk/protocol'
 import { Host, StateStore } from '../src/index.js'
+import { CarryOnService } from '../src/carry-on/service.js'
+import { GatedRegistry } from '../src/ceilings/gate.js'
+import { HoldFake } from './fixtures/hold-runtime.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -16,7 +19,7 @@ const gone = (pid: number) => {
   try { process.kill(pid, 0); return false } catch { return true }
 }
 
-async function rig(t: TestContext, granted = true) {
+async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new FakeRuntime(), init?: (cwd: string) => void) {
   const plugin = builtinPlugins.find(entry => entry.manifest.id === 'servers')
   assert.ok(plugin, 'servers ships with the built-in plugins')
   const cwd = await realpath(tempDir('hd-servers-'))
@@ -41,9 +44,10 @@ async function rig(t: TestContext, granted = true) {
     if (process.argv[2] === 'crash') setTimeout(() => process.exit(23), 250)
     setInterval(() => {}, 1000)
   `)
+  init?.(cwd)
   const kernel = new ExtensionKernel()
   const host = new Host({ logger: silent, state: new StateStore(join(tempDir('hd-server-state-'), 'state.json')), extensions: kernel })
-  const runtime = new FakeRuntime()
+  const gated = new GatedRegistry(kernel, () => host.ceilingGate)
   const starts: Parameters<RuntimeProcesses['spawn']>[0][] = []
   const children = new Set<ReturnType<typeof spawn>>()
   runtime.processes.spawn = async options => {
@@ -79,14 +83,14 @@ async function rig(t: TestContext, granted = true) {
   const open = async (root = cwd) => ({ runtime: runtime.info.id, sessionId: (await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })).id })
   const owner = await open()
   const invoke = async (name: string, args = {}, who = owner) => {
-    const result = await kernel.invokeTool(kernel.list('tool').find(tool => tool.name === 'server_' + name)!.id, args, who)
+    const result = await gated.invokeTool(kernel.list('tool').find(tool => tool.name === 'server_' + name)!.id, args, who)
     if (!result.ok) throw new Error(result.error)
     const part = result.content[0]!
     assert.equal(part.type, 'text')
     return JSON.parse(part.text)
   }
   const tasks = (id: SessionId = owner.sessionId) => host.registry.get(runtime.info.id, id)?.tasks ?? []
-  return { host, runtime, owner, open, cwd, invoke, starts, tasks }
+  return { host, kernel, gated, runtime, owner, open, cwd, invoke, starts, tasks }
 }
 
 test('concurrent starts share one sandboxed checkout server, with owner-only control after reload and a native task refresh', async t => {
@@ -319,4 +323,129 @@ test('the ready line survives a single output chunk longer than the log', async 
   const result = await invoke('start', { command: serve, timeoutMs: 1500 })
   assert.equal(result.url, 'http://localhost:' + result.port + '/first')
   assert.doesNotMatch((await invoke('logs')).output, /first/)
+})
+
+async function testRepo(t: TestContext) {
+  const agent = new HoldFake()
+  const git = (root: string, ...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { encoding: 'utf8' }).trim()
+  const desk = await rig(t, true, agent, cwd => {
+    git(cwd, 'init', '-q', '-b', 'main')
+    git(cwd, 'add', 'serve.cjs')
+    git(cwd, 'commit', '-qm', 'First version')
+  })
+  const { host, cwd } = desk
+  const hash = git(cwd, 'rev-parse', 'HEAD')
+  const runtime = agent.info.id
+  const start = (commit?: string) => host.call('session/create', { runtime, options: { cwd }, mode: 'test', commit })
+  return { ...desk, agent, git, hash, start, runtime }
+}
+
+test('Test pins a moving branch, applies read controls and runs an independent server until archive', async t => {
+  const { host, cwd, git, hash, start, runtime, agent, invoke, starts } = await testRepo(t)
+  const session = await start('main')
+  const at = { runtime, sessionId: session.id }
+  assert.notEqual(session.cwd, cwd)
+  assert.equal(git(session.cwd, 'branch', '--show-current'), '')
+  assert.equal(git(cwd, 'branch', '--format=%(refname:short)'), 'main')
+  git(cwd, 'commit', '--allow-empty', '-qm', 'New version')
+  assert.equal(git(session.cwd, 'rev-parse', 'HEAD'), hash)
+  assert.deepEqual(session.testCommit, { hash, subject: 'First version' })
+  assert.deepEqual((await host.call('session/read', at)).testCommit, session.testCommit)
+  assert.equal(agent.createOptions.at(-1)?.requestedCeiling, 'read')
+  assert.equal(agent.held.at(-1)?.sandbox, 'read-only')
+  await assert.rejects(host.call('session/options/set', { ...at, optionId: 'sandbox', value: 'full' }), /read-only/i)
+  const original = await invoke('start', { command: serve })
+  const server = await invoke('start', { command: serve }, at)
+  assert.equal(starts.at(-1)?.cwd, session.cwd)
+  assert.notEqual(server.port, original.port)
+  const pid = Number(/pid (\d+)/.exec((await invoke('logs', {}, at)).output)?.[1])
+  assert.ok(pid > 0 && !gone(pid))
+  await host.call('session/archive', { ...at, archived: true })
+  assert.ok(gone(pid))
+  await assert.rejects(access(session.cwd))
+  assert.equal((await invoke('list')).servers[0].state, 'running')
+  await host.call('session/archive', { ...at, archived: false })
+  assert.equal(git(session.cwd, 'rev-parse', 'HEAD'), hash)
+  const restored = await host.call('session/resume', at)
+  assert.deepEqual(restored.testCommit, session.testCommit)
+  assert.equal(restored.cwd, session.cwd)
+  assert.equal((await invoke('start', { command: serve }, at)).state, 'running')
+})
+
+test('Test defaults to HEAD, tells the agent and keeps untracked output on deletion', async t => {
+  const { host, agent, hash, start, runtime } = await testRepo(t)
+  const session = await start()
+  const at = { runtime, sessionId: session.id }
+  assert.equal(session.testCommit?.hash, hash)
+  let sent = ''
+  agent.onSend = (_, text) => { sent = text }
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Check the app' }] })
+  assert.ok(sent.includes(hash))
+  const output = join(session.cwd, 'screenshot.png')
+  await writeFile(output, 'output')
+  await host.call('session/delete', at)
+  await access(output)
+})
+
+test('Test rejects invalid refs, leaves personal checkouts alone and keeps a moved detached tip', async t => {
+  const { host, git, start, cwd, hash, runtime, open } = await testRepo(t)
+  await assert.rejects(start('--help'), /commit/i)
+  const personal = cwd + '-personal'
+  git(cwd, 'worktree', 'add', '-q', '--detach', personal, hash)
+  t.after(() => { git(cwd, 'worktree', 'remove', personal) })
+  await host.call('session/archive', { ...await open(personal), archived: true })
+  await access(personal)
+  git(cwd, 'tag', 'candidate')
+  const session = await start('candidate')
+  git(session.cwd, 'commit', '--allow-empty', '-qm', 'Keep this work')
+  await host.call('session/archive', { runtime, sessionId: session.id, archived: true })
+  await access(session.cwd)
+})
+
+test('Test refuses plugin writes and publication but permits reads and browser interaction', async t => {
+  const { start, kernel, gated, runtime } = await testRepo(t)
+  const session = await start()
+  const scope = { runtime, sessionId: session.id }
+  for (const [id, name] of [['files', 'write_file'], ['files-edit', 'edit_file'], ['git', 'git_push'], ['team', 'commit_work'], ['browser', 'browser_click'], ['search', 'find_files']] as const) {
+    await kernel.load({ manifest: { id, name: id }, plugin: { name: id, inject: ['tools'], apply(ctx: any) {
+      ctx.tools.register({ name, description: name, inputSchema: { type: 'object', properties: {} }, execute: () => 'ran' })
+    } } })
+    await until(() => kernel.list('tool').some(tool => tool.name === name))
+    const answer = await gated.invokeTool(kernel.list('tool').find(tool => tool.name === name)!.id, {}, scope)
+    if (name === 'browser_click' || name === 'find_files') assert.ok(answer.ok)
+    else { assert.ok(!answer.ok, name); assert.match(answer.error, /read-only/i) }
+  }
+})
+
+test('Test never removes a personal replacement even at the same path and commit', async t => {
+  const { host, git, start, cwd, hash, runtime } = await testRepo(t)
+  const session = await start(hash)
+  git(cwd, 'worktree', 'remove', session.cwd)
+  git(cwd, 'worktree', 'add', '-q', '--detach', session.cwd, hash)
+  await host.call('session/archive', { runtime, sessionId: session.id, archived: true })
+  await access(session.cwd)
+})
+
+test('Test never hands a limited turn to a new account without its read controls', async t => {
+  const { host, agent, start, runtime } = await testRepo(t)
+  const session = await start()
+  const continuation = t.mock.method(CarryOnService.prototype, 'ended', async () => false)
+  agent.onSend = () => {}
+  await host.call('turn/send', { runtime, sessionId: session.id, input: [{ type: 'text', text: 'Check the app' }] })
+  agent.sessions.get(session.id)!.fail('You have hit your usage limit.', 'credits')
+  assert.equal(continuation.mock.callCount(), 0)
+})
+
+test('Test refuses an agent that fails read-only readback and retires its unused checkout', async t => {
+  const { start, agent } = await testRepo(t)
+  agent.habit = 'settlesElsewhere'
+  await assert.rejects(start(), /reads back/)
+  await assert.rejects(access(agent.createOptions.at(-1)!.cwd))
+})
+
+test('Test rechecks the checkout on server start and refuses a changed revision', async t => {
+  const { git, start, invoke, runtime } = await testRepo(t)
+  const session = await start()
+  git(session.cwd, 'commit', '--allow-empty', '-qm', 'Other revision')
+  await assert.rejects(invoke('start', { command: serve }, { runtime, sessionId: session.id }), /checkout changed/i)
 })

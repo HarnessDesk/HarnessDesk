@@ -1025,9 +1025,13 @@ will stop first. The result toast says Moved to the Trash.
 **Worktrees follow the conversation.** Archive removes its clean managed
 worktree; Remove waits until Undo ends, and Delete everywhere removes it after
 the runtime accepts. A branch always stays. Uncommitted work, ignored content,
-a detached checkout or another active conversation keeps the checkout. Archive shows **Worktree kept**
+a detached checkout or another active conversation keeps the checkout.
+A test checkout is the exception when it is still at the exact commit you
+chose. Archive stops its servers and removes a clean copy unless you chose
+to keep worktrees. Returning restores that commit. Output such as screenshots
+and logs stays in the kept checkout. Archive shows **Worktree kept**
 on the row's label, with counts on hover. **Discard worktree…** names what will
-be lost and asks again if that inventory changes. A detached checkout is kept
+be lost and asks again if that inventory changes. A kept detached checkout stays
 even after confirmation: create or check out a branch at its current commit
 before discarding its folder. Returning to the conversation
 puts the worktree back from its branch; if the branch is gone, it opens in the
@@ -1670,6 +1674,12 @@ in [extending.md](extending.md). A choice made in any of the composer's pickers
 sending, so the keyboard goes back to the message when a row is chosen;
 Escape, Tab or a click outside leave it on the picker.
 
+- In a committed project, choose **Work in → Test this commit…**. Enter a
+  hash, branch or tag, or leave the field empty for the current folder's HEAD.
+  Choose **Test**, then send the first message. The agent needs a read-only
+  mode. It can run commands and start its own server in a separate checkout.
+  The title shows **Testing** and the short hash. Hover for the full hash and
+  subject. Handing off the conversation includes the original commit.
 - **Work in** says where a new conversation will run, while that is still a
   choice: **New worktree** by default in a committed repository, **Local** (the folder as it is), a worktree the project already has,
   or **New worktree** — named and based in a dialog, and made when the first

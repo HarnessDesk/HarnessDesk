@@ -55,6 +55,14 @@ interface Row {
   worktree_root?: string | null
 }
 
+export interface TestCheckout {
+  readonly hash: string
+  readonly subject: string
+  readonly source: string
+  readonly path: string
+  readonly identity: string
+}
+
 export interface SessionWorktreeRecord {
   runtime: RuntimeId; id: SessionId; path: string; branch: string | null; root: string
   state: 'present' | 'removed' | 'kept'
@@ -790,6 +798,24 @@ export class SessionIndex {
   /** The conversation is gone for good (or its Undo window ended): so is the commit kept for it. */
   forgetStartCommit(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+  }
+
+  testCheckout(runtime: string, id: string): TestCheckout | undefined {
+    return this.#db.prepare('SELECT hash,subject,source,path,identity FROM session_tests WHERE runtime=? AND id=?')
+      .get(runtime, id) as unknown as TestCheckout | undefined
+  }
+
+  pinTest(runtime: RuntimeId, id: SessionId, test: TestCheckout): void {
+    this.#db.prepare('INSERT INTO session_tests(runtime,id,hash,subject,source,path,identity) VALUES(?,?,?,?,?,?,?)')
+      .run(runtime, id, test.hash, test.subject, test.source, test.path, test.identity)
+  }
+
+  forgetTest(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare('DELETE FROM session_tests WHERE runtime=? AND id=?').run(runtime, id)
+  }
+
+  restoredTest(runtime: RuntimeId, id: SessionId, identity: string): void {
+    this.#db.prepare('UPDATE session_tests SET identity=? WHERE runtime=? AND id=?').run(identity, runtime, id)
   }
 
   worktree(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord | null {

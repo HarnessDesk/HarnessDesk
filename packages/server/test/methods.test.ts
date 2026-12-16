@@ -59,7 +59,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
   const ctx = contextWith({
     loadouts: { observe: () => {} },
     sessionIndex: { refreshMissingFolder: async () => {}, reopen: () => {}, record: (session: unknown) => indexed.push(session) },
-    sessionWorktrees: { prepare: async () => ({}) },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
     runtimes: { resolve: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined, forSession: async () => undefined },
     sessions: {

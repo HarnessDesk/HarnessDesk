@@ -46,13 +46,13 @@ test('a row that no longer parses reads as the narrowest grant, never as none', 
   assert.deepEqual(store.grant({ runtime: runtimeId('fake'), sessionId: sessionId('s2') })?.grant, UNREADABLE_GRANT)
 })
 
-test('the index is schema 16, and an index from a newer schema is refused', () => {
+test('the index is schema 17, and an index from a newer schema is refused', () => {
   const file = join(tempDir('grant-schema-'), 'sessions.sqlite')
   const db = openSessionDatabase(file)
-  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 16)
+  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 17)
   db.close()
   const raw = new DatabaseSync(file)
-  raw.exec('PRAGMA user_version = 17')
+  raw.exec('PRAGMA user_version = 18')
   raw.close()
   assert.throws(() => openSessionDatabase(file), /newer schema/)
 })

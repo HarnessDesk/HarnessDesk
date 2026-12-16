@@ -1637,3 +1637,12 @@ describe('the Browser pane of a conversation started in its own worktree (#2328)
     expect(urls.some(one => one.includes('/onscreen'))).toBe(false)
   })
 })
+
+it('sends Test and the unresolved commit only when the first message goes', async () => {
+  answers['session/create'] = conversation('tester', TREE)
+  store.startDraftIn({ kind: 'test', root: REPO.path, commit: 'candidate' })
+  expect(calls('session/create')).toEqual([])
+  await store.send([{ type: 'text', text: 'Test the app' }])
+  expect(calls('worktree/create')).toEqual([])
+  expect(calls('session/create')[0]).toMatchObject({ mode: 'test', commit: 'candidate', options: { cwd: REPO.path } })
+})

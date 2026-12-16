@@ -48,3 +48,7 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
     android_tap: 'edit', android_key: 'edit', android_text: 'edit', android_logcat: 'read',
   },
 }
+
+/** The built-in tools that exercise the app in a test checkout. */
+export const testRunTool = (plugin: string, tool: string): boolean =>
+  ['servers', 'tests', 'browser'].includes(plugin) && DESK_TOOL_CEILINGS[plugin]?.[tool] === 'edit'

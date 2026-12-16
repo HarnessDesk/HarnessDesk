@@ -5185,6 +5185,7 @@ export class AppStore {
     options: {
       /** Null asks the host for a fresh chat folder instead of the open workspace. */
       readonly cwd?: string | null
+      readonly testCommit?: string
       readonly worktree?: string
       /** The branch the worktree starts from. HEAD when absent. */
       readonly base?: string
@@ -5295,6 +5296,7 @@ export class AppStore {
         options.carried?.runtime === runtime ? options.carried.values : null)
       const session = await this.transport.request('session/create', {
         runtime,
+        ...(options.testCommit ? { mode: 'test', commit: options.testCommit } : {}),
         ...(expectedFolder && cwd === expectedFolder.path ? { expectedFolder } : {}),
         options: {
           ...(cwd ? { cwd } : {}),
@@ -5680,13 +5682,14 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(text?: string): Promise<{ readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
+  async #draftStart(text?: string): Promise<{ readonly testCommit?: string; readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
     // (`draftStartFolder`), so the conversation starts in the project it shows.
     const place = this.#snapshot.draftPlace
     const folder = draftStartFolder(this.#snapshot)
+    if (place?.kind === 'test') return { cwd: place.root, testCommit: place.commit }
     if (place?.kind === 'worktree') {
       // An armed place keeps its name: the default one was named for the
       // first message when that send armed it, and renaming it on a retry

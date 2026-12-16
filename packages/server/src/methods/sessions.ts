@@ -30,6 +30,7 @@ import { projectRootsWith } from '../project-repositories.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
+import type { TestCheckout } from '../session-index.js'
 import { grantedSession } from '../grants/settings.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
@@ -209,31 +210,54 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   // is set by `agent/seat` alone, never by whoever calls this.
   // `grant`, `narrowed` and `grantWrite` are the host's own, like `route`: what a conversation may do is set by `session/grant/set` and
   // by the host alone, never by whoever calls this.
-  const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = params.options as typeof params.options & {
+  const { route: _clientRoute, testCheckout: _testCheckout, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, withheldTools: _clientWithheld, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = params.options as typeof params.options & {
     routeId?: string
     grant?: unknown
   }
   const route = typeof routeId === 'string' ? await ctx.routes.resolve(runtime, routeId) : undefined
   if (params.expectedFolder && rest.cwd === undefined) throw new Error('Choose the folder this conversation should open in.')
+  if (params.commit !== undefined && params.mode !== 'test') throw new Error('Choose Test to start at a commit.')
+  if (params.mode === 'test' && !rest.cwd) throw new Error('Choose a project folder to test a commit.')
+  let test: TestCheckout | undefined
   const allocated = rest.cwd === undefined ? await createChatFolder(ctx.state) : null
   let live: AgentSession
   try {
     await ctx.runtimes.ensureStarted(runtime)
     // An explicit start can wait for the disk longer than the passive folder status shown in a menu.
-    const cwd = await workspaceActionPath(rest.cwd ?? allocated!, params.expectedFolder, CONFINE_DEADLINE_MS)
+    const source = await workspaceActionPath(rest.cwd ?? allocated!, params.expectedFolder, CONFINE_DEADLINE_MS)
+    const control = params.mode === 'test' ? ctx.runtimes.infoOf(runtime).ceilings?.read : undefined
+    if (params.mode === 'test') {
+      if (!control) throw new Error('Choose an agent with a read-only mode to test a commit.')
+      test = await ctx.sessionWorktrees.createTest(source, params.commit)
+    }
+    const cwd = test?.path ?? source
     // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
-    const derived = runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
+    const derived = !test && runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
     const options: SessionOptions = { ...rest, cwd, ...(derived?.roots ? { workspaceRoots: derived.roots } : {}), ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
     const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(cwd))
     effectStarted?.()
-    const request: SessionOptions = { ...options, ...(environment ? { environment } : {}) }
+    const request: SessionOptions = { ...options,
+      ...(test ? { requestedCeiling: 'read', testCheckout: true, workspaceRoots: [], options: {
+        ...options.options, ...Object.fromEntries(control!.settings.map(setting => [setting.option, setting.value])),
+      } } : {}), ...(environment ? { environment } : {}) }
     // Which of its folders the project gave is settled here, once: the creation is judged by this and not by reading the
     // project's links again, which a moment's silence from the disk would turn against the conversation for good.
     if (derived) ctx.sessions.noteProjectRoots(request, derived.project)
     live = await runtime.createSession(request)
+    if (test) {
+      ctx.sessionWorktrees.pinTest(runtime.info.id, live.id, test)
+      try {
+        await ctx.sessionWorktrees.holdTest(test, live, control)
+      } catch (error) {
+        await live.close().catch(() => {})
+        ctx.sessionIndex.setRemoved(runtime.info.id, live.id, true)
+        throw error
+      }
+    }
   } catch (error) {
     // Never remove a caller's folder or files a runtime managed to write.
+    if (test) await ctx.sessionWorktrees.abandonTest(test).catch(() => {})
     if (allocated) await rmdir(allocated).catch(() => {})
     throw error
   }
@@ -241,10 +265,14 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   const attaching = ctx.sessions.attach(runtime, live.id, live)
   attached?.(live)
   const session = await attaching
+  if (test) await ctx.sessionWorktrees.remember(runtime.info.id, live.id)
   await announceUnavailableTools(ctx, runtime, session)
   // What attaching hands back is the registry's own copy, which keeps whatever grant the agent echoed in its settings: a
   // window is given the grant the host holds, as everywhere a conversation is read.
-  return grantedSession(session, ctx.grants.view)
+  const created = grantedSession(test ? ctx.conversations.project({ ...session, options: live.options() }) : session, ctx.grants.view)
+  // The adapter can announce a new session before it returns its id for pinning.
+  if (test) ctx.push({ method: 'event', params: { runtime: created.runtime, event: { type: 'session/started', session: created } } })
+  return created
 }
 
 /**
@@ -321,7 +349,7 @@ export const sessionMethods = {
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
       // Laid over what the reopen returns, here, so that one it shares with another caller is read as the host holds it now.
       return grantedSession(await ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
-        const { route: _route, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, grant: _grant, narrowed: _narrowed, grantWrite: _grantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string; grant?: unknown }
+        const { route: _route, testCheckout: _testCheckout, attachments: _attachments, runtimeServers: _servers, knownCwd: _cwd, grant: _grant, narrowed: _narrowed, grantWrite: _grantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & { routeId?: string; grant?: unknown }
         let options = rest as NonNullable<typeof params.options>
         if (typeof routeId === 'string') { options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }; check() }
         const frozen = ctx.evidence.seats.latestKeptOf(runtime.info.id, params.sessionId)
@@ -344,7 +372,7 @@ export const sessionMethods = {
         return ctx.conversations.project(folderGone === undefined ? resumed : { ...resumed, folderGone })
       }), ctx.grants.view)
     }
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, testCheckout: _testCheckout, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
       grant?: unknown
     }
@@ -366,10 +394,11 @@ export const sessionMethods = {
     const standing = ctx.evidence.seats.latestOf(runtime.info.id, params.sessionId)?.standing
     if (frozenSeat?.runtimeServers !== undefined) options = { ...options, runtimeServers: frozenSeat.runtimeServers }
     if (standing?.kind === 'ceiling') options = { ...options, requestedCeiling: standing.level }
+    const testing = ctx.sessionWorktrees.test(runtime.info.id, sessionId)
     const restored = await ctx.sessionWorktrees.prepare(runtime.info.id, sessionId, undefined, options)
     if (restored.cwd) options = { ...options, cwd: restored.cwd, knownCwd: restored.cwd }
     const record = ctx.registry.forReopen(runtime.info.id, sessionId)
-    const scoped = !record?.live && (record?.restedOptions !== undefined || ((await ctx.attachments?.carriesFilter(runtime.info.id, sessionId)) ?? false))
+    const scoped = !!testing || !record?.live && (record?.restedOptions !== undefined || ((await ctx.attachments?.carriesFilter(runtime.info.id, sessionId)) ?? false))
     const resolve = async (): Promise<AgentSession> => {
       // The host's reopen puts the held picks back, and the picks the person
       // left win over any the caller names. A route is not a pick: it is where
@@ -430,9 +459,10 @@ export const sessionMethods = {
   },
 
   'session/fork': async (ctx, params) => {
+    if (ctx.sessionWorktrees.test(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only test.')
     assertAbsoluteCwd(params.options)
     const runtime = ctx.runtimes.resolve(params)
-    const { route: _clientRoute, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    const { route: _clientRoute, testCheckout: _testCheckout, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
       routeId?: string
       grant?: unknown
     }
@@ -592,6 +622,8 @@ export const sessionMethods = {
   'session/settings': async (ctx, params) => {
     // The grant is the host's alone: a patch that names one neither sets it nor drops it, and the rest of the patch stands.
     const { grant: _grant, ...patch } = params.patch
+    if (ctx.sessionWorktrees.test(params.runtime, params.sessionId) && ('cwd' in patch || 'workspaceRoots' in patch))
+      throw new Error('A read-only test stays in its own checkout.')
     // The folders are what limits are made for, and what a hold proved was proved on the ones the handle had: a patch that moves them
     // is turned away whole, so that nothing of it is applied and the person is told, and they are the person's again once the limits go.
     // It is judged and applied under the turn a set of limits is held under, so that neither lands in the middle of the other.
@@ -614,7 +646,10 @@ export const sessionMethods = {
   },
 
   'session/grant': (ctx, params) => ctx.grants.view({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId) }),
-  'session/grant/set': (ctx, params) => ctx.grants.set(params),
+  'session/grant/set': (ctx, params) => {
+    if (ctx.sessionWorktrees.test(params.runtime, params.sessionId)) throw new Error('A conversation testing a commit must stay read-only.')
+    return ctx.grants.set(params)
+  },
 
   'session/reviewBase': async (ctx, params) => {
     const record = ctx.registry.get(params.runtime, params.sessionId)

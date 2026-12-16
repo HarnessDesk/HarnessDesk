@@ -375,8 +375,8 @@ test('a held peer receives the remembered ceiling on load, and non-read loads st
     env: { FAKE_ACP_STORE: join(cwd, 'store.json'), FAKE_ACP_READ_CEILING: '1', FAKE_ACP_OPENS: opens } })
   t.after(() => runtime.dispose())
   await runtime.start()
-  for (const ceiling of ['read', 'edit'] as const) {
-    const session = await runtime.createSession({ cwd, requestedCeiling: ceiling })
+  for (const ceiling of ['read', 'edit', 'test'] as const) {
+    const session = await runtime.createSession({ cwd, requestedCeiling: ceiling === 'test' ? 'read' : ceiling, testCheckout: ceiling === 'test' })
     const done = new Promise<void>(resolve => {
       const off = runtime.subscribe(event => { if (event.type === 'turn/completed') { off(); resolve() } })
     })
@@ -387,9 +387,10 @@ test('a held peer receives the remembered ceiling on load, and non-read loads st
     await resumed.close()
   }
   const loads = (await readFile(opens, 'utf8')).trim().split('\n')
-    .map(line => JSON.parse(line) as { method: string; ceiling: string | null })
+    .map(line => JSON.parse(line) as { method: string; ceiling: string | null; testCheckout?: boolean })
     .filter(open => open.method === 'session/load')
-  assert.deepEqual(loads.map(open => open.ceiling), ['read', null])
+  assert.deepEqual(loads.map(open => open.ceiling), ['read', null, 'read'])
+  assert.deepEqual(loads.map(open => open.testCheckout), [undefined, undefined, true])
 })
 
 test('a read ceiling supplied at resume is remembered on a peer without a native guard', { timeout: 10_000 }, async (t) => {

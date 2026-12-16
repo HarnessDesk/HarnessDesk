@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Test this commit** starts a read-only conversation in a separate checkout. Choose a hash, branch or tag, or leave it at HEAD. The title and handoff keep the tested commit while you continue editing. Older builds cannot open the updated local session index.
+
 - **Agents can run named development servers.** An agent can reuse a server in the same checkout, wait for its address and read recent errors. You can open the address or stop the server from the conversation.
 
 - **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.

@@ -922,6 +922,34 @@ no unmanaged checkout is removed, and no branch or conversation is deleted.
 **The rule:** confirm the shown inventory; recheck it and every owner before
 removing a checkout through the existing conversation worktree path.
 
+## A test conversation keeps its original commit
+
+A branch can move while a test runs. At first send the host resolves the
+chosen name in the selected folder, including a linked checkout, and gives
+the detached checkout helper the full commit ID. No branch is created. The
+session index stores that ID, the subject, the selected folder and the new
+directory's physical identity. The title and handoff use the saved ID.
+A Lead start with a commit follows the same path. Its scope includes only
+the verified test checkout belonging to that chat and project.
+
+Test requires the agent's declared read control. The host checks the control
+and independently refuses plugin edits and publication, including calls made
+through helpers. Shell stays available because starting an app, building it
+and exercising it often require commands. Named servers, checks and browser
+interaction still go through their ordinary permission checks. An approved
+command can write files. This mode protects against accidental edits and
+hot reloads from the original folder, and does not sandbox arbitrary code.
+The named server uses the conversation directory and its own port.
+An account limit leaves the test with its original agent. An automatic
+move could reopen the checkout without the original read controls.
+
+A clean test checkout can go on archive or deletion only while the directory
+is still the one created for this conversation and its detached tip is the
+recorded commit. Normal ownership and inventory checks still apply. Keep
+untracked and ignored output in place. Reopen from the recorded hash, never
+from a moved branch or a fallback to the main checkout. Other detached
+checkouts keep the existing protection below.
+
 ## Worktrees follow their conversations; wrapping a Team archives its members
 
 A managed worktree is part of the conversation's lifecycle. Archive removes a

@@ -131,11 +131,11 @@ test('forgetting a conversation that is handed a limit it cannot write forgets n
 test('an index at schema 15 gains the two tables on opening and keeps what it held', () => {
   const file = join(tempDir('grant-upgrade-'), 'sessions.sqlite')
   const old = openSessionDatabase(file)
-  old.exec("INSERT INTO conversation_restrictions(runtime,id) VALUES('fake','kept'); DROP TABLE conversation_grants; DROP TABLE conversation_parents; PRAGMA user_version = 15")
+  old.exec("INSERT INTO conversation_restrictions(runtime,id) VALUES('fake','kept'); DROP TABLE conversation_grants; DROP TABLE conversation_parents; DROP TABLE session_tests; PRAGMA user_version = 15")
   old.close()
   const db = openSessionDatabase(file)
   try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 16)
+    assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 17)
     assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('conversation_grants','conversation_parents') ORDER BY name").all()
       .map((row) => row.name), ['conversation_grants', 'conversation_parents'])
     assert.equal(db.prepare('SELECT count(*) AS n FROM conversation_grants').get()?.n, 0, 'no row is no limit: the upgrade invents none')
