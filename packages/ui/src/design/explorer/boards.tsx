@@ -86,6 +86,9 @@ import {
   Field,
   Fieldset,
   FileState,
+  ImageAttachmentDropHint,
+  ImageAttachmentPreview,
+  ImageAttachmentTiles,
   Input,
   Keycap,
   Dialog,
@@ -1231,17 +1234,25 @@ const QUEUE_BOARD_QUEUE: SessionQueue = {
     { id: 'queue-board-3', state: 'queued', queuedAt: 2, input: [{ type: 'text', text: 'Open a pull request' }] },
   ],
 } as unknown as SessionQueue
+/** Send later: a fixed morning far ahead, so the row reads the same on every day the board is drawn. */
+const QUEUE_BOARD_TIMED: SessionQueue = {
+  status: 'waiting',
+  reason: null,
+  messages: [
+    { id: 'queue-board-timed', state: 'queued', queuedAt: 0, sendAt: new Date(2099, 0, 1, 9).getTime(), input: [{ type: 'text', text: 'Summarise what changed today' }] },
+  ],
+} as unknown as SessionQueue
 type QueueBoardStore = Pick<AppStore,
   'subscribe' | 'getSnapshot' | 'moveQueued' | 'updateQueued' | 'unqueue' | 'clearQueue' |
   'flushQueue' | 'sendQueuedNow' | 'addRecoverableDraft'
 >
 
 /** An isolated MessageQueue store for one explorer board mount. */
-export const createQueueBoardStore = (): QueueBoardStore => {
+export const createQueueBoardStore = (initial: SessionQueue = QUEUE_BOARD_QUEUE): QueueBoardStore => {
   let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     activeSessionKey: QUEUE_BOARD_KEY,
-    queues: new Map([[QUEUE_BOARD_KEY, QUEUE_BOARD_QUEUE]]),
+    queues: new Map([[QUEUE_BOARD_KEY, initial]]),
   }
   const listeners = new Set<() => void>()
   const publish = (queue: SessionQueue) => {
@@ -1333,12 +1344,31 @@ const QUEUE_RECOVERY_NOTICES = [
   },
 ]
 
-const QueueBoardQueue = () => {
-  const [queueBoardStore] = useState(createQueueBoardStore)
+const QueueBoardQueue = ({ queue }: { readonly queue?: SessionQueue }) => {
+  const [queueBoardStore] = useState(() => createQueueBoardStore(queue))
   // Mount currently accepts AppStore rather than the exact store surface
   // consumed by MessageQueue; the stub itself stays typed to that surface.
   return (
     <Mount with={queueBoardStore as AppStore}><MessageQueue /></Mount>
+  )
+}
+
+const QUEUE_BOARD_IMAGE = {
+  id: 'layout',
+  name: 'layout.png',
+  path: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRVkAAAAASUVORK5CYII=',
+}
+
+const QueueBoardImage = () => {
+  const [images, setImages] = useState([QUEUE_BOARD_IMAGE])
+  const [index, setIndex] = useState<number | null>(null)
+  return (
+    <Case label="image attachments">
+      <ImageAttachmentDropHint inline acceptsImages agentName="Agent A" />
+      <ImageAttachmentTiles images={images} acceptsImages agentName="Agent A" onPreview={setIndex}
+        onRemove={id => setImages(current => current.filter(image => image.id !== id))} />
+      <ImageAttachmentPreview images={images} index={index} onClose={() => setIndex(null)} />
+    </Case>
   )
 }
 
@@ -1351,6 +1381,9 @@ const QueueBoard = () => (
           <QueueBoardQueue />
         </div>
       </Case>
+      <Case label="timed message · waits in the queue for its time">
+        <div className="w-full"><QueueBoardQueue queue={QUEUE_BOARD_TIMED} /></div>
+      </Case>
       <Case label="recovery · restore a message or edit">
         <div style={{ width: 'min(var(--hd-column), 100%)' }}>
           <ComposerNoticeStack>
@@ -1358,6 +1391,7 @@ const QueueBoard = () => (
           </ComposerNoticeStack>
         </div>
       </Case>
+      <QueueBoardImage />
       <MenuPresentation icons="none" wide>
         <PopoverSurface limit="trigger" role="listbox" aria-label="Command suggestions">
           <MenuLabel>Commands</MenuLabel>

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import {
   emptyQueue,
+  isDueQueued,
   mergeRead,
   PendingConversationNotices,
   permissionOfCeiling,
@@ -679,7 +680,7 @@ export class SessionRegistry {
   }
 
   enqueue(record: SessionRecord, id: string, input: readonly UserContent[], effectStarted?: () => void,
-    admitLive?: DispatchAdmission<AgentSession>, personSeat?: string): QueuedMessage {
+    admitLive?: DispatchAdmission<AgentSession>, personSeat?: string, sendAt?: number): QueuedMessage {
     if (!hasQueuedContent(input)) throw new Error('A queued message must contain at least one non-empty content item.')
     const queue = record.queue
     if (queue.messages.length >= QUEUE_LIMIT) {
@@ -692,7 +693,7 @@ export class SessionRegistry {
       throw new Error('The queue for this conversation is full. Send or clear some of it first.')
     }
     admitLive?.assertDispatch?.()
-    const message: QueuedMessage = { id, input, queuedAt: Date.now(), state: 'queued' }
+    const message: QueuedMessage = { id, input, queuedAt: Date.now(), state: 'queued', ...(sendAt === undefined ? {} : { sendAt }) }
     effectStarted?.()
     if (admitLive) {
       let admissions = this.#queuedAdmissions.get(record)
@@ -715,8 +716,13 @@ export class SessionRegistry {
     this.#queuedPersonSeats.get(record)?.delete(id)
     const messages = record.queue.messages.filter((message) => message.id !== id)
     // Emptying a paused queue resolves the pause: there is nothing left to hold.
+    // So does leaving only messages timed for later: the pause was about what
+    // would have gone now, and each of those holds only itself.
+    const now = Date.now()
     record.queue =
-      messages.length === 0 ? emptyQueue() : { ...record.queue, messages }
+      messages.length === 0 ? emptyQueue()
+        : record.queue.status === 'paused' && !messages.some((message) => isDueQueued(message, now)) ? { messages, status: 'waiting', reason: null }
+          : { ...record.queue, messages }
     admission?.queueRemoved?.()
   }
 
@@ -762,7 +768,10 @@ export class SessionRegistry {
    * stopped would spend a turn on a guess about what they meant.
    */
   pauseQueue(record: SessionRecord, reason: string): void {
-    if (record.queue.messages.length === 0) return
+    // Only what would go now is held. A message timed for later holds itself,
+    // and a turn that failed tonight is no reason to keep tomorrow's back.
+    const now = Date.now()
+    if (!record.queue.messages.some((message) => isDueQueued(message, now))) return
     record.queue = { ...record.queue, status: 'paused', reason }
   }
 
@@ -770,15 +779,40 @@ export class SessionRegistry {
     record.queue = { ...record.queue, status: 'waiting', reason: null }
   }
 
-  /** Marks the head as being handed to the runtime, so a client can show it going. */
+  /**
+   * Marks the first message that may go now as being handed to the runtime,
+   * so a client can show it going. Untimed messages are always due; a timed
+   * one from its time on. A message timed for later is passed over, never
+   * waited for: it holds only itself.
+   */
   markSending(record: SessionRecord): QueuedMessage | null {
-    const [head, ...rest] = record.queue.messages
+    const now = Date.now()
+    const index = record.queue.messages.findIndex((message) => isDueQueued(message, now))
+    const head = record.queue.messages[index]
     // A head already going is not handed out twice: the drain holds a lock,
     // and this is the belt to that braces.
     if (!head || head.state === 'sending') return null
     const sending: QueuedMessage = { ...head, state: 'sending' }
-    record.queue = { ...record.queue, messages: [sending, ...rest] }
+    const messages = record.queue.messages.slice()
+    messages[index] = sending
+    record.queue = { ...record.queue, messages }
     return sending
+  }
+
+  /** Takes a message's time off, so it goes in turn like any other: what Send now means for a timed one. */
+  untimeQueued(record: SessionRecord, id: string): void {
+    const messages = record.queue.messages.map((message) => {
+      if (message.id !== id || message.sendAt === undefined) return message
+      const { sendAt: _dropped, ...rest } = message
+      return rest
+    })
+    record.queue = { ...record.queue, messages }
+  }
+
+  /** Every waiting message's time, for the host's one alarm. */
+  queuedTimes(): number[] {
+    return this.all().flatMap((record) => record.queue.messages.flatMap((message) =>
+      message.state === 'queued' && message.sendAt !== undefined ? [message.sendAt] : []))
   }
 
   /**

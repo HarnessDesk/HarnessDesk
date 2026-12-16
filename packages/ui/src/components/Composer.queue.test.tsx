@@ -991,6 +991,41 @@ describe('the composer when nothing is running', () => {
     expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
   })
+
+  it('times the message with Send later, and leaves the box empty', async () => {
+    const now = new Date(2026, 11, 15, 23, 10).getTime()
+    vi.setSystemTime(now)
+    mount({ busy: false })
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Send later"]')).toBeNull()
+    type('summarise what changed today')
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Send later"]')!.click())
+    const later = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent?.includes('In 1 hour'))!
+    await act(async () => later.click())
+    expect(calls.queue).toHaveBeenCalledWith([{ type: 'text', text: 'summarise what changed today' }], KEY, now + 60 * 60_000)
+    expect(textarea().value).toBe('')
+  })
+
+  it('offers no Send later for a local command with an argument, which runs now', () => {
+    mount({ busy: false })
+    type('/run ls -la')
+    expect(container.querySelector('[aria-label="Send later"]')).toBeNull()
+    type('list the files')
+    expect(container.querySelector('[aria-label="Send later"]')).not.toBeNull()
+  })
+
+  it('goes straight out past a message timed for later, and says nothing about joining a line', () => {
+    vi.setSystemTime(new Date(2026, 11, 15, 23, 10))
+    mount({
+      busy: false,
+      queue: {
+        status: 'waiting',
+        reason: null,
+        messages: [{ id: 'q0', input: [{ type: 'text', text: 'at nine' }], queuedAt: 0, state: 'queued', sendAt: new Date(2026, 11, 16, 9).getTime() }],
+      },
+    })
+    expect(textarea().placeholder).not.toContain('already waiting')
+    expect(container.querySelector('[aria-label="Send"]')).not.toBeNull()
+  })
 })
 
 /**
@@ -1047,7 +1082,7 @@ describe('what the action button says about when the message goes', () => {
   it('gives the corner to whatever acts on the turn right now', () => {
     mount({ busy: false })
     type('go')
-    expect(corner()?.firstElementChild).toBe(action('Send'))
+    expect(corner()?.lastElementChild).toBe(action('Send'))
     mount({ busy: true })
     expect(corner()?.lastElementChild).toBe(container.querySelector('[aria-label="Stop"]'))
   })

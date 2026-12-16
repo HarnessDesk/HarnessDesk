@@ -38,6 +38,7 @@ import { sidebarPlacement } from '../state/workbench'
 import {
   AgentIcon,
   HookIcon,
+  BellIcon,
   LeadIcon,
   ServerIcon,
   ArchiveIcon,
@@ -132,6 +133,8 @@ export interface PaletteHost {
   readonly openFlows?: () => void
   /** Opens the front door on the given project — the same chooser `NewSessionChoice` opens, one call up. */
   readonly openFrontDoor: (root: string) => void
+  /** Goes to the next conversation waiting on you, or says nothing is. */
+  readonly nextNeedsYou?: () => void
   readonly close: () => void
 }
 
@@ -502,6 +505,18 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           },
         }),
       ),
+      ...(host.nextNeedsYou ? [{
+        id: 'needs-you',
+        group: 'Actions' as const,
+        label: 'Next conversation that needs you',
+        hint: '⇧⌘U',
+        icon: <BellIcon size={14} />,
+        keywords: 'waiting approval question unread attention jump',
+        run: () => {
+          close()
+          host.nextNeedsYou?.()
+        },
+      }] : []),
       {
         id: 'sidebar',
         group: 'Actions',

@@ -323,6 +323,20 @@ export class SessionIndex {
     this.#notify(runtime, id, false)
   }
 
+  /**
+   * Keeps the "New" mark of a conversation the person has seen: the open time goes just below the last finished turn,
+   * so the usual unread test holds again and the next open clears it as always. A conversation that has finished no
+   * turn has nothing to be new about, and one already unread is left as it is.
+   */
+  markUnread(runtime: RuntimeId, id: SessionId): void {
+    const row = this.#row(runtime, id)
+    if (!row || this.isRemoved(runtime, id)) throw new Error('That conversation was not found.')
+    if (row.last_completed_at === null) throw new Error('This conversation has no finished turn to mark as new.')
+    if (row.last_completed_at > (row.last_opened_at ?? 0)) return
+    this.#db.prepare('UPDATE sessions SET last_opened_at=? WHERE runtime=? AND id=?').run(row.last_completed_at - 1, runtime, id)
+    this.#notify(runtime, id, false)
+  }
+
   /** Observation order uses the host clock, never a provider's rounded timestamp. Replay of the same turn is inert. */
   completed(runtime: RuntimeId, id: SessionId, at: number, turn: string): void {
     const result = this.#db.prepare(`UPDATE sessions SET last_completed_at=MAX(?,COALESCE(last_opened_at,0)+1),last_completed_turn=?

@@ -11,10 +11,11 @@ type DecisionContentProps = {
   children?: ReactNode
   options?: ReactNode
   choicesSlot?: string
+  beforeActions?: ReactNode
 }
 
 /** Shared reading order for inline decisions and the pane-local approval dialog. */
-export const DecisionCardContent = ({ heading, mark, aside, actions, children, options, choicesSlot, headingId, titleAs: Title = 'h2' }: DecisionContentProps & {
+export const DecisionCardContent = ({ heading, mark, aside, actions, children, options, choicesSlot, beforeActions, headingId, titleAs: Title = 'h2' }: DecisionContentProps & {
   headingId?: string
   titleAs?: 'h2' | typeof DialogTitle
 }) => {
@@ -26,6 +27,7 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
         {aside}
       </header>
       {children && <div data-part="decision-evidence" className="min-w-0 empty:hidden">{children}</div>}
+      {beforeActions}
       <div data-slot={choicesSlot} data-part="decision-actions" className="flex flex-wrap items-center gap-2 empty:hidden [&>button]:h-auto [&>button]:min-h-(--hd-btn-h-sm) [&>button]:max-w-full [&>button]:whitespace-normal">{actions}</div>
       {options}
     </div>
@@ -34,11 +36,11 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
 
 /** An inline decision keeps the question, its evidence and the actions together.
  * The card foundation supplies the surface, edge, corners and inset. */
-export const DecisionCard = ({ heading, mark, aside, actions, children, options, choicesSlot, className, ...props }: DecisionContentProps & Omit<ComponentProps<'section'>, 'title'>) => {
+export const DecisionCard = ({ heading, mark, aside, actions, children, options, choicesSlot, beforeActions, className, ...props }: DecisionContentProps & Omit<ComponentProps<'section'>, 'title'>) => {
   const titleId = useId()
   return <Card as="section" variant="plate" aria-labelledby={titleId} data-slot="decision-card" data-decision-card=""
     className={cn('min-w-0 p-(--hd-inset-card)', className)} {...props}>
-    <DecisionCardContent headingId={titleId} heading={heading} mark={mark} aside={aside} actions={actions} choicesSlot={choicesSlot} options={options}>
+    <DecisionCardContent headingId={titleId} heading={heading} mark={mark} aside={aside} actions={actions} choicesSlot={choicesSlot} options={options} beforeActions={beforeActions}>
       {children}
     </DecisionCardContent>
   </Card>

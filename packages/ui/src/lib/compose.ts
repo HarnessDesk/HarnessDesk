@@ -26,6 +26,8 @@ export interface ComposeRequest {
   /** Fence a delayed handoff when the main pane has navigated elsewhere. */
   readonly sessionKey?: string | null
   readonly replace?: boolean
+  /** A block (a quote) sits after a blank line when there is a draft, and the caret ends after it. */
+  readonly block?: boolean
   /**
    * Only a new chat's draft takes it — never the conversation the pane is
    * leaving — and it is the whole draft: its text and its chips replace
@@ -75,3 +77,7 @@ export const focusComposer = (focusedPane: string | null): boolean => {
   target.focus()
   return true
 }
+
+/** A block (a quote) after a draft: a blank line between them, however the draft ends. */
+export const joinBlock = (draft: string, block: string): string =>
+  draft.length === 0 ? block : `${draft}${draft.endsWith('\n\n') ? '' : draft.endsWith('\n') ? '\n' : '\n\n'}${block}`

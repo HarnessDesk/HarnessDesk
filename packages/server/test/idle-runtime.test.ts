@@ -117,6 +117,31 @@ test('a delayed first reaper poll counts quiet time from readiness and leaves th
   assert.equal(runtime.starts, 2, 'live work performs the next start')
 })
 
+test('a message timed for later neither keeps the runtime running nor counts as work, and reopens it at its time', async (t) => {
+  const runtime = new IdleRuntime({ id: 'timed-idle-test' as never, name: 'Timed Idle Test' })
+  const { host, stateDir } = await makeHost(runtime)
+  t.after(async () => {
+    await host.dispose()
+    await rm(stateDir, { recursive: true, force: true })
+  })
+  await host.start()
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
+  const record = host.registry.get(runtime.info.id, session.id as never)!
+  host.registry.detachAll(runtime.info.id)
+  const queued = await host.call('turn/queue', {
+    runtime: runtime.info.id, sessionId: session.id as never, input: [{ type: 'text', text: 'at its time' }], sendAt: Date.now() + 400,
+  }) as { sent: boolean }
+  assert.equal(queued.sent, false)
+  assert.equal(host.workInProgress(), 0, 'a quit with agents kept running does not wait days for it')
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(runtime.stops, 1, 'the runtime rests while the message waits for its time')
+  const startsBefore = runtime.starts
+  const deadline = Date.now() + 3_000
+  while (record.queue.messages.length > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(record.queue.messages.length, 0, 'sent at its time')
+  assert.ok(runtime.starts > startsBefore, 'the alarm started the runtime again to send it')
+})
+
 test('stops an unused runtime and starts it again when a session is created', async (t) => {
   const runtime = new IdleRuntime({ id: 'idle-test' as never, name: 'Idle Test' })
   const { host, stateDir } = await makeHost(runtime)

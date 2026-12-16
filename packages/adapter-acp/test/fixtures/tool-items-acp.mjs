@@ -42,10 +42,12 @@ createInterface({ input: process.stdin }).on('line', async line => {
   } else if (method === 'session/list') {
     send({ id, result: { sessions: [{ sessionId: 'tool-items', cwd: process.env.TOOL_CWD }] } })
   } else if (method === 'session/load') {
-    send({ method: 'session/update', params: { sessionId: params.sessionId, update: {
-      sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Fix the bug' },
-    } } })
-    await replay(params.sessionId)
+    if (!process.env.TOOL_EMPTY_REPLAY) {
+      send({ method: 'session/update', params: { sessionId: params.sessionId, update: {
+        sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Fix the bug' },
+      } } })
+      await replay(params.sessionId)
+    }
     send({ id, result: {} })
   } else if (method === 'session/close') {
     if (process.env.TOOL_CLOSE_FAIL) send({ id, error: { code: -32603, message: 'Fixture close failed' } })

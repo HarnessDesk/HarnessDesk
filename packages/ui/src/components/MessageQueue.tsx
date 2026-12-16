@@ -1,10 +1,11 @@
 import { isRecordConversation, RECORD_REASON } from '../lib/team-record'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isBusy, type UserContent } from '@harnessdesk/protocol'
 
 import { useActiveSession, useQueue, useRuntime, useSessionKey, useStore, useSnapshot } from '../state/context'
 import { noteKey, wrapContext } from '../lib/context-envelope'
-import { describeQueued, queuedLabel } from '../lib/queue'
+import { describeQueued, queuedLabel, sendAtLabel } from '../lib/queue'
+import { fullWhen } from '../lib/when'
 import {
   Alert,
   Button,
@@ -35,6 +36,20 @@ import styles from './MessageQueue.module.css'
  * and the rows redraw from the `session/queue` event that answers it. That is
  * what keeps two windows on the same conversation from disagreeing.
  */
+/**
+ * Draws again once a minute while a row is timed: "Sends at 2:00 AM",
+ * "tomorrow" and the header's "scheduled" are read from the clock, and no
+ * queue event arrives as midnight or a message's time passes.
+ */
+const useMinuteTick = (timed: boolean): void => {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!timed) return
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 60_000)
+    return () => window.clearInterval(timer)
+  }, [timed])
+}
+
 export const MessageQueue = () => {
   const store = useStore()
   const key = useSessionKey()
@@ -42,6 +57,7 @@ export const MessageQueue = () => {
   const record = isRecordConversation(snapshot.goals.values(), key)
   const queue = useQueue()
   const messages = queue?.messages ?? []
+  useMinuteTick(messages.some((message) => message.sendAt !== undefined))
   const session = useActiveSession()
   const runtime = useRuntime()
   const busy = session ? isBusy(session) : false
@@ -176,6 +192,9 @@ export const MessageQueue = () => {
   if (!queue || queue.messages.length === 0) return null
   const paused = queue.status === 'paused'
   const count = queue.messages.length
+  const now = Date.now()
+  // Every one of them timed for later: none of them waits on this turn.
+  const scheduled = queue.messages.every((message) => message.sendAt !== undefined && message.sendAt > now)
 
   /*
     The queue is a notice about this conversation, standing where the goal
@@ -200,7 +219,8 @@ export const MessageQueue = () => {
         <Text role="meta" ink={paused ? 'primary' : 'secondary'} className={styles.headerText}>
           {paused
             ? `${queue.reason ?? 'The turn did not finish.'} ${count} message${count === 1 ? '' : 's'} waiting.`
-            : `${count} message${count === 1 ? '' : 's'} waiting — sent when this turn ends`}
+            : scheduled ? `${count} message${count === 1 ? '' : 's'} scheduled`
+              : `${count} message${count === 1 ? '' : 's'} waiting — sent when this turn ends`}
         </Text>
         <ToolbarGap />
         <Button
@@ -242,7 +262,7 @@ export const MessageQueue = () => {
                 <Carried message={message} />
               </>
             )}
-            <When paused={paused} state={message.state} />
+            <When paused={paused} state={message.state} sendAt={message.sendAt} now={now} />
             {message.state === 'queued' && editing?.id !== message.id && (
               <Button
                 type="button"
@@ -376,12 +396,18 @@ const withEditedText = (input: readonly UserContent[], text: string): readonly U
 const When = ({
   paused,
   state,
+  sendAt,
+  now,
 }: {
   paused: boolean
   state: string
+  /** A message timed to send later says when, which no position number can. */
+  sendAt?: number | undefined
+  now: number
 }) => {
   if (state === 'sending') return null
   if (paused) return <Text role="meta">held</Text>
+  if (sendAt !== undefined) return <Text role="meta" className={styles.action} title={fullWhen(sendAt)}>{sendAtLabel(sendAt, now)}</Text>
   return null
 }
 

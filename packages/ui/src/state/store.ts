@@ -2175,7 +2175,15 @@ export class AppStore {
           if (pins) this.#sessionPinsRevision++
           const pinsChanged = pins && (pins.length !== this.#snapshot.listPrefs.pinnedSessions.length || pins.some((key, index) => key !== this.#snapshot.listPrefs.pinnedSessions[index]))
           this.#patch({ historyRevision: this.#snapshot.historyRevision + 1, ...(pinsChanged ? { listPrefs: { ...this.#snapshot.listPrefs, pinnedSessions: pins } } : {}) })
+          // A hold is pending until the host's own update shows the row unread; only then does a read row mean it was opened elsewhere.
+          for (const row of notification.params.upserted) {
+            const held = String(sessionKey(row.runtime, row.id))
+            if (!this.#markedUnread.has(held)) continue
+            if ((row.lastCompletedAt ?? 0) > (row.lastOpenedAt ?? 0)) this.#markedUnread.set(held, 'seen')
+            else if (this.#markedUnread.get(held) === 'seen') this.#markedUnread.delete(held)
+          }
           for (const row of notification.params.upserted) if ((row.lastCompletedAt ?? 0) > (row.lastOpenedAt ?? 0) && sessionVisible(this.#snapshot, sessionKey(row.runtime, row.id))) {
+            if (this.#markedUnread.has(String(sessionKey(row.runtime, row.id)))) continue
             void this.transport.request('session/opened', { runtime: row.runtime, sessionId: row.id }).catch(error => this.resultNotice('error', describe(error)))
           }
           this.#changeHistory(notification.params.upserted, notification.params.removed, notification.params.firstPageCursor)
@@ -3484,6 +3492,23 @@ export class AppStore {
     this.setListPrefs({ othersOpen: open })
   }
 
+  /** Conversations marked unread while on screen: the visible-open rule must not clear the mark at once. */
+  #markedUnread = new Map<string, 'pending' | 'seen'>()
+
+  /**
+   * Keeps a conversation's "New" mark until it is opened again. One on screen is not closed: the mark shows once it
+   * is no longer visible, and opening it again clears it. A linked conversation's row shows its newest segment's
+   * times, so that segment is the one marked. Only a conversation on screen needs holding: any other is simply unread.
+   * The hold is this window's; another window that shows the conversation opens it, which clears the mark.
+   */
+  markSessionUnread(key: string): void {
+    const target = activeSegmentKey(this.#snapshot.conversationLineages, key as SessionKey)
+    const held = sessionVisible(this.#snapshot, target)
+    if (held) this.#markedUnread.set(target, 'pending')
+    void this.transport.request('session/markUnread', address(target))
+      .catch(error => { this.#markedUnread.delete(target); this.resultNotice('error', describe(error)) })
+  }
+
   /** Pins a session to the top of its group, or unpins it. */
   toggleSessionPinned(key: string): void {
     void this.transport.request('session/pin', { ...address(key as SessionKey), pinned: !this.#snapshot.listPrefs.pinnedSessions.includes(key) })
@@ -4744,6 +4769,7 @@ export class AppStore {
         readOwner.collectingFences = false
       }
       read = true
+      this.#markedUnread.delete(String(key))
       void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
       const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id })
       if (!current()) return
@@ -4994,7 +5020,10 @@ export class AppStore {
       if (redirected) return await redirected
       this.#setSession(session)
       readSucceeded = true
-      if (options.reveal !== false || sessionVisible(this.#snapshot, key)) void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
+      if (options.reveal !== false || sessionVisible(this.#snapshot, key)) {
+        this.#markedUnread.delete(String(key))
+        void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
+      }
       if (!options.preview && !options.restoring) this.#ensureHistorySummary(session)
       await followFolder(session)
       if (stillSelected()) options.onTranscriptReady?.(key)
@@ -10565,14 +10594,16 @@ export class AppStore {
   async steer(
     input: readonly UserContent[],
     key = this.#snapshot.activeSessionKey,
-    onFailure?: (message: string) => void,
+    onFailure?: (message: string, refused: boolean) => void,
   ): Promise<boolean> {
     if (!key) return false
     try {
       await this.#withTranscriptOwner(key, () => this.transport.request('turn/steer', { ...address(key), input }))
       return true
     } catch (error) {
-      if (onFailure) onFailure(describe(error))
+      // Only a reply from the host confirms a refusal. A dropped connection
+      // may have taken a successful reply with it.
+      if (onFailure) onFailure(describe(error), typeof (error as { code?: unknown } | null)?.code === 'string')
       else this.resultNotice('error', describe(error))
       return false
     }
@@ -10625,8 +10656,11 @@ export class AppStore {
    * Returns false when the message did not get anywhere, so the composer can
    * put the draft back rather than losing what was typed — the whole reason
    * the queue exists.
+   *
+   * `sendAt` times it: the host holds it until then, even on an idle
+   * conversation (Send later).
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input)
       if (!key) return false
@@ -10636,7 +10670,7 @@ export class AppStore {
       return false
     }
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
       return true
     } catch (error) {
       this.#dropFirstSend(key)
@@ -12529,6 +12563,7 @@ export class AppStore {
     if (event.type === 'session/closed' || event.type === 'session/detached') this.#retainMovedFolderSession(sessionKey(runtime, event.sessionId), false)
     this.#notifyPublication(event)
     if (event.type === 'turn/completed' && sessionVisible(this.#snapshot, sessionKey(runtime, event.sessionId))) {
+      this.#markedUnread.delete(String(sessionKey(runtime, event.sessionId)))
       void this.transport.request('session/opened', { runtime, sessionId: event.sessionId }).catch(error => this.resultNotice('error', describe(error)))
     }
     if (event.type === 'approval/requested') {

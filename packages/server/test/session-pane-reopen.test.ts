@@ -12,6 +12,56 @@ import { EvidenceStore } from '../src/evidence/store.js'
 import { Host, Logger, StateStore } from '../src/index.js'
 
 const PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url))
+const EMPTY_REPLAY_PEER = fileURLToPath(new URL('../../../adapter-acp/dist/test/fixtures/tool-items-acp.mjs', import.meta.url))
+const until = async (ready: () => boolean): Promise<void> => {
+  const deadline = Date.now() + 3_000
+  while (!ready()) {
+    assert.ok(Date.now() < deadline, 'The turn did not complete')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
+test('Send now after an empty replay keeps the previous reply and records the new prompt once', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-pane-empty-replay-'))
+  const reply = '| Name | Count |\n| --- | --- |\n| Entries | 1 |'
+  const chunk = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+  const runtime = new AcpRuntime({
+    id: 'reader', name: 'Reader', command: process.execPath, args: [EMPTY_REPLAY_PEER],
+    env: { TOOL_CWD: dir, TOOL_EMPTY_REPLAY: '1', TOOL_TURNS: JSON.stringify([[chunk(reply)], [chunk('Follow-up reply')]]) },
+  })
+  const host = new Host({ logger: new Logger('test', { console: false }), state: new StateStore(join(dir, 'state.json')),
+    catalogRefreshMs: 0, idleStopMs: 0, sessionRestMs: 0 })
+  t.after(async () => {
+    await host.dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+  host.register(runtime)
+  await host.start()
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: dir } })
+  const address = { runtime: runtime.info.id, sessionId: session.id }
+  const record = host.registry.get(runtime.info.id, session.id)!
+  const input = (text: string) => [{ type: 'text' as const, text }]
+  const completed = () => record.session.turns.filter(turn => turn.status === 'completed')
+  const first = await host.call('turn/send', { ...address, input: input('Show a table') })
+  await until(() => completed().some(turn => turn.id === first.turnId))
+  await host.call('session/close', address)
+  assert.equal(record.live, null)
+
+  const timed = await host.call('turn/queue', { ...address, input: input('Later note'), sendAt: Date.now() + 60_000 })
+  assert.ok(timed.queuedId)
+  await host.call('turn/queue/now', { ...address, id: timed.queuedId })
+  await until(() => completed().some(turn => turn.items.some(item => item.type === 'assistantMessage' && item.text === 'Follow-up reply')))
+
+  const turns = completed()
+  assert.deepEqual(turns.map(turn => turn.items.flatMap(item =>
+    item.type === 'userMessage' ? item.content.flatMap(part => part.type === 'text' ? [part.text] : [])
+      : item.type === 'assistantMessage' ? [item.text] : [])), [
+    ['Show a table', reply],
+    ['Later note', 'Follow-up reply'],
+  ])
+  assert.notEqual(turns[1]?.id, first.turnId)
+  assert.equal(record.queue.messages.length, 0)
+})
 
 for (const seated of [true, false]) {
   test(`pane reopen of an unlisted conversation ${seated ? 'uses only its durable Seat checkout and keeps picks' : 'refuses without a Seat checkout'}`, async (t) => {

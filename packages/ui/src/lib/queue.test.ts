@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { wrapContext, type QueuedMessage } from '@harnessdesk/protocol'
 
-import { describeQueued, queuedLabel } from './queue'
+import { describeQueued, pickedSendAt, queuedLabel, sendAtLabel, sendLaterTimes } from './queue'
 
 /**
  * Reading a queued message back into something a person recognises. The rule
@@ -73,5 +73,38 @@ describe('queuedLabel', () => {
       queuedLabel(message([{ type: 'text', text: wrapContext('Issue 12', 'body') }])),
     ).toBe('Context only')
     expect(queuedLabel(message([]))).toBe('Empty message')
+  })
+})
+
+describe('send later', () => {
+  // Local wall-clock times, so the expectations read the way a person would.
+  const at = (day: number, hour: number, minute = 0): number => new Date(2026, 11, day, hour, minute).getTime()
+  const plain = (text: string): string => text.replace(/\s/g, ' ')
+
+  it('names the choices by the time they land on', () => {
+    const now = at(15, 23, 10)
+    expect(sendLaterTimes(now)).toEqual({ inAnHour: at(16, 0, 10), tomorrowAtNine: at(16, 9) })
+    // Just after midnight "tomorrow" is still the next calendar day.
+    expect(sendLaterTimes(at(16, 0, 5)).tomorrowAtNine).toBe(at(17, 9))
+  })
+
+  it('says when a timed row goes: today by its time, tomorrow by name, this week by its weekday, then by date', () => {
+    const now = at(15, 23)
+    expect(plain(sendAtLabel(at(15, 23, 30), now))).toBe('Sends at 11:30 PM')
+    expect(plain(sendAtLabel(at(16, 2), now))).toBe('Sends tomorrow, 2:00 AM')
+    expect(plain(sendAtLabel(at(16, 9), now))).toBe('Sends tomorrow, 9:00 AM')
+    expect(plain(sendAtLabel(at(18, 9), now))).toBe('Sends Fri, 9:00 AM')
+    expect(plain(sendAtLabel(at(20, 9), now))).toBe('Sends Sun, 9:00 AM')
+    // A week out on a Tuesday is not "Tue": from six days out the row names the date.
+    expect(plain(sendAtLabel(at(22, 9), now))).toBe('Sends Dec 22, 9:00 AM')
+    expect(sendAtLabel(at(15, 22), now)).toBe('Due now')
+  })
+
+  it('reads a picked local date and time, and refuses one in the past or too far out', () => {
+    const now = at(15, 23)
+    expect(pickedSendAt('2026-12-16T02:00', now)).toEqual({ sendAt: at(16, 2) })
+    expect(pickedSendAt('2026-12-15T22:00', now)).toEqual({ problem: 'That time has already passed. Pick a later one.' })
+    expect(pickedSendAt('2026-12-23T23:01', now)).toEqual({ problem: 'A message can be scheduled at most 7 days ahead.' })
+    expect(pickedSendAt('', now)).toEqual({ problem: 'Pick a date and time.' })
   })
 })

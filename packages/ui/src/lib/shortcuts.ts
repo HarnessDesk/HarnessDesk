@@ -44,6 +44,11 @@ export interface Shortcut {
   readonly shift?: boolean
   /** Whether Option is part of the chord. Absent means it must not be held. */
   readonly alt?: boolean
+  /**
+   * Answered only when focus is outside a text field. A chord a field already
+   * owns — ⇧⌘↑ selects to the start of the text — stays the field's.
+   */
+  readonly outsideFields?: boolean
   /** Which group it belongs to on the shortcuts page. */
   readonly group: 'Sessions' | 'Window' | 'Finding things'
 }
@@ -60,7 +65,16 @@ export const SHORTCUTS: readonly Shortcut[] = [
      beside the ⌥⌘1–4 tile focus rows without sharing a chord with them. */
   { action: 'conversation-previous', label: 'Previous conversation', key: 'arrowup', code: 'ArrowUp', alt: true, group: 'Sessions' },
   { action: 'conversation-next', label: 'Next conversation', key: 'arrowdown', code: 'ArrowDown', alt: true, group: 'Sessions' },
+  /* The next one waiting on you, then the unread ones (#2352's walk, filtered). */
+  { action: 'conversation-needs-you', label: 'Next conversation that needs you', key: 'u', shift: true, group: 'Sessions' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Shortcut => ({ action: `conversation-${n}`, label: `Go to conversation ${n}`, key: String(n), code: `Digit${n}`, group: 'Sessions' })),
+  /* The conversation you were just in (#2352's companion): Control-Tab returns to
+     it, and Tab again while Control stays held walks further back. Control on
+     every platform, as in an editor's tab switcher — ⌘Tab belongs to the
+     system, and Control-Tab has no meaning in a text field. ⇧ walks the other
+     way. */
+  { action: 'recent-conversation', label: 'Recent conversation', key: 'tab', code: 'Tab', controlOnly: true, group: 'Sessions' },
+  { action: 'recent-conversation-forward', label: 'Recent conversation, the other way', key: 'tab', code: 'Tab', controlOnly: true, shift: true, group: 'Sessions' },
   { action: 'toggle-terminal', label: 'Show or hide Terminal', key: '`', controlOnly: true, group: 'Window' },
   /* The way back to the message box from the terminal, or any panel, without the mouse. A
      terminal keeps Tab and a lone Escape for the shell, and passes a ⌘ chord through, so ⌘J
@@ -91,6 +105,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'usage', label: 'Dashboard', key: 'u', group: 'Window' },
   { action: 'palette', label: 'Command palette', key: 'k', group: 'Finding things' },
   { action: 'find', label: 'Find in conversation', key: 'f', group: 'Finding things' },
+  /* Step through the messages you sent, from where the transcript is scrolled
+     to. ⇧⌘↑ and ⇧⌘↓ because ⌥⌘↑ and ⌥⌘↓ already walk the sidebar, because ⌘↑
+     alone is the system's "to the top" and ↑ alone is the composer's history.
+     Inside a text field the same chord selects to either end, so there it is
+     the field's. */
+  { action: 'prompt-previous', label: 'Previous message you sent', key: 'arrowup', code: 'ArrowUp', shift: true, outsideFields: true, group: 'Finding things' },
+  { action: 'prompt-next', label: 'Next message you sent', key: 'arrowdown', code: 'ArrowDown', shift: true, outsideFields: true, group: 'Finding things' },
   { action: 'go-to-file', label: 'Go to file in Editor mode', key: 'p', group: 'Finding things' },
 ]
 
@@ -139,6 +160,16 @@ export const shortcutFor = (event: {
     ?? null
   )
 }
+
+/** Whether a key event's target is somewhere text is typed. */
+export const inTextField = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement
+  && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable
+    || target.closest('[contenteditable]:not([contenteditable="false"])') !== null)
+
+/** Whether the window answers this chord where it was typed. */
+export const answersAt = (shortcut: Shortcut, target: EventTarget | null): boolean =>
+  !(shortcut.outsideFields && inTextField(target))
 
 /** One part per keycap: modifier glyphs and a whole named key. */
 export const chordParts = (shortcut: Shortcut): readonly string[] => {

@@ -38,6 +38,28 @@ const paint = (owner: object, ranges: readonly Range[], index: number): void => 
   else highlights.delete('hd-find-active')
 }
 
+/**
+ * A message the reader was just taken to, painted the way the current find
+ * match is and let go of after a moment. It owns its own entry beside any
+ * open find, so neither repaint disturbs the other.
+ */
+const FLASH_MS = 1600
+const flashes = new Map<object, ReturnType<typeof setTimeout>>()
+export const flashHighlight = (element: Element, owner: object): void => {
+  clearTimeout(flashes.get(owner))
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  paint(owner, [range], 0)
+  flashes.set(owner, setTimeout(() => { flashes.delete(owner); paint(owner, [], 0) }, FLASH_MS))
+}
+
+/** Lets go of a message's highlight at once, as a conversation closing does. */
+export const clearFlash = (owner: object): void => {
+  clearTimeout(flashes.get(owner))
+  flashes.delete(owner)
+  paint(owner, [], 0)
+}
+
 /** What the reader had selected inside the transcript, as a starting query. */
 const selectedWords = (within: Element | null): string => {
   const selection = document.getSelection()

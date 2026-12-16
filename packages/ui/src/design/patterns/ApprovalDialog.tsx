@@ -21,7 +21,8 @@ export type ApprovalDialogAction = {
   icon?: ReactNode
   disabled?: boolean
   pending?: boolean
-  shortcut: number
+  /** Absent for an action that has no number key, such as one that opens a field. */
+  shortcut?: number
   placement: 'safe' | 'proceed'
   tone?: 'default' | 'destructive'
   onSelect: () => void
@@ -113,12 +114,14 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   focused: boolean
   focusKey: string
   actions: readonly ApprovalDialogAction[]
+  beforeActions?: ReactNode
   /** Highlight an inspection action when reviewing a result. */
   dockPrimaryAction?: string
   review?: { disclosure: string; actionId: string; expanded: boolean; toggle: () => void }
   placement?: 'overlay' | 'docked'
   /** `even`: no answer is filled; a grant of access has no default answer. */
   emphasis?: 'primary' | 'even'
+  surfaceEvents?: Pick<ComponentProps<'div'>, 'onPaste' | 'onDragEnter' | 'onDragOver' | 'onDragLeave' | 'onDrop'>
   children: ReactNode
 }>(({
   title,
@@ -127,10 +130,12 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   focused,
   focusKey,
   actions,
+  beforeActions,
   placement = 'overlay',
   emphasis = 'primary',
   dockPrimaryAction,
   review,
+  surfaceEvents,
   children,
 }, forwardedRef) => {
   const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null)
@@ -158,6 +163,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
     const visibleActions = review ? actions.filter(action => action !== disclosedAction) : [...safe, ...proceed]
     return (
       <DecisionCard
+        {...surfaceEvents}
         ref={(node) => {
           setSurface(node)
           if (typeof forwardedRef === 'function') forwardedRef(node as HTMLDivElement | null)
@@ -171,6 +177,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
         mark={icon && <span className={styles.icon}>{icon}</span>}
         aside={queue && <span className={styles.queue}>{queue}</span>}
         choicesSlot="approval-choices"
+        beforeActions={beforeActions}
         actions={visibleActions.map(action => (
           <Action key={action.id} action={action} size="sm"
             variant={action.id === act ? 'default' : even || action.placement === 'proceed' ? 'outline' : 'quiet'} />
@@ -213,6 +220,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
           <DialogOverlay className={`absolute ${styles.backdrop}`} />
           <DialogViewport className={styles.viewport}>
             <DialogPopup
+              {...surfaceEvents}
               ref={setSurface}
               className={styles.dialog}
               initialFocus={false}
@@ -223,6 +231,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
               <DecisionCardContent titleAs={DialogTitle} heading={title}
                 mark={icon && <span className={styles.icon}>{icon}</span>}
                 aside={queue && <span className={styles.queue}>{queue}</span>}
+                beforeActions={beforeActions}
                 actions={<>
                   {safe.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : undefined} />)}
                   {proceed.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : action.id === primaryProceed ? 'default' : 'quiet'} />)}
@@ -256,6 +265,6 @@ const Action = ({ action, variant, size }: {
   >
     {action.icon}
     {action.label}
-    <Keycap aria-hidden="true" className={styles.shortcut}>{action.shortcut}</Keycap>
+    {action.shortcut !== undefined && <Keycap aria-hidden="true" className={styles.shortcut}>{action.shortcut}</Keycap>}
   </Button>
 )

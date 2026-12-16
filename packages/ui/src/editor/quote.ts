@@ -66,3 +66,17 @@ export const quoteChangedLines = (
   const number = side === 'old' ? (line.kind === 'remove' ? line.oldNumber : null) : line.newNumber
   return number !== null && number >= first && number <= last ? [{ ...line, kind: line.kind }] : []
 }))
+
+/**
+ * Text picked out of a conversation, as a Markdown blockquote that ends in a
+ * blank line. Zero-width and control characters are dropped (newlines and tabs
+ * stay); the pick is kept whole, never cut.
+ */
+export const quoteReply = (picked: string): string | null => {
+  const plain = picked
+    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(/[\u061c\u180e\ufff9-\ufffb\u{e0000}-\u{e007f}\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad]/gu, '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
+    .replace(/^\n+|\s+$/g, '')
+  return plain.trim() === '' ? null : `${plain.split('\n').map(line => `> ${line}`).join('\n')}\n\n`
+}

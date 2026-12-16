@@ -1,7 +1,7 @@
-import { activeSegmentKey, conversationRows, segmentKey } from '../state/conversation'
+import { activeSegmentKey, conversationRows, newestSegmentFinished, rowSegmentKey, segmentKey } from '../state/conversation'
 import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
-import { conversationOrder } from '../lib/conversation-order'
+import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
 import { useHeldOrder } from '../lib/held-order'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { teamsInput } from '../lib/teams-snapshot'
@@ -41,7 +41,7 @@ import {
 } from '../design'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 
-import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
+import { isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
 import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
@@ -63,6 +63,7 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import {
   ArchiveIcon,
   AgentIcon,
+  BulletIcon,
   ClockIcon,
   CollapseAllIcon,
   CopyIcon,
@@ -321,6 +322,8 @@ const SessionRow = memo(({
     backgrounded > 0 ? `${backgrounded} running in the background` : null,
   ].filter(Boolean).join(' · ')
   const unread = !visible && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)
+  // Only a conversation that has finished a turn, and is not already new, has a mark to keep.
+  const canMarkUnread = summary.lastCompletedAt !== undefined && summary.lastCompletedAt <= (summary.lastOpenedAt ?? 0)
   const trailing: LeftColumnTrail | undefined = needsYou
     ? { kind: 'mark', icon: <SidebarMenuState label={waitingWords} title={waitingTitle} tone="warning" state="limit" compact />, label: waitingWords, title: waitingTitle }
     : error !== null || trace === 'failed'
@@ -355,6 +358,7 @@ const SessionRow = memo(({
           label={pinned ? 'Unpin' : 'Pin'}
           onSelect={() => store.toggleSessionPinned(String(key))}
         />
+        {canMarkUnread && newestSegmentFinished(store.getSnapshot(), key) && <MenuItem icon={<BulletIcon size={13} />} label="Mark as unread" onSelect={() => store.markSessionUnread(String(key))} />}
         <MenuSeparator />
         {/* The way to get a second transcript on screen. Reading what another
             harness is doing while you work with this one is the case the
@@ -1303,6 +1307,32 @@ export const useConversationOrder = (): readonly string[] => {
   }, [groups, noFolder, hiddenPinned, chatFolders, teamKeys, pinnedSessions, folded, pinnedProjects, othersOpen, snapshot])
 }
 
+/**
+ * Which of the listed conversations wait on you, read when the key is pressed
+ * rather than on every change. The same two tests the rows' marks use: an
+ * approval, a paused queue or a waiting turn needs you; a finished turn you
+ * have not opened and are not looking at is unread. A Team's seat is judged
+ * as the conversation it is, so it counts exactly when it is in `order`.
+ */
+export const conversationAttention = (snapshot: AppSnapshot, order: readonly string[]): ReadonlyMap<string, ConversationAttention> => {
+  const historyByKey = new Map([...snapshot.historyIdentity, ...snapshot.history].map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
+  const states = new Map<string, ConversationAttention>()
+  for (const key of order) {
+    const current = activeSegmentKey(snapshot.conversationLineages, key as SessionKey)
+    const live = snapshot.sessions.get(current)
+    const paused = snapshot.approvals.some(entry => entry.key === current) || snapshot.queues.get(current)?.status === 'paused'
+    if (paused || (live && traceOf(live, paused) === 'waiting')) {
+      states.set(key, 'needs-you')
+      continue
+    }
+    // After a switch of agent the row keeps its first segment's name, and the newest one's times (`conversationRows`).
+    const first = historyByKey.get(key), newest = historyByKey.get(current)
+    const completed = newest?.lastCompletedAt ?? first?.lastCompletedAt ?? 0, opened = newest?.lastOpenedAt ?? first?.lastOpenedAt ?? 0
+    if (!sessionVisible(snapshot, current) && completed > opened) states.set(key, 'unread')
+  }
+  return states
+}
+
 /** The projects alone: what the section's own controls act on. */
 export const useProjectGroups = (options: { searching?: boolean } = {}): ProjectGroup[] =>
   useProjectList(options).groups
@@ -1687,8 +1717,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [bulkError, setBulkError] = useState<string | null>(null)
   const selectionOrder: SessionSummary[] = [...pinnedRows]
   const clearSelection = useClearSessionSelection(setSelection, anchor)
-  const rootSegment = snapshot.activeSessionKey && snapshot.conversationLineages.get(snapshot.activeSessionKey)?.segments[0]
-  const activeKey = rootSegment ? segmentKey(rootSegment) : snapshot.activeSessionKey
+  const activeKey = snapshot.activeSessionKey && rowSegmentKey(snapshot.conversationLineages, snapshot.activeSessionKey)
   const picks = useRef({ rows: selectionOrder, activeKey: activeKey as string | null })
   picks.current = { rows: selectionOrder, activeKey }
   const selectionMenu = useContextMenu()
