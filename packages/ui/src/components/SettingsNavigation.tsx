@@ -14,7 +14,15 @@ export const SettingsNavigation = ({ section, onSection, onBack }: {
   return <LeftColumnSettings onKeyDown={moveSettingsNavigationFocus} header={<>
     <LeftColumnRow label="Back" icon={<ArrowLeftIcon size={16} />} onClick={onBack} />
     <LeftColumnHead search={<Search value={query} onChange={setQuery}
-      label="Search settings" placeholder="Search settings…" />} /></>}>
+      label="Search settings" placeholder="Search settings…" onKeyDown={event => {
+        if (event.nativeEvent.isComposing || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return
+        const first = event.currentTarget.closest('[data-left-settings]')
+          ?.querySelector<HTMLButtonElement>('[data-left-group] [data-sidebar="menu-button"]:not(:disabled)')
+        if (!first) return
+        event.preventDefault()
+        if (event.key === 'ArrowDown') first.focus()
+        else if (!event.repeat) first.click()
+      }} />} /></>}>
     <Suspense fallback={<Text as="p" role="meta"><span role="status">Loading settings sections…</span></Text>}>
       <SettingsNavigationRows section={section} onSection={onSection} query={query} />
     </Suspense>

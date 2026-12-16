@@ -4,7 +4,7 @@ import { allItems, currentTurn, type GitFileStatus, type GitStatus, type Project
 
 import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
-import { landedEdits, useWorkingTree } from '../lib/tree-refresh'
+import { landedEdits, useSlowRead, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
@@ -14,7 +14,7 @@ import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from 
 import { useMount } from '../panels/mount'
 import { changesRoot } from '../state/layout'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
-import { inView } from '../lib/git-view'
+import { distinctFiles, inView } from '../lib/git-view'
 import { Activity } from './Activity'
 import { ConflictView } from './ConflictView'
 import { Agents, hasSessionAgents } from './Agents'
@@ -430,15 +430,17 @@ const Changes = ({
   // counts as they were, so the old lines stayed up until the turn ended or the
   // person did something else (blind test round 19, G4).
   const edits = landedEdits(turn)
-  const { git, treeDiff, sweep } = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh], !busy)
-
   // What is committed from the commit dialog is read again when it closes, rather than at the next poll.
   const committing = repository !== undefined && snapshot.commitFor === repository.path
-  const wasCommitting = useRef(false)
-  useEffect(() => {
-    if (wasCommitting.current && !committing) setMoved((count) => count + 1)
-    wasCommitting.current = committing
-  }, [committing])
+  const read = useWorkingTree(root, staged, true, [busy, turn?.id, turn?.status, turnDiff, edits, moved, refresh, committing, turnReveal], !busy)
+  const git = read.git
+  /* The last list stays up while git is read again, marked once that takes a
+     moment: blanking it lost the person's place at every edit a turn landed,
+     and leaving it unmarked offered to stage files a commit had already taken
+     (kenji-75). */
+  const updating = useSlowRead(read.statusPending && git !== undefined)
+  const frozen = working || updating
+  const { treeDiff, sweep } = read
 
   // The group above reads how much each repository holds: all of it, not the part this view and filter show.
   const held = git === undefined ? undefined : git === null ? null : distinctFiles(git.files)
@@ -685,12 +687,13 @@ const Changes = ({
 
   useEffect(() => { onEmptyChange(empty) }, [empty, onEmptyChange])
 
+  const footCount = distinctFiles(staged ? files : [...files, ...stagedFiles])
   useEffect(() => {
     onFoot(
-      files.length > 0 ? `${files.length} file${files.length === 1 ? '' : 's'}` : '',
-      files.length > 0 && git?.branch ? `against ${git.branch}` : '',
+      footCount > 0 ? `${footCount} file${footCount === 1 ? '' : 's'}` : '',
+      footCount > 0 && git?.branch ? `against ${git.branch}` : '',
     )
-  }, [files.length, git?.branch, snapshot.workspace?.name, onFoot])
+  }, [footCount, git?.branch, onFoot])
 
   /** Puts text into the focused composer — a review comment the agent will act on. */
   const toComposer = (text: string): void => {
@@ -778,16 +781,16 @@ const Changes = ({
       )}
 
       <GroupLine
-        left={<span ref={groupHead('tree')}>{`${staged ? 'Staged' : 'Not committed'} · ${files.length}`}</span>}
+        left={<span ref={groupHead('tree')}>{`${staged ? 'Staged' : 'Not committed'} · ${updating ? 'Updating…' : files.length}`}</span>}
         right={total.added + total.removed > 0 ? `+${total.added} −${total.removed}` : undefined}
         actions={shapeable.length > 0 ? (
           <>
             {staged ? (
-              <Button type="button" variant="ghost" size="xs" disabled={working} title="Take every file out of the next commit; the work stays in the tree" onClick={() => void unstage(shapeable.map((file) => file.path))}>Unstage all</Button>
+              <Button type="button" variant="ghost" size="xs" disabled={frozen} title="Take every file out of the next commit; the work stays in the tree" onClick={() => void unstage(shapeable.map((file) => file.path))}>Unstage all</Button>
             ) : (
               <>
-                <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file in the next commit" onClick={() => void stage(shapeable.map((file) => file.path))}>Stage all</Button>
-                {discardableFiles.length > 0 && <Button type="button" variant="ghost" size="xs" disabled={working} title="Put every file back to what is staged" onClick={() => setDiscarding(discardableFiles)}>Discard all…</Button>}
+                <Button type="button" variant="ghost" size="xs" disabled={frozen} title="Put every file in the next commit" onClick={() => void stage(shapeable.map((file) => file.path))}>Stage all</Button>
+                {discardableFiles.length > 0 && <Button type="button" variant="ghost" size="xs" disabled={frozen} title="Put every file back to what is staged" onClick={() => setDiscarding(discardableFiles)}>Discard all…</Button>}
               </>
             )}
           </>
@@ -842,11 +845,11 @@ const Changes = ({
                         Revise…
                       </Button>
                       {file.status !== 'conflicted' && (staged ? (
-                        <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>
+                        <Button type="button" variant="ghost" size="sm" disabled={frozen} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>
                       ) : (
                         <>
-                          <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file in the next commit" onClick={() => void stage([file.path])}>Stage</Button>
-                          {discardable(file) && <Button type="button" variant="ghost" size="sm" disabled={working} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>}
+                          <Button type="button" variant="ghost" size="sm" disabled={frozen} title="Put this file in the next commit" onClick={() => void stage([file.path])}>Stage</Button>
+                          {discardable(file) && <Button type="button" variant="ghost" size="sm" disabled={frozen} title="Put this file back to what is staged" onClick={() => setDiscarding([file])}>Discard changes…</Button>}
                         </>
                       ))}
                   </>
@@ -900,7 +903,7 @@ const Changes = ({
                     const actions = <>
                       {file.status !== 'deleted' && <Button type="button" variant="ghost" size="sm" onClick={() => store.openFile(fromTop(file.path))}>Open</Button>}
                       {/* A merge's staged files are the merge's to conclude; any other staged file can be taken back out here. */}
-                      {!merging && <Button type="button" variant="ghost" size="sm" disabled={working} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>}
+                      {!merging && <Button type="button" variant="ghost" size="sm" disabled={frozen} title="Take this file out of the next commit; the work stays in the tree" onClick={() => void unstage([file.path])}>Unstage</Button>}
                     </>
                     return fileDiff
                       ? <DiffView diff={fileDiff} quote={{ path: file.path, send: toComposer, ...noteTo }} actions={actions} />
@@ -945,9 +948,6 @@ const Changes = ({
     </>
   )
 }
-
-/** How many files a status lists: git lists a path twice when it is staged and has changed since, and it is one file. */
-const distinctFiles = (files: readonly GitFileStatus[]): number => new Set(files.map((file) => file.path)).size
 
 /**
  * One linked repository's part of the Changes view: its own header — name, branch, how much has changed and how far

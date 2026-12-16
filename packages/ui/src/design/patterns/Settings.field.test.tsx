@@ -33,6 +33,23 @@ const render = async (node: React.ReactNode): Promise<void> => {
 }
 
 describe('Field', () => {
+  it('brings its label into view when focus arrives at its control from outside, not on moves within it', async () => {
+    await render(
+      <Field label="What should both try?">
+        {(control) => <textarea {...control} />}
+      </Field>,
+    )
+    const label = container.querySelector('label')!
+    const shown: ScrollIntoViewOptions[] = []
+    label.scrollIntoView = (options?: boolean | ScrollIntoViewOptions) => { shown.push(options as ScrollIntoViewOptions) }
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+    await act(async () => container.querySelector('textarea')!.focus())
+    expect(shown).toEqual([{ block: 'nearest' }])
+    outside.remove()
+  })
+
   it('ties the label and the hint to the control', async () => {
     await render(
       <Field label="Endpoint" hint="Where requests go.">

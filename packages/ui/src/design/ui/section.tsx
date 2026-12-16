@@ -109,6 +109,8 @@ type PageSectionProps = Omit<React.ComponentProps<'section'>, 'title'> & {
   level?: 'label' | 'heading'
   description?: React.ReactNode
   action?: React.ReactNode
+  /** Keep a wrapped group of actions on the section's trailing edge. */
+  actionAlign?: 'end'
   /** @deprecated Page section headings stay on their content edge. */
   inset?: 'row' | 'card'
   variant?: never
@@ -139,7 +141,7 @@ const useInPageSection = (): boolean => useContext(InPageSection)
 
 const Section = (props: SectionProps) => {
   if (isPageSection(props)) {
-    const { className, title, description, action, inset, level = 'label', children, ...rest } = props
+    const { className, title, description, action, actionAlign, inset, level = 'label', children, ...rest } = props
     void inset
     return (
       <section
@@ -161,7 +163,7 @@ const Section = (props: SectionProps) => {
             ? <Text as="h2" role="section" data-section-name="" className="m-0 min-w-0 flex-[1_1_20ch] truncate">{title}</Text>
             : <GroupLabel as="h2" data-section-name="" className="min-w-0 flex-[1_1_20ch] truncate">{title}</GroupLabel>}
           {action != null && (
-            <div data-slot="section-action" className="flex max-w-full flex-none flex-wrap items-center gap-(--hd-space-2)">
+            <div data-slot="section-action" className={cn('flex max-w-full flex-none flex-wrap items-center gap-(--hd-space-2)', actionAlign === 'end' && 'ms-auto')}>
               {action}
             </div>
           )}

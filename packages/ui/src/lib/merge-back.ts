@@ -93,9 +93,13 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
     tone: 'neutral',
     // A fact with its action, not a question: nobody asked to merge yet.
     message: `${plural(state.ahead, 'commit')} ${state.ahead === 1 ? 'is' : 'are'} not in ${base} yet.`,
-    ...(state.behind > 0 ? { detail: `${base} has ${plural(state.behind, 'new commit')} since this branch started` } : {}),
+    // The consequence the button cannot carry: a new session starts from the
+    // base, so until this merges it starts without this conversation's work.
+    detail: state.behind > 0
+      ? `${base} has ${plural(state.behind, 'new commit')} since this branch started`
+      : `New sessions start from ${base}, so they will not have this work until it is merged`,
     choices: [
-      { id: 'merge', label: `Merge into ${base}`, primary: true },
+      { id: 'merge', label: `Merge into ${base}`, primary: true, title: `Brings ${state.branch} into ${base}, so new sessions in this project start with this work` },
       ...(state.behind > 0 ? [{ id: 'bring' as const, label: `Bring ${base} in first` }] : []),
       { id: 'later', label: 'Not now' },
     ],

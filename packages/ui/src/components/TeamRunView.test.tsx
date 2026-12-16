@@ -487,8 +487,8 @@ it('leaves the keyed abandon question for the Run’s stop question without aban
 })
 it('answers a person\'s step from its inspector with the request the board makes', async () => {
   const teamIntent = vi.fn().mockResolvedValue(undefined)
-  const onOpenBoard = vi.fn()
-  const view = await mountScene('person', sceneStore('person', { teamIntent }), { onOpenBoard })
+  const onPickAttempt = vi.fn()
+  const view = await mountScene('person', sceneStore('person', { teamIntent }), { onPickAttempt })
   try {
     await press('Approved', view.container)
     expect(teamIntent).toHaveBeenCalledWith('overview-team', 4, 'done', undefined, 'approved')
@@ -500,10 +500,10 @@ it('keeps a person\'s step as text when the pane gives it no way to the board', 
 })
 it('gives the note written in the inspector as the context the next round reads', async () => {
   const teamIntent = vi.fn().mockResolvedValue(undefined)
-  const view = await mountScene('person', sceneStore('person', { teamIntent }), { onOpenBoard: () => {} })
+  const view = await mountScene('person', sceneStore('person', { teamIntent }), { onPickAttempt: () => {} })
   try {
-    const note = view.container.querySelector<HTMLInputElement>('input[aria-label="Note"]')!
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    const note = view.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
     act(() => { setter.call(note, 'Looks right.'); note.dispatchEvent(new Event('input', { bubbles: true })) })
     await press('Approved', view.container)
     expect(teamIntent).toHaveBeenCalledWith('overview-team', 4, 'done', undefined, 'approved', 'Looks right.')

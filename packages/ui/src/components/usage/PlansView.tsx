@@ -7,7 +7,7 @@ import type { RuntimeId, RuntimeInfo, UsagePreference, UsageReport } from '@harn
 import { prefsForUsage } from '../../lib/accounts'
 import type { RunwaySummary } from '../../lib/usage'
 import { planRows, shapeCountsOf } from '../../lib/plans-table'
-import { Row, Rows, Button, Section } from '../../design'
+import { Row, Rows, Button, Section, Text } from '../../design'
 import { RuntimeMark } from '../BrandIcons'
 import { Runway, type SilentAgent } from './shared'
 import { PlansTable, ShapeFilters, type ShapeFilter } from './PlansTable'
@@ -91,7 +91,8 @@ export const PlansView = ({
 
   return (
     <>
-      <Section level="heading" title="What is left" description={summary.headline ?? undefined}
+      <Section level="heading" title="What is left"
+        actionAlign="end"
         action={<ShapeFilters counts={counts} value={filter} onChange={setFilter} />}>
         <PlansTable
           initialExpanded={initialExpanded}
@@ -107,6 +108,7 @@ export const PlansView = ({
           onStopTracking={onStopTracking}
           onOpenPlanSettings={onOpenPlanSettings}
         />
+        {summary.headline && <Text as="p" role="meta">{summary.headline}</Text>}
         <NotReportingList entries={notReportingEntries} />
       </Section>
 

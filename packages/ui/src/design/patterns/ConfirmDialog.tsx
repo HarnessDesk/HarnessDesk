@@ -65,6 +65,7 @@ const useFooterHold = (node: HTMLElement | null): number => {
 export const ConfirmDialog = ({
   title,
   confirmLabel,
+  reserveConfirmLabel,
   cancelLabel = 'Keep',
   tone = 'default',
   busy = false,
@@ -82,6 +83,8 @@ export const ConfirmDialog = ({
   icon?: ReactNode
   /** The verb for what happens — "Delete", "Remove worktree". Never "OK". */
   confirmLabel: string
+  /** The longest label the action may adopt after checking what it will do. */
+  reserveConfirmLabel?: string
   /** The verb for leaving things alone. Only override with a better verb. */
   cancelLabel?: string
   /**
@@ -224,7 +227,12 @@ export const ConfirmDialog = ({
             onClick={onConfirm}
             disabled={busy || pending}
           >
-            {busy ? (busyLabel ?? confirmLabel) : confirmLabel}
+            {reserveConfirmLabel === undefined ? (busy ? busyLabel ?? confirmLabel : confirmLabel) : (
+              <span className={styles.confirmLabel}>
+                <span aria-hidden="true" data-reserve-label={reserveConfirmLabel} />
+                <span>{busy ? busyLabel ?? confirmLabel : confirmLabel}</span>
+              </span>
+            )}
           </Button>
           {alternative && <Button variant="quiet" onClick={alternative.onClick} disabled={busy}>
             {alternative.label}

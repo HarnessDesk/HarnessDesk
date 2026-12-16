@@ -7,7 +7,7 @@ import { DiffView } from '../editor'
 import { lineNotes } from '../lib/line-notes'
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
-import { LineNotes } from './LineNotes'
+import { LineNotes, useLineNoteTarget } from './LineNotes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -65,6 +65,25 @@ it('keeps the notes when the agent does not take the message', async () => {
   lineNotes.add(KEY, 'a.ts:1\n```diff\n+x\n```\n', 'Rename.')
   act(() => root.render(<StoreProvider store={store}><LineNotes sessionKey={KEY} /></StoreProvider>))
   await act(async () => click(named('Send note to agent')))
+  expect(lineNotes.of(KEY)).toHaveLength(1)
+})
+
+it('shows sending immediately after an inline send and enables retry on refusal', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let settle!: (accepted: boolean) => void
+  const queue = vi.spyOn(store, 'queue').mockImplementation(() => new Promise(resolve => { settle = resolve }))
+  const AnnotatedDiff = () => <DiffView diff={diff} quote={{ path: 'src/cart.js', send: vi.fn(), ...useLineNoteTarget(KEY) }} />
+  act(() => root.render(<StoreProvider store={store}><LineNotes sessionKey={KEY} /><AnnotatedDiff /></StoreProvider>))
+  click(container.querySelector('button[aria-label="Add a note on line 2"]')!)
+  typeInto(container.querySelector<HTMLTextAreaElement>('textarea')!, 'Keep the guard.')
+  click(named('Send note to agent'))
+
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('Sending')
+  expect([...container.querySelectorAll('button:not(:disabled)')].some(button => button.textContent === 'Send note to agent')).toBe(false)
+  expect(queue).toHaveBeenCalledOnce()
+
+  await act(async () => settle(false))
+  expect(named('Send note to agent').disabled).toBe(false)
   expect(lineNotes.of(KEY)).toHaveLength(1)
 })
 

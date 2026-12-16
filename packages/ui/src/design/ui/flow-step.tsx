@@ -3,6 +3,7 @@ import { CheckIcon } from '../../components/Icons'
 import type { FlowStepState } from '../../lib/flow-overlay'
 import { Card } from './card'
 import { Chip, Text } from '../patterns/Settings'
+import { softTone } from './tone'
 import styles from './flow-step.module.css'
 
 /** State marks on a Flow's measured node box. Its geometry belongs to the graph, and its surface to the system. */
@@ -49,9 +50,19 @@ export const FlowBaton = ({ path }: { path: string }) => {
   </span>
 }
 
-/** A travelled loop's count has an opaque ground, so the curve never crosses its words. */
-export const FlowRouteLabel = ({ travelled, children }: { travelled: boolean; children: ReactNode }) =>
-  <span className={travelled ? styles.route : undefined}><Chip size="sm" tone="neutral" variant={travelled ? 'outline' : 'default'} emphasis={travelled}>{children}</Chip></span>
+/**
+ * A route's condition, on its line. Not a chip: a condition is often a
+ * phrase ("request-changes / approve + findings left open"), and a chip's
+ * one bounded line cut it mid-word. It takes the room it needs up to a
+ * reading width, wraps to a second line, and only past two lines gives up
+ * its end to an ellipsis, saying itself whole on hover. A travelled loop's
+ * label has an opaque ground, so the curve never crosses its words.
+ */
+export const FlowRouteLabel = ({ travelled, icon, label }: { travelled: boolean; icon?: ReactNode; label: string }) =>
+  <span data-slot="flow-route-label" data-travelled={travelled || undefined} className={travelled ? styles.routeLabel : `${styles.routeLabel} ${softTone({ tone: 'neutral' })}`} title={label}>
+    {icon && <span className={styles.routeIcon} aria-hidden="true">{icon}</span>}
+    <span className={styles.routeWords}>{label}</span>
+  </span>
 
 /** A doing sentence stays readable where a route passes beneath the current card. */
 export const FlowDoingLine = ({ text }: { text: string }) =>

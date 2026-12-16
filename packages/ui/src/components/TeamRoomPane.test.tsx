@@ -2,6 +2,7 @@ import { emptyWorkbench } from '../state/workbench'
 import { FRAME } from '../design/frame'
 import type { TeamFramePage } from '../state/layout'
 import { previewStore } from '../preview/harness'
+import { waitingDecisionOf } from '../lib/team-inbox'
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -4433,8 +4434,8 @@ it('gives the note the person wrote as the context the next round reads, and sho
   vi.mocked(store.teamIntent).mockRejectedValueOnce(new Error('This card was already answered.'))
   await render(store)
   await act(async () => container.querySelector<HTMLButtonElement>('[data-row="person-1-5"]')!.click())
-  const note = needsYouRow().querySelector<HTMLInputElement>('input')!
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  const note = needsYouRow().querySelector<HTMLTextAreaElement>('textarea')!
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
   act(() => { setter.call(note, 'Ship it once the retry has a ceiling.'); note.dispatchEvent(new Event('input', { bubbles: true })) })
   await act(async () => inNeedsYou('Request changes').click())
   expect(store.teamIntent).toHaveBeenCalledWith(ROOM, 5, 'done', undefined, 'request-changes', 'Ship it once the retry has a ceiling.')
@@ -4442,17 +4443,20 @@ it('gives the note the person wrote as the context the next round reads, and sho
   expect(inNeedsYou('Request changes').disabled).toBe(true)
 })
 
-it('sends a review step to the board, where its attempt is chosen', async () => {
+it('opens the picker over a review step’s attempts where it is asked, not on the board', async () => {
   const execution = personRun(
     [{ id: 'land', on: 'decide', when: { every: ['approved'], evidence: [{ review: 'approved' }] }, then: { role: 'merge', title: 'Merge' } }],
     [{ id: 'merge', kind: 'person', outcomes: ['merged'] }],
   )
   const { store } = rig(undefined, undefined, { intents: [personCard] }, GOAL, new Map([[execution.id, execution]]))
+  Object.assign(store, { flowReviewCandidates: vi.fn().mockResolvedValue([]) })
   await render(store)
   await act(async () => container.querySelector<HTMLButtonElement>('[data-row="person-1-5"]')!.click())
   expect(inNeedsYou('Approved')).toBeUndefined()
-  await act(async () => inNeedsYou('Pick an attempt on the board').click())
-  expect(container.querySelector('[data-slot="board-column"]')).not.toBeNull()
+  await act(async () => inNeedsYou('Pick an attempt…').click())
+  expect(document.body.textContent).toContain('Choose the attempt this step answers for.')
+  expect(store.flowReviewCandidates).toHaveBeenCalledWith(execution.id, 5)
+  expect(container.querySelector('[data-slot="board-column"]')).toBeNull()
   expect(store.teamIntent).not.toHaveBeenCalled()
 })
 
@@ -4498,21 +4502,21 @@ it('answers a person\'s step and sends a review to the board from the Run inspec
   expect(store.teamIntent).toHaveBeenCalledWith(ROOM, 5, 'done', undefined, 'request-changes')
 })
 
-it('sends a review step to the board from the Run inspector', async () => {
+it('opens the picker over a review step from the Run inspector', async () => {
   const execution = personRun(
     [{ id: 'land', on: 'decide', when: { every: ['approved'], evidence: [{ review: 'approved' }] }, then: { role: 'merge', title: 'Merge' } }],
     [{ id: 'merge', kind: 'person', outcomes: ['merged'] }],
   )
   const { store } = rig(undefined, undefined, { intents: [personCard] }, GOAL, new Map([[execution.id, execution]]))
-  Object.assign(store, { loadFindings: vi.fn().mockResolvedValue(undefined) })
+  Object.assign(store, { loadFindings: vi.fn().mockResolvedValue(undefined), flowReviewCandidates: vi.fn().mockResolvedValue([]) })
   await render(store)
   const nav = row('Run') as HTMLButtonElement
   await act(async () => nav.click())
   await act(async () => (container.querySelector('[data-row="person-1-5"]') as HTMLButtonElement).click())
-  const pick = [...container.querySelector('[data-slot="run-inspector"]')!.querySelectorAll('button')].find(one => one.textContent === 'Pick an attempt on the board') as HTMLButtonElement
+  const pick = [...container.querySelector('[data-slot="run-inspector"]')!.querySelectorAll('button')].find(one => one.textContent === 'Pick an attempt…') as HTMLButtonElement
   await act(async () => pick.click())
-  expect(container.querySelector('[data-slot="board-column"]')).not.toBeNull()
-  expect(container.querySelector('[data-slot="run-inspector"]')).toBeNull()
+  expect(document.body.textContent).toContain('Choose the attempt this step answers for.')
+  expect(container.querySelector('[data-slot="board-column"]')).toBeNull()
 })
 
 it('a wrapped Team keeps receipt Seats and its Run readable while dispatching verbs are disabled', async () => {
@@ -4820,6 +4824,36 @@ it('opens a waiting decision from an Inbox alert at its card, not at the Team’
   await render(store)
   expect(row('Board').getAttribute('aria-selected')).toBe('true')
   expect(actual.getSnapshot().teamFrameRequests[ROOM]).toBeUndefined()
+})
+
+it('opens the attempt picker from an Inbox alert or a #card link in Chat, staying in Chat', async () => {
+  const execution = personRun(
+    [{ id: 'land', on: 'decide', when: { every: ['approved'], evidence: [{ review: 'approved' }] }, then: { role: 'merge', title: 'Merge' } }],
+    [{ id: 'merge', kind: 'person', outcomes: ['merged'] }],
+  )
+  const { store: dependencies } = rig(undefined, undefined, { intents: [personCard], channel: [{
+    id: 'added-decide', kind: 'signal', at: 2, signal: 'added', intent: 5, title: personCard.title, by: { kind: 'flow', name: 'Ship' },
+  }] }, GOAL, new Map([[execution.id, execution]]))
+  const actual = previewStore(dependencies.getSnapshot())
+  const store = { ...dependencies, subscribe: actual.subscribe, getSnapshot: actual.getSnapshot,
+    consumeTeamFrame: (room: string, serial: number) => actual.consumeTeamFrame(room, serial),
+    flowReviewCandidates: vi.fn().mockResolvedValue([]),
+  } as unknown as AppStore
+  await render(store)
+  act(() => row('Chat').click())
+  await act(async () => {})
+  // The Inbox's live Needs you row finds the card the Team waits on, and the alert opens it.
+  expect(waitingDecisionOf(ROOM, actual.getSnapshot())).toBe(5)
+  await act(async () => actual.openTeamDecision(ROOM, 5))
+  expect(document.body.textContent).toContain('Choose the attempt this step answers for.')
+  expect(row('Chat').getAttribute('aria-selected')).toBe('true')
+  expect(actual.getSnapshot().teamFrameRequests[ROOM]).toBeUndefined()
+  // Closed, then the #5 link in Chat opens the same picker, with no trip to the board.
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Cancel')!.click())
+  expect(document.body.textContent).not.toContain('Choose the attempt this step answers for.')
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Open task #5"]')!.click())
+  expect(document.body.textContent).toContain('Choose the attempt this step answers for.')
+  expect(row('Chat').getAttribute('aria-selected')).toBe('true')
 })
 
 it('restores a persisted Board without treating remembered tiles as a new navigation choice', async () => {

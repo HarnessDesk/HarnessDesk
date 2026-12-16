@@ -143,7 +143,7 @@ export const useImportOffer = (): { readonly message: NoticeMessage; readonly di
       title: 'Skills and servers to share',
       body: `Your other runtimes have ${whatWasFound(items)} this machine could use. Nothing is copied until you confirm it.`,
       action: {
-        label: 'Review in Library',
+        label: 'Review in Customize',
         onSelect: () => {
           // Following the signpost answers the question: the Library is where
           // imports live from here on, so the offer never returns.

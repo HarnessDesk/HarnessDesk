@@ -97,27 +97,29 @@ export const useSelect = <T,>(select: (snapshot: AppSnapshot) => T): T => {
 export const useSnapshotSelector = <T,>(
   select: (snapshot: AppSnapshot) => T,
   equal: (left: T, right: T) => boolean = Object.is,
+  // A subscription may read a new snapshot before the parent passes its new props.
+  input?: unknown,
 ): T => {
   const store = useStore()
   const selectRef = useRef(select)
   const equalRef = useRef(equal)
-  const cached = useRef<{ snapshot: AppSnapshot; value: T } | null>(null)
+  const cached = useRef<{ snapshot: AppSnapshot; input: unknown; value: T } | null>(null)
   selectRef.current = select
   equalRef.current = equal
 
   const getSelection = useCallback(() => {
     const snapshot = store.getSnapshot()
     const previous = cached.current
-    if (previous && Object.is(previous.snapshot, snapshot)) return previous.value
+    if (previous && Object.is(previous.snapshot, snapshot) && Object.is(previous.input, input)) return previous.value
 
     const next = selectRef.current(snapshot)
     if (previous && equalRef.current(previous.value, next)) {
-      cached.current = { snapshot, value: previous.value }
+      cached.current = { snapshot, input, value: previous.value }
       return previous.value
     }
-    cached.current = { snapshot, value: next }
+    cached.current = { snapshot, input, value: next }
     return next
-  }, [store])
+  }, [store, input])
 
   return useSyncExternalStore(store.subscribe, getSelection, getSelection)
 }

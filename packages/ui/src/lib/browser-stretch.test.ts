@@ -57,9 +57,9 @@ describe('readBrowserStretch', () => {
     expect(stretch.picture).toBeNull()
   })
 
-  test('failed and refused steps are counted, and a stretch with no page says the browser', () => {
+  test('failed and declined steps are counted apart, and a stretch with no page says the browser', () => {
     const stretch = readBrowserStretch([call('1', 'browser_click', {}, 'failed'), call('2', 'browser_key', {}, 'declined')])
-    expect(stretch.failed).toBe(2)
+    expect(stretch).toMatchObject({ failed: 1, declined: 1 })
     expect(stretch.headline).toBe('Used the browser')
   })
 

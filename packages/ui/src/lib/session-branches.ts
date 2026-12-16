@@ -1,4 +1,4 @@
-import { sessionKey, sessionLabel, type FlowExecution, type RuntimeId, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
+import { sessionKey, sessionLabel, type FlowExecution, type GoalView, type RuntimeId, type SessionId, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
 
 import { useSnapshot } from '../state/context'
 
@@ -61,6 +61,8 @@ export const tellApart = <Row extends { readonly label: string; readonly agent: 
 export interface LaneName {
   readonly label: string
   readonly agent: RuntimeId
+  /** The model the seat was opened on, when the desk recorded one. */
+  readonly model: string | null
 }
 
 /**
@@ -68,16 +70,48 @@ export interface LaneName {
  *
  * A Team cuts a worktree per seat on a branch named by an id (`harnessdesk/lane-<uuid>`), and no conversation
  * records it as its own, so a list of worktrees offered two of those ids for a Side by side and nothing else.
- * The seat's conversation runs in the lane, which says whose it is: a round of competitors calls each by its
- * attempt, as the run does ("Attempt A"), and any other card by the seat's name. Keyed by the worktree's path;
- * the branch stays its secondary fact, on hover (UX round 12-15).
+ * Two records say whose a lane is: the seat the Goal keeps, which holds the folder and branch it was opened on and
+ * outlives both the card's claim and the conversation, and, for a Team without one, the conversation holding a card.
+ * Reading only the second left every finished race as ids again, because a finished card has released its claim
+ * (UX round 12-15, sam-0374). A round of competitors calls each lane by its attempt, as the run does ("Attempt A"),
+ * and any other card by the seat's name. Keyed by the worktree's path and by its branch, which a list may hold either of.
  */
 export const laneNames = (
   history: readonly SessionSummary[],
   teams: ReadonlyMap<string, Pick<TeamState, 'name' | 'intents' | 'nicknames'>>,
-  executions: ReadonlyMap<string, Pick<FlowExecution, 'goal' | 'rounds' | 'document'>>,
+  executions: ReadonlyMap<string, Pick<FlowExecution, 'goal' | 'rounds' | 'document'> & Partial<Pick<FlowExecution, 'operations'>>>,
+  goals: ReadonlyMap<string, Pick<GoalView, 'members' | 'pastMembers'>> = new Map(),
 ): Map<string, LaneName> => {
   const named = new Map<string, LaneName>()
+  const attemptOf = (room: string, card: number): string | null => {
+    for (const execution of executions.values()) {
+      if (execution.goal !== room) continue
+      const round = execution.rounds.find(one => one.cards.includes(card))
+      const role = round && execution.document.format === 'agents' ? execution.document.flow.roles.find(one => one.id === round.role) : undefined
+      if (!round || round.cards.length < 2 || role?.kind !== 'agent' || !('isolate' in role) || role.isolate !== true) continue
+      const index = round.cards.indexOf(card)
+      return `Attempt ${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index + 1}`
+    }
+    return null
+  }
+  for (const [room, goal] of goals) {
+    const team = teams.get(room)
+    if (!team) continue
+    // The seat that opened a lane names it; one that came to read the work later does not rename it.
+    for (const seat of [...goal.members, ...(goal.pastMembers ?? [])].sort((a, b) => a.openedAt - b.openedAt)) {
+      // A seat with no recorded place names no lane; a missing label is not worth the composer.
+      if (!seat.checkout) continue
+      const { cwd, branch, project } = seat.checkout
+      if (cwd === project || named.has(cwd)) continue
+      const card = [...executions.values()].find(one => one.goal === room && one.operations?.some(each => each.seat === seat.id))
+        ?.operations?.find(one => one.seat === seat.id && one.kind === 'seat')?.card ?? null
+      const key = sessionKey(seat.session.runtime as RuntimeId, seat.session.sessionId as SessionId)
+      const who = (card === null ? null : attemptOf(room, card)) ?? team.nicknames?.[key] ?? seat.agent?.name ?? null
+      const name = { label: who ? `${team.name} · ${who}` : team.name, agent: seat.session.runtime as RuntimeId, model: seat.seat.model ?? null }
+      named.set(cwd, name)
+      if (branch && !named.has(branch)) named.set(branch, name)
+    }
+  }
   const where = new Map(history.map(row => [sessionKey(row.runtime, row.id), row.cwd] as const))
   for (const [room, team] of teams) {
     for (const card of team.intents) {
@@ -85,20 +119,27 @@ export const laneNames = (
       const key = sessionKey(card.claim.runtime, card.claim.sessionId)
       const cwd = where.get(key)
       if (!cwd || named.has(cwd)) continue
-      let attempt: string | null = null
-      for (const execution of executions.values()) {
-        if (execution.goal !== room) continue
-        const round = execution.rounds.find(one => one.cards.includes(card.id))
-        const role = round && execution.document.format === 'agents' ? execution.document.flow.roles.find(one => one.id === round.role) : undefined
-        if (!round || round.cards.length < 2 || role?.kind !== 'agent' || !('isolate' in role) || role.isolate !== true) continue
-        const index = round.cards.indexOf(card.id)
-        attempt = `Attempt ${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index + 1}`
-      }
-      const seat = attempt ?? team.nicknames?.[key] ?? null
-      named.set(cwd, { label: seat ? `${team.name} · ${seat}` : team.name, agent: card.claim.runtime })
+      const seat = attemptOf(room, card.id) ?? team.nicknames?.[key] ?? null
+      named.set(cwd, { label: seat ? `${team.name} · ${seat}` : team.name, agent: card.claim.runtime, model: null })
     }
   }
   return named
+}
+
+/**
+ * The Teams whose lanes are among `places` and whose runs are not read yet. A finished run is not read until
+ * something shows it, and without it an attempt's letter is not known.
+ */
+export const lanesAwaitingRuns = (
+  places: readonly { readonly path: string; readonly branch: string | null }[],
+  goals: ReadonlyMap<string, Pick<GoalView, 'members' | 'pastMembers'>>,
+  executions: ReadonlyMap<string, Pick<FlowExecution, 'goal'>>,
+): string[] => {
+  const paths = new Set(places.map(one => one.path))
+  const read = new Set([...executions.values()].map(one => String(one.goal)))
+  return [...goals].filter(([room, goal]) => !read.has(room)
+    && [...goal.members, ...(goal.pastMembers ?? [])].some(seat => seat.checkout && seat.checkout.cwd !== seat.checkout.project && paths.has(seat.checkout.cwd)))
+    .map(([room]) => room)
 }
 
 export const useSessionBranches = (): SessionBranches => {

@@ -21,8 +21,8 @@ test('signs reviews with the role and later round, keeping the verdict in the bo
 })
 
 test('rewrites worktree and plain checkout paths in links and plain text', () => {
-  const worktree = userPath('code-shane', 'HarnessDesk-worktrees', 'lane-post-review', 'script', 'post-review.mjs')
-  const checkout = userPath('code-shane', 'HarnessDesk', 'docs', 'release.md')
+  const worktree = userPath('code', 'HarnessDesk-worktrees', 'lane-post-review', 'script', 'post-review.mjs')
+  const checkout = userPath('code', 'HarnessDesk', 'docs', 'release.md')
   assert.equal(sanitizeBody(`[test](${worktree}) ${worktree}\n[docs](${checkout}) ${checkout}`),
     '[test](script/post-review.mjs) script/post-review.mjs\n[docs](docs/release.md) docs/release.md')
   assert.equal(sanitizeBody(`Temp ${['', 'tmp', 'cache.txt'].join('/')}`), 'Temp <local path>')
@@ -210,7 +210,7 @@ else process.exit(91)
 
 test('--fixes posts an unsigned sanitized comment', async () => {
   const h = harness()
-  const path = userPath('code-shane', 'HarnessDesk-worktrees', 'lane', 'docs', 'release.md')
+  const path = userPath('code', 'HarnessDesk-worktrees', 'lane', 'docs', 'release.md')
   const code = await postReview({ pr: '42', fixes: `[fixed](${path}) in commit abc123`, repo: 'owner/repo' }, h.runner, h.io)
   assert.equal(code, 0)
   assert.ok(h.calls.some((args) => args[0] === 'pr' && args[1] === 'comment'))

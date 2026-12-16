@@ -93,6 +93,7 @@ import {
   Input,
   Menu,
   MenuItem,
+  MenuNote,
   MenuSeparator,
   MenuToggle,
   NoticeHost,
@@ -332,10 +333,15 @@ const BrowserTabPage = ({
   serverSession,
   runProject,
   onOpenServer,
+  onScale,
+  agent,
 }: {
+  /** The agent that would drive this browser, by its own presentation name, for the blank page's words. */
+  agent?: string | undefined
   serverSession?: SessionKey | null
   /** Loads a running server's address into this tab, from its blank page. */
   onOpenServer?: (tabId: string, url: string) => void
+  onScale: (tabId: string, scale: number) => void
   /** Where the project this browser serves lives, for the blank page's run button. */
   runProject?: { readonly cwd: string; readonly session?: SessionKey; readonly paneId: string }
   agentPages?: boolean
@@ -380,6 +386,9 @@ const BrowserTabPage = ({
   const ready = useRef(false)
   const spec = browserDevice(tab.device)
   const { stage, scale } = useStageScale(spec.size)
+  useLayoutEffect(() => {
+    if (active) onScale(tab.id, scale)
+  }, [active, onScale, scale, tab.id])
   // Changing the partition or the user agent has to make a new guest — both
   // are read when one is created, and a mobile user agent is only meaningful
   // if the page loads again under it, which is exactly what a device gate
@@ -652,13 +661,14 @@ const BrowserTabPage = ({
           over={inline}
           icon={<GlobeIcon size={40} />}
           title="Nothing open yet"
-          description={agentPages ? 'Pages the runtime opens appear here.' : inline
-            ? 'Type a URL above, or let a turn open one. Whatever a runtime does in the tab marked with its name happens here, in front of you.'
+          description={agentPages ? `Pages ${agent ?? 'the agent'} opens appear here.` : inline
+            ? blankBrowserWords(agent)
             : 'Type a URL above. In the desktop app this pane is a full browser; here it shows what allows itself to be framed.'}
         >
           {/* A running server opens here; the run button is for when none is. */}
           <ConversationServers
             sessionKey={serverSession ?? null}
+            cwd={runProject?.cwd}
             compact
             {...(onOpenServer ? { onOpen: (url: string) => onOpenServer(tab.id, url) } : {})}
             otherwise={inline && !agentPages && runProject
@@ -686,6 +696,17 @@ const BrowserTabPage = ({
       )}
     </div>
   )
+}
+
+/**
+ * What a blank tab in the desktop browser says, in a newcomer's words: you can
+ * browse here yourself, the agent can be asked to open a page (with an ask to
+ * copy), and a tab wearing the agent's name is one it is using, which you can
+ * watch or take over. The name is the runtime's own presentation name.
+ */
+export const blankBrowserWords = (agent: string | undefined): string => {
+  const who = agent ?? 'the agent'
+  return `Type an address above to browse yourself, or ask ${who} to open a page, as in “open the app and check the sign-up form”. A tab marked ${agent ? `“${agent}”` : 'with an agent’s name'} is one ${who} is using: watch it work, and use it yourself any time.`
 }
 
 /**
@@ -1008,9 +1029,14 @@ const BrowserPaneContent = () => {
    */
   const [zoom, setZoom] = useState<Record<string, number>>({})
   const zoomRef = useRef<Record<string, number>>({})
+  const [previewFit, setPreviewFit] = useState({ tab: '', percent: 100 })
+  const onScale = useCallback((tabId: string, scale: number) => {
+    const percent = Math.round(scale * 100)
+    setPreviewFit(current => current.tab === tabId && current.percent === percent ? current : { tab: tabId, percent })
+  }, [])
   /** A right-click inside a page: where, and on what. */
   const [pageMenu, setPageMenu] = useState<{ at: { x: number; y: number }; target: PageMenuTarget } | null>(null)
-  const strip = useTabStrip(view?.active, view?.tabs.length ?? 0)
+  const strip = useTabStrip(view?.active, view?.tabs.length ?? 0, true)
 
   /** Each tab's element and its readiness, for the controls to act through. */
   const elements = useRef(new Map<string, { element: WebviewElement; ready: () => boolean }>())
@@ -1185,6 +1211,14 @@ const BrowserPaneContent = () => {
     [view],
   )
 
+  // The native View menu receives zoom shortcuts when focus is inside the guest.
+  useEffect(() => desktop()?.onShortcut?.(name => {
+    const shortcut = /^browser-zoom-(in|out|reset):(\d+)$/.exec(name)
+    if (view && shortcut && guests.current.get(view.active) === Number(shortcut[2])) {
+      changeZoom(shortcut[1] as 'in' | 'out' | 'reset')
+    }
+  }), [view, changeZoom])
+
   // The shell drives one guest. Whenever the driven tab changes — or its
   // webview attaches — it is named again, so `browser_open` and everything
   // after it land on the page wearing the mark.
@@ -1344,6 +1378,8 @@ const BrowserPaneContent = () => {
     with the page's own picture of them beside it.
   */
   const [annotate, setAnnotate] = useState<'comment' | 'draw' | null>(null)
+  const annotationToggle = useRef<HTMLButtonElement>(null)
+  const annotationEscape = useRef(false)
   const [marks, setMarks] = useState(0)
   const annotateMode = useRef<'comment' | 'draw'>('comment')
 
@@ -1623,7 +1659,17 @@ const BrowserPaneContent = () => {
   if (!mount || !view || !tab || !paneId) return null
 
   return (
-    <ToolPane variant="integrated" className="@container/browser">
+    <ToolPane variant="integrated" className="@container/browser" onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+      if (!event.repeat) annotationEscape.current = annotating
+      if (!annotationEscape.current) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) {
+        setAnnotate(null)
+        annotationToggle.current?.focus()
+      }
+    }}>
       {!mount.embedded && <ToolBodyControls>
           <div className={styles.tabStrip}>
             <ToolPaneTabViewport
@@ -1654,6 +1700,12 @@ const BrowserPaneContent = () => {
                     {...order}
                     aria-keyshortcuts={sortable.keys}
                     {...(isActive ? { 'data-active': '' } : {})}
+                    onFocus={event => {
+                      if (event.currentTarget.hasAttribute('data-clipped')) {
+                        event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+                        strip.measure()
+                      }
+                    }}
                     onClick={() => store.selectBrowserTab(paneId, entry.id)}
                     onKeyDown={(event) => {
                       // A tab is a span, so that the close button can sit
@@ -1687,12 +1739,9 @@ const BrowserPaneContent = () => {
                         name on a tab it has never touched, and a room of Cursor
                         and Claude Code read "Codex". */}
                     {entry.id === view.driven && canDrive && (
-                      <Chip tone="brand" emphasis size="sm" title={`${namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}. When a turn uses the browser, the agent reads this page and clicks, types and navigates here; you can still use it yourself.`}>
-                        {/* Pulses while a turn is acting here, so work in a
-                            tab behind the person's still shows. */}
-                        <Dot state="signin" pulse={Boolean(driving)} />
-                        {namedDriver?.presentation.name ?? 'Driven'}
-                      </Chip>
+                      <Chip tone="brand" emphasis size="sm" dotTone="brand" dotPulse={Boolean(driving)}
+                        label={namedDriver?.presentation.name ?? 'Driven'}
+                        title={`${namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}. When a turn uses the browser, the agent reads this page and clicks, types and navigates here; you can still use it yourself.`} />
                     )}
                     <Button
                       type="button"
@@ -1771,9 +1820,12 @@ const BrowserPaneContent = () => {
               <MenuItem
                 label="Actual size"
                 value={`${zoomPercent(zoom[view.active] ?? 0)}%`}
-                disabled={(zoom[view.active] ?? 0) === 0 ? 'The page is already at 100%.' : false}
+                disabled={(zoom[view.active] ?? 0) === 0 ? 'Page zoom is already 100%.' : false}
                 onSelect={() => changeZoom('reset')}
               />
+              {spec.size && previewFit.tab === tab.id && previewFit.percent < 100 && (
+                <MenuNote>{`Device preview fits at ${previewFit.percent}%.`}</MenuNote>
+              )}
               <MenuSeparator />
               <MenuItem
                 icon={<ExternalIcon size={14} />}
@@ -1905,7 +1957,7 @@ const BrowserPaneContent = () => {
         {/* Point at the thing you mean. Both incumbents have this; ours puts
             it beside the device sizes, because it is the same kind of switch
             — a way of looking at the page rather than a place to go. */}
-        <Button variant={annotating ? 'secondary' : 'ghost'} size="icon-xs"
+        <Button ref={annotationToggle} variant={annotating ? 'secondary' : 'ghost'} size="icon-xs"
           type="button"
           onClick={() => setAnnotate(annotating ? null : 'comment')}
           disabled={!inline || tab.url === BLANK}
@@ -1937,6 +1989,7 @@ const BrowserPaneContent = () => {
               {...(annotate === 'comment' ? { 'data-on': '' } : {})}
               aria-pressed={annotate === 'comment'}
               onClick={() => setAnnotate('comment')}
+              title="Click an element or drag a region, then say what you mean."
             >
               <AnnotateIcon size={13} />
               Comment
@@ -1947,44 +2000,49 @@ const BrowserPaneContent = () => {
               {...(annotate === 'draw' ? { 'data-on': '' } : {})}
               aria-pressed={annotate === 'draw'}
               onClick={() => setAnnotate('draw')}
+              title="Draw on the page, then say what you mean."
             >
               <PencilIcon size={13} />
               Draw
             </Button>
           </ToolPaneToolGroup>
-          <Text role="meta" truncate className="min-w-0 flex-1">
+          {/* In a narrow pane a clipped sentence only takes the room the actions need; the tools say it on hover. */}
+          <Text role="meta" truncate data-annotation-hint="" className="min-w-0 flex-1">
             {annotate === 'comment'
               ? 'Click an element or drag a region, then say what you mean.'
               : 'Draw on the page, then say what you mean.'}
           </Text>
-          <Text role="muted" ink="muted" align="end" numeric className={styles.findCount} aria-live="polite">
-            {marks === 0 ? '' : `${marks} mark${marks === 1 ? '' : 's'}`}
-          </Text>
-          <Button variant="ghost"
-            type="button"
-            onClick={clearAnnotations}
-            disabled={marks === 0}
-            title="Clear the marks"
-            aria-label="Clear the marks"
-          >
-            <TrashIcon size={14} />
-          </Button>
-          <Button
-            type="button"
-            onClick={() => void addAnnotations()}
-            disabled={marks === 0}
-            title="Add the marks and a picture of them to your message"
-          >
-            Add to message
-          </Button>
-          <Button variant="ghost"
-            type="button"
-            onClick={() => setAnnotate(null)}
-            title="Stop annotating"
-            aria-label="Stop annotating"
-          >
-            <CrossIcon size={14} />
-          </Button>
+          {/* The actions wrap as one group, so stopping is always in reach. */}
+          <ToolPaneToolGroup role="group" aria-label="Marks" className="ml-auto">
+            <Text role="muted" ink="muted" align="end" numeric className="flex-none" aria-live="polite">
+              {marks === 0 ? '' : `${marks} mark${marks === 1 ? '' : 's'}`}
+            </Text>
+            <Button variant="ghost"
+              type="button"
+              onClick={clearAnnotations}
+              disabled={marks === 0}
+              title="Clear the marks"
+              aria-label="Clear the marks"
+            >
+              <TrashIcon size={14} />
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void addAnnotations()}
+              disabled={marks === 0}
+              title="Add the marks and a picture of them to your message"
+            >
+              Add to message
+            </Button>
+            <Button variant="ghost"
+              type="button"
+              onClick={() => setAnnotate(null)}
+              title="Stop annotating"
+              aria-label="Stop annotating"
+            >
+              <CrossIcon size={14} />
+            </Button>
+          </ToolPaneToolGroup>
         </ToolPaneBar>
       )}
       {/*
@@ -2143,6 +2201,7 @@ const BrowserPaneContent = () => {
             tab={entry}
             agentPages={mount.embedded}
             emptyAction={blankAction}
+            agent={namedDriver?.presentation.name}
             runProject={runProject}
             {...(paneId && !mount.embedded ? { onOpenServer: openServer } : {})}
             serverSession={profileOwner ? makeSessionKey(profileOwner.runtime, profileOwner.sessionId) : sessionKey}
@@ -2160,6 +2219,7 @@ const BrowserPaneContent = () => {
             onFound={onFound}
             onPageMenu={onPageMenu}
             zoom={zoom[entry.id] ?? 0}
+            onScale={onScale}
             register={register}
           />
         ))}

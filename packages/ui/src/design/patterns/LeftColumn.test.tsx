@@ -286,3 +286,10 @@ test('the Settings gear is named Settings and its hover gives the shortcut', () 
   const gear = container.querySelector('[aria-label="Settings"]')!
   expect(gear.getAttribute('title')).toBe('Settings (⌘,)')
 })
+
+test('the Settings page list leaves its rows room for a whole focus ring inside its scroller', () => {
+  // A scroller clips at its padding edge; the ring's reach is padding inside it and margin back off it.
+  expect(sheet).toMatch(/\.settingsList\s*\{\s*margin-inline: calc\(-1 \* var\(--hd-ring-reach\)\);/)
+  // A group is full width by default, and a full width plus this margin pushed every row past the column's edge.
+  expect(sheet).toContain('.settingsList > [data-left-group] { width: auto;')
+})

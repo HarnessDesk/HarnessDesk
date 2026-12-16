@@ -38,8 +38,8 @@ import styles from './TurnWork.module.css'
  *
  * - **Templated steps fold.** A Codex turn's steps are "Ran a command" and
  *   "Read files" — labels the app derived, carrying nothing a count does not.
- *   It folds to "Worked for 1m 14s · read 6 files, ran 2 commands ›" so what
- *   stays on screen is the answer, the way Codex's own app folds it.
+ *   It folds to "Worked for 1m 14s · read 6 files, ran 2 commands ›" and
+ *   keeps the answer visible.
  * - **A few described steps stand.** A Claude Code turn's shell calls each
  *   carry the sentence the agent wrote for them — "Find every caller of
  *   take" — and in a short turn those sentences *are* the record. One to
@@ -222,7 +222,7 @@ export const TurnWork = ({
         onClick={() => setChoice(!open)}
         title={open ? 'Fold the work away' : 'Show what the runtime did'}
       >
-        <TurnWorkHeaderLabel state={line.trouble ? 'trouble' : running && !waiting ? 'running' : 'done'}>{waiting ? 'Work paused' : line.head}</TurnWorkHeaderLabel>
+        <TurnWorkHeaderLabel middleTruncate={line.declinedTarget !== undefined} title={waiting ? undefined : line.headTitle} state={line.trouble ? 'trouble' : running && !waiting ? 'running' : 'done'}>{waiting ? 'Work paused' : line.head}</TurnWorkHeaderLabel>
         {/* The receipt stands in for the rows, so it shows when they do not:
             open, the rows say it themselves, and a line repeating them above
             is the same story told twice. */}
@@ -238,7 +238,7 @@ export const TurnWork = ({
       </TurnWorkHeader>
       {open && (
         <TurnWorkBody reveal={choice === true} className={styles.body} data-register="light">
-          {inlinePlan && <PlanSteps todos={inlinePlan} />}
+          {inlinePlan && <PlanSteps todos={inlinePlan} surface="turn" />}
           <StoppedStepsScope turn={turn}>
           <StripNamedScope named={running ? shownElsewhere : undefined}>
           <StepNameScope items={shown} root={root}>
@@ -262,13 +262,13 @@ export const TurnWork = ({
             )}
             {/* The live line: what is happening this second, in the register of
                 a status rather than a record — faint, and moving. */}
-            {running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
+            {running && activity && <TurnWorkLive settled={waiting} trail={stepFor}>{activity}</TurnWorkLive>}
           </StepNameScope>
           </StripNamedScope>
           </StoppedStepsScope>
         </TurnWorkBody>
       )}
-      {!open && running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
+      {!open && running && activity && <TurnWorkLive settled={waiting} trail={stepFor}>{activity}</TurnWorkLive>}
       {active && quietSince !== undefined && <TurnWorkLive settled data-slot="conversation-quiet" role="group" aria-live="off" aria-label="Quiet conversation">
         <span>{quietDuration(quietSince, now)}</span>
         <Button type="button" variant="ghost" size="xs" onClick={() => void store.interrupt(active)}>Stop</Button>

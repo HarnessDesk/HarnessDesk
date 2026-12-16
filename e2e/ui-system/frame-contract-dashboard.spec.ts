@@ -196,7 +196,7 @@ test.describe('FIX4 Dashboard contracts', () => {
     expect(Math.max(...geometry.labelTops) - Math.min(...geometry.labelTops), 'all Overview figure labels share a baseline').toBeLessThanOrEqual(1)
   })
 
-  test('Overview selection follows the pressed measure and the figure hover plate is outdented', async ({ page }) => {
+  test('Overview selection follows the pressed measure and the figure keeps its inset from the hover plate', async ({ page }) => {
     await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 1440)
     const turns = page.locator('[aria-label="What it cost, in brief"] button').filter({ hasText: 'Turns' })
     await turns.click()
@@ -211,12 +211,10 @@ test.describe('FIX4 Dashboard contracts', () => {
       const firstLabel = label.firstElementChild ?? label
       const text = document.createRange()
       text.selectNode([...firstLabel.childNodes].find(node => node.nodeType === Node.TEXT_NODE)!)
-      const style = getComputedStyle(button)
-      return { plateLeft: button.getBoundingClientRect().left, textLeft: text.getBoundingClientRect().left, paddingLeft: parseFloat(style.paddingLeft) }
+      return { plateLeft: button.getBoundingClientRect().left, textLeft: text.getBoundingClientRect().left }
     })
     const inset = await resolvedPx(page, '--hd-space-2')
-    expect(geometry.textLeft - geometry.plateLeft, 'the hover plate pulls back by its inset').toBeCloseTo(inset, 1)
-    expect(geometry.paddingLeft, 'button padding keeps the figure text on its column edge').toBeCloseTo(inset, 1)
+    expect(geometry.textLeft - geometry.plateLeft, 'the figure stands in from the plate by its inset').toBeCloseTo(inset, 1)
   })
 
   {
@@ -345,7 +343,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2200, 1440,
       await page.locator('[data-page-destination="dashboard"]:visible').getByRole('tab', { name: new RegExp(`^${view[0]!.toUpperCase()}${view.slice(1)}`) }).click()
       const body = page.locator('[data-page-destination="dashboard"]:visible [data-slot="page"][data-width="wide"]')
       await expect(body).toBeVisible()
-      const measure = await body.evaluate(node => { const box = node.getBoundingClientRect(), css = getComputedStyle(node), parent = node.parentElement!.getBoundingClientRect(); return { width: box.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), available: parent.width, padding: [css.paddingLeft, css.paddingRight, css.paddingTop].map(parseFloat), center: (box.left + box.right - parent.left - parent.right) / 2 } })
+      const measure = await body.evaluate(node => { const box = node.getBoundingClientRect(), css = getComputedStyle(node), scroller = node.parentElement!, left = scroller.getBoundingClientRect().left; return { width: box.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), available: scroller.clientWidth, padding: [css.paddingLeft, css.paddingRight, css.paddingTop].map(parseFloat), center: (box.left + box.right) / 2 - left - scroller.clientWidth / 2 } })
       // Dashboard opens with its title, so the page starts at the body top and
       // the title stands on the sidebar wordmark's line.
       expect(measure.padding).toEqual([FRAME.page.gutter, FRAME.page.gutter, 0])

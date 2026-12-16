@@ -469,6 +469,8 @@ export interface TeamFlows {
    * messages until the round closes. Empty for every board without one.
    */
   blindRounds?(room: string): readonly { readonly cards: readonly number[]; readonly holders: readonly { readonly card: number; readonly runtime: string; readonly sessionId: string }[] }[]
+  /** Whether a flow run opened this card for a person's step, so what it left is the person's own words. */
+  personStep?(room: string, intent: Intent): boolean
 }
 
 /**
@@ -2179,7 +2181,7 @@ export class Team {
         intent.state === 'claimed'
           ? 'You are already holding this; finish it with complete_claim.'
           : 'Claim it with claim_next.'
-      return `work: #${intent.id} ${intent.title}. ${action} ${next}`
+      return `work: #${intent.id} ${intent.title}. ${action} ${next}${this.#heldWords(board, intent, caller)}`
     }
     const now = ready()
     if (now) return describe(now)
@@ -2238,7 +2240,7 @@ export class Team {
       waiter.resolve(
         standDown
           ? `stand down — ${standDown}`
-          : `work: #${found!.id} ${found!.title}. ${action} Call await_work again with cycle: ${waiter.cycle + 1}.`,
+          : `work: #${found!.id} ${found!.title}. ${action} Call await_work again with cycle: ${waiter.cycle + 1}.${this.#heldWords(room, found!, peer)}`,
       )
     }
   }
@@ -2744,18 +2746,64 @@ export class Team {
        agent had to know to call it. Correctness that depends on remembering a
        tool name is correctness that will be got wrong, and the failure is
        silent — work built against a contract nobody read. */
-    const inherited = (Array.isArray(intent.dependsOn) ? intent.dependsOn : [])
-      .map((id) => board.intents.find((entry) => entry.id === id))
-      // What a card of an open blind round left is not the caller's to read yet (`#embargoed`).
-      .filter((entry): entry is Intent => Boolean(entry?.handoff) && !this.#embargoed(board, caller).has(entry!.id))
-      .map((entry) => `#${entry.id} — ${entry.title}\n${entry.handoff as string}`)
-    const carried =
-      inherited.length > 0
-        ? `\n\nWhat the work this depends on left for you:\n\n${inherited.join('\n\n')}`
-        : ''
+    const words = this.#handedDownWords(board, intent, caller)
+    const carried = words ? `\n\n${words}` : ''
     const preserved = board.intents.find((one) => one.id === intentId)?.claim?.resumed
       ? ' Your preserved work predates this claim and remains this card’s to commit.' : ''
     return `Claimed #${intentId} — ${intent.title}.${ownership}${preserved}${intent.detail ? `\n\n${intent.detail}` : ''}${carried}`
+  }
+
+  /**
+   * What the finished cards `card` depends on left, in the words a claim hands over, for `reader`; null when they left
+   * nothing it may read. A Flow claims a Seat's card for it, so the claim's own answer never reaches that Seat: its
+   * order and `await_work` carry these words too (sam-58: a person's revision request never reached the proposer it
+   * sent the plan back to, who said no feedback was reachable).
+   */
+  handedDownWords(room: string, card: number, reader: { readonly runtime: string; readonly sessionId: string }): string | null {
+    const board = this.#boards.get(room)
+    const intent = board?.intents.find((one) => one.id === card)
+    return board && intent ? this.#handedDownWords(board, intent, reader) : null
+  }
+
+  /**
+   * A card already claimed for its holder, as a Flow claims a Seat's, is never claimed again, so `await_work` hands
+   * over what a claim would have: nothing for a card still to be claimed, whose claim says it.
+   */
+  #heldWords(board: Board, intent: Intent, holder: { readonly runtime: string; readonly sessionId: string }): string {
+    if (intent.state !== 'claimed' || intent.claim?.runtime !== holder.runtime || intent.claim.sessionId !== holder.sessionId) return ''
+    const words = this.#handedDownWords(board, intent, holder)
+    return words ? `\n\n${words}` : ''
+  }
+
+  #handedDown(board: Board, intent: Intent, reader: { readonly runtime: string; readonly sessionId: string }): Intent[] {
+    // What a card of an open blind round left is not the reader's to read yet (`#embargoed`).
+    const hidden = this.#embargoed(board, reader)
+    return (Array.isArray(intent.dependsOn) ? intent.dependsOn : [])
+      .map((id) => board.intents.find((entry) => entry.id === id))
+      .filter((entry): entry is Intent => Boolean(entry?.handoff) && !hidden.has(entry!.id))
+  }
+
+  /**
+   * A person's words are marked as theirs, ahead of the rest, with what they were answering one step back, so a plan
+   * sent back for revision is revised from itself and from the request together.
+   */
+  #handedDownWords(board: Board, intent: Intent, reader: { readonly runtime: string; readonly sessionId: string }): string | null {
+    const person = (one: Intent): boolean => this.#flows?.personStep?.(board.id, one) === true
+    const theirs: string[] = []
+    const left: string[] = []
+    for (const one of this.#handedDown(board, intent, reader)) {
+      if (!person(one)) {
+        left.push(`#${one.id} — ${one.title}\n${one.handoff as string}`)
+        continue
+      }
+      const asked = one.outcome === 'revise' ? 'The person’s revision request' : `The person’s answer${one.outcome ? ` (${one.outcome})` : ''}`
+      theirs.push(`${asked} on #${one.id} — ${one.title}, in their own words. Act on every point of it:\n\n${one.handoff as string}`)
+      for (const answered of this.#handedDown(board, one, reader)) {
+        if (!person(answered)) theirs.push(`What the person was answering, #${answered.id} — ${answered.title}:\n\n${answered.handoff as string}`)
+      }
+    }
+    const words = [...theirs, ...(left.length > 0 ? [`What the work this depends on left for you:\n\n${left.join('\n\n')}`] : [])]
+    return words.length > 0 ? words.join('\n\n') : null
   }
 
   async conflicts(paths: readonly string[], scope: TeamCallScope): Promise<string> {

@@ -186,7 +186,7 @@ const CUSTOMIZETABS_CATALOG_VARIANTS = ['chips'] as const
 const CUSTOMIZETABS_CATALOG_SIZES = ['sm'] as const
 const CUSTOMIZETABS_CATALOG_STATES = ['selected', 'unselected'] as const
 const BUTTON_CATALOG_VARIANTS = ['default', 'outline', 'secondary', 'ghost', 'floating', 'danger', 'destructive', 'link', 'row', 'navigation', 'choice', 'quiet', 'muted', 'warning', 'reveal', 'subtle', 'primary', 'action'] as const
-const BUTTON_CATALOG_SIZES = ['default', 'wrap', 'xs', 'sm', 'control', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'log-row', 'pattern', 'chip', 'inline', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'] as const
+const BUTTON_CATALOG_SIZES = ['default', 'wrap', 'xs', 'sm', 'control', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'fold', 'log-row', 'pattern', 'chip', 'inline', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'] as const
 const BUTTON_CATALOG_STATES = ['default', 'hover', 'focus-visible', 'disabled'] as const
 const INPUT_CATALOG_VARIANTS = ['default', 'quiet', 'bare', 'filled', 'chrome', 'code'] as const
 const INPUT_CATALOG_MEASURE = ['auto', 'name', 'path'] as const
@@ -810,7 +810,7 @@ const FaceBoard = () => (
 const NOTICE_NOW = 30 * 60_000
 const NOTICE_CARD: NoticeMessage[] = [
   { id: 'update', tone: 'info', title: 'Relaunch to update', body: 'HarnessDesk 0.2.5 and one runtime update are ready.', action: { label: 'Relaunch', onSelect: () => {}, shortcut: '⌘R' } },
-  { id: 'offer', title: 'Skills and servers to share', body: 'Your other runtimes have some this machine could use. Nothing is copied until you confirm.', action: { label: 'Review in Library', onSelect: () => {} } },
+  { id: 'offer', title: 'Skills and servers to share', body: 'Your other runtimes have some this machine could use. Nothing is copied until you confirm.', action: { label: 'Review in Customize', onSelect: () => {} } },
 ]
 const NOTICE_STRIP: NoticeMessage[] = [
   { id: 'pace', tone: 'warning', title: 'Alpha can continue.', body: 'Continue when ready.', action: { label: 'Continue with Alpha', onSelect: () => {} } },

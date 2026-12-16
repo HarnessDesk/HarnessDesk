@@ -190,12 +190,12 @@ test('folders told while the turn that was to carry the last were being lost are
 })
 
 const started = (over: Partial<Parameters<typeof stateFromStartResponse>[0]> = {}) => stateFromStartResponse({
-  cwd: '/w', runtimeWorkspaceRoots: ['/w'], model: 'gpt-5.5', modelProvider: 'openai', serviceTier: null,
+  cwd: '/w', runtimeWorkspaceRoots: ['/w'], model: 'gpt-6.2-sol', modelProvider: 'openai', serviceTier: null,
   approvalPolicy: 'on-request', approvalsReviewer: 'user',
   sandbox: { type: 'workspaceWrite', writableRoots: ['/w/extra'], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: true },
   activePermissionProfile: null, reasoningEffort: null, ...over,
 })
-const single = { models: [{ id: 'gpt-5.5', multiAgentVersion: null }] } as unknown as Pick<Catalog, 'models'>
+const single = { models: [{ id: 'gpt-6.2-sol', multiAgentVersion: null }] } as unknown as Pick<Catalog, 'models'>
 
 test('only a list that waits for a turn says so outright: no other reason a list is asked for does, and a reading of the sandbox says nothing of waiting', () => {
   assert.equal(writeRootsReadback(started(), single, true).queued, true)

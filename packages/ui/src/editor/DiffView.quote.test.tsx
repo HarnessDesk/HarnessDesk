@@ -133,6 +133,7 @@ describe('the visible way in to a line note (blind test round 2, G4)', () => {
     const hinted = [...container.querySelectorAll<HTMLElement>('tr[data-note-hint]')]
     expect(hinted).toHaveLength(1)
     expect(hinted[0]!.querySelector('button[aria-label^="Add a note"]')?.getAttribute('aria-label')).toBe('Add a note on line 2')
+    expect(hinted[0]!.querySelector('button[aria-label^="Add a note"] svg.lucide-sticky-note')).not.toBeNull()
     // Only where a note can be kept.
     draw()
     expect(container.querySelector('tr[data-note-hint]')).toBeNull()

@@ -205,7 +205,7 @@ const ToolPaneBar = ({
         ? 'h-(--hd-control-h)'
         : variant === 'address'
         ? 'h-10'
-        : variant === 'tools'
+        : variant === 'tools' || variant === 'annotate'
           ? 'min-h-9 flex-wrap gap-y-1 py-px'
           : 'h-9'
   return React.createElement(as, {
@@ -215,6 +215,7 @@ const ToolPaneBar = ({
     className: cn(
       'flex shrink-0 items-center',
       height,
+      variant === 'annotate' && '[&>[data-annotation-hint]]:hidden @[36rem]/browser:[&>[data-annotation-hint]]:block',
       variant === 'terminal'
         ? 'gap-2 pr-2 pl-[max(var(--hd-space-2-5),var(--titlebar-inset,0px))] text-sm text-(--hd-secondary-foreground) select-none'
         : 'gap-1 border-b border-(--hd-border) bg-(--hd-card) px-2',
@@ -362,8 +363,9 @@ const ToolPaneDocumentTab = ({ className, ...props }: React.ComponentProps<'span
   <span
     data-slot="tool-pane-document-tab"
     className={cn(
-      'flex h-(--hd-control-h) shrink-0 cursor-pointer items-center gap-1.5 rounded-(--hd-radius-sm) py-0 pr-2 pl-2 text-base leading-(--hd-line) whitespace-nowrap text-(--hd-secondary-foreground)',
+      'flex h-(--hd-control-h) min-w-24 shrink cursor-pointer items-center gap-1.5 rounded-(--hd-radius-sm) py-0 pr-2 pl-2 text-base leading-(--hd-line) whitespace-nowrap text-(--hd-secondary-foreground)',
       'hover:bg-(--hd-hover) hover:text-(--hd-foreground)',
+      'data-[clipped]:pointer-events-none data-[clipped]:opacity-0 [&>svg]:shrink-0 [&>[data-slot=chip]]:min-w-0 [&>[data-slot=chip]]:shrink',
       'data-[active]:bg-(--hd-muted) data-[active]:text-(--hd-foreground) data-[active]:shadow-[inset_0_0_0_1px_var(--hd-border)]',
       // A tab in a strip the person orders draws its move the way every sortable item does.
       sortableItemClass('horizontal'),
@@ -390,7 +392,7 @@ const ToolPaneTabViewport = React.forwardRef<
       data-slot="tool-pane-tab-viewport"
       {...(edges.start ? { 'data-more-start': '' } : {})}
       {...(edges.end ? { 'data-more-end': '' } : {})}
-      className={cn('flex min-w-0 flex-initial items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
+      className={cn('flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
       style={{ ...style, maskImage }}
       {...props}
     />

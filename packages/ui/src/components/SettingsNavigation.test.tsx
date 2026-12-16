@@ -34,6 +34,7 @@ test('Back and search use the preference groups; selection stays controlled', as
   filter('mute')
   expect(row('Notifications')).not.toBeNull()
   expect(row('General')).toBeNull()
+  expect(container.textContent).toContain('The filter hides the open page.')
   act(() => row('Notifications')!.click())
   expect(select).toHaveBeenCalledWith('notifications')
   expect(row('Notifications')?.getAttribute('aria-current')).toBeNull()
@@ -81,7 +82,7 @@ test('only the Runtimes group names its own destination and each destination has
   expect(new Set(iconTypes).size).toBe(entries.length)
 })
 
-test('the reused window rail keyboard handler leaves search editing alone', async () => {
+test('the rail and search keys navigate without changing the search text', async () => {
   const select = vi.fn(), back = vi.fn()
   await renderNavigation(<StoreProvider store={previewStore()}>
     <SettingsNavigation section="general" onSection={select} onBack={back} />
@@ -100,8 +101,15 @@ test('the reused window rail keyboard handler leaves search editing alone', asyn
   const search = container.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!
   search.focus()
   key(search, 'ArrowDown')
-  expect(document.activeElement).toBe(search)
+  expect(document.activeElement).toBe(row('Account'))
   expect(select).toHaveBeenCalledOnce()
+  filter('appearance')
+  key(search, 'ArrowDown')
+  expect(document.activeElement).toBe(row('Appearance'))
+  search.focus()
+  key(search, 'Enter')
+  expect(select).toHaveBeenCalledTimes(2)
+  expect(select).toHaveBeenLastCalledWith('appearance')
 })
 
 

@@ -15,6 +15,7 @@ import {
   CommandPaletteEmpty,
   CommandPaletteFooter,
   CommandPaletteKeyHint,
+  MiddleTruncate,
 } from '../design'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -70,12 +71,12 @@ import { RuntimeMark } from './BrandIcons'
 import { summonable } from '../panels/views'
 import { showTerminal, terminalShown, toggleTerminal } from './TerminalToggle'
 import { workFolderGone } from '../lib/terminal-scope'
-import { chordOf, SHORTCUTS } from '../lib/shortcuts'
+import { chordParts, SHORTCUTS } from '../lib/shortcuts'
 import type { Section } from './Settings'
 import { useProjectList } from './SessionTree'
 import { hasEveryWord, meaningfulWords } from '../lib/search-words'
 
-const TERMINAL_CHORD = chordOf(SHORTCUTS.find(one => one.action === 'toggle-terminal')!)
+const TERMINAL_CHORD = chordParts(SHORTCUTS.find(one => one.action === 'toggle-terminal')!).map(key => key === '⌃' ? 'Ctrl' : key).join(' + ')
 
 /**
  * Every settings page ⌘K can open, by the name on its nav row, except the
@@ -142,8 +143,7 @@ export interface PaletteHost {
 
 type PaletteFilter = 'All' | 'Sessions' | 'Projects' | 'Teams' | 'Agents' | 'Files' | 'Commands'
 type EntryFilter = Exclude<PaletteFilter, 'All'>
-const PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Commands']
-const FILES_PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Files', 'Commands']
+const PALETTE_FILTERS: readonly PaletteFilter[] = ['All', 'Sessions', 'Projects', 'Teams', 'Agents', 'Files', 'Commands']
 
 interface Entry {
   readonly id: string
@@ -157,6 +157,8 @@ interface Entry {
   readonly where?: string
   readonly disabled?: string
   readonly hint?: string
+  readonly shortcut?: string
+  readonly related?: boolean
   /** Transcript match ranking remains useful when a title hit suppresses its duplicate snippet. */
   readonly contentMatch?: boolean
   /** A line from the content where the query matched, for inline display. */
@@ -204,7 +206,7 @@ const GROUP_HEADER: Partial<Record<string, string>> = {
   Messages: 'Messages to the agent',
 }
 
-const score = (query: string, label: string, extra: string): number => {
+const score = (query: string, label: string, extra: string, fuzzy: boolean): number => {
   if (!query) return 1
   const needle = query.toLowerCase()
   const inLabel = label.toLowerCase().indexOf(needle)
@@ -214,6 +216,7 @@ const score = (query: string, label: string, extra: string): number => {
   if (inExtra >= 0) return 30
   const words = meaningfulWords(needle)
   if (words.length > 1 && hasEveryWord(`${label} ${extra}`, words)) return 25
+  if (!fuzzy) return 0
   const haystack = label.toLowerCase()
   let at = 0
   let last = -2
@@ -226,6 +229,19 @@ const score = (query: string, label: string, extra: string): number => {
     at = found + 1
   }
   return pairs > 0 ? 5 + pairs : 0
+}
+
+const highlightLabel = (text: string, spans: readonly HighlightSpan[], offset = 0) => {
+  const visible = spans.filter(span => span.end > offset && span.start < offset + text.length)
+  if (!visible.length) return text
+  let end = 0
+  const marked = visible.map(span => {
+    const before = text.slice(end, Math.max(0, span.start - offset))
+    const match = text.slice(Math.max(0, span.start - offset), span.end - offset)
+    end = span.end - offset
+    return <span key={span.start}>{before}<Text as="b" role="subject" weight="semibold">{match}</Text></span>
+  })
+  return <>{marked}{text.slice(end)}</>
 }
 
 /**
@@ -508,7 +524,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
              showing it is "Hide Terminal", so the palette is a way to put it away as well as a way in. */
           label: definition.kind === 'terminal' && terminalOn ? 'Hide Terminal'
             : `Show ${definition.kind === 'room' ? 'Teams' : definition.kind === 'trajectory' ? 'Details' : definition.label}`,
-          hint: definition.kind === 'changes' ? '⇧⌘D' : definition.kind === 'terminal' ? TERMINAL_CHORD : undefined,
+          shortcut: definition.kind === 'changes' ? '⇧⌘D' : definition.kind === 'terminal' ? TERMINAL_CHORD : undefined,
           /* The view's own sentence, so "tokens" still finds Trajectory, and its command word,
              so "history" finds the Repository the agent's /history command was taking (mara-48). */
           keywords: [definition.hint, definition.command].filter(Boolean).join(' '),
@@ -806,7 +822,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       group: 'Files',
       label: file.relativePath,
       hint: file.kind === 'directory' ? 'folder' : undefined,
-      icon: <FileIcon size={14} />,
+      icon: file.kind === 'directory' ? <FolderIcon size={14} /> : <FileIcon size={14} />,
       run: () => {
         close()
         store.openFile(file.path)
@@ -819,7 +835,8 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       group: command.toAgent ? 'Messages' : 'Commands',
       filter: 'Commands',
       label: `/${command.name}`,
-      hint: command.description,
+      hint: command.name === 'history' ? undefined : command.description,
+      ...(command.name === 'history' ? { title: 'Commits, branches, and working tree.' } : {}),
       ...(command.toAgent ? { title: `Puts /${command.name} in the message box, to send to the agent.` } : {}),
       icon: <SlashIcon size={14} />,
       run: () => {
@@ -853,34 +870,29 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     const scored = candidates
       .map((entry) => ({
         entry,
-        score: score(needle, entry.label, `${entry.keywords ?? ''} ${entry.hint ?? ''} ${entry.title ?? ''}`)
+        labelMatches: entry.labelMatches ?? highlightAll(needle, entry.label),
+        score: score(needle, entry.label, `${entry.keywords ?? ''} ${entry.hint ?? ''} ${entry.group === 'Messages' ? '' : entry.title ?? ''}`, entry.group !== 'Messages')
           + (entry.matchLine || entry.contentMatch ? 20 : 0),
       }))
       .filter((item) => item.score > 0)
-      /* An agent's slash command is a message to the agent, not something the app does, so for a
-         word it comes after everything of the app's own that the word finds: "History" led with
-         /history and "Terminal" with /terminal, and Enter put a message in the box instead of
-         opening the view (mara-48, kenji-55). A query that starts with "/" is asking for one. */
-      .sort((a, b) => agentTier(a.entry, needle) - agentTier(b.entry, needle) || b.score - a.score)
+      .sort((a, b) => Number(b.labelMatches.length > 0) - Number(a.labelMatches.length > 0)
+        || agentTier(a.entry, needle) - agentTier(b.entry, needle) || b.score - a.score)
       .slice(0, 40)
 
     // Group results by group so headers are contiguous and never repeated,
     // ordering groups by their best-matching entry.
-    const groupOrder: Entry['group'][] = []
-    const byGroup = new Map<Entry['group'], Entry[]>()
+    const matchedGroups = new Set(scored.filter(item => item.labelMatches.length).map(item => item.entry.group))
+    const byGroup = new Map<string, Entry[]>()
     for (const item of scored) {
-      const g = item.entry.group
+      const related = item.labelMatches.length === 0 && matchedGroups.has(item.entry.group)
+      const g = `${item.labelMatches.length > 0}:${item.entry.group}`
+      const entry = { ...item.entry, labelMatches: item.labelMatches, related }
       const list = byGroup.get(g)
-      if (list) {
-        list.push(item.entry)
-      } else {
-        groupOrder.push(g)
-        byGroup.set(g, [item.entry])
-      }
+      if (list) list.push(entry)
+      else byGroup.set(g, [entry])
     }
-    return groupOrder.flatMap((g) => byGroup.get(g) ?? [])
+    return [...byGroup.values()].flat()
   }, [entries, filter, query])
-  const visibleFilters = files.length > 0 || filter === 'Files' ? FILES_PALETTE_FILTERS : PALETTE_FILTERS
 
   // A fresh query starts back at the top, and the highlight then locks to
   // whichever entry leads that first paint: results that arrive later may
@@ -923,16 +935,16 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
   }
 
   const selectFilter = (value: string): void => {
-    const next = visibleFilters.find((candidate) => candidate === value)
+    const next = PALETTE_FILTERS.find((candidate) => candidate === value)
     if (!next) return
     setFilter(next)
     setActiveId(null)
   }
 
   const moveFilter = (delta: number): void => {
-    const current = visibleFilters.indexOf(filter)
-    const next = (current + delta + visibleFilters.length) % visibleFilters.length
-    selectFilter(visibleFilters[next]!)
+    const current = PALETTE_FILTERS.indexOf(filter)
+    const next = (current + delta + PALETTE_FILTERS.length) % PALETTE_FILTERS.length
+    selectFilter(PALETTE_FILTERS[next]!)
   }
 
   const run = (index: number): void => {
@@ -940,7 +952,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
     if (entry && !entry.disabled) entry.run()
   }
 
-  let lastGroup: Entry['group'] | null = null
+  let lastGroup: string | null = null
 
   return (
     <DialogRoot open onOpenChange={(open) => { if (!open) host.close() }}>
@@ -987,7 +999,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         <CommandPaletteControls>
           <Tabs value={filter} onValueChange={selectFilter}>
             <TabsList aria-label="Search type" variant="line">
-              {visibleFilters.map((value) => (
+              {PALETTE_FILTERS.map((value) => (
                 <TabsTrigger key={value} value={value} data-palette-tab={value}>{value}</TabsTrigger>
               ))}
             </TabsList>
@@ -1016,9 +1028,11 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         <CommandPaletteResults ref={list} role="listbox" aria-label={`${filter} results`}>
           {shown.length === 0 && <CommandPaletteEmpty>Nothing matches “{query}”.</CommandPaletteEmpty>}
           {shown.map((entry, index) => {
-            const header = entry.group !== lastGroup ? GROUP_HEADER[entry.group] ?? entry.group : null
+            const groupName = GROUP_HEADER[entry.group] ?? entry.group
+            const group = entry.related ? `Related ${groupName.toLowerCase()}` : groupName
+            const header = group !== lastGroup ? group : null
             const session = entry.group === 'Sessions' || entry.group === 'Recents'
-            lastGroup = entry.group
+            lastGroup = group
             return (
               <div key={entry.id}>
                 {header && <PopoverGroupLabel inset={false}>{header}</PopoverGroupLabel>}
@@ -1032,18 +1046,10 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   title={entry.disabled ?? entry.title ?? entry.where}
                   disabled={Boolean(entry.disabled)}
                   aria-disabled={entry.disabled ? true : undefined}
-                  label={entry.labelMatches?.length ? (
-                    <>
-                      {entry.labelMatches.map((span, matchIndex) => (
-                        <span key={matchIndex}>
-                          {entry.label.slice(matchIndex === 0 ? 0 : entry.labelMatches![matchIndex - 1]!.end, span.start)}
-                          <Text as="b" role="meta" ink="primary" weight="semibold">{entry.label.slice(span.start, span.end)}</Text>
-                        </span>
-                      ))}
-                      {entry.label.slice(entry.labelMatches.at(-1)!.end)}
-                    </>
-                  ) : entry.label}
+                  label={entry.group === 'Messages' ? <MiddleTruncate at="word" renderPart={(part, offset) => highlightLabel(part, entry.labelMatches ?? [], offset)}>{entry.label}</MiddleTruncate>
+                    : highlightLabel(entry.label, entry.labelMatches ?? [])}
                   meta={entry.hint}
+                  shortcut={entry.shortcut}
                   metaInk={session ? 'secondary' : 'muted'}
                   match={entry.matchLine && (
                     <>

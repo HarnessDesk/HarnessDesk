@@ -43,6 +43,17 @@ describe('what waits on you, after a conversation changed agents', () => {
     expect(nextNeedingYou(order, new Map(order.map(one => [one, 'unread'])), open)).toBe(String(key('other')))
   })
 
+  it('does not jump to a failed background task because the last reply ended in a question', () => {
+    const second = row('second')
+    const live = { ...second, turns: [{ status: 'completed', items: [{ type: 'assistantMessage', text: 'Anything else?' }] }] } as unknown as Session
+    const snapshot = linked(row('first'), second, {
+      sessions: new Map([[key('second'), live]]),
+      tasks: new Map([[key('second'), [{ id: 'check', kind: 'command', label: 'Check files', state: 'failed', stoppable: false }]]]),
+    })
+    expect(of(snapshot)).toBeUndefined()
+    expect(of({ ...snapshot, queues: new Map([[key('second'), { status: 'paused', messages: [] }]]) })).toBe('needs-you')
+  })
+
   it('skips a quiet newest segment even if its previous turn is unread', () => {
     const first = row('first'), second = row('second', { quietSince: 12, lastCompletedAt: 9, lastOpenedAt: 8 })
     const order = [String(key('first'))]

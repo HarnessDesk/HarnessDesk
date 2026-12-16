@@ -72,7 +72,7 @@ export const ShapeFilters = ({
   value: ShapeFilter
   onChange: (next: ShapeFilter) => void
 }) => (
-  <ToggleGroup type="single" aria-label="Filter accounts by shape" value={value}
+  <ToggleGroup type="single" wrap aria-label="Filter accounts by shape" value={value}
     onValueChange={next => { if (next) onChange(next as ShapeFilter) }}>
     {[{value:'all',label:`All · ${counts.all}`},...SHAPE_FILTER_ORDER.filter(shape=>counts[shape]>0).map(shape=>({value:shape,label:`${SHAPE_CHIP_LABEL[shape]} · ${counts[shape]}`}))].map(item =>
       <ToggleGroupItem key={item.value} value={item.value}>{item.label}</ToggleGroupItem>)}

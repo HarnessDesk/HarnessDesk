@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ruleTitleWords } from '@harnessdesk/protocol'
 import { personMergeDestination } from './person-answer'
 
 const tip = (name: string, current = false) => ({ name, sha: 'a'.repeat(40), current, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false })
@@ -15,4 +16,9 @@ describe('personMergeDestination', () => {
   it('has nothing to offer when no base branch is here', () => {
     expect(personMergeDestination(refs('feature', ['feature']), 'feature')).toBeNull()
   })
+})
+
+it('reads a title that names the merge branch before there is one to name', () => {
+  expect(ruleTitleWords('Merge the reviewed change into {{merge.into}}')).toBe('Merge the reviewed change into the base branch')
+  expect(ruleTitleWords('Answer the reviews')).toBe('Answer the reviews')
 })

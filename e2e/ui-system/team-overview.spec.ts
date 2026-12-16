@@ -3,6 +3,18 @@ import { COLLECT, textReasons, USER } from '../../script/shots/audit.mjs'
 import { closeTeamDetails, selectTeamPage, teamSeats } from './team-frame-actions'
 
 for (const theme of ['light', 'dark'] as const) {
+  test(`Wrap and Full record share the Work action edge in ${theme}`, async ({ page }) => {
+    await page.goto(`/preview.html?team-overview&isolate&team-overview-wrap&theme=${theme}`)
+    const frame = page.locator('#team-overview-live-unchecked')
+    await closeTeamDetails(frame)
+    const wrap = frame.getByRole('button', { name: 'Wrap', exact: true })
+    const record = frame.getByRole('button', { name: 'Full record', exact: true })
+    await expect(wrap).toBeVisible()
+    await expect(record).toBeVisible()
+    const [left, right] = [(await wrap.boundingBox())!, (await record.boundingBox())!]
+    expect(left.x + left.width).toBeCloseTo(right.x + right.width, 0)
+  })
+
   test(`general Team Overview gallery passes the whole-document text audit in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/preview.html?team-overview&isolate&theme=${theme}`)

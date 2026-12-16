@@ -6,6 +6,19 @@ import { useStore } from '../state/context'
 
 const runtimeLabel = (runtime: string) => runtime.replace(/^iOS-([\d-]+)$/, (_, version: string) => `iOS ${version.replaceAll('-', '.')}`)
 
+/**
+ * What happens to a request that names no device, as the host decides it
+ * (`IosEngine.booted`): the default when one is chosen; without one, the
+ * booted simulator if exactly one is, and otherwise the request is refused
+ * until it names a device. The count varies, so the line says it.
+ */
+export const defaultSimulatorWords = (chosen: boolean, booted: number): string => {
+  const lead = 'Used when an agent leaves the device unspecified.'
+  if (chosen) return lead
+  if (booted > 1) return `${lead} With no default and ${booted} simulators booted, such a request is refused until it names one.`
+  return `${lead} With no default, the one booted simulator is used; with none or several booted, the request is refused until it names one.`
+}
+
 export const SimulatorSettingsSection = () => {
   const store = useStore()
   const [state, setState] = useState<SimulatorState | null>(null)
@@ -27,6 +40,7 @@ export const SimulatorSettingsSection = () => {
   const devices = state?.devices ?? []
   const defaultDevice = state?.defaultDevice ?? null
   const defaultMissing = defaultDevice !== null && !devices.some(device => device.udid === defaultDevice)
+  const booted = devices.filter(device => device.state === 'Booted').length
   const busy = pending !== null
   const chooseDefault = (udid: string | null) => void run('default', async () => {
     const saved = await store.setDefaultSimulator(udid)
@@ -51,10 +65,10 @@ export const SimulatorSettingsSection = () => {
     {state && (state.setup.available || defaultDevice) && <div>
       <SectionHead name="Devices" level="label" />
       <Rows>
-        <Row title="Default simulator" desc="Used when an agent leaves the device unspecified." control={
+        <Row title="Default simulator" desc={defaultSimulatorWords(defaultDevice !== null, booted)} control={
           <NativeSelect aria-label="Default simulator" value={defaultDevice ?? ''} disabled={busy || (!devices.length && !defaultDevice)}
             onChange={event => chooseDefault(event.target.value || null)}>
-            <option value="">Use the only booted device</option>
+            <option value="">No default</option>
             {defaultMissing && <option value={defaultDevice} disabled>Saved device unavailable</option>}
             {devices.map(device => <option key={device.udid} value={device.udid}>{sanitizeText(device.name)} · {sanitizeText(runtimeLabel(device.runtime))}</option>)}
           </NativeSelect>}

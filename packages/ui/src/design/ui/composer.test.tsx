@@ -17,6 +17,15 @@ it('offers a bare floating dock while preserving the ordinary floating gradient'
   expect(docks[1]!.className).toContain('linear-gradient')
 })
 
+it('fades only over the floating dock’s own top inset, so the strip above the composer never lets the transcript show through', () => {
+  act(() => root.render(<ComposerDock floating />))
+  const dock = container.querySelector('[data-slot="composer-dock"]')!
+  // Opaque where the inset ends: the jobs strip's caption sits on solid ground, not a quarter-way fade.
+  expect(dock.className).toContain('pt-(--hd-space-4)')
+  expect(dock.className).toContain('var(--hd-background,var(--hd-card))_var(--hd-space-4))')
+  expect(dock.className).not.toContain('_26%')
+})
+
 beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)

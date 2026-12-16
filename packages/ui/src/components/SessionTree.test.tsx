@@ -835,6 +835,20 @@ it('expands all conversations and folds them again', () => {
   expect(tree.querySelectorAll('[data-region="session-row"]')).toHaveLength(5)
 })
 
+it('keeps running and waiting conversations visible ahead of the overflow', () => {
+  const running = Array.from({ length: 5 }, (_, index) => summary({ id: `session-running-${index}`, updatedAt: index + 1, status: { type: 'active' } }))
+  const waiting = summary({ id: 'session-waiting-for-approval', updatedAt: 1 })
+  const finished = Array.from({ length: 5 }, (_, index) => summary({ id: `session-finished-${index}`, updatedAt: index + 10 }))
+  const { container: tree, update } = treeWith([], [...finished, ...running, waiting])
+  update({ approvals: [{ key: sessionKey(waiting.runtime, waiting.id), approval: {
+    id: approvalId('pending-command'), sessionId: waiting.id, requestedAt: 1, type: 'command', command: 'echo ready', cwd: '/repo', actions: [], options: [],
+  } }] })
+  const visible = [...tree.querySelectorAll<HTMLElement>('[data-region="session-row"]')].map(row => row.dataset.sessionKey)
+  expect(visible).toEqual(expect.arrayContaining([...running, waiting].map(row => sessionKey(row.runtime, row.id))))
+  expect(visible).toHaveLength(6)
+  expect([...tree.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Show more')?.title).toBe('5 more conversations')
+})
+
 it('windows a project after expanding past 50 rows', () => {
   const sessions = Array.from({ length: 70 }, (_, index) => summary({ id: `session-${index + 1}`, updatedAt: index + 1 }))
   const { container: tree } = treeWith([], sessions)
@@ -2794,18 +2808,60 @@ it('caps projects at five rows, toggles the whole list and keeps selection in th
   expect(tree.querySelectorAll('[data-slot="sidebar-menu-button"][tabindex="0"]')).toHaveLength(1)
 })
 
-it('marks Show more while a conversation folded under it is quiet', () => {
-  const sessions = Array.from({ length: 7 }, (_, index) => summary({ id: `fold-${index}`, updatedAt: 7 - index, ...(index === 6 ? { status: { type: 'active' as const }, quietSince: 1 } : {}) }))
-  const { container: tree, update } = treeWith([], sessions)
+it('updates the folded row and its mark together when only the index reports activity', () => {
+  const older = summary({ id: 'older', updatedAt: 1 })
+  const recent = Array.from({ length: 5 }, (_, index) => summary({ id: `newer-${index}`, updatedAt: 10 - index }))
+  const { container: tree, update } = treeWith([], [...recent, older])
+  const mark = () => tree.querySelector('[data-region="session-row"] [data-left-mark]')?.getAttribute('aria-label')
+  const running = { ...older, status: { type: 'active' as const } }
+  update({ history: [...recent, running] })
+  expect(mark()).toBe('Working')
+  update({ history: [...recent, { ...running, quietSince: 1 }] })
+  expect(mark()).toBe('Quiet')
+  update({ history: [...recent, running] })
+  expect(mark()).toBe('Working')
+})
+
+it('keeps a quiet row beside a background failure, and shows the failure once the run stops', () => {
+  const quiet = summary({ id: 'quiet-run', status: { type: 'active' }, quietSince: 1 })
+  const failed = summary({ ...quiet, id: 'failed-run' })
+  const key = sessionKey(failed.runtime, failed.id)
+  const { container: tree, update } = treeWith([], [quiet, failed])
+  const row = (one: SessionSummary) => [...tree.querySelectorAll<HTMLElement>('[data-session-key]')].find(node => node.dataset.sessionKey === sessionKey(one.runtime, one.id))!
+  const mark = (one: SessionSummary) => row(one).querySelector('[data-left-mark]')?.getAttribute('aria-label')
+  const tasks = new Map([[key, [{ id: 'check', label: 'Check files', kind: 'command' as const, state: 'failed' as const, stoppable: false }]]])
+  update({ tasks })
+  // While the conversation still runs it says so; the failure is in its title.
+  expect(mark(failed)).toBe('Working')
+  expect(row(failed).querySelector('button')?.title).toContain('Background task failed')
+  expect(mark(quiet)).toBe('Quiet')
+  update({ history: [quiet, { ...failed, status: { type: 'idle' } }], tasks })
+  expect(mark(failed)).toBe('Background task failed')
+  update({ history: [quiet, failed], tasks })
+  update({ approvals: [{ key, approval: {
+    id: approvalId('pending'), sessionId: failed.id, requestedAt: 1, type: 'command', command: 'echo ready', cwd: '/repo', actions: [], options: [],
+  } }] })
+  expect(mark(failed)).toBe('Waiting for your approval')
+  update({ approvals: [], tasks: new Map() })
+  expect(mark(failed)).toBe('Quiet')
+})
+
+it('keeps a running quiet row visible and counts only quiet conversations actually folded under Show more', () => {
+  const recent = Array.from({ length: 5 }, (_, index) => summary({ id: `recent-${index}`, updatedAt: 10 - index }))
+  const active = summary({ id: 'active-quiet', updatedAt: 2, status: { type: 'active' }, quietSince: 1 })
+  const unloaded = summary({ id: 'stored-quiet', updatedAt: 1, quietSince: 1 })
+  const { container: tree, update } = treeWith([], [...recent, active, unloaded])
   const marks = () => [...tree.querySelectorAll<HTMLElement>('[data-left-mark][aria-label="Quiet"]')]
   const toggle = (label: string) => [...tree.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === label)!
-  expect(marks().map(mark => mark.title)).toEqual(['1 quiet conversation'])
+  expect(toggle('Show more').title).toBe('2 more conversations\n1 quiet conversation')
+  expect(marks()[0]?.closest('[data-region="session-row"]')?.textContent).toContain('active-quiet')
+  expect(marks().map(mark => mark.title)).toEqual([expect.stringContaining('No activity'), '1 quiet conversation'])
   act(() => toggle('Show more').click())
-  expect(marks()).toHaveLength(1)
-  expect(marks()[0]!.closest('[data-region="session-row"]')?.textContent).toContain('fold-6')
+  expect(marks().map(mark => mark.closest('[data-region="session-row"]')?.textContent)).toEqual(['active-quiet', 'stored-quiet'])
   act(() => toggle('Show less').click())
-  update({ history: sessions.map(one => ({ ...one, quietSince: undefined })) })
-  expect(marks()).toHaveLength(0)
+  update({ history: [...recent, active, { ...unloaded, quietSince: undefined }] })
+  expect(marks()).toHaveLength(1)
+  expect(marks()[0]?.closest('[data-region="session-row"]')?.textContent).toContain('active-quiet')
 })
 
 it('counts Teams in the five-row project cap and keeps pinned conversations uncapped', () => {
@@ -3600,6 +3656,21 @@ it('says a row waits for an approval, in words a screen reader hears', () => {
   const row = container.querySelector('[data-region="session-row"] [data-left-row]')!
   expect(row.querySelector('[data-left-mark]')?.getAttribute('aria-label')).toBe('Waiting for your approval')
   expect(row.querySelector('button')!.title).toContain('Waiting for your approval. Open it to allow or decline.')
+})
+
+it('distinguishes a failed background task from a pending approval', () => {
+  const one = summary({ id: 'build', status: { type: 'idle' } })
+  const key = sessionKey(one.runtime, one.id)
+  const live = { ...one, turns: [{ id: 'reply', status: 'completed', items: [
+    { id: 'answer', type: 'assistantMessage', text: 'The report is ready. Anything else?' },
+  ] }] } as unknown as Session
+  const { update } = treeWith([], [one], [live])
+  update({ tasks: new Map([[key, [{ id: 'check', label: 'Check the build', kind: 'command', state: 'failed', stoppable: false }]]]) })
+  const mark = () => container.querySelector('[data-region="session-row"] [data-left-mark]')
+  expect(mark()?.getAttribute('aria-label')).toBe('Background task failed')
+  expect(mark()?.getAttribute('title')).toContain('Background task failed')
+  update({ approvals: [{ key, approval: {} }] as unknown as AppSnapshot['approvals'] })
+  expect(mark()?.getAttribute('aria-label')).toBe('Waiting for your approval')
 })
 
 it('offers Mark as unread only on a conversation that finished a turn and is not already new', async () => {

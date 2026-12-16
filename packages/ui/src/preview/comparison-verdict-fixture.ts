@@ -7,13 +7,15 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import { encodeComparisonMerge } from '../lib/comparison-merge'
 import { gitRefs } from './git-fixture'
 
-export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'stopped' | 'combined'
+export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
 /** Recorded synthetic Run facts drive the real Team pane, chips, Run door and shared attempt dialog. */
 export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppStore => {
   const base = sideBySideStore({ noGoal: true, waiting: scene === 'approval', browsers: scene === 'combined' })
   const snapshot = base.getSnapshot()
   const input = shapeFixture('comparison')
-  const picked = ['picked', 'approval', 'long-reason', 'merged', 'stopped', 'combined', 'person-merged'].includes(scene)
+  const picked = ['picked', 'approval', 'long-reason', 'merged', 'chosen', 'stopped', 'combined', 'person-merged'].includes(scene)
+  // `chosen`: attempts that answered in words and changed no file, so the pick merged nothing (sam-54).
+  const settledMerge = scene === 'merged' || scene === 'chosen'
   const person = scene === 'person' || scene === 'person-merged' || scene === 'review-again'
   const seatIds = ['seat-1', 'seat-2', 'seat-5']
   const members = SIDE_BY_SIDE_MEMBERS.slice(0, 3).map((member, i): SeatRecord => ({
@@ -26,7 +28,7 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   }
   if (run.document.format === 'agents') run.document = {...run.document, flow:{...run.document.flow, roles:run.document.flow.roles.map(role => role.id === 'merge' && role.kind === 'person' ? {...role, outcomes:['merged']} : role)}}
   if (scene === 'stopped') { run.state = 'stopped'; run.endedAt = Date.now(); run.end = { kind: 'stopped', by: 'person' } }
-  if (scene === 'merged') { run.state = 'settled'; run.endedAt = Date.now(); run.end = { kind: 'complete' }; run.rounds = run.rounds.map(round => ({ ...round, state: 'closed' })) }
+  if (settledMerge) { run.state = 'settled'; run.endedAt = Date.now(); run.end = { kind: 'complete' }; run.rounds = run.rounds.map(round => ({ ...round, state: 'closed' })) }
   if (person && run.document.format === 'agents') run.document = { ...run.document, flow: { ...run.document.flow,
     roles: run.document.flow.roles.map(role => role.id === 'judge' ? { id: 'judge', kind: 'person', outcomes: scene === 'person-merged' ? ['merged'] : scene === 'review-again' ? ['merged', 'dropped'] : ['picked'], review: true } : role),
     rules: scene === 'person-merged' ? [] : [{ id: 'after-judge', on: 'judge', when: { every: ['picked'], evidence: [{ review: 'picked' }] }, then: { role: 'merge', title: 'Merge the picked change' } }],
@@ -40,16 +42,16 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
     ...(card.id === 5 ? { state: picked ? 'done' as const : 'open' as const, outcome: picked ? 'picked' : null, note: picked ? 'Attempt A keeps retries inside the client and passes the checks.' : null } : {}),
     ...(card.id === 5 && scene === 'person-merged' ? { outcome: 'merged', note: null } : {}),
     ...(card.id === 5 && scene === 'long-reason' ? { note: `Attempt A keeps ${'the retries and ordering inside the client, '.repeat(24)}preserves the original request and passes the checks.` } : {}),
-    ...(card.id === 6 && scene === 'merged' ? { state: 'done' as const, outcome: 'merged', handoff:encodeComparisonMerge({version:1, run:run.id, card:1, revision:'a'.repeat(40), commit:'c'.repeat(40), branch:'main', at:run.endedAt!}) } : {}),
+    ...(card.id === 6 && settledMerge ? { state: 'done' as const, outcome: 'merged', handoff:encodeComparisonMerge({version:1, run:run.id, card:1, revision:'a'.repeat(40), commit:(scene === 'chosen' ? 'a' : 'c').repeat(40), branch:'main', at:run.endedAt!}) } : {}),
     ...(scene === 'no-pass' && card.role === 'verify' ? { outcome: 'fail' } : {}),
   }))
-  const evidence = { ...input.evidence!, room: PREVIEW_ROOM, cards: input.evidence!.cards.filter(card => picked || card.card !== 5).map(card => ({ ...card, facts: card.facts.map(view => {
+  const evidence = { ...input.evidence!, room: PREVIEW_ROOM, cards: input.evidence!.cards.filter(card => picked || card.card !== 5).map(card => ({ ...card, facts: card.facts.filter(view => scene !== 'chosen' || view.record.fact.kind !== 'diff').map(view => {
     if (scene === 'person-merged' && card.card === 5 && view.record.fact.kind === 'review') return { ...view, record: { ...view.record, fact: { ...view.record.fact, verdict: 'merged' } } }
     if (scene === 'no-pass' && view.record.fact.kind === 'check') return { ...view, record: { ...view.record, fact: { ...view.record.fact, exit: 1 } } }
     return view
   }) })) }
   const team = { ...snapshot.teams.get(PREVIEW_ROOM)!, channel: [], nicknames: Object.fromEntries(SIDE_BY_SIDE_KEYS.map((key, i) => [key, SIDE_BY_SIDE_MEMBERS[i]!.nickname])), name: 'Compare the retry changes', members: SIDE_BY_SIDE_KEYS.slice(0, person ? 2 : 3), intents: cards }
-  const goal: GoalView = { ...PREVIEW_GOAL, activity: scene === 'merged' || scene === 'person-merged' ? 'ready-to-wrap' : scene === 'stopped' ? 'working' : PREVIEW_GOAL.activity,
+  const goal: GoalView = { ...PREVIEW_GOAL, activity: settledMerge || scene === 'person-merged' ? 'ready-to-wrap' : scene === 'stopped' ? 'working' : PREVIEW_GOAL.activity,
     goal: { ...PREVIEW_GOAL.goal, root:'/workspace/demo-client', id: PREVIEW_ROOM, sentence: team.name, origin: { kind: 'flow', run: run.id } }, reservation: { run: run.id }, board: team, members: person ? members.slice(0, 2) : members }
   const sessions = new Map([...snapshot.sessions].map(([key, session]) => [key, { ...session, status: { type: 'idle' as const } }]))
   const own = previewStore({ ...snapshot, sessions, teams: new Map([[PREVIEW_ROOM, team]]), goals: new Map([[PREVIEW_ROOM, goal]]),

@@ -491,8 +491,11 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   /* A refusal can carry words where the approval offers one: the same deny
      the Escape key gives, then the reason as the person's next message. */
   const denyOption = approval && (approval.type === 'command' || approval.type === 'fileChange' || approval.type === 'permission')
-    ? options.find(option => option.intent === 'deny')
+    ? options.find(option => option.intent === 'deny' && option.wantsReason) ?? options.find(option => option.intent === 'deny')
     : undefined
+  /* A choice that promises a say ("No, and tell me what to do differently") asks for it before it answers: sent at
+     once it ended the turn with nothing told (UX round 12-15, sam-78). With the field open it sends what is typed. */
+  const asksReason = denyOption?.wantsReason === true
 
   const submitReason = useCallback(async () => {
     if (!approval || !key || !denyOption || !request) return
@@ -524,9 +527,15 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     })
   }, [approval, key, denyOption, reason, choose, store, request])
 
+  const pick = useCallback((option: ApprovalOption) => {
+    if (!asksReason || option !== denyOption) choose(option)
+    else if (reasoning) void submitReason()
+    else setReasoning(true)
+  }, [asksReason, denyOption, choose, reasoning, submitReason])
+
   const keyActions = useMemo(
-    () => actionOptions.map((option, index) => ({ shortcut: index + 1, onSelect: () => choose(option) })),
-    [actionOptions, choose],
+    () => actionOptions.map((option, index) => ({ shortcut: index + 1, onSelect: () => pick(option) })),
+    [actionOptions, pick],
   )
   useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, docked, keyActions,
     () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny) choose(deny) }, typedThrough,
@@ -546,10 +555,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     icon: INTENT_ICON[option.intent],
     shortcut: actionOptions.indexOf(option) + 1,
     placement: placementOf(option),
-    tone: option.intent === 'deny' ? 'destructive' : 'default',
     disabled: isQuestion && (submitting || (option.intent !== 'cancel' && sendBlocked)),
-    onSelect: () => choose(option),
-  }, ...(option === denyOption && !reasoning ? [{
+    onSelect: () => pick(option),
+  }, ...(option === denyOption && !reasoning && !asksReason ? [{
     id: 'deny-with-reason',
     label: 'Deny with a reason…',
     description: 'Deny, and tell the agent why in your next message',
@@ -573,7 +581,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
           ref={reasonField}
           data-slot="approval-deny-reason"
           aria-label="Why you are denying this"
-          placeholder="Why not?"
+          placeholder={asksReason ? 'What should it do instead?' : 'Why not?'}
           maxLength={TYPED_ANSWER_MAX}
           spellCheck
           value={reason}

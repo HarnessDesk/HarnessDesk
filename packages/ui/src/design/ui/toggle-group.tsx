@@ -58,7 +58,7 @@ const ToggleGroupContext = createContext<VariantProps<typeof toggleVariants> & {
 })
 
 type ToggleGroupProps = Omit<ToggleGroupPrimitive.Props<string>, 'value' | 'defaultValue' | 'onValueChange' | 'multiple'> &
-  VariantProps<typeof toggleVariants> &
+  VariantProps<typeof toggleVariants> & { wrap?: boolean } &
   (
     | {
         type: 'single'
@@ -78,6 +78,7 @@ const ToggleGroup = ({
   className,
   variant,
   size,
+  wrap,
   children,
   type,
   value,
@@ -93,6 +94,7 @@ const ToggleGroup = ({
     className={cn(
       'group/toggle-group flex w-fit items-center rounded-md data-[variant=outline]:shadow-xs',
       variant === 'chips' && 'gap-1',
+      wrap && 'flex-wrap justify-end',
       className,
     )}
     multiple={type === 'multiple'}

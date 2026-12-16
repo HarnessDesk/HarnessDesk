@@ -7,6 +7,8 @@ export type CodeBlockProps = {
   command?: string
   output?: string
   exitCode?: number | null
+  /** Let an opened report scroll with its surrounding document. */
+  unfolded?: boolean
   copyLabel?: string
   /** A failed copy, for the caller to announce. */
   onCopyError?: () => void
@@ -19,6 +21,7 @@ export const CodeBlock = ({
   command,
   output,
   exitCode,
+  unfolded = false,
   copyLabel = 'Copy this command',
   onCopyError,
   className,
@@ -36,7 +39,7 @@ export const CodeBlock = ({
       )}
       {command !== undefined && <CopyButton text={command} label={copyLabel} onError={onCopyError} className={styles.copy} />}
       {hasBody && (
-        <pre data-slot="code-block-body" className={styles.body}>
+        <pre data-slot="code-block-body" className={styles.body} data-unfolded={unfolded || undefined}>
           {output}
           {children}
         </pre>

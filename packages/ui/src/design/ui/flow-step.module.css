@@ -14,9 +14,34 @@
 .ring[data-state="waiting"]::before {
   box-shadow: 0 0 var(--hd-space-8) color-mix(in srgb, var(--hd-warning) 18%, transparent);
 }
-.route [data-slot="chip"][data-variant="outline"][data-emphasis] {
+.routeLabel {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--hd-space-1);
+  /* A reading width, not a chip's: a condition is a phrase and wraps once. */
+  max-width: 20em; /* desk: route labels were chips capped at one 240px line and cut mid-word; a phrase now takes two lines at a reading width */
+  /* One line keeps a small chip's 18px plate. */
+  padding: var(--hd-space-px) var(--hd-space-1-5);
+  border-radius: var(--hd-chip-radius-sm);
+  font-size: var(--hd-text-xs);
+  line-height: var(--hd-line-xs);
+  text-align: center;
+  pointer-events: auto; /* the .word carrier lets the canvas through; the label itself answers hover with its whole text */
+}
+.routeLabel[data-travelled] {
   background: var(--hd-card);
   color: var(--hd-accent);
+  box-shadow: inset 0 0 0 var(--hd-border-width) currentcolor;
+}
+.routeIcon {
+  flex: none;
+  display: inline-flex;
+  height: var(--hd-line-xs);
+  align-items: center;
+}
+.routeWords {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .baton {
   position: absolute;

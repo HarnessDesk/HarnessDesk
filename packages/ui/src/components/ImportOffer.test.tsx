@@ -135,7 +135,7 @@ it('routes to the Library and never asks again — following the signpost answer
     reviewed += 1
   })
   const review = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'Review in Library',
+    (button) => button.textContent === 'Review in Customize',
   )
   act(() => review?.click())
   expect(reviewed).toBe(1)

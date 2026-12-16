@@ -76,3 +76,73 @@ test('a press just outside the right seam\'s rule still resizes the pane', async
   await expect.poll(async () => (await panel.boundingBox())!.width).toBe(before + 40)
   expect(await page.evaluate(() => getSelection()?.toString() ?? '')).toBe('')
 })
+
+/** The tab row wraps its controls, and a strip wider than the pane used to
+ * drop the settings button alone onto a second line. */
+test('the browser settings button stays on the tabs\' own row however many tabs are open', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&theme=light')
+  await page.locator('[data-work-tool="browser"]').click()
+  const panel = page.locator('[data-frame-region="right"]')
+  const settings = panel.getByRole('button', { name: 'Browser settings' })
+  const add = panel.getByRole('button', { name: 'New tab', exact: true })
+  for (let count = 0; count < 4; count += 1) {
+    const [more, plus, pane] = [(await settings.boundingBox())!, (await add.boundingBox())!, (await panel.boundingBox())!]
+    expect(Math.abs(more.y + more.height / 2 - plus.y - plus.height / 2), `${count} tabs added: one row`).toBeLessThanOrEqual(1)
+    expect(more.x + more.width, `${count} tabs added: inside the pane`).toBeLessThanOrEqual(pane.x + pane.width)
+    await add.click()
+  }
+})
+
+test('overflowing browser tabs stay readable and the new tab target stays put', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&theme=light')
+  await page.locator('[data-work-tool="browser"]').click()
+  const panel = page.locator('[data-frame-region="right"]')
+  const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
+  const add = panel.getByRole('button', { name: 'New tab', exact: true })
+  const anchor = (await add.boundingBox())!
+  for (let count = 2; count <= 7; count += 1) {
+    await page.mouse.click(anchor.x + anchor.width / 2, anchor.y + anchor.height / 2)
+    await expect(strip.getByRole('tab')).toHaveCount(count)
+    expect((await add.boundingBox())!.x).toBeCloseTo(anchor.x, 0)
+    await expect.poll(() => strip.evaluate(viewport => {
+      const { left, right } = viewport.getBoundingClientRect()
+      const visible = [...viewport.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .filter(tab => getComputedStyle(tab).opacity !== '0')
+        .map(tab => tab.getBoundingClientRect())
+      return visible.length > 0 && visible.every(tab => tab.left >= left - 1 && tab.right <= right + 1 && tab.width >= 72)
+    })).toBe(true)
+  }
+  const first = strip.getByRole('tab').first()
+  await first.focus()
+  await expect.poll(() => first.evaluate(tab => {
+    const box = tab.getBoundingClientRect()
+    const viewport = tab.parentElement!.getBoundingClientRect()
+    return box.left >= viewport.left - 1 && box.right <= viewport.right + 1 && getComputedStyle(tab).opacity === '1'
+  })).toBe(true)
+})
+
+test('browser settings names device fit independently of page zoom', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.harnessdesk = {
+      platform: 'fixture', openExternal: () => {}, setTitle: () => {}, onShortcut: () => () => {},
+      browserReady: () => {},
+    }
+  })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/preview.html?frame-wall=conversation&theme=light')
+  await page.locator('[data-work-tool="browser"]').click()
+  const panel = page.locator('[data-frame-region="right"]')
+  const address = panel.getByRole('textbox', { name: 'Address', exact: true })
+  await address.fill(new URL('/design.html', page.url()).href)
+  await address.press('Enter')
+  await panel.getByRole('button', { name: 'Size: Responsive', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: /^Desktop\b/ }).click()
+  const guest = panel.locator('webview:visible')
+  await expect.poll(() => guest.evaluate(node => Math.round(node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth * 100))).toBeLessThan(100)
+  const fit = await guest.evaluate(node => Math.round(node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth * 100))
+  await panel.getByRole('button', { name: 'Browser settings' }).click()
+  await expect(page.getByRole('menuitem', { name: /Actual size/ })).toContainText('100%')
+  await expect(page.getByText(`Device preview fits at ${fit}%.`, { exact: true })).toBeVisible()
+})

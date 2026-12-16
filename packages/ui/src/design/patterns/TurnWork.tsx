@@ -2,6 +2,7 @@ import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
+import { MiddleTruncate } from '../ui/key-value'
 import { revealMotion } from '../ui/motion'
 import { Text } from './Settings'
 
@@ -27,6 +28,8 @@ const TurnWorkHeader = ({
     data-slot="turn-work-header"
     {...(trouble ? { 'data-trouble': '' } : {})}
     quietHover
+    bordered={false}
+    textEdge="start"
     className={className}
     {...props}
   />
@@ -45,8 +48,10 @@ type TurnWorkState = 'done' | 'running' | 'trouble'
 const TurnWorkHeaderLabel = ({
   state = 'done',
   className,
+  middleTruncate = false,
+  children,
   ...props
-}: React.ComponentProps<typeof Text> & { state?: TurnWorkState }) => (
+}: React.ComponentProps<typeof Text> & { state?: TurnWorkState; middleTruncate?: boolean }) => (
   <Text
     as="span"
     role="muted"
@@ -56,9 +61,11 @@ const TurnWorkHeaderLabel = ({
     // Done keeps the row's own ink rather than `muted`'s secondary tier —
     // the row is the record once the clock stops.
     ink={state === 'done' ? 'primary' : undefined}
-    className={cn('shrink-0', className)}
+    className={cn(middleTruncate ? 'min-w-0' : 'shrink-0', className)}
     {...props}
-  />
+  >
+    {middleTruncate && typeof children === 'string' ? <MiddleTruncate title={props.title}>{children}</MiddleTruncate> : children}
+  </Text>
 )
 
 /**
@@ -118,7 +125,7 @@ const TurnWorkLive = ({
     className,
   )
   const words = settled ? (
-    <span data-slot="turn-work-live-words" className="inline-flex items-center gap-(--hd-space-1-5)">
+    <span data-slot="turn-work-live-words" className="inline-flex items-center gap-(--hd-space-1-5) text-(--hd-secondary-foreground)">
       {children}
     </span>
   ) : (

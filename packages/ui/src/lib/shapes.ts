@@ -67,6 +67,19 @@ export const emptyShapePolicy = (name = 'Your own shape'): FlowPolicy => ({
 })
 
 /**
+ * The display name a saved Flow file declares on its own top-level `name:`
+ * line, read only to title the page while the host has not parsed it yet —
+ * never a second grammar: the parsed policy's own name replaces it the
+ * moment the dry run answers.
+ */
+export const sourceFlowName = (source: string): string | null => {
+  const line = /^name:[ \t]*(.+?)[ \t]*$/m.exec(source)?.[1]
+  if (!line) return null
+  const unquoted = /^(["'])(.*)\1$/.exec(line)?.[2] ?? line
+  return unquoted.trim() || null
+}
+
+/**
  * Renaming a role updates every place that names it, together: the decision
  * "Renaming a role shows the affected seed/rules and updates references
  * together in the draft." Reordering never calls this — only an actual id
@@ -223,4 +236,41 @@ export const boundInputValues = (policy: FlowPolicy): ReadonlyMap<string, ShapeB
     }
   }
   return bound
+}
+
+/** One card a step is handed: where it comes from, its title, and the instruction it carries. */
+export interface StepAsk {
+  /** `null` for the seed card, which starts the Flow; otherwise the step whose round opens this one. */
+  readonly after: string | null
+  readonly title: string
+  readonly detail: string | null
+}
+
+/** A card title's `{{input}}` placeholders, read as the input's own label — the words a person typed it under. */
+export const readTemplate = (policy: FlowPolicy, text: string): string =>
+  text.replace(/\{\{\s*([\w-]+)\s*\}\}/g, (_match, id: string) => policy.inputs.find((input) => input.id === id)?.label ?? id)
+
+/**
+ * What a step is asked to do: the seed card when the Flow starts with it, and
+ * the card every rule that opens it hands over, in rule order. Read from the
+ * policy itself, so it says exactly what the engine will put on the board.
+ */
+export const stepAsks = (policy: FlowPolicy, roleId: string): readonly StepAsk[] => [
+  ...(policy.seed.role === roleId ? [{ after: null, title: readTemplate(policy, policy.seed.title), detail: policy.seed.detail ? readTemplate(policy, policy.seed.detail) : null }] : []),
+  ...policy.rules.filter((rule) => rule.then.role === roleId).map((rule) => ({
+    after: rule.on, title: readTemplate(policy, rule.then.title), detail: rule.then.detail ? readTemplate(policy, rule.then.detail) : null,
+  })),
+]
+
+/**
+ * One line saying what a step does, for the step list: who or what does it,
+ * and the first card it is handed. A check names its command; a person step
+ * the outcomes it may report.
+ */
+export const stepSummary = (policy: FlowPolicy, role: FlowPolicyRole, agentNames: (id: string) => string): string => {
+  const first = stepAsks(policy, role.id)[0]?.title
+  if (role.kind === 'check') return role.check.run.trim() ? `Runs ${role.check.run.trim()}` : 'No command yet'
+  if (role.kind === 'person') return [first, role.outcomes.length ? `reports ${role.outcomes.join(', ')}` : null].filter(Boolean).join(' · ') || 'Your decision'
+  const who = role.uses.map(agentNames).join(', ')
+  return [who || null, first].filter(Boolean).join(' · ') || 'No Agent chosen yet'
 }

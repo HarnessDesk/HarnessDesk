@@ -142,7 +142,7 @@ export const FirstRunWelcome = ({
   ]
 
   return (
-    <ConversationEmptyState height={height} data-first-run="welcome">
+    <ConversationEmptyState height={height} placement="start" data-first-run="welcome">
       <ConversationEmptySection spacing="loose">
         <ConversationEmptySection>
           <Text as="h2" role="page">Welcome to HarnessDesk</Text>
@@ -151,10 +151,10 @@ export const FirstRunWelcome = ({
         {/* The folder comes first and is the page's one primary action: with a
             runtime ready it is the only choice left before a first send. */}
         {ready && (folder ? (
-          <Text as="p" role="meta" align="center">
-            Working in <Text as="span" role="row">{folder}</Text>{' · '}
+          <InlineParts wrap={false} actionHeight>
+            <Text as="span" role="meta" truncate title={folder}>Working in <Text as="span" role="row">{folder}</Text></Text>
             <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
-          </Text>
+          </InlineParts>
         ) : (
           <Button type="button" variant="default" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
         ))}

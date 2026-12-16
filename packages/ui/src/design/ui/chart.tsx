@@ -629,6 +629,8 @@ export interface DayBucket {
   readonly unknown?: boolean
   /** Unknown-day wording for tooltip and accessible text; defaults to "No record yet". Ignored for known buckets. */
   readonly unknownLabel?: string
+  /** Qualifies an available value, for example when it is a known subtotal. */
+  readonly qualifier?: string
 }
 
 /**
@@ -730,6 +732,12 @@ const DayColumns = ({
   const shown = active !== null && active >= 0 && active < buckets.length ? buckets[active] : null
   const at = buckets.length > 1 && active !== null ? (active + 0.5) / buckets.length : 0.5
   const previousShown = active !== null ? (ghost?.[active] ?? null) : null
+  const bucketText = (bucket: DayBucket): string => {
+    const reading = bucket.unknown ? bucket.unknownLabel ?? 'No record yet'
+      : bucket.qualifier ? `${format(bucket.total)} · ${bucket.qualifier}`
+        : signedLine || bucket.total > 0 ? format(bucket.total) : emptyLabel
+    return `${bucket.label}: ${reading}`
+  }
 
   // Line geometry — a run of contiguous known indices at a time, so an
   // "unknown" island breaks the path rather than being bridged by a straight
@@ -1044,7 +1052,7 @@ const DayColumns = ({
               {shown.unknown ? (
                 <div className="text-(--hd-muted-foreground)">{shown.unknownLabel ?? 'No record yet'}</div>
               ) : shown.total <= 0 && !signedLine ? (
-                <div className="text-(--hd-muted-foreground)">{emptyLabel}</div>
+                shown.qualifier ? null : <div className="text-(--hd-muted-foreground)">{emptyLabel}</div>
               ) : (
                 <>
                   {series.map((entry, index) => {
@@ -1059,7 +1067,7 @@ const DayColumns = ({
                       />
                     )
                   })}
-                  {series.length > 1 && (
+                  {series.length > 1 && !shown.qualifier && (
                     <ChartTipRow
                       divider
                       label="Total"
@@ -1067,6 +1075,9 @@ const DayColumns = ({
                     />
                   )}
                 </>
+              )}
+              {!shown.unknown && shown.qualifier && (
+                <ChartTipRow divider={shown.total > 0} label={shown.qualifier} value={format(shown.total)} />
               )}
               {/* The comparison the header figure already claims, repeated here so
                   a reader who stopped to look at one day gets the same "against
@@ -1086,13 +1097,13 @@ const DayColumns = ({
 
       <span aria-live="polite" className="sr-only">
         {shown
-          ? `${shown.label}: ${shown.unknown ? shown.unknownLabel ?? 'No record yet' : signedLine || shown.total > 0 ? format(shown.total) : emptyLabel}`
+          ? bucketText(shown)
           : ''}
       </span>
       <ul className="sr-only">
         {buckets.map((bucket, index) => (
           <li key={index}>
-            {`${bucket.label}: ${bucket.unknown ? bucket.unknownLabel ?? 'No record yet' : signedLine || bucket.total > 0 ? format(bucket.total) : emptyLabel}`}
+            {bucketText(bucket)}
           </li>
         ))}
       </ul>

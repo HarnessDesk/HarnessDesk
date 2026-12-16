@@ -104,6 +104,6 @@ export const needsYouAnswers = (scene: NeedsYouScene, refusal: string | null = n
       ? [{ choiceId: 'once', message: 'The approval was already answered.' }]
       : [],
     respond: async () => {},
-    openBoard: () => {},
+    pickAttempt: () => {},
   }
 }

@@ -22,7 +22,7 @@ const folder = (t: TestContext, prefix: string): string => {
 test('Codex with its own configuration untouched serves OpenAI’s models', async (t) => {
   const home = folder(t, 'codex-provider-home-')
   assert.equal(await codexProvider(home, {}), 'openai')
-  writeFileSync(join(home, 'config.toml'), 'model = "gpt-5.5"\nmodel_provider = "openai"\n[mcp_servers.docs]\ncommand = "docs"\n')
+  writeFileSync(join(home, 'config.toml'), 'model = "gpt-6.2-sol"\nmodel_provider = "openai"\n[mcp_servers.docs]\ncommand = "docs"\n')
   assert.equal(await codexProvider(home, {}), 'openai', 'naming OpenAI itself is no override')
 })
 
@@ -52,7 +52,7 @@ test('a profile or provider table nothing selects is defined but never in force,
   // inactive local/ollama-style profile and a matching provider table, while
   // the session that actually runs stays on the plain, unselected root config.
   writeFileSync(join(home, 'config.toml'), [
-    'model = "gpt-5.5"',
+    'model = "gpt-6.2-sol"',
     '[profiles.ollama-launch]',
     'model_provider = "ollama-launch"',
     'openai_base_url = "http://localhost:11434/v1"',
@@ -151,7 +151,7 @@ test('a quoted header’s own spacing, and an escaped quoted key, no longer hide
 test('a multi-line array next to a plain OpenAI profile is read past, not refused', async (t) => {
   const home = folder(t, 'codex-provider-home-')
   writeFileSync(join(home, 'config.toml'), [
-    'model = "gpt-5.5"',
+    'model = "gpt-6.2-sol"',
     '[mcp_servers.docs]',
     'command = "docs"',
     'args = [',
@@ -182,7 +182,7 @@ test('a multi-line array next to a plain OpenAI profile is read past, not refuse
 test('an array of inline tables on one line is read past like the same array across lines', async (t) => {
   const home = folder(t, 'codex-provider-home-')
   writeFileSync(join(home, 'config.toml'), [
-    'model = "gpt-5.5"',
+    'model = "gpt-6.2-sol"',
     '[desktop]',
     'worktree-repository-preferences = [{ hostId = "local", commonDir = "/work/acme/.git", root = "/work/acme", preference = "worktree" }]',
   ].join('\n'))
@@ -337,7 +337,7 @@ test('an oversized project config is unknown, and never read whole', async (t) =
 test('a project config reached through a linked folder is unknown, even a harmless one', async (t) => {
   const home = folder(t, 'codex-provider-home-')
   const elsewhere = folder(t, 'codex-provider-elsewhere-')
-  writeFileSync(join(elsewhere, 'config.toml'), 'model = "gpt-5.5"\n')
+  writeFileSync(join(elsewhere, 'config.toml'), 'model = "gpt-6.2-sol"\n')
   const project = folder(t, 'codex-provider-hostile-')
   symlinkSync(elsewhere, join(project, '.codex'))
   assert.equal(await promptly(() => codexProvider(home, {}, project)), null)
@@ -357,7 +357,7 @@ test('Codex’s own home config linked to a device is unknown, and not read', as
  * whole configuration unknown, which left the judge unseatable on a real desk.
  */
 test('a `{` inside one whole quoted string is text, not an inline table', async (t) => {
-  const plain = 'model = "gpt-5.5"\n[mcp_servers.repl.env]\n'
+  const plain = 'model = "gpt-6.2-sol"\n[mcp_servers.repl.env]\n'
   const kept: readonly string[] = [
     `SERVICES = '{"docs":{"url":"https://docs.example.com"}}'`,
     'SERVICES = "{\\"docs\\": 1}"',

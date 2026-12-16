@@ -56,6 +56,7 @@ import {
   Maximize2,
   MessageCircleQuestionMark,
   MessageSquare,
+  MessageSquareMore,
   MessageSquarePlus,
   Plus,
   RefreshCw,
@@ -116,7 +117,6 @@ import {
   LayoutPanelLeft,
   List,
   ListPlus,
-  CornerDownRight,
   FastForward,
   ListTodo,
   KeyRound,
@@ -281,7 +281,7 @@ export const QueueIcon = icon(ListPlus, 'QueueIcon')
 /** The person's own messages in a conversation, as a list to jump along. */
 export const OutlineIcon = icon(List, 'OutlineIcon')
 /** A message added to the turn that is running, not queued behind it. */
-export const SteerIcon = icon(CornerDownRight, 'SteerIcon')
+export const AddToTurnIcon = icon(MessageSquareMore, 'AddToTurnIcon')
 /** How fast a model is served — its faster, dearer lane. */
 export const SpeedIcon = icon(FastForward, 'SpeedIcon')
 /** Move a queued message earlier or later. Ordering, never navigation. */

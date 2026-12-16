@@ -1446,16 +1446,16 @@ test('beside a runtime this desk has, an id nothing could add is still its own r
   // A real desk always has a runtime added — Codex, by the wiring — so a
   // seating there reads offers for it, and the ids nothing could add are
   // answered beside them, not instead of them as on the empty desk above.
-  const seen = await rig('claude=opus-5, codex=gpt-5.5', { codex: { models: ['gpt-5.5'], signedOut: true } })
+  const seen = await rig('claude=opus-5, codex=gpt-6.2-sol', { codex: { models: ['gpt-6.2-sol'], signedOut: true } })
   const candidates: FlowSeat[] = [
     { runtime: 'claude', model: 'opus-5', thinking: false },
-    { runtime: 'codex', model: 'gpt-5.5', thinking: false },
+    { runtime: 'codex', model: 'gpt-6.2-sol', thinking: false },
   ]
   const { offers } = await readDesk(seen.ctx, candidates)
   assert.deepEqual(offers, [
     {
-      runtime: 'codex', models: ['gpt-5.5'], efforts: null,
-      modelEfforts: new Map([['gpt-5.5', []]]),
+      runtime: 'codex', models: ['gpt-6.2-sol'], efforts: null,
+      modelEfforts: new Map([['gpt-6.2-sol', []]]),
       signedIn: false, spent: false, spentModels: [], holds: [],
     },
     { runtime: 'claude', unknownRuntime: true, models: null, efforts: null, signedIn: false, spent: false },
@@ -1472,7 +1472,7 @@ test('beside a runtime this desk has, an id nothing could add is still its own r
         [
           'No seat could be opened for this Agent:',
           '  claude=opus-5 — claude is not a runtime on this desk, nor one it knows how to add',
-          '  codex=gpt-5.5 — codex is signed out',
+          '  codex=gpt-6.2-sol — codex is signed out',
         ].join('\n'),
       )
       return true
@@ -1523,13 +1523,13 @@ const withRegistry = async (listed: readonly (string | { readonly id: string; re
 
 test('an id only the public registry lists is one the desk could add, read from its cached copy — and never fetched', async () => {
   const { directory, fetched } = await withRegistry(['listed'])
-  const seen = await rig('listed=m1, praxis=m1, codex=gpt-5.5', { codex: { models: ['gpt-5.5'], signedOut: true } }, { directory })
+  const seen = await rig('listed=m1, praxis=m1, codex=gpt-6.2-sol', { codex: { models: ['gpt-6.2-sol'], signedOut: true } }, { directory })
   // Not an agent this desk knows how to run; only the registry's document names it.
   assert.equal(knownAgent('listed'), undefined)
   const candidates: FlowSeat[] = [
     { runtime: 'listed', model: 'm1', thinking: false },
     { runtime: 'praxis', model: 'm1', thinking: false },
-    { runtime: 'codex', model: 'gpt-5.5', thinking: false },
+    { runtime: 'codex', model: 'gpt-6.2-sol', thinking: false },
   ]
   const { offers } = await readDesk(seen.ctx, candidates)
   assert.deepEqual(fixesFor(candidates, offers), [
@@ -1546,7 +1546,7 @@ test('an id only the public registry lists is one the desk could add, read from 
           'No seat could be opened for this Agent:',
           '  listed=m1 — listed is not installed',
           '  praxis=m1 — praxis is not a runtime on this desk, nor one it knows how to add',
-          '  codex=gpt-5.5 — codex is signed out',
+          '  codex=gpt-6.2-sol — codex is signed out',
         ].join('\n'),
       )
       return true
@@ -1561,18 +1561,18 @@ test('an id only the public registry lists is one the desk could add, read from 
 
 test('with nothing cached from the registry, the agents the desk knows decide alone — and still nothing is fetched', async () => {
   const { directory, fetched } = await withRegistry(null)
-  const seen = await rig('listed=m1, devin=m1, codex=gpt-5.5', { codex: { models: ['gpt-5.5'] } }, { directory })
+  const seen = await rig('listed=m1, devin=m1, codex=gpt-6.2-sol', { codex: { models: ['gpt-6.2-sol'] } }, { directory })
   const candidates: FlowSeat[] = [
     { runtime: 'listed', model: 'm1', thinking: false },
     { runtime: 'devin', model: 'm1', thinking: false },
-    { runtime: 'codex', model: 'gpt-5.5', thinking: false },
+    { runtime: 'codex', model: 'gpt-6.2-sol', thinking: false },
   ]
   assert.deepEqual(fixesFor(candidates, (await readDesk(seen.ctx, candidates)).offers), [
     ['listed', { kind: 'unknownRuntime' }, { kind: 'seats' }],
     ['devin', { kind: 'notInstalled', added: false }, { kind: 'add', runtime: 'devin' }],
   ])
   await agentMethods['agent/seat'](seen.ctx, { id: 'reviewer', cwd: '/tmp/x' })
-  assert.deepEqual(seen.created, [{ runtime: 'codex', model: 'gpt-5.5', cwd: '/tmp/x' }])
+  assert.deepEqual(seen.created, [{ runtime: 'codex', model: 'gpt-6.2-sol', cwd: '/tmp/x' }])
   assert.deepEqual(fetched, [])
 })
 
@@ -2418,7 +2418,7 @@ for (const [order, how] of [
       FAKE_CODEX_EFFORT_SETTLES: 'high:low',
       FAKE_CODEX_SETTINGS_ORDER: order,
     })
-    await writeReviewer(harness.stateDir, 'codex=gpt-5.5/high')
+    await writeReviewer(harness.stateDir, 'codex=gpt-6.2-sol/high')
 
     await assert.rejects(client.call('agent/seat', { id: 'reviewer', cwd: work }), (error: Error) => {
       // Codex never refused an effort here — it opened and settled on `low`
@@ -2426,7 +2426,7 @@ for (const [order, how] of [
       // not "does not offer" (#1023).
       assert.equal(
         error.message,
-        'No seat could be opened for this Agent:\n' + "  codex=gpt-5.5/high — codex runs it at low effort, not high. (the conversation it opened may stay in codex's own history, which the desk cannot delete from; it is in codex's own archive)",
+        'No seat could be opened for this Agent:\n' + "  codex=gpt-6.2-sol/high — codex runs it at low effort, not high. (the conversation it opened may stay in codex's own history, which the desk cannot delete from; it is in codex's own archive)",
       )
       return true
     })
@@ -2441,18 +2441,18 @@ for (const [order, how] of [
       FAKE_CODEX_EFFORT_SETTLES: 'high:low',
       FAKE_CODEX_SETTINGS_ORDER: order,
     })
-    await writeReviewer(harness.stateDir, 'codex=gpt-5.5/high, codex=gpt-5.5/low')
+    await writeReviewer(harness.stateDir, 'codex=gpt-6.2-sol/high, codex=gpt-6.2-sol/low')
 
     await assert.rejects(client.call('agent/seat', { id: 'reviewer', cwd: work }), (error: Error) => {
       assert.equal(
         error.message,
         'No seat could be opened for this Agent:\n' +
-          "  codex=gpt-5.5/high — codex runs it at low effort, not high. (the conversation it opened may stay in codex's own history, which the desk cannot delete from; it is in codex's own archive)" +
+          "  codex=gpt-6.2-sol/high — codex runs it at low effort, not high. (the conversation it opened may stay in codex's own history, which the desk cannot delete from; it is in codex's own archive)" +
           ' One more candidate was not tried: the effort asked for is this seat\'s to fix, not a reason to try another agent.',
       )
       return true
     })
-    // The fallback (`codex=gpt-5.5/low`) never opened: the fake would have
+    // The fallback (`codex=gpt-6.2-sol/low`) never opened: the fake would have
     // minted a second thread for it, and none exists.
     assert.equal(harness.host.registry.get(runtimeId('codex'), sessionId('thread-e2e'))?.live ?? null, null, 'the one that opened was let go')
     assert.equal(harness.host.registry.get(runtimeId('codex'), sessionId('thread-e2e-2')), undefined, 'no second candidate was ever opened')
@@ -4034,7 +4034,7 @@ test('an Agent whose own list is the one in force is weighed once', async () => 
 
 test('over Codex: the brief opens as a notice too — Codex echoes it back as `userMessage` on its own wire, and the session still does not read it as one', async (t) => {
   const { harness, client, work } = await codexDesk(t, {})
-  await writeReviewer(harness.stateDir, 'codex=gpt-5.5/high')
+  await writeReviewer(harness.stateDir, 'codex=gpt-6.2-sol/high')
 
   const session = (await client.call('agent/seat', { id: 'reviewer', cwd: work })) as Session
   // `agent/seat` resolves once the brief's `turn/start` is answered — the
@@ -4073,7 +4073,7 @@ test('over Codex: the brief opens as a notice too — Codex echoes it back as `u
 
 test('over Codex: a coalesced turn/start answer and opening echo still record the brief as a notice', async (t) => {
   const { harness, client, work } = await codexDesk(t, { FAKE_CODEX_TURN_START_ORDER: 'one-chunk' })
-  await writeReviewer(harness.stateDir, 'codex=gpt-5.5/high')
+  await writeReviewer(harness.stateDir, 'codex=gpt-6.2-sol/high')
 
   const session = (await client.call('agent/seat', { id: 'reviewer', cwd: work })) as Session
   const read = (await client.call('session/read', {
@@ -4096,7 +4096,7 @@ test('over Codex: a fuller completion and a cold read cannot turn the recorded b
     FAKE_CODEX_FULLER_COMPLETION: '1',
     FAKE_CODEX_PERSIST_TURN: '1',
   })
-  await writeReviewer(stateDir, 'codex=gpt-5.5/high')
+  await writeReviewer(stateDir, 'codex=gpt-6.2-sol/high')
 
   const session = (await host.call('agent/seat', { id: 'reviewer', cwd: work })) as Session
   const record = host.registry.get(runtimeId('codex'), session.id)
@@ -4146,7 +4146,7 @@ test('over Codex: a fuller completion and a cold read cannot turn the recorded b
 
 test('over Codex: the normal turn after a silent order is speech and supplies the opening preview', async (t) => {
   const { harness, client, work, runtime } = await codexDesk(t, { FAKE_CODEX_TURN_START_ORDER: 'one-chunk' })
-  await writeReviewer(harness.stateDir, 'codex=gpt-5.5/high')
+  await writeReviewer(harness.stateDir, 'codex=gpt-6.2-sol/high')
 
   const session = (await client.call('agent/seat', { id: 'reviewer', cwd: work })) as Session
   await client.until(

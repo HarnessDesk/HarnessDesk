@@ -3,16 +3,22 @@ import { useState } from 'react'
 import type { SessionKey } from '@harnessdesk/protocol'
 
 import { ActionError, Button, Note, Row, Rows } from '../design'
-import { composeLineNotes, lineNotes, useLineNotes } from '../lib/line-notes'
+import { composeLineNotes, lineNotes, useLineNotes, useSendingLineNotes, type LineNote } from '../lib/line-notes'
 import { useStore } from '../state/context'
 import type { AppStore } from '../state/store'
 import { CrossIcon } from './Icons'
 
 /** Every note on a conversation's diff, as one message to its agent. Only what the agent took leaves the list. */
-export const sendLineNotes = async (store: AppStore, key: SessionKey): Promise<void> => {
-  const notes = lineNotes.of(key)
-  if (notes.length === 0) return
-  if (await store.queue([{ type: 'text', text: composeLineNotes(notes) }], key)) lineNotes.clear(key)
+const sendLineNotes = async (store: AppStore, key: SessionKey, inline?: Pick<LineNote, 'quoted' | 'note'>): Promise<void> => {
+  if (!lineNotes.beginSend(key)) return
+  let sent: readonly LineNote[] = []
+  try {
+    if (inline) lineNotes.add(key, inline.quoted, inline.note)
+    const notes = lineNotes.of(key)
+    if (notes.length > 0 && await store.queue([{ type: 'text', text: composeLineNotes(notes) }], key)) sent = notes
+  } finally {
+    lineNotes.finishSend(key, sent)
+  }
 }
 
 /**
@@ -24,14 +30,16 @@ export const sendLineNotes = async (store: AppStore, key: SessionKey): Promise<v
 export const useLineNoteTarget = (key: SessionKey | null): {
   readonly addNote?: (quoted: string, note: string) => void
   readonly sendNote?: (quoted: string, note: string) => void
+  readonly sendingNote?: boolean
 } => {
   const store = useStore()
+  const sendingNote = useSendingLineNotes(key)
   if (!key) return {}
   return {
+    sendingNote,
     addNote: (quoted, note) => lineNotes.add(key, quoted, note),
     sendNote: (quoted, note) => {
-      lineNotes.add(key, quoted, note)
-      void sendLineNotes(store, key).catch((error: unknown) =>
+      void sendLineNotes(store, key, { quoted, note }).catch((error: unknown) =>
         store.notice('error', error instanceof Error && error.message ? error.message : 'The notes could not be sent. They are kept on the diff.'))
     },
   }
@@ -46,35 +54,34 @@ export const useLineNoteTarget = (key: SessionKey | null): {
 export const LineNotes = ({ sessionKey }: { sessionKey: SessionKey | null }) => {
   const store = useStore()
   const notes = useLineNotes(sessionKey)
-  const [sending, setSending] = useState(false)
+  const sending = useSendingLineNotes(sessionKey)
   const [problem, setProblem] = useState<string | null>(null)
   if (!sessionKey || notes.length === 0) return null
   const send = async (): Promise<void> => {
-    setSending(true)
     setProblem(null)
     try {
       // Only what the agent took leaves the list; a refusal keeps every note.
       await sendLineNotes(store, sessionKey)
     } catch (error) {
       setProblem(error instanceof Error && error.message ? error.message : 'The notes could not be sent. They are kept here.')
-    } finally { setSending(false) }
+    }
   }
   return (
     <div data-slot="line-notes">
-      <Note action={<>
-        <Button variant="default" size="sm" disabled={sending} onClick={() => void send()}>
+      <Note {...(sending ? { role: 'status' } : { action: <>
+        <Button variant="default" size="sm" onClick={() => void send()}>
           {notes.length === 1 ? 'Send note to agent' : `Send ${notes.length} notes to agent`}
         </Button>
-        <Button variant="ghost" size="sm" disabled={sending} onClick={() => lineNotes.clear(sessionKey)}>Clear</Button>
-      </>}>
-        {notes.length === 1 ? '1 note on this diff' : `${notes.length} notes on this diff`}
+        <Button variant="ghost" size="sm" onClick={() => lineNotes.clear(sessionKey)}>Clear</Button>
+      </> })}>
+        {sending ? 'Sending…' : notes.length === 1 ? '1 note on this diff' : `${notes.length} notes on this diff`}
       </Note>
       {problem !== null && <ActionError>{problem}</ActionError>}
       <Rows>
         {notes.map(one => {
           const where = one.quoted.split('\n')[0]!
           return <Row key={one.id} density="compact" kind="record" title={where} desc={one.note} control={
-            <Button variant="ghost" size="icon-xs" aria-label={`Remove note on ${where}`} onClick={() => lineNotes.remove(sessionKey, one.id)}>
+            <Button variant="ghost" size="icon-xs" disabled={sending} aria-label={`Remove note on ${where}`} onClick={() => lineNotes.remove(sessionKey, one.id)}>
               <CrossIcon size={11} />
             </Button>} />
         })}

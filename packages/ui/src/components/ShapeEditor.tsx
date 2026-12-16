@@ -6,12 +6,13 @@ import type {
 
 import {
   ActionError, Banner, Chip, BoardMenuButton, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
-  Field, Input, Note, NoteList, Row, Rows, SectionHead, Tabs, TabsList, TabsTrigger, Textarea,
+  Field, Input, Note, NoteList, Row, RowChoice, Rows, SectionHead, Tabs, TabsList, TabsTrigger, Textarea,
   ConfirmDialog, FlowCanvasToolbar, FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent, MenuItem, ToolSection, ToolBody, ToolGroup, ToolProse, ToolBodyControls, ToolFold,
 } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { shortSha } from '../lib/evidence'
-import { boundInputIds, boundInputValues, defaultRole, defaultRule, emptyShapePolicy, renameRoleReferences, roleRemovable, uniqueId, withGraphPositions } from '../lib/shapes'
+import { boundInputIds, boundInputValues, defaultRole, defaultRule, emptyShapePolicy, renameRoleReferences, roleRemovable, sourceFlowName, stepAsks, stepSummary, uniqueId, withGraphPositions, ROLE_KIND_WORDS } from '../lib/shapes'
+import { agentName } from '../lib/agents'
 import { PlusIcon, MoveDownIcon, MoveUpIcon, TrashIcon, CopyIcon, PencilIcon, PanelRightIcon } from './Icons'
 import { FlowPreviewReport } from './FlowStart'
 import { ShapeGraph } from './ShapeGraph'
@@ -313,7 +314,7 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
       setPreviewPending(true)
       let rendered: { readonly source: string; readonly issues: readonly AuthoringIssue[] }
       try {
-        rendered = await store.renderShape(next)
+        rendered = await store.renderShape(next, previousSource)
       } catch (error) {
         // Settled on every exit from here, including a `mine` that no longer
         // matches `sequence` — which used to return before either this or
@@ -480,21 +481,41 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
   /** Which of `inputs` this shape's own layout fills from the resolved start target — head, base, a pull request — rather than from a person typing. */
   const bound = compiled?.format === 'agents' ? boundInputValues(compiled.flow) : new Map<string, never>()
 
+  /** A built-in Flow is never written: saving one makes your own copy, under its own name. */
+  const builtin = document?.target.kind === 'flow' && document.target.origin === 'builtin'
+  const copyName = policy ? `${policy.name} (copy)` : ''
   const saveOverlay = (!page || active) && showSave && policy && (
         <ShapeSave
           input={{
-            target: !duplicate && document?.target.kind === 'flow'
-              ? { kind: 'flow', origin: document.target.origin === 'builtin' ? 'user' : document.target.origin, id: document.target.id, root }
-              : { kind: 'flow', origin: 'project', id: uniqueId(duplicate ? `${policy.name}-copy` : policy.name, new Set(), 'shape'), root },
+            target: duplicate || builtin
+              ? { kind: 'flow', origin: builtin && !duplicate ? 'user' : 'project', id: uniqueId(copyName, new Set(), 'shape'), root }
+              : document?.target.kind === 'flow'
+                ? { kind: 'flow', origin: document.target.origin === 'builtin' ? 'user' : document.target.origin, id: document.target.id, root }
+                : { kind: 'flow', origin: 'project', id: uniqueId(policy.name, new Set(), 'shape'), root },
             expected: !duplicate && document?.target.kind === 'flow' && document.target.origin !== 'builtin' && document.exists ? document.digest : null,
             source,
           }}
-          onSaved={(result, target) => {
+          copy={duplicate || builtin ? {
+            name: copyName,
+            render: async (name) => {
+              const rendered = await store.renderShape({ ...policy, name }, sourceRef.current)
+              if (rendered.issues.length > 0) throw new Error(rendered.issues[0]!.text)
+              return rendered.source
+            },
+          } : undefined}
+          onSaved={(result, target, savedSource) => {
             setDuplicate(false)
             if (target.kind === 'flow') {
               setSavedFlowId(target.id)
               const mine = ++saveReadSequence.current
-              const appliedSource = source
+              const appliedSource = savedSource
+              // A copy's own name was rendered into what was written: the
+              // editor follows it, so its title and Saved both describe the file.
+              if (savedSource !== sourceRef.current) {
+                pendingPolicy.current = null
+                setSourceBoth(savedSource)
+                void runDryRun(savedSource)
+              }
               setDocument(undefined)
               setSaveReadPending(true)
               setSaveConflict(null)
@@ -550,6 +571,9 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
     const runs = matchingFlowRuns(policy, snapshot.flowExecutions.values()).filter(run => snapshot.goals.get(run.goal)?.goal.root === root)
     const legacy = compiled?.format === 'legacy' && compiled.flow.roles.length > 0
     const canWrite = previewCurrent && policy !== null && !stale && !previewPending && formIssues.length === 0
+    /** A saved Flow the host has not parsed yet: titled by its own name and marked as being read — never a blank New Flow that says Saved. */
+    const opening = document !== undefined && policy === null && !stale && !problem
+    const title = policy?.name ?? (document ? sourceFlowName(document.source) ?? 'Flow' : 'New Flow')
     const connect = ({ source: from, target }: { readonly source: string; readonly target: string }): void => {
       if (!policy) return
       const id = uniqueId(`${from}-to-${target}`, new Set(policy.rules.map(rule => rule.id)), 'rule')
@@ -558,7 +582,7 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
       void editPolicy({ ...policy, rules: [...policy.rules, defaultRule(id, from, target)] })
     }
     return <>
-      <ShapePageBar title={policy?.name ?? 'New Flow'} rail={rail} onRail={() => setRail(value => !value)}
+      <ShapePageBar title={title} rail={rail} onRail={() => setRail(value => !value)}
         onBack={onClose} onRename={() => { setName(policy?.name ?? ''); setRename(true) }}
         onDuplicate={() => { setDuplicate(true); setShowSave(true) }}
         onDelete={() => setDeleting(true)} canWrite={canWrite}
@@ -566,8 +590,8 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
       <FlowCanvasWorkspace onCloseRail={() => setRail(false)} toolbar={
           <FlowCanvasToolbar placement="bar" actions={<>
             <Button size="sm" variant="outline" disabled={!policy || previewPending} onClick={() => { setShowDryRun(true); void runDryRun(sourceRef.current) }}>{previewPending ? 'Checking…' : 'Dry run'}</Button>
-            <Chip size="sm" tone="neutral" title={document?.displayPath ?? 'Unsaved Flow'}>{saveReadPending ? 'Reading…' : saveConflict ? 'Needs review' : !document ? 'Unsaved' : document.source !== source ? 'Modified' : 'Saved'}</Chip>
-            <Button size="sm" variant="outline" disabled={!canWrite || saveReadPending || saveConflict !== null} onClick={() => setShowSave(true)}>Save…</Button>
+            <Chip size="sm" tone="neutral" title={document?.displayPath ?? 'Unsaved Flow'}>{saveReadPending || opening ? 'Reading…' : saveConflict ? 'Needs review' : !document ? 'Unsaved' : document.source !== source ? 'Modified' : builtin ? 'Built in' : 'Saved'}</Chip>
+            <Button size="sm" variant="outline" disabled={!canWrite || saveReadPending || saveConflict !== null} onClick={() => setShowSave(true)}>{builtin ? 'Save a copy…' : 'Save…'}</Button>
             <Button size="sm" disabled={!canWrite} onClick={() => onStartTeam?.(sourceRef.current)}>Start a Team</Button>
           </>}>
             <Button size="sm" variant="ghost" onClick={onClose}>Back to Flows</Button>
@@ -597,6 +621,8 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
           </FlowCanvasToolbar>} main={<>
           {saveNotice}
           {loadingDraft && <Note>Reading…</Note>}
+          {opening && <Note role="status">Reading {title}…</Note>}
+          {builtin && !opening && <Note>This is a built-in Flow. Saving makes your own copy; the built-in one stays as it is.</Note>}
           {stale && <Banner tone="warning" title={legacy && document ? 'This Flow uses an earlier format' : 'This source does not parse yet'}>{legacy && document && onUpdate ? <Button size="sm" variant="outline" onClick={onUpdate}>{document.target.origin === 'project' ? 'Update…' : 'Customize…'}</Button> : 'The steps below are the last valid form. Fix the file to save or start this Flow.'}</Banner>}
           {formIssues.length > 0 && <Banner tone="danger" title="This change cannot be saved or started yet"><NoteList>{formIssues.map(issue => <li key={`${issue.at}:${issue.text}`}>{issue.at} — {issue.text} {issue.fix}</li>)}</NoteList></Banner>}
           {problem && <ActionError>{problem}</ActionError>}
@@ -606,10 +632,12 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
             onRemoveRule={id => { const index = policy.rules.findIndex(rule => rule.id === id); if (index >= 0) removeRule(index) }}
             onPositions={positions => void editPolicy(withGraphPositions(policy, positions))}
             onEditRule={id => { setSelectedRole(null); setSelectedRule(id); setRail(true) }} /></FlowCanvasSurface>}
-          {tab === 'steps' && policy && <FlowCanvasContent><Rows>{policy.roles.map((one, index) => <div key={one.id}>
-            <Row title={`${index + 1}. ${one.id}`} control={<Button size="sm" variant="ghost" onClick={() => { setSelectedRole(one.id); setRail(true) }}>Select</Button>} />
-            <ShapeStep role={one} agents={[...roster.values()]} runtimes={snapshot.runtimes} onChange={next => updateRole(index, next)} />
-          </div>)}</Rows></FlowCanvasContent>}
+          {/* The overview: one row a step, saying what it does. Its form is
+              the rail's, once — never a second copy of it beside the first. */}
+          {tab === 'steps' && policy && <FlowCanvasContent><Rows role="radiogroup" aria-label="Steps">{policy.roles.map((one, index) =>
+            <RowChoice key={one.id} selected={index === selectedIndex} title={`${index + 1}. ${one.id}`}
+              desc={`${ROLE_KIND_WORDS[one.kind]} · ${stepSummary(policy, one, id => { const entry = roster.get(id); return entry ? agentName(entry) : id })}`}
+              onClick={() => { setSelectedRole(one.id); setSelectedRule(null); setRail(true) }} />)}</Rows></FlowCanvasContent>}
           {tab === 'source' && <FlowCanvasContent><Field label="Source" hint="The exact file this would write. Unrecognized syntax stays here.">{control => <Textarea {...control} variant="code" rows={24} value={source} onChange={event => editSource(event.target.value)} />}</Field></FlowCanvasContent>}
           {errors.length > 0 && <Banner tone="danger" title="This will not run yet"><NoteList>{errors.map(error => <li key={`${error.at}:${error.text}`}>{error.at} — {error.text}</li>)}</NoteList></Banner>}
         </>} rail={rail ? <ToolBody>
@@ -623,7 +651,7 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
             </DropdownMenuContent>
           </DropdownMenu>}>
             {role ? <>
-              <ShapeStep embedded key={role.id} role={role} agents={[...roster.values()]} runtimes={snapshot.runtimes} onChange={next => { setSelectedRole(next.id); updateRole(selectedIndex, next) }} />
+              <ShapeStep embedded key={role.id} role={role} asks={policy ? stepAsks(policy, role.id) : undefined} agents={[...roster.values()]} runtimes={snapshot.runtimes} onChange={next => { setSelectedRole(next.id); updateRole(selectedIndex, next) }} />
               </> : <ToolProse>Select a step to edit it.</ToolProse>}
           </ToolSection>
           <ToolSection key={`advanced:${selectedRule ?? ''}`} label="Flow settings" fold defaultOpen={selectedRule !== null}>

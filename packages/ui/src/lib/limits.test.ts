@@ -103,6 +103,9 @@ describe('describeLimits', () => {
 })
 
 describe('formatReset', () => {
+  it('rounds a reset timestamp to the nearest minute', () => {
+    expect(formatReset(NOON + 3_600_000 - 1_000, NOON)).toBe('1:00 PM')
+  })
   it('drops the day when the reset is today', () => {
     expect(formatReset(NOON + 3_600_000, NOON)).toBe('1:00 PM')
   })

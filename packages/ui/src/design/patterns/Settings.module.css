@@ -584,6 +584,13 @@
   color: var(--hd-muted-foreground);
 }
 
+.keycap[data-emphasis] {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--hd-text-sm);
+  color: var(--hd-secondary-foreground);
+}
+
 /* A form: fields stacked with a step of air between them. */
 .formStack {
   display: flex;
@@ -669,6 +676,8 @@
 .note[data-ink='muted'] {
   color: var(--hd-muted-foreground);
 }
+
+.note[data-measure='container'] { max-width: none; }
 
 .note[data-layout='inline'] {
   display: flex;
@@ -989,6 +998,15 @@
   display: none;
 }
 
+/* Set in to the title of the row above: its face and the gap beside it. The
+   last of them is ruled off only when another row follows the group. */
+.subRows {
+  padding-inline-start: calc(var(--hd-table-face) + var(--hd-table-lead-gap));
+}
+.subRows:not(:last-child) {
+  border-bottom: var(--hd-border-width) solid var(--hd-card-divider, var(--hd-border));
+}
+
 /* In a right-panel card (`ToolSection`) rows draw no rule between them, as a
    panel list's rows do not: a rule from the card's border to its border read
    as the edge reaching in, and the card's groups are told apart by their
@@ -1127,6 +1145,8 @@
 }
 
 /* A name or a path gives way at its end, on one line. A sentence never does. */
+.rowDescBalance { text-wrap: balance; }
+
 .rowDescTruncate {
   overflow: hidden; /* desk: the opt-in flips — wrapping was the exception (.rowDescWrap), truncating is now (a name or a path) */
   text-overflow: ellipsis; /* desk: as above, the opt-in flips to the one-line case */
@@ -1160,6 +1180,15 @@
   align-items: center;
   gap: var(--hd-table-end-gap); /* desk: 8 → 12, one family trailing gap */
 }
+
+.rowCtl.rowReading {
+  display: grid;
+  grid-template-columns: auto var(--hd-space-16);
+  min-block-size: var(--hd-btn-h-sm);
+  text-align: end;
+}
+
+.rowReading > :nth-child(2) { justify-self: end; }
 
 .rowCtl:has(> .rowFixed:only-child:not([data-numeric])) {
   flex-grow: 1; /* desk: 0 → 1, a wrapped text answer takes its line */
@@ -1202,6 +1231,12 @@
   align-items: center;
   gap: var(--hd-space-2);
   min-width: 0;
+}
+
+.inlineParts[data-nowrap] { flex-wrap: nowrap; }
+.inlineParts[data-action-height] {
+  max-width: 100%;
+  min-height: var(--hd-btn-h);
 }
 
 .rowMark {
@@ -1638,6 +1673,22 @@ pre.mono:not([data-block])[data-wrap] {
 .rowTitleChip {
   flex: none;
   display: inline-flex;
+  gap: var(--hd-space-2);
+}
+
+.rowAlignedControl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 55%);
+  gap: var(--hd-space-2);
+}
+
+.rowAlignedControl > .rowCtl,
+.rowAlignedControl > .rowCtl > * {
+  width: 100%;
+}
+
+.rowAlignedControl > .rowCtl {
+  margin-inline-start: 0;
 }
 
 .metaListMuted { color: var(--hd-muted-foreground); }

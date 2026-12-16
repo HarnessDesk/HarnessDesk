@@ -2,12 +2,12 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
 // A separate fixture entry keeps the shared preview frame and its stores untouched.
-const open = async (page: Page, theme: 'light' | 'dark', query = '', heading = 'Welcome to HarnessDesk') => {
+const open = async (page: Page, theme: 'light' | 'dark', query = '', heading = 'Welcome to HarnessDesk', width = 1280) => {
   await page.route('**/preview.html?first-run*', async route => {
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()).replace('/src/preview/main.tsx', '/src/preview/first-run.tsx') })
   })
-  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.setViewportSize({ width, height: 900 })
   await page.emulateMedia({ colorScheme: theme })
   await page.goto(`/preview.html?first-run${query}`)
   await expect(page.getByText(heading, { exact: true })).toBeVisible()
@@ -15,6 +15,67 @@ const open = async (page: Page, theme: 'light' | 'dark', query = '', heading = '
 }
 
 const welcome = (page: Page) => page.locator('[data-first-run="welcome"]')
+
+test.describe('125% text', () => {
+  test.use({ deviceScaleFactor: 1.25 })
+
+  test('Home actions remain reachable with Details open', async ({ page }) => {
+    // A 1320px window at 125% has a 1056px CSS viewport.
+    await open(page, 'light', '', 'Welcome to HarnessDesk', 1056)
+    const shell = page.locator('[data-slot="fixed-shell"]')
+    const main = shell.locator('[data-frame-region="main"]')
+    const rail = shell.getByRole('complementary', { name: 'Details', exact: true })
+    await expect(rail).toBeVisible()
+    const mainBox = (await main.boundingBox())!
+    expect((await rail.boundingBox())!.x).toBeGreaterThanOrEqual(mainBox.x + mainBox.width - 1)
+    const offers = welcome(page).locator('[aria-label="Runtimes"]').getByRole('button', { name: /^Add / })
+    await expect(offers).toHaveCount(2)
+    for (const offer of await offers.all()) await offer.click({ trial: true })
+  })
+
+  test('the welcome starts below the toolbar in a short window with the Browser open', async ({ page }) => {
+    await open(page, 'dark', '&repo', 'Welcome to HarnessDesk', 1320)
+    await page.evaluate(() => { document.documentElement.style.zoom = '1.25' })
+    await page.setViewportSize({ width: 1320, height: 600 })
+    const shell = page.locator('[data-slot="fixed-shell"]')
+    const browser = shell.locator('[data-work-tool="browser"]')
+    if (await browser.isVisible()) await browser.click()
+    else {
+      await shell.locator('[data-topbar="more"]').getByRole('button', { name: 'More', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: 'Browser', exact: true }).click()
+    }
+    await expect(shell.locator('[data-frame-region="right"]')).toBeVisible()
+    const title = welcome(page).getByRole('heading', { name: 'Welcome to HarnessDesk' })
+    const main = shell.locator('[data-frame-region="main"]')
+    await expect.poll(async () => (await title.boundingBox())!.y - (await main.boundingBox())!.y).toBeGreaterThanOrEqual(0)
+    await welcome(page).getByRole('button', { name: 'Add Gamma', exact: true }).click({ trial: true })
+  })
+})
+
+test('welcome chips and the New session menu keep their spacing when a folder is chosen', async ({ page }) => {
+  await open(page, 'light', '&repo')
+  const selected = welcome(page).locator('[data-slot="chip"]', { hasText: 'Selected' })
+  const gap = await selected.evaluate(node => node.getBoundingClientRect().left - node.previousElementSibling!.getBoundingClientRect().right)
+  expect(gap).toBeGreaterThan(0)
+  const title = welcome(page).getByRole('heading')
+  const runtimes = welcome(page).locator('[aria-label="Runtimes"]')
+  const more = page.getByRole('button', { name: 'More ways to start', exact: true })
+  const menu = page.locator('[data-slot="popover-popup"]').filter({ has: page.getByRole('menuitem', { name: /^New session/ }) })
+  await more.click()
+  const beforeMenu = (await menu.boundingBox())!
+  await page.keyboard.press('Escape')
+  const beforeTitle = (await title.boundingBox())!.y
+  const beforeRows = (await runtimes.boundingBox())!.y
+  await welcome(page).getByRole('button', { name: 'Choose folder…', exact: true }).click()
+  await page.getByRole('button', { name: 'Open “storefront”', exact: true }).click()
+  await expect(welcome(page)).toContainText('Working in storefront')
+  expect((await title.boundingBox())!.y).toBeCloseTo(beforeTitle, 0)
+  expect((await runtimes.boundingBox())!.y).toBeCloseTo(beforeRows, 0)
+  await more.click()
+  const afterMenu = (await menu.boundingBox())!
+  expect(afterMenu.x).toBeCloseTo(beforeMenu.x, 0)
+  expect(afterMenu.width).toBeCloseTo(beforeMenu.width, 0)
+})
 
 for (const theme of ['light', 'dark'] as const) {
   test(`first-run preview frame in ${theme}`, async ({ page }) => {
@@ -82,6 +143,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('dialog', { name: 'Choose a project folder' }).getByRole('button', { name: 'Open “storefront”', exact: true }).click()
     // At this width the toolbar is short of room and the work-in track has to give some back.
     await page.setViewportSize({ width: 900, height: 900 })
+    await page.getByRole('button', { name: 'Toggle rail', exact: true }).click()
     const place = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'New worktree' })
     await expect(place).toHaveAttribute('title', /^Starts in a fresh worktree.*each session gets its own\. To work in the folder itself, choose Local\.$/)
     const clipped = (locator: typeof place) => locator.evaluate(button => [...button.querySelectorAll<HTMLElement>('[data-slot="text"]')].some(word => word.scrollWidth > word.clientWidth) || button.scrollWidth > button.clientWidth)

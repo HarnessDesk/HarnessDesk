@@ -468,6 +468,14 @@ export const pulledInSlot = (kid: Element, el: Element, k: Pick<DOMRect, 'left' 
  * alone also count a resize seam's invisible hit area, which is meant to
  * reach past the line it sits on.
  */
+/** Something between the two already cuts the kid at its own edge, as a list's scroller cuts the rows below its fold. */
+const cutBefore = (kid: Element, el: Element) => {
+  for (let at = kid.parentElement; at && at !== el; at = at.parentElement) {
+    const style = getComputedStyle(at)
+    if (/auto|scroll|hidden|clip/.test(style.overflowX + style.overflowY)) return true
+  }
+  return false
+}
 const sticksOut = (el: Element, r: DOMRect) => {
   let checked = 0
   for (const kid of el.querySelectorAll('*')) {
@@ -477,6 +485,7 @@ const sticksOut = (el: Element, r: DOMRect) => {
     if (pulledInSlot(kid, el, k, r)) continue
     if (k.right > r.right + 1 || k.left < r.left - 1 || k.bottom > r.bottom + 1) {
       if (kid.checkVisibility && !kid.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+      if (cutBefore(kid, el)) continue
       let painted = !['hidden', 'collapse'].includes(getComputedStyle(kid).visibility)
       for (let at: Element | null = kid; at; at = at.parentElement) {
         const style = getComputedStyle(at)

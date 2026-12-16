@@ -19,6 +19,7 @@ import {
   ConfirmDialog,
   Dialog,
   Field,
+  InlineParts,
   Input,
   MiddleTruncate,
   NativeSelect,
@@ -404,12 +405,14 @@ const RemoveAsk = ({
 }) => {
   const gone = entry.prunable !== null
   const discards = (held?.changeCount ?? 0) > 0 || (held?.ignoredCount ?? 0) > 0
+  const discardLabel = 'Remove and discard'
   return (
     <ConfirmDialog
       title="Remove worktree"
       icon={<BranchIcon size={15} />}
       tone="destructive"
-      confirmLabel={discards ? 'Remove and discard' : 'Remove'}
+      confirmLabel={discards ? discardLabel : 'Remove'}
+      reserveConfirmLabel={discardLabel}
       busyLabel="Removing…"
       busy={busy}
       pending={held === null && !gone}
@@ -490,10 +493,12 @@ const WorktreeRow = ({
     >
       <CardContent className={styles.rowContent}>
       <div className={styles.rowHead}>
-        <Text role="meta" className={styles.rowIcon}>
-          {entry.branch ? <BranchIcon size={14} /> : <CommitIcon size={14} />}
-        </Text>
-        <Text role="row" truncate title={entry.branch ?? undefined}>{gone ? <s>{name}</s> : name}</Text>
+        <InlineParts wrap={false}>
+          <Text role="meta" className={styles.rowIcon}>
+            {entry.branch ? <BranchIcon size={14} /> : <CommitIcon size={14} />}
+          </Text>
+          <Text role="row" truncate title={entry.branch ?? undefined}>{gone ? <s>{name}</s> : name}</Text>
+        </InlineParts>
         {entry.isCurrent && (
           <Chip tone="brand" emphasis>Here</Chip>
         )}

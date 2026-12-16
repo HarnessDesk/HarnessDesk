@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type Ref,
@@ -616,14 +617,14 @@ export interface MenuPoint {
 
 export const useContextMenu = (): {
   readonly at: MenuPoint | null
-  readonly open: (event: ReactMouseEvent) => void
+  readonly open: (event: ReactMouseEvent | ReactKeyboardEvent) => void
   readonly close: () => void
 } => {
   const [at, setAt] = useState<MenuPoint | null>(null)
-  const open = useCallback((event: ReactMouseEvent): void => {
+  const open = useCallback((event: ReactMouseEvent | ReactKeyboardEvent): void => {
     event.preventDefault()
     event.stopPropagation()
-    if (event.clientX === 0 && event.clientY === 0) {
+    if (!('clientX' in event) || (event.clientX === 0 && event.clientY === 0)) {
       const rect = event.currentTarget.getBoundingClientRect()
       setAt({ x: rect.left, y: rect.bottom + 4 })
       return

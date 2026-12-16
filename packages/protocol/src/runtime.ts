@@ -31,6 +31,8 @@ import type {
 export interface ModelInfo {
   readonly id: string
   readonly displayName: string
+  /** The concrete model an explicitly declared alias currently resolves to. */
+  readonly aliasOf?: string
   readonly description?: string
   /** The runtime's own names for its reasoning levels, if the model has any. */
   readonly reasoningLevels: readonly { readonly id: string; readonly label: string }[]

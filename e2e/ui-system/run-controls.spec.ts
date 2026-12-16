@@ -42,12 +42,12 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(inspector).toContainText('Your answer')
     await expect(inspector).toContainText('Approved opens a writer round.')
     expect(await inspector.locator('[role="group"] button').evaluateAll((all) => all.map((one) => one.textContent))).toEqual(['Approved'])
-    await expect(inspector.locator('input[aria-label="Note"]')).toBeVisible()
+    await expect(inspector.locator('textarea[aria-label="Note"]')).toBeVisible()
     expect(await inspector.evaluate((one) => one.scrollWidth <= one.clientWidth + 1)).toBe(true)
     await capture(inspector, `inspector-person-answer-${theme}.png`)
     const review = page.locator('#run-controls-person-review [data-slot="run-inspector"]')
     await expect(review.locator('[data-slot="tool-section-fold"]')).toHaveAttribute('aria-expanded', 'true')
-    expect(await review.locator('button:not([aria-expanded])').evaluateAll((all) => all.map((one) => one.textContent))).toEqual(['Pick an attempt on the board', 'Abandon card…'])
+    expect(await review.locator('button:not([aria-expanded])').evaluateAll((all) => all.map((one) => one.textContent))).toEqual(['Pick an attempt…', 'Abandon card…'])
   })
 
   test(`an unfinished check can be abandoned from its inspector in ${theme}`, async ({ page }) => {
@@ -147,7 +147,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(inspector).toBeVisible()
     await expect(inspector).toContainText('Your answer')
     expect(await inspector.evaluate((one) => one.scrollWidth <= one.clientWidth + 1)).toBe(true)
-    const note = (await inspector.locator('input[aria-label="Note"]').boundingBox())!
+    const note = (await inspector.locator('textarea[aria-label="Note"]').boundingBox())!
     const pane = (await inspector.boundingBox())!
     expect(note.x).toBeGreaterThanOrEqual(pane.x)
     expect(note.x + note.width).toBeLessThanOrEqual(pane.x + pane.width + 1)

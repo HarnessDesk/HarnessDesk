@@ -139,6 +139,16 @@ export const ToolBodyControlsName = ({ children, title }: { children: ReactNode;
   <Text role="meta" ink="secondary" truncate title={title} data-slot="tool-controls-name" className="min-w-0 flex-1">{children}</Text>
 
 /**
+ * The controls a card is asking for, pinned to the bottom of the scrolling
+ * body that holds them: a long proposal scrolls above while its answer, note
+ * and Abandon stay in view (UX round 12-15, sam-52). It sits on the card's own
+ * ground, with a hairline over it, so what scrolls under it does not show
+ * through.
+ */
+export const ToolBodyPinnedFoot = ({ children, ...props }: { children: ReactNode } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'>) => <div {...props} data-slot="tool-pinned-foot"
+  className="sticky bottom-0 z-(--hd-z-sticky) flex min-w-0 flex-col gap-(--hd-space-2) border-t border-(--hd-border-strong) bg-(--hd-panel-card-fill) py-(--hd-space-2)">{children}</div>
+
+/**
  * A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
  *
  * A strip of tabs takes the last line of its own. Beside a filter it would

@@ -1,5 +1,5 @@
 import { RuntimeSkillRows } from './RuntimeSkills'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import {
   runtimeId,
@@ -18,9 +18,9 @@ import {
   type SkillInfo,
 } from '@harnessdesk/protocol'
 
-import { runtimeLabel } from '../lib/accounts'
 import { isPathInside } from '../lib/paths'
 import { useLibraryView, useSnapshot, useStore } from '../state/context'
+import { leaveSkillDetail } from '../state/destinations'
 import { type LibraryViewFilter, emptyLibraryView, type LibraryViewState } from '../state/library-views'
 import { RuntimeMark } from './BrandIcons'
 import {
@@ -423,17 +423,10 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
     () =>
       (library?.runtimes ?? []).map((id: RuntimeId) => {
         const info = snapshot.runtimes.find((runtime) => runtime.id === id)
-        const label = info
-          ? runtimeLabel(info, snapshot.runtimes, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses)
-          : id
-        // `runtimeLabel` may say "Agent · account" where an agent has more
-        // than one signed in. The column speaks for the agent, whichever
-        // account holds the session, so the head keeps the name and drops the
-        // account half.
-        const [name] = label.split(' \u00b7 ')
-        return { id, label: name ?? label, head: name ?? label, ...(info ? { info } : {}) }
+        const label = info?.presentation.name ?? 'Unavailable runtime'
+        return { id, label, head: label, ...(info ? { info } : {}) }
       }),
-    [library, snapshot.runtimes, snapshot.accountsByRuntime, snapshot.accountPrefs],
+    [library, snapshot.runtimes],
   )
 
   // A Settings link may select an installed runtime before its first scan.
@@ -698,12 +691,26 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
     { id: 'agent', label: 'Declared by', value: agentFilter, mode: 'menu',
       items: [{ value: '', label: 'Any agent' }, ...(snapshot.agents ?? []).map(entry => ({ value: `${entry.origin}:${entry.id}`, label: entry.definition?.name ?? entry.id }))], change: setAgentFilter },
   ]
+  // The detail replaces its list in the same retained destination. Restore
+  // focus when its opener comes back with the catalogue's saved view.
+  const previousSkill = useRef(id)
+  const skillCards = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!active) return
+    const previous = previousSkill.current
+    previousSkill.current = id
+    if (id !== undefined || previous === undefined) return
+    const opener = [...(skillCards.current?.querySelectorAll<HTMLElement>('[data-skill-open]') ?? [])]
+      .find(element => element.dataset.skillOpen === previous)
+    opener?.focus()
+  }, [active, id])
+
   const openEntry = (entry: LibraryEntry) => entry.kind === 'skill'
     ? store.openDestination({ kind: 'library', section: 'skill', id: entry.name })
     : setReading(entry.name)
   if (id !== undefined) {
     const entry = library?.entries.find(one => one.kind === 'skill' && one.name === id)
-    const back = () => store.openDestination({ kind: 'library', section: 'skill' })
+    const back = () => leaveSkillDetail(store)
     return <>
       {failed !== null && <ActionError>The library could not be read: {failed}</ActionError>}
       {entry ? <SkillPage key={entry.name} entry={entry} columns={columns} hosts={hosts} cwd={cwd} usage={usage} home={library?.home}
@@ -780,11 +787,11 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
           <Button variant="outline" size="sm" onClick={() => { patchScreen({ query: '', filter: 'all', chip: 'all', runtime: '' }); setAgentFilter('') }}>Clear the filters</Button>
         </EmptyState>
       ) : kind === 'skill' && screen.skillView === 'cards' ? (
-        <CompactBoardCardGrid data-slot="skill-cards" layout="catalogue">
-          {ordered.map(entry => <SkillCard key={entry.name} entry={entry} columns={columns} onOpen={() => openEntry(entry)} />)}
-        </CompactBoardCardGrid>
+        <div ref={skillCards}><CompactBoardCardGrid data-slot="skill-cards" layout="catalogue">
+          {ordered.map(entry => <SkillCard key={entry.name} entry={entry} columns={columns} onOpen={() => openEntry(entry)} onFlow={setFlow} />)}
+        </CompactBoardCardGrid></div>
       ) : kind === 'skill' && screen.skillView === 'list' ? (
-        <Rows>{ordered.map(entry => <SkillCard key={entry.name} view="list" entry={entry} columns={columns} onOpen={() => openEntry(entry)} />)}</Rows>
+        <div ref={skillCards}><Rows>{ordered.map(entry => <SkillCard key={entry.name} view="list" entry={entry} columns={columns} onOpen={() => openEntry(entry)} onFlow={setFlow} />)}</Rows></div>
       ) : kind === 'mcp' && screen.view === 'list' ? (
         <SkillList kind={kind}>
           {ordered.map((entry) => (

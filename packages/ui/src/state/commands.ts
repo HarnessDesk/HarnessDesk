@@ -21,7 +21,8 @@ export interface CommandChoice {
 }
 
 export type CommandKind =
-  | { readonly type: 'action'; run(store: AppStore, argument: string): void | Promise<void> }
+  /** `typed` is the composer's draft that ran the command, for a command that can give it back. */
+  | { readonly type: 'action'; run(store: AppStore, argument: string, typed?: string): void | Promise<void> }
   | {
       readonly type: 'choose'
       readonly title: string
@@ -99,10 +100,10 @@ export const BUILTIN_COMMANDS: readonly CommandDefinition[] = [
   },
   {
     name: 'race',
-    description: 'Run one Agent as two isolated seats on the same task, then compare',
+    description: 'Open Side by side: two attempts at one task, with agents you choose there',
     argumentHint: '<task>',
     available: (snapshot) => Boolean(snapshot.workspace?.git?.branch),
-    kind: { type: 'action', run: (store, argument) => void store.raceAgents(argument) },
+    kind: { type: 'action', run: (store, argument, typed) => void store.raceAgents(argument, typed) },
   },
   {
     name: 'fork',
@@ -424,14 +425,14 @@ const pluginNameOf = (snapshot: AppSnapshot, owner: string): string | undefined 
 export const typedCommand = (
   text: string,
   commands: readonly CommandDefinition[],
-): { readonly run: (store: AppStore, argument: string) => unknown; readonly argument: string } | null => {
+): { readonly run: (store: AppStore, argument: string, typed?: string) => unknown; readonly argument: string } | null => {
   const typed = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
   if (!typed) return null
   const command = commands.find((entry) => entry.name === typed[1])
   const kind = command?.kind
   if (!command || kind?.type !== 'action') return null
   if (typed[2] === undefined && command.toAgent) return null
-  return { run: (store, argument) => kind.run(store, argument), argument: typed[2] ?? '' }
+  return { run: (store, argument, draft) => kind.run(store, argument, draft), argument: typed[2] ?? '' }
 }
 
 export const matchCommands = (

@@ -122,10 +122,10 @@ const HANDOFF_REPLY =
 const deepClone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 const MODEL_OF: Record<string, { id: string; provider: string } | undefined> = {
-  'claude-code': { id: 'claude-opus-5', provider: 'anthropic' },
+  'claude-code': { id: 'claude-opus-5-5', provider: 'anthropic' },
   cursor: { id: 'composer-2', provider: 'cursor' },
 }
-const MODEL_LABEL: Record<string, string> = { 'claude-opus-5': 'Claude Opus 5', 'composer-2': 'Composer 2' }
+const MODEL_LABEL: Record<string, string> = { 'claude-opus-5-5': 'Claude Opus 5.5', 'composer-2': 'Composer 2' }
 
 /** Rewrites the recorded ask into the visitor's words, wherever it appears. */
 const substitute = (params: WireEventParams, visitorText: string): WireEventParams => {

@@ -25,14 +25,11 @@ test('the View menu zooms through the app’s Text size, on ⌘= as well as ⌘+
     assert.deepEqual(calls.at(-1), ['harnessdesk:shortcut', name])
   }
   // A focused page in the browser pane keeps its own zoom.
-  let level = 0
-  focused = { getType: () => 'webview', getZoomLevel: () => level, setZoomLevel: (next) => { level = next } }
-  const before = calls.length
+  focused = { id: 15, getType: () => 'webview', getZoomLevel: () => 0, setZoomLevel: () => assert.fail('The renderer owns preview zoom') }
   view.submenu.find(entry => entry.accelerator === 'Cmd+=').click()
-  assert.equal(level, 0.5)
+  assert.deepEqual(calls.at(-1), ['harnessdesk:shortcut', 'browser-zoom-in:15'])
   view.submenu.find(entry => entry.accelerator === 'Cmd+0').click()
-  assert.equal(level, 0)
-  assert.equal(calls.length, before)
+  assert.deepEqual(calls.at(-1), ['harnessdesk:shortcut', 'browser-zoom-reset:15'])
 })
 
 test('every zoom name the menu sends is one the app’s shortcut handler answers', () => {

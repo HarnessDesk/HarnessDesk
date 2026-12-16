@@ -39,9 +39,15 @@ beforeEach(() => { box = document.createElement('div'); document.body.append(box
 afterEach(() => { act(() => root.unmount()); box.remove() })
 it('shows four usage rows, counts, sizes and kept worktrees without second lines', async () => {
   await mount()
-  for (const text of ['Conversation database', 'Snapshots', 'Cached previews', 'Worktrees', '2 KB', '3 · 4 KB', '5 · 1 KB', '8 · 8 KB', '2 kept', 'Deleted task']) expect(box.textContent).toContain(text)
+  for (const text of ['Conversation database', 'Snapshots', 'Cached previews', 'Worktrees', '2 KB', '3 files · 4 KB', '5 files · 1 KB', '8 worktrees · 8 KB', '2 kept', 'Deleted task']) expect(box.textContent).toContain(text)
   expect(box.querySelector('[data-slot="row-desc"]')).toBeNull()
   expect(box.querySelector('[title*="1 ignored"]')).not.toBeNull()
+})
+it('names the unit and the reason Clear is disabled when no previews are cached', async () => {
+  await mount({ ...usage, cachedPreviews: { count: 0, bytes: 0 } })
+  expect(box.textContent).toContain('0 files · 0 B')
+  expect(button('Clear').disabled).toBe(true)
+  expect(button('Clear').getAttribute('aria-description')).toBe('No cached previews to clear.')
 })
 it('keeps Measuring… until the host event supplies the reading', async () => {
   await mount({ ...usage, worktrees: { ...usage.worktrees, computing: true } })

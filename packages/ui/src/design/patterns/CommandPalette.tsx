@@ -42,7 +42,9 @@ export const CommandPalettePanel = forwardRef<HTMLDivElement, PanelProps>(
         inset="dialog"
         placement="top"
         viewportBounded
+        viewportHeight="palette"
         width="wide"
+        surface="raised"
         className={cn(styles.surface, className)}
       />
     )
@@ -78,14 +80,16 @@ type ResultProps = Omit<ComponentProps<typeof Button>, 'children' | 'size' | 'va
   readonly label: ReactNode
   readonly meta?: ReactNode
   readonly metaInk?: 'secondary' | 'muted'
+  readonly shortcut?: string
   readonly match?: ReactNode
 }
 
-/** A title-led palette result with a trailing, right-aligned fact. */
+/** A title-led palette result with a trailing, right-aligned fact. The fact is cut to fit, so hover gives it whole. */
 export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
-  ({ className, icon, label, meta, metaInk = 'muted', match, ...props }, ref) => (
+  ({ className, icon, label, meta, metaInk = 'muted', shortcut, match, title, ...props }, ref) => (
     <Button
       {...props}
+      title={title ?? (typeof meta === 'string' ? meta : undefined)}
       ref={ref}
       type="button"
       variant="row"
@@ -107,6 +111,7 @@ export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
           {meta}
         </Text>
       )}
+      {shortcut && <Keycap emphasis>{shortcut}</Keycap>}
       {match != null && <Text role="meta" className={styles.resultMatch}>{match}</Text>}
     </Button>
   ),

@@ -239,7 +239,8 @@ test('marked sidebar titles clear every trailing box without changing label geom
 })
 
 test('sidebar state marks make way for actions and every trailing control stays on the end rail', async ({ page }) => {
-  test.setTimeout(120_000)
+  // Every row in the example, twice, at each width: about a minute and a half on CI.
+  test.setTimeout(180_000)
   await page.goto('/design.html?view=sidebar')
   const example = page.locator('[data-catalog-example="sidebar"]')
   const anatomy = example.locator('[data-catalog-label-case="badge"]')
@@ -486,8 +487,9 @@ test('sidebar resize highlight is idle-only on hover, without a stuck seam state
   await expect.poll(() => seam.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(idle)
   await seam.focus()
   expect(await seam.evaluate((node) => node.matches(':focus-visible'))).toBe(true)
-  const focusedOutline = await seam.evaluate((node) => getComputedStyle(node).outlineStyle)
-  expect(focusedOutline).not.toBe('none')
+  // Focus draws the line itself and names it beside; a ring around one pixel was a bare full-height stripe.
+  await expect.poll(() => seam.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(hovered)
+  await expect(seam.locator('[data-slot="resize-handle-name"]')).toBeVisible()
 })
 
 test('real session and Team rows preserve full facts and one priority slot', async ({ page }) => {

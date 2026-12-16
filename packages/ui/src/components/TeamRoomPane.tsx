@@ -2,6 +2,7 @@ import { teamChangesUnavailable } from '../lib/team-changes'
 import { overviewAttention } from '../lib/overview-attention'
 import { readinessOfRuntime } from '../lib/readiness'
 import { strandedCards } from '../lib/stranded'
+import { stepDoor } from '../lib/needs-you'
 import { teamRunStory } from '../lib/run-story'
 import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
@@ -821,6 +822,10 @@ export const TeamRoomPane = ({
   const [mergedComparison, setMergedComparison] = useState<ComparisonMergeReceipt | null>(null)
   const [attemptsShown, setAttemptsShown] = useState<string | null>(null)
   const mergeReceipt = flowExecution ? comparisonMergeOf(flowExecution.id, intents.filter(card => flowStepOf(card, undefined, [flowExecution])?.kind === 'person')) ?? (mergedComparison?.run === flowExecution.id ? mergedComparison : null) : null
+  /* A pick that merged nothing: the attempt left no change (none recorded, or none in its files) and the destination
+     already held its commit. The record says which answer was chosen, in no Git words (UX round 12-15, sam-54). */
+  const chosenChange = mergeReceipt ? comparisonTimeline?.rows.find(one => one.card === mergeReceipt.card)?.change : undefined
+  const choseOnly = Boolean(mergeReceipt) && mergeReceipt!.commit === mergeReceipt!.revision && (!chosenChange || chosenChange.files === 0)
   const comparisonCosts = flowExecution ? runSeatCosts(flowExecution, overview.seats.map(one => ({id:one.seat, cost:one.cost}))) : null
   const chosenAttempt = comparison?.kind === 'picked' ? comparison.judge.pick?.attempts.find(one => one.card === (comparisonChoice.id === comparisonId ? comparisonChoice.card : null)) ?? comparison.attempt : null
   const comparisonLetters = new Map(comparisonTimeline?.rows.flatMap(row => {
@@ -839,15 +844,8 @@ export const TeamRoomPane = ({
   const decisionRequest = snapshot.teamFrameRequests[room]
   useEffect(() => {
     if (decisionRequest?.decision === undefined || !store.consumeTeamFrame(room, decisionRequest.serial)) return
-    const card = decisionRequest.decision
     destination.current.chosen = true
-    if (comparison?.kind === 'waiting' && comparison.card.id === card && grid.tiles.length > 0) {
-      show('side-by-side')
-      setPickingComparison(comparison.id)
-      return
-    }
-    show('board')
-    setBoardTarget({ room, card })
+    openDecision(decisionRequest.decision)
   })
   useEffect(() => {
     if (open !== 'side-by-side' || !flowExecution) return
@@ -858,7 +856,7 @@ export const TeamRoomPane = ({
     return claim ? [sessionKey(claim.runtime, claim.sessionId)] : []
   }) ?? [])
   // What the Overview can do about what needs you: the same requests the board and the docked approval make.
-  const needsYouAnswers = useNeedsYouAnswers({ room, execution: flowExecution ?? null, cards: intents, openBoard: () => show('board') })
+  const needsYouAnswers = useNeedsYouAnswers({ room, execution: flowExecution ?? null, cards: intents, pickAttempt: card => openDecision(card) })
   const memberOf = (key: SessionKey): TeamPeerInfo | null =>
     members.find((peer) => sessionKey(peer.runtime, peer.sessionId as SessionId) === key) ?? null
 
@@ -912,7 +910,10 @@ export const TeamRoomPane = ({
           brand: runtime ? brandForRuntime(runtime) : null,
           /* The runtime's shared brand tint, matching its other tiles. */
           tint: runtimeTint(snapshot.runtimes.find(info => info.id === peer.runtime)),
-          busy: peer.here && (live ? isBusy(live) : peer.busy),
+          /* A seat whose turn is only saying its last words after its card was answered is done, as the board and
+             the Run already say: the overview reads that from the cards, so the roster and the composer's count
+             do not lag them (UX round 12-15). */
+          busy: peer.here && (live ? isBusy(live) : peer.busy) && !(overview.seats.find(one => one.seat === seat?.record.id)?.done ?? false),
           done: overview.seats.find(one => seats.find(seat => seat.record.id === one.seat)?.key === key)?.done ?? false,
           /* Whether this member can use the board at all. HarnessDesk's tools
              reach an agent through a server the agent has to accept; one that
@@ -1212,7 +1213,7 @@ export const TeamRoomPane = ({
       <TeamRunFacts input={detailsInput} number={detailsRun ? runs.findIndex(one => one.id === detailsRun.id) + 1 : 0}
         chooser={runChooser} at={detailsAt}
         continuesNumber={detailsRun?.continues ? runs.findIndex(one => one.id === detailsRun.continues) + 1 || undefined : undefined}
-        flowFile={detailsRun && <RunFlowFile root={goal?.goal.root ?? null} name={detailsRun.document.flow.name} compact />}
+        flowFile={detailsRun && <RunFlowFile root={goal?.goal.root ?? null} name={detailsRun.document.flow.name} flow={detailsRun.document.format === 'agents' ? detailsRun.document.flow : undefined} compact />}
         originNote={!earlierRun && originStatus ? originHoverWords(originStatus, triggerSourceTitle) : undefined}
         originAction={!earlierRun && originStatus?.url ? <Button variant="link" size="inline-link" onClick={() => void openExternal(originStatus.url!)}>Open</Button> : undefined}
         recordedResult={recorded ? detailState ?? undefined : undefined}
@@ -1270,6 +1271,25 @@ export const TeamRoomPane = ({
     show('overview')
     store.chooseWorkTool('details', 'run-details')
   }
+  /* A card a Team waits on the person for, opened where it is answered, from whatever view is showing: an Inbox alert
+     or a #card link in Chat (sam-45). A choice between attempts opens its picker over this view; a step answered in
+     words opens Work with its decision in Details; any other card opens as it always did. */
+  const [deciding, setDeciding] = useState<{ room: string; card: number } | null>(null)
+  const openDecision = (card: number): void => {
+    if (comparison?.kind === 'waiting' && comparison.card.id === card) {
+      setPickingComparison(comparison.id)
+      return
+    }
+    const intent = intents.find(one => one.id === card)
+    const execution = runs.find(run => run.rounds.some(round => round.cards.includes(card))) ?? flowExecution
+    if (intent && stepDoor(intent, execution)?.kind === 'review') {
+      setDeciding({ room, card })
+      return
+    }
+    openRecordedCard(card)
+  }
+  const decidingCard = deciding?.room === room ? intents.find(one => one.id === deciding.card) : undefined
+  const decidingStep = decidingCard ? flowStepOf(decidingCard, undefined, runs) : null
   // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
   const seatNotices = <SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} />
   const workSummary = (
@@ -1322,6 +1342,11 @@ export const TeamRoomPane = ({
       </NativeSelect></PaneColumn>}
       {(open === 'runs' || open === 'receipt') && <PaneColumn inset="reading"><Button variant="link" size="sm" onClick={() => show('overview')}>Back to Work</Button></PaneColumn>}
       {adding && goal ? <AddMember room={room} root={root} onClose={() => setAdding(false)} /> : null}
+      {/* Over whichever view is showing, so opening a decision never needs a trip through another tab first. */}
+      {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
+        room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
+      {decidingCard && decidingStep && <PersonStepDialog key={`decide-${decidingCard.id}`}
+        room={room} intent={decidingCard} role={decidingStep} mode="review" onClose={() => setDeciding(null)} />}
       {retryCheck && runs.some(one => one.id === retryCheck.run) && <RetryCheck run={retryCheck.run} card={retryCheck.card} onClose={() => setRetryCheck(null)} />}
 
       {goal ? <GoalHeader view={goal} coveredProblem={flowExecution?.reason ?? timelineRun?.reason} /> : null}
@@ -1372,7 +1397,7 @@ export const TeamRoomPane = ({
                 onBoard={() => show('board')}
                 onReviewCheck={() => { const check = timelineRun.operations.find(one => one.kind === 'check' && one.state === 'uncertain'); if (check?.card != null) setRetryCheck({ run: timelineRun.id, card: check.card }) }}
                 origin={runOrigin(timelineRun, goal?.goal.origin.kind)}
-                onOpenSeat={show} onOpenBoard={() => show('board')} number={runs.findIndex(one => one.id === timelineRun.id) + 1}
+                onOpenSeat={show} onPickAttempt={openDecision} number={runs.findIndex(one => one.id === timelineRun.id) + 1}
                 model={runTimelineOf(heldClient, timelineRun, { sessions: snapshot.sessions, waitingSeats,
                   wrapWaits: wrapWaits && timelineRun.id === flowExecution?.id,
                   evidence: snapshot.boardEvidence.get(room),
@@ -1404,7 +1429,9 @@ export const TeamRoomPane = ({
             goal ? <GoalFindings goal={room} /> : null
           ) : open === 'side-by-side' && grid.tiles.length > 0 ? (
             mergeReceipt && attemptsShown !== mergeReceipt.run ? <ComparisonSummary
-              title={`${comparisonTimeline?.rows.find(one => one.card === mergeReceipt.card)?.attempt?.replace(/^Attempt /, '') ?? 'The picked attempt'} is in ${sanitizeText(mergeReceipt.branch)}`}
+              title={choseOnly
+                ? `You chose ${comparisonTimeline?.rows.find(one => one.card === mergeReceipt.card)?.attempt ?? 'an attempt'}`
+                : `${comparisonTimeline?.rows.find(one => one.card === mergeReceipt.card)?.attempt?.replace(/^Attempt /, '') ?? 'The picked attempt'} is in ${sanitizeText(mergeReceipt.branch)}`}
               meta={<>
                 {flowExecution?.startedAt != null && <span>{formatDuration(Math.max(0, mergeReceipt.at - flowExecution.startedAt))}</span>}
                 <span>{comparisonCosts?.ids.length ?? seats.length} agents</span>
@@ -1414,13 +1441,13 @@ export const TeamRoomPane = ({
               attempts={<Rows>
                 {comparisonTimeline?.rows.filter(one => one.attempt).map(one => <Row key={one.id}
                   mark={<Chip size="sm" tone={one.card === mergeReceipt.card ? 'brand' : 'neutral'}>{one.attempt?.replace(/^Attempt /, '')}</Chip>}
-                  title={<>{sanitizeText(seats.find(seat => seat.record.id === one.seat)?.name ?? one.attempt ?? 'Attempt')} · {one.card === mergeReceipt.card ? `merged into ${sanitizeText(mergeReceipt.branch)}` : 'not kept'}</>}
-                  desc={one.card === mergeReceipt.card ? <>{shortSha(mergeReceipt.commit)}{one.change && <> · {one.change.files} files · <ChangeStats added={one.change.added} removed={one.change.removed} /></>}</> : 'The attempt stays in this Run'}
+                  title={<>{sanitizeText(seats.find(seat => seat.record.id === one.seat)?.name ?? one.attempt ?? 'Attempt')} · {one.card === mergeReceipt.card ? choseOnly ? 'chosen' : `merged into ${sanitizeText(mergeReceipt.branch)}` : 'not kept'}</>}
+                  desc={one.card === mergeReceipt.card && choseOnly ? undefined : one.card === mergeReceipt.card ? <>{shortSha(mergeReceipt.commit)}{one.change && <> · {one.change.files} files · <ChangeStats added={one.change.added} removed={one.change.removed} /></>}</> : 'The attempt stays in this Run'}
                   control={<Button size="sm" variant="outline" onClick={() => {
                     setChosenRun(flowExecution!.id)
                     setSelectedRunRows(was => new Map(was).set(flowExecution!.id, one.id))
                     show('run')
-                  }}>{one.card === mergeReceipt.card ? 'View change' : 'Open it'}</Button>}
+                  }}>{one.card === mergeReceipt.card && !choseOnly ? 'View change' : 'Open it'}</Button>}
                 />)}
               </Rows>}
               checks={<>{comparisonTimeline?.rows.filter(one => one.kind === 'check').map(one => <Text key={one.id} role="meta" as="div">{one.on ? `${sanitizeText(one.on)}: ` : ''}{sanitizeText(one.title)} · {sanitizeText(one.status ?? 'Result not recorded')}</Text>)}</>}
@@ -1462,8 +1489,6 @@ export const TeamRoomPane = ({
                     show('run')
                   }}
                   onPick={() => { if (comparison?.kind === 'waiting') setPickingComparison(comparison.id) }} />
-                {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
-                  room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
               </>}
               decision={!mergeReceipt && comparison?.kind === 'picked' && chosenAttempt && flowExecution && goal && <ComparisonActions key={comparison.id}
                 room={room} root={goal.goal.root} execution={flowExecution} cards={intents} verdict={comparison} choice={chosenAttempt}
@@ -1516,7 +1541,7 @@ export const TeamRoomPane = ({
               )
             })()
           ) : (
-            <Room key={room} onOpenCard={openRecordedCard} onMessaging={toggleMessaging} messagingReason={record ? RECORD_REASON : undefined} composerRef={chatComposer} room={room} draftState={roomDraft} trouble={composerTrouble} onTrouble={setComposerTrouble} members={roster} stopped={everySeatStopped} loaded={peers !== null} onShow={show} pendingApproval={pendingApproval} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} />
+            <Room key={room} onOpenCard={openDecision} onMessaging={toggleMessaging} messagingReason={record ? RECORD_REASON : undefined} composerRef={chatComposer} room={room} draftState={roomDraft} trouble={composerTrouble} onTrouble={setComposerTrouble} members={roster} stopped={everySeatStopped} loaded={peers !== null} onShow={show} pendingApproval={pendingApproval} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} />
           )}
         </div>
       </div>

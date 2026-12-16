@@ -143,6 +143,9 @@ const text = (): string => document.body.textContent ?? ''
 it('says committed work is not in main yet, merges it on the button, then offers the push', async () => {
   const { store } = await rig()
   expect(text()).toContain('1 commit is not in main yet.')
+  // What merging changes for the next session, which neither the count nor the button says.
+  expect(text()).toContain('New sessions start from main, so they will not have this work until it is merged')
+  expect(button('Merge into main')!.title).toMatch(/^Brings .+ into main, so new sessions in this project start with this work$/)
 
   await act(async () => button('Merge into main')!.click())
 

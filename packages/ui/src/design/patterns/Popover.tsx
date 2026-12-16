@@ -15,7 +15,7 @@ import { floatingMotion } from '../ui/motion'
 
 import { MenuPresentation, useMenuPresentation, type MenuIcons } from '../ui/menu-row'
 import styles from './Popover.module.css'
-import { registerMenu } from '../ui/popup-state'
+import { isKeyboardMenuPress, MenuKeyboardOpening, registerMenu } from '../ui/popup-state'
 import { useHeaderStatusGroup } from './HeaderStatusGroup'
 
 /* The contract itself is in `lib/overlays.ts`, free of React so that anything
@@ -101,8 +101,15 @@ const hasText = (node: ReactNode): boolean => {
  * covered — and ran off the dialog's foot with its own last rows cut (UX round 12-15, a New Team seat). Inside the
  * body it takes the side with room and, short of it, scrolls under `--available-height`, never over the footer.
  */
-export const popoverBoundary = (trigger: Element | null | undefined): Element | undefined =>
-  trigger?.closest('[data-slot="modal-dialog-body"], [data-slot="app-window"], [data-slot="fixed-shell"]') ?? undefined
+export const popoverBoundary = (trigger: Element | null | undefined): Element | undefined => {
+  if (!trigger) return undefined
+  // A menu opened from another menu's panel in a dialog (a seat's Runtime): that panel is portalled into the
+  // dialog beside its body, not in it, so the body is found from the dialog. Without it the menu took the whole
+  // window and ran 160px past the dialog's right edge (UX round 12-15).
+  const nested = trigger.closest('[data-slot="popover-portal"]')?.closest('[data-slot="dialog-content"]')
+    ?.querySelector('[data-slot="modal-dialog-body"]')
+  return nested ?? trigger.closest('[data-slot="modal-dialog-body"], [data-slot="app-window"], [data-slot="fixed-shell"]') ?? undefined
+}
 
 export const Popover = ({
   label,
@@ -173,7 +180,7 @@ export const Popover = ({
    * Every menu sizes to its content within the foundation's shared minimum
    * and maximum. `wide` gives nested choices the wide menu presentation.
    */
-  panelWidth?: 'content' | 'wide'
+  panelWidth?: 'content' | 'wide' | 'fixed' | 'trigger'
   icons?: MenuIcons
   onOpenChange?: (open: boolean) => void
   /** Colours the trigger by risk, for controls where neutral would mislead. */
@@ -191,6 +198,7 @@ export const Popover = ({
 }) => {
   const grouped = useHeaderStatusGroup()
   const [open, setOpenState] = useState(false)
+  const [keyboardOpening, setKeyboardOpening] = useState(false)
   const menuId = useRef(Symbol('popover-menu'))
   const externalReturnFocus = useRef<boolean | null>(null)
   useLayoutEffect(() => open ? registerMenu(menuId.current) : undefined, [open])
@@ -272,6 +280,7 @@ export const Popover = ({
     <BasePopover
       open={open}
       onOpenChange={(next, details) => {
+        setKeyboardOpening(next && isKeyboardMenuPress(details.event))
         if (!next && details.reason === 'escape-key') trigger.current?.focus()
         setOpen(next && !disabled)
       }}
@@ -315,14 +324,19 @@ export const Popover = ({
             collisionBoundary={popoverBoundary(trigger.current)}
             /* A row unfolded may flip to the row's other side, never off to a
                third one: short of room it scrolls under `--available-height`,
-               the way Base UI's own dropdowns do. */
-            {...(heldSide ? { collisionAvoidance: { side: 'none' as const, fallbackAxisSide: 'none' as const } }
-              : panelWidth !== 'content' ? { collisionAvoidance: { fallbackAxisSide: 'none' as const } } : {})}
+               the way Base UI's own dropdowns do.
+               Across, it slides into the window from its first frame on. Left to
+               flip there, it drew on the trigger's other edge and jumped back
+               once its side was held, since holding turns every flip off. */
+            collisionAvoidance={heldSide ? { side: 'none', align: 'shift', fallbackAxisSide: 'none' }
+              : panelWidth !== 'content' ? { align: 'shift', fallbackAxisSide: 'none' } : { align: 'shift' }}
             className={styles.positioner}
+            style={panelWidth === 'trigger' ? { width: 'var(--anchor-width)' } : undefined}
           >
             <PopoverPopup
-              ref={node => { panel.current = node; if (node) lastPanel.current = node }}
+              ref={node => { panel.current = node; if (node) { lastPanel.current = node; node.addEventListener('focusin', retabOnReturn, true) } }}
               data-popup-kind={panelWidth === 'wide' ? 'wide-menu' : 'menu'}
+              data-panel-width={panelWidth}
               data-menu-icons={icons}
               aria-labelledby={triggerId}
               className={cn(styles.panel, floatingMotion)}
@@ -347,7 +361,7 @@ export const Popover = ({
                 return trigger.current
               } : externalReturnFocus.current !== false}
             >
-              {children(() => setOpen(false))}
+              <MenuKeyboardOpening.Provider value={open && keyboardOpening}>{children(() => setOpen(false))}</MenuKeyboardOpening.Provider>
             </PopoverPopup>
           </PopoverPositioner>
         </PopoverPortal>
@@ -355,6 +369,32 @@ export const Popover = ({
     </BasePopover>
     </MenuPresentation>
   )
+}
+
+/**
+ * Gives a panel's controls their Tab stops back when focus returns to it from nowhere.
+ *
+ * Base UI takes a non-modal panel's controls out of the Tab order when focus
+ * leaves the panel (to a menu opened from it, say) and puts them back only
+ * when focus comes in from a named element. A menu that closes on Escape is
+ * removed before its trigger is focused again, so focus comes back from no
+ * element and every control in the panel stays out of the Tab order: Tab from
+ * the seat's Runtime, after its menu closed, jumped past Model to the dialog's
+ * close button, and an Enter there closed the whole New Team (UX round 12-15).
+ * This is Base UI's own restore (`enableFocusInside`, the `data-tabindex` it
+ * keeps), run for that one case.
+ */
+const retabOnReturn = (event: FocusEvent): void => {
+  if (event.relatedTarget) return
+  // Listened to natively, on the panel: that focus arrives while React is committing the menu's close, and
+  // React's own focus handler does not see it.
+  const portal = (event.currentTarget as HTMLElement).closest<HTMLElement>('[data-base-ui-portal]')
+  portal?.querySelectorAll<HTMLElement>('[data-tabindex]').forEach(element => {
+    const tabindex = element.dataset.tabindex
+    delete element.dataset.tabindex
+    if (tabindex) element.setAttribute('tabindex', tabindex)
+    else element.removeAttribute('tabindex')
+  })
 }
 
 export const PopoverGroupLabel = ({

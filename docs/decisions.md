@@ -8989,6 +8989,15 @@ A tester driving the desk found Escape closed a conversation's find bar only fro
 
 A tester opened Review with the sidebar, its file list and a docked terminal all showing, in a 1024px window, and read the diff in a 185px column: `PageColumns` split at the window's large breakpoint, so a page squeezed by everything beside it still drew the 320px aside. The columns now fold by the page's own width (a container query, 56rem), so the file list leads the diffs when the page is narrow, whatever the window is. Rejected: closing the terminal or the sidebar when Review opens (the person put them there, and restoring them afterwards is a second state to get wrong), and opening Review over the whole window (it would hide the terminal the person was reading the tests in). The skill page, the other `PageColumns` page, folds the same way.
 
+## A draft names the model its project last started on, and three defaults stay — 2026-12-15
+
+*Owner decisions, from a day of testing the desk as different developers.*
+
+- **The model chip names this project's last answer while the agent is read.** A draft said "Model" until the agent answered for its folder, so a person could press Send without knowing what would run. The catalogue's default is still never named there: it was read in another folder and named the wrong model once (blind test round 17). What the same agent last answered for the same project is not a guess, so the chip says that, and a pick the person saved since outranks it. Kept per agent and project in the app's state (`lastModels`, `lib/last-models.ts`), for the fifty projects answered for last; it is a name to show and nothing starts on it. A project the agent has never answered for still says "Model". If the agent's answer has changed since, the chip changes when that answer arrives.
+- **The composer's fold order stays.** In a narrow window the folder's name gives way first. A very long agent name beside a long model name can still fold the permission level to its shield at 1280px; a shorter order for that one case would cost every other one.
+- **Diffs still wrap by default.** The view-options menu turns it off.
+- **Run again runs the Flow that Run saved.** A Run begun before Alignment could send a plan back for revision is repeated with the rules it had, because it is a repeat; a new Team gets the new ones. Rejected: swapping in the current built-in Flow under the same button, which would start something other than what the Details compare it with.
+
 ## Agents finish after Quit in the same process, not a separate host daemon — 2026-12-05
 
 The goal was that Quit during a running Codex or Claude Code turn no longer

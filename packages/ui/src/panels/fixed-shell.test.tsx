@@ -581,7 +581,9 @@ it.each([720,1440])('standalone Team cards use the measured rail placement at %i
   await act(async()=>root.render(<StoreProvider store={store}><TeamFramePreview room="overview-team" /></StoreProvider>))
   await act(async()=>openRail())
   const shell=container.querySelector<HTMLElement>('[data-slot="fixed-shell"]')!
-  expect(shell.dataset.railFloats).toBe(String(width < FRAME.main.min + FRAME.infoCard.width))
+  // Team Work keeps its titles clear of Details: where both do not fit, Details stands below the page, never over it.
+  expect(shell.dataset.railFloats).toBe('false')
+  expect(shell.dataset.railStacked).toBe(String(width < FRAME.main.min + FRAME.infoCard.width))
   expect(container.querySelector('[data-frame-region="rail"] [aria-label="Team Run facts"]')).not.toBeNull()
   expect(container.querySelector('[data-slot="workbench-main"]')?.closest('[inert]')).toBeNull()
 })

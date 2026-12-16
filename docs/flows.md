@@ -564,7 +564,9 @@ every over the answers that round declared, the five evidence guards
 (`check`, `ci: green`, `review`, `pr`, `diff: true`), and one round it opens.
 Every edit calls the host's own `authoring/shape/render`, which is `writeShape`
 behind the wire: the source pane only ever shows text the host has already
-proven reads back as the exact policy on screen. Typing into that source pane
+proven reads back as the exact policy on screen. The call also carries the text
+being edited, and only the lines the edit changes are rewritten: the file keeps
+its own order, quoting and comments, so the diff on Save is the edit. Typing into that source pane
 directly works too, parsed back through the same dry run the front door runs;
 a source that does not parse to the current format keeps the last valid
 ordered form and marks it stale, with *Start* disabled, rather than guessing a
@@ -812,6 +814,13 @@ naming the role and the two ways out: isolate it, or lower its grant to
 `read`. Nothing isolates it silently. Seats that may only read share a tree
 safely, so one writer beside reviewers that only read is fine, and a round
 opens exactly one role, so no two roles run at once.
+
+Such a writer commits on whatever branch the project's checkout is on: the
+desk never moves that checkout, and an agent cannot make a branch there, since
+its sandbox may keep `.git` read-only, so `commit_work` commits for it. The dry
+run says which branch before Start (a warning, "The first step commits in this
+project's own checkout, on main"), and the shipped Write and review tells its
+writer to commit there rather than make a branch of its own.
 
 One lane the file does not spell out is taken on purpose: a card handed one
 earlier step's commit that was written in another checkout opens in a

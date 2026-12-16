@@ -22,6 +22,9 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   ['method not found', new AcpError('Method not found', -32601), 'protocol'],
   ['invalid params', new AcpError('Invalid params', -32602), 'protocol'],
   ['parse error', new AcpError('Parse error', -32700), 'protocol'],
+  ['structured usage limit', new AcpError('Internal error', -32603, 'Try again later', undefined, { kind: 'usage_limit' }), 'credits'],
+  ['structured rate limit', new AcpError('Internal error', -32603, 'Try again later', undefined, { error: { type: 'rate_limit_error' } }), 'rateLimit'],
+  ['a weekly window in the refusal', new AcpError('Internal error', -32603, "You've hit your weekly limit · resets 5pm (America/Los_Angeles)"), 'credits'],
   // Words after, conservatively.
   ['an upstream 401', new AcpError('Internal error', -32603, 'API Error: 401 {"type":"error"}'), 'auth'],
   ['an invalid key', new Error('Invalid API key · Fix external API key'), 'auth'],

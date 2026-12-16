@@ -125,6 +125,9 @@ it('says the outcome word of a rule on its line, and marks a loop\'s word as a r
   expect(words.map((word) => word.hasAttribute('data-retry'))).toEqual([false, false, true, false])
   expect(words[2]!.querySelector('svg')).not.toBeNull()
   expect(words[0]!.querySelector('svg')).toBeNull()
+  // A condition is a phrase, not a chip: its own label, which can wrap, and says itself whole on hover.
+  expect(words.every(word => word.querySelector('[data-slot="chip"]') === null)).toBe(true)
+  expect(words.map(word => word.querySelector('[data-slot="flow-route-label"]')?.getAttribute('title'))).toEqual(['passes', 'approve', 'request-changes', 'landed'])
 })
 
 it('draws no word for a rule nothing guards', async () => {

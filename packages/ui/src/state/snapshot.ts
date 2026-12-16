@@ -437,6 +437,8 @@ export interface AppSnapshot {
   readonly draftApprovals: import('../lib/folder-approvals').HostApprovals | null
   /** Permission levels kept per agent and project from a conversation (`lib/carried-levels`). */
   readonly carriedLevels: import('../lib/carried-levels').CarriedLevels
+  /** The model each agent last said a project's new conversation starts on (`lib/last-models`). */
+  readonly lastModels: import('../lib/last-models').LastModels
   /**
    * The kept levels the draft's controls show and the next conversation from
    * the composer starts on, or null. Derived on every change (`draftCarriedOf`).
@@ -598,9 +600,10 @@ export interface AppSnapshot {
    * state because the command that opens it runs wherever the composer is,
    * not inside whatever screen happens to be mounted; `App.tsx` renders
    * `RaceStart` from this the same way it reads every other deep-linked
-   * request.
+   * request. `draft` is the composer's text as the person typed it, given
+   * back when the dialog is cancelled.
    */
-  readonly raceStart: { readonly task: string } | null
+  readonly raceStart: { readonly task: string; readonly draft?: string } | null
   /**
    * Each draft's first message while its conversation is being made — the
    * worktree cut, the agent started, the window moved to its folder — keyed
@@ -1090,6 +1093,7 @@ const EMPTY: AppSnapshot = {
   draftApprovalsPick: null,
   draftApprovals: null,
   carriedLevels: {},
+  lastModels: {},
   draftCarried: null,
   teamsPrefs: { hidden: {} },
   hiddenModels: {},

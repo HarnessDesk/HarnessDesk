@@ -65,7 +65,7 @@ const mount = (patch: Partial<AppSnapshot>, store: Partial<AppStore> = {}): {
   update: (patch: Partial<AppSnapshot>) => void
 } => {
   const held: { current: NeedsYouAnswers } = { current: null as never }
-  const Probe = () => { held.current = useNeedsYouAnswers({ room: ROOM, execution: execution(), cards: [card(7)], openBoard: () => {} }); return null }
+  const Probe = () => { held.current = useNeedsYouAnswers({ room: ROOM, execution: execution(), cards: [card(7)], pickAttempt: () => {} }); return null }
   let snapshot = { ...emptySnapshot(), ...patch } as AppSnapshot
   const listeners = new Set<() => void>()
   const full = {

@@ -458,7 +458,7 @@ export const previewLedger = (days: number, groupBy: string): unknown => {
   for (const entry of covered) {
     if (groupBy === 'runtime') put(String(entry.runtime), String(entry.runtime), entry.runtime, entry.cost, entry.tokens)
     else if (groupBy === 'model') {
-      const model = entry.runtime === CODEX ? 'gpt-5.6-sol' : entry.runtime === CLAUDE ? 'claude-opus-5' : 'composer-2'
+      const model = entry.runtime === CODEX ? 'gpt-6.2-sol' : entry.runtime === CLAUDE ? 'claude-opus-5-5' : 'composer-2'
       put(model, model, entry.runtime, entry.cost, entry.tokens)
     } else {
       put(PREVIEW_ROOT, 'HarnessDesk', entry.runtime, entry.cost * 0.8, entry.tokens)
@@ -769,12 +769,12 @@ export const previewSession = {
       type: 'select',
       label: 'Model',
       category: 'model',
-      currentValue: 'gpt-5.5',
+      currentValue: 'gpt-6.2-sol',
       choices: [
-        { value: 'gpt-5.6-terra', label: 'GPT-5.6 Terra', description: 'Frontier agentic coding model for complex, long-running tasks.' },
-        { value: 'gpt-5.5', label: 'GPT-5.5', description: 'Strong coding model for everyday work.' },
-        { value: 'gpt-5.5-mini', label: 'GPT-5.5 Mini', description: 'Smaller, faster model for quick edits and small tasks.' },
-        { value: 'gpt-5.4', label: 'GPT-5.4', description: 'Previous generation, balanced for coding and general work.' },
+        { value: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', description: 'Frontier agentic coding model for complex, long-running tasks.' },
+        { value: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', description: 'Strong coding model for everyday work.' },
+        { value: 'gpt-6-luna', label: 'GPT-6-Luna', description: 'Smaller, faster model for quick edits and small tasks.' },
+        { value: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', description: 'Previous generation, balanced for coding and general work.' },
       ],
     },
     {

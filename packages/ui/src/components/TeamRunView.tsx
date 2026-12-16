@@ -25,7 +25,7 @@ const findingsRead = (list: FindingsListState | undefined): 'reading' | 'failed'
 }
 
 /** Reads only while the Run is mounted; the pane's rail owns conversation navigation. */
-export const TeamRunView = ({ execution, origin, onOpenSeat, onOpenBoard, drawFlow, attempts, incompleteAttempts, attemptsRead, waitingSeats, insight, ...view }: ComponentProps<typeof RunView> & {
+export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, drawFlow, attempts, incompleteAttempts, attemptsRead, waitingSeats, insight, ...view }: ComponentProps<typeof RunView> & {
   execution: RunTimelineInput['execution']
   origin: string | null
   /** The room owns usage reads when supplied; null means it has no report yet. Omit for a standalone Run. */
@@ -39,8 +39,8 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onOpenBoard, drawFl
   attemptsRead?: 'reading' | 'failed'
   /** The same pending-approval seats used by the Team Overview. */
   waitingSeats?: ReadonlySet<string>
-  /** Where a review step's attempt is chosen; without it a person's step reads as text. */
-  onOpenBoard?: () => void
+  /** Opens the picker over a review step's attempts; without it a person's step reads as text. */
+  onPickAttempt?: (card: number) => void
   drawFlow?: boolean
 }) => {
   waitingSeats ??= new Set()
@@ -104,7 +104,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onOpenBoard, drawFl
     faces: view.faces,
     faceTints,
     pullRequest: view.pullRequest,
-    flowFile: <RunFlowFile root={goal?.goal.root ?? null} name={execution.document.flow.name} compact />,
+    flowFile: <RunFlowFile root={goal?.goal.root ?? null} name={execution.document.flow.name} flow={execution.document.format === 'agents' ? execution.document.flow : undefined} compact />,
     input: { execution, cards, origin, sessions: snapshot.sessions, waitingSeats,
       signals: (team?.channel ?? goal?.board.channel ?? []).filter((entry): entry is TeamSignal => entry.kind === 'signal'),
       evidence: snapshot.boardEvidence.get(execution.goal),
@@ -120,7 +120,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onOpenBoard, drawFl
     onAbandon: card => store.teamIntent(execution.goal, card, 'abandon'),
     onStop: view.onStop,
     onAnswer: (card, outcome, note) => answerStep(store, execution.goal, card, outcome, note),
-    ...(onOpenBoard ? { onOpenBoard } : {}),
+    ...(onPickAttempt ? { onPickAttempt } : {}),
     reviewActions: {goal:execution.goal,run:execution.id,stamp:snapshot.findingRuns.get(execution.id)?.stamp ?? "reading"},
     seats: seats.map(seat => ({ id: seat.record.id, name: seat.name,
       override: goal?.receipt?.members?.find(member => member.seat === seat.record.id)?.seatLabel ?? goal?.members.find(record => record.id === seat.record.id)?.seatLabel,

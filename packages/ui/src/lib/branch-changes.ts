@@ -75,9 +75,9 @@ export const committedStatus = (diff: string): GitFileStatus['status'] =>
  * a two-dot diff from the start would then show that branch's difference as
  * this conversation's work; `git/isAncestor` keeps it out.
  */
-export const useBranchChanges = (key: SessionKey | null, root: string | null, head: string | null | undefined): BranchRead => {
+export const useBranchChanges = (key: SessionKey | null, root: string | null, head: string | null | undefined, requireCurrentHead = false): BranchRead => {
   const store = useStore()
-  const [found, setFound] = useState<{ readonly scope: string; readonly value: BranchChanges | BranchChangesFailed | null } | null>(null)
+  const [found, setFound] = useState<{ readonly scope: string; readonly id: string; readonly value: BranchChanges | BranchChangesFailed | null } | null>(null)
   const id = key && root && head && COMMIT_ID.test(head) ? JSON.stringify([key, root, head]) : null
   // A new HEAD in the same folder keeps what is shown until its read lands, so a commit does not blink the section away.
   const scope = JSON.stringify([key, root])
@@ -100,13 +100,15 @@ export const useBranchChanges = (key: SessionKey | null, root: string | null, he
     const read = held?.at === id ? held.read : fresh()
     if (held?.at !== id) cache.set(scope, { at: id, read })
     read.then(
-      value => { if (live) setFound({ scope, value }) },
+      value => { if (live) setFound({ scope, id, value }) },
       () => {
         if (cache.get(scope)?.read === read) cache.delete(scope)
-        if (live) setFound({ scope, value: { failed: true } })
+        if (live) setFound({ scope, id, value: { failed: true } })
       },
     )
     return () => { live = false }
   }, [store, id, scope, key, root, head])
-  return !id ? null : found?.scope === scope ? found.value : undefined
+  if (!id) return null
+  if (found?.scope === scope && (!requireCurrentHead || found.id === id)) return found.value
+  return undefined
 }

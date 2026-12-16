@@ -47,6 +47,7 @@ import { childrenOfSession } from '../lib/subagent-flow'
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
 import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from '../lib/session-folders'
 import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectRootOf, roomGroupRootOf, seatProjectsOf, type ProjectGroup } from '../lib/projects'
+import { backgroundFailureLabel } from '../lib/tasks'
 import { firstAsk, indexedSessionLabel, repeatedLabelNumbers } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf } from '../lib/seat-names'
@@ -128,14 +129,15 @@ type SessionRowSlice = {
   deskCopy: boolean
   trace: ReturnType<typeof traceOf> | null
   backgrounded: number
-  liveStatus: Session['status'] | undefined
+  backgroundFailure: string | null
+  error: string | null
   folderGone: string | null
   active: boolean
   visible: boolean
   needsYou: boolean
   /** An approval is what it waits on, rather than a question or a paused queue. */
   approval: boolean
-  busy: boolean | undefined
+  running: boolean
   quietSince: number | undefined
   /** What a seat nobody typed to is called: its job and its Team. */
   seatLabel: string | null
@@ -148,8 +150,8 @@ const sameSessionRowSlice = (left: SessionRowSlice, right: SessionRowSlice): boo
   left.pinned === right.pinned &&
   left.liveTitle === right.liveTitle && left.livePreview === right.livePreview &&
   left.deskCopy === right.deskCopy && left.trace === right.trace &&
-  left.backgrounded === right.backgrounded && left.liveStatus === right.liveStatus && left.folderGone === right.folderGone &&
-  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.approval === right.approval && left.busy === right.busy && left.quietSince === right.quietSince &&
+  left.backgrounded === right.backgrounded && left.backgroundFailure === right.backgroundFailure && left.error === right.error && left.folderGone === right.folderGone &&
+  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.approval === right.approval && left.running === right.running && left.quietSince === right.quietSince &&
   left.seatLabel === right.seatLabel && left.workingChildren === right.workingChildren
 
 /** How many working sub-agents a row shows before it says how many more. */
@@ -183,6 +185,26 @@ const WorkingChildren = ({ lines, summary }: { lines: string; summary: SessionSu
       title="Show every sub-agent of this conversation"
       onClick={() => { void store.openSession(summary.id, { runtime: summary.runtime }); store.openDetailsTab('agents') }} /></li>}
   </LeftColumnSeats>
+}
+
+const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: SessionSummary) => {
+  const key = activeSegmentKey(snapshot.conversationLineages, rowKey)
+  const live = snapshot.sessions.get(key)
+  const approval = snapshot.approvals.some(entry => entry.key === key)
+  const waiting = approval || snapshot.queues.get(key)?.status === 'paused'
+  const trace = live ? traceOf(live, waiting) : null
+  const tasks = snapshot.tasks.get(key) ?? []
+  const backgrounded = tasks.filter(task => task.state === 'running').length
+  const backgroundFailure = backgroundFailureLabel(tasks)
+  const busy = live ? isBusy(live) : summary?.status.type === 'active'
+  const needsYou = waiting || (backgroundFailure === null && trace === 'waiting')
+  const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
+  const status = live?.status ?? summary?.status
+  const error = status?.type === 'error' ? status.message ?? 'Failed' : null
+  const folderGone = summary ? missingSessionFolder(summary, snapshot) : null
+  const quietSince = needsYou || error !== null || trace === 'failed' || backgroundFailure || folderGone
+    ? undefined : quietSinceOf(live, summary)
+  return { key, live, approval, trace, backgrounded, backgroundFailure, needsYou, running, error, folderGone, quietSince }
 }
 
 const SessionRow = memo(({
@@ -225,14 +247,10 @@ const SessionRow = memo(({
   const [draft, setDraft] = useState('')
   const key = sessionKey(summary.runtime, summary.id)
   const {
-    runtime, pinned, liveTitle, livePreview, deskCopy, trace, backgrounded, liveStatus,
-    folderGone, active, visible, needsYou, approval, busy, quietSince: liveQuietSince, seatLabel, workingChildren,
+    runtime, pinned, liveTitle, livePreview, deskCopy, trace, backgrounded, backgroundFailure, error,
+    folderGone, active, visible, needsYou, approval, running, quietSince, seatLabel, workingChildren,
   } = useSnapshotSelector((snapshot): SessionRowSlice => {
-    const currentKey = activeSegmentKey(snapshot.conversationLineages, key)
-    const live = snapshot.sessions.get(currentKey)
-    const approval = snapshot.approvals.some((entry) => entry.key === currentKey)
-    const needsYou = approval || snapshot.queues.get(currentKey)?.status === 'paused'
-    const trace = live ? traceOf(live, needsYou) : null
+    const { key: currentKey, live, approval, trace, backgrounded, backgroundFailure, running, needsYou, error, folderGone, quietSince } = sessionActivity(snapshot, key, summary)
     return {
       runtime: snapshot.runtimes.find((entry) => entry.id === (summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime)),
       pinned: snapshot.listPrefs.pinnedSessions.includes(String(key)),
@@ -240,15 +258,16 @@ const SessionRow = memo(({
       livePreview: live ? live.preview ?? firstAsk(live) : undefined,
       deskCopy: live?.deskCopy === true,
       trace,
-      liveStatus: live?.status,
-      backgrounded: (snapshot.tasks.get(currentKey) ?? []).filter((task) => task.state === 'running').length,
-      folderGone: missingSessionFolder(summary, snapshot),
+      error,
+      backgrounded,
+      backgroundFailure,
+      folderGone,
+      quietSince,
       active: snapshot.activeSessionKey === currentKey,
       visible: sessionVisible(snapshot, currentKey),
-      needsYou: needsYou || trace === 'waiting',
+      needsYou,
       approval,
-      busy: live ? isBusy(live) : undefined,
-      quietSince: live?.quietSince,
+      running,
       seatLabel: seatLabelsOf(snapshot).get(String(key)) ?? null,
       // A background child can outlive its conversation's turn, so this is
       // read whether or not the conversation has settled. The fold is cached
@@ -259,7 +278,7 @@ const SessionRow = memo(({
           .map(child => `${child.id}\t${child.name}\t${child.openable ? 1 : 0}`).join('\n')
         : '',
     }
-  }, sameSessionRowSlice)
+  }, sameSessionRowSlice, summary)
   const current = summary.conversation?.segments.at(-1)
   const currentSummary = current ? { ...summary, id: current.sessionId, runtime: current.runtime } : summary
   const agentName = runtime?.presentation.name ?? 'This conversation’s runtime'
@@ -273,10 +292,6 @@ const SessionRow = memo(({
   const label = repeat && !tell ? `${display} (${repeat})` : display
   const traceShown = trace !== null && (ACTIVE_STATES.has(trace) || trace === 'waiting' || trace === 'failed')
   const worktree = isWorktreeSession(summary)
-  const status = liveStatus ?? summary.status
-  const error = status.type === 'error' ? status.message ?? 'Failed' : null
-  const quietSince = quietSinceOf(liveStatus ? { quietSince: liveQuietSince } : undefined, summary)
-  const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || (busy ?? status.type === 'active'))
   const rowRef = useRef<HTMLButtonElement>(null)
   /* Brought on screen when it becomes the active one. A list long enough to
      hold a month of review rooms keeps the conversation being typed into
@@ -324,7 +339,7 @@ const SessionRow = memo(({
   const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now)
   const facts = [
     label, agentName,
-    needsYou ? waitingWords : error ?? (!folderGone && quiet ? 'Quiet' : traceShown ? TRACE_LABEL[trace] : running ? 'Running' : 'Idle'),
+    needsYou ? waitingWords : error ?? (trace === 'failed' ? 'Failed' : backgroundFailure) ?? (folderGone ? null : quiet ? 'Quiet' : traceShown ? TRACE_LABEL[trace] : running ? 'Running' : 'Idle'),
     relativeTime(summary.updatedAt, now),
     summary.git?.branch,
     worktree ? `Worktree ${folderName(summary.cwd)}` : null,
@@ -339,10 +354,12 @@ const SessionRow = memo(({
     ? { kind: 'mark', icon: <SidebarMenuState label={waitingWords} title={waitingTitle} tone="warning" state="limit" compact />, label: waitingWords, title: waitingTitle }
     : error !== null || trace === 'failed'
       ? { kind: 'mark', icon: <Dot state="broken" variant="navigation" />, label: error ?? 'Failed', title: error === null ? ROW_STATE_TITLE.failed : `Failed: ${error}` }
-      : folderGone
-        ? { kind: 'mark', icon: <FolderGoneIcon size={16} />, label: `${folderGone}. The transcript can be read; nothing more can be sent.`, title: `${folderGone}. ${ROW_STATE_TITLE.folderGone}` }
-        : quiet ?? (running ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working }
-          : unread ? { kind: 'mark', icon: <SidebarMenuState label="New" title={ROW_STATE_TITLE.new} tone="info" state="new" compact />, label: 'New', title: ROW_STATE_TITLE.new } : undefined)
+      : backgroundFailure && !running
+        ? { kind: 'mark', icon: <Dot state="broken" variant="navigation" />, label: backgroundFailure, title: `${backgroundFailure}. Open Background tasks for details.` }
+        : folderGone
+          ? { kind: 'mark', icon: <FolderGoneIcon size={16} />, label: `${folderGone}. The transcript can be read; nothing more can be sent.`, title: `${folderGone}. ${ROW_STATE_TITLE.folderGone}` }
+          : quiet ?? (running ? { kind: 'mark', icon: <Spinner size="sm" aria-hidden />, label: 'Working', title: ROW_STATE_TITLE.working }
+            : unread ? { kind: 'mark', icon: <SidebarMenuState label="New" title={ROW_STATE_TITLE.new} tone="info" state="new" compact />, label: 'New', title: ROW_STATE_TITLE.new } : undefined)
 
   return <div data-region="session-row" data-virtual-key={virtualKey} data-virtual-index={virtualIndex}
     data-session-key={String(key)} data-virtual-count={virtualCount} onContextMenu={multiSelected && onSelectionMenu ? onSelectionMenu : menu.open}>
@@ -1333,10 +1350,8 @@ export const conversationAttention = (snapshot: AppSnapshot, order: readonly str
   const historyByKey = new Map([...snapshot.historyIdentity, ...snapshot.history].map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
   const states = new Map<string, ConversationAttention>()
   for (const key of order) {
-    const current = activeSegmentKey(snapshot.conversationLineages, key as SessionKey)
-    const live = snapshot.sessions.get(current)
-    const paused = snapshot.approvals.some(entry => entry.key === current) || snapshot.queues.get(current)?.status === 'paused'
-    if (paused || (live && traceOf(live, paused) === 'waiting')) {
+    const { key: current, live, needsYou } = sessionActivity(snapshot, key as SessionKey)
+    if (needsYou) {
       states.set(key, 'needs-you')
       continue
     }
@@ -1902,13 +1917,32 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     }).filter((row) => row.label !== ''))].map(([row, word]) => [row.key, word] as const))
     const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
-    const rows = expanded ? allRows : allRows.slice(0, COLLAPSED_LIMIT)
-    if (!expanded && selectedIndex >= COLLAPSED_LIMIT) rows[COLLAPSED_LIMIT - 1] = allRows[selectedIndex]!
+    // Keep the existing order, reserving space for work in progress and the selected row.
+    const quietRows = new Set<SessionSummary>()
+    const kept = new Set(allRows.filter((row, index) => {
+      if (index === selectedIndex) return true
+      if (row.kind === 'room') {
+        const team = teamRows.get(row.room.id)
+        return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working')
+      }
+      const activity = sessionActivity(snapshot, sessionKey(row.summary.runtime, row.summary.id), row.summary)
+      if (activity.quietSince !== undefined) quietRows.add(row.summary)
+      return activity.needsYou || activity.running
+    }))
+    let spare = COLLAPSED_LIMIT - kept.size
+    const foldedRows = allRows.filter(row => {
+      if (!kept.has(row)) {
+        if (spare <= 0) return false
+        spare -= 1
+      }
+      if (row.kind === 'session') quietRows.delete(row.summary)
+      return true
+    })
+    const rows = expanded ? allRows : foldedRows
     if (open) selectionOrder.push(...rows.flatMap(row => row.kind === 'session' ? [row.summary] : []))
     const activeRowIndex = rows.findIndex(row => row === allRows[selectedIndex])
-    const firstHiddenIndex = expanded ? -1 : allRows.findIndex(row => !rows.includes(row))
-    const hiddenQuiet = expanded ? 0 : allRows.filter(row => row.kind === 'session' && !rows.includes(row) &&
-      quietSinceOf(snapshot.sessions.get(activeSegmentKey(snapshot.conversationLineages, sessionKey(row.summary.runtime, row.summary.id))), row.summary) !== undefined).length
+    const hiddenQuiet = expanded ? 0 : quietRows.size
+    const firstHiddenIndex = expanded ? -1 : allRows.findIndex(row => !foldedRows.includes(row))
     const overflowTitle = `${allRows.length - rows.length} more ${rooms.length > 0 ? 'rows' : 'conversations'}`
     return (
       <div key={group.root} data-navigation-root={group.root} data-project-root={folderless ? undefined : group.root} data-no-folder={folderless ? '' : undefined}>
@@ -1932,7 +1966,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
             enabled={rows.length > 50}
             targetIndex={activeRowIndex}
             navigationIndex={navigationTarget?.root === group.root ? navigationTarget.index : null}
-            footer={allRows.length > COLLAPSED_LIMIT ? <LeftColumnRow label={expanded ? 'Show less' : 'Show more'} title={expanded ? 'Show five rows' : overflowTitle}
+            footer={allRows.length > foldedRows.length ? <LeftColumnRow label={expanded ? 'Show less' : 'Show more'} title={expanded ? 'Show fewer rows' : overflowTitle}
               trailing={hiddenQuiet > 0 ? { kind: 'mark', label: 'Quiet', icon: <ClockIcon size={16} />, title: `${hiddenQuiet} quiet ${hiddenQuiet === 1 ? 'conversation' : 'conversations'}` } : undefined}
               onClick={() => {
                 const firstNewIndex = expanded ? null : firstHiddenIndex

@@ -392,7 +392,7 @@ export const NOTICE_KINDS: readonly NoticeKind[] = [
     kind: 'import:offer',
     lifetime: 'once',
     title: 'Import from your other runtimes',
-    detail: 'The offer to bring over skills and servers another runtime already has. The Library can import them at any time.',
+    detail: 'The offer to bring over skills and servers another runtime already has. Customize can import them at any time.',
     use: 'convenient',
     surfaces: ['card', 'strip', 'inbox'],
   },

@@ -77,7 +77,7 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
       {selected && <section ref={detailRef} tabIndex={-1} aria-label={selected.entry.name}>
         <SectionHead name={selected.entry.name} action={<>
             <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem || (!wholeProject && !fromBranch)} title={wholeProject || fromBranch ? undefined : changeStart} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>
-            <Button variant="outline" size="sm" onClick={() => onOpen(selected.root, selected.entry.id, selected.entry.origin)}>Edit Flow</Button>
+            <Button variant="outline" size="sm" title={selected.entry.origin === 'builtin' ? 'Built-in Flows stay as they are: saving makes your own copy.' : undefined} onClick={() => onOpen(selected.root, selected.entry.id, selected.entry.origin)}>{selected.entry.origin === 'builtin' ? 'Edit a copy' : 'Edit Flow'}</Button>
             <Button variant="outline" size="sm" onClick={() => setSelected(null)}>Close</Button>
         </>} />
         {!selected.entry.problem && !wholeProject && (fromBranch ? <Note>This Flow reviews changes. Start Team asks which branch.</Note> : <Note>{changeStart}</Note>)}

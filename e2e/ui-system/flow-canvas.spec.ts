@@ -41,13 +41,13 @@ const checkCanvasGeometry = async (surface: Locator, pathMargin = 1) => surface.
     }
   }
   for (const label of root.querySelectorAll<HTMLElement>('.react-flow__edgelabel-renderer > div')) {
-    const box = label.getBoundingClientRect(), center = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }
+    const box = label.getBoundingClientRect()
     const edge = [...root.querySelectorAll<SVGGElement>('.react-flow__edge')].find(el => el.dataset.id === label.dataset.flowEdgeId)
     const path = edge?.querySelector<SVGPathElement>('path.react-flow__edge-path'), matrix = path?.getScreenCTM()
     let nearest = Infinity
     if (path && matrix) for (let distance = 0; distance <= path.getTotalLength(); distance += 2) {
       const point = new DOMPoint(path.getPointAtLength(distance).x, path.getPointAtLength(distance).y).matrixTransform(matrix)
-      nearest = Math.min(nearest, Math.hypot(center.x - point.x, center.y - point.y))
+      nearest = Math.min(nearest, Math.hypot(Math.max(box.left - point.x, 0, point.x - box.right), Math.max(box.top - point.y, 0, point.y - box.bottom)))
     }
     wordDistances.push({ word: label.textContent ?? '', distance: nearest })
     for (const other of root.querySelectorAll<SVGGElement>('.react-flow__edge')) {
@@ -66,12 +66,14 @@ const checkCanvasGeometry = async (surface: Locator, pathMargin = 1) => surface.
   const rails = [...root.querySelectorAll<SVGGElement>('.react-flow__edge [data-flow-source]')].map(route => {
     const source = route.dataset.flowSource ?? ''
     const rail = route.dataset.flowRailY
-    return { source, y: rail ? Number(rail) : Number.NaN }
+    return { source, y: rail ? Number(rail) : null }
   })
   const closeRails: string[] = []
   for (let first = 0; first < rails.length; first += 1) for (let second = first + 1; second < rails.length; second += 1) {
     const a = rails[first]!, b = rails[second]!
-    if (a.source === b.source && (!Number.isFinite(a.y) || !Number.isFinite(b.y) || Math.abs(a.y - b.y) < 12)) {
+    if (a.source !== b.source) continue
+    // One branch may run straight to the next card; a second one there would draw over it.
+    if (a.y === null || b.y === null ? a.y === b.y : Math.abs(a.y - b.y) < 12) {
       closeRails.push(`${a.source} outgoing rails ${a.y} and ${b.y}`)
     }
   }

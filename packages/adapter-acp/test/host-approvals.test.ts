@@ -187,6 +187,19 @@ test('the card names the agent’s choices the way every other runtime’s card 
   assert.deepEqual(second.options.map((option) => option.label), ['Allow tool for this session', 'Decline and explain'], 'a name that says more is the agent’s own')
 })
 
+test('a refusal whose name asks to be told what to do is marked, so the card asks first', async (t) => {
+  const { runtime, asked, send } = await start(t)
+  const session = await runtime.createSession({ cwd: '/tmp/acp-refusal-words' })
+  await send(session, permission(SHELL, [
+    { optionId: 'allow-once', name: 'Yes, and tell me why it failed', kind: 'allow_once' },
+    { optionId: 'reject-once', name: 'No, and tell the agent what to do differently', kind: 'reject_once' },
+    { optionId: 'reject-always', name: "No, and don't ask again for this command", kind: 'reject_always' },
+  ]))
+  const [card] = asked
+  assert.ok(card?.type === 'permission')
+  assert.deepEqual(card.options.filter((option) => option.wantsReason).map((option) => option.id), ['reject-once'])
+})
+
 for (const level of ['edit', 'publish', 'merge'] as const) {
   test(`a seat under a ${level} ceiling is never answered for: Allow is greyed, refused and never taken`, async (t) => {
     // Only a read ceiling is enforced in the adapter; any other is held as

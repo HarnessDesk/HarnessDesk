@@ -16,6 +16,7 @@ import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { GitPane } from './GitPane'
 import gitPaneSource from './GitPane.tsx?raw'
 import tokensCss from '../design/foundation/tokens.css?raw'
+import { TREE_POLL_MS } from '../lib/tree-refresh'
 
 /**
  * The history pane against a scripted host. What is held: the pane asks for
@@ -1606,6 +1607,42 @@ it('navigates and activates commits from the one-stop grid', async () => {
   press(' ')
   expect(container.querySelector('#git-commit-aaaa111')?.getAttribute('aria-selected')).toBe('false')
   expect(document.activeElement).toBe(list)
+})
+
+it('closes only the commit detail on Escape, keeping the selected commit active in the graph', async () => {
+  await mount({ log: [commit('aaaa111', 'First'), commit('bbbb222', 'Second')] })
+  const grid = container.querySelector<HTMLElement>('[role="grid"]')!
+  grid.focus()
+  await act(async () => grid.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  const close = container.querySelector<HTMLButtonElement>('[aria-label="Close the commit"]')!
+  close.focus()
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => close.dispatchEvent(escape))
+
+  expect(escape.defaultPrevented).toBe(true)
+  expect(close.isConnected).toBe(false)
+  expect(document.activeElement).toBe(grid)
+  expect(grid.getAttribute('aria-activedescendant')).toBe('git-commit-aaaa111')
+})
+
+it('updates the unique uncommitted count on a quiet poll without reloading the log', async () => {
+  vi.useFakeTimers()
+  const windowFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const files: GitStatus['files'] = [
+    { path: 'a.ts', status: 'modified', staged: true },
+    { path: 'a.ts', status: 'modified', staged: false },
+    { path: 'b.ts', status: 'untracked', staged: false },
+  ]
+  let current = files
+  try {
+    const { request } = await mount({ on: { 'git/status': () => ({ root: '/repo/app', branch: 'main', files: current }) } })
+    expect(container.textContent).toContain('Uncommitted changes · 2 files')
+    const logs = request.mock.calls.filter(([method]) => method === 'git/log').length
+    current = files.slice(0, 2)
+    await act(async () => vi.advanceTimersByTimeAsync(TREE_POLL_MS))
+    expect(container.textContent).toContain('Uncommitted changes · 1 file')
+    expect(request.mock.calls.filter(([method]) => method === 'git/log')).toHaveLength(logs)
+  } finally { windowFocus.mockRestore(); vi.useRealTimers() }
 })
 
 it('pages the overflowing history from the grid without changing its active or selected commit', async () => {

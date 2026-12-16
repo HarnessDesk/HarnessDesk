@@ -1058,16 +1058,12 @@ export const swapWorkPane = (workbench: Workbench): Workbench => {
   return { ...workbench, frameTools: { ...workbench.frameTools, [subject]: { ...intent, expanded: !intent.expanded } } }
 }
 
-/**
- * Whether a work pane's open rail floats. The pane beside the thread is as wide as the standing sidebar leaves it, the
- * width it is drawn at; the thread's minimum counts the sidebar drawn, standing or floating over it (#2179).
- */
-export const workRailFloats = (workbench: Workbench, windowWidth: number, standingSidebar: number, drawnSidebar = standingSidebar): boolean =>
-  workRailOpen(workbench) && railFloatsBeside(windowWidth, windowWidth - drawnSidebar - (rightPanelDrawn(workbench) && !rightPanelOverlays(workbench, windowWidth) ? effectiveRightWidth(workbench, windowWidth, standingSidebar) : 0))
+/** A Details column leaves the main region at least its reading minimum. */
+export const railFitsBeside = (column: number): boolean => column >= FRAME.main.min + FRAME.infoCard.width
 
-/** Whether an open rail floats: the window is under `FRAME.fold.railFloats` (#2353), or the column it would share cannot hold the reading minimum beside it. A page's rail and a work pane's use the same line. */
+/** Where a floating Details sheet is supported, it keeps the reading column wide in a narrow window (#2353). */
 export const railFloatsBeside = (windowWidth: number, column: number): boolean =>
-  windowWidth < FRAME.fold.railFloats || column < FRAME.main.min + FRAME.infoCard.width
+  windowWidth < FRAME.fold.railFloats || !railFitsBeside(column)
 
 /**
  * Whether the sidebar has to give up its column: a window under

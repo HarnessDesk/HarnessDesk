@@ -21,8 +21,8 @@
 .readingNote > svg { flex: none; }
 .money { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--hd-space-1-5) var(--hd-space-3); }
 .figureLabel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--hd-space-1-5); }
-.inlineFigure { display: inline-flex; align-items: baseline; gap: var(--hd-space-2); }
-.inlineFigure > [data-slot='text'] { white-space: nowrap; }
+.inlineFigure { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--hd-space-2); }
+.inlineFigure > * { white-space: nowrap; }
 .table { min-width: 0; container-type: inline-size; }
 .table [data-slot='table'] { table-layout: fixed; }
 .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-18) + var(--hd-space-16) + var(--hd-space-4)); }
@@ -88,6 +88,7 @@
   .table[data-dashboard-table='insight'] tfoot td:first-child { white-space: normal; }
 }
 
+.table[data-dashboard-table='projects'] td:not([colspan]) { vertical-align: baseline; }
 .projectIdentity { display: grid; min-width: 0; }
 .projectIdentity > * { min-width: 0; }
 .projectCurrent { display: flex; align-items: center; gap: var(--hd-space-2); } /* desk: new → name and its chip on one line, the chip whole */

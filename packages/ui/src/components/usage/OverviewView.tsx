@@ -6,6 +6,7 @@ import type { LedgerReport, RuntimeId, RuntimeInfo, UsageReport } from '@harness
 import { prefsForUsage } from '../../lib/accounts'
 import { ledgerStillReading } from '../../lib/ledger'
 import { describeHostReport, pacingNote, rightNow, type RunwaySummary } from '../../lib/usage'
+import { usageAccount } from '../../lib/usage-alerts'
 import { Button, Text, Section, DashboardAccounts } from '../../design'
 import { Card, Spend, type TintOf } from './shared'
 import { OverviewStrip, stripChartMetric, type StripMetric } from './OverviewStrip'
@@ -65,14 +66,19 @@ export const OverviewView = ({
   const lowerStart = hostTime === undefined ? (pacingNote(reports, nameFor, now) ?? rightNow(reports, nameFor, now)) : certain ? pacingNote(reports, nameFor, hostTime.lowerMs) ?? rightNow(reports, nameFor, hostTime.lowerMs) : null
   const upperStart = hostTime === undefined ? lowerStart : certain ? pacingNote(reports, nameFor, hostTime.upperMs) ?? rightNow(reports, nameFor, hostTime.upperMs) : null
   const startOn = scope === null && lowerStart === upperStart ? lowerStart : null
+  // Card positions follow the roster and account identity; only their readings change on refresh.
+  const rosterOrder = new Map([...byId.keys()].map((id, index) => [id, index] as const))
+  const orderedReports = [...reports].sort((a, b) =>
+    (rosterOrder.get(a.runtime) ?? Infinity) - (rosterOrder.get(b.runtime) ?? Infinity) ||
+    usageAccount(a).localeCompare(usageAccount(b)))
   return (
     <>
-      <Section level="heading" title="What is left" description={startOn ?? summary.headline ?? undefined}
+      <Section level="heading" title="What is left"
         action={<Button variant="outline" size="sm" onClick={() => onGoToPlans()}>See all in Plans</Button>}>
         {reports.length > 0 ? (
-          <DashboardAccounts summary accounts={reports.map((report) => (
+          <DashboardAccounts summary accounts={orderedReports.map((report) => (
             <Card
-              key={`${report.runtime}:${report.account ?? ''}`}
+              key={JSON.stringify([report.runtime, usageAccount(report)])}
               onDetails={() => onGoToPlans(report)}
               report={report}
               accountState={snapshot.accountsByRuntime[report.runtime]}
@@ -84,6 +90,7 @@ export const OverviewView = ({
             />
           ))} />
         ) : <Text role="muted">No limits reported yet.</Text>}
+        {(startOn ?? summary.headline) && <Text as="p" role="meta">{startOn ?? summary.headline}</Text>}
       </Section>
 
       <OverviewStrip

@@ -100,6 +100,8 @@ export type NoticeAct = {
   readonly onSelect: () => void
   /** A key chord that does the same thing, shown beside the label. */
   readonly shortcut?: string
+  /** What the button does beyond its label, on hover. */
+  readonly title?: string
 }
 
 export type NoticeMessage = {
@@ -280,7 +282,7 @@ const MessageLine = ({ message, lineRef }: { message: NoticeMessage; lineRef: Re
 )
 
 const ActionButton = ({ action, variant, className }: { action: NoticeAct; variant: 'default' | 'outline'; className?: string }) => (
-  <Button size="sm" variant={variant} type="button" className={className} onClick={action.onSelect}>
+  <Button size="sm" variant={variant} type="button" className={className} onClick={action.onSelect} {...(action.title ? { title: action.title } : {})}>
     {action.label}
     {action.shortcut ? <kbd className={styles.chord}>{action.shortcut}</kbd> : null}
   </Button>
@@ -579,18 +581,20 @@ export const NoticeStrip = ({
   onDismiss,
   onMute,
   held = false,
+  placement,
 }: {
   messages: readonly NoticeMessage[]
   onDismiss: (id: string) => void
   onMute?: (id: string) => (() => void) | undefined
   held?: boolean
+  placement?: 'page'
 }) => {
   const pager = usePager(messages.length)
   const message = messages[pager.at]
   const { messageRef, lineRef, actionRef, wrappedAttribute } = useMessageLine(message)
   if (!message) return null
   return (
-    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-tone={message.tone ?? 'neutral'} {...wrappedAttribute}
+    <div className={styles.strip} data-slot="notice-strip" data-surface="" data-placement={placement} data-tone={message.tone ?? 'neutral'} {...wrappedAttribute}
       {...(held ? { 'data-held': '', 'aria-hidden': true, inert: true } : { role: 'status' })}>
       <div ref={messageRef} className={styles.message} data-slot="notice-message">
         <Lead message={message} size="sm" />
@@ -765,11 +769,11 @@ export const InboxPanel = ({
   side = 'right',
   size = 'icon-sm',
   ...list
-}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]
+}: Parameters<typeof InboxList>[0] & { side?: 'top' | 'right' | 'bottom' | 'left'; size?: 'icon-sm' | 'icon-xs'; waiting?: readonly InboxWaiting[]; failures?: readonly InboxWaiting[]
   /** How many things need the person, as the desk counts them; a row can stand for more than one. Defaults to the rows. */
   needs?: number }) => {
   const unread = list.messages.filter((message) => !message.read).length, needs = list.needs ?? list.waiting?.length ?? 0
-  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : ''].filter(Boolean).join(', ')
+  const said = [needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '', unread ? `${unread} unread` : '', list.failures?.length ? `${list.failures.length} with failed background tasks` : ''].filter(Boolean).join(', ')
   const name = said ? `Inbox, ${said}` : 'Inbox'
   return (
     <Popover

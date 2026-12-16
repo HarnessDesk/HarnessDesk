@@ -120,7 +120,37 @@ it('saving applies the exact previewed token and reports the applied result', as
   act(() => button('Save').click())
   await settle()
 
-  expect(onSaved).toHaveBeenCalledWith({ state: 'applied', written: ['.harnessdesk/flows/my-shape.yml'], message: 'Saved.' }, { kind: 'flow', origin: 'project', id: 'my-shape', root: '/repo' })
+  expect(onSaved).toHaveBeenCalledWith({ state: 'applied', written: ['.harnessdesk/flows/my-shape.yml'], message: 'Saved.' }, { kind: 'flow', origin: 'project', id: 'my-shape', root: '/repo' }, INPUT.source)
   const applies = spy.mock.calls.filter((call) => call[0] === 'authoring/save/apply')
   expect(applies).toHaveLength(1)
+})
+
+it('a copy asks for its own name first, renders it into the source and lets the file name follow it', async () => {
+  const previews: { source: string; target: { id: string } }[] = []
+  const { store } = requestSpy({
+    'authoring/save/preview': (params): AuthoringSavePreview => {
+      previews.push(params as { source: string; target: { id: string } })
+      return { token: 'tok', edits: [], issues: [], resuming: false }
+    },
+    'authoring/save/apply': () => ({ state: 'applied', written: ['flows/mine-for-docs.yml'], message: 'Saved.' }),
+  })
+  const onSaved = vi.fn()
+  const copy = { name: 'Mine (copy)', render: async (name: string) => `version: 2\nname: ${name}\n` }
+  act(() => root.render(<StoreProvider store={store}><ShapeSave input={{ ...INPUT, target: { kind: 'flow', origin: 'user', id: 'mine-copy', root: '/repo' } }} copy={copy} onSaved={onSaved} onClose={vi.fn()} /></StoreProvider>))
+  await settle()
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Save a copy')
+  const fields = [...document.querySelectorAll<HTMLInputElement>('input')]
+  expect(fields[0]!.value).toBe('Mine (copy)')
+  expect(previews.at(-1)!.source).toBe('version: 2\nname: Mine (copy)\n')
+  const type = (input: HTMLInputElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  type(fields[0]!, 'Mine for docs')
+  await settle()
+  expect(fields.at(-1)!.value).toBe('mine-for-docs')
+  expect(previews.at(-1)).toEqual(expect.objectContaining({ source: 'version: 2\nname: Mine for docs\n', target: expect.objectContaining({ id: 'mine-for-docs' }) }))
+  act(() => button('Save').click())
+  await settle()
+  expect(onSaved).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'mine-for-docs' }), 'version: 2\nname: Mine for docs\n')
 })

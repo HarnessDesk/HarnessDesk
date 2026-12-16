@@ -113,7 +113,7 @@ it('keeps moot controls greyed with their reason and omits empty Extension and M
 it('offers a way to add a runtime when only one is set up, instead of a dead end', async () => {
   const openRuntimes = vi.fn()
   const state = snapshot()
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(
     <StoreProvider store={store}>
       <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes, openAgents: () => {}, reviewImports: () => {} }}>
@@ -135,7 +135,7 @@ it('offers a way to add a runtime when only one is set up, instead of a dead end
 it.each([false, true])('says a runtime has no permission or model setting only once it has reported its controls (live: %s)', (isLive) => {
   const key = sessionKey(agent.id, liveSession.id)
   const state: AppSnapshot = { ...snapshot(), draftOptions: [], sessions: new Map([[key, { ...liveSession, options: [] }]]) }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   const controls = <><PermissionControl /><ModelControl /></>
   act(() => root.render(<StoreProvider store={store}>
     {isLive ? <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}>{controls}</PaneProvider> : controls}
@@ -154,7 +154,7 @@ it.each([false, true])('omits the permission placeholder when the declared mode 
   const key = sessionKey(agent.id, liveSession.id)
   const state: AppSnapshot = { ...snapshot(), draftOptions: [permissionMode],
     sessions: new Map([[key, { ...liveSession, options: [permissionMode] }]]) }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   const controls = <><PermissionControl /><ModeControl /></>
   act(() => root.render(<StoreProvider store={store}>
     {isLive ? <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}>{controls}</PaneProvider> : controls}
@@ -165,7 +165,7 @@ it.each([false, true])('omits the permission placeholder when the declared mode 
 
 it('keeps the permission placeholder for a collaboration mode that declares no permissions', () => {
   const state = { ...snapshot(), draftOptions: [{ ...permissionMode, category: 'mode', description: 'How the agent works' }] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   expect(container.querySelector('[title="This runtime has no permission setting"]')).not.toBeNull()
 })
@@ -174,7 +174,7 @@ it('keeps a separate permission option alongside a permission mode', () => {
   const permission: ConfigOption = { id: 'approval', label: 'Approval', category: '_permissions', type: 'select',
     currentValue: 'ask', choices: [{ value: 'ask', label: 'Ask first' }] }
   const state = { ...snapshot(), draftOptions: [permission, permissionMode] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   expect(container.querySelector('[title^="Permissions: Ask first"]')?.textContent).toContain('Ask first')
 })
@@ -185,7 +185,7 @@ it('shows a single declared mode as a fact instead of opening a one-choice menu'
     choices: [{ value: 'default', label: 'Default' }],
   } as unknown as ConfigOption
   const state = { ...snapshot(), draftOptions: [onlyMode] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ModeControl /></StoreProvider>))
   expect(container.textContent).toContain('Default')
   expect(container.querySelector('[data-slot="popover-trigger"]')).toBeNull()
@@ -198,7 +198,7 @@ it('keeps the ordinary Profile choice explanation in its title', () => {
     choices: [{ value: '', label: 'None', description: 'Use the ordinary configuration unchanged.' }],
   } as unknown as ConfigOption
   const state = { ...snapshot(), draftOptions: [profile] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><MoreControl /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[title="More options"]')!.click())
   const none = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
@@ -218,7 +218,7 @@ it('shows every Permissions description under its level and on hover, the risky 
     ],
   } as unknown as ConfigOption
   const state = { ...snapshot(), draftOptions: [permissions] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   // The chip says on hover what the chosen mode does, before its menu is opened.
   const chip = container.querySelector<HTMLButtonElement>('[title^="Permissions: Workspace — Can work in this project."]')!
@@ -245,7 +245,7 @@ it('shows every Permissions description under its level and on hover, the risky 
 it('says on a running conversation’s chip which level the project’s next conversation starts on', () => {
   const key = sessionKey(agent.id, liveSession.id)
   const state: AppSnapshot = { ...snapshot(), sessions: new Map([[key, { ...liveSession, options: [permissionMode] }]]) }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}>
     <PaneProvider scope={{ paneId: 'slots', view: { kind: 'conversation', session: key }, sessionKey: key }}><PermissionControl /></PaneProvider>
   </StoreProvider>))
@@ -263,7 +263,7 @@ it('says in a new chat that its level comes from the project’s last chat', () 
     recommendedValue: 'on-request', carefulOrder: ['untrusted', 'on-request', 'never'],
     choices: [{ value: 'untrusted', label: 'Ask for everything' }, { value: 'on-request', label: 'Agent decides' }] } as unknown as ConfigOption
   const state = { ...snapshot(), draftOptions: [approvals], draftCarried: { approvals: 'untrusted' } }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   const chip = container.querySelector<HTMLButtonElement>('[data-composer-track="permissions"] button')!
   expect(chip.getAttribute('aria-label')).toBe('Permissions: Ask for everything')
@@ -284,7 +284,7 @@ it('a named permission profile keeps its description on hover and its selection 
   const profile: ConfigOption = { id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'ci',
     choices: [{ value: ':workspace', label: 'Workspace write' }, { value: 'ci', label: 'ci', group: 'Profiles', description: 'Checks files using the project configuration.' }] }
   const state = { ...snapshot(), draftOptions: [profile] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => state, transport: { request: async () => ({}) } } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><PermissionControl /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button')!.click())
   const row = document.querySelector('[role="menuitemradio"][aria-checked="true"]')!

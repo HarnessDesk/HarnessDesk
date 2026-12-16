@@ -17,15 +17,17 @@ const ConversationEmptyState = ({
   className,
   row,
   height = 'pane',
+  placement = 'center',
   ...props
-}: React.ComponentProps<'div'> & { row?: boolean; height?: 'pane' | 'content' }) => (
+}: React.ComponentProps<'div'> & { row?: boolean; height?: 'pane' | 'content'; placement?: 'center' | 'start' }) => (
   <div
     data-slot="conversation-empty-state"
     data-direction={row ? 'row' : 'column'}
     data-height={height}
     className={cn(
-      'flex w-full items-center justify-center p-10 text-center text-(--hd-muted-foreground) [&>p]:m-0 [&>p]:max-w-md',
-      height === 'pane' ? 'h-full' : 'h-auto',
+      'flex w-full items-center p-10 text-center text-(--hd-muted-foreground) [&>p]:m-0 [&>p]:max-w-md',
+      placement === 'start' ? 'justify-start pb-[calc(var(--composer-h,0px)+var(--hd-space-10))]' : 'justify-center',
+      height === 'pane' && (placement === 'start' ? 'min-h-full' : 'h-full'),
       row ? 'flex-row gap-2' : 'flex-col gap-2.5',
       className,
     )}
@@ -40,7 +42,7 @@ const ConversationEmptyState = ({
  */
 const ConversationEmptyAside = ({ className, ...props }: React.ComponentProps<'div'>) => (
   <div data-slot="conversation-empty-aside" className="relative -mt-2.5 h-0 w-full">
-    <div className={cn('absolute inset-x-0 top-2.5 flex justify-center', className)} {...props} />
+    <div className={cn('absolute inset-x-0 top-2.5 flex flex-col items-center gap-2 [&>[data-slot=inline-parts]]:justify-center', className)} {...props} />
   </div>
 )
 

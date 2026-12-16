@@ -59,9 +59,9 @@
 --hd-card-radius = 10px
 --hd-card-raised = rgb(255, 255, 255)
 --hd-chart-heat-0 = rgb(245, 245, 245)
---hd-chart-heat-1 = color-mix(in srgb, rgb(0, 126, 63) 26%, rgb(245, 245, 245))
---hd-chart-heat-2 = color-mix(in srgb, rgb(0, 126, 63) 50%, rgb(245, 245, 245))
---hd-chart-heat-3 = color-mix(in srgb, rgb(0, 126, 63) 76%, rgb(245, 245, 245))
+--hd-chart-heat-1 = color-mix(in srgb, rgb(0, 126, 63) 40%, rgb(245, 245, 245))
+--hd-chart-heat-2 = color-mix(in srgb, rgb(0, 126, 63) 60%, rgb(245, 245, 245))
+--hd-chart-heat-3 = color-mix(in srgb, rgb(0, 126, 63) 80%, rgb(245, 245, 245))
 --hd-chart-heat-4 = rgb(0, 126, 63)
 --hd-chart-heat-not-scanned = repeating-linear-gradient( 135deg, rgb(255, 255, 255) 0 2px, color-mix(in srgb, rgb(107, 107, 107) 45%, rgb(255, 255, 255)) 2px 3px )
 --hd-chip-fill = rgb(245, 245, 245)
@@ -226,6 +226,7 @@
 --hd-left-row-h = calc(32px + 2px)
 --hd-left-search-edge = rgba(9, 12, 17, 0.12)
 --hd-left-search-fill = transparent
+--hd-left-selected = color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)
 --hd-line = 20px
 --hd-line-display = 40px
 --hd-line-heading = 28px
@@ -260,6 +261,7 @@
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
 --hd-page-wide = 1320px
+--hd-palette-height = 480px
 --hd-panel-card-border = rgba(9, 12, 17, 0.12)
 --hd-panel-card-fill = rgb(255, 255, 255)
 --hd-panel-card-gap = 8px
@@ -297,6 +299,7 @@
 --hd-ring-width = 2px
 --hd-row-h = calc(20px + 4px * 2 + 2px)
 --hd-scrim = rgba(7, 9, 14, 0.28)
+--hd-scrim-strong = color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)
 --hd-scrollbar-fill = rgb(228, 228, 228)
 --hd-scrollbar-fill-hover = rgb(211, 211, 211)
 --hd-scrollbar-inset = 2px
@@ -430,7 +433,7 @@
 --hd-toggle-knob = rgb(255, 255, 255)
 --hd-toggle-knob-on = rgb(255, 255, 255)
 --hd-toggle-on = rgb(27, 27, 27)
---hd-toggle-track = rgba(9, 12, 17, 0.14)
+--hd-toggle-track = color-mix(in srgb, rgb(27, 27, 27) 52%, rgb(255, 255, 255))
 --hd-toggle-width = 34px
 --hd-toggle-width-sm = 30px
 --hd-tooltip-fill = rgb(41, 41, 41)
@@ -682,9 +685,9 @@
 --hd-card-radius = 10px
 --hd-card-raised = rgb(41, 41, 41)
 --hd-chart-heat-0 = rgb(49, 49, 49)
---hd-chart-heat-1 = color-mix(in srgb, rgb(86, 186, 119) 26%, rgb(49, 49, 49))
---hd-chart-heat-2 = color-mix(in srgb, rgb(86, 186, 119) 50%, rgb(49, 49, 49))
---hd-chart-heat-3 = color-mix(in srgb, rgb(86, 186, 119) 76%, rgb(49, 49, 49))
+--hd-chart-heat-1 = color-mix(in srgb, rgb(86, 186, 119) 40%, rgb(49, 49, 49))
+--hd-chart-heat-2 = color-mix(in srgb, rgb(86, 186, 119) 60%, rgb(49, 49, 49))
+--hd-chart-heat-3 = color-mix(in srgb, rgb(86, 186, 119) 80%, rgb(49, 49, 49))
 --hd-chart-heat-4 = rgb(86, 186, 119)
 --hd-chart-heat-not-scanned = repeating-linear-gradient( 135deg, rgb(33, 33, 33) 0 2px, color-mix(in srgb, rgb(156, 156, 156) 45%, rgb(33, 33, 33)) 2px 3px )
 --hd-chip-fill = rgb(49, 49, 49)
@@ -849,6 +852,7 @@
 --hd-left-row-h = calc(32px + 2px)
 --hd-left-search-edge = rgba(255, 255, 255, 0.16)
 --hd-left-search-fill = transparent
+--hd-left-selected = color-mix(in srgb, rgb(231, 231, 231) 18%, transparent)
 --hd-line = 20px
 --hd-line-display = 40px
 --hd-line-heading = 28px
@@ -883,6 +887,7 @@
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
 --hd-page-wide = 1320px
+--hd-palette-height = 480px
 --hd-panel-card-border = rgba(255, 255, 255, 0.16)
 --hd-panel-card-fill = rgb(24, 24, 24)
 --hd-panel-card-gap = 8px
@@ -920,6 +925,7 @@
 --hd-ring-width = 2px
 --hd-row-h = calc(20px + 4px * 2 + 2px)
 --hd-scrim = rgba(7, 9, 14, 0.56)
+--hd-scrim-strong = color-mix(in srgb, rgba(7, 9, 14, 0.56), black 30%)
 --hd-scrollbar-fill = rgb(65, 65, 65)
 --hd-scrollbar-fill-hover = rgb(93, 93, 93)
 --hd-scrollbar-inset = 2px
@@ -954,11 +960,11 @@
 --hd-sidebar-foreground = rgb(231, 231, 231)
 --hd-sidebar-group-space = 20px
 --hd-sidebar-highlight-h = 32px
---hd-sidebar-hover = rgba(255, 255, 255, 0.07)
+--hd-sidebar-hover = color-mix(in srgb, rgb(231, 231, 231) 6%, transparent)
 --hd-sidebar-muted-foreground = rgb(156, 156, 156)
 --hd-sidebar-plate = rgb(41, 41, 41)
 --hd-sidebar-row-pitch = calc(32px + 2px)
---hd-sidebar-selected = color-mix(in srgb, rgb(231, 231, 231) 12%, transparent)
+--hd-sidebar-selected = color-mix(in srgb, rgb(231, 231, 231) 18%, transparent)
 --hd-sidebar-start-inset = 8px
 --hd-sidebar-width = 256px
 --hd-sidebar-width-icon = 48px
@@ -1053,7 +1059,7 @@
 --hd-toggle-knob = rgb(255, 255, 255)
 --hd-toggle-knob-on = rgb(49, 49, 49)
 --hd-toggle-on = rgb(231, 231, 231)
---hd-toggle-track = rgba(255, 255, 255, 0.2)
+--hd-toggle-track = color-mix(in srgb, rgb(231, 231, 231) 52%, rgb(33, 33, 33))
 --hd-toggle-width = 34px
 --hd-toggle-width-sm = 30px
 --hd-tooltip-fill = rgb(71, 71, 71)
@@ -1305,9 +1311,9 @@
 --hd-card-radius = 14px
 --hd-card-raised = rgb(255, 255, 255)
 --hd-chart-heat-0 = rgb(245, 245, 245)
---hd-chart-heat-1 = color-mix(in srgb, rgb(0, 126, 63) 26%, rgb(245, 245, 245))
---hd-chart-heat-2 = color-mix(in srgb, rgb(0, 126, 63) 50%, rgb(245, 245, 245))
---hd-chart-heat-3 = color-mix(in srgb, rgb(0, 126, 63) 76%, rgb(245, 245, 245))
+--hd-chart-heat-1 = color-mix(in srgb, rgb(0, 126, 63) 40%, rgb(245, 245, 245))
+--hd-chart-heat-2 = color-mix(in srgb, rgb(0, 126, 63) 60%, rgb(245, 245, 245))
+--hd-chart-heat-3 = color-mix(in srgb, rgb(0, 126, 63) 80%, rgb(245, 245, 245))
 --hd-chart-heat-4 = rgb(0, 126, 63)
 --hd-chart-heat-not-scanned = repeating-linear-gradient( 135deg, rgb(255, 255, 255) 0 2px, color-mix(in srgb, rgb(107, 107, 107) 45%, rgb(255, 255, 255)) 2px 3px )
 --hd-chip-fill = rgb(245, 245, 245)
@@ -1474,6 +1480,7 @@
 --hd-left-row-h = calc(32px + 2px)
 --hd-left-search-edge = rgba(9, 12, 17, 0.12)
 --hd-left-search-fill = transparent
+--hd-left-selected = color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)
 --hd-line = 20px
 --hd-line-display = 40px
 --hd-line-heading = 28px
@@ -1509,6 +1516,7 @@
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
 --hd-page-wide = 1320px
+--hd-palette-height = 480px
 --hd-panel-card-border = rgba(9, 12, 17, 0.12)
 --hd-panel-card-fill = rgb(255, 255, 255)
 --hd-panel-card-gap = 8px
@@ -1546,6 +1554,7 @@
 --hd-ring-width = 3px
 --hd-row-h = 32px
 --hd-scrim = rgba(7, 9, 14, 0.28)
+--hd-scrim-strong = color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)
 --hd-scrollbar-fill = rgb(228, 228, 228)
 --hd-scrollbar-fill-hover = rgb(211, 211, 211)
 --hd-scrollbar-inset = 2px
@@ -1681,7 +1690,7 @@
 --hd-toggle-knob = rgb(255, 255, 255)
 --hd-toggle-knob-on = rgb(255, 255, 255)
 --hd-toggle-on = rgb(27, 27, 27)
---hd-toggle-track = rgba(9, 12, 17, 0.14)
+--hd-toggle-track = color-mix(in srgb, rgb(27, 27, 27) 52%, rgb(255, 255, 255))
 --hd-toggle-width = 34px
 --hd-toggle-width-sm = 30px
 --hd-tooltip-fill = rgb(41, 41, 41)
@@ -1933,9 +1942,9 @@
 --hd-card-radius = 14px
 --hd-card-raised = rgb(41, 41, 41)
 --hd-chart-heat-0 = rgb(49, 49, 49)
---hd-chart-heat-1 = color-mix(in srgb, rgb(86, 186, 119) 26%, rgb(49, 49, 49))
---hd-chart-heat-2 = color-mix(in srgb, rgb(86, 186, 119) 50%, rgb(49, 49, 49))
---hd-chart-heat-3 = color-mix(in srgb, rgb(86, 186, 119) 76%, rgb(49, 49, 49))
+--hd-chart-heat-1 = color-mix(in srgb, rgb(86, 186, 119) 40%, rgb(49, 49, 49))
+--hd-chart-heat-2 = color-mix(in srgb, rgb(86, 186, 119) 60%, rgb(49, 49, 49))
+--hd-chart-heat-3 = color-mix(in srgb, rgb(86, 186, 119) 80%, rgb(49, 49, 49))
 --hd-chart-heat-4 = rgb(86, 186, 119)
 --hd-chart-heat-not-scanned = repeating-linear-gradient( 135deg, rgb(33, 33, 33) 0 2px, color-mix(in srgb, rgb(156, 156, 156) 45%, rgb(33, 33, 33)) 2px 3px )
 --hd-chip-fill = rgb(49, 49, 49)
@@ -2102,6 +2111,7 @@
 --hd-left-row-h = calc(32px + 2px)
 --hd-left-search-edge = rgba(255, 255, 255, 0.16)
 --hd-left-search-fill = transparent
+--hd-left-selected = color-mix(in srgb, rgb(231, 231, 231) 18%, transparent)
 --hd-line = 20px
 --hd-line-display = 40px
 --hd-line-heading = 28px
@@ -2137,6 +2147,7 @@
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
 --hd-page-wide = 1320px
+--hd-palette-height = 480px
 --hd-panel-card-border = rgba(255, 255, 255, 0.16)
 --hd-panel-card-fill = rgb(24, 24, 24)
 --hd-panel-card-gap = 8px
@@ -2174,6 +2185,7 @@
 --hd-ring-width = 3px
 --hd-row-h = 32px
 --hd-scrim = rgba(7, 9, 14, 0.56)
+--hd-scrim-strong = color-mix(in srgb, rgba(7, 9, 14, 0.56), black 30%)
 --hd-scrollbar-fill = rgb(65, 65, 65)
 --hd-scrollbar-fill-hover = rgb(93, 93, 93)
 --hd-scrollbar-inset = 2px
@@ -2208,7 +2220,7 @@
 --hd-sidebar-foreground = rgb(231, 231, 231)
 --hd-sidebar-group-space = 20px
 --hd-sidebar-highlight-h = 32px
---hd-sidebar-hover = rgba(255, 255, 255, 0.07)
+--hd-sidebar-hover = color-mix(in srgb, rgb(231, 231, 231) 6%, transparent)
 --hd-sidebar-muted-foreground = rgb(156, 156, 156)
 --hd-sidebar-plate = rgb(41, 41, 41)
 --hd-sidebar-row-pitch = calc(32px + 2px)
@@ -2309,7 +2321,7 @@
 --hd-toggle-knob = rgb(255, 255, 255)
 --hd-toggle-knob-on = rgb(49, 49, 49)
 --hd-toggle-on = rgb(231, 231, 231)
---hd-toggle-track = rgba(255, 255, 255, 0.2)
+--hd-toggle-track = color-mix(in srgb, rgb(231, 231, 231) 52%, rgb(33, 33, 33))
 --hd-toggle-width = 34px
 --hd-toggle-width-sm = 30px
 --hd-tooltip-fill = rgb(71, 71, 71)

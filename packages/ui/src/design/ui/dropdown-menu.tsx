@@ -5,7 +5,7 @@ import { CheckIcon, ChevronIcon } from '@/components/Icons'
 import { DialogFormContext } from '@/lib/dialog-form'
 import { cn } from '@/lib/utils'
 import { floatingMotion } from './motion'
-import { registerMenu } from './popup-state'
+import { isKeyboardMenuPress, MenuKeyboardOpening, registerMenu } from './popup-state'
 import { MenuPresentation, MenuRowContent, menuRowAttributes, useMenuPresentation, type MenuRowData, type MenuIcons } from './menu-row'
 
 /* Vendored from shadcn/ui (dropdown-menu). Icons come from the app's
@@ -15,10 +15,19 @@ import { MenuPresentation, MenuRowContent, menuRowAttributes, useMenuPresentatio
 const DropdownMenu = ({ icons = 'none', wide = false, children, open: controlledOpen, defaultOpen, onOpenChange, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root> & { icons?: MenuIcons; wide?: boolean }) => {
   const [localOpen, setLocalOpen] = React.useState(defaultOpen ?? false)
   const effectiveOpen = controlledOpen ?? localOpen
+  const inheritedOpening = React.useContext(MenuKeyboardOpening)
+  const [keyboardOpening, setKeyboardOpening] = React.useState(false)
   const menuId = React.useRef(Symbol('menu'))
   React.useLayoutEffect(() => effectiveOpen ? registerMenu(menuId.current) : undefined, [effectiveOpen])
   return <MenuPresentation icons={icons} wide={wide}>
-    <DropdownMenuPrimitive.Root {...props} open={effectiveOpen} onOpenChange={(next, details) => { onOpenChange?.(next, details); if (!details.isCanceled) setLocalOpen(next) }} data-slot="dropdown-menu">{children}</DropdownMenuPrimitive.Root>
+    <MenuKeyboardOpening.Provider value={effectiveOpen && (keyboardOpening || inheritedOpening)}>
+      <DropdownMenuPrimitive.Root {...props} open={effectiveOpen} onOpenChange={(next, details) => {
+        onOpenChange?.(next, details)
+        if (details.isCanceled) return
+        setKeyboardOpening(next && isKeyboardMenuPress(details.event))
+        setLocalOpen(next)
+      }} data-slot="dropdown-menu">{children}</DropdownMenuPrimitive.Root>
+    </MenuKeyboardOpening.Provider>
   </MenuPresentation>
 }
 
@@ -45,11 +54,30 @@ const surfaceFocus = <S,>(className: string | ((state: S) => string | undefined)
 const DropdownMenuPopup = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Popup>,
   React.ComponentProps<typeof DropdownMenuPrimitive.Popup>
->(({ className, ...props }, ref) => (
-  <DialogFormContext.Provider value={false}>
-    <DropdownMenuPrimitive.Popup ref={ref} data-slot="dropdown-menu-popup" className={surfaceFocus(className)} {...props} />
+>(({ className, ...props }, ref) => {
+  const keyboardOpening = React.useContext(MenuKeyboardOpening)
+  const popup = React.useRef<HTMLDivElement>(null)
+  React.useImperativeHandle(ref, () => popup.current!)
+  React.useLayoutEffect(() => {
+    if (!keyboardOpening) return
+    const opener = document.activeElement
+    // The portaled rows are positioned after mount. Wait for that layout
+    // and leave focus alone if it moved to a different surface.
+    const frame = requestAnimationFrame(() => {
+      const panel = popup.current
+      const active = document.activeElement
+      if (!panel || (active !== opener && !panel.contains(active))) return
+      // A menu that opens on its own search field keeps it: typing is the first thing to do there.
+      if (active instanceof HTMLInputElement && panel.contains(active)) return
+      const checked = panel.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not(:disabled):not([aria-disabled="true"])')
+      checked?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [keyboardOpening])
+  return <DialogFormContext.Provider value={false}>
+    <DropdownMenuPrimitive.Popup ref={popup} data-slot="dropdown-menu-popup" className={surfaceFocus(className)} {...props} />
   </DialogFormContext.Provider>
-))
+})
 DropdownMenuPopup.displayName = 'DropdownMenuPopup'
 
 const DropdownMenuTrigger = ({
@@ -64,7 +92,7 @@ const DropdownMenuContent = ({ sideOffset = 4, align = 'start', side = 'bottom',
   const { icons, wide } = useMenuPresentation()
   return <DialogFormContext.Provider value={false}><DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Positioner align={align} side={side} sideOffset={sideOffset} className="z-(--hd-z-popover)">
-      <DropdownMenuPrimitive.Popup {...props} data-slot="dropdown-menu-content" data-popup-kind={wide ? 'wide-menu' : 'menu'} data-menu-icons={icons} className={cn(floatingMotion, SURFACE_FOCUS)} />
+      <DropdownMenuPopup {...props} data-slot="dropdown-menu-content" data-popup-kind={wide ? 'wide-menu' : 'menu'} data-menu-icons={icons} className={cn(floatingMotion, SURFACE_FOCUS)} />
     </DropdownMenuPrimitive.Positioner>
   </DropdownMenuPrimitive.Portal></DialogFormContext.Provider>
 }

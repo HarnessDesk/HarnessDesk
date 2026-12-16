@@ -68,6 +68,8 @@ export interface FlowGraphProps {
   readonly actions?: ReactNode
   readonly showControls?: boolean
   readonly inert?: boolean
+  /** False: a drawing beside the form that sets it, out of the Tab order (`FlowCanvas`'s `tabStops`). */
+  readonly tabStops?: boolean
   /**
    * Where the Steps and Rules list is read. `below`, the default, puts it under the drawing at every width.
    * `inline` keeps a finite 360px canvas above an inline activity record; the page owns vertical scrolling.
@@ -79,7 +81,7 @@ export interface FlowGraphProps {
 }
 
 /** The frozen Flow on the shared read-only canvas, with recorded state and an accessible Steps seam for the Team dock. */
-export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepContent, cardHeight = FLOW_CANVAS_RUN_CARD_HEIGHT, selectedRule, onSelectRule, faces, faceTints, doing, now = Date.now(), title, actions, showControls, inert, listPlacement = 'below' }: FlowGraphProps) => {
+export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepContent, cardHeight = FLOW_CANVAS_RUN_CARD_HEIGHT, selectedRule, onSelectRule, faces, faceTints, doing, now = Date.now(), title, actions, showControls, inert, tabStops, listPlacement = 'below' }: FlowGraphProps) => {
   const { ref, narrow } = useNarrowLayout<HTMLDivElement>(608)
   const listDocked = listPlacement === 'inline' || listPlacement === 'dock' || (listPlacement === 'responsive' && narrow !== true)
   const listHidden = listDocked || listPlacement === 'summary'
@@ -116,6 +118,7 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
       id: node.id, position: { x: node.box.x * xScale, y: node.box.y * yScale },
       size: { width: FLOW_CANVAS_CARD_WIDTH, height: cardHeight },
       data: { name: step.name, kind: step.kind }, state: overlay?.steps.get(node.id)?.state,
+      lineBelow: Boolean(overlay) && step.kind === 'agent',
       selected: selectedStep === node.id,
       stateSlot: <><div
       data-slot="flow-step"
@@ -175,7 +178,7 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
         minHeight: readingHeight,
         height: `calc(100cqw * ${(layout.height * yScale + FLOW_MARGIN) / (layout.width * xScale + FLOW_MARGIN)}${controlsSpace})`, flex: 'none',
       } : listPlacement === 'summary' ? { height: summaryHeight, flex: 'none' } : { height: readingHeight, flex: 'none' }}>
-        <FlowCanvas nodes={nodes} edges={edges} minZoom={stepContent ? 0.8 : undefined} readOnly title={title} actions={actions} showControls={showControls} inert={inert} NodeComponent={RunStep}
+        <FlowCanvas nodes={nodes} edges={edges} minZoom={stepContent ? 0.8 : undefined} readOnly title={title} actions={actions} showControls={showControls} inert={inert} tabStops={tabStops} NodeComponent={RunStep}
           onEdgesChange={changes => {
             const selection = changes.find(change => change.type === 'select' && change.selected)
             const edge = selection && layout.edges.find(edge => edge.id === selection.id)

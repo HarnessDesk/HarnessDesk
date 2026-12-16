@@ -36,7 +36,7 @@ const contracts = [
   { selector: '[data-slot="inspector-group"]', tier: 'dense', inlineTier: 'row' },
   { selector: '[data-slot="section"][data-variant="panel"]', tier: 'row' },
   { selector: '[data-slot="approval-code"]', tier: 'row' },
-  { selector: '[data-slot="list-row"][data-size="default"]:not([data-hd-table="compact"])', tier: 'row' },
+  { selector: '[data-slot="list-row"][data-size="default"]:not([data-hd-table="compact"], [data-end-inset="none"])', tier: 'row' },
   { selector: '[data-slot="list-row"][data-size="default"][data-hd-table="compact"]:not(:has([data-wrap-title], [data-wrap-subtitle]))', tier: 'row', blockInset: 1 },
   { selector: '[data-slot="list-row"][data-size="default"][data-hd-table="compact"]:has([data-wrap-title], [data-wrap-subtitle])', tier: 'dense', inlineTier: 'row' },
   { selector: '[data-slot="chart-frame"][data-surface="plain"] [data-slot="chart-card"]', tier: 'row', blockInset: 0 },
@@ -525,7 +525,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2000, 720])
     await page.evaluate(() => document.fonts.ready)
     const expected = {
       chat: 'reading', library: 'wide', agents: 'wide', agent: 'reading', dashboard: 'wide', plugins: 'wide', plugin: 'reading',
-      settings: 'reading', teams: 'wide', changes: 'canvas', overview: 'wide', findings: 'reading', receipt: 'reading',
+      settings: 'reading', teams: 'wide', changes: 'canvas', overview: 'canvas', findings: 'reading', receipt: 'reading',
     } as const
     for (const [name, measure] of Object.entries(expected)) {
       const frame = page.locator(`[data-page-measure-probe="${name}"]`)

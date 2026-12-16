@@ -8,6 +8,7 @@ import {
   isBlocked,
   isLaneKnown,
   LOW_PERCENT,
+  type LedgerReport,
   pacingAdvice,
   reachedLaneOf,
   type RuntimeId,
@@ -1080,11 +1081,18 @@ export const provenanceLabel = (spend: Pick<SpendSummary, 'provenance'>): string
   }
 }
 
-export const coverageLabel = (spend: Pick<SpendSummary, 'coverage'>): string | null => {
+export const coverageLabel = (spend: Pick<SpendSummary, 'coverage'> & Partial<Pick<LedgerReport, 'accounting' | 'daily'>>): string | null => {
   const coverage = spend.coverage
   if (!coverage) return null
+  if (spend.accounting && spend.daily) {
+    const reportedDays = new Set(spend.daily.filter(day => day.accounting !== 'unreported').map(day => day.day))
+    return `${reportedDays.size} of ${coverage.daysRequested} days with reported usage`
+  }
   return `${coverage.daysCovered} of ${coverage.daysRequested} days with usage`
 }
+
+export const reportedCount = (count: string | undefined, accounting: LedgerReport['accounting']): string =>
+  accounting === 'unreported' ? 'Not reported' : count === undefined ? '—' : accounting === 'partial' ? `${count} known` : count
 
 /** Describe only time claims that hold at both ends of the Host interval. */
 export const describeHostReport = (

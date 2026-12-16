@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { runtimeId, sessionId, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, splitSessionKey, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
 import type { InboxWaiting } from '../design'
 import { useSnapshot, useStore } from '../state/context'
-import type { AppStore } from '../state/store'
+import type { AppSnapshot, AppStore } from '../state/store'
 import { sanitizeText } from '../lib/sanitize'
+import { indexedSessionLabel } from '../lib/sessions'
+import { backgroundFailureLabel } from '../lib/tasks'
 
 type Opens = {
   readonly lead: () => void
@@ -35,6 +37,19 @@ export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly Inb
       ? WAITS[item.detail] ?? (item.kind === 'team' ? sanitizeText(item.detail) : undefined) : undefined
     return { id: item.id, title: sanitizeText(item.title), ...(place ? { place } : {}), ...(detail ? { detail } : {}), ...(onOpen ? { onOpen } : {}) }
   })
+
+export const backgroundFailures = (snapshot: Pick<AppSnapshot, 'tasks' | 'sessions' | 'history' | 'historyIdentity'>, open: Opens['chat']): readonly InboxWaiting[] => {
+  return [...snapshot.tasks].flatMap(([key, tasks]) => {
+    const detail = backgroundFailureLabel(tasks)
+    if (!detail) return []
+    const { runtime, id } = splitSessionKey(key)
+    const matches = (row: { runtime: string; id: string }) => row.runtime === runtime && row.id === id
+    const live = snapshot.sessions.get(key)
+    const row = snapshot.history.find(matches) ?? snapshot.historyIdentity.find(matches) ?? live
+    if (!row || row.archived) return []
+    return [{ id: key, title: sanitizeText(indexedSessionLabel(row, live, 'Untitled conversation')), detail, onOpen: () => open(runtime, id) }]
+  })
+}
 
 /** How long a burst of desk changes is let settle before the inbox is read again, and the slowest it is read. */
 const SETTLE_MS = 400
@@ -78,8 +93,9 @@ export const useLeadInbox = (): LeadInbox | null => {
       if (!one.users) { clearInterval(one.every); clearTimeout(one.soon) }
     }
   }, [store, one])
-  // What became of each question moves the inbox too: an answer from the phone is recorded before the thread moves.
-  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.inbox] as const
+  // An approval can leave while its conversation keeps running. The resolution
+  // event changes the approval list even if the optimistic answer removed the card.
+  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.approvals, snapshot.inbox] as const
   useEffect(() => {
     clearTimeout(one.soon)
     one.soon = setTimeout(() => read(store, one), SETTLE_MS)
@@ -88,14 +104,21 @@ export const useLeadInbox = (): LeadInbox | null => {
 }
 
 /** The bell's needs-you rows and the one count the desk gives for them. */
-export const useInboxWaiting = (): { readonly rows: readonly InboxWaiting[]; readonly needs: number } => {
+export const useInboxWaiting = (): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
   const store = useStore(), inbox = useLeadInbox()
+  const { tasks, sessions, history, historyIdentity } = useSnapshot()
+  const failures = useMemo(() => backgroundFailures({ tasks, sessions, history, historyIdentity }, (runtime, session) => {
+    void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }).then(() => {
+      if (store.getSnapshot().activeSessionKey === sessionKey(runtime, session)) store.openDetailsTab('tasks')
+    })
+  }), [tasks, sessions, history, historyIdentity, store])
   return useMemo(() => ({
     rows: inboxWaiting(inbox, {
       lead: () => store.openDestination({ kind: 'lead' }),
-      team: id => store.openGoal(id),
+      // A Team waiting on a decision opens that decision, not only the Team (sam-45).
+      team: id => { void store.openTeamWaiting(id) },
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
     }),
-    needs: inbox?.needsYou ?? 0,
-  }), [inbox, store])
+    needs: inbox?.needsYou ?? 0, failures,
+  }), [inbox, store, failures])
 }

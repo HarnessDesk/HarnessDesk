@@ -97,7 +97,7 @@ it('offers only the models Settings left visible, and always the one the draft i
      in that case, which is where "Model and reasoning" belongs. */
   const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
   expect(trigger).not.toBeNull()
-  expect(trigger!.getAttribute('title')).toBe('Model and reasoning')
+  expect(trigger!.getAttribute('title')).toBe('Spark 3 · Model and reasoning')
   expect(trigger!.textContent?.trim()).not.toBe('')
   click(trigger!)
 
@@ -143,7 +143,7 @@ it.each(['claude-code', 'codex', 'other-agent'])('renders effort without an unde
   act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
   const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
   expect(trigger.textContent).toContain('Max')
-  expect(trigger.title).toBe('Model and reasoning')
+  expect(trigger.title).toBe('Spark 3 · Max · Model and reasoning')
   click(trigger)
   expect(document.querySelector('[role="menu"]')?.querySelector('[data-slot="chip"]')).toBeNull()
   expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Auto window')

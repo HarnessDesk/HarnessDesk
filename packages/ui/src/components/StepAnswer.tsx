@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { ActionError, Button, Input, Text } from '../design'
+import { ActionError, Button, Text, Textarea } from '../design'
 import { wordOf } from '../lib/agents'
 import type { StepAnswer as Answer, StepDoor } from '../lib/needs-you'
 import { sanitizeText } from '../lib/sanitize'
@@ -16,11 +16,12 @@ const wordsOf = (answer: Answer): string => answer.outcome === null ? 'Mark done
  * screen with the answer it refused disabled, because the host does not yet
  * say beforehand what it will take; the other words stay open.
  */
-export const StepAnswer = ({ door, onAnswer, onOpenBoard }: {
+export const StepAnswer = ({ door, onAnswer, onPickAttempt }: {
   door: StepDoor
   /** Gives the answer; rejects with the host's refusal. */
   onAnswer: (card: number, outcome: string | null, note: string) => Promise<void>
-  onOpenBoard: () => void
+  /** Opens the attempts this review step chooses between, over the view that asked. */
+  onPickAttempt: (card: number) => void
 }) => {
   const effectId = useId()
   const [note, setNote] = useState('')
@@ -30,8 +31,8 @@ export const StepAnswer = ({ door, onAnswer, onOpenBoard }: {
   if (door.kind === 'review') {
     return (
       <div data-slot="step-answer" data-kind="review" className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={onOpenBoard} title="This step records which attempt you choose, and only the board's picker does that.">
-          Pick an attempt on the board
+        <Button variant="outline" onClick={() => onPickAttempt(door.card)} title="This step records which attempt you choose.">
+          Pick an attempt…
         </Button>
       </div>
     )
@@ -56,12 +57,13 @@ export const StepAnswer = ({ door, onAnswer, onOpenBoard }: {
           <Text as="p" role="meta" className="[overflow-wrap:anywhere]">{sanitizeText(effects.join(' '))}</Text>
         </div>
       )}
+      {/* The note wraps and grows, so a request of several parts is read whole before it is sent (sam-57). */}
+      <Textarea
+        aria-label="Note" placeholder="Add a note (optional)" controlSize="note"
+        title="Kept on the card as your handoff, which the next step reads."
+        value={note} disabled={busy} onChange={(event) => setNote(event.target.value)}
+      />
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="Note" placeholder="Add a note (optional)" className="min-w-40 flex-1"
-          title="Kept on the card as your handoff, which the next step reads."
-          value={note} disabled={busy} onChange={(event) => setNote(event.target.value)}
-        />
         <div role="group" aria-label="Your answer" {...(effects.length > 0 ? { 'aria-describedby': effectId } : {})} className="flex flex-wrap items-center gap-2">
           {door.answers.map((answer) => (
             <Button

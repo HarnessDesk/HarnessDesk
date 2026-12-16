@@ -176,6 +176,11 @@ export interface ApprovalOption {
    */
   readonly once?: boolean
   readonly grant?: 'session-tool' | 'session-server' | 'permanent'
+  /**
+   * For a `deny` whose own words promise the person a say ("No, and tell me what to do differently"): a card asks for
+   * those words before it answers. The agent takes none with the choice, so they follow as the person's next message.
+   */
+  readonly wantsReason?: true
 }
 
 export type ApprovalDecision =

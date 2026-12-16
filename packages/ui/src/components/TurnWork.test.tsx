@@ -434,7 +434,7 @@ it('waits on a command approval and describes running only after it is allowed',
   const key = sessionKey(runtimeId('fixture'), sessionId('session-one'))
   const snapshot = { ...emptySnapshot(), activeSessionKey: key,
     sessions: new Map([[key, { runtime: runtimeId('fixture'), id: sessionId('session-one'), cwd: '/work/storefront', createdAt: 1, updatedAt: 1,
-      status: { type: 'active' as const }, itemsLoaded: true, turns: [turn] }]]),
+      status: { type: 'active' as const }, quietSince: 1, itemsLoaded: true, turns: [turn] }]]),
     approvals: [{ key, approval: { id: approvalId('waiting-request'), sessionId: sessionId('session-one'), itemId: command.id, turnId: turn.id,
       requestedAt: 1, type: 'command' as const, command: 'ls -la', cwd: '/work/storefront', actions: [], options: [] } }] }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
@@ -442,9 +442,18 @@ it('waits on a command approval and describes running only after it is allowed',
   draw()
   expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Waiting for approval')
   expect(container.textContent).not.toContain('Listing files')
+  const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')!
+  for (const expanded of [true, false]) {
+    expect(fold.getAttribute('aria-expanded')).toBe(String(expanded))
+    expect(container.querySelector('[data-slot="turn-work-live"][data-settled]')?.textContent).toBe('Waiting for approval')
+    expect(container.querySelector('[data-slot="conversation-quiet"]')).toBeNull()
+    if (expanded) act(() => fold.click())
+  }
   snapshot.approvals = [{ ...snapshot.approvals[0]!, key: sessionKey(runtimeId('other-fixture'), sessionId('session-one')) }]
   draw()
   expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Listing files')
+  expect(container.querySelector('[data-slot="turn-work-live"]')?.hasAttribute('data-settled')).toBe(false)
+  expect(container.querySelector('[data-slot="conversation-quiet"]')).not.toBeNull()
   snapshot.approvals = []
   draw()
   expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Listing files')

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_FLOW_BUDGET, DEFAULT_TRIGGER_BUDGET, type AgentEntry, type FlowPolicy, type TriggerDefinition } from '@harnessdesk/protocol'
 
@@ -167,6 +169,80 @@ test('writeShape round-trips a shape with no rules yet — a bare "rules:" key i
   const written = writeShape(empty)
   assert.match(written, /^rules: \[\]$/m)
   assert.deepEqual(parseFlowPolicy(written).document?.flow, empty)
+})
+
+const shipped = readFileSync(fileURLToPath(new URL('../../flows/fix-and-review.yml', import.meta.url)), 'utf8')
+const flowOf = (source: string): FlowPolicy => {
+  const read = parseFlowPolicy(source).document
+  assert.ok(read?.format === 'agents')
+  return read.flow
+}
+/** Lines one text has and the other lost, in either direction. */
+const difference = (before: string, after: string): { readonly gone: string[]; readonly came: string[] } => {
+  const [was, now] = [before.split('\n'), after.split('\n')]
+  return { gone: was.filter((line) => !now.includes(line)), came: now.filter((line) => !was.includes(line)) }
+}
+const withRole = (flow: FlowPolicy, id: string, change: object): FlowPolicy =>
+  ({ ...flow, roles: flow.roles.map((role) => role.id === id ? { ...role, ...change } as typeof role : role) })
+
+test('a one-seat change rewrites one line of the file, and leaves its order, quoting and comments alone (sam-67)', () => {
+  const flow = flowOf(shipped)
+  assert.equal(writeShape(flow, shipped), shipped, 'nothing changed, nothing rewritten')
+  const seated = withRole(flow, 'reviewer', { seats: [{ runtime: 'fixture' }] })
+  const written = writeShape(seated, shipped)
+  assert.deepEqual(flowOf(written), seated)
+  assert.deepEqual(difference(shipped, written), { gone: [], came: ['    seats: [fixture]'] })
+  assert.match(written, /uses: \[code-reviewer\]\n    seats: \[fixture\]\n    grant: read/)
+  // Changed again, the one line is replaced where it stands; taken away, the file is as it was.
+  const again = writeShape(withRole(flow, 'reviewer', { seats: [{ runtime: 'other', model: 'big', effort: 'high' }] }), written)
+  assert.equal(difference(written, again).gone.length, 1)
+  assert.equal(writeShape(flow, again), shipped)
+})
+
+test('editing, adding, moving and removing steps and rules touch only their own lines', () => {
+  const flow = flowOf(shipped)
+  const retitled = { ...flow, rules: flow.rules.map((rule) => rule.id === 'fix-again' ? { ...rule, then: { ...rule.then, title: 'Answer: all "findings"' } } : rule) }
+  assert.deepEqual(difference(shipped, writeShape(retitled, shipped)), { gone: ['      title: Answer the reviews'], came: ['      title: "Answer: all \\"findings\\""'] })
+  const renamed = writeShape({ ...flow, name: 'Mine' }, shipped)
+  assert.deepEqual(difference(shipped, renamed), { gone: ['name: Write and review'], came: ['name: Mine'] })
+  const extra = { ...flow, roles: [...flow.roles, { id: 'second', kind: 'person', outcomes: ['done'] } as const], rules: [...flow.rules, { id: 'onward', on: 'referee', when: { any: ['dropped'] }, then: { role: 'second', title: 'Look' } }] } as FlowPolicy
+  const added = writeShape(extra, shipped)
+  assert.deepEqual(flowOf(added), extra)
+  assert.deepEqual(difference(shipped, added).gone, [])
+  assert.equal(writeShape(flow, added), shipped)
+  const moved = { ...flow, rules: [flow.rules[1]!, flow.rules[0]!, ...flow.rules.slice(2)] }
+  const reordered = writeShape(moved, shipped)
+  assert.deepEqual(flowOf(reordered), moved)
+  assert.deepEqual(difference(shipped, reordered), { gone: [], came: [] })
+  const paced = writeShape({ ...flow, wait: 60 }, shipped.replace('wait: 240', 'wait: 240 # minutes'))
+  assert.match(paced, /\nwait: 60 # minutes\n/)
+  const crlf = shipped.replaceAll('\n', '\r\n')
+  assert.equal(writeShape({ ...flow, name: 'Mine' }, crlf), renamed.replaceAll('\n', '\r\n'))
+})
+
+test('every shipped flow takes every single-field edit exactly, and text that is not a flow falls back to the normalized file', () => {
+  const folder = fileURLToPath(new URL('../../flows/', import.meta.url))
+  for (const file of readdirSync(folder).filter((name) => name.endsWith('.yml'))) {
+    const source = readFileSync(folder + file, 'utf8')
+    const flow = flowOf(source)
+    assert.equal(writeShape(flow, source), source, file)
+    for (const role of flow.roles) {
+      if (role.kind !== 'agent') continue
+      const next = withRole(flow, role.id, { grant: role.grant === 'read' ? 'edit' : 'read' })
+      const written = writeShape(next, source)
+      assert.deepEqual(flowOf(written), next, file)
+      assert.deepEqual(difference(source, written).gone.length <= 1, true, `${file} ${role.id}`)
+    }
+    for (const rule of flow.rules) {
+      const next = { ...flow, rules: flow.rules.map((one) => one === rule ? { ...one, then: { ...one.then, title: 'Changed' } } : one) }
+      const written = writeShape(next, source)
+      assert.deepEqual(flowOf(written), next, file)
+      assert.equal(difference(source, written).gone.length, 1, `${file} ${rule.id}`)
+    }
+  }
+  const flow = flowOf(shipped)
+  assert.equal(writeShape(flow, 'not: [a flow'), writeShape(flow))
+  assert.equal(writeShape(flow, ''), writeShape(flow))
 })
 
 const definitions: TriggerDefinition[] = [

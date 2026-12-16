@@ -398,11 +398,11 @@ for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
     for (const scene of ['equivalent', 'not-reached', 'repeated']) {
       await page.goto(`/preview.html?frame-wall=team-run-${scene}&theme=${theme}`)
-      const labels = page.locator('[data-slot="flow-word"] [data-slot="chip-words"]')
+      const labels = page.locator('[data-slot="flow-word"] [data-slot="flow-route-label"] > span:last-child')
       await expect(labels).toHaveCount(3)
       await page.evaluate(() => document.fonts.ready)
       const measured = await labels.evaluateAll(nodes => nodes.map(words => {
-        const chip = words.closest('[data-slot="chip"]')!, style = getComputedStyle(words)
+        const chip = words.closest('[data-slot="flow-route-label"]')!, style = getComputedStyle(words)
         return { text: words.textContent, height: parseFloat(getComputedStyle(chip).height),
           line: parseFloat(style.lineHeight), expectedLine: parseFloat(style.getPropertyValue('--hd-line-xs')),
           width: words.clientWidth, scrollWidth: words.scrollWidth, wordsHeight: words.clientHeight, scrollHeight: words.scrollHeight }

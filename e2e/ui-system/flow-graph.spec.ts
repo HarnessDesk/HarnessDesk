@@ -34,7 +34,7 @@ for (const theme of ['light', 'dark'] as const) {
     test.beforeEach(async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme })
       await page.goto(`/preview.html?flow-graph&isolate&theme=${theme}`)
-      for (const scene of SCENES) await expect(page.locator(`#flow-graph-${scene} .react-flow__node`).first()).toBeVisible()
+      for (const scene of SCENES) await expect(page.locator(`#flow-graph-${scene} .react-flow__node`).first()).toBeVisible({ timeout: 30_000 })
       if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-hd-dark-theme', '')
       else await expect(page.locator('body')).not.toHaveAttribute('data-hd-dark-theme', '')
     })

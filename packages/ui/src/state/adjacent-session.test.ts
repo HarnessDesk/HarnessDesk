@@ -27,18 +27,30 @@ it('ignores replaced and closed reads, preserving main subject and never closing
   expect(request.mock.calls.some(([method]) => method === 'session/close' || method === 'turn/send')).toBe(false)
 })
 
-it('keeps a successful read when resume refuses and supports retry', async () => {
+it('opens an adjacent transcript without asking the agent to resume it', async () => {
   const store = new AppStore('ws://localhost:0/'), id = sessionId('a')
-  let fail = true
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
-    if (method === 'session/resume' && fail) throw new Error('unavailable')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
+    if (method === 'session/resume') throw new Error('The conversation is already open.')
     return body('a')
   }) as never)
   await store.openAdjacentSession(id, runtime)
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.title).toBe('a')
-  expect(store.getSnapshot().adjacentSession?.error).toContain('Could not resume')
-  fail = false; await store.openAdjacentSession(id, runtime)
+  expect(store.getSnapshot().adjacentSession).toMatchObject({ loading: false, error: null })
+  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+})
+
+it.each([75, null])('keeps a quiet update (%s) received before the first adjacent read returns', async quietSince => {
+  const store = new AppStore('ws://localhost:0/'), id = sessionId('side'), read = deferred<Session>()
+  const request = vi.spyOn(store.transport, 'request').mockImplementation(((method: string) =>
+    method === 'session/read' ? read.promise : Promise.resolve(null)) as never)
+  const opening = store.openAdjacentSession(id, runtime)
+  const handlers = (store.transport as unknown as { handlers: { onNotification(value: unknown): void } }).handlers
+  handlers.onNotification({ method: 'session/quietChanged', params: { runtime, sessionId: id, quietSince } })
+  read.resolve({ ...body('side'), status: { type: 'active' }, ...(quietSince === null ? { quietSince: 50 } : {}) })
+  await opening
   expect(store.getSnapshot().adjacentSession?.error).toBeNull()
+  expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.quietSince).toBe(quietSince ?? undefined)
+  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
 })
 
 it('does not revive a removed conversation after its read completes', async () => {
@@ -81,11 +93,11 @@ it('merges a live event received while the read is pending', async () => {
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.turns[0]?.items[0]).toMatchObject({ text: 'start live' })
 })
 
-it.each(['read', 'resume'] as const)('keeps a turn completed while %s is pending', async phase => {
+it('keeps a turn completed while the read is pending', async () => {
   const store = new AppStore('ws://localhost:0/'), id = sessionId('a'), stale = body('a')
   const waiting = deferred<Session>(), started = deferred<void>()
   vi.spyOn(store.transport, 'request').mockImplementation(((method: string) => {
-    if (method === `session/${phase}`) { started.resolve(); return waiting.promise }
+    if (method === 'session/read') { started.resolve(); return waiting.promise }
     return Promise.resolve(stale)
   }) as never)
   const handlers = (store.transport as unknown as { handlers: { onEvent(runtime: unknown, event: unknown): void } }).handlers
@@ -100,11 +112,11 @@ it.each(['read', 'resume'] as const)('keeps a turn completed while %s is pending
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.turns).toMatchObject([turn])
 })
 
-it.each(['read', 'resume'] as const)('keeps the held body unavailable when the runtime disappears during %s', async phase => {
+it('keeps the held body unavailable when the runtime disappears during the read', async () => {
   const store = new AppStore('ws://localhost:0/'), id = sessionId('a'), held = body('a')
   const waiting = deferred<Session>(), started = deferred<void>()
   const request = vi.spyOn(store.transport, 'request').mockImplementation(((method: string) => {
-    if (method === `session/${phase}`) { started.resolve(); return waiting.promise }
+    if (method === 'session/read') { started.resolve(); return waiting.promise }
     return Promise.resolve(held)
   }) as never)
   const handlers = (store.transport as unknown as { handlers: { onEvent(runtime: unknown, event: unknown): void; onNotification(value: unknown): void } }).handlers
@@ -176,44 +188,27 @@ const missingFolderStore = async () => {
   return { store, request, session }
 }
 
-it('clears only the resumed folder after an adjacent conversation reopens', async () => {
+it('leaves missing-folder facts intact when the transcript can be read', async () => {
   const { store, request, session } = await missingFolderStore()
   const main = store.getSnapshot().activeSessionKey, workspace = store.getSnapshot().workspace
   request.mockImplementation((async (method: string) => method === 'session/read' || method === 'session/resume' ? session('a') : {}) as never)
   await store.openAdjacentSession(sessionId('a'), runtime)
-  expect(store.getSnapshot().foldersGone.has('/project')).toBe(false)
+  expect(store.getSnapshot().foldersGone.has('/project')).toBe(true)
   expect(store.getSnapshot().foldersGone.has('/other')).toBe(true)
   expect(store.getSnapshot().activeSessionKey).toBe(main)
   expect(store.getSnapshot().workspace).toBe(workspace)
 })
 
-it.each(['read-refused', 'resume-refused', 'wrong-read', 'wrong-resume'] as const)('retains missing-folder facts for an adjacent %s', async failure => {
+it.each(['read-refused', 'wrong-read'] as const)('retains missing-folder facts for an adjacent %s', async failure => {
   const { store, request, session } = await missingFolderStore()
   request.mockImplementation((async (method: string) => {
     if (method === 'session/read' && failure === 'read-refused') throw new Error('read refused')
-    if (method === 'session/resume' && failure === 'resume-refused') throw new Error('resume refused')
     if (method === 'session/read' && failure === 'wrong-read') return session('other')
-    if (method === 'session/resume' && failure === 'wrong-resume') return session('other')
     return method === 'session/read' || method === 'session/resume' ? session('a') : {}
   }) as never)
   await store.openAdjacentSession(sessionId('a'), runtime)
   expect([...store.getSnapshot().foldersGone.keys()].sort()).toEqual(['/other', '/project'])
   expect(store.getSnapshot().adjacentSession?.error).toBeTruthy()
-})
-
-it('does not clear a missing folder for a stale adjacent resume', async () => {
-  const { store, request, session } = await missingFolderStore()
-  const waiting = deferred<Session>(), started = deferred<void>()
-  request.mockImplementation(((method: string) => {
-    if (method === 'session/read') return Promise.resolve(session('a'))
-    if (method === 'session/resume') { started.resolve(); return waiting.promise }
-    return Promise.resolve({})
-  }) as never)
-  const opening = store.openAdjacentSession(sessionId('a'), runtime)
-  await started.promise
-  store.closeAdjacentSession()
-  waiting.resolve(session('a')); await opening
-  expect([...store.getSnapshot().foldersGone.keys()].sort()).toEqual(['/other', '/project'])
 })
 
 it.each([
@@ -238,7 +233,7 @@ it.each([
   expect(request.mock.calls.some(([method]) => method === 'session/close' || method === 'turn/send')).toBe(false)
 })
 
-it.each(['read', 'resume'] as const)('preserves fresh untouched fields while a different item streams during %s', async phase => {
+it('preserves fresh untouched fields while a different item streams during the read', async () => {
   const store = new AppStore('ws://localhost:0/'), id = sessionId('a')
   const stale = { ...body('a'), turns: [
     { id: 'old', status: 'completed', startedAt: 1, completedAt: 2, diff: 'old diff', items: [{ id: 'old-item', type: 'assistantMessage', text: 'old cached text' }] },
@@ -250,7 +245,7 @@ it.each(['read', 'resume'] as const)('preserves fresh untouched fields while a d
   ] } as unknown as Session
   const waiting = deferred<Session>(), entered = deferred<void>()
   vi.spyOn(store.transport, 'request').mockImplementation(((method: string) => {
-    if (method === `session/${phase}`) { entered.resolve(); return waiting.promise }
+    if (method === 'session/read') { entered.resolve(); return waiting.promise }
     return Promise.resolve(fresh)
   }) as never)
   const handlers = (store.transport as unknown as { handlers: { onEvent(runtime: unknown, event: unknown): void } }).handlers
@@ -467,23 +462,6 @@ it.each(['none', 'archive', 'title'] as const)('accepts a covering first-read sn
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.title).toBe(indexUpdate === 'title' ? 'Synthetic indexed title' : started.title)
 })
 
-it('preserves index metadata that arrives while adjacent resume is pending', async () => {
-  const store = new AppStore('ws://localhost:0/'), id = sessionId('a'), resume = deferred<Session>(), entered = deferred<void>()
-  const original = { ...body('a'), title: 'Before' }
-  vi.spyOn(store.transport, 'request').mockImplementation(((method: string) => {
-    if (method === 'session/resume') { entered.resolve(); return resume.promise }
-    return Promise.resolve(original)
-  }) as never)
-  const handlers = (store.transport as unknown as { handlers: { onEvent(runtime: unknown, event: unknown): void; onNotification(event: unknown): void } }).handlers
-  handlers.onEvent(runtime, { type: 'session/started', session: original })
-  const opening = store.openAdjacentSession(id, runtime)
-  await entered.promise
-  handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [{ ...original, title: 'Indexed during resume', archived: false }], removed: [] } })
-  resume.resolve(original); await opening
-  expect(store.getSnapshot().adjacentSession?.error).toBeNull()
-  expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))).toMatchObject({ title: 'Indexed during resume', archived: false })
-})
-
 it('marks an explicitly opened conversation and adjacent reader read', async () => {
   const store = new AppStore('ws://localhost:0/')
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { sessionId?: string; path?: string }) => {
@@ -531,7 +509,7 @@ it('moves the adjacent visibility lease when an index update closes its segment 
   expect(request).not.toHaveBeenCalledWith('session/read', { runtime, sessionId: id })
 })
 
-it('follows a lineage first discovered in the adjacent read before resuming a native session', async () => {
+it('follows a lineage first discovered in the adjacent read without resuming either segment', async () => {
   const store = new AppStore('ws://localhost:0/'), next = runtimeId('next'), id = sessionId('same')
   const conversation = { conversationId: 'chat', segments: [{ runtime, sessionId: id }, { runtime: next, sessionId: id }] }
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { runtime: typeof runtime }) =>
@@ -539,7 +517,8 @@ it('follows a lineage first discovered in the adjacent read before resuming a na
   await store.openAdjacentSession(id, runtime)
   expect(store.getSnapshot().adjacentSession).toMatchObject({ key: sessionKey(next, id), loading: false, error: null })
   expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
-  expect(request).toHaveBeenCalledWith('session/resume', { runtime: next, sessionId: id })
+  expect(request).toHaveBeenCalledWith('session/read', { runtime: next, sessionId: id })
+  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime: next, sessionId: id })
 })
 
 it('keeps the adjacent reader when the same conversation is open in both panes and switches elsewhere', async () => {

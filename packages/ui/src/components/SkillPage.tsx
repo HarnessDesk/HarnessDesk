@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { isReachProblem, type LibraryDefinition, type LibrarySkillOrigin, type LibraryEntry, type LibraryIntent, type LibraryUsage, type RuntimeId } from '@harnessdesk/protocol'
 import { useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
-import { Banner, Button, Chip, CodeBlock, CodeText, EmptyState, MenuItem, PageOptions, PageStack, PageColumns, Section, SectionBody, Row, RowValue, Switch, Text, ToggleGroup, ToggleGroupItem, Toolbar, ToolbarGap, ToolSection, ToolProse, ToolBodyControls, ToolFold, MenuNote } from '../design'
+import { Banner, Button, Chip, CodeBlock, CodeText, EmptyState, Menu, MenuItem, Popover, PageOptions, PageStack, PageColumns, Section, SectionBody, Row, RowValue, Switch, Text, ToggleGroup, ToggleGroupItem, Toolbar, ToolbarGap, ToolSection, ToolProse, ToolBodyControls, ToolFold, MenuNote } from '../design'
 import { CopyIcon, FileIcon, RetryIcon, SlashIcon, TrashIcon, DiffIcon, CrossIcon, DownloadIcon } from './Icons'
 import { Markdown } from './Markdown'
 import { RuntimeMark } from './BrandIcons'
-import { installSource, type LibraryColumn, type LibraryFlow } from './LibraryActions'
+import { installSource, removeSkillCopy, type LibraryColumn, type LibraryFlow } from './LibraryActions'
 import { handOverToComposer } from '../lib/compose'
 import { libraryRepository, libraryUpdateFor } from '../lib/library-updates'
 import { shortPath } from '../lib/paths'
@@ -40,7 +40,7 @@ export const SkillPage = ({ entry, columns, hosts, cwd, usage, home, onBack, onC
   const fetchGeneration = useRef(0)
   const update = libraryUpdateFor(entry)
   const source = installSource(entry)
-  const labelOf = (runtime: RuntimeId) => columns.find(one => one.id === runtime)?.label ?? runtime
+  const labelOf = (runtime: RuntimeId) => columns.find(one => one.id === runtime)?.label ?? 'Unavailable runtime'
   const staleIn = entry.reach.filter(one => one.state === 'stale')
   const rereadAndStillStale = staleIn.filter(one => rereadDone.has(one.runtime))
   const digests = new Set(entry.copies.filter(one => !one.hollow).map(one => one.digest))
@@ -68,7 +68,11 @@ export const SkillPage = ({ entry, columns, hosts, cwd, usage, home, onBack, onC
     const reach = entry.reach.find(one => one.runtime === column.id)
     return digests.size <= 1 && source !== null && hosts.skill.has(column.id) && (reach?.state === 'absent' || reach?.state === 'unscanned')
   })
-  const hollowCopies = entry.copies.filter(copy => copy.hollow && !copy.readOnly)
+  const writable = entry.copies.filter(copy => !copy.readOnly)
+  const hollowCopies = writable.filter(copy => copy.hollow)
+  const installedFor = [...new Set(entry.copies.filter(copy => !copy.hollow).flatMap(copy => copy.readBy))]
+    .map(labelOf)
+  const remove = (path: string) => onFlow(removeSkillCopy(entry.name, path))
   const refusedBy = entry.reach.filter(reach => reach.state === 'rejected')
   const fired = usage?.skills[entry.name]
   const install = (targets: readonly LibraryColumn[]) => {
@@ -184,9 +188,9 @@ export const SkillPage = ({ entry, columns, hosts, cwd, usage, home, onBack, onC
         : installable.map(column => <MenuItem key={column.id} icon={<DownloadIcon size={16} />} label={`Install to ${column.label}`} onSelect={() => { install([column]); close() }} />)}
       {refusedBy.length > 0 && installable.length > 0 && <MenuNote>{refusedBy.map(reach => labelOf(reach.runtime)).join(', ')} would not load this one.</MenuNote>}
       {installable.length === 0 && <MenuNote>{entry.reach.every(one => one.state === 'reaches') ? 'Every runtime already loads this.' : digests.size > 1 ? 'Resolve the copies before installing anywhere else.' : 'Nowhere left to install this.'}</MenuNote>}
-      {entry.copies.filter(copy => !copy.readOnly).map(copy => <MenuItem key={copy.path} icon={<TrashIcon size={16} />} label={`Remove the copy at ${shortPath(copy.path, home)}`} danger
+      {writable.map(copy => <MenuItem key={copy.path} icon={<TrashIcon size={16} />} label={`Remove the copy at ${shortPath(copy.path, home)}`} danger
         title={`Remove ${copy.path} — previewed first, backed up before it goes`} onSelect={() => {
-          onFlow({ type: 'plan', title: `Remove a copy of ${entry.name}`, intents: [{ kind: 'removeCopy', name: entry.name, path: copy.path }] }); close()
+          remove(copy.path); close()
         }} />)}
     </>} />
     <PageOptions title={entry.name}><Toolbar>
@@ -196,9 +200,15 @@ export const SkillPage = ({ entry, columns, hosts, cwd, usage, home, onBack, onC
           if (!received) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
         })
       }}><SlashIcon size={13} />Use in composer</Button>
+      {writable.length === 1 && <Button variant="ghost" size="sm" onClick={() => remove(writable[0]!.path)}>Remove…</Button>}
+      {writable.length > 1 && <Popover label="Remove…" triggerVariant={{ variant: 'ghost', size: 'sm' }}>{close => <Menu close={close}>
+        {writable.map(copy => <MenuItem key={copy.path} danger label="Remove this copy" hint={copy.path}
+          onSelect={() => { remove(copy.path); close() }} />)}
+      </Menu>}</Popover>}
       <Button variant="ghost" size="sm" onClick={onBack}>Back to Customize</Button>
       <Chip tone={update?.status === 'behind' ? 'info' : 'neutral'}>{update?.status === 'behind' ? 'Update available' : 'Skill'}</Chip>
     </Toolbar></PageOptions>
+    {installedFor.length > 0 && <Text as="p" role="prose">On disk for {installedFor.join(', ')}.</Text>}
     {entry.description && <Markdown text={entry.description} document />}
     {[...groupedWhy].map(([note, group]) => <Banner key={note} tone={group.problem ? 'warning' : 'neutral'} measure="container" title={group.names.join(', ')}>{note}</Banner>)}
     {digests.size > 1 && <Banner tone="warning" measure="container" title="Resolve the copies before installing anywhere else." />}

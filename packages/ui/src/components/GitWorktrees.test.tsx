@@ -256,7 +256,8 @@ it('lists a session worktree by its conversation, with the branch as the hover (
   const text = document.body.textContent ?? ''
   expect(text).toContain('Fix the parser')
   expect(text).not.toContain('harnessdesk/session-1')
-  expect(document.querySelector('[title="harnessdesk/session-1"]')).not.toBeNull()
+  const title = document.querySelector('[title="harnessdesk/session-1"]')!
+  expect(title.parentElement?.querySelector('svg')).not.toBeNull()
 })
 
 it('asks Remove over the Worktrees dialog, and Tab stays in the question: Keep, Remove, Close (mara-31)', async () => {

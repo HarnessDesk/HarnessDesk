@@ -360,13 +360,13 @@ test('a thinking switch revealed by effort is cleared after that effort settles'
     const options = await read(cwd, ordinary)
     return values?.['effort'] ? [...options, { id: 'thinking', label: 'Thinking', scope: 'session', type: 'boolean', currentValue: values['thinking'] !== false }] : options
   }
-  const preview = await host.call('flow/preview', { root, source: source('codex=gpt-5.5/high') })
+  const preview = await host.call('flow/preview', { root, source: source('codex=gpt-6.2-sol/high') })
   assert.ok(preview.token, JSON.stringify(preview.problems))
 })
 
 for (const [kind, seat, reason] of [
-  ['codex', 'codex=gpt-5.5/xhigh', /effort/i],
-  ['codex', 'codex=gpt-5.5+thinking', /thinking/i],
+  ['codex', 'codex=gpt-6.2-sol/xhigh', /effort/i],
+  ['codex', 'codex=gpt-6.2-sol+thinking', /thinking/i],
   ['acp', 'claude-code=haiku/xhigh', /Haiku 4.5 has no effort levels/i],
   ['acp', 'claude-code=haiku+thinking', /thinking/i],
 ] as const) {
@@ -400,7 +400,7 @@ test('an unread catalogue is a problem even for +thinking with no named model', 
 
 test('start rechecks the runtime controls before creating a Run or lane', async (t) => {
   const { host, root, runtime } = await rig(t, 'codex')
-  const text = source('codex=gpt-5.5/high')
+  const text = source('codex=gpt-6.2-sol/high')
   const preview = await host.call('flow/preview', { root, source: text })
   assert.ok(preview.token)
   runtime.defaultSessionOptions = async () => { throw new Error('session options are no longer readable') }
@@ -496,7 +496,7 @@ test('a runtime that never answers the option read leaves a bounded problem', as
   assert.match((await seatOptionsProblem(runtime, { runtime: 'claude-code', model: 'opus', effort: 'high' }, root, 10))?.text ?? '', /session options could not be read within 10 ms/)
 })
 
-for (const [kind, seat] of [['codex', 'codex=gpt-5.5/high'], ['acp', 'claude-code=opus/high']] as const) {
+for (const [kind, seat] of [['codex', 'codex=gpt-6.2-sol/high'], ['acp', 'claude-code=opus/high']] as const) {
   test(`${kind}: supported model and effort still receive a start token`, async (t) => {
     const { host, root } = await rig(t, kind)
     const preview = await host.call('flow/preview', { root, source: source(seat) })

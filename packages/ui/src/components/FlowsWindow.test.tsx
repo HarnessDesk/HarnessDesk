@@ -45,7 +45,10 @@ it('lists the real catalogue plus Just a Team, opens an origin-bound Flow and cr
   expect(open).not.toHaveBeenCalled()
   expect(container.querySelector('section[aria-label="Review a change"]')).not.toBeNull()
   expect(document.body.textContent).toContain('Example')
-  const edit = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Edit Flow')!
+  // A built-in Flow is never edited in place: its button says a copy is what you edit.
+  expect([...document.querySelectorAll<HTMLButtonElement>('button')].some(node => node.textContent === 'Edit Flow')).toBe(false)
+  const edit = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Edit a copy')!
+  expect(edit.title).toContain('saving makes your own copy')
   await act(async () => edit.click())
   expect(open).toHaveBeenCalledWith('/work/demo', 'review', 'builtin')
   await act(async () => button('New Flow').click())

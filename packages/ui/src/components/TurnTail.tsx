@@ -6,8 +6,9 @@ import { cacheHealthOf } from '../lib/cache-health'
 import { instant } from '../lib/clock'
 import { formatTokens } from '../lib/context-usage'
 import { delegatedIn } from '../lib/turn-summary'
-import { promptOf, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
+import { isUsageWindowRefusal, promptOf, reportedUsageLimit, turnErrorAction, turnErrorResetLine } from '../lib/turn-error'
 import { homeRelativeText } from '../lib/paths'
+import { sanitizeText } from '../lib/sanitize'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isRecordConversation } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
@@ -97,7 +98,14 @@ export const TurnTail = ({
 
   const store = useStore()
   const snapshot = useSnapshot()
-  const failure = turn.status === 'failed' && turn.error ? turn.error : null
+  const reportedFailure = turn.status === 'failed' ? turn.error : undefined
+  const limit = reportedFailure && reportedUsageLimit(reportedFailure)
+  const runtime = snapshot.runtimes.find(entry => entry.id === session.runtime)
+  const wrapsLimit = limit && reportedFailure && (reportedFailure.code !== limit ||
+    isUsageWindowRefusal(reportedFailure.message.replace(/^internal error:\s*/i, '')))
+  const failure = useMemo(() => wrapsLimit
+    ? { ...reportedFailure, code: limit, message: `${runtime?.presentation.name ?? 'The agent'} reached ${limit === 'credits' ? 'its usage limit' : 'a rate limit'}.` }
+    : reportedFailure, [limit, reportedFailure, runtime, wrapsLimit])
   // A turn that was stopped, not one that went wrong: the person's Stop, a
   // quit or a dead process ended it. It says so in a neutral tone and offers
   // no retry — the Continue beside it, or the next message, is the way on.
@@ -105,6 +113,9 @@ export const TurnTail = ({
   const latest = session.turns[session.turns.length - 1]?.id === turn.id
   const stoppedLine = stoppedTurnLine(turn, latest)
   const stopped = stoppedLine !== null
+  const handedOn = turn.items.find(item => item.type === 'carryOn' && item.phase === 'left')
+  const continuation = handedOn?.type === 'carryOn' ? handedOn : null
+  const continuationLink = continuation?.link
   // Another try is the turn's own prompt queued again — only for the last
   // turn, which is the one a second try would follow, and only where the
   // conversation can still take a message (the answer row's retry refuses
@@ -113,13 +124,13 @@ export const TurnTail = ({
   // the click is answered at once, and a second click cannot queue it twice.
   const [retrying, setRetrying] = useState(false)
   const remedy = useMemo(() => {
+    if (continuation) return continuationLink ? { label: 'Open continuation', onSelect: () => void store.openSession(continuationLink.sessionId, { runtime: continuationLink.runtime }) } : null
     if (!failure || stopped) return null
     const key = sessionKey(session.runtime, session.id)
     const prompt = promptOf(turn)
     const last = session.turns[session.turns.length - 1]?.id === turn.id
     const canRetry = last && prompt.length > 0 &&
       !isRecordConversation(snapshot.goals.values(), key) && sessionUnavailable(snapshot, session) === null
-    const runtime = snapshot.runtimes.find((entry) => entry.id === session.runtime)
     const action = turnErrorAction(failure, runtime, canRetry)
     if (!action) return null
     if (action.kind === 'fix') return { label: action.label, onSelect: () => store.askSeatFix(action.fix) }
@@ -131,7 +142,7 @@ export const TurnTail = ({
         void Promise.resolve(store.queue(prompt, key)).finally(() => setRetrying(false))
       },
     }
-  }, [failure, stopped, turn, session, snapshot, store, retrying])
+  }, [continuation, continuationLink, failure, stopped, turn, session, snapshot, store, runtime, retrying])
   // A try that failed the same way as the try before it says so, rather than
   // drawing a second identical alert that reads like the first one again.
   const sameAsBefore = useMemo(() => {
@@ -156,7 +167,12 @@ export const TurnTail = ({
     return () => void store.queue(continueStoppedTurnContent(answer), key)
   }, [stopped, turn, session, snapshot, store, answer])
 
-  const resetLine = failure && !stopped ? turnErrorResetLine(failure) : null
+  const incident = latest && limit ? snapshot.carryOnIncidents.get(sessionKey(session.runtime, session.id)) : undefined
+  const decisionShowsLimit = !continuation && incident?.owner === 'chat' && incident.state === 'asked' &&
+    incident.cause !== 'billing' && incident.openedAt >= (turn.completedAt ?? 0)
+  const resetLine = failure && !continuation && !stopped && !decisionShowsLimit &&
+    !turn.items.some(item => item.type === 'carryOn' && item.phase === 'waiting' && item.resetsAt !== undefined)
+    ? turnErrorResetLine(failure) : null
   const actions = answer.trim().length > 0 && turn.status === 'completed'
   const stamp = instant(turn.completedAt ?? turn.startedAt)
   const when = stamp === null
@@ -186,12 +202,12 @@ export const TurnTail = ({
           {stoppedLine}
         </ActionError>
       )}
-      {failure && !stopped && (
-        <ActionError className={styles.turnError} {...(remedy ? { action: remedy } : {})}>
+      {failure && !stopped && !decisionShowsLimit && (
+        <ActionError tone={limit || continuation ? 'neutral' : 'danger'} className={styles.turnError} {...(remedy ? { action: remedy } : {})}>
           {homeRelativeText(failure.message, snapshot.home)}
-          {sameAsBefore ? ' The same failure as the try before.' : ''}
+          {continuation ? (continuation.to ? ` Continued with ${sanitizeText(continuation.to.name)}.` : ' Continued in another conversation.') : sameAsBefore ? ' The same failure as the try before.' : ''}
           {resetLine ? ` ${resetLine}` : ''}
-          {failure.retrying ? ' Retrying…' : ''}
+          {failure.retrying && !continuation ? ' Retrying…' : ''}
         </ActionError>
       )}
       {(actions || when !== null) && (

@@ -10,7 +10,7 @@ const exec = promisify(execFile)
 
 // Actual host, shipping controls and fake agent processes: no invented publish
 // control or real account. Capture the whole dialog, before starting any work.
-test('New Team starts an edit-only writer automatically and asks the person to publish after review', async ({ browser }, info) => {
+test('New Team starts an edit-only writer automatically and asks the person to merge after review', async ({ browser }, info) => {
   test.setTimeout(180_000)
   const ui = info.outputPath('renderer')
   await exec('pnpm', ['--filter', '@harnessdesk/ui', 'exec', 'vite', 'build', '--outDir', ui, '--emptyOutDir'], {
@@ -82,13 +82,12 @@ test('New Team starts an edit-only writer automatically and asks the person to p
     await expect.poll(async () => (await rig.host.call('goal/read', { goal })).board.intents.some(one => one.role === 'referee' && one.state === 'open'), { timeout: 30_000 }).toBe(true)
     const reviewed = await rig.host.call('goal/read', { goal })
     const handoff = reviewed.board.intents.find(one => one.role === 'referee')!
-    expect(handoff.title).toBe('Approve publishing the reviewed change')
+    expect(handoff.title).toBe('Merge the reviewed change into main')
     const head = rig.git('rev-parse', 'HEAD').trim()
     // The person reads a short revision and the branch it was reviewed on, never a full SHA.
     expect(handoff.detail).toContain(`revision ${head.slice(0, 7)} on `)
     expect(handoff.detail).not.toContain(head)
-    expect(handoff.detail).toMatch(/revision [0-9a-f]{7} on [^\s.]+\./)
-    expect(handoff.detail).toContain('branch')
+    expect(handoff.detail).toMatch(/revision [0-9a-f]{7} on \S+ into main/)
     expect(JSON.parse(await readFile(join(home, 'template-forge.json'), 'utf8')).pr).toBeNull()
     expect(rig.errors).toEqual([])
   } finally {

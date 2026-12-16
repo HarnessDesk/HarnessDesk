@@ -346,10 +346,10 @@ describe('the composer while a turn is running', () => {
   it('offers Stop and a queue button, and neither replaces the other', () => {
     mount({ busy: true })
     expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="Queue"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Queue for after this turn"]')).toBeNull()
     type('something')
     expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Queue for after this turn"]')).not.toBeNull()
     expect(container.querySelector('[aria-label="Send"]')).toBeNull()
   })
 
@@ -689,7 +689,7 @@ describe('stopping a running turn', () => {
 
   it('never stops background work on Escape: a dev server outlives a key pressed while typing', () => {
     mount({ busy: false, tasks: [{ id: 't1', state: 'running', stoppable: true, kind: 'shell', command: 'npm run dev', title: 'npm run dev' }] })
-    expect(container.querySelector('[aria-label="Stop"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Stop"]')).toBeNull()
     const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     act(() => { textarea().dispatchEvent(press) })
     expect(calls.stopTasks).not.toHaveBeenCalled()
@@ -832,7 +832,7 @@ describe('holding ⌘ over a message the running turn can take', () => {
       expect(container.querySelectorAll('[aria-label="Add to this turn"]')).toHaveLength(1)
       key('keyup', 'Meta')
       expect(container.querySelector(coin)).toBeNull()
-      expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+      expect(container.querySelector('[aria-label="Queue for after this turn"]')).not.toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -859,7 +859,9 @@ describe('holding ⌘ over a message the running turn can take', () => {
     const add = container.querySelector<HTMLButtonElement>('[aria-label="Add to this turn"]')
     expect(add).not.toBeNull()
     expect(add?.getAttribute('data-slot')).not.toBe('composer-send')
-    expect(container.querySelector('[aria-label="Queue"]')).not.toBeNull()
+    expect(add?.title).toContain('Add to this turn')
+    const queue = container.querySelector<HTMLButtonElement>('[aria-label="Queue for after this turn"]')
+    expect(queue?.title).toContain('Queue for after this turn')
     await act(async () => { add!.click(); await Promise.resolve() })
     expect(calls.steer).toHaveBeenCalledTimes(1)
     expect(calls.queue).not.toHaveBeenCalled()
@@ -882,7 +884,7 @@ describe('holding ⌘ over a message the running turn can take', () => {
     mount({ busy: true, steer: true })
     type('one more thing')
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[aria-label="Queue"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+      container.querySelector<HTMLButtonElement>('[aria-label="Queue for after this turn"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
       await Promise.resolve()
     })
     expect(calls.steer).toHaveBeenCalled()
@@ -898,7 +900,7 @@ describe('holding ⌘ over a message the running turn can take', () => {
     await act(async () => { enter({ meta: true }); await Promise.resolve() })
     type('and this too')
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[aria-label="Queue"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+      container.querySelector<HTMLButtonElement>('[aria-label="Queue for after this turn"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
       await Promise.resolve()
     })
     expect(calls.steer).not.toHaveBeenCalled()
@@ -936,15 +938,11 @@ describe('the composer when the turn is over and its sub-agents are not', () => 
 describe('the composer when the turn is over and background work is not', () => {
   const running = (id: string, stoppable = true) => ({ id, state: 'running', stoppable, kind: 'shell', command: 'sleep 60', title: 'sleep 60' })
 
-  it('offers Stop for work the agent left running, and pressing it stops that work, not a turn', async () => {
-    mount({ busy: false, tasks: [running('t1'), running('t2'), { ...running('t3'), state: 'completed' }] })
-    const button = container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')
-    expect(button).not.toBeNull()
-    expect(button!.title).toBe('Stop the work still running in the background')
-    await act(async () => { button!.click(); await Promise.resolve() })
-    expect(calls.stopTasks).toHaveBeenCalledTimes(1)
-    expect(calls.stopTasks).toHaveBeenCalledWith(['t1', 't2'], KEY)
-    expect(calls.interrupt).not.toHaveBeenCalled()
+  it('returns Send while a background task is still running', () => {
+    mount({ busy: false, tasks: [running('t1')] })
+    type('A follow-up')
+    expect(container.querySelector('[aria-label="Stop"]')).toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Send"]')?.disabled).toBe(false)
   })
 
   it('offers no Stop for background work the agent cannot stop', () => {
@@ -952,7 +950,7 @@ describe('the composer when the turn is over and background work is not', () => 
     expect(container.querySelector('[aria-label="Stop"]')).toBeNull()
   })
 
-  it('a running turn is stopped first; its background work waits for a second Stop', () => {
+  it('stops the turn while background work is also running', () => {
     mount({ busy: true, tasks: [running('t1')] })
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
     expect(calls.interrupt).toHaveBeenCalledWith(KEY)
@@ -1036,7 +1034,7 @@ describe('the composer when nothing is running', () => {
  * one that starts a turn.
  */
 describe('what the action button says about when the message goes', () => {
-  const action = (label: 'Send' | 'Queue'): HTMLButtonElement => {
+  const action = (label: 'Send' | 'Queue' | 'Queue for after this turn'): HTMLButtonElement => {
     const element = container.querySelector(`[aria-label="${label}"]`)
     if (!element) throw new Error(`no ${label} button`)
     return element as HTMLButtonElement
@@ -1061,7 +1059,7 @@ describe('what the action button says about when the message goes', () => {
   it('draws the deferred weight while a turn is running', () => {
     mount({ busy: true })
     type('go')
-    expect(action('Queue').dataset.when).toBe('later')
+    expect(action('Queue for after this turn').dataset.when).toBe('later')
   })
 
   it('draws the deferred weight when a held queue is ahead of it', () => {
@@ -1091,7 +1089,7 @@ describe('what the action button says about when the message goes', () => {
     mount({ busy: true })
     type('go')
     expect(corner()?.lastElementChild).toBe(container.querySelector('[aria-label="Stop"]'))
-    expect(action('Queue').nextElementSibling).toBe(container.querySelector('[aria-label="Stop"]'))
+    expect(action('Queue for after this turn').nextElementSibling).toBe(container.querySelector('[aria-label="Stop"]'))
   })
 })
 

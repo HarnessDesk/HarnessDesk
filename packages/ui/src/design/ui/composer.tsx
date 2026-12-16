@@ -38,7 +38,11 @@ const ComposerDock = forwardRef<HTMLDivElement, ComponentProps<'div'> & { floati
         floating
           ? 'pt-(--hd-space-4)'
           : 'px-[calc(var(--hd-space-6)+var(--hd-scrollbar-width,8px))] pb-(--hd-space-5)',
-        floating === true && 'bg-[linear-gradient(to_bottom,transparent,var(--hd-background,var(--hd-card))_26%)]',
+        /* The fade spends only the dock's own top inset: everything the dock
+           holds (the jobs strip, the queue, the composer) stands on solid
+           ground. Fading over a quarter of the dock let a transcript row
+           scrolled beneath show through the jobs strip's caption. */
+        floating === true && 'bg-[linear-gradient(to_bottom,transparent,var(--hd-background,var(--hd-card))_var(--hd-space-4))]',
         className,
       )}
       {...props}
@@ -143,7 +147,7 @@ const ComposerTools = ({ className, ...props }: React.ComponentProps<'div'>) => 
   <div
     data-slot="composer-tools"
     data-surface=""
-    className={cn('flex min-w-0 items-center gap-1 pt-1 pr-2 pb-2 pl-2.5', className)}
+    className={cn(styles.tools, 'flex min-w-0 items-center gap-1 pt-1 pr-2 pb-2 pl-2.5', className)}
     {...props}
   />
 )

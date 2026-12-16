@@ -52,6 +52,84 @@ test('a chosen Flow shows its seats in the same task dialog before Start Team', 
   await expect(page.getByLabel('Done when · optional')).toBeVisible()
 })
 
+test('Flow selection keeps the dialog, footer and configuration on their reading edges', async ({ page }) => {
+  await openFrontDoor(page)
+  const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
+  const box = (await dialog.boundingBox())!
+  const footer = dialog.locator('[data-slot="dialog-footer"]')
+  const baseline = await footer.evaluate(node =>
+    [...node.querySelectorAll('button, [role="status"], [data-slot="dialog-footer-navigation"] > span')].map(child => {
+      const range = document.createRange()
+      range.selectNodeContents(child)
+      return range.getBoundingClientRect().bottom
+    }))
+  expect(Math.max(...baseline) - Math.min(...baseline)).toBeLessThanOrEqual(2)
+  expect(await footer.evaluate(node => getComputedStyle(node, '::before').backgroundImage)).toContain('linear-gradient')
+  await dialog.getByRole('button', { name: 'Write and review', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Configure Writes' })).toBeVisible()
+  const chosen = (await dialog.boundingBox())!
+  expect(chosen.y).toBeCloseTo(box.y, 0)
+  expect(chosen.height).toBeCloseTo(box.height, 0)
+  const note = dialog.getByText(/^On usage-based pricing/)
+  expect(await note.evaluate(node => node.getBoundingClientRect().width)).toBeCloseTo(await note.evaluate(node => node.parentElement!.getBoundingClientRect().width), 0)
+  const configure = dialog.getByRole('button', { name: 'Configure Writes' })
+  await configure.click()
+  const settings = dialog.getByRole('group', { name: 'Writes configuration' })
+  const popup = settings.locator('xpath=ancestor::*[@data-slot="popover-popup"][1]')
+  await expect(settings).toBeVisible()
+  const settingsBox = (await popup.boundingBox())!
+  const anchor = (await configure.boundingBox())!
+  expect(settingsBox.x + settingsBox.width).toBeCloseTo(anchor.x + anchor.width, 0)
+  const rows = await settings.locator('[data-slot="row"]').evaluateAll(nodes => nodes.map(node => {
+    const label = node.querySelector('[data-slot="row-title"]')!.getBoundingClientRect()
+    const control = node.querySelector('[data-slot="row-ctl"]')!.getBoundingClientRect()
+    return { left: control.left, right: control.right, alongside: label.left < control.left && label.top < control.bottom && control.top < label.bottom }
+  }))
+  expect(rows.length).toBeGreaterThanOrEqual(2)
+  for (const row of rows) {
+    expect(row.alongside).toBe(true)
+    expect(row.left).toBeCloseTo(rows[0]!.left, 0)
+    expect(row.right).toBeCloseTo(rows[0]!.right, 0)
+  }
+  await page.keyboard.press('Escape')
+  const heading = dialog.getByText('How it runs', { exact: true })
+  const zoom = dialog.getByRole('button', { name: 'Zoom in', exact: true })
+  await expect(zoom).toBeVisible()
+  const centerY = async (node: typeof zoom) => { const bounds = (await node.boundingBox())!; return bounds.y + bounds.height / 2 }
+  expect(await centerY(heading)).toBeCloseTo(await centerY(zoom), 0)
+  const labels = dialog.locator('[data-slot="flow-route-label"]')
+  expect(await labels.count()).toBeGreaterThan(0)
+  for (const label of await labels.all()) {
+    expect(await label.evaluate(node => {
+      const words = node.lastElementChild!
+      const box = node.getBoundingClientRect()
+      const canvas = node.closest('.react-flow')!.getBoundingClientRect()
+      const lines = node.closest('.react-flow')!.querySelectorAll<SVGPathElement>('[data-slot="flow-edge"] path.react-flow__edge-path')
+      const crosses = [...lines].some(line => {
+        const transform = line.getScreenCTM()!
+        for (let at = 0; at <= line.getTotalLength(); at += 2) {
+          const point = line.getPointAtLength(at).matrixTransform(transform)
+          if (point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom) return true
+        }
+        return false
+      })
+      return !crosses && words.scrollHeight <= words.clientHeight + 1 && box.left >= canvas.left - 1 && box.right <= canvas.right + 1 && box.top >= canvas.top - 1
+    })).toBe(true)
+  }
+  await dialog.getByRole('button', { name: 'Details', exact: true }).click()
+  const repeat = dialog.getByRole('button', { name: 'Every time…', exact: true })
+  await expect(repeat).toBeVisible()
+  expect(await repeat.evaluate(node => !!node.closest('[data-slot="row"]'))).toBe(true)
+  const started = dialog.getByRole('region', { name: 'Agents this would start' })
+  await expect(started.locator('[data-slot="row-title-chip"]').filter({ hasText: 'Unavailable' })).toHaveCount(2)
+  // The choices a seat passed over are rows of the same card, never a card inside it.
+  const others = started.getByRole('group', { name: /^Other runtime choices for / })
+  await expect(others).toHaveCount(2)
+  await expect(others.locator('[data-slot="rows"], [data-slot="card"]')).toHaveCount(0)
+  const seatTitle = (await started.locator('[data-slot="row-title"]').first().boundingBox())!
+  expect((await others.first().locator('[data-slot="row-mark"]').boundingBox())!.x).toBeGreaterThanOrEqual(seatTitle.x - 1)
+})
+
 test('a broken shape stays visible with its own reason, never silently dropped from the list', async ({ page }) => {
   await openBrokenFixture(page)
   await page.getByRole('button', { name: 'All Flows', exact: true }).click()

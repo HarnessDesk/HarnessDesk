@@ -3,7 +3,7 @@ import { isNoticeTurn, mergeRead, preserveDeskContext, preserveNoticeItems, type
 type Field = { readonly present: boolean; readonly value: unknown }
 type Patch = { path: (string | number)[]; before: Field; truncate?: number }
 type Change = { readonly first: Field; last: Field; undo: Patch[][] }
-// The journal budget covers one open across read and resume; it excludes the
+// The journal budget covers one adjacent read. It excludes the
 // first and latest snapshots. Refuse overflow while a provider stalls.
 const MAX_JOURNAL_BYTES = 8 * 1024 * 1024
 const MAX_TRANSITIONS = 4096
@@ -119,6 +119,9 @@ export class AdjacentReadChanges {
   unseen = false
   coverage: TranscriptWatermark | null = null
   coverageInvalid = false
+  // Before the first body arrives there is no previous field to journal.
+  // Keep even a clear so a delayed read cannot bring the clock back.
+  quietBeforeBody: number | null | undefined
   /** Index notifications own the metadata they applied to the open conversation. */
   observeIndex(before: Session, after: Session): void {
     for (const key of ['title', 'archived', 'quietSince']) {
@@ -127,15 +130,13 @@ export class AdjacentReadChanges {
       this.indexFields.set(key, this.update(this.indexFields.get(key), first, last))
     }
   }
-  applyIndex(snapshot: Session): Session { this.ensureJournal(); return applyFields(snapshot, this.indexFields) }
-  forResume(): AdjacentReadChanges {
-    const next = new AdjacentReadChanges()
-    for (const [key, change] of this.indexFields) next.indexFields.set(key, { ...change, undo: [...change.undo] })
-    next.journalBytes = this.journalBytes
-    next.transitions = this.transitions
-    next.journalInvalid = this.journalInvalid
-    next.journalDiscontinuous = this.journalDiscontinuous
-    return next
+  applyIndex(snapshot: Session): Session {
+    this.ensureJournal()
+    if (this.quietBeforeBody !== undefined && !this.indexFields.has('quietSince')) {
+      const { quietSince: _previous, ...rest } = snapshot
+      snapshot = this.quietBeforeBody === null ? rest : { ...rest, quietSince: this.quietBeforeBody }
+    }
+    return applyFields(snapshot, this.indexFields)
   }
   observeFence(fence: TranscriptWatermark | null): void {
     if (!fence) { this.coverageInvalid = true; return }

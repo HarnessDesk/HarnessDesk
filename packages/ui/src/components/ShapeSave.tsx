@@ -5,6 +5,7 @@ import type { AuthoringSaveInput, AuthoringSaveResult, AuthoringSavePreview } fr
 import { Banner, Button, Dialog, Field, Input, NoteList, RowChoice, Rows, Text } from '../design'
 import { wholeTextDiff, DiffView } from '../editor'
 import { useStore } from '../state/context'
+import { uniqueId } from '../lib/shapes'
 
 /**
  * A shape's save, previewed whole before anything is written: scope (for
@@ -20,17 +21,29 @@ import { useStore } from '../state/context'
  */
 export interface ShapeSaveProps {
   readonly input: AuthoringSaveInput
-  readonly onSaved: (result: AuthoringSaveResult, target: AuthoringSaveInput['target']) => void
+  /** The source actually written comes third: a copy's own name changes it from `input.source`. */
+  readonly onSaved: (result: AuthoringSaveResult, target: AuthoringSaveInput['target'], source: string) => void
   readonly onClose: () => void
+  /**
+   * A copy — of a built-in Flow, or a Duplicate — asks for its own display
+   * name first, so the library never shows two cards with one title. Each
+   * name is rendered into the source by the host (`render`), never patched
+   * into the text here, and the file name follows it until someone edits it.
+   */
+  readonly copy?: { readonly name: string; readonly render: (name: string) => Promise<string> }
 }
 
 const FLOW_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
-export const ShapeSave = ({ input, onSaved, onClose }: ShapeSaveProps) => {
+export const ShapeSave = ({ input, onSaved, onClose, copy }: ShapeSaveProps) => {
   const store = useStore()
   const original = input.target
   const [scope, setScope] = useState<'user' | 'project'>(original.origin)
   const [id, setId] = useState(original.kind === 'triggers' ? '' : original.id)
+  const [name, setName] = useState(copy?.name ?? '')
+  const idTouched = useRef(false)
+  /** The source the last preview was asked for — what Save writes. */
+  const [source, setSource] = useState(input.source)
   const [preview, setPreview] = useState<AuthoringSavePreview | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -38,10 +51,14 @@ export const ShapeSave = ({ input, onSaved, onClose }: ShapeSaveProps) => {
 
   const root = original.kind === 'flow' ? original.root : undefined
 
-  const runPreview = useCallback((nextScope: 'user' | 'project', nextId: string): void => {
+  const runPreview = useCallback((nextScope: 'user' | 'project', nextId: string, nextName: string = name): void => {
     const mine = ++sequence.current
     setPreview(null)
     setProblem(null)
+    if (copy && !nextName.trim()) {
+      setProblem('Give the copy a name.')
+      return
+    }
     if (!FLOW_ID.test(nextId)) {
       setProblem('Choose a file name: lowercase letters, digits, - and _.')
       return
@@ -51,16 +68,20 @@ export const ShapeSave = ({ input, onSaved, onClose }: ShapeSaveProps) => {
       : { kind: 'flow', origin: nextScope, id: nextId, root: root! }
     const originalId = original.kind === 'triggers' ? null : original.id
     const sameTarget = target.kind === original.kind && target.origin === original.origin && target.id === originalId
-    store.previewAuthoringSave({
-      target,
-      expected: sameTarget ? input.expected : null,
-      source: input.source,
-      ...(input.agents ? { agents: input.agents } : {}),
-    }).then(
-      (next) => { if (mine === sequence.current) setPreview(next) },
+    const rendered = copy ? copy.render(nextName.trim()) : Promise.resolve(input.source)
+    rendered.then(text => {
+      if (mine !== sequence.current) return undefined
+      setSource(text)
+      return store.previewAuthoringSave({
+        target,
+        expected: sameTarget ? input.expected : null,
+        source: text,
+        ...(input.agents ? { agents: input.agents } : {}),
+      }).then((next) => { if (mine === sequence.current) setPreview(next) })
+    }).catch(
       (error: unknown) => { if (mine === sequence.current) setProblem(error instanceof Error ? error.message : String(error)) },
     )
-  }, [input.agents, input.expected, input.source, original, root, store])
+  }, [copy, input.agents, input.expected, input.source, name, original, root, store])
 
   useEffect(() => {
     runPreview(scope, id)
@@ -72,8 +93,15 @@ export const ShapeSave = ({ input, onSaved, onClose }: ShapeSaveProps) => {
     runPreview(next, id)
   }
   const changeId = (next: string): void => {
+    idTouched.current = true
     setId(next)
     runPreview(scope, next)
+  }
+  const changeName = (next: string): void => {
+    setName(next)
+    const nextId = idTouched.current ? id : uniqueId(next, new Set(), 'flow')
+    setId(nextId)
+    runPreview(scope, nextId, next)
   }
 
   const save = async (): Promise<void> => {
@@ -84,7 +112,7 @@ export const ShapeSave = ({ input, onSaved, onClose }: ShapeSaveProps) => {
       if (result.state === 'applied') {
         onSaved(result, original.kind === 'agent'
           ? { kind: 'agent', origin: scope, id }
-          : { kind: 'flow', origin: scope, id, root: root! })
+          : { kind: 'flow', origin: scope, id, root: root! }, source)
         return
       }
       setProblem(result.message)
@@ -99,7 +127,7 @@ export const ShapeSave = ({ input, onSaved, onClose }: ShapeSaveProps) => {
 
   return (
     <Dialog
-      title="Save Flow"
+      title={copy ? 'Save a copy' : 'Save Flow'}
       size="lg"
       onClose={onClose}
       footer={(
@@ -109,6 +137,11 @@ export const ShapeSave = ({ input, onSaved, onClose }: ShapeSaveProps) => {
         </>
       )}
     >
+      {copy && (
+        <Field label="Name">
+          {(control) => <Input {...control} disabled={busy} value={name} onChange={(event) => changeName(event.target.value)} />}
+        </Field>
+      )}
       {root && (
         <Rows role="radiogroup" aria-label="Where it is saved">
           <RowChoice title="For this project" desc="Committed with the code, for everyone who clones it." selected={scope === 'project'} disabled={busy} onClick={() => chooseScope('project')} />
