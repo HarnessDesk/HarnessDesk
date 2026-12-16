@@ -19,6 +19,7 @@ vi.mock('../lib/diagram-renderer', () => {
 const source = 'flowchart TD\naccTitle: Delivery path\nA --> B'
 const fenced = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``
 const image = (text: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg"><text>${text}</text></svg>`)}`
+const drawing = (text: string) => ({ url: image(text) })
 const writeText = vi.fn(async (_text: string) => {})
 const fallback = 'This diagram could not be drawn.'
 const observers = new Map<Element, (near?: boolean) => void>()
@@ -38,7 +39,7 @@ let root: Root
 
 beforeEach(() => {
   snapshot = { ...emptySnapshot(), theme: 'light' }
-  diagram.draw.mockReset().mockResolvedValue(image('Drawing'))
+  diagram.draw.mockReset().mockResolvedValue(drawing('Drawing'))
   writeText.mockClear()
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   vi.stubGlobal('IntersectionObserver', class {
@@ -144,28 +145,42 @@ it('copies trailing blank lines from the source', async () => {
   expect(writeText).toHaveBeenLastCalledWith(`${code}\n`)
 })
 
-it('drops configuration from the drawing input and keeps the copy intact', async () => {
+it('passes the entire diagram to the sandbox and keeps the copy intact', async () => {
   const configured = `---\ntitle: Build plan\nconfig:\n  securityLevel: loose\n  themeCSS: hidden\n---\n%%{init: {"htmlLabels": true, "fontFamily": "Other"}}%%\nflowchart TD\nA --> D`
   await render(fenced(configured))
   await enterViewport()
-  expect(diagram.draw.mock.calls[0]?.[0]).toBe('flowchart TD\nA --> D\n')
-  expect(container.querySelector('img')?.alt).toBe('Diagram: Build plan')
+  expect(diagram.draw.mock.calls[0]?.[0]).toBe(configured + '\n')
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy this code"]')?.click())
   expect(writeText).toHaveBeenLastCalledWith(`${configured}\n`)
 })
 
 it.each([
-  'flowchart TD\nA["<script>placeholder</script>"]',
-  'flowchart TD\nA["<link href=\'https://example.com\'>"]',
-  'flowchart TD\nA["<foreignObject>placeholder</foreignObject>"]',
+  'mindmap\n  root',
   'flowchart TD\nA["Too large"]\n' + '%'.repeat(20_000),
-])('keeps unsafe or oversized input inert in the code plate', async (code) => {
+])('keeps unsupported or oversized input in the code plate', async (code) => {
   await render(fenced(code))
   await enterViewport()
   expect(diagram.draw).not.toHaveBeenCalled()
   expect(container.querySelector('pre code')?.textContent).toBe(`${code}\n`)
   expect(container.textContent).toContain(fallback)
   expect(container.querySelector('script, link, foreignObject, a, img')).toBeNull()
+})
+
+it('keeps the live selection, Copy state and Find range through an equal completion', async () => {
+  const text = '```\nkeep this selection\n```'
+  await render(text, false, true, 'selection')
+  const [range] = findRanges(container, 'selection')
+  const selection = document.getSelection()!
+  selection.addRange(range!)
+  const button = container.querySelector<HTMLButtonElement>('button[data-copy-code]')!
+  await act(async () => button.click())
+  expect(button.hasAttribute('data-copied')).toBe(true)
+  await render(text, false, false, 'selection')
+  expect(container.querySelector('button[data-copy-code]')).toBe(button)
+  expect(button.hasAttribute('data-copied')).toBe(true)
+  expect(range?.toString()).toBe('selection')
+  expect(selection.toString()).toBe('selection')
+  selection.removeAllRanges()
 })
 
 it('keeps code and one status line when drawing fails', async () => {
@@ -187,8 +202,8 @@ it('keeps code and one status line when drawing fails', async () => {
 })
 
 it('drops stale draws and redraws with the new theme', async () => {
-  let finishOld: (value: string) => void = () => {}
-  diagram.draw.mockImplementationOnce(() => new Promise<string>(resolve => { finishOld = resolve }))
+  let finishOld: (value: ReturnType<typeof drawing>) => void = () => {}
+  diagram.draw.mockImplementationOnce(() => new Promise<ReturnType<typeof drawing>>(resolve => { finishOld = resolve }))
   const newest = 'flowchart TD\nX --> Y'
   await render(fenced('flowchart TD\nOld --> End'))
   await enterViewport()
@@ -196,11 +211,11 @@ it('drops stale draws and redraws with the new theme', async () => {
   await enterViewport()
   const current = container.querySelector('img')?.src
   expect(current).toBe(image('Drawing'))
-  await act(async () => finishOld(image('Old')))
+  await act(async () => finishOld(drawing('Old')))
   expect(container.querySelector('img')?.src).toBe(current)
   expect(diagram.draw.mock.calls[0]?.[2].aborted).toBe(true)
 
-  diagram.draw.mockResolvedValue(image('Dark'))
+  diagram.draw.mockResolvedValue(drawing('Dark'))
   await act(async () => {
     snapshot = { ...snapshot, theme: 'dark' }
     for (const listen of listeners) listen()
@@ -261,17 +276,17 @@ it('releases distant images without changing the stage and restores them on retu
 })
 
 it('drops an image that finishes in the same batch that its plate leaves the viewport', async () => {
-  let finish = (_url: string) => {}
+  let finish = (_url: ReturnType<typeof drawing>) => {}
   diagram.draw
-    .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve }))
-    .mockImplementation(() => new Promise<string>(() => {}))
+    .mockImplementationOnce(() => new Promise<ReturnType<typeof drawing>>(resolve => { finish = resolve }))
+    .mockImplementation(() => new Promise<ReturnType<typeof drawing>>(() => {}))
   await render(fenced(source))
   await enterViewport()
   expect(diagram.draw).toHaveBeenCalledOnce()
 
   await act(async () => {
     for (const notify of observers.values()) notify(false)
-    finish(image('Late'))
+    finish(drawing('Late'))
   })
   await enterViewport()
   expect(diagram.draw).toHaveBeenCalledTimes(2)
@@ -281,7 +296,7 @@ it('drops an image that finishes in the same batch that its plate leaves the vie
 it('redraws when a palette token changes within the same mode', async () => {
   await render(fenced(source))
   await enterViewport()
-  diagram.draw.mockResolvedValue(image('Palette'))
+  diagram.draw.mockResolvedValue(drawing('Palette'))
   const getStyle = getComputedStyle
   const style = vi.spyOn(window, 'getComputedStyle').mockImplementation(element => {
     if (element.hasAttribute('data-code-block')) return {

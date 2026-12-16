@@ -1,8 +1,21 @@
+import { existsSync } from 'node:fs'
+
 import { defineConfig } from '@playwright/test'
 
 import uiSystem from './playwright.ui-system.config'
 
-// Run after building the production UI with --manifest and the website demo.
+const builds = [
+  ['packages/server/dist/src/server.js', 'pnpm -s build:node'],
+  ['packages/ui/dist/.vite/manifest.json', 'pnpm --filter @harnessdesk/ui build --manifest'],
+  ['packages/ui/dist/design.html', 'pnpm --filter @harnessdesk/ui build --manifest'],
+  ['packages/ui/dist-site-demo/index.html', 'pnpm --filter @harnessdesk/ui build:site-demo'],
+] as const
+const missing = builds.filter(([file]) => !existsSync(new URL(file, import.meta.url)))
+if (missing.length > 0) {
+  const commands = [...new Set(missing.map(([, command]) => command))]
+  throw new Error('Missing production diagram builds. Run from the worktree root first:\n' + commands.join('\n'))
+}
+
 const port = Number(process.env.PLAYWRIGHT_UI_SYSTEM_PORT ?? 5679)
 const origin = `http://127.0.0.1:${port}`
 

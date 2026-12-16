@@ -155,6 +155,10 @@
 --hd-destructive = rgb(228, 68, 62)
 --hd-destructive-foreground = rgb(255, 255, 255)
 --hd-destructive-muted = rgba(228, 68, 62, 0.12)
+--hd-diagram-light-fill = rgb(249, 249, 249)
+--hd-diagram-light-ink = rgb(24, 24, 24)
+--hd-diagram-light-line = rgb(107, 107, 107)
+--hd-diagram-light-node = rgb(237, 237, 237)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
 --hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))
 --hd-display = 36px
@@ -773,6 +777,10 @@
 --hd-destructive = rgb(228, 68, 62)
 --hd-destructive-foreground = rgb(255, 255, 255)
 --hd-destructive-muted = rgba(228, 68, 62, 0.12)
+--hd-diagram-light-fill = rgb(249, 249, 249)
+--hd-diagram-light-ink = rgb(24, 24, 24)
+--hd-diagram-light-line = rgb(107, 107, 107)
+--hd-diagram-light-node = rgb(237, 237, 237)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
 --hd-disabled-foreground = rgb(107, 107, 107)
 --hd-display = 36px
@@ -1392,6 +1400,10 @@
 --hd-destructive = rgb(228, 68, 62)
 --hd-destructive-foreground = rgb(255, 255, 255)
 --hd-destructive-muted = rgba(228, 68, 62, 0.12)
+--hd-diagram-light-fill = rgb(249, 249, 249)
+--hd-diagram-light-ink = rgb(24, 24, 24)
+--hd-diagram-light-line = rgb(107, 107, 107)
+--hd-diagram-light-node = rgb(237, 237, 237)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
 --hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))
 --hd-display = 36px
@@ -2015,6 +2027,10 @@
 --hd-destructive = rgb(228, 68, 62)
 --hd-destructive-foreground = rgb(255, 255, 255)
 --hd-destructive-muted = rgba(228, 68, 62, 0.12)
+--hd-diagram-light-fill = rgb(249, 249, 249)
+--hd-diagram-light-ink = rgb(24, 24, 24)
+--hd-diagram-light-line = rgb(107, 107, 107)
+--hd-diagram-light-node = rgb(237, 237, 237)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
 --hd-disabled-foreground = rgb(107, 107, 107)
 --hd-display = 36px

@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { Lexer, Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked'
 
 import { Button, CopyButton, Lightbox, RadioGroup, RadioGroupItem, Text, copyButtonIconMarkup, renderShellSlot } from '../design'
-import { prepareDiagram, readDiagramPalette, type DiagramPalette } from '../lib/diagram-source'
+import { diagramAlt, hasDiagramColors, readDiagramPalette, supportsDiagram, type DiagramPalette } from '../lib/diagram-source'
 import { ensureHighlighter, highlight, onHighlighterReady } from '../lib/highlight'
 import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
@@ -95,24 +95,28 @@ const loadDiagramRenderer = () => diagramRenderer ??= import('../lib/diagram-ren
   throw error
 })
 
-const MarkdownDiagram = ({ source, dark, onCopyError }: {
+const MarkdownDiagram = ({ source, dark, holdCode, onCopyError }: {
   source: string
   dark: boolean
+  holdCode: boolean
   onCopyError: () => void
 }) => {
   const plate = useRef<HTMLDivElement>(null)
   const query = useContext(FindQueryContext)
-  const prepared = useMemo(() => prepareDiagram(source), [source])
+  const supported = supportsDiagram(source)
+  const authored = hasDiagramColors(source)
+  const [held, setHeld] = useState(holdCode)
+  const restoreAfterFailure = useRef<(() => void) | undefined>(undefined)
   const [near, setNear] = useState(false)
   const visibleNow = useRef(false)
   const [view, setView] = useState<'diagram' | 'code'>('diagram')
   const [larger, setLarger] = useState(false)
   const [palette, setPalette] = useState<{ key: string; value: DiagramPalette }>()
-  const [result, setResult] = useState<{ url?: string | null }>()
+  const [result, setResult] = useState<{ url?: string | null; title?: string }>()
 
   useEffect(() => {
     const element = plate.current
-    if (!element || !prepared || typeof IntersectionObserver === 'undefined') return
+    if (!element || !supported || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(([entry]) => {
       const visible = Boolean(entry?.isIntersecting)
       visibleNow.current = visible
@@ -124,50 +128,72 @@ const MarkdownDiagram = ({ source, dark, onCopyError }: {
     }, { rootMargin: '240px' })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [prepared])
+  }, [supported])
 
   useEffect(() => {
     const element = plate.current
-    if (!prepared || !element || !near) return
+    if (!supported || !element || !near) return
+    let watching = true
     const read = () => {
-      const value = readDiagramPalette(element, dark)
+      if (!watching) return
+      const value = readDiagramPalette(element, dark, authored)
       const key = JSON.stringify(value)
       setPalette(previous => previous?.key === key ? previous : { key, value })
     }
-    read()
     const observer = new MutationObserver(read)
+    queueMicrotask(read)
     observer.observe(document.body, { attributes: true })
     observer.observe(document.documentElement, { attributes: true })
-    return () => observer.disconnect()
-  }, [dark, near, prepared])
+    return () => { watching = false; observer.disconnect() }
+  }, [dark, near, supported, authored])
 
   useEffect(() => {
-    if (!prepared || !near || !palette) return
+    if (!supported || !near || !palette) return
     const controller = new AbortController()
     const { signal } = controller
-    const finish = (url: string | null) => {
-      if (!signal.aborted && visibleNow.current) setResult({ url })
+    const finish = (image: { url: string; title?: string } | null) => {
+      if (signal.aborted || !visibleNow.current) return
+      if (!image && plate.current?.hasAttribute('data-diagram-held')) {
+        const markdown = plate.current?.closest<HTMLElement>('[data-slot="markdown"]')
+        if (markdown) restoreAfterFailure.current = keepReadingPosition(markdown)
+      }
+      setResult(image ?? { url: null })
     }
     void loadDiagramRenderer()
       .then(({ renderDiagram }) => {
         signal.throwIfAborted()
-        return visibleNow.current ? renderDiagram(prepared.code, palette.value, signal) : null
+        return visibleNow.current ? renderDiagram(source, palette.value, signal) : null
       })
       .then(finish, () => finish(null))
     return () => controller.abort()
-  }, [near, palette, prepared])
+  }, [near, palette, source, supported])
 
-  const shownView = textMatches(source, query) ? 'code' : view
+  useEffect(() => {
+    const element = plate.current
+    if (!held || !element || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) setHeld(false)
+    }, { root: element.closest('[data-transcript]') })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [held])
+
+  const shownView = held || textMatches(source, query) ? 'code' : view
   const url = result?.url
-  const failed = !prepared || url === null
+  const failed = !supported || url === null
+  useLayoutEffect(() => {
+    if (failed) restoreAfterFailure.current?.()
+    restoreAfterFailure.current = undefined
+  }, [failed])
   const drawing = near && url && shownView === 'diagram'
-  const alt = prepared?.alt ?? 'Diagram'
+  const alt = diagramAlt(source, result?.title)
+  const failure = failed && <Text as="div" role="muted" className={styles.diagramFailure}>This diagram could not be drawn.</Text>
 
   return (
-    <div ref={plate} className={`${styles.codeBlock} ${styles.diagramPlate}`} data-code-block="">
+    <div ref={plate} className={`${styles.codeBlock} ${styles.diagramPlate}`} data-code-block="" data-diagram-held={held ? '' : undefined}>
       <div className={styles.codeHeader}>
         {result && !failed ? (
-          <RadioGroup variant="choice" className="flex gap-1" aria-label="Diagram view" value={shownView} onValueChange={setView}>
+          <RadioGroup variant="choice" className="flex gap-1" aria-label="Diagram view" value={shownView} onValueChange={value => { setHeld(false); setView(value) }}>
             {diagramViews.map(option => (
               <RadioGroupItem
                 key={option.value}
@@ -183,8 +209,8 @@ const MarkdownDiagram = ({ source, dark, onCopyError }: {
         ) : <span data-code-language="">Diagram</span>}
         <CopyButton text={source} label="Copy this code" className={styles.codeCopy} onError={onCopyError} />
       </div>
-      <div className={prepared ? styles.diagramStage : undefined}>
-        {failed && <Text as="div" role="muted" className={styles.diagramFailure}>This diagram could not be drawn.</Text>}
+      <div data-diagram-stage="" className={supported && !held ? styles.diagramStage + (drawing && authored ? ' ' + styles.authoredDiagram : '') : undefined}>
+        {!held && failure}
         {drawing
           ? <div className={styles.diagramImage}>
             <Button variant="ghost" size="fill" aria-label={`Enlarge ${alt}`} aria-haspopup="dialog" onClick={() => setLarger(true)}>
@@ -195,6 +221,7 @@ const MarkdownDiagram = ({ source, dark, onCopyError }: {
             </Button>
           </div>
           : (failed || shownView === 'code' || near || !result) && <pre><code>{source}</code></pre>}
+        {held && failure}
       </div>
       {larger && drawing && <Lightbox images={[{ url, name: alt }]} index={0} onClose={() => setLarger(false)} />}
     </div>
@@ -205,11 +232,11 @@ const MarkdownDiagram = ({ source, dark, onCopyError }: {
 const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
   const template = document.createElement('template')
   template.innerHTML = html
-  const diagrams: string[] = []
-  const blocks = template.content.querySelectorAll('pre > code')
-  for (const block of blocks) {
+  const diagrams: { source: string; blockIndex: number }[] = []
+  const blocks = Array.from(template.content.querySelectorAll('pre > code'))
+  for (const [blockIndex, block] of blocks.entries()) {
     if (marker && block.classList.contains(`language-${marker}`) && block.parentElement) {
-      diagrams.push(block.textContent ?? '')
+      diagrams.push({ source: block.textContent ?? '', blockIndex })
       const slot = document.createElement('div')
       slot.dataset.diagramSlot = String(diagrams.length - 1)
       slot.className = styles.diagramMount!
@@ -406,6 +433,7 @@ export const Markdown = ({
   const restoreReadingPosition = useRef<(() => void) | undefined>(undefined)
   const [mounts, setMounts] = useState<HTMLDivElement[]>([])
   const mountedSlots = useRef(mounts)
+  const heldSlots = useRef(new Set<number>())
 
   useEffect(() => {
     ensureHighlighter()
@@ -440,7 +468,24 @@ export const Markdown = ({
     const host = prose.current
     if (!host) return
     const previous = previousMarkup.current
-    if (previous?.streaming && !streaming && diagrams.length > 0) restoreReadingPosition.current = keepReadingPosition(host)
+    previousMarkup.current = { html: markup, hasDiagrams: diagrams.length > 0, streaming }
+    if (previous?.html === markup) return
+    if (previous?.streaming && !streaming && diagrams.length > 0) {
+      restoreReadingPosition.current = keepReadingPosition(host)
+      const transcript = host.closest<HTMLElement>('[data-transcript]')
+      const viewportTop = Math.max(0, transcript?.getBoundingClientRect().top ?? 0)
+      const oldPlates = host.querySelectorAll('[data-code-block]')
+      heldSlots.current = new Set(diagrams.flatMap(({ blockIndex }, index) => {
+        const plate = oldPlates[blockIndex]
+        if (!plate?.classList.contains(styles.diagramPlate!)) return []
+        const { top, bottom } = plate.getBoundingClientRect()
+        return top < viewportTop && bottom > viewportTop ? [index] : []
+      }))
+      if (transcript && heldSlots.current.size > 0) {
+        const position = transcript.scrollTop
+        restoreReadingPosition.current ??= () => { transcript.scrollTop = position }
+      }
+    }
     if (previous && (previous.hasDiagrams || diagrams.length > 0)) {
       const before = host.ownerDocument.createElement('template')
       const after = host.ownerDocument.createElement('template')
@@ -450,7 +495,6 @@ export const Markdown = ({
     } else {
       host.innerHTML = markup
     }
-    previousMarkup.current = { html: markup, hasDiagrams: diagrams.length > 0, streaming }
 
     const slots = diagrams.length ? Array.from(host.querySelectorAll<HTMLDivElement>('[data-diagram-slot]')) : []
     if (slots.length !== mountedSlots.current.length || slots.some((slot, index) => slot !== mountedSlots.current[index])) {
@@ -493,11 +537,12 @@ export const Markdown = ({
         className={chat ? `${styles.markdown} ${styles.chat}` : styles.markdown}
         onClick={copyCode}
       />
-      {diagrams.map((source, index) => mounts[index] && renderShellSlot(
+      {diagrams.map(({ source }, index) => mounts[index] && renderShellSlot(
         <MarkdownDiagram
           key={source}
           source={source}
           dark={theme === 'dark'}
+          holdCode={heldSlots.current.has(index)}
           onCopyError={() => store.notice('warning', 'Could not copy to the clipboard.')}
         />,
         mounts[index],

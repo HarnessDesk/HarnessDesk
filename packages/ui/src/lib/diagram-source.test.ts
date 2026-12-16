@@ -1,62 +1,38 @@
 import { expect, it } from 'vitest'
 
-import { prepareDiagram } from './diagram-source'
+import { diagramAlt, hasDiagramColors, supportsDiagram } from './diagram-source'
 
-it('keeps textual breaks and comparisons while removing complete presentation and click statements', () => {
-  const prepared = prepareDiagram([
-    'flowchart LR',
-    'A["Check<br>Count<br/>Limit<br />x < y; style is a word"]:::step --> B',
-    'classDef step fill:#abc; style B fill:#def',
-    'linkStyle 0 stroke:#123',
-    'click A "https://example.com"',
-    'B --> C',
-  ].join('\n'))
-  expect(prepared?.code).toContain('Check<br/>Count<br/>Limit<br/>x')
-  expect(prepared?.code).toContain('; style is a word')
-  expect(prepared?.code).toContain('B --> C')
-  expect(prepared?.code).not.toMatch(/:::step|classDef|linkStyle|click A|style B/)
-})
-
-it('keeps directive text in a label and discards only real directives', () => {
-  const prepared = prepareDiagram('%%{init: {"theme":"dark"}}%%\nflowchart LR\nA["Keep %%{init: sample}%% here"] --> B')
-  expect(prepared?.code).toContain('Keep ')
-  expect(prepared?.code).toContain('init: sample')
-  expect(prepared?.code).toContain(' here')
-  expect(prepared?.code).not.toContain('dark')
-})
-
-it('reads the title without ending front matter inside a block scalar', () => {
-  expect(prepareDiagram('---\ntitle: |\n  Delivery path\n  ---\n  Today\nconfig:\n  theme: dark\n---\nflowchart LR\nA --> B')).toEqual({
-    alt: 'Diagram: Delivery path',
-    code: 'flowchart LR\nA --> B',
-  })
+it.each([
+  'flowchart LR; A --> B',
+  '%% A comment\n%%{init: {"theme":"dark"}}%%\nsequenceDiagram\nA->>B: Read',
+  '---\ntitle: |\n  Delivery path\n  ---\n  Today\n---\nclassDiagram\nA --> B',
+  '  ---\n  title: |\n    Delivery path\n    ---\n  ---\n  classDiagram\n  A --> B',
+  'stateDiagram-v2\n[*] --> Draft',
+  'erDiagram\nA ||--o{ B : owns',
+  'gantt\ntitle Dates',
+  'pie showData\n"Slice" : 1',
+])('allows the first diagram keyword after leading metadata %#', source => {
+  expect(supportsDiagram(source)).toBe(true)
 })
 
 it.each([
-  'flowchart LR\nA@{ "img": "https://example.com/image.png" }',
-  "flowchart LR\nA@{ 'icon': 'sample' }",
-  'flowchart LR\nA@{ shape: rect, unexpected: yes }',
-  'flowchart LR\nA@{ "shape": "icon" }',
-  'sequenceDiagram\nparticipant "A@{ "type": "actor" }"',
-  'flowchart LR\nA@{ shape: rect',
-  '---\ntitle: |\n  Delivery path\n  ---\nflowchart LR\nA --> B',
-  '%%{init: {}\nflowchart LR\nA --> B',
-  'flowchart LR; click A "https://example.com',
-  'flowchart LR\nA["Break<br id=x>"]',
-  'flowchart LR\nA["Tag<em class=x\n id=y>text"]',
-  'flowchart LR\nA["[label](https://example.com)"]',
-  'flowchart LR\nA["text"] --> B\nlinks A: {"Name": "https://example.com"}',
-  'sequenceDiagram\nNote over A: Comment; LiNkS A: {"Name": "https://example.com"}',
-  'sequenceDiagram\nLINK A: Name @ https://example.com',
-])('refuses resource, malformed or ambiguous input %#', source => {
-  expect(prepareDiagram(source)).toBeUndefined()
+  'mindmap\n  flowchart LR',
+  '%%{init: {}\nflowchart LR',
+  '---\ntitle: Missing delimiter\nflowchart LR',
+  'flowchart LR\n' + 'a'.repeat(20_000),
+])('rejects an unsupported prefix or oversized source %#', source => {
+  expect(supportsDiagram(source)).toBe(false)
 })
 
-it('re-emits the validated shape field from a quoted metadata key', () => {
-  expect(prepareDiagram('flowchart TD\nA@{ "shape": "rect" } --> B')?.code).toContain('A@{ shape: rect } --> B')
+it('uses a title without stray quotes', () => {
+  expect(diagramAlt('flowchart LR\naccTitle: Delivery path')).toBe('Diagram: Delivery path')
+  expect(diagramAlt('gantt\ntitle 100%% complete')).toBe('Diagram: 100%% complete')
+  expect(diagramAlt('flowchart LR\naccTitle: "Unclosed')).toBe('Diagram')
+  expect(diagramAlt('flowchart LR', '"Delivery path"')).toBe('Diagram: Delivery path')
+  expect(diagramAlt('---\ntitle: "Unclosed\n---\nflowchart LR')).toBe('Diagram')
 })
 
-it('keeps quoted title punctuation and removes an interpolation statement', () => {
-  const source = '---\ntitle: "Delivery #3" # comment\n---\nflowchart TD\nA --> B; linkStyle 0 interpolate basis'
-  expect(prepareDiagram(source)).toEqual({ code: 'flowchart TD\nA --> B\n', alt: 'Diagram: Delivery #3' })
+it.each(['style A fill:blue', 'classDef A fill:blue', 'linkStyle 0 stroke:blue'])('recognizes author style lines', style => {
+  expect(hasDiagramColors('flowchart LR\n  ' + style)).toBe(true)
+  expect(hasDiagramColors('flowchart LR\nA --> B; ' + style)).toBe(true)
 })

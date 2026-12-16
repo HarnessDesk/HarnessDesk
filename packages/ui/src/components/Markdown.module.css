@@ -295,7 +295,7 @@
   overflow-anchor: none;
 }
 
-.diagramMount .codeHeader {
+.diagramPlate .codeHeader {
   min-height: calc(var(--hd-btn-h-sm) + var(--hd-space-2));
 }
 
@@ -307,6 +307,10 @@
 .diagramImage {
   block-size: 100%;
   padding: var(--hd-code-inset);
+}
+
+.authoredDiagram {
+  background: var(--hd-diagram-light-fill);
 }
 
 .diagramImage img {

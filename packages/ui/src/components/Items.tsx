@@ -762,14 +762,16 @@ const ContextInjection = ({
 const AssistantMessage = ({
   item,
   streaming,
+  turnInProgress,
 }: {
   item: AssistantMessageItem
   streaming: boolean
+  turnInProgress: boolean
 }) => (
   /* Same rhythm option as `UserMessage` above: 6px each way, this row's own
      value for the transcript's answer. */
   <TranscriptAssistantMessage muted={item.phase === 'commentary'}>
-        <Markdown text={item.text} streaming={streaming} />
+        <Markdown text={item.text} streaming={turnInProgress && item.completedAt === undefined} />
         {/* Still writing: the system's running mark, the one the inspector's
             running rows and the header's status wear. */}
         {streaming && (
@@ -1658,6 +1660,7 @@ export const ItemView = ({
   item,
   root,
   streaming = false,
+  turnInProgress = streaming,
   sentAt,
   register,
 }: {
@@ -1665,6 +1668,7 @@ export const ItemView = ({
   /** Session working directory, used to shorten absolute paths. */
   root?: string
   streaming?: boolean
+  turnInProgress?: boolean
   /** When the turn began, for a user message that does not carry its own time. */
   sentAt?: number
   /** The compact turn-work register passes its density explicitly. */
@@ -1677,7 +1681,7 @@ export const ItemView = ({
       case 'userMessage':
         return <UserMessage item={item} sentAt={sentAt} />
       case 'assistantMessage':
-        return <AssistantMessage item={item} streaming={streaming} />
+        return <AssistantMessage item={item} streaming={streaming} turnInProgress={turnInProgress} />
       case 'reasoning':
         return <Reasoning item={item} />
       case 'command':

@@ -846,7 +846,7 @@ export const Conversation = ({
                   {view.answer.length > 0 && (
                     <div data-turn={turn.id} data-part="answer">
                       {view.answer.map((item) => (
-                        <ItemView key={item.id} item={item} root={session.cwd} streaming={streamingId === item.id} />
+                        <ItemView key={item.id} item={item} root={session.cwd} streaming={streamingId === item.id} turnInProgress={turn.status === 'inProgress'} />
                       ))}
                     </div>
                   )}

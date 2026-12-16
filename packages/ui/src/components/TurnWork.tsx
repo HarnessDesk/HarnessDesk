@@ -246,6 +246,7 @@ export const TurnWork = ({
                   item={node.item}
                   root={root}
                   streaming={writing && streamingItemId === node.item.id}
+                  turnInProgress={turn.status === 'inProgress'}
                   register="light"
                 />
               ),

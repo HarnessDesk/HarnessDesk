@@ -235,7 +235,10 @@ export const mapNotification = (
           type: 'item/completed',
           sessionId: sessionId(notification.params.threadId),
           turnId: turnId(notification.params.turnId),
-          item: mapItem(notification.params.item),
+          item: {
+            ...mapItem(notification.params.item),
+            ...(notification.params.item.type === 'agentMessage' ? { completedAt: notification.params.completedAtMs } : {}),
+          },
         },
       ]
 

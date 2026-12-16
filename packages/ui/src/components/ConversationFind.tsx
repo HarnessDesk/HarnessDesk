@@ -108,10 +108,23 @@ export const useTranscriptFind = ({ content, scroll, sessionKey, segmentKeys, ac
 
   const reveal = useCallback((range: Range | undefined) => {
     const target = range?.startContainer.parentElement
-    if (!target) return
+    if (!range || !target) return
     release()
-    target.scrollIntoView?.({ block: 'center' })
-  }, [release])
+    const stage = target.closest<HTMLElement>('[data-diagram-stage]')
+    const transcript = scroll.current
+    if (!stage || !transcript || typeof range.getBoundingClientRect !== 'function') {
+      target.scrollIntoView?.({ block: 'center' })
+      return
+    }
+    const center = (rect: DOMRect) => rect.top + rect.height / 2
+    const firstLine = () => range.getClientRects()[0] ?? range.getBoundingClientRect()
+    stage.scrollTop += center(firstLine()) - center(stage.getBoundingClientRect())
+    const line = firstLine()
+    const viewport = transcript.getBoundingClientRect()
+    if (line.top < viewport.top || line.bottom > viewport.bottom) {
+      transcript.scrollTop += center(line) - center(viewport)
+    }
+  }, [release, scroll])
 
   // Re-read the transcript: what matches now, keeping the current match where
   // it can be kept.

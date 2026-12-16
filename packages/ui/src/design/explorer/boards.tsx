@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 
 import { approvalId, runtimeId, sessionKey, sessionId, turnId, type AgentItem, type FileChange, type SessionId, type SessionQueue, type Turn } from '@harnessdesk/protocol'
 
@@ -12,6 +12,8 @@ import { Notices } from '../../components/Notices'
 import { Toaster } from '../ui/toast'
 import { ItemView } from '../../components/Items'
 import { Markdown } from '../../components/Markdown'
+import { useTranscriptFind } from '../../components/ConversationFind'
+import { FIND_EVENT, FindQueryContext } from '../../lib/transcript-find'
 import { PublicationCard } from '../../components/Publication'
 import { QuestionWaitSection } from '../../components/SettingsQuestionWait'
 import { Mount, PREVIEW_ROOM, previewStore, store } from '../../preview/harness'
@@ -1690,6 +1692,34 @@ function CatalogueDiagramReading() {
   )
 }
 
+function CatalogueDiagramSource() {
+  const [text, setText] = useState('')
+  const [streaming, setStreaming] = useState(true)
+  const transcript = useRef<HTMLDivElement>(null)
+  const find = useTranscriptFind({
+    content: transcript,
+    scroll: transcript,
+    sessionKey: null,
+    active: useCallback(() => true, []),
+    release: useCallback(() => {}, []),
+  })
+  return (
+    <StoreProvider store={catalogueStore}>
+      <div data-testid="diagram-source">
+        <Textarea aria-label="Reply Markdown" value={text} onChange={event => setText(event.currentTarget.value)} />
+        <Button onClick={() => setStreaming(false)}>Finish reply</Button>
+        <Button onClick={() => window.dispatchEvent(new Event(FIND_EVENT))}>Find in reply</Button>
+        {find.bar}
+        <div ref={transcript} className="h-64 overflow-auto" data-transcript>
+          <FindQueryContext.Provider value={find.query}>
+            <Markdown streaming={streaming} text={text} />
+          </FindQueryContext.Provider>
+        </div>
+      </div>
+    </StoreProvider>
+  )
+}
+
 const CodeBoard = () => (
   <div className={styles.stack}>
     <Case label="command, output, and failure">
@@ -1721,10 +1751,13 @@ const CodeBoard = () => (
     <Case label="a reply finishing while you read">
       <CatalogueDiagramReading />
     </Case>
+    <Case label="diagram source preview">
+      <CatalogueDiagramSource />
+    </Case>
     <Case label="common diagrams">
       <StoreProvider store={catalogueStore}>
         {Object.entries({
-          flow: 'flowchart LR; A["Check<br/>Count<br>Limit<br />x < y"]:::step --> B["%%{init:sample}%%"]; classDef step fill:#abc; style B fill:#def; linkStyle 0 stroke:#123; click A "https://example.com"',
+          flow: 'flowchart LR\nA["Check<br/>Count<br>Limit<br />x < y"]:::step --> B["Collect results"]\nclassDef step fill:#abc\nstyle B fill:#def\nlinkStyle 0 stroke:#123',
           sequence: 'sequenceDiagram\nparticipant Reader\nparticipant Desk\nNote over Reader,Desk: Read<br/>Review\nReader->>Desk: Open reply\nDesk-->>Reader: Show diagram',
           class: 'classDiagram\nDocument <|-- Report\nclass Report {\n  +String title\n  +publish()\n}',
           state: 'stateDiagram-v2\n[*] --> Draft\nDraft --> Ready: Review complete\nReady --> [*]',

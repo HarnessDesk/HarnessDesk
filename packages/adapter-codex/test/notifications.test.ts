@@ -177,6 +177,13 @@ test('unmodelled notifications produce nothing rather than noise', () => {
   assert.deepEqual(mapNotification(n('remoteControl/status/changed', { status: 'disabled' })), [])
 })
 
+test('an assistant message completion carries its own completion time', () => {
+  const [event] = mapNotification(n('item/completed', {
+    threadId: THREAD, turnId: TURN, item: items.agentCommentary, completedAtMs: 25,
+  }))
+  assert.equal(event?.type === 'item/completed' && event.item.completedAt, 25)
+})
+
 test('config warnings retain structured settings and file alongside the summary', () => {
   const events = mapNotification(
     n('configWarning', { summary: 'Unknown key', details: 'features.bogus is ignored.', path: '/Users/user/.codex/config.toml' }),
