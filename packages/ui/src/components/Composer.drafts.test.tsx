@@ -2,10 +2,10 @@ import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { deskContextContent, itemId, runtimeId, sessionId, sessionKey, turnId, wrapContext, type RuntimeInfo, type Session, type SessionKey, type UserContent } from '@harnessdesk/protocol'
+import { contributionId, pluginInstanceId, deskContextContent, itemId, runtimeId, sessionId, sessionKey, turnId, wrapContext, type ContextSuggestion, type RuntimeInfo, type Session, type SessionKey, type UserContent } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider, useSnapshot } from '../state/context'
-import { draftsOf, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
 import { panes, sessionOf } from '../state/layout'
 import { focusedMount } from '../state/workbench'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
@@ -707,4 +707,67 @@ describe('folderless drafts (#1727)', () => {
     drawNewSessionDraft()
     restoreMessage('Keep this task')
   })
+})
+
+it.each([
+  ['', 'issues', 'Issue', 'Work on this issue.'],
+  ['', 'pull', 'Pull request', 'Review this pull request.'],
+  ['Use these exact words', 'issues', 'Issue', 'Use these exact words'],
+])('picking a reference from the palette drafts editable text and does not send (%s, %s)', async (written, path, detail, expected) => {
+  const pane = currentSnapshot.layout.focused
+  currentSnapshot = {
+    ...currentSnapshot,
+    contributions: [{
+      kind: 'context', id: contributionId('issue-picker'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
+      form: 'resource', label: 'Issues', chip: { icon: 'issue', prompt: 'Find a reference', suggests: true },
+    }],
+    draftIds: new Map([[pane, 1]]),
+    draftContextPicker: { draftId: 1, id: 'issue-picker' },
+  }
+  const request = vi.mocked(store.transport.request)
+  request.mockResolvedValueOnce([{ ref: `https://example.test/acme/widgets/${path}/42`, title: '#42 Fix the drawer', detail }] as never)
+  Object.assign(store, { clearDraftContextPicker: vi.fn() })
+  draftsOf(store).setLive(NEW_SESSION_DRAFT_KEY, { text: written, attachments: [] })
+  drawNewSessionDraft()
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
+  const row = document.querySelector<HTMLElement>('[role="option"]')
+  expect(row?.textContent).toContain('#42 Fix the drawer')
+  act(() => row!.click())
+  expect(textarea().value).toBe(expected)
+  expect(container.textContent).toContain('#42 Fix the drawer')
+  expect(store.queue).not.toHaveBeenCalled()
+  expect(request.mock.calls.some(([method]) => method === 'context/resolve' || method === 'session/create')).toBe(false)
+  request.mockResolvedValueOnce({ label: 'Issues', text: 'The drawer closes too soon.' } as never)
+  vi.mocked(store.queue).mockResolvedValueOnce(true)
+  await act(async () => textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(request).toHaveBeenCalledWith('context/resolve', expect.objectContaining({ ref: `https://example.test/acme/widgets/${path}/42` }))
+  const sent = vi.mocked(store.queue).mock.calls[0]?.[0]
+  expect(sent).toEqual(expect.arrayContaining([
+    { type: 'text', text: expected },
+    expect.objectContaining({ type: 'text', text: expect.stringContaining('The drawer closes too soon.') }),
+  ]))
+})
+
+it('discards the open reference picker and its pending read on a conversation switch', async () => {
+  currentSnapshot = {
+    ...currentSnapshot,
+    contributions: [{
+      kind: 'context', id: contributionId('reference-list'), owner: pluginInstanceId('fixture'), revision: 0, scope: { kind: 'global' },
+      form: 'resource', label: 'References', chip: { suggests: true, prompt: 'Find a reference' },
+    }],
+  }
+  let finish!: (rows: readonly ContextSuggestion[]) => void
+  const request = vi.mocked(store.transport.request)
+  request.mockImplementationOnce(() => new Promise<readonly ContextSuggestion[]>(resolve => { finish = resolve }))
+  draw(one)
+  act(() => container.querySelector<HTMLButtonElement>('button[title="Add"]')!.click())
+  const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(row => row.textContent?.includes('References'))!
+  act(() => item.click())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+  expect(request).toHaveBeenCalledWith('context/suggest', expect.objectContaining({ sessionId: 's-1' }))
+  draw(two)
+  await act(async () => finish([{ ref: '#7', title: 'A result for the previous conversation' }]))
+  expect(document.querySelector('[role="combobox"][placeholder="Find a reference"]')).toBeNull()
+  expect(document.body.textContent).not.toContain('A result for the previous conversation')
 })

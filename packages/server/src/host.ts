@@ -151,6 +151,7 @@ import {
   type TurnId,
   type CapabilityRegistry,
   type ContextImage,
+  type ContextSuggestion,
   type BackupFile,
   type BackupReport,
   type ExtensionEvent,
@@ -410,6 +411,7 @@ export interface ExtensionHost extends CapabilityRegistry {
     ref: string | undefined,
     scope: ScopeQuery,
   ): Promise<{ label: string; text: string; image?: ContextImage } | null>
+  suggest(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null>
   /** `admitted`: the checkouts a conversation in this folder is admitted to, as real paths, so a call there runs in it. */
   setWorkspace(state: { root: string | null; branch: string | null; admitted?: readonly string[] }): void
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
@@ -1683,6 +1685,13 @@ export class Host {
       {
         gitGateway: this.#gitGateway,
         checkoutOf: async (scope) => {
+          if (scope.actor === 'context' && !scope.sessionId) {
+            const admitted = await this.#shellWorkspace({})
+            const cwd = typeof admitted === 'string' ? admitted : admitted?.root
+            if (!cwd || !scope.workspaceRoot || !samePath(cwd, scope.workspaceRoot)) return null
+            const root = await this.#boardRootOf(cwd)
+            return root ? { cwd, root } : null
+          }
           if (!scope.runtime || !scope.sessionId) return null
           await this.#shellWorkspace({ runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId) })
           const cwd = this.registry.get(runtimeId(scope.runtime), makeSessionId(scope.sessionId))?.shellCheckout?.cwd

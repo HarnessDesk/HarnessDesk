@@ -30,8 +30,8 @@ import type { AppSnapshot } from '../state/snapshot'
 /**
  * Which conversation, agent and project a contribution is being asked about.
  *
- * No `turnId`, on purpose. The two calls the window can make on a contribution
- * — `command/run` and `context/resolve` — name a conversation and never a turn,
+ * No `turnId`, on purpose. The window’s contribution calls name a conversation
+ * and never a turn,
  * so the host could not match a turn-scoped contribution even if something
  * offered one: `turn` narrows a hook or a tool *inside* a running turn, and a
  * chip attached during one is sent in the next. Not offering it is the honest

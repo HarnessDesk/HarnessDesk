@@ -40,6 +40,7 @@ import type { CaptureHealth, ProjectProvenance, ProvenanceBackup, ProvenanceSeat
 import type {
   CapabilityContribution,
   ContextImage,
+  ContextSuggestion,
   ContributionKind,
   ExtensionEvent,
   PluginInstance,
@@ -3447,6 +3448,17 @@ export interface HostMethods {
     }
     /** `image` when the provider took a picture — a screenshot chip. */
     result: { readonly label: string; readonly text: string; readonly image?: ContextImage }
+  }
+  /** A chip provider's references, before the person chooses what to attach. */
+  'context/suggest': {
+    params: {
+      readonly id: string
+      readonly query: string
+      readonly runtime?: RuntimeId
+      readonly sessionId?: SessionId
+      readonly workspaceRoot?: string
+    }
+    result: readonly ContextSuggestion[]
   }
 
   // -- the backend's own extension plane, surfaced not replaced

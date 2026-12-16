@@ -2072,6 +2072,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     sessionId: optional(isString),
     workspaceRoot: optional(isString),
   }),
+  'context/suggest': shape({
+    id: isString,
+    query: atMost(300),
+    runtime: optional(isString),
+    sessionId: optional(isString),
+    workspaceRoot: optional(isString),
+  }),
 
   'runtime/catalog': shape({ runtime: isString, cwd: optional(isString) }),
   'runtime/apps/search': shape({ runtime: isString, query: isString, cursor: optional(isString) }),

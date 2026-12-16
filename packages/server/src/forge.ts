@@ -376,6 +376,18 @@ export class ForgePlane implements ForgeEngine {
     return { ...settled, repository }
   }
   async repository(scope: ForgeScope): Promise<string | null> {
+    const gateway = this.port.gitGateway
+    if (scope.actor === 'context' && !scope.sessionId) {
+      if (!scope.plugin || !scope.signal || scope.signal.aborted) throw new Error('This forge call does not belong to a live invocation.')
+      const checkout = await this.port.checkoutOf?.(scope)
+      scope.signal.throwIfAborted()
+      if (!checkout || !gateway) throw new Error('Open a project to browse its issues and pull requests.')
+      const repository = await gateway.pins.pinned(checkout.root)
+      if (!repository && !await gateway.proposedRepository(checkout.cwd).catch(() => null)) {
+        throw new Error('This project has no supported origin for issues and pull requests.')
+      }
+      return repository
+    }
     return (await this.#context(scope, 'repository', {})).repository
   }
   async associatedPullRequest(scope: ForgeScope): Promise<ForgeAssociatedPullRequest> {

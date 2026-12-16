@@ -3,6 +3,7 @@ import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protoco
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
+  ContextSuggestion,
   DecideFindingInput,
   PluginPermissions,
   EditorEdit,
@@ -244,6 +245,10 @@ export interface PluginHostMethods {
   'context/resolveOne': {
     params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly ref?: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly label: string; readonly text: string } | null
+  }
+  'context/suggest': {
+    params: { readonly computerInvocations?: Readonly<Record<string, string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly query: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    result: readonly ContextSuggestion[] | null
   }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */

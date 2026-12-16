@@ -133,6 +133,15 @@ export interface ContextChip {
   readonly match?: string
   /** The context source's mark in the composer's Add menu. */
   readonly icon?: ContextChipIcon
+  /** The provider can list references through `context/suggest`. */
+  readonly suggests?: boolean
+}
+
+export interface ContextSuggestion {
+  readonly ref: string
+  readonly title: string
+  readonly detail?: string
+  readonly state?: string
 }
 
 /** Small semantic vocabulary for context-chip marks; unknown or omitted marks use the form default. */

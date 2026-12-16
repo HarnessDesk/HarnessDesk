@@ -531,6 +531,8 @@ const handlers: Handlers = {
     kernel.resolveWorkspaceRoots(params.roots)
     return null
   },
+  'context/suggest': (params) => withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
+    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope))))),
   'workspace/set': (params) => {
     kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
     return null

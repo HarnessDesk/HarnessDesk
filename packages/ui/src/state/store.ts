@@ -456,6 +456,11 @@ interface WorkspaceDraft {
   readonly handoff: AppSnapshot['draftHandoff']
 }
 
+interface OpenDraftOptions {
+  readonly split?: Split['direction']
+  readonly contextPicker?: string
+}
+
 /** A saved profile owns its model; recommendations fill only its other controls. */
 const draftRecommendations = (options: readonly ConfigOption[], saved: Readonly<Record<string, OptionValue>>) => {
   const values = recommendedOptionValues(options)
@@ -3373,19 +3378,19 @@ export class AppStore {
    * silently in the last conversation's worktree. A worktree is still one
    * choice away under "Work in".
    */
-  newProjectDraft(): void {
+  newProjectDraft(options?: OpenDraftOptions): void {
     const workspace = this.#snapshot.workspace
     const here = workspace?.realPath ?? workspace?.path ?? null
     const root = here ? newSessionRootOf(workspace, here) : null
     if (root && root !== here && !requiresWorkspaceOpen(this.#snapshot, root)) {
-      void this.startSessionIn(root)
+      void this.startSessionIn(root, options)
       return
     }
-    this.newDraft()
+    this.newDraft(options)
   }
 
   /** One click on a workspace group's +: that folder, a fresh draft. */
-  async startSessionIn(path: string): Promise<void> {
+  async startSessionIn(path: string, options?: OpenDraftOptions): Promise<void> {
     if (!this.#canUseProjectFolder(path)) return
     const bound = workspaceFolderAt(this.#snapshot.workspace, path)
     if (bound) {
@@ -3403,7 +3408,7 @@ export class AppStore {
       const selected = await this.#selectWorkspace(path, false, projectActionFolder(this.#snapshot, path) ?? { path })
       if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
     }
-    this.newDraft()
+    this.newDraft(options)
   }
 
   /** Pins a project to the top of the list, or unpins it. */
@@ -5578,7 +5583,7 @@ export class AppStore {
    * the runtime's thread comes into being on the first message, so an
    * abandoned "new session" leaves nothing behind in the backend's history.
    */
-  newDraft(options: { readonly split?: Split['direction'] } = {}): void {
+  newDraft(options: OpenDraftOptions = {}): void {
     // A new chat starts on the saved default: a hand-off holds its agent for
     // its own chat only (the owner's call, 12-12). The hand-off set aside to
     // read its source is that chat's draft coming back, so it keeps its agent.
@@ -5608,7 +5613,7 @@ export class AppStore {
     await this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
   }
 
-  #openDraft(options: { readonly split?: Split['direction'] } = {}): void {
+  #openDraft(options: OpenDraftOptions = {}): void {
     const place = this.#parkedHandoff?.cwd ?? this.#snapshot.workspace?.path
     const startsInChats = Boolean(place && isChatFolder(place, this.#snapshot.chatsFolderRoots))
     if (startsInChats) this.clearDraftFolder()
@@ -5646,12 +5651,19 @@ export class AppStore {
     // A draft still making its conversation is left to finish on its own: it
     // lands in the sidebar, and this new draft is free to send its own first
     // message rather than holding it behind the last one.
-    this.#patch({ draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false,
+    const pane = this.#snapshot.layout.focused
+    const draftId = options.split ? draftIdOf(this.#snapshot, pane) : ++this.#draftCounter
+    this.#patch({ draftContextPicker: options.contextPicker ? { draftId, id: options.contextPicker } : null,
+      draftHandoff: parked, draftPlace: startsInChats ? { kind: 'chats' } : this.#rememberedPlace(this.#snapshot.workspace), promptLinkDraft: null, sidebarFloating: false,
       // A split's new pane is a fresh draft already; one shown over a draft
       // that was there is fresh too, though its pane did not change.
-      ...(options.split ? {} : { draftIds: new Map(this.#snapshot.draftIds).set(this.#snapshot.layout.focused, ++this.#draftCounter) }) })
+      ...(options.split ? {} : { draftIds: new Map(this.#snapshot.draftIds).set(pane, draftId) }) })
     // Hand the keyboard to the composer, the only thing to do in an empty pane.
     window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: '' }))
+  }
+
+  clearDraftContextPicker(draftId: number): void {
+    if (this.#snapshot.draftContextPicker?.draftId === draftId) this.#patch({ draftContextPicker: null })
   }
 
   #armAutomaticWorktree(root: string, text?: string): Extract<DraftPlace, { kind: 'worktree' }> {

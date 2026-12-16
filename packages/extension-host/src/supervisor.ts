@@ -93,6 +93,7 @@ import {
   type PluginInstanceId,
   type CapabilityContribution,
   type ContextImage,
+  type ContextSuggestion,
   type ContributionId,
   type ContributionKind,
   type EditorEdit,
@@ -1707,7 +1708,7 @@ export class PluginHostProcess {
         const { browser: _browser, ...plain } = params as PluginHostMethods['tool/invoke']['params']
         params = plain as PluginHostMethods[M]['params']
       }
-    } else if (method === 'command/run' || method === 'context/resolve' || method === 'context/resolveOne') {
+    } else if (method === 'command/run' || method === 'context/resolve' || method === 'context/resolveOne' || method === 'context/suggest') {
       // A command or a context read places pages too. The process holds one
       // plugin, so the identity is that plugin's, for this call only.
       const input = params as { readonly browser?: { readonly profile: string } }
@@ -1721,7 +1722,7 @@ export class PluginHostProcess {
         params = plain as PluginHostMethods[M]['params']
       }
     }
-    if (['tool/invoke','command/run','context/resolve','context/resolveOne','hooks/run','hooks/runOne'].includes(method)) {
+    if (['tool/invoke','command/run','context/resolve','context/resolveOne','context/suggest','hooks/run','hooks/runOne'].includes(method)) {
       for (const owner of iosOwners) {
         if (!iosGranted) {
           iosInvocations[this.#reportedInstanceId ?? String(owner.instanceId)] = { refused: IOS_NOT_GRANTED }
@@ -1814,7 +1815,7 @@ export class PluginHostProcess {
     const scope = (method === 'context/resolve' ? params['query'] : method === 'hooks/run' || method === 'hooks/runOne' ? hook?.scope : params['scope']) as ScopeQuery ?? {}
     return this.#plugins.filter(plugin => plugin.enabled && plugin.permissions[permission] && plugin.contributions.some(entry => {
       if (!scopeApplies(entry.scope, scope)) return false
-      if (method === 'tool/invoke' || method === 'context/resolveOne' || method === 'hooks/runOne') return entry.id === this.#namespaced(params['id'] as string)
+      if (method === 'tool/invoke' || method === 'context/resolveOne' || method === 'context/suggest' || method === 'hooks/runOne') return entry.id === this.#namespaced(params['id'] as string)
       if (method === 'command/run') return entry.kind === 'command' && entry.name === params['name']
       if (method === 'context/resolve') return entry.kind === 'context' && !entry.chip
       return method === 'hooks/run' && entry.kind === 'hook' && entry.event === hook?.event && (!entry.match || typeof hook.toolName === 'string' && entry.match.includes(hook.toolName))
@@ -1845,7 +1846,7 @@ export class PluginHostProcess {
 
     let scope: { runtime: string; sessionId: string } | null = null
     let owners: readonly string[] = []
-    if (method === 'tool/invoke' || method === 'context/resolveOne') {
+    if (method === 'tool/invoke' || method === 'context/resolveOne' || method === 'context/suggest') {
       scope = scoped(record['scope'])
       const id = typeof record['id'] === 'string' ? record['id'] : null
       owners = this.#ownersOfContribution(id)
@@ -2482,6 +2483,18 @@ export class SupervisedExtensionHost {
     const profile = this.#browserResolver(scope)
     return proc.call('context/resolveOne', {
       id: proc.strip(id), ...(ref === undefined ? {} : { ref }), scope,
+      ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
+    })
+  }
+
+  async suggest(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null> {
+    if (this.#ownsInProcess(id)) return this.#kernel.suggest(id, query, scope)
+    const proc = this.#processFor(id)
+    if (!proc) return null
+    scope = await this.#shellScope(scope)
+    const profile = this.#browserResolver(scope)
+    return await proc.call('context/suggest', {
+      id: proc.strip(id), query, scope,
       ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
     })
   }

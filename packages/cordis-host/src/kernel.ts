@@ -11,6 +11,7 @@ import {
   type CapabilityContribution,
   type CapabilityRegistry,
   type ContextImage,
+  type ContextSuggestion,
   type ContributionId,
   type ContributionKind,
   type ExtensionEvent,
@@ -608,6 +609,22 @@ export class ExtensionKernel implements CapabilityRegistry {
       text: value?.text ?? '',
       ...(value?.image ? { image: value.image } : {}),
     }
+  }
+
+  async suggest(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null> {
+    const admission = await this.#shellScope(scope)
+    scope = admission.scope
+    const entry = this.#store.get(id)
+    if (entry?.contribution.kind !== 'context' || !entry.contribution.chip?.suggests || !entry.suggest ||
+        !scopeApplies(entry.contribution.scope, scope)) return null
+    const { suggest } = entry
+    const root = scope.workspaceRoot
+    const rows = await inForgeInvocation(String(entry.contribution.owner), scope, () => withTimeout(
+      this.#runtime.withContextWorkspace(root, () =>
+        Promise.resolve(inShellWorkspace(root, () => suggest(scope, query))), admission.enterCheckout),
+      10_000,
+    ))
+    return this.#store.get(id) === entry ? rows : null
   }
 
   async runCommand(name: string, argument: string, scope: ScopeQuery): Promise<boolean> {

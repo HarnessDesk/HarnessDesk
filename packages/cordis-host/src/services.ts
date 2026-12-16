@@ -17,6 +17,7 @@ import type { HostRuntime } from './runtime.js'
 import type {
   CommandHandler,
   ContextResolver,
+  ContextSuggester,
   HookHandler,
   ToolExecutor,
 } from './store.js'
@@ -180,6 +181,7 @@ export interface ContextSpec {
    */
   readonly chip?: ContextChip
   resolve: ContextResolver
+  suggest?: ContextSuggester
 }
 
 export class ContextService extends Service {
@@ -195,6 +197,8 @@ export class ContextService extends Service {
   /** Contributes instructions or reference material to a turn — not a tool call. */
   register(spec: ContextSpec): () => void {
     const owner = this.runtime.owner(this.ctx)
+    const { suggests: _declared, ...chip } = spec.chip ?? {}
+    const suggest = spec.chip && spec.suggest
     const added = this.runtime.store.add(
       {
         kind: 'context',
@@ -203,9 +207,9 @@ export class ContextService extends Service {
         label: spec.label,
         form: spec.form ?? 'instructions',
         ...(spec.mimeType ? { mimeType: spec.mimeType } : {}),
-        ...(spec.chip ? { chip: spec.chip } : {}),
+        ...(spec.chip ? { chip: { ...chip, ...(suggest ? { suggests: true } : {}) } } : {}),
       },
-      { resolver: spec.resolve },
+      { resolver: spec.resolve, ...(suggest ? { suggest } : {}) },
     )
     return this.ctx.effect(
       () => () => added.dispose(),

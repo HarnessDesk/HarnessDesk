@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
-import type { HostMethodName, HostToClient, PluginInstance } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, type HostMethodName, type HostToClient, type PluginInstance } from '@harnessdesk/protocol'
 import WebSocket from 'ws'
 
 import { Host, Logger, StateStore, serve, type RunningServer } from '../src/index.js'
@@ -307,4 +307,108 @@ test('the browsers offered are ones that can actually be driven', async (t) => {
     assert.match(browser.name, /Chrome|Chromium|Brave|Edge|Arc/)
     assert.ok(browser.path.length > 0)
   }
+})
+
+test('context suggestions use the admitted scope and bound the response', async (t) => {
+  const { pluginMethods } = await import('../src/methods/plugins.js')
+  const root = await mkdtemp(join(tmpdir(), 'hd-suggest-'))
+  const extensions = new ExtensionKernel()
+  t.after(async () => { await extensions.dispose(); await rm(root, { recursive: true, force: true }) })
+  extensions.setWorkspace({ root, branch: null })
+  extensions.setShellWorkspaceResolver(async scope => scope.sessionId === 'admitted' ? { root, enterCheckout: false } : undefined)
+  let received: unknown
+  const provider = {
+    manifest: { id: 'suggest-test', name: 'Reference fixture', version: '1.0.0', permissions: {} },
+    plugin: {
+      name: 'suggest-test', inject: ['context'],
+      apply(ctx: import('@harnessdesk/cordis-host').HarnessContext) {
+        ctx.context.register({
+          label: 'References', scope: { kind: 'workspace', root }, chip: { prompt: 'Reference' }, resolve: () => '',
+          suggest(scope, query) {
+            received = scope
+            if (query === 'fail') throw new Error('The list could not be read.')
+            return [
+              { ref: 'r'.repeat(2000), title: 'Oversized reference' },
+              ...Array.from({ length: 35 }, (_, i) => ({
+                ref: String(i), title: 't'.repeat(2000), detail: 'd'.repeat(2000), state: 's'.repeat(2000),
+              })),
+            ]
+          },
+        })
+      },
+    },
+  } satisfies import('@harnessdesk/cordis-host').HarnessPlugin
+  await extensions.load(provider)
+  await settle()
+  const entry = extensions.list('context', { workspaceRoot: root })[0]!
+  const ctx = { extensions: () => extensions } as unknown as import('../src/methods/context.js').HostContext
+  const suggest = pluginMethods['context/suggest']
+  const params = { id: entry.id, query: '', runtime: runtimeId('fixture'), sessionId: sessionId('admitted'), workspaceRoot: '/untrusted' }
+  const rows = await suggest(ctx, params)
+  assert.equal(rows.length, 30)
+  assert.deepEqual(Object.fromEntries(Object.entries(rows[0]!).map(([key, value]) => [key, value.length])),
+    { ref: 1, title: 300, detail: 200, state: 40 })
+  assert.deepEqual(received, { workspaceRoot: root, runtime: 'fixture', sessionId: 'admitted' })
+  await assert.rejects(suggest(ctx, { ...params, sessionId: sessionId('outside'), workspaceRoot: root }), /no longer available/)
+  await assert.rejects(suggest(ctx, { ...params, query: 'fail' }), /list could not be read/)
+  await extensions.setEnabled('suggest-test', false)
+  await assert.rejects(suggest(ctx, params), /no longer available/)
+})
+
+test('a draft lists references through the open project pin and resolves the pick on request', { skip: process.platform === 'win32' }, async (t) => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdir } = await import('node:fs/promises')
+  const { delimiter } = await import('node:path')
+  const { setForgeEngine } = await import('@harnessdesk/cordis-host')
+  const { gitPlugin } = await import('@harnessdesk/plugins')
+  const { parseClientMessage } = await import('@harnessdesk/protocol')
+  const { GitGateway } = await import('../src/git-gateway/index.js')
+  const base = await mkdtemp(join(tmpdir(), 'hd-draft-picker-'))
+  const project = join(base, 'project')
+  const decoy = join(base, 'decoy')
+  const calls = join(base, 'calls')
+  const before = process.env['PATH']
+  const state = new StateStore(join(base, 'state.json'))
+  const gateway = new GitGateway({ directory: join(base, 'gateway'), stateDirectory: state.directory })
+  const extensions = new ExtensionKernel()
+  const host = new Host({ state, extensions, gitGateway: gateway, logger: silent })
+  setForgeEngine(host.forgePlane)
+  t.after(async () => {
+    await host.dispose()
+    await extensions.dispose()
+    setForgeEngine(null)
+    process.env['PATH'] = before
+    await rm(base, { recursive: true, force: true })
+  })
+  await mkdir(project)
+  await mkdir(decoy)
+  execFileSync('git', ['init', '-q', project])
+  const writeAs = { kind: 'person', id: 'person' } as const
+  await gateway.pins.pin(project, 'acme/widgets', writeAs)
+  await gateway.pins.pin(decoy, 'acme/decoy', writeAs)
+  await writeFile(join(base, 'gh'), [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> '${calls}'`,
+    'case "$1 $2 $3" in',
+    `  "api repos/acme/widgets/issues --hostname") printf '%s' '[{"number":42,"title":"Fix the drawer","state":"open","updated_at":"2026-12-10T12:00:00Z"}]' ;;`,
+    '  "issue view https://github.com/acme/widgets/issues/42")',
+    "    if [ \"$4\" = '--comments' ]; then printf 'Reproduced on a second checkout.'; else printf 'The drawer closes too soon.'; fi ;;",
+    '  *) exit 1 ;;',
+    'esac',
+  ].join('\n'), { mode: 0o755 })
+  process.env['PATH'] = `${base}${delimiter}${before ?? ''}`
+  await host.start()
+  await extensions.load(gitPlugin)
+  await settle()
+  await host.call('workspace/open', { path: project })
+  const entry = extensions.list('context').find(item => item.chip?.suggests)!
+  const params = { id: entry.id, query: '', workspaceRoot: decoy }
+  assert.doesNotThrow(() => parseClientMessage({ id: 1, method: 'context/suggest', params }))
+  assert.throws(() => parseClientMessage({ id: 2, method: 'context/suggest', params: { ...params, query: 'x'.repeat(301) } }), /300/)
+  const [row] = await host.call('context/suggest', params)
+  assert.equal(row?.title, '#42 Fix the drawer')
+  assert.doesNotMatch(await readFile(calls, 'utf8'), /issue view|acme\/decoy/)
+  const resolved = await host.call('context/resolve', { id: entry.id, ref: row!.ref })
+  assert.match(resolved.text, /The drawer closes too soon/)
+  assert.match(resolved.text, /Reproduced on a second checkout/)
 })

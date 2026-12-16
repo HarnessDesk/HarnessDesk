@@ -13,6 +13,7 @@ import { NO_LIMITS, runtimeId, type FlowPreview, type GrantView, type RuntimeInf
 import { AccessFold } from '../components/AccessFold'
 import { AgentPageSections, FieldEditDialog, PreferFieldDialog } from '../components/AgentFields'
 import { HandoffSheet, ModeControl, MoreControl, PermissionControl } from '../components/ComposerControls'
+import { ContextReferencePicker } from '../components/ContextReferencePicker'
 import { FlowStart } from '../components/FlowStart'
 import { TroubleNote } from '../components/GitAskAgent'
 import { ConfirmDialog } from '../components/GitDialogs'
@@ -236,8 +237,15 @@ const NoticeLayoutFrame = ({ id, title, options }: { readonly id: string; readon
     </div>
   </Frame>
 }
-const DIALOGS = ['off', 'edit agent', 'prefer agent', 'handoff', 'confirm', 'worktree', 'session branches', 'import', 'resolve', 'plan', 'library flow', 'add agents'] as const
+const DIALOGS = ['off', 'edit agent', 'prefer agent', 'handoff', 'confirm', 'worktree', 'session branches', 'issue picker', 'import', 'resolve', 'plan', 'library flow', 'add agents'] as const
 type Dialog = (typeof DIALOGS)[number]
+
+const issueReferences = async (query: string) => [
+  { ref: '#42', title: '#42 Preserve the draft when changing folders', detail: 'Issue' },
+  { ref: '#37', title: '#37 Show review progress in the conversation', detail: 'Pull request' },
+  { ref: '#24', title: '#24 Keep the active row visible during search', detail: 'Issue' },
+].filter(row => row.title.toLowerCase().includes(query.toLowerCase()))
+
 
 const flowSceneStore = (preview: FlowPreview): AppStore => new Proxy(store, {
   get(target, property, receiver) {
@@ -313,6 +321,14 @@ export const CoverageFrames = () => {
         {dialog === 'confirm' && <ConfirmDialog title="Confirm this change" body="Review the change before continuing." confirmLabel="Continue" act={async () => null} onDone={() => setDialog('off')} />}
         {dialog === 'worktree' && <AddWorktreeDialog root={PREVIEW_ROOT} refs={null} onDone={() => setDialog('off')} />}
         {dialog === 'session branches' && <SessionBranchesDialog root={PREVIEW_ROOT} onDone={() => setDialog('off')} />}
+        {dialog === 'issue picker' && <ContextReferencePicker
+          label="Issue or pull request"
+          placeholder="Search by title, or enter a URL or #123"
+          emptyLabel="No open issues or pull requests."
+          suggest={issueReferences}
+          onPick={() => setDialog('off')}
+          onClose={() => setDialog('off')}
+        />}
         {dialog === 'import' && <ImportDialog library={LIBRARY as never} columns={COLUMNS} onClose={() => setDialog('off')} onPlan={() => setDialog('plan')} />}
         {dialog === 'resolve' && <ResolveDialog entry={LIBRARY.entries[0]! as never} columns={COLUMNS} onClose={() => setDialog('off')} onPlan={() => setDialog('plan')} />}
         {dialog === 'plan' && <PlanDialog title="Preview library change" intents={[]} columns={COLUMNS} cwd={PREVIEW_ROOT} onClose={() => setDialog('off')} onApplied={() => setDialog('off')} />}

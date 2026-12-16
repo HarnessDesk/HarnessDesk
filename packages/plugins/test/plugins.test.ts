@@ -1432,3 +1432,64 @@ test('hasRipgrep probes `rg --version` rather than `which rg` (#459)', async (t)
   assert.equal(ranWhich, false, 'hasRipgrep must not run `which rg`')
   assert.equal(ranRgVersion, true, 'hasRipgrep must run `rg --version`')
 })
+
+test('the reference picker reads open items from the pinned repository through fake gh', { skip: process.platform === 'win32' }, async (t) => {
+  const { mkdtempSync, rmSync, writeFileSync, readFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join, delimiter } = await import('node:path')
+  const { setForgeEngine } = await import('@harnessdesk/cordis-host')
+  const bin = mkdtempSync(join(tmpdir(), 'hd-gh-picker-'))
+  const log = join(bin, 'calls')
+  const list = [
+    { number: 42, title: 'Fix the drawer', state: 'open', updated_at: '2026-12-13T10:00:00Z' },
+    { number: 7, title: 'Add a drawer', state: 'open', updated_at: '2026-12-14T10:00:00Z', pull_request: {} },
+    { number: 9, title: 'Closed drawer', state: 'closed', updated_at: '2026-12-15T10:00:00Z' },
+  ]
+  writeFileSync(join(bin, 'gh'), [
+    '#!/bin/sh',
+    `printf '%s\\n' "$@" >> '${log}'`,
+    `if [ -f '${join(bin, 'refuse')}' ]; then printf 'HTTP 401\\n' >&2; exit 1; fi`,
+    'case "$2" in',
+    `  repos/acme/widgets/issues/42) printf '%s' '${JSON.stringify(list[0])}' ;;`,
+    `  repos/acme/widgets/issues) printf '%s' '${JSON.stringify(list)}' ;;`,
+    `  search/issues) printf '%s' '${JSON.stringify(list.slice(0, 1))}' ;;`,
+    '  *) exit 1 ;;',
+    'esac',
+  ].join('\n'), { mode: 0o755 })
+  const before = process.env['PATH']
+  process.env['PATH'] = `${bin}${delimiter}${before ?? ''}`
+  t.after(() => { process.env['PATH'] = before; rmSync(bin, { recursive: true, force: true }) })
+  let pinned: string | null = 'acme/widgets'
+  setForgeEngine({ repository: async () => pinned } as unknown as import('@harnessdesk/cordis-host').ForgeEngine)
+  t.after(() => setForgeEngine(null))
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(gitPlugin)
+  await settle()
+  kernel.setWorkspace({ root: bin, branch: null })
+  const entry = kernel.list('context').find(item => item.chip?.icon === 'issue')!
+  assert.equal(entry.chip?.suggests, true)
+  const suggest = async (query: string, scope: import('@harnessdesk/protocol').ScopeQuery) => {
+    const rows = await kernel.suggest(entry.id, query, scope)
+    assert.ok(rows)
+    return rows
+  }
+  const scope = { runtime: runtimeId('fixture'), sessionId: 'draft' as SessionId }
+  const rows = await suggest('', scope)
+  assert.deepEqual(rows.map(({ ref, title, detail }) => ({ ref, title, detail })), [
+    { ref: 'https://github.com/acme/widgets/pull/7', title: '#7 Add a drawer', detail: 'Pull request' },
+    { ref: 'https://github.com/acme/widgets/issues/42', title: '#42 Fix the drawer', detail: 'Issue' },
+  ])
+  assert.equal((await suggest('Fix the drawer', scope))[0]?.ref, rows[1]?.ref)
+  assert.equal((await suggest('#42', scope))[0]?.ref, rows[1]?.ref)
+  await suggest('--repo=outside/another', scope)
+  const args = readFileSync(log, 'utf8').split('\n')
+  assert.ok(args.includes('direction=desc'))
+  assert.ok(args.includes('order=desc'))
+  assert.ok(args.includes('q=repo:acme/widgets is:open in:title "--repo=outside/another"'))
+  assert.ok(!args.includes('--repo=outside/another'))
+  writeFileSync(join(bin, 'refuse'), '')
+  await assert.rejects(suggest('', scope), /not signed in/)
+  pinned = null
+  await assert.rejects(suggest('', scope), /pinned repository/)
+})

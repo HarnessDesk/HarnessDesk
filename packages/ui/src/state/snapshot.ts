@@ -624,6 +624,7 @@ export interface AppSnapshot {
    * is now typing in. A pane missing here holds draft 0.
    */
   readonly draftIds: ReadonlyMap<string, number>
+  readonly draftContextPicker: { readonly draftId: number; readonly id: string } | null
   /** What the desk observed on each room's cards, newest host read by stamp. */
   readonly boardEvidence: ReadonlyMap<string, BoardEvidence>
   /** Rooms whose first evidence read failed before any facts could be established. */
@@ -1142,6 +1143,7 @@ const EMPTY: AppSnapshot = {
   draftsStarting: new Map(),
   firstSends: new Map(),
   draftIds: new Map(),
+  draftContextPicker: null,
   boardEvidence: new Map(),
   boardEvidenceFailed: new Set(),
   closedTurnFiles: new Set(),
