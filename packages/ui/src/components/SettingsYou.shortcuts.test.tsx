@@ -25,7 +25,7 @@ it('folds the nine conversation jumps into a range and prints the arrows as arro
   expect(jumps).toHaveLength(1)
   expect(jumps[0]?.querySelector('[data-slot="row-title"]')?.textContent).toBe('Go to conversation 1 – 9')
   expect([...jumps[0]!.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌘', '1 – 9'])
-  const next = rows.find(row => row.textContent?.startsWith('Next conversation'))!
+  const next = rows.find(row => row.textContent?.startsWith('Next conversation') && !row.textContent.startsWith('Next conversation that'))!
   expect([...next.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌥', '⌘', '↓'])
   const previous = rows.find(row => row.textContent?.startsWith('Previous conversation'))!
   expect([...previous.querySelectorAll('kbd')].map(cap => cap.textContent)).toEqual(['⌥', '⌘', '↑'])

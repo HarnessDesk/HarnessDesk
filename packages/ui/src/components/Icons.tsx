@@ -115,6 +115,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LayoutPanelLeft,
+  List,
   ListPlus,
   FastForward,
   ListTodo,
@@ -277,6 +278,8 @@ export const PaperclipIcon = icon(Paperclip, 'PaperclipIcon')
 export const HandoffIcon = icon(Forward, 'HandoffIcon')
 /** A message written while the agent was busy, waiting for its turn. */
 export const QueueIcon = icon(ListPlus, 'QueueIcon')
+/** The person's own messages in a conversation, as a list to jump along. */
+export const OutlineIcon = icon(List, 'OutlineIcon')
 /** A message added to the turn that is running, not queued behind it. */
 export const AddToTurnIcon = icon(MessageSquareMore, 'AddToTurnIcon')
 /** How fast a model is served — its faster, dearer lane. */

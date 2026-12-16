@@ -12,6 +12,7 @@ import { Button, copyButtonIconMarkup } from '../design'
 import { ensureHighlighter, highlight, onHighlighterReady } from '../lib/highlight'
 import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
+import { tableToTsv } from '../lib/table-copy'
 import { useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CopyIcon } from './Icons'
@@ -126,6 +127,73 @@ const renderCodeBlocks = (html: string, dark: boolean): string => {
   return template.innerHTML
 }
 
+/** Gives each table a plate with one copy control, the way a code block has. */
+const renderTables = (html: string): string => {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  for (const table of template.content.querySelectorAll('table')) {
+    const plate = document.createElement('div')
+    plate.className = styles.tableBlock!
+    plate.dataset.tableBlock = ''
+    const header = document.createElement('div')
+    header.className = styles.tableHeader!
+    const copyMarkup = document.createElement('template')
+    copyMarkup.innerHTML = renderToStaticMarkup(
+      <Button
+        variant="quiet"
+        size="icon-xs"
+        title="Copy table"
+        aria-label="Copy this table"
+        data-copy-table=""
+      >
+        <CopyIcon size={13} />
+      </Button>,
+    )
+    const copy = copyMarkup.content.firstElementChild
+    if (!(copy instanceof HTMLButtonElement)) continue
+    header.append(copy)
+    const scroll = document.createElement('div')
+    scroll.className = styles.tableScroll!
+    scroll.dataset.tableScroll = ''
+    table.replaceWith(plate)
+    scroll.append(table)
+    plate.append(header, scroll)
+  }
+  return template.innerHTML
+}
+
+/** The icon flips to a check for a moment, then back. */
+const flashCopied = (button: HTMLButtonElement): void => {
+  button.dataset.copied = ''
+  button.innerHTML = copyButtonIconMarkup(true)
+  const previous = copiedTimers.get(button)
+  if (previous !== undefined) window.clearTimeout(previous)
+  copiedTimers.set(button, window.setTimeout(() => {
+    delete button.dataset.copied
+    button.innerHTML = copyButtonIconMarkup(false)
+    copiedTimers.delete(button)
+  }, 1500))
+}
+
+/**
+ * Plain tab-separated text for a sheet, and the table's own markup for an
+ * editor that takes one. The markup is the sanitised table again, never the
+ * source it came from.
+ */
+const writeTable = (table: HTMLTableElement): Promise<void> => {
+  const tsv = tableToTsv(table)
+  if (typeof ClipboardItem === 'undefined' || typeof navigator.clipboard.write !== 'function') {
+    return navigator.clipboard.writeText(tsv)
+  }
+  const html = sanitizeHtml(table.outerHTML)
+  return navigator.clipboard.write([
+    new ClipboardItem({
+      'text/plain': new Blob([tsv], { type: 'text/plain' }),
+      'text/html': new Blob([html], { type: 'text/html' }),
+    }),
+  ])
+}
+
 export const Markdown = ({
   text,
   chat = false,
@@ -153,7 +221,7 @@ export const Markdown = ({
     const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), {
       async: false,
     }) as string
-    return renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark')
+    return renderTables(renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark'))
     /* `grammars` is read by nothing here, and it is the point: a grammar that
        lands after the first paint has to rebuild this HTML, or a finished
        message — whose text never changes again — keeps its code plain. */
@@ -161,21 +229,20 @@ export const Markdown = ({
 
   const copyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null
+    const tableButton = target?.closest<HTMLButtonElement>('button[data-copy-table]')
+    if (tableButton && event.currentTarget.contains(tableButton)) {
+      const table = tableButton.closest<HTMLElement>('[data-table-block]')?.querySelector('table')
+      if (!table) return
+      void writeTable(table).then(() => flashCopied(tableButton))
+        .catch(() => store.notice('warning', 'Could not copy to the clipboard.'))
+      return
+    }
     const button = target?.closest<HTMLButtonElement>('button[data-copy-code]')
     if (!button || !event.currentTarget.contains(button)) return
     const code = button.closest<HTMLElement>('[data-code-block]')?.querySelector('pre code')?.textContent
     if (code === undefined) return
-    void navigator.clipboard.writeText(code).then(() => {
-      button.dataset.copied = ''
-      button.innerHTML = copyButtonIconMarkup(true)
-      const previous = copiedTimers.get(button)
-      if (previous !== undefined) window.clearTimeout(previous)
-      copiedTimers.set(button, window.setTimeout(() => {
-        delete button.dataset.copied
-        button.innerHTML = copyButtonIconMarkup(false)
-        copiedTimers.delete(button)
-      }, 1500))
-    }).catch(() => store.notice('warning', 'Could not copy to the clipboard.'))
+    void navigator.clipboard.writeText(code).then(() => flashCopied(button))
+      .catch(() => store.notice('warning', 'Could not copy to the clipboard.'))
   }, [store])
 
   /* `chat` is the same prose at a message's size and rhythm — a channel line is

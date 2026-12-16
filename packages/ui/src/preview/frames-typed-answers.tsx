@@ -13,15 +13,17 @@ import { previewSession } from './sidebar-fixture'
  * The question card when the agent takes a typed answer, on the real
  * conversation pane and the real card.
  *
- * `?typed-answers` draws it twice: a question with choices and a field for an
+ * `?typed-answers` draws a question with choices and a field for an
  * answer of the person's own under them (typing there clears the choice, as
  * it replaces it for a single answer), and a question that has no choices,
- * answered only by typing.
+ * answered only by typing. Both let you attach images and workspace files.
+ * A third question accepts a choice alone.
  */
 const AGENT = runtimeId('codex')
 export const TYPED_ANSWER_KEYS = {
   choices: sessionKey(AGENT, 'typed-answers-choices' as SessionId),
   text: sessionKey(AGENT, 'typed-answers-text' as SessionId),
+  choiceOnly: sessionKey(AGENT, 'typed-answers-choice-only' as SessionId),
 } as const
 
 const asked = (key: SessionKey, questions: Extract<Approval, { type: 'userInput' }>['questions']): Approval => ({
@@ -58,6 +60,18 @@ const APPROVALS = [
       options: [],
     }]),
   },
+  {
+    key: TYPED_ANSWER_KEYS.choiceOnly,
+    approval: asked(TYPED_ANSWER_KEYS.choiceOnly, [{
+      id: 'scope',
+      question: 'Which checks should run?',
+      multiSelect: false,
+      options: [
+        { id: 'focused', label: 'Focused checks' },
+        { id: 'all', label: 'All checks' },
+      ],
+    }]),
+  },
 ]
 
 const conversation = (base: Session, key: SessionKey): Session => {
@@ -73,9 +87,24 @@ const conversation = (base: Session, key: SessionKey): Session => {
 
 export const typedAnswersStore = (theme: 'light' | 'dark' = 'light') => {
   const base = previewSession as unknown as Session
-  const sessions = new Map(previewStore().getSnapshot().sessions)
+  const fixture = previewStore().getSnapshot()
+  const sessions = new Map(fixture.sessions)
   for (const key of Object.values(TYPED_ANSWER_KEYS)) sessions.set(key, conversation(base, key))
-  return previewStore({ sessions: sessions as never, approvals: APPROVALS, theme })
+  const runtimes = fixture.runtimes.map(runtime => runtime.id === AGENT
+    ? { ...runtime, capabilities: { ...runtime.capabilities, imageInput: true } }
+    : runtime)
+  const store = previewStore({ sessions, runtimes, approvals: APPROVALS, theme })
+  const request = store.transport.request
+  store.transport.request = ((method, params, options) => {
+    if (method === 'workspace/files' && 'query' in params) {
+      const files = ['cart-layout.png', 'cart-notes.md']
+      return Promise.resolve(files.filter(file => file.includes(String(params.query).toLowerCase())).map(file => ({
+        path: `/workspace/storefront/${file}`, relativePath: file, kind: 'file', score: 1,
+      })))
+    }
+    return request(method, params, options)
+  }) as typeof request
+  return store
 }
 
 const QuestionPane = ({ id, title, sessionKey: key }: { id: string; title: string; sessionKey: SessionKey }) => (
@@ -94,8 +123,9 @@ const QuestionPane = ({ id, title, sessionKey: key }: { id: string; title: strin
 const TypedAnswerPanes = () => {
   useTheme()
   return <main className="grid gap-4 p-4">
-    <QuestionPane id="typed-answers-choices" title="Question card — choices, and an answer of your own" sessionKey={TYPED_ANSWER_KEYS.choices} />
+    <QuestionPane id="typed-answers-choices" title="Question card — choices, your own answer, and attachments" sessionKey={TYPED_ANSWER_KEYS.choices} />
     <QuestionPane id="typed-answers-text" title="Question card — no choices, a typed answer only" sessionKey={TYPED_ANSWER_KEYS.text} />
+    <QuestionPane id="typed-answers-choice-only" title="Question card — choices only" sessionKey={TYPED_ANSWER_KEYS.choiceOnly} />
   </main>
 }
 

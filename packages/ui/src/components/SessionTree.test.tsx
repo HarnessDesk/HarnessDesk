@@ -3614,3 +3614,35 @@ it('distinguishes a failed background task from a pending approval', () => {
   update({ approvals: [{ key, approval: {} }] as unknown as AppSnapshot['approvals'] })
   expect(mark()?.getAttribute('aria-label')).toBe('Waiting for your approval')
 })
+
+it('offers Mark as unread only on a conversation that finished a turn and is not already new', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const runtime = runtimeId('demo')
+  const info = { id: runtime, presentation: { name: 'Demo' }, capabilities: {} } as RuntimeInfo
+  const row = (id: string, extra: Partial<SessionSummary>) =>
+    ({ id: sessionId(id), runtime, title: `Title ${id}`, preview: null, cwd: '/project', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false, ...extra }) as SessionSummary
+  Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: runtime, runtimes: [info], workspace: { path: '/project', name: 'project' },
+    history: [row('seen', { lastCompletedAt: 5, lastOpenedAt: 6 }), row('fresh', { lastCompletedAt: 7, lastOpenedAt: 6 }), row('never', {}),
+      row('switched', { lastCompletedAt: 5, lastOpenedAt: 6 }), row('newest', {})],
+    // Changed agents, and the new one has not finished a turn yet.
+    conversationLineages: new Map(['switched', 'newest'].map(id => [sessionKey(runtime, sessionId(id)),
+      { conversationId: 'c1', segments: [{ runtime, sessionId: sessionId('switched') }, { runtime, sessionId: sessionId('newest') }] }])) })
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async () => null) as never)
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={10} /></StoreProvider>))
+  const items = (title: string): string[] => {
+    const menu = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label')?.includes(title))!
+    act(() => menu.click())
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item => item.textContent?.trim() ?? '')
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    return labels
+  }
+  expect(items('Title fresh')).not.toContain('Mark as unread')
+  expect(items('Title never')).not.toContain('Mark as unread')
+  expect(items('Title switched')).not.toContain('Mark as unread')
+  const labels = items('Title seen')
+  expect(labels).toContain('Mark as unread')
+  const menu = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label')?.includes('Title seen'))!
+  act(() => menu.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Mark as unread'))!.click())
+  expect(request).toHaveBeenCalledWith('session/markUnread', { runtime, sessionId: 'seen' })
+})

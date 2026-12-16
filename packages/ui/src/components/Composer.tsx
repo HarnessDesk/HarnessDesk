@@ -1,3 +1,4 @@
+import { joinBlock } from '../lib/compose'
 import { isRecordConversation, RECORD_REASON } from '../lib/team-record'
 import { PromptLinkMarker } from './PromptLinkMarker'
 import {
@@ -9,22 +10,18 @@ import {
   useMemo,
   useRef,
   useState,
-  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
 
-import { currentTurn, isBusy, isStoppable, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
+import { currentTurn, isBusy, isDueQueued, isStoppable, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
 
 import {
-  Attachment as AttachmentTile,
-  AttachmentMedia,
   Button,
   Chip,
   ComposerNotice,
   ComposerChip,
   ComposerChips,
-  ComposerDropHint,
   ConversationComposerFrame,
   ComposerGap,
   ComposerTrack,
@@ -32,9 +29,10 @@ import {
   ComposerText,
   ComposerTools,
   Dialog,
-  IconTile,
+  ImageAttachmentDropHint,
+  ImageAttachmentPreview,
+  ImageAttachmentTiles,
   Input,
-  Lightbox,
   Popover,
   Menu,
   MenuItem,
@@ -58,7 +56,6 @@ import { deskContextContent, opensEnvelope, splitContext, wrapContext } from '..
 import { CARRY_LABEL } from '../lib/handoff'
 import { brandOf } from '../lib/identity'
 import { READINESS_LABEL } from '../lib/readiness'
-import { attachmentName, dragHasFiles, imageFilesOf, vetImageFiles } from '../lib/images'
 import { PLAN_EDIT_SOURCE, planEditNote } from '../lib/plan-edits'
 import { sessionPlan } from '../lib/todos'
 import { cycle, detectTrigger, stripTrigger } from '../lib/triggers'
@@ -75,11 +72,9 @@ import {
 import { useMount } from '../panels/mount'
 import { Slot } from '../slots/registry'
 import {
-  AlertIcon,
   AtIcon,
   BriefIcon,
   CameraIcon,
-  CrossIcon,
   DiffIcon,
   FileIcon,
   FolderOpenIcon,
@@ -101,8 +96,11 @@ import {
 } from './Icons'
 import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl, chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { ContextUsage } from './ContextUsage'
+import { SendLater } from './SendLater'
+import { fileOrImageContent, ImageAttachmentPicker, nextAttachmentId, useImageAttachments, workspaceFileAttachment } from './ImageAttachments'
+import { useWorkspaceFiles } from './use-workspace-files'
 import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
-import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY } from '../state/drafts'
+import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
 import styles from './Composer.module.css'
 
 const contextChipIcon = (icon: ContextChipIcon | undefined, form: 'instructions' | 'resource' | undefined): ReactNode => {
@@ -133,44 +131,11 @@ const contextChipIcon = (icon: ContextChipIcon | undefined, form: 'instructions'
  * differ only in what they search and what picking does.
  */
 
-interface Attachment {
-  /** Stable for the chip's lifetime. Two identical pastes are two chips, and removing one removes one. */
-  readonly id: string
-  readonly name: string
-  /** A filesystem path for files and skills; a data URL for images; a key for context and notes. */
-  readonly path: string
-  readonly kind: 'file' | 'image' | 'skill' | 'session' | 'context' | 'note'
-  /** Context chips: the provider's contribution id and the reference it was given. */
-  readonly contextId?: string
-  readonly ref?: string
-  /**
-   * Note chips: the block itself, already composed — a page's annotations, a
-   * review's findings. It travels in the context envelope under `name`, and
-   * never touches the text box: what is in there is what a person typed.
-   */
-  readonly text?: string
-  /**
-   * Session chips: the agent that holds it. `path` is the session's id, and an
-   * id alone is ambiguous — ACP agents number their sessions, so the same "1"
-   * exists under several. Carried from the picker rather than looked up at
-   * send time, when the active agent may be a different one entirely.
-   */
-  readonly runtime?: RuntimeId
-}
-
-interface Draft {
-  readonly text: string
-  readonly attachments: readonly Attachment[]
-}
-
 interface RecoverableDetail {
   readonly text: string
   readonly attachments?: readonly Omit<Attachment, 'id'>[]
   readonly reason: string
 }
-
-let attachmentCounter = 0
-const nextAttachmentId = (): string => `att-${++attachmentCounter}`
 
 /**
  * What a note chip says on hover. The block itself can be thousands of
@@ -202,6 +167,8 @@ interface ComposeDetail {
   readonly paneId?: string
   readonly sessionKey?: string | null
   readonly replace?: boolean
+  /** A block sits after a blank line and the caret ends after it — see `lib/compose`. */
+  readonly block?: boolean
   /** Only a new chat's draft takes it, and it replaces the whole draft — see `lib/compose`. */
   readonly newDraft?: boolean
   readonly attachments?: readonly {
@@ -227,6 +194,8 @@ const useComposerScope = (snapshot: ReturnType<typeof useSnapshot>, key: ReturnT
 
 const useComposerCommands = (snapshot: ReturnType<typeof useSnapshot>) =>
   useMemo(() => availableCommands(snapshot), [snapshot])
+
+const NO_FILES: readonly FileMatch[] = []
 
 const useComposerItems = (
   snapshot: ReturnType<typeof useSnapshot>, trigger: Trigger,
@@ -338,7 +307,6 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   const mount = useMount()
   const isNoticeHost = mount?.area === 'main' && mainNoticeHost(workbench, windowWidth) === mount.id
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const filePicker = useRef<HTMLInputElement>(null)
 
   const drafts = draftsOf(store)
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
@@ -396,13 +364,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
   }, [drafts, key, draftKey])
-  // Drag-and-drop: the counter survives the enter/leave pairs every child
-  // fires as the pointer crosses it, so the highlight does not flicker.
-  const dragDepth = useRef(0)
-  const [dragging, setDragging] = useState(false)
   const [preview, setPreview] = useState<number | null>(null)
-  const pastedImages = useRef(0)
-  const [files, setFiles] = useState<FileMatch[]>([])
   const [active, setActive] = useState(0)
   const triggerMenuId = useId()
 
@@ -472,7 +434,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
   // than starting a turn. Saying so beats a keystroke that appears to do
   // nothing because the queue is held.
   const queue = useQueue()
-  const waiting = queue?.messages.length ?? 0
+  // A message timed for later is not in this one's way: Enter goes past it.
+  const waiting = queue?.messages.filter((message) => isDueQueued(message, Date.now())).length ?? 0
   // No session yet is not a locked composer: typing is how a session starts.
   // A folder is chosen when sending; it never blocks typing.
   const ready = health?.state === 'ready' || health?.state === 'idle'
@@ -514,6 +477,13 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     busy && session !== null && (currentTurn(session)?.items.some((item) => item.type === 'review' && item.phase === 'entered') ?? false)
   const canSteer = runtime.capabilities.steer && !reviewing
   const agentName = brandOf(runtime.name)
+  const { picker: filePicker, attach: attachImages, dragging, onPaste: pasteImages, dragHandlers } = useImageAttachments({
+    acceptsImages,
+    agentName,
+    update: setAttachments,
+    onDropImages: () => textarea.current?.focus(),
+    emptyDropMessage: 'Only images can be dropped here. Use @ to mention a file.',
+  })
   const images = useMemo(() => attachments.filter((entry) => entry.kind === 'image'), [attachments])
   const addContext = useCallback((provider: (typeof chipProviders)[number], ref?: string) => {
     const trimmed = ref?.trim()
@@ -616,33 +586,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     return () => observer.disconnect()
   }, [text])
 
-  // File search is debounced; command matching is local and instant.
-  useEffect(() => {
-    if (trigger.kind !== 'file' || !root) {
-      setFiles([])
-      return
-    }
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      // Through the runtime's own search where it has one, so `@` ranks the
-      // way its other clients rank.
-      void store.transport
-        .request('workspace/files', {
-          root,
-          query: trigger.query,
-          limit: 8,
-          ...(activeRuntime ? { runtime: activeRuntime } : {}),
-        })
-        .then((found) => {
-          if (!cancelled) setFiles([...found])
-        })
-        .catch(() => { if (!cancelled) setFiles([]) })
-    }, 90)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [trigger, root, store, activeRuntime])
+  const files = useWorkspaceFiles(root, trigger.kind === 'file' ? trigger.query : null, activeRuntime, true)?.files ?? NO_FILES
 
   const commands = useComposerCommands(snapshot)
 
@@ -722,11 +666,10 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         }
         const file = files.find((entry) => entry.path === item.id)
         if (!file) return
-        const name = file.relativePath.split('/').pop() ?? file.relativePath
         setAttachments((current) =>
           current.some((entry) => entry.path === file.path)
             ? current
-            : [...current, { id: nextAttachmentId(), name, path: file.path, kind: 'file' }],
+            : [...current, workspaceFileAttachment(file)],
         )
         setText((current) => stripTrigger(current, 'file'))
         setTrigger({ kind: 'none' })
@@ -786,7 +729,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     )
   }, [store, key, text, attachments, imageReloadWarning])
 
-  const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', release: () => void = () => {}) => {
+  const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', release: () => void = () => {}, sendAt?: number) => {
     // `/open src/a.ts` is a command with an argument, not a message that
     // happens to start with a slash — and that holds however the draft is
     // submitted. The send button must not deliver to the agent what the
@@ -900,12 +843,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     for (const attachment of attachments) {
       if (attachment.kind === 'session' || attachment.kind === 'context') continue
       if (attachment.kind === 'note') continue
-      if (attachment.kind === 'image') {
-        content.push({ type: 'image', url: attachment.path, name: attachment.name })
-      }
-      else if (attachment.kind === 'skill') {
+      if (attachment.kind === 'skill') {
         content.push({ type: 'skill', name: attachment.name, path: attachment.path })
-      } else content.push({ type: 'mention', name: attachment.name, path: attachment.path })
+      } else content.push(fileOrImageContent(attachment))
     }
     // A task the person reworded travels with the next thing they say. No
     // runtime lets the desk set its plan, so this is the whole of how an edit
@@ -939,7 +879,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // holds until the first is through.
     if (key) release()
 
-    if (mode === 'now' && busy && canSteer) {
+    if (sendAt === undefined && mode === 'now' && busy && canSteer) {
       let failure: string | undefined
       const accepted = await store.steer(content, key, (message) => { failure = message })
       if (!accepted) recoverDraft(draft, key, failure)
@@ -948,7 +888,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
     // A message that did not get anywhere goes back in the box. Losing what
     // was typed is the failure this whole feature exists to prevent, so the
     // one path that can fail has to put it back.
-    const delivered = await store.queue(content, key)
+    const delivered = sendAt === undefined ? await store.queue(content, key) : await store.queue(content, key, sendAt)
     if (!delivered) recoverDraft(draft, key)
   }, [
     acceptsImages,
@@ -981,7 +921,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
      opens another draft, whose first message must go, not vanish. */
   const sending = useRef<SendHold | null>(null)
   const submit = useCallback(
-    async (mode: 'auto' | 'now' = 'auto') => {
+    async (mode: 'auto' | 'now' = 'auto', sendAt?: number) => {
       const epoch = draftIdOf(store.getSnapshot(), pane?.paneId.split(':')[0])
       const holds = (hold: SendHold | null | undefined): boolean => Boolean(hold) && (hold!.draft === null || hold!.draft === epoch)
       if (holds(sending.current) || (key === null && holds(draftSubmissions.get(store)))) return
@@ -996,102 +936,12 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         // While Stopping, ⌘↵ and ⌘-click queue like a plain send: a message
         // added to the turn being cancelled would go down with it, after the
         // box had already let go of it.
-        await deliver(stopping ? 'auto' : mode, release)
+        await deliver(stopping ? 'auto' : mode, release, sendAt)
       } finally {
         release()
       }
     },
     [deliver, key, pane?.paneId, stopping, store],
-  )
-
-  /**
-   * Attaches images from a picker, a paste, or a drop — the same way each
-   * time. Unreadable and oversized files are reported one by one; the rest are
-   * read in the order they came and appended in that order, however the reads
-   * finish. An image that is already attached is not attached twice.
-   */
-  const attachImages = useCallback(
-    (fileList: Iterable<File> | null, source: 'picker' | 'paste' | 'drop' = 'picker') => {
-      const { accepted, rejected } = vetImageFiles(fileList ?? [])
-      for (const { reason } of rejected) store.notice('warning', reason)
-      if (accepted.length === 0) return
-      if (!acceptsImages) {
-        store.notice('warning', `${agentName} does not accept images.`)
-        return
-      }
-      const pasted = source === 'paste'
-      const named = accepted.map((file) => {
-        const name = attachmentName(file, pastedImages.current, pasted)
-        if (pasted) pastedImages.current += 1
-        return { file, name }
-      })
-      void Promise.all(
-        named.map(
-          ({ file, name }) =>
-            new Promise<Attachment | null>((resolve) => {
-              const reader = new FileReader()
-              reader.onload = () =>
-                resolve({ id: nextAttachmentId(), name, path: String(reader.result), kind: 'image' })
-              reader.onerror = () => {
-                store.notice('warning', `Could not read ${name}.`)
-                resolve(null)
-              }
-              reader.readAsDataURL(file)
-            }),
-        ),
-      ).then((read) => {
-        setAttachments((current) => {
-          const present = new Set(current.filter((entry) => entry.kind === 'image').map((entry) => entry.path))
-          const fresh: Attachment[] = []
-          for (const entry of read) {
-            if (!entry) continue
-            if (present.has(entry.path)) {
-              store.notice('info', `${entry.name} is already attached.`)
-              continue
-            }
-            present.add(entry.path)
-            fresh.push(entry)
-          }
-          return fresh.length > 0 ? [...current, ...fresh] : current
-        })
-      })
-    },
-    [acceptsImages, agentName, store],
-  )
-
-  // The composer is the drop target for images — the whole shell, not the
-  // text box, because a tile strip above the text is where they land.
-  const onDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!dragHasFiles(event.dataTransfer)) return
-    event.preventDefault()
-    dragDepth.current += 1
-    setDragging(true)
-  }, [])
-  const onDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!dragHasFiles(event.dataTransfer)) return
-    event.preventDefault()
-    event.dataTransfer.dropEffect = 'copy'
-  }, [])
-  const onDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!dragHasFiles(event.dataTransfer)) return
-    dragDepth.current = Math.max(0, dragDepth.current - 1)
-    if (dragDepth.current === 0) setDragging(false)
-  }, [])
-  const onDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      if (!dragHasFiles(event.dataTransfer)) return
-      event.preventDefault()
-      dragDepth.current = 0
-      setDragging(false)
-      const found = imageFilesOf(event.dataTransfer)
-      if (found.length === 0) {
-        store.notice('warning', 'Only images can be dropped here. Use @ to mention a file.')
-        return
-      }
-      attachImages(found, 'drop')
-      textarea.current?.focus()
-    },
-    [attachImages, store],
   )
 
   const menuOpen = trigger.kind !== 'none'
@@ -1229,8 +1079,16 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       if (detail.text.length > 0) {
         recalled.current = null
         setText((current) =>
-          detail.replace || current.length === 0 ? detail.text : `${current}\n${detail.text}`,
+          detail.replace ? detail.text : detail.block ? joinBlock(current, detail.text)
+            : current.length === 0 ? detail.text : `${current}\n${detail.text}`,
         )
+        // Only reachable from a selection in the transcript, so the box is not mid-composition.
+        if (detail.block) requestAnimationFrame(() => {
+          const field = textarea.current
+          if (!field) return
+          field.setSelectionRange(field.value.length, field.value.length)
+          field.scrollTop = field.scrollHeight
+        })
       }
       // A message taken back out of the queue brings its chips with it;
       // otherwise editing one would silently drop what it carried.
@@ -1359,15 +1217,9 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
       </ComposerNoticeStack>
       </>} shell={{
         ...(dragging ? { 'data-dropping': '' } : {}),
-        onDragEnter, onDragOver, onDragLeave, onDrop,
+        ...dragHandlers,
       }} after={<>
-      {preview != null && images[preview] && (
-        <Lightbox
-          images={images.map((image) => ({ url: image.path, name: image.name }))}
-          index={preview}
-          onClose={() => setPreview(null)}
-        />
-      )}
+      <ImageAttachmentPreview images={images} index={preview} onClose={() => setPreview(null)} />
       {refPrompt && (
         <RefPrompt
           label={refPrompt.label}
@@ -1382,12 +1234,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         />
       )}
       </>}>
-        {dragging && (
-          <ComposerDropHint>
-            <ImageIcon size={18} />
-            {acceptsImages ? 'Drop images to attach' : `${agentName} does not accept images`}
-          </ComposerDropHint>
-        )}
+        {dragging && <ImageAttachmentDropHint acceptsImages={acceptsImages} agentName={agentName} />}
         {menuOpen && (
           <TriggerMenu
             listId={triggerMenuId}
@@ -1400,43 +1247,13 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           />
         )}
 
-        {images.length > 0 && (
-          <ComposerChips className={styles.tiles} role="list" aria-label="Attached images">
-            {images.map((image, index) => (
-              <AttachmentTile
-                key={image.id}
-                role="listitem"
-                orientation="tile"
-                title={acceptsImages ? image.name : `${image.name} — ${agentName} does not accept images`}
-              >
-                <Button
-                  type="button"
-                  variant="ghost" size="fill"
-                  {...(!acceptsImages ? { 'data-refused': '' } : {})}
-                  aria-label={`View ${image.name}`}
-                  onClick={() => setPreview(index)}
-                >
-                  <AttachmentMedia variant="image">
-                    <AttachmentMedia variant="picture" fill src={image.path} alt={image.name} draggable={false} />
-                  </AttachmentMedia>
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive" size="icon-circle" data-overlay="" className={styles.tileRemove}
-                  aria-label={`Remove ${image.name}`}
-                  onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== image.id))}
-                >
-                  <CrossIcon size={11} />
-                </Button>
-                {!acceptsImages && (
-                  <IconTile tone="warning" size="xs" shape="round" className={styles.tileBadge}>
-                    <AlertIcon size={11} />
-                  </IconTile>
-                )}
-              </AttachmentTile>
-            ))}
-          </ComposerChips>
-        )}
+        <ImageAttachmentTiles
+          images={images}
+          acceptsImages={acceptsImages}
+          agentName={agentName}
+          onPreview={setPreview}
+          onRemove={id => setAttachments(current => current.filter(entry => entry.id !== id))}
+        />
 
         {(attachments.length > images.length || handoff) && (
           <ComposerChips>
@@ -1511,12 +1328,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
             // A screenshot on the clipboard, or image files copied from the
             // file browser, become tiles; text that a chip provider knows
             // becomes its chip; everything else is a paste.
-            const pasted = imageFilesOf(event.clipboardData)
-            if (pasted.length > 0) {
-              event.preventDefault()
-              attachImages(pasted, 'paste')
-              return
-            }
+            if (pasteImages(event)) return
             if (chipForPaste(event.clipboardData.getData('text/plain'))) event.preventDefault()
           }}
           autoFocus={!session && focused}
@@ -1524,17 +1336,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
         />
 
         <ComposerTools data-composer-layout={session ? 'live' : 'draft'}>
-          <Input
-            ref={filePicker}
-            type="file"
-            accept="image/png,image/jpeg,image/gif,image/webp"
-            multiple
-            hidden
-            onChange={(event) => {
-              attachImages(event.target.files ? Array.from(event.target.files) : null, 'picker')
-              event.target.value = ''
-            }}
-          />
+          <ImageAttachmentPicker picker={filePicker} attach={attachImages} />
           <ComposerTrack name="add">
           <Popover title="Add" fullWidth drop="up" align="left" icons="all" label={<PlusIcon size={14} />}>
             {close => <Menu close={close}>
@@ -1586,6 +1388,14 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
               next to the Stop that works, and the placeholder already says
               why nothing can be sent. Two coins widen the corner
               (`ComposerTrack`), with Stop outboard. */}
+          {/* Send later times the message rather than sending it: the host
+              holds it in this conversation's queue until then. Offered for a
+              conversation that exists, with something to send. */}
+          {/* A draft that is one of the app's own commands runs here and
+              now, so there is nothing to time. */}
+          {key && canSend && !record && !steering && !typedCommand(text, commands) && (
+            <SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} />
+          )}
           {offerSteer && (
             <Button type="button" variant="ghost" size="icon-sm" data-composer-steer aria-label="Add to this turn"
               title="Add to this turn (⌘↵)" onClick={() => void submit('now')}>

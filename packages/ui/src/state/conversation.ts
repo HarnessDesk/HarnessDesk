@@ -12,6 +12,24 @@ export const activeSegmentKey = (lineages: AppSnapshot['conversationLineages'], 
   return segment ? segmentKey(segment) : key
 }
 
+/** The key a conversation's sidebar row goes by: its first segment's, whichever agent holds it now. */
+export const rowSegmentKey = (lineages: AppSnapshot['conversationLineages'], key: SessionKey): SessionKey => {
+  const segment = lineages.get(key)?.segments[0]
+  return segment ? segmentKey(segment) : key
+}
+
+/**
+ * Whether the newest segment has finished a turn of its own. Right after a switch of agent it has not, while the row
+ * still shows the first segment's times (`conversationRows`): there is nothing yet to mark as new. A conversation that
+ * never changed agents has one segment, and its row's own times already say so.
+ */
+export const newestSegmentFinished = (snapshot: Pick<AppSnapshot, 'conversationLineages' | 'history' | 'historyIdentity'>, key: SessionKey): boolean => {
+  if (!snapshot.conversationLineages.has(key)) return true
+  const newest = activeSegmentKey(snapshot.conversationLineages, key)
+  const is = (row: SessionSummary) => sessionKey(row.runtime, row.id) === newest
+  return (snapshot.history.find(is) ?? snapshot.historyIdentity.find(is))?.lastCompletedAt !== undefined
+}
+
 /**
  * Whether the conversation holds a folder besides its working folder that a caller asked for. The host is the one that
  * says which of them it gave the conversation itself (`projectRoots`, for the repositories linked into its project), and

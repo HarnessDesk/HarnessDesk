@@ -180,3 +180,18 @@ export const escapeSurface = (answer: () => boolean): (() => void) => {
     if (at !== -1) SURFACES.splice(at, 1)
   }
 }
+
+/* ------------------------------------------------------------ is one open */
+
+/**
+ * Whether a dialog or menu is on screen and so owns the Tab key's focus walk.
+ *
+ * Read from the DOM because the overlays are Base UI's and hold their own
+ * state. A surface that is not showing does not count: anything under
+ * `hidden`, `inert` or `aria-hidden`, and the floating sidebar, which is a
+ * `role="dialog"` laid over a narrow window but is the app's own navigation,
+ * not a thing that took the screen.
+ */
+export const overlayOpen = (root: ParentNode = document): boolean =>
+  [...root.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"]')]
+    .some(element => !element.closest('[hidden], [inert], [aria-hidden="true"], [data-floating]'))

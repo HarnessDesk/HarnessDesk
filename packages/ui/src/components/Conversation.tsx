@@ -2,7 +2,7 @@ import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink, filePathInRoot } from '../lib/file-link'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { editorConversation } from '../editor'
+import { editorConversation, QuoteReply } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
@@ -89,7 +89,8 @@ import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
 import { carryOnAtBoundary, hasTurnFiles, splitTurn } from '../lib/turn-view'
 import { ItemView } from './Items'
 import { activeLineage, ConversationHistory } from './ConversationHistory'
-import { useTranscriptFind } from './ConversationFind'
+import { clearFlash, flashHighlight, useTranscriptFind } from './ConversationFind'
+import { PromptOutline, promptElement, usePromptSteps } from './PromptOutline'
 import { FindQueryContext } from '../lib/transcript-find'
 import { BranchSwitcher } from './BranchSwitcher'
 import { BranchCreateDialog } from './BranchCreateDialog'
@@ -776,6 +777,20 @@ export const Conversation = ({
     release: useCallback(() => { clearScrollIntent(); setPinned(false) }, [clearScrollIntent, setPinned]),
   })
 
+  // Your messages: taken to one, which is then the top of what is read — so
+  // the streaming tail stops following, exactly as a scroll up would.
+  const flashOwner = useRef({}).current
+  const jumpToPrompt = useCallback((turnId: string) => {
+    const target = promptElement(scroll.current, turnId)
+    if (!target) return
+    setPinned(false)
+    clearScrollIntent()
+    target.scrollIntoView({ block: 'start', behavior: scriptedScrollBehavior() })
+    flashHighlight(target, flashOwner)
+  }, [clearScrollIntent, setPinned, flashOwner])
+  useEffect(() => () => clearFlash(flashOwner), [flashOwner])
+  usePromptSteps({ scroll, turns: session?.turns ?? [], active: () => focusedPaneNow.current, jump: jumpToPrompt })
+
   const [renaming, setRenaming] = useState(false)
   const [rename, setRename] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
@@ -802,7 +817,7 @@ export const Conversation = ({
       <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
       <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
-    tools: awaitingSession ? undefined : <WorkTools draft={!key} />,
+    tools: awaitingSession ? undefined : <>{session && <PromptOutline turns={session.turns} onJump={jumpToPrompt} />}<WorkTools draft={!key} /></>,
     terminal: true,
     more: key ? () => null : () => <MenuItem icon={<FolderOpenIcon size={16} />} label="Choose a project folder…" onSelect={() => chooseProjectForDraft(store, onChooseProject)} />,
     corner: sidebarPlacement({ narrowWindow, sidebarCollapsed, sidebarFloating, workbench }) !== 'column',
@@ -909,6 +924,7 @@ export const Conversation = ({
               )
             })}
             </Page></div>
+            {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}
           </ConversationThread>
         ) : session && session.itemsLoaded && session.updatedAt > session.createdAt ? (
           // An existing conversation whose messages could not be restored —

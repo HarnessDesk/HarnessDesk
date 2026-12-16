@@ -336,6 +336,25 @@
   background: var(--hd-scrollbar-fill);
 }
 
+/* A table's plate is a header row for the copy control at its right edge, as
+   a code block has; the table keeps the block gap below. */
+.tableBlock {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 var(--prose-gap, var(--hd-space-4));
+}
+
+.tableHeader {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: var(--hd-icon-target);
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
 /* --- tables --------------------------------------------------------------
  *
  * Horizontal rules only. A box around every cell is the heaviest table CSS
@@ -347,11 +366,9 @@
  */
 .markdown table {
   width: 100%;
-  margin: 0 0 var(--prose-gap, 16px); /* desk: 12 → 16, the block gap; see the rhythm note at the head of this file */
+  margin: 0; /* desk: the table block carries the space below the table */
   border-collapse: collapse;
   font-size: var(--hd-text-sm);
-  display: block;
-  overflow-x: auto;
 }
 
 .markdown th,

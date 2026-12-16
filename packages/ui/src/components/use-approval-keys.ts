@@ -16,7 +16,7 @@ const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=
  * last had focus (#2382).
  */
 export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: boolean, docked: boolean,
-  actions: readonly { readonly shortcut: number; readonly onSelect: () => void; readonly disabled?: boolean }[],
+  actions: readonly { readonly shortcut?: number; readonly onSelect: () => void; readonly disabled?: boolean }[],
   deny: (() => void) | undefined, typedThrough: RefObject<number>, fromAnywhere = !docked) => {
   useEffect(() => {
     if (!enabled) return

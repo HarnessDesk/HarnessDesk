@@ -287,6 +287,17 @@ it('preserves whitespace in an existing draft when appending a quote', () => {
   expect(area.value).toBe('  \nQuote')
 })
 
+it('appends a quote block after a blank line, keeps the draft and leaves the caret at the end', async () => {
+  mount('owning-pane')
+  type('hello')
+  act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: { paneId: 'owning-pane', text: '> a\n> b\n\n', block: true } })))
+  await act(async () => { await new Promise(resolve => requestAnimationFrame(() => resolve(null))) })
+  expect(textarea().value).toBe('hello\n\n> a\n> b\n\n')
+  expect(textarea().selectionStart).toBe(textarea().value.length)
+  act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: { paneId: 'owning-pane', text: '> c\n\n', block: true } })))
+  expect(textarea().value).toBe('hello\n\n> a\n> b\n\n> c\n\n')
+})
+
 it('fences an actual deferred handover when the same pane now belongs to a different session', async () => {
   const pending: FrameRequestCallback[] = []
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { pending.push(callback); return pending.length })

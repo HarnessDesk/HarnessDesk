@@ -471,6 +471,7 @@ export const sessionMethods = {
   },
 
   'session/opened': (ctx, params) => { ctx.sessionIndex.opened(params.runtime, params.sessionId); return null },
+  'session/markUnread': (ctx, params) => { ctx.sessionIndex.markUnread(params.runtime, makeSessionId(params.sessionId)); return null },
   'session/pins': ctx => ctx.sessionIndex.pins(),
   'session/pin': (ctx, params) => {
     ctx.sessionIndex.setPinned(params.runtime, makeSessionId(params.sessionId), params.pinned)

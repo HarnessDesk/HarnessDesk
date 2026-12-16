@@ -91,7 +91,7 @@ describe('an access card names what it lets in', () => {
     const meta = [...document.querySelectorAll('[data-slot="approval-meta"]')].map(node => node.textContent)
     expect(meta).toEqual(['Pagehttp://127.0.0.1:8000/', 'CallTarget.createTarget'])
     const answers = [...document.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
-    expect(answers.map(button => button.getAttribute('aria-label'))).toEqual(["Don't allow", 'Allow in this conversation', 'Allow once'])
+    expect(answers.map(button => button.getAttribute('aria-label'))).toEqual(["Don't allow", 'Deny with a reason…', 'Allow in this conversation', 'Allow once'])
     expect(answers.every(button => button.dataset.variant === 'outline')).toBe(true)
   })
 

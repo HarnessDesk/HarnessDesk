@@ -672,7 +672,7 @@ describe('dragging a queued message', () => {
     await untouched.updateQueued('missing', [{ type: 'text', text: 'ignored' }], boardKey)
     await untouched.unqueue('missing', boardKey)
     await untouched.moveQueued('missing', 0, boardKey)
-    await untouched.moveQueued('queue-board-1', 3, boardKey)
+    await untouched.moveQueued('queue-board-1', 4, boardKey)
     await untouched.updateQueued('queue-board-1', [], sessionKey(runtimeId('codex'), sessionId('other')))
     expect(untouched.getSnapshot()).toBe(untouchedSnapshot)
     expect(untouchedListener).not.toHaveBeenCalled()
@@ -681,5 +681,54 @@ describe('dragging a queued message', () => {
     expect(remounted.getSnapshot().queues.get(boardKey)?.messages.map(({ id }) => id)).toEqual([
       'queue-board-1', 'queue-board-2', 'queue-board-3',
     ])
+  })
+})
+
+describe('a message timed to send later', () => {
+  const NOW = new Date(2026, 11, 15, 23, 10).getTime()
+  const plain = (text: string | null | undefined): string => (text ?? '').replace(/\s/g, ' ')
+  const timed = (line: string, sendAt: number, id = 'q0'): SessionQueue['messages'][number] =>
+    ({ id, input: [{ type: 'text', text: line }], queuedAt: 0, state: 'queued', sendAt })
+
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: NOW }))
+  afterEach(() => vi.useRealTimers())
+
+  it('says on its row when it goes, and the strip says it is scheduled', () => {
+    mount({ status: 'waiting', reason: null, messages: [
+      timed('summarise what changed today', new Date(2026, 11, 16, 2, 0).getTime()),
+      timed('start the long review', new Date(2026, 11, 16, 9, 0).getTime(), 'q1'),
+    ] })
+    expect(plain(rows()[0]?.textContent)).toContain('Sends tomorrow, 2:00 AM')
+    expect(plain(rows()[1]?.textContent)).toContain('Sends tomorrow, 9:00 AM')
+    expect(container.textContent).toContain('2 messages scheduled')
+  })
+
+  it('beside untimed ones, keeps the usual header and marks only the timed row', () => {
+    mount({ status: 'waiting', reason: null, messages: [
+      { id: 'q0', input: [{ type: 'text', text: 'run the tests' }], queuedAt: 0, state: 'queued' },
+      timed('later', new Date(2026, 11, 15, 23, 40).getTime(), 'q1'),
+    ] })
+    expect(container.textContent).toContain('2 messages waiting — sent when this turn ends')
+    expect(rows()[0]?.textContent).not.toContain('Sends')
+    expect(plain(rows()[1]?.textContent)).toContain('Sends at 11:40 PM')
+  })
+
+  it('reads the clock again each minute, so a row does not go stale at its time', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
+    mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 2 * 60_000)] })
+    expect(plain(rows()[0]?.textContent)).toContain('Sends at 11:12 PM')
+    expect(container.textContent).toContain('1 message scheduled')
+    act(() => { vi.advanceTimersByTime(3 * 60_000) })
+    expect(rows()[0]?.textContent).toContain('Due now')
+    expect(container.textContent).not.toContain('scheduled')
+  })
+
+  it('can be sent now, edited and removed like any waiting message', () => {
+    mount({ status: 'waiting', reason: null, messages: [timed('later', NOW + 60 * 60_000)] })
+    click(button('Send now'))
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY)
+    click(button('Remove'))
+    expect(calls.unqueue).toHaveBeenCalledWith('q0', KEY)
+    expect(button('Edit').disabled).toBe(false)
   })
 })

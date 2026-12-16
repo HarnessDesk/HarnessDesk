@@ -266,10 +266,11 @@ const ComposerDropHint = ({ className, ...props }: React.ComponentProps<'div'>) 
   />
 )
 
-const ComposerChips = ({ className, ...props }: React.ComponentProps<'div'>) => (
+/** `flush` lines the row up with the content around it, outside a message box. */
+const ComposerChips = ({ className, flush, ...props }: React.ComponentProps<'div'> & { flush?: boolean }) => (
   <div
     data-slot="composer-chips"
-    className={cn('flex flex-wrap items-center gap-1.5 px-3 pt-2.5', className)}
+    className={cn('flex flex-wrap items-center gap-1.5 pt-2.5', !flush && 'px-3', className)}
     {...props}
   />
 )

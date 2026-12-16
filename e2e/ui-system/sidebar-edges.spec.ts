@@ -239,7 +239,8 @@ test('marked sidebar titles clear every trailing box without changing label geom
 })
 
 test('sidebar state marks make way for actions and every trailing control stays on the end rail', async ({ page }) => {
-  test.setTimeout(120_000)
+  // Every row in the example, twice, at each width: about a minute and a half on CI.
+  test.setTimeout(180_000)
   await page.goto('/design.html?view=sidebar')
   const example = page.locator('[data-catalog-example="sidebar"]')
   const anatomy = example.locator('[data-catalog-label-case="badge"]')

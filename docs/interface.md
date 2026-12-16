@@ -231,6 +231,15 @@ unsaved file offers **Compare**, **Reload** and **Keep mine**. Closing a dirty
 tab asks **Save**, **Don't save** or **Cancel**. **Minimap**, off initially,
 is an editor setting in Settings › Appearance.
 
+Selecting text inside an answer, or one of your own messages, in a conversation
+offers the same **Quote in message ⌘L**. It adds the selection to that
+conversation's draft as a Markdown blockquote after a blank line, whatever the
+draft already holds, and leaves the cursor at its end. The words are plain text
+with zero-width and control characters removed, and a long selection is kept
+whole. A selection that is empty or reaches outside the messages offers nothing,
+and Escape dismisses the action. In a pane showing several conversations the
+quote goes to the one the selection is in.
+
 The right panel adds **Conversation** first in its tool row and selects it
 on entry, with the same transcript and composer. Details, Changes, Activity
 and Browser continue to follow that conversation. The conversation title in
@@ -463,6 +472,18 @@ match opens while the bar does, and folds back when it closes), Enter and ⇧Ent
 walk them and Escape closes. A conversation chosen from ⌘K because of a word in
 it opens with that word already found. The Browser pane keeps ⌘F for its page.
 
+**Your messages** is a list button in a conversation's tool area, shown once
+the person has sent six messages or more. It lists each message in order by its
+first line (truncated) and, where the turn has one, the time it was sent;
+choosing one scrolls the transcript so that message is at the top and paints
+it for a moment in the find highlight. Jumping releases the streaming tail the
+way scrolling up does, and a list that grows while an answer streams never moves
+the view. It is read from the conversation's turns, so it works in any pane or
+tile. **⇧⌘↑ and ⇧⌘↓** step to the start of the message you sent that is at the top of the
+transcript (or the one before it, when already at its start) and to the next one; they answer in the conversation the
+keyboard is in, and not while focus is in a text field, where they select to
+either end. ⌥⌘↑ and ⌥⌘↓ stay the sidebar's.
+
 **⌥⌘↑ and ⌥⌘↓** step to the previous and next conversation, and **⌘1 to ⌘9**
 go to the nth, in the order the sidebar lists them: Pinned, then each open
 project newest first, then Chats. Team seats follow their roster order at the
@@ -470,6 +491,24 @@ Team’s position among loose conversations; choosing one reveals its Team. A
 project the list has folded is skipped, and the order is the same with the sidebar folded away. The arrows wrap at the
 ends. A rename — the sidebar's, a conversation's or a Team's — opens with the
 current name selected.
+
+**⇧⌘U** goes to the next conversation that needs you: those waiting on an
+approval or a question first, then the unread ones, each group in that same
+order, starting after the open conversation and wrapping. Pressing it again
+moves on to the next. With nothing waiting it stays put and says "Nothing needs
+you right now." It is also in ⌘K as **Next conversation that needs you**.
+
+**⌃Tab goes back to the conversation you were just in.** The window keeps the
+conversations it has been in, newest first, in memory and per window, twenty at
+most; one that is gone or archived is skipped. Pressing ⌃Tab and letting go
+toggles between the last two. Holding ⌃ and pressing Tab again walks further
+back, opening each conversation on the way, and ⌃⇧Tab walks the other way.
+Letting go of ⌃ ends the walk, and the conversation it stopped on becomes the
+most recent. There is no on-screen marker: each step opens its conversation, so
+the open conversation is the indicator. The chord is left alone while a dialog,
+menu or popover is open (the floating sidebar does not count), and in the terminal,
+which keeps Tab for its shell. A held Tab is one step, not a spin. It
+is listed on Settings › Keyboard shortcuts as Recent conversation.
 
 **⌘[ and ⌘] step back and forward** through what the middle has shown — a
 conversation or a room, in any project; a step to a conversation in another
@@ -684,10 +723,19 @@ missing data.
 Project actions are grouped as starts, folder tools, arrangement and project
 removal. Pin or Unpin sits beside a **Move** flyout for Move up, Move down or
 Restore automatic order. Copy path shows a home-shortened path and copies the
-absolute path. Conversation actions are Rename and Pin, then Open on the right,
+absolute path. Conversation actions are Rename and Pin, then **Mark as unread**
+(only on a conversation that has finished a turn and is not already new), Open on the right,
 Branch from here and Copy title, then Archive and Remove from HarnessDesk. When
 the desk holds the only copy, the removal row says so. Delete everywhere follows
 a separator and shows the reason when unavailable.
+
+**Mark as unread keeps a conversation's blue New mark until you come back.** The
+host stores it as an earlier open time, so it survives a restart and the phone's
+list shows it too. Opening the conversation clears it as it always does. Marking
+the conversation you are looking at does not close it: the mark shows once it is
+no longer on screen, and opening it again clears it. A window holds the mark only for itself: another window showing the same
+conversation opens it, and that clears the mark. It never changes the
+conversation or the Inbox, whose read state is its own.
 
 **The footer holds the docks, notices and seat: you, and the runtime you will pick up next.** The seat row
 is your identity — the signed-in HarnessDesk account name and picture, or the
@@ -1072,6 +1120,15 @@ Ordinary conversation actions, file approvals, task tooltips and system notifica
 descriptions call the process a runtime, whether or not a saved Agent role was seated.
 Customize batch-install previews count runtime targets for both skills and MCP servers.
 
+A table in a reply carries the same small copy button a code block has, titled
+**Copy table**, aligned with the table’s right edge. The button stays in view
+when a wide table scrolls sideways. It puts the table on the
+clipboard as tab-separated text, header first, so a spreadsheet gets cells, and
+as the table's own sanitized HTML, so a rich editor gets a table; where only
+plain text can be written it is the tab-separated text alone. The icon turns to
+a check for a moment, and a refused write says so in the same notice a code
+block's does. Tables in a message you wrote get the same button.
+
 A turn the agent did not finish says why in one line and never ends the
 conversation. If the agent's process is killed mid-turn the turn reads **Claude
 Code stopped unexpectedly, so this turn did not finish. Send a message to
@@ -1351,7 +1408,8 @@ summary says where it got, for the reader who did not watch.
 record, and backups keep it restorable. Reopening a conversation shows what
 happened even when the backend forgot: Cursor keeps nothing readable, and ACP
 replay is lossy. A prompt with several content blocks replays as one message,
-not one turn per block. When the agent can name its source file, an unchanged
+not one turn per block. Reopening without a replay keeps the transcript already
+on the desk and adds new turns after it. When the agent can name its source file, an unchanged
 record opens from the local copy; a changed record is read again and folded
 into it. If that record is gone or cannot be read by the agent, the transcript
 says **HarnessDesk’s copy** in one quiet line at the top.
@@ -1371,6 +1429,18 @@ card only from outside a field, so digits typed into one stay text. Enter in
 the field sends a card of one question once something is typed, and does
 nothing on a card of several. Escape in a field with words in it leaves the
 field and keeps the words; the next Escape dismisses the card.
+
+**Attach** is available on cards that accept a typed answer. Choose an image
+or find a workspace file where the conversation supports it. You can also
+paste or drop images onto the card, preview them and remove them before
+sending. An image picked after its question closes is discarded. The file
+picker reports a failed search separately from an empty result. Choose or
+type an answer first. The attachments follow in one message naming the
+question. It goes to the running turn when accepted there and through the
+queue when the turn has ended or refuses it. If the answer fails, the
+attachments stay on the card. If queueing fails, use **Restore** in that
+conversation’s composer to get the follow-up back. If steering was
+unconfirmed, check whether the attachments arrived before restoring them.
 
 ### The browser's questions
 
@@ -1486,6 +1556,9 @@ checks and reviews continue, and nothing outside is attributed. **Take the
 branch back** uses the existing reclaim decision, bound to the observed head.
 
 ## The composer
+
+Type `@` to find a workspace file. While a refined search is pending, the
+previous results stay available and Enter still selects the highlighted file.
 
 **Agent names a role; Runtime names the program that runs a conversation.**
 The composer chooses a Runtime. A conversation seated as an Agent keeps the
@@ -1685,6 +1758,16 @@ Escape, Tab or a click outside leave it on the picker.
   carries its command and says nothing of the sandbox, escalation, permissions
   or full access); **Grant additional access?** is kept for a request that
   widens, or might widen, what the agent may do.
+- A command, file change or permission approval that offers a refusal also
+  offers **Deny with a reason…** beside Deny (no number key). The field opens
+  below the request and above the buttons. Enter with words answers with the
+  same refusal Deny gives, then adds **I declined
+  that: <reason>** as the person's next message, on the conversation's queue
+  when a turn is running, so it stays visible and editable there. Enter on an
+  empty field is plain Deny; Escape closes the field and answers nothing; keys
+  typed in the field are text. If the refusal does not go through, no message is
+  sent; if the message cannot be queued it waits to be restored from the
+  composer. Cards on the phone and in Lead are unchanged.
 - The composer floats over the transcript with a gradient scrim; the first and
   last lines stay readable at either end of the scroll.
 - **A conversation that cannot be read returns its pane to a fresh draft.**
@@ -1760,6 +1843,30 @@ the rest of a queue into a rate limit, a crashed runtime, or a turn the user jus
 stopped would spend money on a guess. The queue lives in the host, so it
 survives a reload and a second window; it does not survive the host, because a
 session that is no longer live could not deliver it anyway.
+
+**Send later.** Beside Send, in an open conversation with something typed, the
+clock button times the message instead of sending it: **In 1 hour** (its clock
+time shown beside it), **Tomorrow at 9:00** (local time) or **At a time…**,
+which asks for a date and time up to 7 days ahead. The menu says, in one line,
+*Sent only while HarnessDesk is running.* — timed messages wait in the host's
+queue, which is in memory, so one whose time comes while the app is closed is
+not sent. The message joins the strip with its time on the row (*Sends at 2:00
+AM*, *Sends tomorrow, 9:00 AM*, *Sends Fri, 9:00 AM*, and the date from six
+days out: *Sends Dec 22, 9:00 AM*); a strip of only timed
+messages reads *N messages scheduled*. It can be edited, removed or sent with
+**Send now** like any waiting message; Send now drops its time. At its time it
+goes as soon as the conversation can take it: at once when nothing is running,
+otherwise when the turn ends. A timed message holds only itself: Enter still
+sends at once past one, an untimed message queued behind one goes at the next
+turn's end, and a turn that fails holds only what was already due. Closing the
+conversation keeps its timed messages, as it keeps any queued message: at their
+time the conversation is reopened and they are sent. Deleting it takes them
+with it. A computer asleep at the time sends the message within a minute of
+waking. What the message carries — context chips, a hand-off, images — is
+gathered when it is scheduled, not when it goes. A draft that is a local
+command with an argument (`/run ls`) runs at once, so Send later is not offered
+for it. A waiting timed message is not work: it keeps no agent running, and a
+quit with *Keep agents running* on does not wait for it.
 
 ### Prompt links
 

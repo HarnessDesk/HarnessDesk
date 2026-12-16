@@ -2712,9 +2712,9 @@ it('draws a pending approval in flow, in the composer’s slot — not a dialog,
   const stream = container.querySelector<HTMLElement>('[data-slot="room-stream"]')!
   expect(stream.closest('[inert]')).toBeNull()
   expect(stream.closest('[aria-hidden="true"]')).toBeNull()
-  // Its choices are numbered, and exactly one is the filled act.
+  // Its answers are numbered, denying with a reason is offered beside the deny, and exactly one is the filled act.
   const choices = [...card!.querySelectorAll<HTMLElement>('[data-slot="approval-choices"] button')]
-  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead1', 'Yes, always2', 'Yes3'])
+  expect(choices.map((one) => one.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['No, tell it instead1', 'Deny with a reason…', 'Yes, always2', 'Yes3'])
   expect(choices.filter((one) => one.hasAttribute('data-filled'))).toHaveLength(1)
   // The folder is named like any other folder: the project's short name,
   // the full path on hover.

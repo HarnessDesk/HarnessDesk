@@ -45,6 +45,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
  */
 const EXEMPT: Readonly<Record<string, string>> = {
   'components/Notices.tsx#Notices': 'The toast and inbox coordinator returns no DOM of its own; its visible outlets are covered separately by NoticeStripOutlet and SidebarNotices.',
+  'components/ImageAttachments.tsx#ImageAttachmentPicker': 'A hidden file input behind the Attach buttons; it has nothing to draw. What it adds is covered by Approvals.attachments.test.tsx and the composer tests.',
   // Exported between 2026-11-26 and 2026-12-11 without a preview state that reaches them. Each needs a
   // frame or dial of its own; until then they are listed here so the sweep keeps guarding every other export.
   'components/BranchReviewPicker.tsx#BranchReviewPicker': 'Drawn in Flows when a Flow that reviews a branch is started without one; no preview frame starts such a Flow yet.',
@@ -1135,6 +1136,30 @@ test.describe('preview coverage', () => {
       const settings = await collectCoverage(page)
       expect(settings.covered).toContain('components/SimulatorSettings.tsx#SimulatorSettingsSection')
       for (const component of settings.covered) covered.add(component)
+    })
+
+    test('coverage page: answer attachments, Send later and a quoted selection', async () => {
+      const page = getPage()
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.goto('/preview.html?typed-answers')
+      await page.locator('[data-frame-id="typed-answers-text"]').getByRole('button', { name: 'Attach', exact: true }).click()
+      await expect(page.getByRole('textbox', { name: 'Find a workspace file' })).toBeVisible()
+      const answer = await collectCoverage(page)
+      expect(answer.covered).toContain('components/AnswerFilePicker.tsx#AnswerFilePicker')
+      for (const component of answer.covered) covered.add(component)
+
+      await page.goto('/preview.html?frame-wall=conversation')
+      await page.locator('[data-slot="composer"] textarea:visible').first().fill('Summarise what changed today')
+      await expect(page.getByRole('button', { name: 'Send later', exact: true })).toBeVisible()
+      const timed = await collectCoverage(page)
+      expect(timed.covered).toContain('components/SendLater.tsx#SendLater')
+      for (const component of timed.covered) covered.add(component)
+
+      await page.locator('[data-part="answer"] p:visible').first().evaluate(node => document.getSelection()!.selectAllChildren(node))
+      await expect(page.getByRole('button', { name: /Quote in message/ })).toBeVisible()
+      const quoted = await collectCoverage(page)
+      expect(quoted.covered).toContain('editor/index.ts#QuoteReply')
+      for (const component of quoted.covered) covered.add(component)
     })
 
     test(`coverage page: conflict view`, async () => {

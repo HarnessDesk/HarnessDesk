@@ -39,7 +39,7 @@ const READ: FileMatch = { path: '/w/src/read.ts', relativePath: 'src/read.ts', s
 
 const request = vi.fn(async (method: string) => (method === 'workspace/files' ? [READ] : {}))
 
-const mount = (): void => {
+const mount = (): AppStore => {
   const runtime = {
     id: 'alpha',
     name: 'Alpha Agent',
@@ -83,6 +83,7 @@ const mount = (): void => {
       </StoreProvider>,
     )
   })
+  return store
 }
 
 const box = (): HTMLTextAreaElement => container.querySelector('textarea') as HTMLTextAreaElement
@@ -140,4 +141,19 @@ it('a file picked from @ on its own line keeps the line break', async () => {
   // line break the token stood on still in it.
   expect(container.querySelector('button[aria-label="Remove read.ts"]')).not.toBeNull()
   expect(box().value).toBe('first line\n')
+})
+
+it('keeps the last @ results while the next search is pending so Enter still picks a file', async () => {
+  const store = mount()
+  act(() => type('read @rea'))
+  await settled()
+  expect(container.querySelector('[role="option"]')?.textContent).toContain('read.ts')
+  request.mockImplementationOnce(() => new Promise(() => {}))
+  act(() => type('read @read'))
+  await settled()
+  expect(request).toHaveBeenCalledWith('workspace/files', expect.objectContaining({ query: 'read' }))
+  act(() => press('Enter'))
+  expect(store.queue).not.toHaveBeenCalled()
+  expect(container.querySelector('button[aria-label="Remove read.ts"]')).not.toBeNull()
+  expect(box().value).toBe('read ')
 })

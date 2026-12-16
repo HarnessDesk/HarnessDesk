@@ -124,6 +124,17 @@ describe('moving between conversations (#2352)', () => {
     expect(shortcutFor(arrow('ArrowUp', false))).toBeNull()
   })
 
+  it('jumps to the next conversation that needs you on ⇧⌘U, leaving ⌘U to the dashboard', () => {
+    const shifted = { ...chord('u'), shiftKey: true }
+    expect(shortcutFor(shifted)?.action).toBe('conversation-needs-you')
+    expect(shortcutFor(chord('u'))?.action).toBe('usage')
+    expect(chordOf(row('conversation-needs-you'))).toBe('⇧⌘U')
+    expect(row('conversation-needs-you').label).toBe('Next conversation that needs you')
+    expect(row('conversation-needs-you').group).toBe('Sessions')
+    expect(appSource).toMatch(/case 'conversation-needs-you':\s*\n\s*goToNeedsYou\(\)/)
+    expect(appSource).toMatch(/Nothing needs you right now\./)
+  })
+
   it('jumps to the nth conversation on ⌘1 to ⌘9, apart from ⌥⌘1 to ⌥⌘4 which focus a tile', () => {
     for (let n = 1; n <= 9; n += 1) {
       expect(shortcutFor(chord(String(n)))?.action).toBe(`conversation-${n}`)
@@ -238,4 +249,44 @@ it('keeps a named key in one keycap and joins the same parts for plain text', ()
   const tab = { action: 'next', label: 'Next', key: 'tab', alt: true, shift: true, group: 'Window' as const }
   expect(chordParts(tab)).toEqual(['⌥', '⇧', '⌘', 'Tab'])
   expect(chordOf(tab)).toBe(chordParts(tab).join(''))
+})
+
+describe('stepping between the messages you sent', () => {
+  const arrow = (key: 'ArrowUp' | 'ArrowDown', extra: object = {}) =>
+    ({ key, code: key, metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, ...extra })
+
+  it('uses ⇧⌘↑ and ⇧⌘↓, apart from the sidebar walk on ⌥⌘↑ and ⌥⌘↓', () => {
+    expect(shortcutFor(arrow('ArrowUp'))?.action).toBe('prompt-previous')
+    expect(shortcutFor(arrow('ArrowDown'))?.action).toBe('prompt-next')
+    expect(chordOf(row('prompt-previous'))).toBe('⇧⌘↑')
+    expect(chordOf(row('prompt-next'))).toBe('⇧⌘↓')
+    expect(shortcutFor(arrow('ArrowUp', { shiftKey: false, altKey: true }))?.action).toBe('conversation-previous')
+    expect(shortcutFor(arrow('ArrowUp', { defaultPrevented: true }))).toBeNull()
+  })
+
+  it('is the window\'s only outside a text field', () => {
+    expect(row('prompt-previous').outsideFields).toBe(true)
+    expect(row('prompt-next').outsideFields).toBe(true)
+    expect(appSource).toMatch(/!answersAt\(shortcut, event\.target\)\) return/)
+  })
+})
+
+describe('the recent conversation chord', () => {
+  const tab = (shiftKey = false) => ({ key: 'Tab', code: 'Tab', metaKey: false, ctrlKey: true, shiftKey, altKey: false })
+
+  it('is Control-Tab, and Control-Shift-Tab the other way', () => {
+    expect(shortcutFor(tab())?.action).toBe('recent-conversation')
+    expect(shortcutFor(tab(true))?.action).toBe('recent-conversation-forward')
+    expect(chordOf(row('recent-conversation'))).toBe('⌃Tab')
+    expect(row('recent-conversation').label).toBe('Recent conversation')
+  })
+
+  it('is Control even on macOS, and never Command-Tab', () => {
+    expect(shortcutFor({ ...tab(), ctrlKey: false, metaKey: true })).toBeNull()
+    expect(shortcutFor({ ...tab(), altKey: true })).toBeNull()
+  })
+
+  it('stays out of the way of a surface that handled the key', () => {
+    expect(shortcutFor({ ...tab(), defaultPrevented: true })).toBeNull()
+  })
 })
