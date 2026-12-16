@@ -50,7 +50,7 @@ import { Sidebar } from '../components/Sidebar'
 import { SignIn } from '../components/SignIn'
 import type { DashboardView } from '../components/Usage'
 import { useActiveSession, useSnapshot, useStore } from '../state/context'
-import { rowSegmentKey } from '../state/conversation'
+import { activeSegmentKey, rowSegmentKey, segmentKey } from '../state/conversation'
 import { useTheme } from '../state/theme'
 
 /**
@@ -183,12 +183,12 @@ export const App = () => {
     if (!activeKey || walk.current) return
     const pending = landing.current
     if (pending && Date.now() < pending.until) {
-      if (activeKey === pending.key) landing.current = null
+      if (activeSegmentKey(store.getSnapshot().conversationLineages, activeKey) === pending.key) landing.current = null
       return
     }
     landing.current = null
     recent.current = recordRecent(recent.current, activeKey)
-  }, [activeKey])
+  }, [activeKey, store])
   // Letting go of Control ends the walk, and the stop it ended on becomes the
   // most recent, so the next press goes back to where it began.
   useEffect(() => {
@@ -219,9 +219,13 @@ export const App = () => {
     const exists = (key: string): boolean => {
       const held = store.getSnapshot()
       const session = held.sessions.get(key as SessionKey)
-      return session ? session.archived !== true : held.history.some(row => sessionKey(row.runtime, row.id) === key)
+      if (session) return session.archived !== true
+      // The loaded page of history may hold only an earlier segment of a conversation that changed agents.
+      const keys = new Set<string>([key, ...(held.conversationLineages.get(key as SessionKey)?.segments.map(segmentKey) ?? [])])
+      return held.history.some(row => keys.has(sessionKey(row.runtime, row.id)))
     }
-    walk.current ??= beginWalk(recent.current, store.getSnapshot().activeSessionKey, exists)
+    const { activeSessionKey, conversationLineages } = store.getSnapshot()
+    walk.current ??= beginWalk(recent.current, activeSessionKey, exists, key => activeSegmentKey(conversationLineages, key as SessionKey))
     if (!walk.current) return
     const step = stepWalk(walk.current, delta)
     walk.current = step.walk

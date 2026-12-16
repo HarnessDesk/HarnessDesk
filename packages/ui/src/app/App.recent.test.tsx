@@ -41,7 +41,12 @@ const harness = () => {
   const lag = { ms: 0, pending: [] as (() => void)[] }
   store.openSession = vi.fn(async (id: string) => { opened.push(id); if (lag.ms) lag.pending.push(() => activate(id)); else activate(id) }) as unknown as typeof store.openSession
   const activate = (id: string) => { held = { ...held, activeSessionKey: keyOf(id) }; listeners.forEach(listener => listener()) }
-  return { store, opened, activate, lag }
+  /** `to` carries on the conversation `from` began, under another agent's key. */
+  const link = (from: string, to: string) => {
+    const lineage = { conversationId: 'linked', segments: [from, to].map(id => ({ runtime: CODEX, sessionId: sessionId(id) })) }
+    held = { ...held, conversationLineages: new Map([from, to].map(id => [keyOf(id), lineage])) } as unknown as typeof held
+  }
+  return { store, opened, activate, lag, link }
 }
 const press = (type: 'keydown' | 'keyup', init: KeyboardEventInit) => act(() => {
   document.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init }))
@@ -150,4 +155,16 @@ it('takes a held, repeating Tab as one step', async () => {
   act(() => activate('a')); act(() => activate('b')); act(() => activate('c'))
   tab(); press('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, repeat: true }); release()
   expect(opened).toEqual(['b'])
+})
+
+it('counts a conversation that changed agents as one stop', async () => {
+  const { store, opened, activate, link } = harness()
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  act(() => activate('a')); act(() => activate('b'))
+  link('b', 'c'); act(() => activate('c'))
+  tab(); release()
+  expect(opened).toEqual(['a'])
+  // Back again by its current agent, not the one it began with.
+  tab(); release()
+  expect(opened).toEqual(['a', 'c'])
 })

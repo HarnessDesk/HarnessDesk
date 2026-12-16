@@ -35,17 +35,22 @@ export interface RecentWalk {
 /**
  * The start of a walk, or null when there is nowhere to go. The open
  * conversation always leads, whether or not the history has caught up with it.
+ *
+ * `resolve` gives the key a conversation is open by now. One that changed agents
+ * was recorded under each agent's key, and is still one stop.
  */
 export const beginWalk = (
   recent: readonly string[],
   active: string | null,
   exists: (key: string) => boolean,
+  resolve: (key: string) => string = key => key,
 ): RecentWalk | null => {
-  const live = liveRecent(recent, exists).filter(key => key !== active)
+  const open = active === null ? null : resolve(active)
+  const live = liveRecent([...new Set(recent.map(resolve))], exists).filter(key => key !== open)
   // No open conversation (a Team, a page): the walk starts before the first
   // stop, so the first Tab lands on the most recent one rather than skipping it.
-  if (active === null) return live.length === 0 ? null : { stops: live, at: -1 }
-  return live.length === 0 ? null : { stops: [active, ...live], at: 0 }
+  if (open === null) return live.length === 0 ? null : { stops: live, at: -1 }
+  return live.length === 0 ? null : { stops: [open, ...live], at: 0 }
 }
 
 /**
