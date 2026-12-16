@@ -26,6 +26,14 @@ describe('promptOutline', () => {
     ])
   })
 
+  it('drops terminal control sequences, and a message that is nothing else, and keeps literal markup', () => {
+    expect(promptOutline([
+      turn('t1', '\x1b[31mFix\x1b[0m the \x1b]0;title\x07<b>header</b>'),
+      turn('t2', '\x1b[2J\nSecond line'),
+      turn('t3', '\x1b[0m'),
+    ]).map(entry => entry.firstLine)).toEqual(['Fix the <b>header</b>', 'Second line'])
+  })
+
   it('skips turns the person did not write and turns with no words', () => {
     expect(promptOutline([turn('t1', null), turn('t2', '  \n '), turn('t3', 'Real')]).map(entry => entry.turnId)).toEqual(['t3'])
   })

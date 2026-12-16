@@ -3593,7 +3593,11 @@ it('offers Mark as unread only on a conversation that finished a turn and is not
   const row = (id: string, extra: Partial<SessionSummary>) =>
     ({ id: sessionId(id), runtime, title: `Title ${id}`, preview: null, cwd: '/project', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false, ...extra }) as SessionSummary
   Object.assign(store.getSnapshot(), { status: 'open', activeRuntime: runtime, runtimes: [info], workspace: { path: '/project', name: 'project' },
-    history: [row('seen', { lastCompletedAt: 5, lastOpenedAt: 6 }), row('fresh', { lastCompletedAt: 7, lastOpenedAt: 6 }), row('never', {})] })
+    history: [row('seen', { lastCompletedAt: 5, lastOpenedAt: 6 }), row('fresh', { lastCompletedAt: 7, lastOpenedAt: 6 }), row('never', {}),
+      row('switched', { lastCompletedAt: 5, lastOpenedAt: 6 }), row('newest', {})],
+    // Changed agents, and the new one has not finished a turn yet.
+    conversationLineages: new Map(['switched', 'newest'].map(id => [sessionKey(runtime, sessionId(id)),
+      { conversationId: 'c1', segments: [{ runtime, sessionId: sessionId('switched') }, { runtime, sessionId: sessionId('newest') }] }])) })
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async () => null) as never)
   await act(async () => root.render(<StoreProvider store={store}><SessionTree now={10} /></StoreProvider>))
   const items = (title: string): string[] => {
@@ -3605,6 +3609,7 @@ it('offers Mark as unread only on a conversation that finished a turn and is not
   }
   expect(items('Title fresh')).not.toContain('Mark as unread')
   expect(items('Title never')).not.toContain('Mark as unread')
+  expect(items('Title switched')).not.toContain('Mark as unread')
   const labels = items('Title seen')
   expect(labels).toContain('Mark as unread')
   const menu = [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label')?.includes('Title seen'))!

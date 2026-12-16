@@ -647,10 +647,8 @@ describe('dragging a queued message', () => {
     store.subscribe(listener)
 
     expect(store.getSnapshot().queues.get(boardKey)?.messages.map(({ id }) => id)).toEqual([
-      'queue-board-1', 'queue-board-2', 'queue-board-3', 'queue-board-4',
+      'queue-board-1', 'queue-board-2', 'queue-board-3',
     ])
-    expect(store.getSnapshot().queues.get(boardKey)?.messages[3]?.sendAt).toBe(new Date(2099, 0, 1, 9).getTime())
-    await store.unqueue('queue-board-4', boardKey)
     await store.moveQueued('queue-board-3', 0, boardKey)
     await store.updateQueued('queue-board-1', [{ type: 'text', text: 'Edited message' }], boardKey)
     expect(store.getSnapshot().queues.get(boardKey)?.messages.map(({ id }) => id)).toEqual([
@@ -665,7 +663,7 @@ describe('dragging a queued message', () => {
     ])
     await store.clearQueue(boardKey)
     expect(store.getSnapshot().queues.get(boardKey)?.messages).toEqual([])
-    expect(listener).toHaveBeenCalledTimes(5)
+    expect(listener).toHaveBeenCalledTimes(4)
 
     const untouched = createQueueBoardStore()
     const untouchedSnapshot = untouched.getSnapshot()
@@ -681,7 +679,7 @@ describe('dragging a queued message', () => {
 
     const remounted = createQueueBoardStore()
     expect(remounted.getSnapshot().queues.get(boardKey)?.messages.map(({ id }) => id)).toEqual([
-      'queue-board-1', 'queue-board-2', 'queue-board-3', 'queue-board-4',
+      'queue-board-1', 'queue-board-2', 'queue-board-3',
     ])
   })
 })

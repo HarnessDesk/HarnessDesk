@@ -50,6 +50,7 @@ import { Sidebar } from '../components/Sidebar'
 import { SignIn } from '../components/SignIn'
 import type { DashboardView } from '../components/Usage'
 import { useActiveSession, useSnapshot, useStore } from '../state/context'
+import { rowSegmentKey } from '../state/conversation'
 import { useTheme } from '../state/theme'
 
 /**
@@ -249,9 +250,14 @@ export const App = () => {
         openConversation(conversationAt(order, Number(jump[1])))
         return
       }
+      // The order lists rows, and a conversation that changed agents keeps its first segment's row.
+      const openRow = (): SessionKey | null => {
+        const { activeSessionKey, conversationLineages } = store.getSnapshot()
+        return activeSessionKey && rowSegmentKey(conversationLineages, activeSessionKey)
+      }
       const goToNeedsYou = (): void => {
         const current = store.getSnapshot()
-        const next = nextNeedingYou(order, conversationAttention(current, order), current.activeSessionKey)
+        const next = nextNeedingYou(order, conversationAttention(current, order), openRow())
         if (next) openConversation(next)
         else store.notice('info', 'Nothing needs you right now.')
       }
@@ -260,10 +266,10 @@ export const App = () => {
           goToNeedsYou()
           return
         case 'conversation-previous':
-          openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, -1))
+          openConversation(stepConversation(order, openRow(), -1))
           return
         case 'conversation-next':
-          openConversation(stepConversation(order, store.getSnapshot().activeSessionKey, 1))
+          openConversation(stepConversation(order, openRow(), 1))
           return
         case 'recent-conversation':
           stepRecent(1)

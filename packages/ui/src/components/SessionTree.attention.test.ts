@@ -1,6 +1,8 @@
 import { sessionId, sessionKey, type ConversationLineage, type SessionSummary } from '@harnessdesk/protocol'
 import { describe, expect, it } from 'vitest'
 
+import { nextNeedingYou } from '../lib/conversation-order'
+import { newestSegmentFinished, rowSegmentKey } from '../state/conversation'
 import { emptySnapshot, type AppSnapshot } from '../state/snapshot'
 import { conversationAttention } from './SessionTree'
 
@@ -30,5 +32,21 @@ describe('what waits on you, after a conversation changed agents', () => {
   it('finds a newest segment the loaded history page does not hold', () => {
     const first = row('first', { lastCompletedAt: 5, lastOpenedAt: 9 }), second = row('second', { lastCompletedAt: 20, lastOpenedAt: 10 })
     expect(of(linked(first, second, { history: [first], historyIdentity: [second] }))).toBe('unread')
+  })
+
+  it('moves on from the conversation in view, which is open by its newest segment', () => {
+    const first = row('first', { lastCompletedAt: 20, lastOpenedAt: 10 }), other = row('other', { lastCompletedAt: 20, lastOpenedAt: 10 })
+    const snapshot = linked(first, row('second', { lastCompletedAt: 20, lastOpenedAt: 10 }), { history: [first, other], activeSessionKey: key('second') })
+    const order = [String(key('first')), String(key('other'))]
+    const open = rowSegmentKey(snapshot.conversationLineages, key('second'))
+    expect(open).toBe(key('first'))
+    expect(nextNeedingYou(order, new Map(order.map(one => [one, 'unread'])), open)).toBe(String(key('other')))
+  })
+
+  it('has nothing to mark as new until the newest segment finishes a turn', () => {
+    const first = row('first', { lastCompletedAt: 5, lastOpenedAt: 9 })
+    expect(newestSegmentFinished(linked(first, row('second')), key('first'))).toBe(false)
+    expect(newestSegmentFinished(linked(first, row('second', { lastCompletedAt: 20 })), key('first'))).toBe(true)
+    expect(newestSegmentFinished({ ...emptySnapshot(), history: [first] }, key('first'))).toBe(true)
   })
 })

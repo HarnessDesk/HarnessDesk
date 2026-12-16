@@ -1,5 +1,6 @@
 import { typedUserText, type Turn } from '@harnessdesk/protocol'
 
+import { sanitizeText } from './sanitize'
 import { splitTurn } from './turn-view'
 
 /**
@@ -42,7 +43,7 @@ const firstLineOf = (turn: Turn): string => {
       .map(part => part.type === 'text' ? typedUserText([part]) : part.type === 'mention' || part.type === 'skill' ? part.name : '')
       .filter(Boolean)
       .join(' ')
-    const line = words.split('\n').map(one => one.trim()).find(Boolean)
+    const line = sanitizeText(words).split('\n').map(one => one.trim()).find(Boolean)
     if (line) return cut(line)
   }
   return ''

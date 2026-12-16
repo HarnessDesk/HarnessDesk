@@ -1,4 +1,4 @@
-import { activeSegmentKey, conversationRows, segmentKey } from '../state/conversation'
+import { activeSegmentKey, conversationRows, newestSegmentFinished, rowSegmentKey, segmentKey } from '../state/conversation'
 import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
@@ -358,7 +358,7 @@ const SessionRow = memo(({
           label={pinned ? 'Unpin' : 'Pin'}
           onSelect={() => store.toggleSessionPinned(String(key))}
         />
-        {canMarkUnread && <MenuItem icon={<BulletIcon size={13} />} label="Mark as unread" onSelect={() => store.markSessionUnread(String(key))} />}
+        {canMarkUnread && newestSegmentFinished(store.getSnapshot(), key) && <MenuItem icon={<BulletIcon size={13} />} label="Mark as unread" onSelect={() => store.markSessionUnread(String(key))} />}
         <MenuSeparator />
         {/* The way to get a second transcript on screen. Reading what another
             harness is doing while you work with this one is the case the
@@ -1717,8 +1717,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [bulkError, setBulkError] = useState<string | null>(null)
   const selectionOrder: SessionSummary[] = [...pinnedRows]
   const clearSelection = useClearSessionSelection(setSelection, anchor)
-  const rootSegment = snapshot.activeSessionKey && snapshot.conversationLineages.get(snapshot.activeSessionKey)?.segments[0]
-  const activeKey = rootSegment ? segmentKey(rootSegment) : snapshot.activeSessionKey
+  const activeKey = snapshot.activeSessionKey && rowSegmentKey(snapshot.conversationLineages, snapshot.activeSessionKey)
   const picks = useRef({ rows: selectionOrder, activeKey: activeKey as string | null })
   picks.current = { rows: selectionOrder, activeKey }
   const selectionMenu = useContextMenu()
