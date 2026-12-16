@@ -316,6 +316,8 @@
 
 .authoredDiagram {
   background: var(--hd-diagram-light-fill);
+  /* The plate draws its hairline inside its edge; leave it showing. */
+  clip-path: inset(0 1px 1px round 0 0 calc(var(--hd-code-radius) - 1px) calc(var(--hd-code-radius) - 1px));
 }
 
 .diagramImage img {
