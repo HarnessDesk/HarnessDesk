@@ -555,7 +555,6 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     icon: INTENT_ICON[option.intent],
     shortcut: actionOptions.indexOf(option) + 1,
     placement: placementOf(option),
-    tone: option.intent === 'deny' ? 'destructive' : 'default',
     disabled: isQuestion && (submitting || (option.intent !== 'cancel' && sendBlocked)),
     onSelect: () => pick(option),
   }, ...(option === denyOption && !reasoning && !asksReason ? [{

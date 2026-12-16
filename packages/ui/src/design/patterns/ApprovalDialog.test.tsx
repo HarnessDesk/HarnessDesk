@@ -98,7 +98,7 @@ describe('ApprovalDialog', () => {
     host.append(slot)
     const root = createRoot(slot)
     const three: readonly ApprovalDialogAction[] = [
-      { id: 'deny', label: 'Deny', shortcut: 3, placement: 'safe', tone: 'destructive', onSelect: vi.fn() },
+      { id: 'deny', label: 'Deny', shortcut: 3, placement: 'safe', onSelect: vi.fn() },
       { id: 'session', label: 'Allow for this session', shortcut: 2, placement: 'proceed', onSelect: vi.fn() },
       { id: 'allow', label: 'Allow', shortcut: 1, placement: 'proceed', onSelect: vi.fn() },
     ]

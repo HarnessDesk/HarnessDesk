@@ -24,7 +24,6 @@ export type ApprovalDialogAction = {
   /** Absent for an action that has no number key, such as one that opens a field. */
   shortcut?: number
   placement: 'safe' | 'proceed'
-  tone?: 'default' | 'destructive'
   onSelect: () => void
 }
 
@@ -233,8 +232,9 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
                 aside={queue && <span className={styles.queue}>{queue}</span>}
                 beforeActions={beforeActions}
                 actions={<>
-                  {safe.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : undefined} />)}
-                  {proceed.map(action => <Action key={action.id} action={action} variant={even ? 'outline' : action.id === primaryProceed ? 'default' : 'quiet'} />)}
+                  {/* Every answer but the primary is drawn alike. Answers without an edge, each centred in a row of
+                      its own, left a ragged stack of words beside the ones that had a fill. */}
+                  {[...safe, ...proceed].map(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'outline'} />)}
                 </>}>
                 {children}
               </DecisionCardContent>
@@ -249,14 +249,13 @@ ApprovalDialog.displayName = 'ApprovalDialog'
 
 const Action = ({ action, variant, size }: {
   action: ApprovalDialogAction
-  /** The docked card's own choice; the overlay reads the action's tone and placement. */
-  variant?: 'default' | 'quiet' | 'outline'
+  variant: 'default' | 'quiet' | 'outline'
   size?: 'sm'
 }) => (
   <Button
     className={styles.action}
     size={size}
-    variant={variant ?? (action.tone === 'destructive' ? 'destructive' : action.placement === 'proceed' ? 'default' : 'secondary')}
+    variant={variant}
     disabled={action.disabled}
     aria-busy={action.pending}
     aria-label={action.label}
