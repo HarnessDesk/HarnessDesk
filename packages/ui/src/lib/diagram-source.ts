@@ -6,6 +6,7 @@ export interface DiagramPalette {
   node: string
   ink: string
   line: string
+  edge: string
   font: string
   size: string
 }
@@ -18,7 +19,8 @@ export const readDiagramPalette = (element: Element, dark: boolean, authored: bo
     background: token(authored ? '--hd-diagram-light-fill' : '--hd-code-fill'),
     node: token(authored ? '--hd-diagram-light-node' : '--hd-background'),
     ink: token(authored ? '--hd-diagram-light-ink' : '--hd-foreground'),
-    line: token(authored ? '--hd-diagram-light-line' : '--hd-secondary-foreground'),
+    line: token(authored ? '--hd-diagram-light-line' : '--hd-tertiary-foreground'),
+    edge: token(authored ? '--hd-diagram-light-edge' : '--hd-border-heavy'),
     font: token('--hd-font-activity'),
     size: token('--hd-text'),
   }
