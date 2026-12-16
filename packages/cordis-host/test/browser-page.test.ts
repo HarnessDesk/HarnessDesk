@@ -292,3 +292,9 @@ test('fill operates ARIA custom controls without throwing TypeError', () => {
   assert.deepEqual(r4, { role: 'textbox', name: 'Native', value: 'second' })
 })
 
+
+test('waiting for a field to disappear applies the same secret rule as waiting for it to appear', () => {
+  const { helper } = page('<input type="password" value="secret">')
+  assert.throws(() => helper(`__hd.settled({ gone: 'input[value^="s"]' })`), /reads the field/)
+  assert.equal(helper(`__hd.settled({ gone: '.spinner' })`), true)
+})

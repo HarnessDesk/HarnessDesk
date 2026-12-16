@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest'
 import { sessionBrowserProfile, sessionKey, type BackgroundTask, type Session, type SessionKey } from '@harnessdesk/protocol'
 
 import type { DesktopBridge } from '../lib/desktop'
-import { StoreProvider } from '../state/context'
+import { afterPaint } from '../lib/after-paint'
+import { StoreProvider, useSnapshot } from '../state/context'
 import { MountProvider } from '../panels/mount'
 import { BLANK, addBrowserTab, browserView, conversationPane, patchBrowserTab, show, type BrowserView, type PaneId } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
@@ -169,6 +170,100 @@ const mount = (view: BrowserView, harness = storeOf()) => {
 const tabs = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('[role="tab"]')]
 const webviews = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('webview')]
 const pages = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('[role="tabpanel"]')]
+
+test('a custom page size frames its guest and is shown in Device sizes', () => {
+  const base = addBrowserTab(browserView('https://a.test/'), 'https://b.test/')
+  const view = patchBrowserTab(base, base.active, { device: 'tablet', pageSize: { width: 916, height: 576 } })
+  mount(view)
+  expect(webviews()[0]?.style.width).toBe('')
+  expect(webviews()[1]?.style.width).toBe('916px')
+  expect(webviews()[1]?.style.height).toBe('576px')
+  expect(container.querySelector('[title="Size: 916 × 576"]')).toBeTruthy()
+})
+
+test('the shell sizes the named driven guest and leaves the selected tab alone', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  store.openBrowser('https://a.test/')
+  const pane = () => dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+  store.newBrowserTab(pane().id, 'https://b.test/')
+  const view = pane().view as BrowserView
+  const handlers = new Set<Parameters<NonNullable<DesktopBridge['onBrowserViewport']>>[0]>()
+  const reply = vi.fn()
+  window.harnessdesk!.onBrowserViewport = handler => {
+    handlers.add(handler)
+    return () => { handlers.delete(handler) }
+  }
+  window.harnessdesk!.browserViewportReady = reply
+  const Pane = () => {
+    useSnapshot()
+    const mounted = pane()
+    return <MountProvider scope={{ area: 'right', id: mounted.id, view: mounted.view }}><BrowserPane /></MountProvider>
+  }
+  act(() => root.render(<StoreProvider store={store}><Pane /></StoreProvider>))
+  const [driven, selected] = webviews()
+  Object.assign(driven!, { getWebContentsId: () => 11 })
+  Object.assign(selected!, { getWebContentsId: () => 22 })
+  vi.spyOn(driven!.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 600))
+  await act(async () => {
+    driven!.dispatchEvent(new Event('dom-ready'))
+    selected!.dispatchEvent(new Event('dom-ready'))
+    const expiresAt = Date.now() + 2_000
+    for (const handler of handlers) handler({ request: 1, profile: 'lane-other', webContentsId: 11, width: 916, expiresAt })
+    for (const handler of handlers) handler({ request: 2, profile: null, webContentsId: 22, width: 916, expiresAt })
+    for (const handler of handlers) handler({ request: 3, profile: null, webContentsId: 11, width: 916, height: 600, expiresAt })
+    for (const handler of handlers) handler({ request: 4, profile: null, webContentsId: 11, width: 396, height: 290, expiresAt: 0 })
+    await new Promise<void>(resolve => afterPaint(resolve))
+  })
+  expect(reply.mock.calls).toEqual([[{ request: 3, webContentsId: 11, width: 916, height: 600, scale: 400 / 916 }]])
+  const after = pane().view as BrowserView
+  expect(after.active).toBe(view.active)
+  expect(after.tabs[0]?.pageSize).toEqual({ width: 916, height: 600 })
+  expect(after.tabs[1]?.pageSize).toBeUndefined()
+  expect(driven?.style.width).toBe('916px')
+  expect(selected?.style.width).toBe('')
+})
+
+test('a custom size starts at actual size and resetting it restores the preset zoom', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  store.openBrowser('https://a.test/')
+  const pane = () => dockViews(store.getSnapshot().workbench.right).find(one => one.view.kind === 'browser')!
+  const active = (pane().view as BrowserView).active
+  store.setBrowserDevice(pane().id, active, 'tablet')
+  let viewport: Parameters<NonNullable<DesktopBridge['onBrowserViewport']>>[0] | undefined
+  let shortcut: Parameters<NonNullable<DesktopBridge['onShortcut']>>[0] | undefined
+  window.harnessdesk!.onBrowserViewport = handler => { viewport = handler; return () => { viewport = undefined } }
+  window.harnessdesk!.onShortcut = handler => { shortcut = handler; return () => { shortcut = undefined } }
+  const Pane = () => {
+    useSnapshot()
+    const mounted = pane()
+    return <MountProvider scope={{ area: 'right', id: mounted.id, view: mounted.view }}><BrowserPane /></MountProvider>
+  }
+  act(() => root.render(<StoreProvider store={store}><Pane /></StoreProvider>))
+  const [guest] = webviews()
+  const setZoomLevel = vi.fn()
+  Object.assign(guest!, { getWebContentsId: () => 11, setZoomLevel })
+  vi.spyOn(guest!.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 600))
+  act(() => guest!.dispatchEvent(new Event('dom-ready')))
+  act(() => shortcut?.('browser-zoom-out:11'))
+  const presetZoom = setZoomLevel.mock.lastCall?.[0]
+  expect(zoomPercent(presetZoom)).toBe(90)
+  const target = { profile: null, webContentsId: 11, expiresAt: Date.now() + 2_000 }
+  await act(async () => {
+    viewport?.({ ...target, request: 1, width: 915, height: 576 })
+    await new Promise<void>(resolve => afterPaint(resolve))
+  })
+  expect(guest?.style.width).toBe('915px')
+  expect(setZoomLevel).toHaveBeenLastCalledWith(0)
+  act(() => shortcut?.('browser-zoom-in:11'))
+  expect(guest?.style.width).toBe('915px')
+  expect(zoomPercent(setZoomLevel.mock.lastCall?.[0])).toBe(110)
+  await act(async () => {
+    viewport?.({ ...target, request: 2, reset: true })
+    await new Promise<void>(resolve => afterPaint(resolve))
+  })
+  expect(guest?.style.width).toBe('768px')
+  expect(setZoomLevel).toHaveBeenLastCalledWith(presetZoom)
+})
 /** Typing, the way React sees it: the tracked value has to move too. */
 const type = (field: HTMLInputElement, value: string): void => {
   act(() => {

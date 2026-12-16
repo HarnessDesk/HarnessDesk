@@ -90,6 +90,7 @@ export {
   type CdpSender,
   type ConsoleEntry,
   type EmulateOptions,
+  type EmulateResult,
   type NetworkEntry,
   type PointerOptions,
   type PointerTarget,

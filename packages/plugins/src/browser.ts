@@ -1,4 +1,6 @@
-import type { HarnessContext, HarnessPlugin, NetworkEntry, PointerTarget } from '@harnessdesk/cordis-host'
+import type { HarnessContext, HarnessPlugin, NetworkEntry } from '@harnessdesk/cordis-host'
+import { MAX_BROWSER_PAGE_DIMENSION } from '@harnessdesk/protocol'
+import { aimNote, browserActions, shot, shotMode } from './browser-actions.js'
 
 /**
  * A browser the agent can drive, as tools every agent can call.
@@ -63,6 +65,14 @@ const networkLine = (entry: {
   return `${entry.method} ${outcome} ${entry.mimeType ?? ''}${size} ${entry.url}  #${entry.requestId}`
 }
 
+/** A PNG's own size, from its header. */
+const pngSize = (url: string | undefined): { width: number; height: number } | null => {
+  const bytes = Buffer.from(url?.slice(url.indexOf(',') + 1, url.indexOf(',') + 33) ?? '', 'base64')
+  return bytes.length === 24 && bytes.toString('latin1', 1, 4) === 'PNG'
+    ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+    : null
+}
+
 export const browserPlugin: HarnessPlugin = {
   manifest: {
     id: 'browser',
@@ -72,7 +82,7 @@ export const browserPlugin: HarnessPlugin = {
     // Said to the agent above these tools. It claims the job outright, because
     // an agent that knows of another browser would otherwise have to guess.
     toolsDescription:
-      "This conversation's browser. Use these tools for any task that opens, reads, tests or operates a web page, including localhost.",
+      "This conversation's browser. Use these tools for any task that opens, reads, tests or operates a web page, including localhost. Shot defaults to full. Small is for viewing only. Hold or move for up to 30 seconds. Request up to 12 small frames with frames and intervalMs.",
     permissions: { browser: true },
   },
   plugin: {
@@ -96,32 +106,7 @@ export const browserPlugin: HarnessPlugin = {
         },
       })
 
-      const look = async (note: string) => {
-        const shot = await ctx.browser.screenshot()
-        const page = await ctx.browser.page()
-        return [
-          {
-            type: 'text' as const,
-            text: `${note ? `${note} — ` : ''}${page.title || '(untitled)'} — ${page.url}`,
-          },
-          { type: 'image' as const, url: shot, mimeType: 'image/png' },
-        ]
-      }
-
-      /** Every pointer tool takes the same two ways of saying where. */
-      const target = (args: { ref?: string; x?: number; y?: number }): PointerTarget => {
-        if (args.ref) return { ref: String(args.ref) }
-        if (typeof args.x === 'number' && typeof args.y === 'number') {
-          return { x: Number(args.x), y: Number(args.y) }
-        }
-        throw new Error('Say where: either a ref from browser_read_page, or x and y in screenshot pixels.')
-      }
-
-      const MODIFIERS = {
-        type: 'array' as const,
-        items: { type: 'string' as const },
-        description: 'Held while acting: Alt, Ctrl, Meta or Shift.',
-      }
+      const { register, look, wait, evaluate, screenshotFields } = browserActions(ctx)
 
       ctx.tools.register({
         name: 'browser_open',
@@ -131,11 +116,13 @@ export const browserPlugin: HarnessPlugin = {
         inputSchema: {
           type: 'object',
           properties: {
+            shot,
             url: { type: 'string', description: 'http(s):// or file:// address to open.' },
           },
           required: ['url'],
         },
-        execute: async (args: { url: string }) => {
+        execute: async (args: { url: string; shot?: string }) => {
+          const mode = shotMode(args.shot)
           const page = await ctx.browser.open(String(args.url))
           // Handed to the default browser: the setting says so, and looking
           // would be refused by that same setting a call later.
@@ -149,7 +136,7 @@ export const browserPlugin: HarnessPlugin = {
               },
             ]
           }
-          return look('Opened')
+          return look('Opened', mode)
         },
       })
 
@@ -158,24 +145,9 @@ export const browserPlugin: HarnessPlugin = {
         title: 'Screenshot',
         description:
           'Screenshot the browser as it is right now — the viewport, the whole scrollable page, or one element.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            fullPage: { type: 'boolean', description: 'The whole document rather than the viewport.' },
-            ref: { type: 'string', description: 'Just this element, from browser_read_page.' },
-          },
-        },
-        execute: async (args: { fullPage?: boolean; ref?: string }) => {
-          const shot = await ctx.browser.screenshot({
-            ...(args.fullPage ? { fullPage: true } : {}),
-            ...(args.ref ? { ref: String(args.ref) } : {}),
-          })
-          const page = await ctx.browser.page()
-          return [
-            { type: 'text' as const, text: `${page.title || '(untitled)'} — ${page.url}` },
-            { type: 'image' as const, url: shot, mimeType: 'image/png' },
-          ]
-        },
+        inputSchema: { type: 'object', properties: screenshotFields },
+        execute: (args: { fullPage?: boolean; ref?: string; shot?: 'full' | 'small' | 'none' }) =>
+          look('', shotMode(args.shot), args),
       })
 
       ctx.tools.register({
@@ -210,140 +182,7 @@ export const browserPlugin: HarnessPlugin = {
           }),
       })
 
-      ctx.tools.register({
-        name: 'browser_click',
-        title: 'Click',
-        description:
-          'Click an element by its ref, or at screenshot pixels (origin top-left). Returns a fresh screenshot.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            ref: { type: 'string', description: 'A ref_N from browser_read_page. Preferred.' },
-            x: { type: 'number', description: 'Pixels from the left edge of the screenshot.' },
-            y: { type: 'number', description: 'Pixels from the top edge of the screenshot.' },
-            button: { type: 'string', enum: ['left', 'right', 'middle'], description: 'Default left.' },
-            count: { type: 'number', description: '2 for a double click, 3 for a triple.' },
-            modifiers: MODIFIERS,
-          },
-        },
-        execute: async (args: {
-          ref?: string
-          x?: number
-          y?: number
-          button?: 'left' | 'right' | 'middle'
-          count?: number
-          modifiers?: string[]
-        }) => {
-          const where = target(args)
-          const options = {
-            ...(args.button ? { button: args.button } : {}),
-            ...(args.count ? { count: Number(args.count) } : {}),
-            ...(args.modifiers ? { modifiers: args.modifiers } : {}),
-          }
-          if ('ref' in where) await ctx.browser.clickRef(where.ref, options)
-          else await ctx.browser.click(where.x, where.y, options)
-          return look(`Clicked ${'ref' in where ? where.ref : `(${where.x}, ${where.y})`}`)
-        },
-      })
-
-      ctx.tools.register({
-        name: 'browser_pointer',
-        title: 'Pointer',
-        description:
-          'Pointer gestures beyond a click: hover to open a menu, scroll a list, or drag one place to another.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            action: { type: 'string', enum: ['hover', 'scroll', 'drag'], description: 'Which gesture.' },
-            ref: { type: 'string', description: 'Where to act, from browser_read_page.' },
-            x: { type: 'number', description: 'Or screenshot pixels from the left.' },
-            y: { type: 'number', description: 'Or screenshot pixels from the top.' },
-            toRef: { type: 'string', description: 'drag: where to release.' },
-            toX: { type: 'number', description: 'drag: where to release, in screenshot pixels.' },
-            toY: { type: 'number', description: 'drag: where to release, in screenshot pixels.' },
-            deltaY: { type: 'number', description: 'scroll: pixels down, negative for up. Default 400.' },
-            deltaX: { type: 'number', description: 'scroll: pixels right, negative for left.' },
-          },
-          required: ['action'],
-        },
-        execute: async (args: {
-          action: 'hover' | 'scroll' | 'drag'
-          ref?: string
-          x?: number
-          y?: number
-          toRef?: string
-          toX?: number
-          toY?: number
-          deltaX?: number
-          deltaY?: number
-        }) => {
-          switch (args.action) {
-            case 'hover':
-              await ctx.browser.hover(target(args))
-              return look('Hovered')
-            case 'scroll': {
-              const at = args.ref || typeof args.x === 'number' ? target(args) : undefined
-              await ctx.browser.scroll(Number(args.deltaX) || 0, Number(args.deltaY ?? 400), at)
-              return look('Scrolled')
-            }
-            case 'drag': {
-              const to = target({
-                ...(args.toRef ? { ref: args.toRef } : {}),
-                ...(typeof args.toX === 'number' ? { x: args.toX } : {}),
-                ...(typeof args.toY === 'number' ? { y: args.toY } : {}),
-              })
-              await ctx.browser.drag(target(args), to)
-              return look('Dragged')
-            }
-            default:
-              throw new Error(`Unknown pointer action ${JSON.stringify(String(args.action))}.`)
-          }
-        },
-      })
-
-      ctx.tools.register({
-        name: 'browser_key',
-        title: 'Press a key',
-        description:
-          'Press a key, optionally several times and with modifiers held — use Enter, Tab, Escape, Backspace, Delete, Home, End, PageUp, PageDown, ArrowLeft, ArrowUp, ArrowRight, ArrowDown, space, or a single character. Returns a fresh screenshot.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            key: { type: 'string', description: 'The key to press.' },
-            count: { type: 'number', description: 'How many times (default 1).' },
-            modifiers: MODIFIERS,
-          },
-          required: ['key'],
-        },
-        execute: async (args: { key: string; count?: number; modifiers?: string[] }) => {
-          const key = String(args.key)
-          await ctx.browser.key(key, Number(args.count) || 1, args.modifiers ?? [])
-          return look(`Pressed ${(args.modifiers ?? []).concat(key).join('+')}`)
-        },
-      })
-
-      ctx.tools.register({
-        name: 'browser_type',
-        title: 'Type',
-        description:
-          'Type a whole string, optionally into a field named by its ref first, and optionally press Enter after. For a select, a checkbox, or replacing an existing value, use browser_fill.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            text: { type: 'string', description: 'What to type.' },
-            ref: { type: 'string', description: 'Focus this field first, from browser_read_page.' },
-            submit: { type: 'boolean', description: 'Press Enter afterwards.' },
-          },
-          required: ['text'],
-        },
-        execute: async (args: { text: string; ref?: string; submit?: boolean }) => {
-          await ctx.browser.type(String(args.text), {
-            ...(args.ref ? { ref: String(args.ref) } : {}),
-            ...(args.submit ? { submit: true } : {}),
-          })
-          return look('Typed')
-        },
-      })
+      register()
 
       ctx.tools.register({
         name: 'browser_fill',
@@ -353,6 +192,7 @@ export const browserPlugin: HarnessPlugin = {
         inputSchema: {
           type: 'object',
           properties: {
+            shot,
             ref: { type: 'string', description: 'The control, from browser_read_page.' },
             value: {
               type: ['string', 'boolean'],
@@ -361,9 +201,10 @@ export const browserPlugin: HarnessPlugin = {
           },
           required: ['ref', 'value'],
         },
-        execute: async (args: { ref: string; value: string | boolean }) => {
+        execute: async (args: { ref: string; value: string | boolean; shot?: string }) => {
+          const mode = shotMode(args.shot)
           const result = await ctx.browser.fill(String(args.ref), args.value)
-          return look(`Filled ${args.ref} — ${JSON.stringify(result)}`)
+          return look(`Filled ${args.ref} — ${JSON.stringify(result)}`, mode)
         },
       })
 
@@ -375,6 +216,8 @@ export const browserPlugin: HarnessPlugin = {
         inputSchema: {
           type: 'object',
           properties: {
+            shot,
+            ms: { type: 'integer', description: 'wait: elapsed milliseconds.' },
             action: {
               type: 'string',
               enum: ['back', 'forward', 'reload', 'wait', 'emulate', 'pdf', 'upload'],
@@ -384,9 +227,11 @@ export const browserPlugin: HarnessPlugin = {
             text: { type: 'string', description: 'wait: text that must appear on the page.' },
             gone: { type: 'string', description: 'wait: a CSS selector that must disappear.' },
             timeoutMs: { type: 'number', description: 'wait: how long to allow (default 10000).' },
-            width: { type: 'number', description: 'emulate: viewport width.' },
-            height: { type: 'number', description: 'emulate: viewport height.' },
+            width: { type: 'integer', minimum: 1, maximum: MAX_BROWSER_PAGE_DIMENSION, description: 'emulate: viewport width in CSS pixels.' },
+            height: { type: 'integer', minimum: 1, maximum: MAX_BROWSER_PAGE_DIMENSION, description: 'emulate: viewport height in CSS pixels.' },
+            deviceScaleFactor: { type: 'number', description: 'emulate: device pixel ratio (0 uses the default).' },
             mobile: { type: 'boolean', description: 'emulate: a phone rather than a desktop.' },
+            touch: { type: 'boolean', description: 'emulate: enable touch input.' },
             userAgent: { type: 'string', description: 'emulate: override the user agent.' },
             colorScheme: { type: 'string', enum: ['light', 'dark'], description: 'emulate: prefers-color-scheme.' },
             offline: { type: 'boolean', description: 'emulate: pretend the network is gone.' },
@@ -401,35 +246,45 @@ export const browserPlugin: HarnessPlugin = {
           required: ['action'],
         },
         execute: async (args: Record<string, unknown>) => {
+          const mode = shotMode(args.shot)
           const action = String(args['action'])
           switch (action) {
             case 'back':
             case 'forward':
             case 'reload':
               await ctx.browser.history(action)
-              return look(action === 'reload' ? 'Reloaded' : `Went ${action}`)
+              return look(action === 'reload' ? 'Reloaded' : `Went ${action}`, mode)
             case 'wait': {
-              const reached = await ctx.browser.waitFor({
-                ...(args['selector'] ? { selector: String(args['selector']) } : {}),
-                ...(args['text'] ? { text: String(args['text']) } : {}),
-                ...(args['gone'] ? { gone: String(args['gone']) } : {}),
-                ...(args['timeoutMs'] ? { timeoutMs: Number(args['timeoutMs']) } : {}),
-              })
-              // A timeout is not an error: "it never appeared" is an answer,
-              // and the screenshot beside it is the evidence.
-              return look(reached ? 'Appeared' : 'Timed out waiting; the page is as shown')
+              const reached = await wait(args)
+              return look(reached ? (args.ms !== undefined ? 'Waited' : 'Appeared') : 'Timed out waiting', mode)
             }
-            case 'emulate':
-              await ctx.browser.emulate({
-                ...(args['width'] ? { width: Number(args['width']) } : {}),
-                ...(args['height'] ? { height: Number(args['height']) } : {}),
+            case 'emulate': {
+              const viewport = await ctx.browser.emulate({
+                screenshot: mode === 'small' ? 'small' : mode === 'full',
+                ...(args['width'] !== undefined ? { width: Number(args['width']) } : {}),
+                ...(args['height'] !== undefined ? { height: Number(args['height']) } : {}),
+                ...(args['deviceScaleFactor'] !== undefined ? { deviceScaleFactor: Number(args['deviceScaleFactor']) } : {}),
                 ...(args['mobile'] !== undefined ? { mobile: Boolean(args['mobile']) } : {}),
                 ...(args['userAgent'] ? { userAgent: String(args['userAgent']) } : {}),
                 ...(args['colorScheme'] ? { colorScheme: args['colorScheme'] as 'light' | 'dark' } : {}),
                 ...(args['offline'] !== undefined ? { offline: Boolean(args['offline']) } : {}),
+                ...(args['touch'] !== undefined ? { touch: Boolean(args['touch']) } : {}),
                 ...(args['reset'] ? { reset: true } : {}),
               })
-              return look('Emulating')
+              const shot = pngSize(viewport.screenshot)
+              const fit = viewport.scale !== undefined && viewport.scale < 1
+                ? `, shown at ${Math.min(99, Math.round(viewport.scale * 100))}% in the pane`
+                : ''
+              // A dense display photographs the page in more pixels than its CSS
+              // size, and a click is aimed in the photograph's.
+              const aim = viewport.factor ? aimNote(viewport.factor) : shot && (shot.width !== viewport.width || shot.height !== viewport.height)
+                ? ` Screenshots are ${shot.width} x ${shot.height}; aim x and y in those pixels.`
+                : fit ? ' Screenshots and clicks use the full size.' : ''
+              return [
+                { type: 'text' as const, text: `The page is now ${viewport.width} x ${viewport.height}${fit}.${aim}` },
+                ...(viewport.screenshot ? [{ type: 'image' as const, url: viewport.screenshot, mimeType: 'image/png' }] : []),
+              ]
+            }
             case 'pdf': {
               /* A file, and a sentence naming it. As an image part the PDF
                  went to the model as an image, which no model reads (#51),
@@ -451,7 +306,7 @@ export const browserPlugin: HarnessPlugin = {
               const files = Array.isArray(args['files']) ? (args['files'] as string[]).map(String) : []
               if (!args['ref'] || files.length === 0) throw new Error('upload needs a ref and at least one file path.')
               await ctx.browser.upload(String(args['ref']), files)
-              return look(`Handed ${files.length} file(s) to ${String(args['ref'])}`)
+              return look(`Handed ${files.length} file(s) to ${String(args['ref'])}`, mode)
             }
             default:
               throw new Error(`Unknown page action ${JSON.stringify(action)}.`)
@@ -525,8 +380,7 @@ export const browserPlugin: HarnessPlugin = {
           },
           required: ['expression'],
         },
-        execute: async (args: { expression: string }) =>
-          JSON.stringify(await ctx.browser.evaluate(String(args.expression))),
+        execute: evaluate,
       })
 
       ctx.tools.register({

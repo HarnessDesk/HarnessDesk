@@ -1359,6 +1359,11 @@ next browser call starts a new card. The picture is only ever the image the
 tool returned with its result, so drawing the card fetches nothing, and the
 page's title and text are agent output that go through the sanitizer.
 
+**Running browser steps** names one call in that card. Open the call to
+see each action in order, where it stopped and any pictures requested
+during a hold or drag. A small picture gives the factor for aiming in
+full screenshot pixels. Stop and handing the browser to you end held input.
+
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and
 full standing order; other housekeeping notices stay on their plain rows.
@@ -2779,6 +2784,12 @@ the window to that worktree on its first message, so switching to another
 conversation and back finds its pages where they were.
 
 An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. A bare address on a bracketed IPv6 host (`http://[::1]:5173/`), which GFM's autolink leaves as text, is read as a link too. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
+
+**Device sizes** shows a tab's preset or the custom viewport its agent set. The
+pane fits a large page into the available space while the agent's screenshots
+and clicks use the full size. The custom size is saved with the tab. Choosing
+any preset takes over that tab's size. An agent reset restores the previous
+preset if the custom size is still in use.
 
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person

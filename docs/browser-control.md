@@ -2,7 +2,7 @@
 
 An agent can open a page, look at it, click it, type into it, read what it
 logged and what it fetched, and reach any DevTools method the tools do not
-model — in a pane inside the window, or in your own Chrome. Fifteen
+model — in the Browser pane or a separate browser window. Sixteen
 tools, one service, two engines behind the same interface. The person keeps
 the say over which sites it may use, and takes the browser over for the steps
 only they should do.
@@ -34,11 +34,12 @@ turn.
 | `browser_screenshot {fullPage?, ref?}` | looks — viewport, document, or one element | title/url + screenshot |
 | `browser_read_page {format?, query?, filter?}` | the page as named parts with `ref_N` handles, or as text | text |
 | `browser_click {ref\|x,y, button?, count?, modifiers?}` | mouse press+release | screenshot after settle |
-| `browser_pointer {action, …}` | hover · scroll · drag | screenshot after settle |
-| `browser_key {key, count?, modifiers?}` | keyboard (`Enter`, `ArrowLeft`, `⌘A`…) | screenshot after settle |
+| `browser_pointer {action, …}` | hover · scroll · press · drag · pinch | screenshot after settle |
+| `browser_key {key or keys, holdMs?, count?, modifiers?}` | keyboard (`Enter`, `ArrowLeft`, `⌘A`…) | screenshot after settle |
 | `browser_type {text, ref?, submit?}` | types a string into a field | screenshot after settle |
+| `browser_steps {steps, shot?}` | run actions in order on the same tab | one line per step and requested pictures |
 | `browser_fill {ref, value}` | sets a control — text, select, checkbox | screenshot after settle |
-| `browser_page {action, …}` | back · forward · reload · wait · emulate · pdf · upload | screenshot after settle; for pdf, a sentence with the saved file's path |
+| `browser_page {action, …}` | back · forward · reload · wait · emulate · pdf · upload | screenshot after settle, plus the measured size for emulate, or the saved path for pdf |
 | `browser_console {onlyErrors?, pattern?}` | what the page logged, and what the browser logged about it | text |
 | `browser_network {urlPattern?, requestId?}` | what the page fetched; one body in full by id | text |
 | `browser_evaluate {expression}` | reads page state (a score, a DOM fact) | JSON text |
@@ -46,9 +47,61 @@ turn.
 | `browser_close` | closes the driven browser | text |
 | `browser_handoff {reason}` | gives the browser to the person for a sign-in, a CAPTCHA, a code or a payment, and waits | text, once they hand it back |
 
-**Every interaction tool returns a fresh screenshot**, because the next thing
-an agent does after acting is look. Folding the look into the act halves the
-round trips — the computer-use convention.
+### Trying a moving page
+
+For example, send this to `browser_steps` to move diagonally, jump and
+check the score. Each step uses the fields of its matching tool.
+
+```json
+{
+  "steps": [
+    { "kind": "key", "keys": ["w", "d"], "holdMs": 2000, "frames": 4, "intervalMs": 400 },
+    { "kind": "key", "key": "space" },
+    { "kind": "wait", "ms": 250 },
+    { "kind": "evaluate", "expression": "score" }
+  ],
+  "shot": "small"
+}
+```
+
+Use 1 to 20 steps within 45 seconds, including time waiting for permission.
+The kinds are `key`, `pointer`, `click`, `type`, `wait`, `evaluate` and
+`screenshot`. Wait for `ms` milliseconds or use the page wait conditions
+`selector`, `gone` or `text` with optional `timeoutMs`. A failed step,
+including a condition that times out, ends the list. The answer names the
+step and the reason and keeps earlier results. Each step checks the current
+site again. A new site can raise a new question. Evaluate needs developer
+access and returns unredacted results. Upload and file commands stay separate.
+
+- Give `browser_key` either one `key` or a `keys` list. Keys go down together,
+  stay down for `holdMs` and come up in reverse order. Modifiers surround
+  the hold. There is no automatic repeat. Use `count` for separate presses.
+- For `browser_pointer`, aim with a `ref` or full screenshot `x` and `y`.
+  Use `action: "press"` with `holdMs`, or `action: "drag"` with `toRef`
+  or `toX` and `toY`. `durationMs` sets travel time (128 ms by default).
+  A drag holds at its destination for `holdMs`. Add `touch: true` to either
+  gesture for one finger. A pinch always uses two fingers, initially 64 CSS
+  pixels apart around the target. Set `scale` to 2 to double the distance
+  or 0.5 to halve it over `durationMs` (300 ms by default).
+- Allow up to 30 seconds of movement and holding together per action,
+  including repeats. Stop, hand-off, navigation or a closed tab ends
+  a hold. The desk tries to release every input on the original tab.
+- On a single key hold, press, drag or pinch, ask for `frames` at
+  `intervalMs` (default 100 ms), up to 12 across the call. The first
+  capture starts with the hold or movement. Each small frame gives elapsed
+  time when the desk received it. A busy capture skips slots. The answer
+  reports missing frames and releases on time without waiting for a picture.
+
+Every tool that returns a picture accepts `shot`. The default `"full"`
+keeps full screenshot pixels. `"small"` fits the long edge within about
+640 pixels and reports the factor to multiply by before aiming.
+`"none"` skips the automatic picture. A sequence takes one at the end,
+unless its last step already took one. Override `shot` on any step to choose
+its picture. Explicit screenshot steps and motion frames work even with `shot: "none"` on the sequence. Use a full viewport
+picture or a ref to aim after a document or element crop.
+
+Input and emulation use the driven tab in place. A hold and its frame timer
+run on the host, independently of the page’s own animation and timers.
 
 ### Two ways to aim, and the second is better
 
@@ -190,7 +243,7 @@ the conversation's browser (below).
 
 The browser service only ever spoke DevTools Protocol, so the transport is a
 `BrowserEngine` (`packages/cordis-host/src/browser.ts`) with two
-implementations. The fifteen tools do not know which one is behind them.
+implementations. The sixteen tools do not know which one is behind them.
 
 **The pane's `<webview>`, over `webContents.debugger`** — the desktop shell
 (`packages/desktop/electron/browser-engine.mjs`). The pane names its guest by id
@@ -263,7 +316,8 @@ One tab carries a `driven` mark (its agent's chip on the tab, `Browser tools
 drive this tab` in its menu); the chip's light pulses while a turn is acting
 there. `browser_open` navigates *that* tab. While the browser is the agent's
 own — nobody has selected, added or typed into a tab — the tab comes to the
-front before each tool command, as it always did. Once you have a tab of your
+front for navigation. Input, pictures and sequences stay on the driven tab
+without selecting or focusing it. Once you have a tab of your
 own in front, it stays in front: the driven tab is laid out and painting
 *behind* yours (`data-driven`: visible, under the active page, out of the
 pointer's reach), so its screenshots stay live and nothing snaps away under
@@ -296,6 +350,30 @@ the page — deliberately, since that is what makes such a gate run again.
 Tablet, desktop and responsive share the desktop UA and only resize, so
 switching between them keeps the page's state. Touch-point emulation is *not*
 claimed: the viewport and the UA are what this does.
+
+`browser_page {action:"emulate", width:916, height:576}` sizes the open
+driven tab the same way. Each supplied dimension must be a whole number from
+1 to 4096 CSS pixels. Leave out an axis to keep its current size. The tool
+waits up to two seconds for the page to report the requested viewport after
+the pane acknowledges the change. It reports the size and any fit percentage.
+Fitting the page leaves screenshot pixels and click coordinates at full size.
+Where the display is dense, the answer also gives the screenshot's own size,
+because a click is aimed in those pixels rather than the page's.
+The separate browser window continues to size pages through its device
+metrics override and reports its measured viewport.
+
+**Device sizes** shows the custom size. The layout saves it with the tab and
+its previous preset. Pick any preset to take over the tab's size. Emulation
+with `reset:true` clears the custom size and reports the preset or responsive
+size now in effect. A later preset choice stays in effect when the agent resets.
+Custom sizes start at 100% page zoom. You can zoom the custom page as usual,
+and the previous preset keeps its own zoom when restored.
+The emulation options also support `mobile`, `deviceScaleFactor` and `touch`.
+
+In the pane, the raw `Emulation.setDeviceMetricsOverride` and
+`Emulation.clearDeviceMetricsOverride` commands use the same sizing path.
+The set command accepts `width`, `height`, `mobile` and `deviceScaleFactor`.
+An omitted or zero dimension keeps that axis at its current size.
 
 ### Annotating: pointing at the thing you mean
 

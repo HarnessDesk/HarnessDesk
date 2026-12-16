@@ -80,6 +80,10 @@ the older setup is no longer needed and should be removed. (This cell was
 re-measured on DSH `0.1.7-rc.2` on 2026-09-25: a DeepSeek seat finished a
 flow card through the per-session server, attributed to its own session.)
 
+The [browser tools](browser-control.md#trying-a-moving-page) include
+`browser_steps` for an ordered sequence on the conversation’s driven tab.
+It requires edit access. Each step keeps its own site and developer checks.
+
 Codex is the fullest column because it is the one HarnessDesk speaks to
 natively; everything else reaches it through ACP, which carries less. That is
 a property of the protocol, not a ranking of the agents.

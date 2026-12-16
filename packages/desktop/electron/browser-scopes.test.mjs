@@ -17,6 +17,9 @@ function rig(keep = true, storedPartitions = []) {
   }
   const contents = new Map()
   const fronts = []
+  const resizes = []
+  const reads = []
+  const metrics = []
   let visible = null
   const window = {
     isDestroyed: () => false,
@@ -39,6 +42,20 @@ function rig(keep = true, storedPartitions = []) {
             payload,
           )
         }
+        if (channel === 'harnessdesk:browser-viewport') {
+          const wc = contents.get(payload.webContentsId)
+          assert.equal(wc.profile, payload.profile)
+          resizes.push(payload)
+          if (payload.reset) wc.size = wc.preset
+          if (payload.width !== undefined || payload.height !== undefined) {
+            wc.size = { width: payload.width ?? wc.size.width, height: payload.height ?? wc.size.height }
+          }
+          ipc.emit('harnessdesk:browser-viewport-ready', { sender: {} }, { request: payload.request, width: 1, height: 1, scale: 1 })
+          ipc.emit('harnessdesk:browser-viewport-ready', { sender: window.webContents }, {
+            request: payload.request, webContentsId: wc.id, ...wc.size,
+            scale: Math.min(1, 400 / wc.size.width),
+          })
+        }
       },
     },
   }
@@ -54,7 +71,8 @@ function rig(keep = true, storedPartitions = []) {
       detach: () => {
         attached = false
       },
-      sendCommand: async (method) => {
+      sendCommand: async (method, params) => {
+        if (method.startsWith('Emulation.')) metrics.push({ method, params })
         if (method === 'Runtime.evaluate') {
           assert.equal(visible, profile)
           return { result: { value: profile } }
@@ -68,12 +86,22 @@ function rig(keep = true, storedPartitions = []) {
     })
     Object.assign(wc, {
       id: contents.size + 1,
+      profile,
+      preset: { width: 400, height: 600 },
+      size: { width: 400, height: 600 },
       session: sessionForPartition(browserPartition(profile, keep)),
       hostWebContents: window.webContents,
       getType: () => 'webview',
       isDestroyed: () => false,
       debugger: debug,
       focus() {},
+      async executeJavaScriptInIsolatedWorld(_world, [{ code }]) {
+        assert.match(code, /innerWidth|visualViewport/)
+        reads.push(wc.id)
+        if (wc.actualSize && !resizes.some(request => request.webContentsId === wc.id)) return wc.actualSize
+        if (!wc.stuck && reads.filter(id => id === wc.id).length > 1) return wc.size
+        return wc.preset
+      },
     })
     contents.set(wc.id, wc)
     return wc
@@ -91,11 +119,62 @@ function rig(keep = true, storedPartitions = []) {
     keep: () => keep,
     readyTimeoutMs: 25,
     screenshotTimeoutMs: 25,
+    viewportTimeoutMs: 250,
   })
-  return { engine, ipc, window, makeGuest, fronts, contents, sessionForPartition, allowedProfiles }
+  return { engine, ipc, window, makeGuest, fronts, contents, sessionForPartition, allowedProfiles, resizes, reads, metrics }
 }
 
 const identity = (profile) => ({ invocation: `call-${profile}`, profile })
+
+test('viewport requests resize only their pinned guest and wait for its page without fronting a profile', async () => {
+  const { engine, fronts, resizes, reads, contents } = rig()
+  await engine.ensure(identity('lane-a'))
+  await engine.ensure(identity('lane-b'))
+  const a = await engine.ensure(identity('lane-a'), { inPlace: true })
+  const b = await engine.ensure(identity('lane-b'), { inPlace: true })
+  const [first, second] = await Promise.all([
+    a.paneViewport({ width: 916, height: 576 }),
+    b.paneViewport({ height: 812 }),
+  ])
+  assert.deepEqual(first, { width: 916, height: 576, scale: 400 / 916 })
+  assert.deepEqual(second, { width: 400, height: 812, scale: 1 })
+  assert.equal(reads.filter(id => id === 1).length, 2)
+  assert.equal(reads.filter(id => id === 2).length, 2)
+  assert.deepEqual(resizes.map(r => [r.profile, r.webContentsId]), [['lane-a', 1], ['lane-b', 2]])
+  assert.deepEqual(fronts, [])
+  assert.deepEqual(contents.get(2).size, { width: 400, height: 812 })
+})
+
+test('a viewport that never reaches its requested size fails within the settle deadline', async () => {
+  const { engine, contents } = rig()
+  await engine.ensure(identity('lane-a'))
+  contents.get(1).stuck = true
+  const sender = await engine.ensure(identity('lane-a'), { inPlace: true })
+  await assert.rejects(sender.paneViewport({ width: 916, height: 576 }), /did not reach 916 x 576/)
+})
+
+test('in-place sizing does not open or reveal a missing pane', async () => {
+  const { engine, contents } = rig()
+  await assert.rejects(engine.ensure(identity('lane-a'), { inPlace: true }), /open.*pane/i)
+  assert.equal(contents.size, 0)
+})
+
+test('an omitted axis comes from the page and mobile metrics leave the guest box in charge', async () => {
+  const { engine, contents, resizes, metrics } = rig()
+  await engine.ensure(identity('lane-a'))
+  contents.get(1).actualSize = { width: 400, height: 599 }
+  const sender = await engine.ensure(identity('lane-a'), { inPlace: true })
+
+  const size = await sender.paneViewport({ width: 916, mobile: true, deviceScaleFactor: 2 })
+  assert.deepEqual(size, { width: 916, height: 599, scale: 400 / 916 })
+  assert.equal(resizes[0].height, 599)
+  assert.deepEqual(metrics, [{
+    method: 'Emulation.setDeviceMetricsOverride',
+    params: { width: 0, height: 0, mobile: true, deviceScaleFactor: 2, dontSetVisibleSize: true },
+  }])
+  assert.deepEqual(await sender.paneViewport({ reset: true }), { width: 400, height: 600, scale: 1 })
+  assert.equal(metrics[1].method, 'Emulation.clearDeviceMetricsOverride')
+})
 
 test('concurrent senders stay bound to their own guest and wait for that profile to be fronted', async () => {
   const { engine, fronts } = rig()
@@ -304,4 +383,69 @@ test('a tab of the pane is its own whether or not it is driven, and nothing else
   gone.isDestroyed = () => true
   assert.equal(engine.ownsGuest(gone), false)
   assert.equal(engine.ownsGuest(null), false)
+})
+
+test('in-place input stays behind the selected tab and release never queues behind a picture', async () => {
+  const { engine, contents, fronts } = rig()
+  await engine.ensure(identity('lane-a'))
+  const sender = await engine.ensure(identity('lane-a'), { inPlace: true })
+  const guest = contents.get(1)
+  const calls = []
+  guest.focus = () => calls.push('focus')
+  const picture = Promise.withResolvers()
+  guest.debugger.sendCommand = async (method, params) => {
+    calls.push(params?.type ?? method)
+    if (method === 'Page.captureScreenshot') return picture.promise
+  }
+  await sender.send('Input.dispatchKeyEvent', { type: 'keyDown' })
+  const pending = sender.send('Page.captureScreenshot').catch(() => {})
+  const up = sender.send('Input.dispatchKeyEvent', { type: 'keyUp' })
+  await new Promise(resolve => setImmediate(resolve))
+  picture.resolve({ data: 'AAAA' })
+  assert.deepEqual(calls, ['keyDown', 'Page.captureScreenshot', 'keyUp'])
+  await Promise.all([pending, up])
+  assert.deepEqual(fronts, [])
+  const doc = sender.documentSignal()
+  guest.debugger.emit('message', {}, 'Page.frameNavigated', { frame: { parentId: 'top' } })
+  assert.equal(doc.aborted, false)
+  guest.debugger.emit('message', {}, 'Page.frameNavigated', { frame: { id: 'top' } })
+  assert.equal(doc.aborted, true)
+  const fresh = sender.documentSignal()
+  guest.emit('destroyed')
+  assert.equal(fresh.aborted, true)
+  assert.equal(sender.tabSignal.aborted, true)
+})
+
+test('a hidden viewport thumbnail stays small and captures the visible area after scrolling', async t => {
+  const { engine, contents } = rig()
+  await engine.ensure(identity('lane-a'))
+  const sender = await engine.ensure(identity('lane-a'), { inPlace: true })
+  const guest = contents.get(1)
+  const keepAlive = setInterval(() => {}, 1000)
+  t.after(() => clearInterval(keepAlive))
+  guest.debugger.sendCommand = () => new Promise(() => {})
+  guest.capturePage = async rect => {
+    assert.equal(rect, undefined)
+    return {
+      isEmpty: () => false, getSize: () => ({ width: 960, height: 540 }),
+      resize: ({ width }) => ({ toPNG: () => Buffer.from(String(width)) }),
+    }
+  }
+  const result = await sender.send('Page.captureScreenshot', {
+    clip: { x: 0, y: 800, width: 960, height: 540, scale: 1 / 3 }, captureBeyondViewport: false,
+  })
+  assert.equal(Buffer.from(result.data, 'base64').toString(), '640')
+})
+
+test('same-document navigation ends an active gesture without losing the tab', async () => {
+  const { engine, contents } = rig()
+  const sender = await engine.ensure(identity('lane-a'))
+  const debug = contents.get(1).debugger
+  debug.emit('message', {}, 'Page.frameNavigated', { frame: { id: 'main' } })
+  const document = sender.documentSignal()
+  debug.emit('message', {}, 'Page.navigatedWithinDocument', { frameId: 'child' })
+  assert.equal(document.aborted, false)
+  debug.emit('message', {}, 'Page.navigatedWithinDocument', { frameId: 'main' })
+  assert.equal(document.aborted, true)
+  assert.equal(sender.tabSignal.aborted, false)
 })

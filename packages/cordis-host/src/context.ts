@@ -11,11 +11,13 @@ import type { DecideFindingInput, EditorEdit, EditorEvent, EvidenceRecord, Findi
   ForgeReference,
 } from '@harnessdesk/protocol'
 
+import type { Motion, MotionOptions, SmallPicture } from './browser-input.js'
 import type { HttpRequestInit } from './capabilities.js'
 import type {
   CdpEvent,
   ConsoleEntry,
   EmulateOptions,
+  EmulateResult,
   NetworkEntry,
   PointerOptions,
   PointerTarget,
@@ -91,6 +93,8 @@ export interface HarnessContext {
     open(url: string): Promise<{ url: string; title: string; handedOff?: true }>
     page(): Promise<{ url: string; title: string }>
     screenshot(options?: ScreenshotOptions): Promise<string>
+    smallPicture(options?: ScreenshotOptions): Promise<SmallPicture>
+    sequence<T>(run: () => Promise<T>): Promise<T>
     /**
      * The page as a PDF data URL, for a plugin that works with the bytes. A
      * tool result wants `savePdf`: a PDF returned as an image part is turned
@@ -108,8 +112,10 @@ export interface HarnessContext {
     clickRef(ref: string, options?: PointerOptions): Promise<void>
     hover(target: PointerTarget): Promise<void>
     scroll(deltaX: number, deltaY: number, target?: PointerTarget): Promise<void>
-    drag(from: PointerTarget, to: PointerTarget): Promise<void>
-    key(key: string, count?: number, modifiers?: readonly string[]): Promise<void>
+    press(target: PointerTarget, options?: MotionOptions): Promise<Motion>
+    drag(from: PointerTarget, to: PointerTarget, options?: MotionOptions): Promise<Motion>
+    pinch(target: PointerTarget, options: MotionOptions & { scale: number }): Promise<Motion>
+    key(key: string | readonly string[], count?: number, modifiers?: readonly string[], options?: MotionOptions): Promise<Motion>
     type(text: string, options?: { ref?: string; submit?: boolean }): Promise<void>
     fill(ref: string, value: string | boolean): Promise<unknown>
     upload(ref: string, files: readonly string[]): Promise<void>
@@ -117,7 +123,7 @@ export interface HarnessContext {
     readPage(options?: ReadPageOptions): Promise<string>
     history(direction: 'back' | 'forward' | 'reload'): Promise<{ url: string; title: string }>
     waitFor(options?: WaitOptions): Promise<boolean>
-    emulate(options?: EmulateOptions): Promise<void>
+    emulate(options?: EmulateOptions): Promise<EmulateResult>
     console(options?: {
       limit?: number
       onlyErrors?: boolean
