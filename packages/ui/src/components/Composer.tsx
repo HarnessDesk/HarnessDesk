@@ -1273,7 +1273,8 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
               if (title && refPrompt?.fromPalette) {
                 const message = /\/pull\/\d+$/.test(ref) ? 'Review this pull request.'
                   : /\/issues\/\d+$/.test(ref) ? 'Work on this issue.' : ''
-                if (message) setText(words => words.trim() ? words : message)
+                // The title leads: a conversation and its worktree are named from the first words sent.
+                if (message) setText(words => words.trim() ? words : `${title.replace(/\s+/g, ' ').trim()}\n\n${message}`)
               }
               setRefPrompt(null)
             }}

@@ -712,8 +712,8 @@ describe('folderless drafts (#1727)', () => {
 })
 
 it.each([
-  ['', 'issues', 'Issue', 'Work on this issue.'],
-  ['', 'pull', 'Pull request', 'Review this pull request.'],
+  ['', 'issues', 'Issue', '#42 Fix the drawer\n\nWork on this issue.'],
+  ['', 'pull', 'Pull request', '#42 Fix the drawer\n\nReview this pull request.'],
   ['Use these exact words', 'issues', 'Issue', 'Use these exact words'],
 ])('picking a reference from the palette drafts editable text and does not send (%s, %s)', async (written, path, detail, expected) => {
   const pane = currentSnapshot.layout.focused
