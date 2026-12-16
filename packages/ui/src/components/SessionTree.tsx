@@ -1315,7 +1315,7 @@ export const useConversationOrder = (): readonly string[] => {
  * as the conversation it is, so it counts exactly when it is in `order`.
  */
 export const conversationAttention = (snapshot: AppSnapshot, order: readonly string[]): ReadonlyMap<string, ConversationAttention> => {
-  const historyByKey = new Map(snapshot.history.map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
+  const historyByKey = new Map([...snapshot.historyIdentity, ...snapshot.history].map(summary => [String(sessionKey(summary.runtime, summary.id)), summary]))
   const states = new Map<string, ConversationAttention>()
   for (const key of order) {
     const current = activeSegmentKey(snapshot.conversationLineages, key as SessionKey)
@@ -1325,8 +1325,10 @@ export const conversationAttention = (snapshot: AppSnapshot, order: readonly str
       states.set(key, 'needs-you')
       continue
     }
-    const summary = historyByKey.get(key)
-    if (summary && !sessionVisible(snapshot, current) && (summary.lastCompletedAt ?? 0) > (summary.lastOpenedAt ?? 0)) states.set(key, 'unread')
+    // After a switch of agent the row keeps its first segment's name, and the newest one's times (`conversationRows`).
+    const first = historyByKey.get(key), newest = historyByKey.get(current)
+    const completed = newest?.lastCompletedAt ?? first?.lastCompletedAt ?? 0, opened = newest?.lastOpenedAt ?? first?.lastOpenedAt ?? 0
+    if (!sessionVisible(snapshot, current) && completed > opened) states.set(key, 'unread')
   }
   return states
 }

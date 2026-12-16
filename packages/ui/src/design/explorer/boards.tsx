@@ -1232,8 +1232,14 @@ const QUEUE_BOARD_QUEUE: SessionQueue = {
     { id: 'queue-board-1', state: 'queued', queuedAt: 0, input: [{ type: 'text', text: 'Run the focused tests again' }] },
     { id: 'queue-board-2', state: 'queued', queuedAt: 1, input: [{ type: 'text', text: 'Then write the release note' }] },
     { id: 'queue-board-3', state: 'queued', queuedAt: 2, input: [{ type: 'text', text: 'Open a pull request' }] },
-    // Send later: a fixed morning far ahead, so the row reads the same on every day the board is drawn.
-    { id: 'queue-board-4', state: 'queued', queuedAt: 3, sendAt: new Date(2099, 0, 1, 9).getTime(), input: [{ type: 'text', text: 'Summarise what changed today' }] },
+  ],
+} as unknown as SessionQueue
+/** Send later: a fixed morning far ahead, so the row reads the same on every day the board is drawn. */
+const QUEUE_BOARD_TIMED: SessionQueue = {
+  status: 'waiting',
+  reason: null,
+  messages: [
+    { id: 'queue-board-timed', state: 'queued', queuedAt: 0, sendAt: new Date(2099, 0, 1, 9).getTime(), input: [{ type: 'text', text: 'Summarise what changed today' }] },
   ],
 } as unknown as SessionQueue
 type QueueBoardStore = Pick<AppStore,
@@ -1242,11 +1248,11 @@ type QueueBoardStore = Pick<AppStore,
 >
 
 /** An isolated MessageQueue store for one explorer board mount. */
-export const createQueueBoardStore = (): QueueBoardStore => {
+export const createQueueBoardStore = (initial: SessionQueue = QUEUE_BOARD_QUEUE): QueueBoardStore => {
   let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     activeSessionKey: QUEUE_BOARD_KEY,
-    queues: new Map([[QUEUE_BOARD_KEY, QUEUE_BOARD_QUEUE]]),
+    queues: new Map([[QUEUE_BOARD_KEY, initial]]),
   }
   const listeners = new Set<() => void>()
   const publish = (queue: SessionQueue) => {
@@ -1338,8 +1344,8 @@ const QUEUE_RECOVERY_NOTICES = [
   },
 ]
 
-const QueueBoardQueue = () => {
-  const [queueBoardStore] = useState(createQueueBoardStore)
+const QueueBoardQueue = ({ queue }: { readonly queue?: SessionQueue }) => {
+  const [queueBoardStore] = useState(() => createQueueBoardStore(queue))
   // Mount currently accepts AppStore rather than the exact store surface
   // consumed by MessageQueue; the stub itself stays typed to that surface.
   return (
@@ -1374,6 +1380,9 @@ const QueueBoard = () => (
         <div className="w-full" data-catalog-case="sortable-list">
           <QueueBoardQueue />
         </div>
+      </Case>
+      <Case label="timed message · waits in the queue for its time">
+        <div className="w-full"><QueueBoardQueue queue={QUEUE_BOARD_TIMED} /></div>
       </Case>
       <Case label="recovery · restore a message or edit">
         <div style={{ width: 'min(var(--hd-column), 100%)' }}>

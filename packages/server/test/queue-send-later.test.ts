@@ -234,6 +234,40 @@ test('the alarm rings once for the earliest time ahead, and can be cleared', (t)
   assert.equal(rang, 1)
 })
 
+test('an alarm set again after its time passed unrung still rings for it, once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const wall = { now: 1_000 }
+  t.mock.method(Date, 'now', () => wall.now)
+  let rang = 0
+  const alarm = new SendLaterAlarm(() => { rang += 1 })
+  alarm.arm([5_000, 90_000])
+  // Asleep past the first time; a queue changes before the timer can ring.
+  wall.now = 60_000
+  alarm.arm([5_000, 90_000])
+  alarm.arm([5_000, 80_000])
+  t.mock.timers.tick(1)
+  assert.equal(rang, 1)
+  // It has been looked at: the message may wait for its turn, and is not rung for again.
+  alarm.arm([5_000, 80_000])
+  assert.equal(alarm.at, 80_000)
+})
+
+test('waking and changing another queue first does not lose a message whose time passed', async (t) => {
+  const wall = { now: Date.now() }
+  t.mock.method(Date, 'now', () => wall.now)
+  const { client, session, said, queue } = await setUp(t, true)
+  await queue('at two in the morning', wall.now + 3 * HOUR)
+  const later = await queue('tomorrow', wall.now + 24 * HOUR)
+  await settle(() => queueOf(client)?.messages.length === 2, 'both queued rows')
+
+  wall.now += 3 * HOUR + 5 * 60_000
+  await client.call('turn/queue/cancel', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, id: later.queuedId! })
+  await settle(() => queueOf(client)?.messages.length === 1, 'the other row removed')
+  t.mock.timers.tick(1)
+  await settle(() => said().length === 1, 'the overdue message')
+  assert.deepEqual(said(), ['at two in the morning'])
+})
+
 test('a computer that slept through the time sends the message within a minute of waking', async (t) => {
   const wall = { now: Date.now() }
   t.mock.method(Date, 'now', () => wall.now)
