@@ -234,7 +234,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     }
     const cwd = test?.path ?? source
     // Asked only now that the runtime has started: one that is not up yet reports no capabilities.
-    const derived = !test && rest.requestedCeiling !== 'read' && runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
+    const derived = !test && runtime.info.capabilities.workspaceRoots ? await projectRootsWith(ctx.state, path => ctx.workspaces.realPath(path), cwd, rest.workspaceRoots) : undefined
     // A person's own chat is never offered the Flow seat's ask_agent tool.
     const options: SessionOptions = { ...rest, cwd, ...(derived?.roots ? { workspaceRoots: derived.roots } : {}), ...(route ? { route } : {}), withheldTools: ['ask_agent'] }
     const environment = laneEnvironmentFor(runtime, ctx.laneEnvironment.forCheckout(cwd))
