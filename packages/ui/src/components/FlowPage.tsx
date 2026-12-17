@@ -7,19 +7,20 @@ import { projectRootOf } from '../lib/projects'
 import { FrontDoor } from './FrontDoor'
 import { ShapeEditor } from './ShapeEditor'
 import { FlowUpdate } from './FlowUpdate'
-import { useDestinationActive } from '../panels/destination-page'
+import { DestinationBar, useDestinationActive } from '../panels/destination-page'
 import type { FlowPageStart } from '../state/destinations'
 
 export interface FlowPageProps {
   readonly root: string
   readonly id: string | null
   readonly origin?: FlowOrigin
+  readonly name?: string
   readonly onBack: () => void
   readonly start?: FlowPageStart
 }
 
 /** A catalogue file and an unsaved draft both use the one host-backed editor. */
-export const FlowPage = ({ root, id, origin = 'project', onBack, start }: FlowPageProps) => {
+export const FlowPage = ({ root, id, origin = 'project', name, onBack, start }: FlowPageProps) => {
   const store = useStore()
   const active = useDestinationActive()
   const [opened, setOpened] = useState(active)
@@ -54,7 +55,10 @@ export const FlowPage = ({ root, id, origin = 'project', onBack, start }: FlowPa
     return () => { live = false }
   }, [active, store, root, id, readOrigin, identity, revision])
   if (!opened && !active) return null
-  if (id !== null && (read?.identity !== identity || read.revision !== revision)) return problem ? <ActionError>{problem}</ActionError> : <Note>Reading Flow…</Note>
+  if (id !== null && (read?.identity !== identity || read.revision !== revision)) return <>
+    <DestinationBar place={name ?? 'Flows'} />
+    {problem ? <ActionError>{problem}</ActionError> : <Note role="status">{name ? `Reading ${name}…` : 'Reading Flow…'}</Note>}
+  </>
   return <>
     <ShapeEditor key={`${identity}:${revision}`} root={root} context={context} goal={start?.goal} presentation="page" document={id === null ? undefined : read?.document} onUpdate={id === null ? undefined : () => setUpdating(true)}
       onClose={onBack} onStarted={execution => store.openGoal(execution.goal)} onStartTeam={source => setTeamDraft({ identity, source, root: teamRoot })} />

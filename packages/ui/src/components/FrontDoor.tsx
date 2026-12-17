@@ -460,7 +460,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   }, [pickerOpen, initializingChoice, policyPending, readingAccounts])
 
   const preview = snapshot.frontDoor?.preview ?? null
-  const flow = (preview ?? displayPreview)?.flow ?? null
+  const choosingRace = chosen?.id === 'comparison' && initializingChoice
+  const flow = choosingRace ? null : (preview ?? displayPreview)?.flow ?? null
   const compiled = flow?.compiled.document ?? null
   const inputs = compiled?.format === 'agents' ? compiled.flow.inputs : []
   /** Which of `inputs` the shape's own layout fills from the resolved target — head, base, a pull request — rather than from a person typing. */
@@ -498,7 +499,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
      replaces it when it answers (blind test, round 10: seconds of "Reading Flow…"). */
   const catalogPolicy = chosen?.kind === 'saved' ? entries?.find(one => one.id === chosen.id && one.origin === chosen.origin)?.policy ?? null : null
   // A known plan, still being checked: its drawing holds the place the checked form takes.
-  const pendingPlan = !plainTeam && chosen && !flow && !problem && catalogPolicy
+  const pendingPlan = !plainTeam && chosen && !choosingRace && !flow && !problem && catalogPolicy
     // Drawn from the defaults the form will start with, not the catalogue's raw steps, so the plan does not redraw
     // into a different graph when the check finishes. A Flow reopened from a draft keeps the person's own choices.
     ? drafts.current.has(choiceKey(chosen)) ? catalogPolicy : firstUseDefaults(catalogPolicy, {
@@ -512,7 +513,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const startable = !awaitingAnswer && sharedBriefChecked && preview !== null && !readingAccounts && !openingProject && !problem && flow !== null && flow.token !== null && compiled?.format === 'agents' && errors.length === 0
   const primary = inputs.find(input => !bound.has(input.id) && input.id !== 'brief')
   const sentenceValid = sentence.trim().length <= 2000 && (primary || context.kind === 'project' ? task.trim().length > 0 : true)
-  const startReason = starting ? 'Starting the Team…'
+  const startReason = starting ? null
     : openingProject ? 'Opening the project…'
     : problem ? 'Fix the Flow’s error first.'
     : readingAccounts ? 'Checking which agents are signed in…'
@@ -580,6 +581,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       const teamSentence = conversationReview ? `Review · ${conversationReview.title}` : defaultReview ? preview.sentence : task.trim()
       const execution = await store.startFlowGoal({
         root,
+        ...(preview.goal ? {} : { returnAfterCreate: true }),
         ...(expectedFolder ? { expectedFolder } : {}),
         source: preview.source,
         token: preview.flow.token,
@@ -742,7 +744,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   </section>
   const locked = starting || !!created
   const reason = startBlocked ?? (plainTeam
-    ? starting ? 'Starting the Team…' : openingProject ? 'Opening the project…' : selectionProblem ?? (!plainValid ? taskIssue ?? doneIssue ?? 'Add a task first.' : null)
+    ? starting ? null : openingProject ? 'Opening the project…' : selectionProblem ?? (!plainValid ? taskIssue ?? doneIssue ?? 'Add a task first.' : null)
     : chosen ? startReason : conversationReview ? 'Waiting for the built-in Review Flow.' : 'Choose a Flow first.')
   const canStart = !startBlocked && (plainTeam ? plainValid && !selectionProblem && !openingProject && !starting : !!chosen && startable && sentenceValid && !briefReading && !policyPending && !starting)
   const dryRun = (): void => {
@@ -768,9 +770,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       // question, cost line and agents arrive after the check, so the bound
       // is taken from the start and the dialog's top never moves (round 22).
       size="wide" tall="window-reserved" onClose={onClose}
+      footerReadingOrder
       footer={<>
-        <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
         <Button variant="secondary" disabled={starting} onClick={onClose}>Cancel</Button>
+        <Button variant="default" aria-describedby={reason ? 'team-start-reason' : undefined} disabled={!canStart} onClick={() => void (plainTeam ? submitPlain() : start())}>{starting ? 'Starting…' : created ? 'Retry unfinished' : conversationReview ? 'Start review' : 'Start Team'}</Button>
       </>}
       footerAside={reason && <Note id="team-start-reason" role="status">{`${reason}`}</Note>}
       footerNavigation={!conversationReview && <><Text as="span" role="muted">Only need one agent?</Text><Button variant="quiet" size="inline-link" disabled={locked} onClick={() => { onClose(); store.newDraft() }}>New session ⌘N</Button></>}
@@ -806,7 +809,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         {!conversationReview && !pickerOpen && (chosen || plainTeam) && <div ref={selectedRef}><SelectedFlow name={plainTeam ? 'Just a Team' : chosen!.name}
           origin={plainTeam || chosen?.origin === 'builtin' ? 'Built in' : chosen?.kind === 'draft' ? 'Draft' : chosen?.origin === 'project' ? project : 'Personal'}
           policy={compiled?.format === 'agents' ? compiled.flow : catalogPolicy ?? undefined} empty={plainTeam}
-          showGraph={plainTeam || (!flow && !pendingPlan)}
+          showGraph={plainTeam || (!choosingRace && !flow && !pendingPlan)}
           loading={!plainTeam && initializingChoice && !compiled && !catalogPolicy && !problem}
           disabled={locked || policyPending || readingAccounts} onChange={changeFlow} /></div>}
         {!pickerOpen && unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{said(unlisted)}</Banner>}
@@ -853,10 +856,13 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             {(chosen.id === 'comparison' ? ['Attempt A', 'Attempt B'] : ['Agents', 'Options']).map(label => <Row key={label} title={label} control={<Input aria-label={`${label} loading`} disabled placeholder="…" />} />)}
           </Rows></section>}
           {problem && failure(problem)}
-          {/* Refusals sit over the plan they are about, never under its graph. */}
-          {listed.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'} title={onlyAsks ? 'One question before it starts' : 'This will not run yet'} actions={recovery(listed.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}><ul>{listed.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul></Banner>}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
+            validation: listed.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'}
+              title={onlyAsks ? 'One question before it starts' : 'This will not run yet'}
+              actions={recovery(listed.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}>
+              <ul>{listed.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul>
+            </Banner>,
             details: <>
               {preview && context.kind !== 'project' && <Row title={preview.target.head ? <span title={preview.target.head}>{`${preview.target.label} at ${shortSha(preview.target.head)}`}</span> : preview.target.label} desc={[preview.target.dirty ? 'Not committed — a working-tree snapshot, never a committed head.' : null, preview.target.independence === 'unknown' ? 'Independence from the author is unknown.' : null].filter(Boolean).join(' ') || undefined} />}
               {inputs.filter(input => bound.has(input.id)).map(input => { const value = vars[input.id] ?? ''; const kind = bound.get(input.id); return <Row key={input.id} title={input.label} desc={(kind === 'head' || kind === 'base') && value ? <span title={value}>{shortSha(value)}</span> : value || '—'} /> })}

@@ -46,6 +46,16 @@ test('the Run read projects the stored start time and freezes a canonical Flow r
   assert.equal(record(await read(rig, first.id))['revision'], revision)
 })
 
+test('a New Team start can return its durable Run before opening the first round', async t => {
+  const rig = await goalRig(t)
+  const created = await start(rig, FINAL, { returnAfterCreate: true })
+  assert.equal(rig.goals.get(created.goal), created.id)
+  assert.equal(rig.executions.stored(created.id)?.goal, created.goal)
+  assert.deepEqual(created.rounds, [])
+  await rig.flows.flush()
+  assert.equal((await read(rig, created.id)).rounds[0]?.role, 'person')
+})
+
 test('lineage and the declared brief round-trip through storage and the Run read', async (t) => {
   const rig = await goalRig(t)
   const earlier = await start(rig)

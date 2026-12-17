@@ -7103,14 +7103,15 @@ export class Host {
       ...document.board,
       intents: document.board.intents.map((intent) => {
         const resolution = resolutions.get(intent.id) ?? unreviewed
+        const state = resolution.resolution === 'finished' ? 'done' as const : 'abandoned' as const
         return {
           ...intent,
-          state: resolution.resolution === 'finished' ? 'done' as const : 'abandoned' as const,
+          state,
           claim: null,
           blockedBy: null,
           blockedReason: null,
           ...(resolution.reason?.trim() ? { note: resolution.reason.trim() } : {}),
-          updatedAt: at,
+          updatedAt: intent.state === state ? intent.updatedAt : at,
         }
       }),
     }

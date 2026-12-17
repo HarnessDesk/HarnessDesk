@@ -2163,7 +2163,7 @@ it('holds the plan’s drawing in place while its agents are checked', async () 
 
 // UX round 12-15: Side by side's pending plan drew the catalogue's two cards and a judge at a fixed height, then
 // redrew as one card holding both attempts, no judge, at the form's own height.
-it('draws a Side by side plan from the defaults the form will start with while its agents are checked', async () => {
+it('keeps Side by side on its loading rows until the project check and agents are known', async () => {
   const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
   const store = new AppStore('ws://localhost:0/')
   requestSpy(store, { 'flow/catalog': () => [ENTRY('comparison', 'Side by side', { policy: TEAM_START_POLICIES.comparison })], 'agent/list': () => [],
@@ -2173,14 +2173,11 @@ it('draws a Side by side plan from the defaults the form will start with while i
   await settle()
   act(() => rowFor('Side by side').click())
   await settle()
-  const plan = document.querySelector('section[aria-label="Who does what"][aria-busy="true"]')!
-  expect(plan.querySelector('[data-step="competitor"]')).not.toBeNull()
-  // The judge is optional and starts off, so the drawing does not show one only to take it away.
-  expect(plan.querySelector('[data-step="judge"]')).toBeNull()
-  // The rows the form will fill hold their place above the drawing, so it does not move down when they arrive.
-  const rows = [...plan.querySelectorAll('[data-slot="fieldset"] [data-slot="row"]')].map(row => row.textContent)
-  expect(rows.length).toBeGreaterThan(0)
-  for (const row of rows) expect(row).toContain('Choosing an agent…')
+  const loading = document.querySelector('section[aria-label="Loading Team form"][aria-busy="true"]')
+  expect(loading?.textContent).toContain('Attempt A')
+  expect(loading?.textContent).toContain('Attempt B')
+  expect(document.querySelector('[data-step="competitor"]')).toBeNull()
+  expect(document.querySelector('[data-step="judge"]')).toBeNull()
 })
 
 it('keeps placeholder rows visible until the chosen form has loaded and explains disabled Start', async () => {

@@ -6561,10 +6561,14 @@ export class AppStore {
   async openTeamWaiting(room: string): Promise<void> {
     const now = waitingDecisionOf(room, this.#snapshot)
     if (now !== null) return this.openTeamDecision(room, now)
+    const stalled = () => goalRunOf(room, this.#snapshot.goals.get(room), this.#snapshot.flowExecutions)?.state === 'stalled'
+    if (stalled()) return this.requestTeamFrame(room, 'run')
     this.openTeamRoom(room)
     await this.loadTeamRuns(room).catch(() => {})
     const card = waitingDecisionOf(room, this.#snapshot)
-    if (card !== null && this.workSubject() === `team:${room}`) this.openTeamDecision(room, card)
+    if (this.workSubject() !== `team:${room}`) return
+    if (card !== null) this.openTeamDecision(room, card)
+    else if (stalled()) this.requestTeamFrame(room, 'run')
   }
   /** Synchronous compare-and-consume: an old component cannot acknowledge a newer opener. */
   consumeTeamFrame(room: string, serial: number): boolean {

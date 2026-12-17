@@ -329,6 +329,21 @@ const runView = (run: string, reason: string, undecidable: string | null = null,
   boundPr: null, unbound: null, undecidable, override: null,
 }) as never
 
+it('counts the active step of a Side by side Run while Findings still has the previous step', async () => {
+  const state: FindingsListState = {
+    filter: 'all', rows: [], next: null, totals: { all: 1, open: 1, blocking: 0 }, problem: null,
+    loading: false, loadingMore: false, error: null, stale: false,
+  }
+  const { shapeFixture } = await import('../preview/run-shapes-fixture')
+  const held = shapeFixture('comparison').execution
+  const run = { ...held, id: 'run-1', goal: 'g1', rounds: held.rounds.slice(0, 2), state: 'running' as const,
+    findings: { version: 1 as const, budget: { rounds: 4, withoutProgress: 2 }, closedRounds: [1], idleRounds: 0,
+      progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } }
+  const { store } = rig(state, { flowExecutions: new Map([[run.id, run]]), findingRuns: new Map([[run.id, runView(run.id, '', null, 1, 0)]]) })
+  await render(store)
+  expect(container.querySelector('[aria-label="This round"]')?.textContent).toMatch(/^Round2/)
+})
+
 it('a Goal with an old dropped run and a live one shows the live run, not the first it finds (#890)', async () => {
   const state: FindingsListState = {
     filter: 'all', rows: [], next: null, totals: { all: 0, open: 0, blocking: 0 }, problem: null,

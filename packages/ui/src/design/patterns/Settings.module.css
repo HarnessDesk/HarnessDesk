@@ -1526,6 +1526,13 @@ pre.mono:not([data-block])[data-wrap] {
   max-width: none;
 }
 
+/* Adjacent rows share a rule. Keep the radio focus ring inside its own target. */
+.rows[role='radiogroup'] > .rowChoice:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline-offset: calc(-1 * var(--hd-ring-width));
+}
+
 /* A row that is one answer among several. */
 .rowChoice:disabled {
   opacity: 0.5;

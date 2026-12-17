@@ -372,16 +372,16 @@ test('a wrap that will proceed does stop flow dispatch, exactly once, before it 
 test('a wrap names each Seat once — an Agent’s name, or its bare seatLabel when blank or absent', async () => {
   const proof = await rig()
   proof.seats.push(
-    seat('seat-named', { agent: { id: 'a1', name: '  Reviewer  ', origin: 'project' }, seatLabel: 'Claude · Opus' }),
-    seat('seat-blank', { agent: { id: 'a2', name: '   ', origin: 'project' }, seatLabel: 'Codex · gpt-5.6' }),
+    seat('seat-named', { agent: { id: 'a1', name: '  Reviewer  ', origin: 'project' }, seatLabel: 'Runtime A · Model One', seat: { runtime: 'fake', model: 'model-one' } }),
+    seat('seat-blank', { agent: { id: 'a2', name: '   ', origin: 'project' }, seatLabel: 'Runtime B · Model Two' }),
     seat('seat-none', { agent: null, seatLabel: 'Fake · default' }),
   )
   const choices = { summary: 'Done', cards: [{ id: 1, resolution: 'finished' as const, reason: null }] }
   const preview = await proof.plane.preview('g1', choices)
   assert.deepEqual([...preview.receipt.members ?? []].sort((left, right) => left.seat.localeCompare(right.seat)), [
-    { seat: 'seat-blank', agent: null, seatLabel: 'Codex · gpt-5.6', session: {runtime:'fake',sessionId:'seat-blank'} },
-    { seat: 'seat-named', agent: 'Reviewer', seatLabel: 'Claude · Opus', session: {runtime:'fake',sessionId:'seat-named'} },
-    { seat: 'seat-none', agent: null, seatLabel: 'Fake · default', session: {runtime:'fake',sessionId:'seat-none'} },
+    { seat: 'seat-blank', agent: null, seatLabel: 'Runtime B · Model Two', name: 'Runtime B · Model Two', model: null, session: {runtime:'fake',sessionId:'seat-blank'} },
+    { seat: 'seat-named', agent: 'Reviewer', seatLabel: 'Runtime A · Model One', name: 'Reviewer', model: 'model-one', session: {runtime:'fake',sessionId:'seat-named'} },
+    { seat: 'seat-none', agent: null, seatLabel: 'Fake · default', name: 'Fake · default', model: null, session: {runtime:'fake',sessionId:'seat-none'} },
   ].sort((left, right) => left.seat.localeCompare(right.seat)))
 })
 

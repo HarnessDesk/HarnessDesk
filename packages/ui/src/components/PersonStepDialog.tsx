@@ -8,10 +8,17 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { Markdown } from './Markdown'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
+import type { AppStore } from '../state/store'
 
 const sameTarget = (a: ReviewCandidate['reviewTarget'], b: ReviewCandidate['reviewTarget']): boolean =>
   a === undefined && b === undefined || !!a && !!b && a.repository === b.repository && a.number === b.number &&
     a.head === b.head && a.baseRef === b.baseRef && a.baseTip === b.baseTip
+
+const sameCandidate = (a: ReviewCandidate, b: ReviewCandidate): boolean =>
+  a.card === b.card && a.at === b.at && a.branch === b.branch && sameTarget(a.reviewTarget, b.reviewTarget)
+
+/** One dismissed decision per window. Fresh candidate tokens are always read again. */
+const rememberedAttempts = new WeakMap<AppStore, { readonly run: string; readonly card: number; readonly attempt: ReviewCandidate }>()
 
 /** The Board and comparison shelf open the same person-step question and write the same recorded answer. */
 export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
@@ -30,6 +37,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const [gitError, setGitError] = useState<string | null>(null)
   const [gitDialog, setGitDialog] = useState<'merge' | 'diff' | null>(null)
   const saving = useRef(false)
+  const diffButton = useRef<HTMLButtonElement>(null)
   const [feedback, setFeedback] = useState('')
   const [reviewDialog, setReviewDialog] = useState<{
     readonly run: string
@@ -52,8 +60,10 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const mergeOffered = mode === 'review' && role.outcomes.includes('merged')
   const mergeAnswer = mode === 'review' && reviewDialog.answer === 'merged'
   const selected = reviewDialog.candidates.find(one => one.id === reviewDialog.selected)
-  // Read before the answer is chosen, so the choice can name where it merges.
-  const destination = refs ? personMergeDestination(refs, selected?.branch ?? reviewDialog.candidates[0]?.branch) : null
+  // The checked-out branch can itself be the attempt. Resolve the destination only against a known candidate.
+  const candidate = selected ?? (reviewDialog.candidates.length === 1 ? reviewDialog.candidates[0] : undefined)
+  const destination = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
+  const reading = reviewDialog.loading || (mergeOffered && Boolean(root) && !refs && !gitError)
   const attemptLabel = (card: number): string => {
     const execution = role.run ? snapshot.flowExecutions.get(role.run) : undefined
     const cards = execution?.rounds.find(one => one.cards.includes(card))?.cards ?? reviewDialog.candidates.map(one => one.card).sort((a, b) => a - b)
@@ -82,7 +92,11 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     if (mode !== 'review' || !role.run) return
     let live = true
     void store.flowReviewCandidates(role.run, intent.id).then(candidates => {
-      if (live) setReviewDialog(was => ({ ...was, candidates, loading: false }))
+      if (!live) return
+      const remembered = rememberedAttempts.get(store)
+      const selection = remembered?.run === role.run && remembered?.card === intent.id
+        ? candidates.find(candidate => sameCandidate(candidate, remembered.attempt)) : undefined
+      setReviewDialog(was => ({ ...was, candidates, selected: selection?.id ?? null, loading: false }))
     }).catch((error: unknown) => {
       if (live) setReviewDialog(was => ({ ...was, loading: false, error: error instanceof Error && error.message ? error.message : 'The host could not load review candidates.' }))
     })
@@ -100,12 +114,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
       }
       else if (mergeAnswer) {
         const candidates = await store.flowReviewCandidates(reviewDialog.run, intent.id)
-        const fresh = candidates.find(one => one.card === selected?.card && one.at === selected.at && one.branch === selected.branch && sameTarget(one.reviewTarget, selected.reviewTarget))
+        const fresh = selected && candidates.find(one => sameCandidate(one, selected))
         if (!fresh) throw new Error('This step or its attempt changed. Reopen the question before merging.')
         if (merge) await store.decideFlowReview(reviewDialog.run, intent.id, fresh.id, reviewDialog.answer, destination!.branch, true)
         else await store.decideFlowReview(reviewDialog.run, intent.id, fresh.id, reviewDialog.answer, destination!.branch)
       }
       else await store.decideFlowReview(reviewDialog.run, intent.id, reviewDialog.selected!, reviewDialog.answer)
+      rememberedAttempts.delete(store)
       onClose()
     } catch (error) {
       setReviewDialog({
@@ -125,6 +140,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     setReviewDialog({ ...reviewDialog, pending: true, error: null })
     try {
       await store.reviewFlowAgain(reviewDialog.run, intent.id)
+      rememberedAttempts.delete(store)
       onClose()
     } catch (error) {
       setReviewDialog({ ...reviewDialog, pending: false, error: error instanceof Error && error.message ? error.message : 'The host did not send this back for another review.' })
@@ -146,7 +162,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const sameCommit = reviewDialog.candidates.length > 1 && !reviewDialog.candidates.some(one => one.reviewTarget) &&
     new Set(reviewDialog.candidates.map(one => one.at)).size === 1
   const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && landsOn !== null && selected?.at === landsOn
-  if (gitDialog === 'diff' && root && selected && (selected.reviewTarget || landsOn)) return <DiffRangeDialog root={root} from={selected.reviewTarget?.baseTip ?? landsOn!} to={selected.at} onDone={() => setGitDialog(null)} />
+  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : null)
+  const showDiff = Boolean(root && selected && diffBase)
+  const title = mode === 'review' && sameCommit ? 'Choose an attempt'
+    : mergeOffered ? intent.title
+      .replace(/^Approve publishing the reviewed change[.!]?$/i, 'Merge the reviewed change')
+      .replace(/^(Merge the (?:reviewed|picked) change) into .+$/i, '$1')
+    : intent.title
 
   const disabled = (reviewDialog.mode === 'review' && !selected) || !reviewDialog.answer || reviewDialog.pending || reviewDialog.loading || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
   // A destination checked out here is merged in its working tree, behind the
@@ -164,27 +186,37 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
       ? `${attemptLabel(selected!.card)} changed no files, so nothing merges: ${destination.branch} already has it. Choosing it records its answer.`
       // One attempt on the destination's own tip was merged outside this question: a person did it, or the branch moved to it.
       : `${destination.branch} is already at ${attemptLabel(selected!.card)}, so nothing is left to merge. This records the answer.`
-    : !destination ? `${selected?.branch ?? 'The attempt'} is the branch checked out here, and there is no base branch to merge it into. Check out the branch it merges into in Changes.`
+    : !candidate ? 'Choose an attempt to see its merge destination.'
+    : !destination ? `${candidate.branch ?? 'The attempt'} is the branch checked out here, and there is no base branch to merge it into. Check out the branch it merges into in Changes.`
     : destination.checkedOut ? `The answer is saved only after the picked commit is verified on ${destination.branch}.`
     : `${destination.branch} moves forward to the picked attempt; ${refs.branch ?? 'this checkout'} stays checked out. The answer is saved once that is verified.`)
+  const dismiss = (): void => {
+    if (selected && role.run) rememberedAttempts.set(store, { run: role.run, card: intent.id, attempt: selected })
+    onClose()
+  }
+
   return (
       <Dialog
         // The Flow's own title says merge; when no attempt changed a file, the question is only which one (sam-54).
         // It never turns on a pick: a title that changes under the choice reads as another question.
-        title={mode === 'review' && sameCommit ? 'Choose an attempt' : intent.title}
+        title={title}
         description={reviewDialog.mode === 'review' ? 'Choose the attempt this step answers for.' : 'Choose the answer for this step.'}
         flush
-        onClose={onClose}
+        tall={mode === 'review'}
+        onClose={dismiss}
         footer={(
           <>
-            <Button variant="default" disabled={disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
+            <Button variant="default" disabled={reading || disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
               {reviewDialog.pending ? 'Saving…' : mergeAnswer ? mergeLabel : 'Record answer'}
             </Button>
-            {mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
+            {!reading && mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
             {reviewDialog.mode === 'review' && selected?.unreviewed && (
               <Button variant="quiet" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
             )}
-            <Button variant="quiet" onClick={onClose}>Cancel</Button>
+            {showDiff && <Button ref={diffButton} variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>
+              {selected?.reviewTarget ? 'Compare reviewed commits' : 'Show diff'}
+            </Button>}
+            <Button variant="quiet" onClick={dismiss}>Cancel</Button>
           </>
         )}
       >
@@ -192,16 +224,15 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             to a record (#1317). */}
         {record && <Note>{RECORD_REASON}</Note>}
         {reviewDialog.error && <Note tone="bad">{reviewDialog.error}</Note>}
-        {mergeAnswer && <Note tone={refs && !destination && !gitError ? 'bad' : undefined}>{mergeNote}</Note>}
+        {reading && <Note role="status">{reviewDialog.loading ? 'Loading attempts…' : 'Reading the merge destination…'}</Note>}
+        {!reading && mergeAnswer && <Note tone={refs && candidate && !destination && !gitError ? 'bad' : undefined}>{mergeNote}</Note>}
         {answering.map(one => (
           <Fieldset key={one.id} legend={answering.length === 1 ? 'What you are answering' : `From #${one.id}`}>
             <Markdown text={(one.handoff || one.note)!} />
           </Fieldset>
         ))}
-        {reviewDialog.mode === 'review' && sameCommit && <Note>Every attempt is the same commit, so none changed a file. Choose by what each one answered.</Note>}
-        {reviewDialog.mode === 'review' && (reviewDialog.loading
-          ? <Note>Loading attempts…</Note>
-          : reviewDialog.candidates.length === 0
+        {!reading && reviewDialog.mode === 'review' && sameCommit && <Note>Every attempt is the same commit, so none changed a file. Choose by what each one answered.</Note>}
+        {!reading && reviewDialog.mode === 'review' && (reviewDialog.candidates.length === 0
             ? <Note>No attempts are available to pick yet.</Note>
             : (
               <Rows role="radiogroup" aria-label="Attempts">
@@ -261,9 +292,9 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {reviewDialog.mode === 'review' && selected?.unreviewed && (
           <Note tone="warn">{`The review approved ${shortSha(selected.unreviewed.approved)}, but ${selected.branch ?? 'the branch'} has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</Note>
         )}
-        {selected?.reviewTarget && root && <Button variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>Compare reviewed commits</Button>}
-        {mergeAnswer && selected && !selected.reviewTarget && root && landsOn && !nothingToMerge && <Button variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>Show diff</Button>}
-        {(reviewDialog.mode === 'answer' || role.outcomes.length > 1) && (
+        {gitDialog === 'diff' && root && selected && diffBase && <DiffRangeDialog root={root} from={diffBase} to={selected.at}
+          onDone={() => setGitDialog(null)} returnFocus={() => diffButton.current} />}
+        {!reading && (reviewDialog.mode === 'answer' || role.outcomes.length > 1) && (
           <Rows role="radiogroup" aria-label="Answer">
             {role.outcomes.map((outcome) => {
               const words = personAnswerWords(outcome, reviewDialog.mode === 'review' ? { attempt: selected ? attemptLabel(selected.card) : null, destination } : null)

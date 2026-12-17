@@ -82,6 +82,19 @@
 @container flow-canvas (max-width: 399px) {
   .canvas :global(.react-flow__minimap) { display: none; }
 }
+.canvas[data-attribution-below] {
+  padding-bottom: var(--hd-space-8);
+}
+.canvas[data-attribution-below] > :global(.react-flow) {
+  overflow: visible;
+}
+.canvas[data-attribution-below] :global(.react-flow__renderer) {
+  overflow: hidden;
+}
+.canvas[data-attribution-below] :global(.react-flow__attribution) {
+  top: 100%;
+  bottom: auto;
+}
 .canvas :global(.react-flow__attribution) {
   color: var(--hd-secondary-foreground); /* desk: muted → secondary ink, small text was too faint on the canvas */
   font-size: var(--hd-text-xs);

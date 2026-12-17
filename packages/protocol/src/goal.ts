@@ -21,6 +21,8 @@ export interface GoalReceiptMember {
   readonly seat: SeatId
   readonly agent: string | null
   readonly seatLabel: string
+  readonly name?: string
+  readonly model?: string | null
   /** Role when wrapped; absent on older receipts. */
   readonly role?: string | null
   /** Retained conversation; absent on receipts written before this field existed. */

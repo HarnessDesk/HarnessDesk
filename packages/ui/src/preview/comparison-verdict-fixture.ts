@@ -13,6 +13,8 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const base = sideBySideStore({ noGoal: true, waiting: scene === 'approval', browsers: scene === 'combined' })
   const snapshot = base.getSnapshot()
   const input = shapeFixture('comparison')
+  const sample = new URLSearchParams(globalThis.location?.search)
+  const longAttempt = sample.has('long-attempt') ? 'Compare the retry checks on a failing request. '.repeat(24).trim() : null
   const picked = ['picked', 'approval', 'long-reason', 'merged', 'chosen', 'stopped', 'combined', 'person-merged'].includes(scene)
   // `chosen`: attempts that answered in words and changed no file, so the pick merged nothing (sam-54).
   const settledMerge = scene === 'merged' || scene === 'chosen'
@@ -26,7 +28,14 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const run = { ...input.execution, goal: PREVIEW_ROOM,
     rounds: input.execution.rounds.filter(round => picked || round.n <= (scene === 'no-pass' ? 2 : 3)).map(round => ({ ...round, ...(round.n === 3 && !picked ? { state: 'running' as const, ...(person ? { seats: [] } : {}) } : {}) })),
   }
-  if (run.document.format === 'agents') run.document = {...run.document, flow:{...run.document.flow, roles:run.document.flow.roles.map(role => role.id === 'merge' && role.kind === 'person' ? {...role, outcomes:['merged']} : role)}}
+  if (run.document.format === 'agents') run.document = { ...run.document, flow: { ...run.document.flow,
+    layout: { race: 'competitor' },
+    roles: run.document.flow.roles.map(role => {
+      if (role.id === 'competitor' && role.kind === 'agent') return { ...role, count: 2 }
+      if (role.id === 'merge' && role.kind === 'person') return { ...role, outcomes: ['merged'] }
+      return role
+    }),
+  } }
   if (scene === 'stopped') { run.state = 'stopped'; run.endedAt = Date.now(); run.end = { kind: 'stopped', by: 'person' } }
   if (settledMerge) { run.state = 'settled'; run.endedAt = Date.now(); run.end = { kind: 'complete' }; run.rounds = run.rounds.map(round => ({ ...round, state: 'closed' })) }
   if (person && run.document.format === 'agents') run.document = { ...run.document, flow: { ...run.document.flow,
@@ -37,8 +46,11 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
     run.state = 'settled'; run.endedAt = Date.now(); run.end = { kind: 'complete' }
     run.rounds = run.rounds.filter(round => round.n <= 3).map(round => ({ ...round, state: 'closed', ...(round.n === 3 ? { seats: [] } : {}) }))
   }
-  const cards = input.cards.filter(card => run.rounds.some(round => round.cards.includes(card.id))).map(card => ({ ...card,
-    title: card.id <= 2 ? 'Make the client retry a 502 before giving up' : card.id === 5 ? 'Pick the better attempt' : card.id === 6 ? 'Merge the picked change' : card.title,
+  const dispatches = new Map(run.rounds.flatMap(round => round.cards.map((id, index) => [id, `${run.id}:${round.n}:${index}`] as const)))
+  const cards = input.cards.filter(card => dispatches.has(card.id)).map(card => ({ ...card,
+    dispatch: dispatches.get(card.id)!,
+    ...(longAttempt && card.id <= 2 ? { handoff: longAttempt, note: null } : {}),
+    title: card.id <= 2 ? longAttempt ?? 'Make the client retry a 502 before giving up' : card.id === 5 ? 'Pick the better attempt' : card.id === 6 ? 'Merge the picked change' : card.title,
     ...(card.id === 5 ? { state: picked ? 'done' as const : 'open' as const, outcome: picked ? 'picked' : null, note: picked ? 'Attempt A keeps retries inside the client and passes the checks.' : null } : {}),
     ...(card.id === 5 && scene === 'person-merged' ? { outcome: 'merged', note: null } : {}),
     ...(card.id === 5 && scene === 'long-reason' ? { note: `Attempt A keeps ${'the retries and ordering inside the client, '.repeat(24)}preserves the original request and passes the checks.` } : {}),
@@ -71,11 +83,14 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
       patch.patch({teams:new Map(snapshot.teams).set(room, next), goals:new Map(snapshot.goals).set(room, {...snapshot.goals.get(room)!, board:next})})
     },
     teamPeers: async () => (await base.teamPeers(PREVIEW_ROOM)).slice(0, person ? 2 : 3),
-    flowReviewCandidates: async () => input.evidence!.cards.filter(card => card.card <= 2).map(card => {
-      const diff = card.facts.find(view => view.record.fact.kind === 'diff')!.record
-      return { id: `candidate-${card.card}`, card: card.card, at: diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
-        ...(scene === 'review-again' && card.card === 2 ? { unreviewed: { approved: 'c'.repeat(40) } } : {}) }
-    }),
+    flowReviewCandidates: async () => {
+      if (sample.has('hold-attempts')) await new Promise<void>(resolve => window.addEventListener('show-fixture-attempts', () => resolve(), { once: true }))
+      return input.evidence!.cards.filter(card => card.card <= 2).map(card => {
+        const diff = card.facts.find(view => view.record.fact.kind === 'diff')!.record
+        return { id: `candidate-${card.card}`, card: card.card, at: diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
+          ...(scene === 'review-again' && card.card === 2 ? { unreviewed: { approved: 'c'.repeat(40) } } : {}) }
+      })
+    },
     decideFlowReview: async () => {},
     reviewFlowAgain: async () => run,
     transport: { ...own.transport, request: async (method: string, params?: unknown) => {

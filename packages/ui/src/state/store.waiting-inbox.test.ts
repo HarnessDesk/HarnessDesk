@@ -33,6 +33,14 @@ it('keeps a waiting pick once with the Team and step, and preserves a host-backe
   expect(store.getSnapshot().inbox[0]?.read).toBe(true)
 })
 
+it('offers stopped Run recovery when no card or seat is waiting for the person', () => {
+  const { store, push, board, execution } = setup()
+  push({ method: 'team/changed', params: { state: { ...board, intents: board.intents.map(card => ({ ...card, state: 'done' })) } } })
+  const reason = 'The reviews selected different revisions.'
+  push({ method: 'flow/execution-changed', params: { execution: { ...execution, state: 'stalled', reason } } })
+  expect(store.getSnapshot().inbox).toEqual([expect.objectContaining({ body: reason, open: 'team:overview-team' })])
+})
+
 it('keeps Clear the inbox cleared after the host reply and repeated live snapshots', async () => {
   const { store, push, execution, saved } = setup()
   const changed = { method: 'flow/execution-changed', params: { execution } } as const

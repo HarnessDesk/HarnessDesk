@@ -84,7 +84,8 @@ it.each(['member', 'answer', 'missing'] as const)('reads wrapped Run Seats with 
     const receipt = {
       version: 1 as const, id: 'wrapped-run-receipt', goal: goal.goal.id, sentence: goal.goal.sentence,
       wrappedAt: 2, summary: 'Reviewed.', cards: [], seats: goal.members.map(seat => seat.id),
-      members: goal.members.map(seat => ({ seat: seat.id, agent: seat.agent?.name ?? null, seatLabel: seat.seatLabel,
+      members: goal.members.map((seat, index) => ({ seat: seat.id, agent: seat.agent?.name ?? null, seatLabel: seat.seatLabel,
+        name: `Implementer ${index + 1}`, model: `Model ${index + 1}`,
         ...(pointer === 'member' && seat.id === reviewer.id ? { session: seat.session } : {}) })),
       answers: pointer === 'answer' ? [{ seat: reviewer.id, session: reviewer.session, turn: null, text: 'Reviewed.', partial: false, stopReason: null }] : [],
       evidence: [], lanes: [], revisions: [], citations: [], gaps: [],
@@ -93,8 +94,11 @@ it.each(['member', 'answer', 'missing'] as const)('reads wrapped Run Seats with 
   })
   const view = await mount(store, { selectedRow: 'run', onOpenSeat: open })
   try {
-    expect(sectionText(view.container, 'Seats')).toContain('Alpha')
-    expect(sectionText(view.container, 'Seats')).toContain('Beta')
+    const seats = sectionText(view.container, 'Seats')
+    expect(seats).toContain('Implementer 1')
+    expect(seats).toContain('Implementer 2')
+    expect(seats).toContain('Model 1')
+    expect(seats).toContain('Model 2')
     await view.show({ selectedRow: 'card-3-3' })
     const inspector = view.container.querySelector('[data-slot="run-inspector"]')!
     const button = [...inspector.querySelectorAll('button')].find(one => one.textContent === 'Open the conversation')

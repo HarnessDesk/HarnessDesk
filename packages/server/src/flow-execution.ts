@@ -53,7 +53,7 @@ import { pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
-  evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
+  AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
@@ -231,6 +231,8 @@ export interface FlowLeadGuard {
 }
 /** A compiled, authorized start. Lead provenance is supplied by token redemption. */
 export interface FlowStartRequest {
+  /** A new Team is ready to open as soon as its Run and Goal are durably linked. */
+  readonly returnAfterCreate?: boolean
   readonly expectedFolder?: WorkspaceFolderBinding
   readonly lead?: FlowLeadBinding
   readonly root: string
@@ -3159,7 +3161,17 @@ export class FlowExecutions {
       }
     }
     run = await this.#put(this.#operation({ ...this.#get(id), goal: goal.id }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
-    await this.#queue.within(id, () => this.#afterStart(id))
+    const opening = this.#queue.within(id, () => this.#afterStart(id))
+    if (request.returnAfterCreate) {
+      void opening.catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error)
+        return this.#queue.within(id, () => this.#stall(id, reason))
+      }).catch((error: unknown) => {
+        this.#port.log('a new flow could not record its start failure', { run: id, error: error instanceof Error ? error.message : String(error) })
+      })
+      return this.#projectExecution(run)
+    }
+    await opening
     return this.#projectExecution(this.#get(id))
   }
 
@@ -4625,6 +4637,10 @@ export class FlowExecutions {
     const found = await this.#decision(run, last)
     if (!found) return
     if (found.decision.kind === 'wait') {
+      if (found.decision.reason === AMBIGUOUS_REVIEWS) {
+        await this.#stall(id, 'The reviews selected different revisions. Review the stopped run to see the attempts and start again with one revision to review.')
+        return
+      }
       // Waiting is said, never silent: the run's status names what its rule waits for.
       const reason = `Rule ${found.decision.rule.id}: ${found.decision.reason ?? 'Waiting for its evidence.'}`
       if (last.state !== 'waiting-evidence' || run.reason !== reason) {
@@ -5323,17 +5339,13 @@ export class FlowExecutions {
     const budget = policyOf(run).rearm ?? 3
     const spent = this.#spentOf(String(seat.id))
     if (spent.length >= budget) {
-      /* A Seat refused its finish for uncommitted work on the very turns that
-         tripped the breaker is not a Seat that stopped early: it tried to
-         finish and could not commit — almost always its own environment
-         refusing writes to the repository, which no retry will change. Said
-         as that, so the person is not left with a count (#1074). */
+      // Report the condition that refused the finish on these turns.
       const uncommitted = this.#uncommitted.get(`${run.goal}#${card.id}`)
       const couldNotCommit = uncommitted !== undefined && uncommitted.turn === spent.length && uncommitted.turns >= 2
       await this.#stall(
         id,
         couldNotCommit
-          ? `Card #${card.id}'s seat could not commit its work: its finish was refused for uncommitted files on ${uncommitted.turns} turns in a row, most likely because its environment refused writes to the repository and it did not commit with commit_work. It is not being handed its card again.`
+          ? `Card #${card.id} requires a local Git commit for its changes. The attempt still had uncommitted changes after ${uncommitted.turns} tries. Open its conversation to review the work left in its checkout.`
           : `Card #${card.id}'s seat stopped ${spent.length} times in an hour without finishing, so the Team stopped handing it the card. Open its conversation to see why.`,
       )
       return

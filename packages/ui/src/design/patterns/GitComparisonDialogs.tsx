@@ -142,11 +142,13 @@ export const DiffRangeDialog = ({
   from,
   to,
   onDone,
+  returnFocus,
 }: {
   root: string
   from: string
   to: string
   onDone: () => void
+  returnFocus?: () => HTMLElement | null
 }) => {
   const store = useStore()
   const [diff, setDiff] = useState<string | null>(null)
@@ -170,6 +172,7 @@ export const DiffRangeDialog = ({
   return (
     <Dialog
       title={`${from} → ${to}`}
+      finalFocus={returnFocus}
       icon={<DiffIcon size={16} />}
       size="xl"
       tall

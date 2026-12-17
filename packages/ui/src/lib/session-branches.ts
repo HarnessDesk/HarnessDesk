@@ -106,8 +106,9 @@ export const laneNames = (
       const card = [...executions.values()].find(one => one.goal === room && one.operations?.some(each => each.seat === seat.id))
         ?.operations?.find(one => one.seat === seat.id && one.kind === 'seat')?.card ?? null
       const key = sessionKey(seat.session.runtime as RuntimeId, seat.session.sessionId as SessionId)
-      const who = (card === null ? null : attemptOf(room, card)) ?? team.nicknames?.[key] ?? seat.agent?.name ?? null
-      const name = { label: who ? `${team.name} · ${who}` : team.name, agent: seat.session.runtime as RuntimeId, model: seat.seat.model ?? null }
+      const attempt = card === null ? null : attemptOf(room, card)
+      const who = team.nicknames?.[key] ?? seat.agent?.name ?? null
+      const name = { label: attempt ? `${attempt} · ${team.name}` : who ? `${team.name} · ${who}` : team.name, agent: seat.session.runtime as RuntimeId, model: seat.seat.model ?? null }
       named.set(cwd, name)
       if (branch && !named.has(branch)) named.set(branch, name)
     }
@@ -119,8 +120,9 @@ export const laneNames = (
       const key = sessionKey(card.claim.runtime, card.claim.sessionId)
       const cwd = where.get(key)
       if (!cwd || named.has(cwd)) continue
-      const seat = attemptOf(room, card.id) ?? team.nicknames?.[key] ?? null
-      named.set(cwd, { label: seat ? `${team.name} · ${seat}` : team.name, agent: card.claim.runtime, model: null })
+      const attempt = attemptOf(room, card.id)
+      const seat = team.nicknames?.[key]
+      named.set(cwd, { label: attempt ? `${attempt} · ${team.name}` : seat ? `${team.name} · ${seat}` : team.name, agent: card.claim.runtime, model: null })
     }
   }
   return named

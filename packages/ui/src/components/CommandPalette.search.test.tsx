@@ -296,7 +296,7 @@ it('names a Team Seat by its project while its repository has not arrived (#2357
 it('finds the way to a reviewing Team by what the person wants, not by the noun (blind test round 4, G10)', async () => {
   await mount([], true)
   const palette = () => document.body.querySelector('[aria-label="Command palette"]')?.textContent ?? ''
-  for (const words of ['have another agent review the work', 'second opinion', 'reviewer']) {
+  for (const words of ['New team', 'have another agent review the work', 'second opinion', 'reviewer']) {
     type(words)
     expect(palette(), words).toContain('Start with a team')
   }

@@ -765,6 +765,7 @@ interface TeamFormProps {
   readonly primary?: string
   readonly disabled?: boolean
   readonly editingDisabled?: boolean
+  readonly validation?: ReactNode
   readonly done?: ReactNode
   readonly details?: ReactNode
   readonly onVar: (id: string, value: string) => void
@@ -773,7 +774,7 @@ interface TeamFormProps {
 }
 
 /** The compact start form composes the same input and dry-run contracts as a saved Run. */
-const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled, editingDisabled, done, details, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
+const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled, editingDisabled, validation, done, details, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
   const snapshot = useSnapshot()
   const store = useStore()
   const checkId = useId()
@@ -929,12 +930,14 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
   // The same measure the pending plan is drawn at, so the drawing keeps its height when the form replaces it.
   const cardHeight = teamPlanCardHeight(mostSeats)
   return <div className={styles.flow}>
-    <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
+    {hasJudge && <Note>Each attempt must commit its file changes locally before it can finish.</Note>}
     <section aria-label="Who does what" className={styles.flow}>
       {assignments.length > 0 && <Fieldset legend="Who does what"><Rows>
         {assignments.map(one => <Row key={one.key} mark={one.mark} title={one.title} desc={one.problem ?? undefined} control={one.picker}
           titleChip={sameRace && one.key === sameRaceKey ? <Chip tone="neutral" size="sm" title={SAME_RACE}>Same setup</Chip> : undefined} />)}
       </Rows></Fieldset>}
+      {validation}
+      <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
       <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls tabStops={false} title="How it runs" />
       {/* Below the drawing, so it comes and goes without moving it; the row's chip says it where the seats are chosen. */}
       {sameRaceNote}
@@ -1056,7 +1059,9 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
     // A runtime the host would refuse for this seat says why on its own row, rather than being taken and then
     // refused above the roles, in the role and in the footer at once (UX round 12-15).
     ...snapshot.runtimes.map(one => {
-      const refused = one.id === seat?.runtime ? null : unheldChoice(one, needs) ?? (checking.has(one.id) ? 'Checking…' : null)
+      const unknownJudge = optional && needs && ceilingUnknown(one)
+      const refused = unheldChoice(one, needs)
+        ?? (checking.has(one.id) ? 'Checking…' : unknownJudge ? 'Read-only access could not be verified.' : null)
       return { value: one.id, label: one.presentation.name, ...(refused ? { disabled: refused } : {}) }
     }),
     ...installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,

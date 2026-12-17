@@ -59,6 +59,8 @@ export interface FlowCanvasProps<Data extends FlowCanvasStep = FlowCanvasStep> {
   readonly tabStops?: boolean
   /** The ordered shape editor can arrange existing steps, but cannot change the graph. */
   readonly positionOnly?: boolean
+  /** Keep the attribution below the diagram in a dedicated strip. */
+  readonly attributionBelow?: boolean
   /** Posters keep the plan and attribution, without navigation tools or a minimap. */
   readonly showControls?: boolean
   readonly title?: ReactNode

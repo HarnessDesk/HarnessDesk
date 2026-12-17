@@ -909,6 +909,7 @@ test('a Goal left wrapping with a card its receipt lacks finishes on the next la
     await second.call('workspace/open', { path: work })
     const view = await second.call('goal/read', { goal }) as GoalView
     assert.equal(view.goal.state, 'wrapped')
+    assert.equal(view.board.intents.find(one => one.id === card.id)?.updatedAt, document.board.intents[0].updatedAt)
     const set = view.board.intents.find((one) => one.id === 2)
     assert.equal(set?.state, 'abandoned')
     assert.match(set?.note ?? '', /added while the Goal was wrapping/i)

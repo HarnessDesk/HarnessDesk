@@ -77,7 +77,8 @@ it('draws a card for each step, in the model\'s order, each saying what it is, i
   expect(steps[0]!.textContent).toContain('Write')
   expect(steps[0]!.textContent).toContain('Edit · asked, not enforced')
   expect(steps[1]!.textContent).toContain('pnpm verify')
-  expect(steps[5]!.textContent).toContain('merged · dropped')
+  expect(steps[5]!.textContent).toContain('Planned decision')
+  expect(steps[5]!.textContent).not.toContain('merged')
 })
 
 it('uses plain neutral canonical kind marks in one stable header slot', async () => {
@@ -574,7 +575,7 @@ it.each([500, 900])('reserves compact toolbar space for a configuration summary 
     const plan = Math.ceil(Math.min(...tops) + (Math.max(...tops) - Math.min(...tops)) * scale + cardHeight
       + layout.height - Math.max(...layout.nodes.map(node => node.box.y + node.box.h)))
     expect(plan).toBeLessThan(extent)
-    expect(drawing.style.height).toMatch(new RegExp(`^calc\\(clamp\\(${Math.ceil(plan * 0.8)}px, 100cqw \\* [0-9.]+, ${plan}px\\) \\+ var\\(--hd-space-8\\)\\)$`))
+    expect(drawing.style.height).toMatch(new RegExp(`^calc\\(clamp\\(${Math.ceil(plan * 0.8)}px, 100cqw \\* [0-9.]+, ${plan}px\\) \\+ var\\(--hd-space-8\\) \\+ var\\(--hd-space-8\\)\\)$`))
   }
   expect(container.querySelector('[aria-label="Center plan"]')).not.toBeNull()
 })
