@@ -153,6 +153,8 @@ const rig = (
     acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null),
     checkRuntime: vi.fn(async () => {}),
+    selectRuntime: vi.fn(async () => {}),
+    loadDraftOptions: vi.fn(async () => {}),
     // The front door the ready empty pane opens, once its own project (this
     // session's folder) is known — an empty catalogue is enough to mount it.
     openFrontDoor: vi.fn(),
