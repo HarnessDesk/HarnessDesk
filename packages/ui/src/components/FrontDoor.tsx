@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { DEFAULT_FLOW_BUDGET, runtimeId } from '@harnessdesk/protocol'
-import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, FlowPreviewSeat, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, FlowPreviewSeat, FlowSeat, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
-import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, Text, Textarea } from '../design'
+import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, SubRows, Text, Textarea } from '../design'
 import { ANSWER_FIRST, firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, shapeSummary, sharedAttemptRuntime, startingModel, varySharedAttempts } from '../lib/team-start'
 import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
@@ -13,7 +13,7 @@ import { workspaceFolderAt } from '../lib/chats'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
 import { absentFolder, folderWayBack, takeFolderWayBack, type AbsentFolder } from '../lib/folder-whereabouts'
 import { useSnapshot, useStore } from '../state/context'
-import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending } from './FlowStart'
+import { FlowPreviewReport, FlowStart, IndependentAnswers, previewAgentName, TeamPlanPending, TeamSeatControls } from './FlowStart'
 import { TriggerCreate } from './TriggerCreate'
 import { CaretIcon } from './Icons'
 
@@ -55,7 +55,7 @@ export interface FrontDoorProps {
 }
 
 type Chosen = { readonly kind: 'saved' | 'draft'; readonly id: string; readonly origin: FlowEntry['origin']; readonly name: string }
-type PlainAgentChoice = { readonly name: string; readonly project: string; readonly expected: AgentEntrySelection; readonly changed?: true }
+type PlainAgentChoice = { readonly name: string; readonly project: string; readonly expected: AgentEntrySelection; readonly seat?: FlowSeat; readonly changed?: true }
 const EMPTY_ROSTER: ReadonlyMap<string, AgentEntry> = new Map()
 /* Each project's check command as the host's first dry run last reported it, so a plan drawn before this
    open's dry run answers can already show the check step the form will hold. */
@@ -651,6 +651,15 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     setStartProblem(null)
     setPlainDryRun(false)
   }
+  const configurePlainAgent = (agent: AgentEntry, seat: FlowSeat | undefined): void => {
+    setSelectedAgents(previous => {
+      const choice = previous.get(agent.id)
+      if (!choice || choice.changed || choice.project !== root || !matchesAgentDefinition(agent, choice.expected)) return previous
+      return new Map(previous).set(agent.id, { ...choice, seat })
+    })
+    setStartProblem(null)
+    setPlainDryRun(false)
+  }
   const submitPlain = async (): Promise<void> => {
     if (startBlocked || selectionProblem || !plainValid || starting || openingProject || goal) return
     setStarting(true)
@@ -679,7 +688,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       for (const [agent, choice] of order) {
         if (done.has(agent)) continue
         try {
-          await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected, ...(agent === writer && card !== null ? { card } : {}) })
+          await store.seatGoal({ goal: team.goal.id, agent, expected: choice.expected,
+            ...(choice.seat ? { seats: [choice.seat] } : {}), ...(agent === writer && card !== null ? { card } : {}) })
           if (agent === writer) setCardGiven(true)
           done.add(agent)
           setSeated(new Set(done))
@@ -877,11 +887,17 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
               return <Row key={id} title={name} control={<Checkbox checked disabled aria-label={`Include ${name}`} />} />
             })}
             {plainAgents.map(agent => {
-              if (seated.has(agent.id)) return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked disabled aria-label={`Include ${agentName(agent)}`} />} />
+              const name = agentName(agent)
+              if (seated.has(agent.id)) return <Row key={agent.id} title={name} control={<Checkbox checked disabled aria-label={`Include ${name}`} />} />
               const choice = selectedAgents.get(agent.id)
               const checked = !!choice && !choice.changed && choice.project === root && matchesAgentDefinition(agent, choice.expected)
-              return <Row key={agent.id} title={agentName(agent)} control={<Checkbox checked={checked} disabled={starting || !agent.digest}
-                aria-label={`Include ${agentName(agent)}`} onCheckedChange={value => choosePlainAgent(agent, value === true)} />} />
+              return <Fragment key={agent.id}>
+                <Row title={name} control={<Checkbox checked={checked} disabled={starting || !agent.digest} aria-label={`Include ${name}`}
+                  onCheckedChange={value => choosePlainAgent(agent, value === true)} />} />
+                {checked && <SubRows label={`Seat setup for ${name}`}><Row layout="aligned-control" title="Seat setup"
+                  control={<TeamSeatControls manual label={name} root={root} seat={choice.seat} automaticName={null} disabled={starting}
+                    onChange={seat => configurePlainAgent(agent, seat)} />} /></SubRows>}
+              </Fragment>
             })}
           </Rows>
           {changedAgents.length > 0 && <Note tone="warn">Choose again for {changedAgents.map(([, choice]) => choice.name).join(', ')} or remove the selection.{' '}

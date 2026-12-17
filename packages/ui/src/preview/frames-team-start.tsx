@@ -63,9 +63,17 @@ export const teamStartStore = (): AppStore => {
   const base = previewStore({ theme: requestedTheme === 'light' || requestedTheme === 'dark' ? requestedTheme : 'system' })
   const mutable = base as unknown as { patch: (partial: Partial<AppSnapshot>) => void }
   const workspace = { ...base.getSnapshot().workspace!, path: TEAM_ROOT, checkoutRoot: TEAM_ROOT, name: 'storefront' }
-  const runtimes = [previewRuntime('codex', 'Runtime 1'), previewRuntime('claude-code', 'Runtime 2'), previewRuntime('windsurf', 'Runtime 3')].map(one => ({ ...one, ceilings: one.id === 'codex' || !new URLSearchParams(location.search).has('unheld-read') ? { read: { settings: [], how: 'Native guard' } } : {} }))
+  const params = new URLSearchParams(location.search)
+  const eligibility = params.get('race-entry') === 'eligibility'
+  const held = { settings: [], how: 'Native guard' }
+  const runtimes = [previewRuntime('codex', 'Runtime 1'), previewRuntime('claude-code', 'Runtime 2'), previewRuntime('windsurf', 'Runtime 3')].map((one, index) => ({
+    ...one,
+    ceilings: (eligibility && index === 2) || (params.has('unheld-read') && index !== 0) ? {} : { read: held, edit: held },
+  }))
   mutable.patch({ workspace, workspaces: [workspace], runtimes, accountsByRuntime: Object.fromEntries(['codex', 'claude-code', 'windsurf'].map(id => [id, { accounts: [{ kind: 'opaque', label: 'Signed in', anonymous: true }], signInMethods: [] }])), sessions: new Map(), history: [], historyIdentity: [], teams: new Map(), goals: new Map(), lanes: [] })
   return new Proxy(base, { get(target, key, receiver) {
+    if (key === 'agentCatalog' && eligibility) return async () => [{ key: 'runtime-4', name: 'Runtime 4', available: true, registered: false, requires: { found: true } }]
+    if (key === 'modelsFor' && params.has('manual-seat')) return async () => [{ id: 'compact', displayName: 'Compact model', supportsImages: false, reasoningLevels: [] }]
     if (key === 'flowCatalog') return async () => entries
     if (key === 'flowSource') return async (_root: string, id: string) => TEAM_START_SOURCES[id] ?? ''
     if (key === 'renderShape') return async (policy: FlowPolicy) => ({ source: JSON.stringify(policy), issues: [] })

@@ -2,7 +2,7 @@ import { flowModel, stepName } from './flow-model'
 import { flowOverlay, type FlowStepState } from './flow-overlay'
 import { teamRunStory } from './run-story'
 import { roundWords } from './team-run-facts'
-import { teamListRow, type TeamListInput, type TeamListRow, type TeamsPrefs } from './teams-list'
+import { teamListRow, teamNeedsSeat, type TeamListInput, type TeamListRow, type TeamsPrefs } from './teams-list'
 import { strandedWhy } from './stranded'
 
 export type TeamBoardColumn = 'needs-you' | 'working' | 'ready'
@@ -30,6 +30,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
  const execution=input.execution
  const end=execution?.end
  const stranded=input.stranded ?? []
+ const needsSeat=teamNeedsSeat(input.goal,input.team,input.execution)
  const fromRun=!request && !row.seats.some(seat=>seat.state==='needs-you') && story?.from==='run' && (story.state==='needs-you' || story.state==='stopped')
  const status=request?.kind==='approval'?'Approval requested':request?.kind==='question'?'Answer requested':request?.kind==='card'?'Task needs your decision'
   : row.seats.some(seat=>seat.state==='needs-you')?'Seat needs attention'
@@ -37,7 +38,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
    : fromRun && story?story.title
     : run?.needsYou && run.findingRun?.reason?'Review needs attention'
      : stranded.length?(stranded.length===1?`Nobody is working on #${stranded[0]!.card}`:`Nobody is working on ${stranded.length} tasks`)
-      : 'Needs your attention'
+      : needsSeat?'Needs a seat':'Needs your attention'
  // Each attention card says what it wants and what opening the Team is for; the
  // card shows its first sentence, so that sentence carries the ask.
  const attention=():string=>{

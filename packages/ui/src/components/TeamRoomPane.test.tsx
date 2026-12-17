@@ -655,6 +655,17 @@ const GOAL: GoalView = {
   activity: 'working', waitingOn: [], members: [], board: state, receipt: null, problem: null,
 } as unknown as GoalView
 
+it('offers to seat an agent from the Work view of an unstaffed manual Team', async () => {
+  const { store } = rig([], undefined, { members: [], intents: [state.intents[1]!] }, GOAL)
+  Object.assign(store, { agentsIn: vi.fn().mockResolvedValue([]), plansIn: vi.fn().mockResolvedValue([]) })
+  await render(store)
+  const work = container.querySelector('[data-slot="team-overview"]')!
+  expect(work.textContent).toContain('This Team needs a seat')
+  const seat = [...work.querySelectorAll('button')].find(one => one.textContent === 'Seat an agent')!
+  await act(async () => seat.click())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Seat an Agent in this Goal')
+})
+
 const FLOW_DOCUMENT = { format: 'agents' as const, flow: { version: 2 as const, name: 'Review', inputs: [], roles: [], rules: [], seed: { role: 'reviewer', title: 'Go' }, messaging: 'board-only' as const, wait: 240 } }
 
 it('keeps the full stalled reason on Run and routes the other destinations there', async () => {
