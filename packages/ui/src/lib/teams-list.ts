@@ -57,12 +57,18 @@ const firstTime = (values: readonly (number | null | undefined)[]): number | nul
  return known.length ? Math.min(...known) : null
 }
 
+export const teamNeedsSeat = (goal: GoalView | null | undefined, team: TeamState | null | undefined, execution: FlowExecution | null | undefined): boolean =>
+ goal?.goal.state === 'open' && goal.goal.origin?.kind === 'person' && !goal.reservation && !execution
+ && !goal.waitingOn?.length && !goal.problem && goal.members?.length === 0 && team?.members.length === 0
+ && team.intents.some(card => card.state === 'open')
+
 export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamListInput, prefs: TeamsPrefs = emptyPrefs): TeamListRow => {
  const seats = overview.seats
  const wrapped = goal?.goal.state === 'wrapped'
  const waiting = overview.needsYou[0]
  const blocked = seats.find(one => one.state === 'needs-you')
- const needs = !wrapped && (Boolean(waiting || blocked || overview.run?.needsYou) || goal?.activity === 'needs-you' || execution?.state === 'stalled' || (execution?.end?.kind === 'unrouted' && !endedOnPersonAnswer(execution)) || Boolean(execution?.keptAnswer))
+ const needsSeat = teamNeedsSeat(goal, team, execution)
+ const needs = !wrapped && (needsSeat || Boolean(waiting || blocked || overview.run?.needsYou) || goal?.activity === 'needs-you' || execution?.state === 'stalled' || (execution?.end?.kind === 'unrouted' && !endedOnPersonAnswer(execution)) || Boolean(execution?.keptAnswer))
  const unreadSeats = seats.filter(one => one.state === 'unread')
  const workingSeats = seats.filter(one => one.state === 'working')
  const unfinished = team.intents.some(card => card.state !== 'done' && card.state !== 'abandoned')
@@ -92,7 +98,7 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamL
   : story && execution && story.state === 'stopped' && endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}`.trim() : null
  const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? ended ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
   ? `Round ${(execution ? reviewRound(execution, null, round.round)?.now : null) ?? round.round}${round.role ? ` · ${stepName(round.role)}` : ''} · ${workingSeats.length} of ${seats.length} seats working` : null)
- const detail = rawDetail
+ const detail = rawDetail ?? (needsSeat ? 'Seat an agent' : null)
  // Usage refreshes and clock ticks do not unhide work. Identity, lifecycle and
  // observed attention do; these marks contain no transcript or command text.
  // A wrapped Team's review is left out: nothing on its row follows one, so the
