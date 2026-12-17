@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { rmdir } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   folderGoneOf,
   isBusy,
@@ -27,6 +27,7 @@ import {
 import { createChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
 import { projectRootsWith } from '../project-repositories.js'
+import { readKeptTranscriptFile } from '../kept-transcript.js'
 import { resumeSeatSession } from '../session-resume.js'
 import { OpenUnavailableError } from '../open-coordinator.js'
 import { laneEnvironmentFor } from '../goals/lane-environment.js'
@@ -325,12 +326,16 @@ export const sessionMethods = {
     const conversation = ctx.conversations.read(params)
     const active = conversation?.segments.at(-1)
     const historical = !!active && (active.runtime !== params.runtime || active.sessionId !== params.sessionId)
-    if (historical) {
+    // Removing an agent leaves the desk’s transcript readable, just like an
+    // earlier segment. Neither read should put the session back in the index.
+    const runtime = ctx.runtimes.get(params.runtime)
+    if (historical || !runtime) {
       const held = ctx.registry.get(params.runtime, params.sessionId)?.session
       const retained = held?.itemsLoaded ? held : await ctx.transcripts.recover(params.runtime, params.sessionId)
+        ?? (!runtime ? await readKeptTranscriptFile(join(ctx.state.directory, 'transcripts'), params.runtime, params.sessionId) : null)
       if (retained) return grantedSession(ctx.conversations.project(retained), ctx.grants.view)
     }
-    const runtime = ctx.runtimes.resolve(params)
+    if (!runtime) throw new Error('HarnessDesk has no saved messages for this conversation.')
     const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId))
     if (!historical) ctx.sessionIndex.reopen(session)
     // The pending mark describes this client view, not a new writable fact.
@@ -347,7 +352,8 @@ export const sessionMethods = {
 
   'session/resume': async (ctx, params) => {
     assertAbsoluteCwd(params.options)
-    const runtime = ctx.runtimes.resolve(params)
+    const runtime = ctx.runtimes.get(params.runtime)
+    if (!runtime) throw new Error('This agent was removed from HarnessDesk.')
     const coordinatedId = makeSessionId(params.sessionId)
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
       // Laid over what the reopen returns, here, so that one it shares with another caller is read as the host holds it now.

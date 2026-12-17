@@ -55,7 +55,7 @@ const laneContext = (supported: boolean) => {
     grants: { view: () => ({ grant: null, source: 'none', editable: true, pending: false, dims: {} }), carry: () => {}, hold: async () => {} },
     loadouts: { observe: () => {} },
     briefs: { readOnly: () => false },
-    runtimes: { resolve: () => runtime, ensureStarted },
+    runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted },
     laneEnvironment: {
       forCheckout: (cwd: string) => environmentForCheckout(cwd, [lane]),
       forSession: async (owner: string, conversation: string) => laneEnvironmentFor(runtime, environmentForSession(owner, conversation, [lane], [seat])),

@@ -423,7 +423,8 @@ test('a relocated agent source refreshes instead of claiming its record is gone'
   assert.equal(r.reads(), 2)
 })
 
-for (const storage of ['database', 'legacy'] as const) test(`a failed runtime opens its kept ${storage} transcript without starting`, async t => {
+for (const storage of ['database', 'legacy'] as const) for (const state of ['failed', 'removed'] as const)
+test(`a ${state} runtime opens its kept ${storage} transcript without starting`, async t => {
   const r = await rig(t, false)
   const kept: Session = { id: sessionId('kept'), runtime: r.runtime.info.id, cwd: '/work/storefront',
     createdAt: 1, updatedAt: 20, itemsLoaded: true, status: { type: 'idle' }, turns: [turn('kept-turn', 'First kept message')] }
@@ -439,9 +440,10 @@ for (const storage of ['database', 'legacy'] as const) test(`a failed runtime op
   r.runtime.health = () => ({ state: 'unavailable', reason: 'unreadable', message: 'The agent failed its version check.' })
   r.runtime.start = async () => { starts++; throw new Error('The agent failed its version check.') }
   r.runtime.readSession = async () => { throw new Error('Cannot read from the agent') }
+  if (state === 'removed') await r.host.unregister(kept.runtime)
   const recovered = await r.host.call('session/read', { runtime: kept.runtime, sessionId: kept.id })
   assert.deepEqual(recovered.turns, kept.turns)
-  assert.equal(recovered.deskCopy, true)
+  if (state === 'failed') assert.equal(recovered.deskCopy, true)
   assert.equal(starts, 0)
   if (storage === 'legacy') assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).turns, kept.turns)
 })

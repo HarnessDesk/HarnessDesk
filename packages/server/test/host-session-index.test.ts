@@ -477,6 +477,34 @@ test('a host rename rejects later agent titles and clears, including after a ref
   assert.equal((await host.call('session/index', {})).data[0]?.title, title)
 })
 
+test('a removed agent’s transcript opens from the desk, including after restart', async (t) => {
+  const root = tempDir('hd-removed-transcript-')
+  const makeHost = () => new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
+    builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
+  const host = makeHost()
+  const runtime = new FakeRuntime()
+  host.register(runtime)
+  await host.start()
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })
+  const at = { runtime: session.runtime, sessionId: session.id }
+  const live = runtime.sessions.get(String(session.id))!
+  await live.send([{ type: 'text', text: 'Check the layout' }])
+  live.finish()
+  await host.unregister(at.runtime)
+  try {
+    const read = await host.call('session/read', at)
+    assert.ok(read.turns.some(turn => turn.items.some(item => item.type === 'assistantMessage' && item.text === 'echo: Check the layout')))
+    await host.call('session/opened', at)
+    await assert.rejects(host.call('session/resume', at), /This agent was removed from HarnessDesk/)
+  } finally { await host.dispose() }
+  const reopened = makeHost()
+  t.after(() => reopened.dispose())
+  const read = await reopened.call('session/read', at)
+  assert.equal(read.itemsLoaded, true)
+  assert.ok(read.turns.some(turn => turn.items.some(item => item.type === 'assistantMessage' && item.text === 'echo: Check the layout')))
+  assert.deepEqual((await reopened.call('session/index', {})).data, [])
+})
+
 test('removed runtimes stay absent from later pages and a fresh host', async (t) => {
   const root = tempDir('hd-index-removed-')
   const options = { logger: silent, state: new StateStore(join(root, 'state.json')),

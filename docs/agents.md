@@ -18,7 +18,7 @@ description: Reads a change it did not write and reports every problem it finds,
 ceiling: read
 answers: [approve, request-changes]
 produces: [review]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You review a change somebody else wrote. …
@@ -162,7 +162,7 @@ On a review card, the five reviewer roles use the rules shown by
 a reason. Other decisions need a later review card from the same Agent, except
 for older findings the tool marks for a person.
 
-Each names runtimes, not models — `prefer: [claude-code, codex, cursor]` —
+Each names runtimes, not models — `prefer: [claude-code, codex, cursor, opencode]` —
 because a model name in a file that travels breaks the Agent on every machine
 that does not have that model; each machine says which model in its own seats
 (below). Their files are in `packages/server/agents/`, starting with

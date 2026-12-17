@@ -171,6 +171,33 @@ const FirstMessageStarting = ({ text, attached = [] }: FirstSend) => (
   </Page>
 )
 
+const RemovedAgentNotice = ({ session, linked, onOpenRuntimes }: {
+  session: Session
+  linked: boolean
+  onOpenRuntimes: () => void
+}) => {
+  const store = useStore()
+  const { runtimes } = useSnapshot()
+  const installed = useInstalledAgents(store, runtimes)
+  const offer = installed.offers.find(entry => entry.key === session.runtime)
+  const subject = offer?.name ?? installed.nameOf(session.runtime) ?? (linked ? 'The current agent' : 'This agent')
+  const addBack = async () => {
+    if (!offer) return
+    const runtime = await installed.add(offer.key)
+    // Registration may finish after the person has moved to a different pane.
+    if (runtime === session.runtime) await store.openSession(session.id, { runtime, reveal: false })
+  }
+  return (
+    <Banner actions={offer ? (
+      <Button size="sm" disabled={installed.busy !== null} onClick={() => void addBack()}>
+        {installed.busy ? 'Adding…' : `Add ${offer.name} back`}
+      </Button>
+    ) : <Button size="sm" onClick={onOpenRuntimes}>Settings › Runtimes</Button>}>
+      {subject} was removed from HarnessDesk. Add it back to continue this conversation.
+    </Banner>
+  )
+}
+
 const ConversationEmpty = ({
   height,
   onSignIn,
@@ -195,17 +222,7 @@ const ConversationEmpty = ({
      draft's sentence in the wrong pane. */
   const session = useActiveSession()
   const key = useSessionKey()
-  const sessionRuntime = session
-    ? snapshot.runtimes.find((entry) => entry.id === session.runtime)
-    : undefined
-  const sessionHealth = session
-    ? snapshot.healthByRuntime[session.runtime] ?? (session.runtime === snapshot.activeRuntime ? snapshot.health : null)
-    : null
-  const unavailableSessionMessage = session && !sessionRuntime
-    ? "This conversation can't be read because its runtime isn't installed. Add it in Settings, then reopen this conversation."
-    : sessionHealth?.state === 'unavailable'
-      ? `${sessionHealth.message}${sessionHealth.remediation ? ` ${sessionHealth.remediation}` : ' Check the runtime in Settings, then reopen this conversation.'}`
-      : null
+  const unavailableSessionMessage = sessionUnavailable(snapshot, session)
   const folderPath = session?.cwd || snapshot.workspace?.path || null
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? null : null
   const [startingTeam, setStartingTeam] = useState(false)
@@ -578,17 +595,12 @@ export const Conversation = ({
   const [creatingBranchRoot, setCreatingBranchRoot] = useState<string | null>(null)
   const loading = key ? loadingSessions.has(key) : false
   const sessionRuntime = session ? runtimes.find((entry) => entry.id === session.runtime) : undefined
-  const sessionHealth = session
-    ? healthByRuntime[session.runtime] ?? (session.runtime === activeRuntime ? health : null)
+  const unavailableSessionMessage = sessionUnavailable(snapshot, session)
+  // Removed, or present but unable to run: either way the composer cannot send.
+  const sessionCannotRun = Boolean(unavailableSessionMessage)
+  const removed = session && !sessionRuntime
+    ? <RemovedAgentNotice session={session} linked={Boolean(lineage)} onOpenRuntimes={onOpenRuntimes} />
     : null
-  const sessionCannotRun = Boolean(session && (!sessionRuntime || sessionHealth?.state === 'unavailable'))
-  const unavailableSessionMessage = session && !sessionRuntime
-    ? lineage
-      ? 'The current agent isn’t installed. Add it in Settings to continue this conversation.'
-      : "This conversation can't be read because its runtime isn't installed. Add it in Settings, then reopen this conversation."
-    : sessionHealth?.state === 'unavailable'
-      ? `${sessionHealth.message}${sessionHealth.remediation ? ` ${sessionHealth.remediation}` : ' Check the runtime in Settings, then reopen this conversation.'}`
-      : null
   // A directory recreated at the same path has its own availability.
   const folderRow = session && sessionFolderRecord(snapshot, session)
   const folderGone = folderRow && missingSessionFolder(folderRow, snapshot)
@@ -596,9 +608,9 @@ export const Conversation = ({
   const items = useMemo(() => (session ? allItems(session) : []), [session])
   const hasRealTurn = session?.turns.some(turn => !isNoticeTurn(turn)) ?? false
   const emptyHeight = !hasRealTurn && items.length > 0 ? 'content' : 'pane'
-  const emptyState = session && sessionCannotRun && unavailableSessionMessage && items.length === 0 ? (
+  const emptyState = session && unavailableSessionMessage && items.length === 0 ? (
     <ConversationEmptyState height={emptyHeight}>
-      <EmptyBody>{unavailableSessionMessage}</EmptyBody>
+      {removed ?? <EmptyBody>{unavailableSessionMessage}</EmptyBody>}
     </ConversationEmptyState>
   ) : session && session.itemsLoaded && session.updatedAt > session.createdAt ? (
     <ConversationEmptyState height={emptyHeight}>
@@ -885,10 +897,10 @@ export const Conversation = ({
             data-following-end={pinned ? '' : undefined}
           >
             {session.worktreeWarning && <ReadingMeasure><Banner tone="neutral" compact>{session.worktreeWarning}</Banner></ReadingMeasure>}
-            {!hasRealTurn && !lineage && emptyState}
+            {!hasRealTurn && !lineage && !removed && emptyState}
             <div ref={transcriptContent} data-transcript-content><Page key={key} width="reading" gutter="none">
             {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
-            {session.deskCopy && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
+            {session.deskCopy && !removed && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
             {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
             {session.turns.map((turn, turnIndex) => {
               // The prompt, the work folded under how long it took, the
@@ -991,6 +1003,8 @@ export const Conversation = ({
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
           <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />} />
+        ) : removed ? (
+          (items.length > 0 || lineage) && <ConversationComposerFrame replacement={removed} />
         ) : session?.continueFromCopy && key ? (
           <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
         ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
