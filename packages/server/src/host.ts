@@ -7103,14 +7103,15 @@ export class Host {
       ...document.board,
       intents: document.board.intents.map((intent) => {
         const resolution = resolutions.get(intent.id) ?? unreviewed
+        const state = resolution.resolution === 'finished' ? 'done' as const : 'abandoned' as const
         return {
           ...intent,
-          state: resolution.resolution === 'finished' ? 'done' as const : 'abandoned' as const,
+          state,
           claim: null,
           blockedBy: null,
           blockedReason: null,
           ...(resolution.reason?.trim() ? { note: resolution.reason.trim() } : {}),
-          updatedAt: at,
+          updatedAt: intent.state === state ? intent.updatedAt : at,
         }
       }),
     }
@@ -10652,10 +10653,10 @@ export class Host {
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
   readonly browserAccess: BrowserAccess = {
-    admit: async ({ kind, url, method }, identity, signal) => {
+    admit: async ({ kind, url, method, expression }, identity, signal) => {
       const caller = this.#browserCaller(identity)
       if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
-      await this.#browserSites.admit(caller, kind, url, signal, method)
+      await this.#browserSites.admit(caller, kind, url, signal, method, expression)
     },
     handoff: async (reason, identity, signal) => {
       const caller = this.#browserCaller(identity)

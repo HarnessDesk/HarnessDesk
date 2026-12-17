@@ -221,7 +221,8 @@ describe('the overlay, as source', () => {
       const accept = field.parentElement!.querySelector('button')!
       expect(accept.textContent).toBe('Add comment')
       expect(accept.title).toContain('Enter')
-      expect(field.style.maxHeight).toBe('96px')
+      expect(field.style.overflowY).toBe('hidden')
+      expect(field.parentElement!.style.colorScheme).toBe('light')
       // Shift+Enter is a new line, not a save.
       field.value = 'The helper text wraps badly.'
       const shifted = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })

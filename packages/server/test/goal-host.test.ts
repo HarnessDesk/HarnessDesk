@@ -150,7 +150,13 @@ test('wrapped Seats retain conversations and refuse send, steer, queued sends, r
     await wrapping
   }
   assert.ok(receipt, 'the settled Team must wrap')
-  await t.test('receipt retains the conversation', () => assert.deepEqual(receipt.members?.find(one => one.seat === assigned.id), { seat: assigned.id, agent: assigned.agent?.name ?? null, seatLabel: assigned.seatLabel, session: pointer }))
+  await t.test('receipt retains the conversation, its name and its model', () => {
+    const { name, model, ...member } = receipt.members?.find(one => one.seat === assigned.id) ?? { seat: undefined }
+    assert.deepEqual(member, { seat: assigned.id, agent: assigned.agent?.name ?? null, seatLabel: assigned.seatLabel, session: pointer })
+    // A wrapped Team's record names each Seat as the board did, and the model it ran on, rather than "Recorded".
+    assert.ok(typeof name === 'string' && name.trim().length > 0, 'the receipt names the Seat')
+    assert.equal(model, assigned.seat.model ?? null)
+  })
   for (const method of ['turn/send', 'turn/steer', 'turn/queue', 'turn/queue/flush'] as const) {
     await t.test(method, async () => assert.rejects(client.call(method, { ...pointer, input }), /This Team is wrapped/, method))
   }
@@ -909,6 +915,7 @@ test('a Goal left wrapping with a card its receipt lacks finishes on the next la
     await second.call('workspace/open', { path: work })
     const view = await second.call('goal/read', { goal }) as GoalView
     assert.equal(view.goal.state, 'wrapped')
+    assert.equal(view.board.intents.find(one => one.id === card.id)?.updatedAt, document.board.intents[0].updatedAt)
     const set = view.board.intents.find((one) => one.id === 2)
     assert.equal(set?.state, 'abandoned')
     assert.match(set?.note ?? '', /added while the Goal was wrapping/i)

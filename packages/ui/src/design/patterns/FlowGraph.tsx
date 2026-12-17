@@ -44,7 +44,8 @@ const activityOf = (run: FlowStepRun | undefined, doing: FlowGraphProps['doing']
   return { text: lines.join(' · '), object: [...new Set(objects)].join(' · ') }
 }
 const lineOf = (step: FlowStep, run: FlowStepRun | undefined, object: string): string =>
-  run?.state === 'working' ? object || ROLE_KIND_WORDS[step.kind] : run?.state === 'stopped' || run?.state === 'stopping' ? statusOf(run) : words(run?.line ?? step.line)
+  step.kind === 'person' && (!run || run.state === 'future') ? 'Planned decision'
+    : run?.state === 'working' ? object || ROLE_KIND_WORDS[step.kind] : run?.state === 'stopped' || run?.state === 'stopping' ? statusOf(run) : words(run?.line ?? step.line)
 
 /** A working Agent shows an activity object; otherwise its line keeps the command or ceiling title. */
 const titleOf = (step: FlowStep, run: FlowStepRun | undefined, object: string): string =>
@@ -108,7 +109,8 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
   const below = layout.height - Math.max(...layout.nodes.map(node => node.box.y + node.box.h))
   const planHeight = Math.ceil(topRow + (lastRow - topRow) * yScale + cardHeight + below)
   const planWidth = layout.width * xScale + FLOW_MARGIN
-  const summaryHeight = `calc(clamp(${Math.ceil(planHeight * (stepContent ? 0.8 : 0.5))}px, 100cqw * ${(planHeight / planWidth).toFixed(4)}, ${Math.min(planHeight, extent)}px)${controlsSpace})`
+  const creditSpace = listPlacement === 'summary' ? ' + var(--hd-space-8)' : ''
+  const summaryHeight = `calc(clamp(${Math.ceil(planHeight * (stepContent ? 0.8 : 0.5))}px, 100cqw * ${(planHeight / planWidth).toFixed(4)}, ${Math.min(planHeight, extent)}px)${controlsSpace}${creditSpace})`
   const nodes = layout.nodes.map(node => {
     const step = stepsById.get(node.id)!
     const run = overlay?.steps.get(node.id), selected = selectedStep === node.id, activity = activities.get(node.id)!
@@ -176,9 +178,9 @@ export const FlowGraph = ({ model, overlay, selectedStep, onSelectStep, stepCont
     <div ref={ref} data-slot="flow-graph" style={{ containerType: 'inline-size', marginInlineEnd: 'min(var(--frame-rail-cover, 0px), 50%)' }} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       <div data-slot="flow-drawing" className="min-h-0 flex-1" style={listPlacement === 'inline' ? { height: 360, flex: 'none' } : listDocked ? undefined : narrow ? {
         minHeight: readingHeight,
-        height: `calc(100cqw * ${(layout.height * yScale + FLOW_MARGIN) / (layout.width * xScale + FLOW_MARGIN)}${controlsSpace})`, flex: 'none',
+        height: `calc(100cqw * ${(layout.height * yScale + FLOW_MARGIN) / (layout.width * xScale + FLOW_MARGIN)}${controlsSpace}${creditSpace})`, flex: 'none',
       } : listPlacement === 'summary' ? { height: summaryHeight, flex: 'none' } : { height: readingHeight, flex: 'none' }}>
-        <FlowCanvas nodes={nodes} edges={edges} minZoom={stepContent ? 0.8 : undefined} readOnly title={title} actions={actions} showControls={showControls} inert={inert} tabStops={tabStops} NodeComponent={RunStep}
+        <FlowCanvas nodes={nodes} edges={edges} minZoom={stepContent ? 0.8 : undefined} readOnly attributionBelow={listPlacement === 'summary'} title={title} actions={actions} showControls={showControls} inert={inert} tabStops={tabStops} NodeComponent={RunStep}
           onEdgesChange={changes => {
             const selection = changes.find(change => change.type === 'select' && change.selected)
             const edge = selection && layout.edges.find(edge => edge.id === selection.id)

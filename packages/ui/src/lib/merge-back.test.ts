@@ -16,12 +16,12 @@ describe('mergeBackView', () => {
   it('offers to bring the base in first only when it has moved', () => {
     expect(mergeBackView(STATE)?.choices.map((choice) => choice.id)).toEqual(['merge', 'later'])
     const behind = mergeBackView({ ...STATE, behind: 3 })
-    expect(behind?.detail).toBe('main has 3 new commits since this branch started')
+    expect(behind?.detail).toContain('main has 3 new commits since this branch started.')
     expect(behind?.choices.map((choice) => choice.id)).toEqual(['merge', 'bring', 'later'])
   })
 
   it('asks for a commit before a merge, and for an abort while one is underway', () => {
-    expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: '2 files not committed' })
+    expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: expect.stringContaining('2 files not committed. To use this worktree in a new conversation') })
     const resolved = mergeBackView({ ...STATE, merging: true })
     expect(resolved?.detail).toBe('Conflicts resolved, not committed')
     expect(mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed')

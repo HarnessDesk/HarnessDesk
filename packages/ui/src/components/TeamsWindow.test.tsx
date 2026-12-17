@@ -112,10 +112,13 @@ it('searches all columns and filters by the projects actually held on the desk',
 })
 it('starts a New Team in the project the board is filtered to',async()=>{
  const {teamsPageStore}=await import('../preview/teams-page-fixture')
- const onNew=vi.fn()
- await act(async()=>root.render(<StoreProvider store={teamsPageStore()}><PageScope><TestPage onNew={onNew}/></PageScope></StoreProvider>))
- await act(async()=>button('New Team').click())
- expect(onNew).toHaveBeenLastCalledWith(undefined)
+ const onNew=vi.fn(), onChooseFolder=vi.fn()
+ const fixture=teamsPageStore()
+ Object.assign(fixture.getSnapshot(),{workspace:null})
+ await act(async()=>root.render(<StoreProvider store={fixture}><PageScope><TestPage onNew={onNew} onChooseFolder={onChooseFolder}/></PageScope></StoreProvider>))
+ expect(container.textContent).toContain('Choose a project folder to start a Team.')
+ await act(async()=>button('Choose folder…').click())
+ expect(onChooseFolder).toHaveBeenCalledOnce()
  await act(async()=>container.querySelector<HTMLButtonElement>('button[title="Filter Teams by project"]')!.click())
  const billing=[...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(el=>el.textContent?.includes('billing'))!
  await act(async()=>billing.click())

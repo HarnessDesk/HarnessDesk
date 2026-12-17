@@ -8,6 +8,7 @@ import {
   runtimeId,
   type BoardEvidence,
   type FindingRunView,
+  type FlowExecution,
   type GoalView,
   type RuntimeInfo,
   type Session,
@@ -592,13 +593,22 @@ it('opens the holder’s card from its name as well as its face', async () => {
     (one) => one.textContent === 'Gemini',
   )
   if (!name) throw new Error('no holder name to rest on')
-  act(() => {
+  const enter = () => {
     name.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
     name.closest('[data-slot="hover-card-trigger"]')?.dispatchEvent(new MouseEvent('mouseenter'))
-  })
+  }
   act(() => {
-    vi.advanceTimersByTime(1000)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    enter()
   })
+  act(() => vi.advanceTimersByTime(1000))
+  expect(document.querySelector('[data-popup-kind="info-card"]')).toBeNull()
+  act(() => {
+    name.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))
+    name.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', movementX: 4 }))
+    enter()
+  })
+  act(() => vi.advanceTimersByTime(1000))
   expect(document.querySelector('[data-popup-kind="info-card"]')?.textContent).toContain('API migration')
   vi.useRealTimers()
 })
@@ -954,6 +964,36 @@ it('displays the card role when the flow run is stalled (#557)', async () => {
   const items = await menuItems(1)
   const labels = items.map((one) => one.textContent?.trim())
   expect(labels).toContain('Answer approve')
+})
+
+it.each(['competitor', 'writer'])('shows the recorded race lanes for %s cards and list rows', async (role) => {
+  const run = 'run-race'
+  const title = 'Compare the retry checks on a failing request. '.repeat(8).trim()
+  const cards = [4, 2].map((id, index) => intent({ id, role, title, state: 'done', dispatch: `${run}:1:${index}` }))
+  const execution: Pick<FlowExecution, 'id' | 'goal' | 'document' | 'rounds' | 'state' | 'operations'> = {
+    id: run, goal: ROOM, state: 'settled', operations: [],
+    document: { format: 'agents', flow: {
+      version: 2, name: 'Comparison', inputs: [], messaging: 'board-only', wait: 1,
+      layout: { race: role }, seed: { role, title: '{{task}}' }, rules: [],
+      roles: [{ id: role, kind: 'agent', uses: ['writer'], seats: [], count: 2, isolate: true, grant: 'edit', independentOf: [] }],
+    } },
+    rounds: [{ n: 1, role, cards: [4, 2], seats: ['seat-1', 'seat-2', 'replacement-seat'], evidence: [], state: 'closed', cause: 'seed' }],
+  }
+  const { store } = rig(cards, {}, observed([], []))
+  const snapshot = { ...store.getSnapshot(), flowExecutions: new Map([[run, execution]]) }
+  await render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
+  for (const [id, label] of [[4, 'Attempt A'], [2, 'Attempt B']] as const) {
+    const card = container.querySelector(`[data-slot="board-card"][data-task-target="${id}"]`)
+    expect(card?.querySelector('h4')?.textContent).toBe(`#${id} ${label}`)
+    expect(card?.querySelector('[data-slot="board-card-note"]')?.textContent).toBe(title)
+  }
+
+  await chooseBoardView('List')
+  for (const [id, label] of [[4, 'Attempt A'], [2, 'Attempt B']] as const) {
+    const task = container.querySelector(`tr[data-job="${id}"] td`)
+    expect(task?.querySelector('[data-role="row"]')?.textContent).toBe(label)
+    expect(task?.textContent).toContain(title)
+  }
 })
 
 it('a person review step offers the attempt picker instead of a direct outcome', async () => {

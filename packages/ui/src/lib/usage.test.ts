@@ -729,7 +729,7 @@ describe('formatting', () => {
 
   it('spends cents only where they carry information', () => {
     expect(formatMoney(2.92)).toBe('$2.92')
-    expect(formatMoney(373.01)).toBe('$373')
+    expect(formatMoney(373.01)).toBe('$373.01')
     expect(formatMoney(0)).toBe('$0')
   })
 

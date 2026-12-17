@@ -1840,6 +1840,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     independent: optional(confirmedRoles),
   }),
   'flow/start-goal': withWorkspaceFolder(goalShape({
+    returnAfterCreate: optional(isBoolean),
     seats: optional(flowSeatOverrides),
     attended: optional(isBoolean),
     root: isString,

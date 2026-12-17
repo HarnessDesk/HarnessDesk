@@ -1,6 +1,6 @@
 import {
   AccountMark, Button, Chip, EmptyState, Face, AvatarStack, IconTile, KeyValue, KeyValueRow, ListRow, ListRows,
-  Row, RowButton, RowChoice, RowValue, Rows, SectionHead, Switch,
+  Row, RowAction, RowButton, RowChoice, RowValue, Rows, SectionHead, Switch,
   Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow,
 } from '..'
 import { AgentIcon, FolderIcon, ShieldAlertIcon } from '../../components/Icons'
@@ -46,7 +46,7 @@ export const TablesFamily = () => (
         <SectionHead name="Settings rows · 4" />
         <Rows data-catalog-size={density}>
           <Row kind="record" face={<AccountMark size="row" data-tint="blue">JD</AccountMark>} title="Jane Doe" desc="dev@example.com" truncateDesc />
-          <Row mark={<FolderIcon />} title="Working folder" desc={SENTENCE} control={<Button size="sm" variant="outline">Choose…</Button>} />
+          <Row mark={<FolderIcon />} title="Working folder" desc={SENTENCE} control={<RowAction>Choose…</RowAction>} />
           <RowButton title="Library" desc="3 shared skills" onClick={() => {}} action={<Button size="sm" variant="outline">Manage</Button>} />
           <Row title="Start automatically" control={<Switch aria-label={`Start automatically (${density})`} defaultChecked />} />
         </Rows>

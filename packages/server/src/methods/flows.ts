@@ -311,6 +311,7 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     root,
     ...(params.expectedFolder ? { expectedFolder: params.expectedFolder } : {}),
     sentence: params.sentence,
+    ...(params.returnAfterCreate && bound && !redeemed.lead && !bound.goal && !params.continues ? { returnAfterCreate: true } : {}),
     source: params.source,
     sourcePath: null,
     compiled: redeemed.compiled,

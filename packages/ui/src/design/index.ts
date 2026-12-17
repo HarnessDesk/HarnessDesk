@@ -71,6 +71,7 @@ export {
   SectionHead,
   Rows,
   Row,
+  RowAction,
   RowButton,
   RowChoice,
   Clipped,

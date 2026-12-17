@@ -2702,7 +2702,7 @@ export interface HostMethods {
     result: FlowPreview
   }
   /** Starts a new Goal from a frozen, previewed flow. The only v2 call that spends anything. */
-  'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding }; result: FlowExecution }
+  'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding; readonly returnAfterCreate?: boolean }; result: FlowExecution }
   /** One run's current execution state. */
   'flow/execution': { params: { readonly run: string }; result: FlowExecution }
   /** Stops one run as the person. An already ended run is returned unchanged. */

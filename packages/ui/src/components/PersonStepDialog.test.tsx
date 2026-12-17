@@ -14,13 +14,14 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
     roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true } : one),
   } } }
-  const intent = input.cards.find(one => one.id === 6)!
+  const sourceIntent = input.cards.find(one => one.id === 6)!
+  const intent = title ? { ...sourceIntent, title } : sourceIntent
   // Attempts that answered in words: each left its answer on its card and committed nothing, so both are main's tip.
   const cards = answered ? input.cards.map(one => one.id === 1 || one.id === 2 ? { ...one, handoff: `Recommendation ${one.id}: pause on Escape.` } : one) : input.cards
   const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
@@ -38,12 +39,30 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
     throw new Error(method)
   })
   const decideFlowReview = vi.fn(async () => execution), onClose = vi.fn()
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowReviewCandidates: vi.fn(async () => [...candidates].reverse()),
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowReviewCandidates: vi.fn(async () => { await holdCandidates; return [...candidates].reverse() }),
     decideFlowReview, teamIntent: vi.fn(), transport: { request }, notice: vi.fn(), openDetailsTab: vi.fn() } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode="review" onClose={onClose} /></StoreProvider>))
   const choose = async () => { await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.includes('Attempt B'))!.click()) }
   return { choose, decideFlowReview, onClose, request, store }
 }
+
+it('holds the answer choices until it can name the verified destination', async () => {
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const refs = { ...REFS, branch: 'lane-2', branches: [{ name: 'main', sha: REFS.headSha }] }
+  const r = await rig(undefined, ['merged', 'dropped'], false, refs, false, false, held)
+  expect(document.body.textContent).toContain('Loading attempts…')
+  expect(document.body.textContent).not.toContain('into lane-2')
+  expect(document.querySelector('[aria-label="Answer"]')).toBeNull()
+  await act(async () => release())
+  await r.choose()
+  expect(document.body.textContent).toContain('Merges Attempt B into main')
+})
+
+it.each(['Approve publishing the reviewed change', 'Merge the reviewed change into another branch'])('names the local decision without an unverified branch (%s)', async title => {
+  await rig(undefined, 'merged', false, REFS, false, false, undefined, title)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Merge the reviewed change')
+})
 
 it('shows a person the bound PR head and destination tip before a decision', async () => {
   const r = await rig(undefined, 'picked', true)
@@ -289,6 +308,18 @@ const reopen = async (r: Awaited<ReturnType<typeof rig>>, candidates: ReviewCand
   const execution = [...r.store.getSnapshot().flowExecutions.values()][0]!
   await act(async () => root.render(<StoreProvider store={r.store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode="review" onClose={r.onClose} /></StoreProvider>))
 }
+
+it('restores a dismissed attempt only when its revision is still offered', async () => {
+  const r = await rig()
+  await r.choose()
+  await act(async () => button('Cancel').click())
+  const remembered = { id: 'new-token', card: 2, at: SHAPE_REV[1]!, branch: 'lane-2', evidence: [] }
+  const selected = () => document.querySelector('[aria-label="Attempts"] [aria-checked="true"]')?.textContent
+  await reopen(r, [remembered], async () => {})
+  expect(selected()).toContain('Attempt B')
+  await reopen(r, [{ ...remembered, at: SHAPE_REV[0]! }], async () => {})
+  expect(selected()).toBeUndefined()
+})
 
 it('offers another review only for an attempt whose branch moved after its approval', async () => {
   const r = await rig()

@@ -20,7 +20,7 @@ const doc = (id: string): AuthoringDocument => ({ target: { kind: 'flow', root: 
 const setup = (readAuthoring = vi.fn(async () => doc('review'))) => {
   const snapshot = emptySnapshot()
   const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, readAuthoring, openGoal: vi.fn() } as unknown as AppStore
-  const render = async (id: string | null, active = true, start?: FlowPageStart) => act(async () => root.render(<StoreProvider store={store}><DestinationPageScope owner="flows" active={active}><FlowPage root="/repo" id={id} start={start} onBack={vi.fn()} /></DestinationPageScope></StoreProvider>))
+  const render = async (id: string | null, active = true, start?: FlowPageStart, name?: string) => act(async () => root.render(<StoreProvider store={store}><DestinationPageScope owner="flows" active={active}><FlowPage root="/repo" id={id} start={start} name={name} onBack={vi.fn()} /></DestinationPageScope></StoreProvider>))
   return { render, readAuthoring }
 }
 it('waits for its destination to be active before reading a catalogue file', async () => {
@@ -31,6 +31,13 @@ it('waits for its destination to be active before reading a catalogue file', asy
   expect(readAuthoring).toHaveBeenCalledWith({ kind: 'flow', root: '/repo', id: 'review', origin: 'project' })
   expect(container.querySelector('[data-editor="page"]')?.textContent).toContain('review source')
 })
+it('names the Flow while waiting for its saved document', async () => {
+  const { render } = setup(vi.fn(() => new Promise<AuthoringDocument>(() => {})))
+  await render('review', true, undefined, 'Review a change')
+  expect(container.querySelector('[role="status"]')?.textContent).toBe('Reading Review a change…')
+  expect(container.querySelector('[data-editor]')).toBeNull()
+})
+
 it('a blank Flow starts the shared New Team dialog with the current source and hides it while away', async () => {
   const { render, readAuthoring } = setup()
   await render(null)

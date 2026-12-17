@@ -171,8 +171,8 @@ test('a hidden tool can regain keyboard focus and its shell survives closing the
   await page.keyboard.press('ArrowRight')
   await expect(strip.getByRole('tab', { name: 'Details', selected: true })).toBeFocused()
   for (let i = 0; i < others.length + 1; i++) await page.getByRole('button', { name: 'Close selected tab' }).click()
-  await expect(page.getByText('No open tabs', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Open Terminal' }).click()
+  await expect(page.locator('[data-slot="fixed-shell"]')).toHaveAttribute('data-right-open', 'false')
+  await page.locator('[data-work-tool="terminal"]:visible').click()
   await expect(page.getByRole('tablist', { name: 'Terminal shells' }).getByRole('tab', { selected: true })).toHaveText(shell)
 })
 

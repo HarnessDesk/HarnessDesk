@@ -540,7 +540,13 @@ const WorktreeDialogs = ({ which, onClose }: { which: 'remove' | 'bring back'; o
   const dialogStore = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
-    transport: { request: async () => DIALOG_CHANGES },
+    transport: { request: async () => {
+      if (which !== 'remove' || !new URLSearchParams(location.search).has('dirty-check')) return DIALOG_CHANGES
+      await new Promise<void>(resolve => {
+        window.addEventListener('preview:worktree-checked', () => resolve(), { once: true })
+      })
+      return { ...DIALOG_CHANGES, modified: 8, files: Array.from({ length: 8 }, (_, index) => `src/file-${index + 1}.ts`) }
+    } },
     removeWorktree: async () => false,
     bringWorktreeHome: async () => null,
   } as unknown as AppStore

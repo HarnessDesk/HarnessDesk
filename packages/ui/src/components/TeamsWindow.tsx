@@ -92,6 +92,7 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
  const [search,setSearch]=useState('')
  // A board filtered to one project starts its new Team there, not in the open one.
  const create=useCallback(()=>onNew(project||undefined),[onNew,project])
+ const canCreate=Boolean(project||snapshot.workspace)
  const inputs=useMemo(()=>teamsInput(snapshot),[snapshot])
  const marks=useMemo(()=>new Map(inputs.map(input=>{
   const seats=teamSeats(input.goal,input.team,input.execution).filter(hasConversation)
@@ -158,7 +159,7 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
  const refresh=()=>{void store.loadGoals().catch(()=>undefined)}
  return <MinuteClock><Page width="wide" fill>
   <DestinationBar place="Teams" more={close=><MenuItem icon={<ResetIcon/>} label="Refresh Teams" onSelect={()=>{refresh();close()}}/>}/>
-  <TeamsBoardToolbar create={create} disabled={!snapshot.workspace} project={project} projects={projects} changeProject={setProject} search={search} changeSearch={setSearch}/>
+  <TeamsBoardToolbar create={create} disabled={!canCreate} chooseFolder={items.length>0?onChooseFolder:undefined} project={project} projects={projects} changeProject={setProject} search={search} changeSearch={setSearch}/>
   {problem !== null && <Banner tone="warning" title={items.length?'Teams could not be refreshed':'Could not load Teams'}
    actions={<Button variant="secondary" onClick={refresh}>Retry</Button>}>{words(problem)}</Banner>}
   {items.length===0 && problem===null && snapshot.goalList.status==='loading' && <Note role="status">Loading Teams…</Note>}
@@ -174,6 +175,7 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
     : <Button variant="outline" onClick={onChooseFolder}>Choose folder…</Button>}
   </EmptyState>}
   {items.length>0 && <>
+   {!canCreate && <Note>Choose a project folder to start a Team.</Note>}
    {matching.length===0 && <Text role="meta">No Teams match this search and project.</Text>}
    <TeamsBoard>
     <TeamsBoardColumn label="Needs you" tone="warning" count={columns['needs-you'].length}>{columns['needs-you'].map(card)}</TeamsBoardColumn>

@@ -23,6 +23,7 @@ import { brandForRuntime } from '../lib/brands'
 import { namedGoalRun } from '../lib/goal-run'
 import { shortSha } from '../lib/git-refs'
 import { stepWords } from '../lib/run-timeline'
+import { raceRoleId } from '../lib/flows'
 import { readinessOfRuntime } from '../lib/readiness'
 import { strandedAgent, strandedCause, strandedSentence, strandedTag } from '../lib/stranded'
 import type { AppSnapshot } from '../state/store'
@@ -465,6 +466,21 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
     () => [...snapshot.flowExecutions.values()].filter((one) => one.goal === room),
     [snapshot.flowExecutions, room],
   )
+  const attempts = useMemo(() => {
+    const labels = new Map<number, string>()
+    for (const execution of executions) {
+      if (execution.document.format !== 'agents') continue
+      const policy = execution.document.flow
+      const race = raceRoleId(policy)
+      if (!policy.roles.some(role => role.id === race && role.kind === 'agent')) continue
+      for (const round of execution.rounds) {
+        if (round.role !== race || round.cards.length < 2) continue
+        // The server records cards in lane order and keeps that order when a Seat is replaced.
+        round.cards.forEach((card, index) => labels.set(card, `Attempt ${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index + 1}`))
+      }
+    }
+    return labels
+  }, [executions])
   const placed = useMemo(() => {
     const out = new Map<number, Placement>()
     for (const intent of intents) {
@@ -662,7 +678,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
                 outcome, ...intent.files,
                 ...(evidence?.cards.find(one => one.card === intent.id)?.facts.flatMap(one => one.record.fact.kind === 'pr' ? [`#${one.record.fact.number}`] : []) ?? [])]
             }} renderRow={(intent, columns) => (
-            <IntentCard key={intent.id} listGrouped={layout.compact} listColumns={columns} intent={intent} room={room}
+            <IntentCard key={intent.id} listGrouped={layout.compact} listColumns={columns} intent={intent} room={room} attempt={attempts.get(intent.id)}
               placement={placed.get(intent.id) ?? null} now={now} attached={attached}
               evidence={evidenceForCard(intent, intents, evidence, flowRun, executions)} checks={evidence ?? NO_CHECKS}
               onRunCheck={name => runCheck(intent.id, name)}
@@ -688,6 +704,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
                       key={intent.id}
                       intent={intent}
                       room={room}
+                      attempt={attempts.get(intent.id)}
                       placement={placed.get(intent.id) ?? null}
                       now={now}
                       attached={attached}
@@ -858,6 +875,7 @@ const IntentCard = ({
   listGrouped = false,
   intent,
   room,
+  attempt,
   placement,
   now,
   attached,
@@ -871,6 +889,7 @@ const IntentCard = ({
   listColumns?: ReadonlySet<JobColumn>
   intent: Intent
   room: string
+  attempt?: string
   placement: Placement | null
   /** The pane's clock, so a lease runs out on screen and not only on re-render. */
   now: number
@@ -905,6 +924,7 @@ const IntentCard = ({
     [intent, room, snapshot.flowRuns, snapshot.flowExecutions],
   )
 
+  const cardTitle = attempt ?? intent.title
   const checkOperation = role?.kind === 'check' && role.run
     ? snapshot.flowExecutions.get(role.run)?.operations.find((one) => one.kind === 'check' && one.card === intent.id)
     : null
@@ -1090,7 +1110,8 @@ const IntentCard = ({
     {listColumns ? (
       <TableRow interactive tabIndex={-1} data-task-target={intent.id} data-job={intent.id}>
         <TableCell className="whitespace-normal min-w-0 max-w-0">
-          <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{intent.title}</Text>{intent.role && <> <Chip tone="neutral">{intent.role}</Chip></>}</span>
+          <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{cardTitle}</Text>{intent.role && !attempt && <> <Chip tone="neutral">{intent.role}</Chip></>}</span>
+          {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
           {intent.files.length > 0 && <Text role="meta" className="block min-w-0 truncate" title={`Owns ${intent.files.join(', ')} while claimed`}>{intent.files.join(', ')}</Text>}
           {listColumns.has('assignee') && <span className="@[720px]/board:hidden">
@@ -1136,10 +1157,10 @@ const IntentCard = ({
       title={
         <>
           <Text role="meta">#{intent.id}</Text>{' '}
-          {intent.title}
+          {attempt ? <span title={intent.title}>{attempt}</span> : cardTitle}
         </>
       }
-      note={strandedWords?.sentence ?? (note !== intent.title ? note : null)}
+      note={strandedWords?.sentence ?? (attempt ? note ?? intent.title : note !== intent.title ? note : null)}
       owner={
         assignee ? (
           <Button variant="subtle" size="row"
@@ -1172,6 +1193,7 @@ const IntentCard = ({
                 and then the three fall back into the button's own row, which
                 lays them out the same. */}
             <SessionHoverCard
+              pointerMotionOnly
               session={session ?? null}
               className="flex min-w-0 flex-1 items-center gap-1.5"
             >

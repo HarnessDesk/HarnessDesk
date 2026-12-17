@@ -55,6 +55,12 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
   const listed = snapshot.findings.get(execution.goal)
   const findingsList = listed?.filter === 'all' ? listed : undefined
   const seats = useMemo(() => teamSeats(goal, team, execution, 'seat'), [goal, team, execution])
+  const seatDetail = (id: string): string | undefined => {
+    const kept = goal?.receipt?.members?.find(member => member.seat === id)
+    const live = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(member => member.id === id)
+    const model = kept?.model ?? live?.seat?.model
+    return model ? snapshot.models.find(one => one.id === model)?.displayName ?? model : kept?.seatLabel ?? live?.seatLabel
+  }
   const [report, setReport] = useState<{ store: typeof store; value: InsightReport } | null>(null)
   const readsUsage = insight === undefined
   const [readAgain, setReadAgain] = useState(0)
@@ -98,7 +104,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
       if (person && owner) store.chooseWorkTool('details', 'run-details')
     }} faces={view.faces} faceTints={faceTints} doing={view.doing} /> : view.flow
   return <RunWorkspace {...view} home={snapshot.home} seatNames={new Map(seats.map(seat => [seat.record.id, { name: seat.name,
-    detail: goal?.receipt?.members?.find(member => member.seat === seat.record.id)?.seatLabel ?? goal?.members.find(record => record.id === seat.record.id)?.seatLabel ?? null }]))} flow={flow} selectedRows={stepRows} onRetry={() => { setReadAgain(was => was + 1); view.onRetry?.() }} problem={view.problem ?? readProblem} inspector={{
+    detail: seatDetail(seat.record.id) ?? null }]))} flow={flow} selectedRows={stepRows} onRetry={() => { setReadAgain(was => was + 1); view.onRetry?.() }} problem={view.problem ?? readProblem} inspector={{
     home: snapshot.home,
     teamState: goal?.goal.state,
     faces: view.faces,
@@ -123,7 +129,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     ...(onPickAttempt ? { onPickAttempt } : {}),
     reviewActions: {goal:execution.goal,run:execution.id,stamp:snapshot.findingRuns.get(execution.id)?.stamp ?? "reading"},
     seats: seats.map(seat => ({ id: seat.record.id, name: seat.name,
-      override: goal?.receipt?.members?.find(member => member.seat === seat.record.id)?.seatLabel ?? goal?.members.find(record => record.id === seat.record.id)?.seatLabel,
+      override: seatDetail(seat.record.id),
       cost: costs.get(seat.record.id),
       onOpen: hasConversation(seat) ? () => onOpenSeat(seat.key) : undefined,
     })),

@@ -42,6 +42,11 @@ export const agentsDestinationStore = (query: URLSearchParams): AppStore => {
     agentPlans: new Map([...snapshot.agentPlans].map(([id, plan]) => [id, plan.identity?.origin === 'project'
       ? { ...plan, identity: { ...plan.identity, path: plan.identity.path.replace(PREVIEW_ROOT, storefront) } } : plan])),
   })
+  if (query.get('frame-agent-case') === 'builtin-only') {
+    const builtins = snapshot.agents?.filter(entry => entry.origin === 'builtin') ?? []
+    Object.assign(snapshot, { agents: builtins })
+    fixture.agentsIn = async () => builtins
+  }
   if (query.get('frame-agent-path') === 'long') {
     Object.assign(snapshot, {
       stateDir: '/private/tmp/synthetic-agent-fixture/isolated/worker/worktrees/round-four/app-frame-fix4-lists4/shared-home/profile/.harnessdesk',

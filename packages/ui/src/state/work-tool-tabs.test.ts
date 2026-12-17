@@ -25,7 +25,7 @@ it('remembers each open tool and the exact document when switching through other
   store.closeWorkToolTab()
   expect(store.getSnapshot().workbench.frameTools[subject]?.tool).toBe('activity')
   store.closeWorkToolTab()
-  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ open: true, tabs: [] })
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ open: false, tabs: [] })
   store.chooseWorkTool('files')
   expect(tabs()?.length ?? 1).toBe(1)
 })

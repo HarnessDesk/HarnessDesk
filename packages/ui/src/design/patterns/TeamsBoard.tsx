@@ -11,12 +11,14 @@ import { CaretIcon, PlusIcon } from '../../components/Icons'
 import styles from './TeamsBoard.module.css'
 
 /** The Teams page's body controls: creation, project scope and search. */
-export const TeamsBoardToolbar = ({create,disabled,project,projects,changeProject,search,changeSearch}: {
- readonly create:()=>void; readonly disabled:boolean; readonly project:string
+export const TeamsBoardToolbar = ({create,disabled,chooseFolder,project,projects,changeProject,search,changeSearch}: {
+ readonly create:()=>void; readonly disabled:boolean; readonly chooseFolder?:()=>void; readonly project:string
  readonly projects:readonly {readonly id:string;readonly label:string}[]; readonly changeProject:(id:string)=>void
  readonly search:string; readonly changeSearch:(value:string)=>void
 }) => <div data-slot="teams-board-toolbar" className={styles.toolbar}>
- <PageOptions title="Teams" action={{label:'New Team',icon:<PlusIcon/>,disabled:disabled?'Open a project folder first.':false,run:create}}
+ <PageOptions title="Teams" action={disabled && chooseFolder
+  ? {label:'Choose folder…',run:chooseFolder}
+  : {label:'New Team',icon:<PlusIcon/>,disabled:disabled?'Open a project folder first.':false,run:create}}
   choices={[{id:'project',label:'Filter Teams by project',mode:'menu',value:project,change:changeProject,
    items:[{value:'',label:'All projects'},...projects.map(one=>({value:one.id,label:one.label}))]}]}
   search={{label:'Search Teams',value:search,change:changeSearch}}/>

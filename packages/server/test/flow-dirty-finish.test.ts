@@ -308,7 +308,7 @@ test('a flow card claimed with a dirty checkout keeps its dirty-paths snapshot o
  * that reason when the finish was refused for uncommitted work on the turns
  * that tripped it — and only then.
  */
-test('a Seat refused its finish for uncommitted work turn after turn stalls saying it could not commit', async (t) => {
+test('a repeated dirty finish stalls with the local commit requirement and a recovery action', async (t) => {
   const rig = await goalRig(t)
   const run = await rig.start(WRITER_EDIT, [agent('writer', ['done'])])
   await rig.flows.flush()
@@ -321,8 +321,9 @@ test('a Seat refused its finish for uncommitted work turn after turn stalls sayi
     await rig.flows.flush()
   }
   const stalled = rig.flows.executionsFor(run.goal)[0]!
-  assert.match(String(stalled.reason), /could not commit its work/)
-  assert.match(String(stalled.reason), /environment refused writes to the repository and it did not commit with commit_work/)
+  assert.match(String(stalled.reason), /requires a local Git commit.*still had uncommitted changes/)
+  assert.match(String(stalled.reason), /Open its conversation/)
+  assert.doesNotMatch(String(stalled.reason), /permission|commit_work/i)
   assert.doesNotMatch(String(stalled.reason), /^The Seat for card #1 ended its turn/)
 })
 

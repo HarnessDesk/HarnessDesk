@@ -479,7 +479,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
               label: 'Start with a team',
               title: 'Choose a shape this project ships',
               // What a Team is for, in the words of someone who does not know the noun yet.
-              keywords: 'flow flows another agent second agent reviewer review the work review my changes second opinion write and review several agents',
+              keywords: 'new team flow flows another agent second agent reviewer review the work review my changes second opinion write and review several agents',
               icon: <TeamIcon size={14} />,
               run: () => {
                 close()

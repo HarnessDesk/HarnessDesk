@@ -57,7 +57,11 @@ test('S18 every dialog preview uses the same title, inset, close, and footer ana
       expect(Math.abs(actionsBox!.x + actionsBox!.width - footerBox!.x - footerBox!.width + 24)).toBeLessThanOrEqual(1)
       const buttons = await actions.locator('button').all()
       if (buttons.length > 1) {
-        const [proceed, keep] = await Promise.all(buttons.slice(0, 2).map(button => button.boundingBox()))
+        // The primary action ends the row either way. A footer in reading order also lists it last, so Tab
+        // reaches the way out first; the default lists it first and lays the row out in reverse.
+        const readingOrder = await actions.getAttribute('data-reading-order') !== null
+        const [first, second] = await Promise.all(buttons.slice(0, 2).map(button => button.boundingBox()))
+        const [proceed, keep] = readingOrder ? [second, first] : [first, second]
         expect(proceed!.x).toBeGreaterThan(keep!.x)
       }
     }

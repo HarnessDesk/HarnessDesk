@@ -199,6 +199,16 @@ test('a review filed on the judge’s card speaks for the one candidate it names
   assert.equal(evidenceGuard([{ review: 'picked' }], judged([A], [view({ kind: 'review', card: 5, round: 3, at: 'sha-a', by: 'seat-other' })])).state, 'waiting', 'a Seat that is not this round’s reviewer')
 })
 
+test('a review of one of two attempts at the same revision selects its own checkout', () => {
+  const attempt = { ...B, at: A.at }
+  const pick = view({ kind: 'review', card: 5, round: 3, at: attempt.at })
+  const result = evidenceGuard([{ review: 'picked' }], judged([A, attempt], [
+    { ...pick, record: { ...pick.record, checkout: attempt.checkout } },
+  ]))
+  assert.equal(result.state, 'matched')
+  assert.deepEqual(result.state === 'matched' ? result.subjects : [], [attempt])
+})
+
 test('the winner revision is singular and every guard shares it', () => {
   const checkA = view({ kind: 'check', card: 3, round: 2, at: 'sha-a' })
   const checkB = view({ kind: 'check', card: 4, round: 2, at: 'sha-b', exit: 1 })

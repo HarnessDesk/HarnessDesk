@@ -17,6 +17,8 @@ import {
   BrowserRefusal,
   PAGE_MADE_FILE,
   browserQuestionWords,
+  EXPRESSION_SHOWN,
+  shownExpression,
   type BrowserCaller,
   type BrowserQuestion,
 } from '../src/browser-access.js'
@@ -632,6 +634,18 @@ test('a question names the page, the file or the protocol call it is asked for',
   assert.deepEqual(whole.facts, [{ label: 'Page', value: 'http://127.0.0.1:8000/' }, { label: 'Call', value: 'Target.createTarget' }])
   assert.deepEqual(whole.options.map((option) => option.label), ['Allow once', 'Allow in this conversation', "Don't allow"])
   assert.deepEqual(browserQuestionWords('Jane Doe', { kind: 'browser' }).facts, [])
+  const evaluating = browserQuestionWords('Jane Doe', {
+    kind: 'browser', method: 'Runtime.evaluate', expression: 'document.title',
+  })
+  assert.deepEqual(evaluating.facts, [
+    { label: 'Requested action', value: 'Run JavaScript in the page' },
+    { label: 'Expression', value: 'document.title' },
+  ])
+
+  // The question is audited and sent to paired phones: a long page script is cut, and says so.
+  assert.equal(shownExpression('document.title'), 'document.title')
+  const long = 'x'.repeat(EXPRESSION_SHOWN + 25)
+  assert.equal(shownExpression(long), `${'x'.repeat(EXPRESSION_SHOWN)}… (25 more characters not shown)`)
 
   // A file inside the conversation's folder by its relative path; outside it, whole.
   const inside = browserQuestionWords('Jane Doe', { kind: 'site', site: files, address: 'file:///work/kite-run/dist/index.html' }, '/work/kite-run')
@@ -649,9 +663,11 @@ test('a question names the page, the file or the protocol call it is asked for',
 
 test('the gate carries the whole browser call\'s page and method onto its question', async () => {
   const { gate, next } = rig()
-  const admitted = gate.admit(jane, 'browser', 'http://127.0.0.1:8000/', undefined, 'Target.createTarget')
+  const admitted = gate.admit(jane, 'browser', 'http://127.0.0.1:8000/', undefined, 'Runtime.evaluate', 'document.title')
   const question = await next()
-  assert.deepEqual(question.question, { kind: 'browser', address: 'http://127.0.0.1:8000/', method: 'Target.createTarget' })
+  assert.deepEqual(question.question, {
+    kind: 'browser', address: 'http://127.0.0.1:8000/', method: 'Runtime.evaluate', expression: 'document.title',
+  })
   question.answer(BROWSER_ALLOW_TURN)
   await admitted
 })

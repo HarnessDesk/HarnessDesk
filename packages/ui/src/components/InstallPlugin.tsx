@@ -128,8 +128,8 @@ export const InstallPlugin = ({ onClose, source }: {
       {!inspected ? (
         <>
           <Text as="p" role="muted">
-            A folder on this machine, or a package on npm. Its manifest is read and shown to you
-            before anything is installed or run.
+            Get a plugin folder or package name from the plugin’s author.
+            You can review what it can do before installing it.
           </Text>
           <Field label="Plugin folder or package">{control =>
             <Input {...control}

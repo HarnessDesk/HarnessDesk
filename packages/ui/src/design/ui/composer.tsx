@@ -231,7 +231,7 @@ const ComposerChip = ({
     data-slot="composer-chip"
     data-tone={tone}
     className={cn(
-      'inline-flex h-(--hd-chip-h) items-center gap-1 rounded-full bg-(--hd-muted) pl-2 text-xs',
+      'inline-flex h-(--hd-chip-h) min-w-0 max-w-full items-center gap-1 [&>svg]:shrink-0 rounded-full bg-(--hd-muted) pl-2 text-xs',
       tone === 'brand' && 'bg-(--hd-accent-dim) text-(--hd-primary-ink)',
       onRemove ? 'pr-0.5' : 'pr-2',
       className,
@@ -244,7 +244,7 @@ const ComposerChip = ({
         type="button"
         onClick={onRemove}
         aria-label={removeLabel}
-        className="inline-flex size-4 items-center justify-center rounded-full text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3"
+        className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3"
       >
         <CrossIcon />
       </button>

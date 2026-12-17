@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import {
-  activityOf, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard,
+  activityOf, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
   type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView,
   type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
@@ -17,7 +17,7 @@ import { MemoryPlane, type GoalMemoryPort } from '../memory/plane.js'
 import { STOP_HEAD_TIMEOUT_MS } from '../team.js'
 import { Assignments, Serial } from './assignments.js'
 import type { LaneAllocator } from './lanes.js'
-import { goalMembers, memberProjection, strandedRelease, teamNewsSessions } from './members.js'
+import { goalMembers, memberNames, memberProjection, strandedRelease, teamNewsSessions } from './members.js'
 import { recoverOperation, releaseSeat, reserveEmpty, type CarryPort, type GoalOperation, type GoalOperationPort } from './operations.js'
 import { GoalStore, type GoalDocument } from './store.js'
 import { citationBlob, previewWrap, Wraps, type WrapInput } from './wrap.js'
@@ -1219,6 +1219,8 @@ export class GoalPlane {
     const seats = this.port.seats.all()
       .filter((seat) => seat.board === id && !seat.restored)
       .sort((left, right) => left.openedAt - right.openedAt || String(left.id).localeCompare(String(right.id)))
+    const names = memberNames(seats)
+    const nicknames = this.port.board(id, document).nicknames
     const answersRead = await Promise.all(seats.map((seat) => this.port.answer(seat)))
     const lanes = (this.#lanes?.list() ?? []).filter((lane) => lane.goal === id && lane.state !== 'released')
     const folders = [...new Set([document.goal.cwd, ...seats.map((seat) => seat.checkout.cwd), ...lanes.map((lane) => lane.cwd)].filter(Boolean))].sort()
@@ -1263,7 +1265,11 @@ export class GoalPlane {
       // from `GoalView.members`, which answers `[]` the moment this Goal
       // wraps (see `membersOf`). A receipt read after that has nowhere else
       // to learn a Seat's name from.
-      members: seats.map((seat) => ({ seat: seat.id, agent: seat.agent?.name.trim() || null, seatLabel: seat.seatLabel, ...(seat.role ? { role: seat.role } : {}), session: seat.session })),
+      members: seats.map((seat) => {
+        const name = nicknames?.[sessionKey(seat.session.runtime, seat.session.sessionId)] ?? names.get(seat.id)
+        return { seat: seat.id, agent: seat.agent?.name.trim() || null, seatLabel: seat.seatLabel,
+          ...(name ? { name } : {}), model: seat.seat.model ?? null, ...(seat.role ? { role: seat.role } : {}), session: seat.session }
+      }),
       evidence: evidenceRefs.map((ref) => ref.id),
       evidenceSeats: evidenceRefs,
       answers: answersRead.flatMap((read) => read.answer ? [read.answer] : []),

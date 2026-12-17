@@ -39,3 +39,18 @@ test('New Team asks plainly and keeps who does what in view at 1280×840', async
   await expect(page.getByRole('button', { name: 'Start Team', exact: true })).toBeEnabled()
   await cardsInView()
 })
+
+test('a seat settings popup holds still while its validation notice arrives', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await page.goto('/preview.html?team-start=fix-and-review&theme=light&ask=independent&hold-validation')
+  await page.getByRole('button', { name: 'Yes, a different kind', exact: true }).click()
+  await page.getByRole('button', { name: 'Configure Writes', exact: true }).click()
+  const runtime = page.getByRole('button', { name: 'Runtime for Writes', exact: true })
+  await expect(runtime).toBeVisible()
+  const before = (await runtime.boundingBox())!
+  await page.evaluate(() => window.dispatchEvent(new Event('show-fixture-validation')))
+  await expect(page.getByText(/You said Runtime 3’s model/)).toBeVisible()
+  const after = (await runtime.boundingBox())!
+  expect(after.x).toBeCloseTo(before.x, 0)
+  expect(after.y).toBeCloseTo(before.y, 0)
+})

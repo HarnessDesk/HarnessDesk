@@ -138,6 +138,8 @@ export const receiptOf = (value: unknown, goal: string, id: unknown): value is G
   if (value.members !== undefined && (!Array.isArray(value.members) || !value.members.every((member) =>
     object(member) && typeof member.seat === 'string' &&
     (member.agent === null || typeof member.agent === 'string') && typeof member.seatLabel === 'string' &&
+    (member.name === undefined || typeof member.name === 'string') &&
+    (member.model === undefined || member.model === null || typeof member.model === 'string') &&
     (member.role === undefined || member.role === null || typeof member.role === 'string') &&
     (member.session === undefined || (object(member.session) && typeof member.session.runtime === 'string' && member.session.runtime.length > 0 &&
       typeof member.session.sessionId === 'string' && member.session.sessionId.length > 0))))) return false

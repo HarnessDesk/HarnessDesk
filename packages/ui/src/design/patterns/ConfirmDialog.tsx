@@ -9,7 +9,7 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog'
 import styles from './ConfirmDialog.module.css'
-import { DIALOG_WIDTH, DialogBody, DialogFooter, DialogHead } from './ModalDialog'
+import { DIALOG_WIDTH, DialogBody, DialogFooter, DialogHead, modalSurfaceClass } from './ModalDialog'
 
 /** What sequential navigation stops on, inside a confirm. */
 const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]'
@@ -66,6 +66,7 @@ export const ConfirmDialog = ({
   title,
   confirmLabel,
   reserveConfirmLabel,
+  reserveHeight = false,
   cancelLabel = 'Keep',
   tone = 'default',
   busy = false,
@@ -85,6 +86,8 @@ export const ConfirmDialog = ({
   confirmLabel: string
   /** The longest label the action may adopt after checking what it will do. */
   reserveConfirmLabel?: string
+  /** Hold both the heading and the footer while asynchronous details fill the scrolling body. */
+  reserveHeight?: boolean
   /** The verb for leaving things alone. Only override with a better verb. */
   cancelLabel?: string
   /**
@@ -162,7 +165,7 @@ export const ConfirmDialog = ({
     surface.current = each
     setNode(each)
   }, [])
-  const lift = useFooterHold(node)
+  const lift = useFooterHold(reserveHeight ? null : node)
   return (
   /*
    * Base UI's alert dialog, wearing the app's dialog classes.
@@ -189,7 +192,8 @@ export const ConfirmDialog = ({
          `cn` drops them here. A module rule saying the same would tie with
          them, and which won depended on the order a build loaded the sheets:
          the preview drew every confirm with a second 16px frame. */
-      className={cn(DIALOG_WIDTH.sm, 'flex max-h-(--hd-dialog-max-height) flex-col gap-0 overflow-hidden p-0')}
+      className={reserveHeight ? modalSurfaceClass('sm', true)
+        : cn(DIALOG_WIDTH.sm, 'flex max-h-(--hd-dialog-max-height) flex-col gap-0 overflow-hidden p-0')}
       ref={surfaceRef}
       tabIndex={-1}
       initialFocus={focusCancel ? cancel : () => surface.current}

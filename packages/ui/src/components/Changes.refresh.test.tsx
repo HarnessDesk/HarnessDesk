@@ -85,7 +85,7 @@ it('counts staged-only files in the conversation pane footer and counts each pat
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   try {
     await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
-    expect(host.textContent).toContain('2 filesagainst main')
+    expect(host.querySelector('[data-slot="content-footer"]')?.textContent).toBe('2 working tree filesagainst main')
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 

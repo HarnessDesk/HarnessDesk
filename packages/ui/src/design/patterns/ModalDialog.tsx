@@ -159,10 +159,12 @@ export const DialogFooter = ({
   actions,
   aside,
   navigation,
+  readingOrder,
 }: {
   actions?: ReactNode
   aside?: ReactNode
   navigation?: ReactNode
+  readingOrder?: boolean
 }) => (
   <div className={styles.footer} data-slot="dialog-footer">
     {(navigation || aside) && (
@@ -175,7 +177,7 @@ export const DialogFooter = ({
         {aside && <span className={styles.footerAside}>{aside}</span>}
       </div>
     )}
-    {actions && <div className={styles.footerActions} data-slot="dialog-footer-actions">{actions}</div>}
+    {actions && <div className={styles.footerActions} data-slot="dialog-footer-actions" data-reading-order={readingOrder || undefined}>{actions}</div>}
   </div>
 )
 
@@ -232,6 +234,7 @@ export const Dialog = ({
   footer,
   footerAside,
   footerNavigation,
+  footerReadingOrder,
   finalFocus,
 }: {
   title: string
@@ -255,6 +258,8 @@ export const Dialog = ({
   footerAside?: ReactNode
   /** Navigation alternatives have no proceeding action; action footers retain their filled act. */
   footerNavigation?: ReactNode
+  /** Render actions in the same order they appear in the document. */
+  footerReadingOrder?: boolean
   /**
    * Where the keyboard goes once the dialog closes: by default back to what opened it. A dialog whose answer
    * moves the person somewhere else (a draft's composer) says `false` and hands the keyboard over itself.
@@ -297,7 +302,7 @@ export const Dialog = ({
         {(footer || footerAside || footerNavigation) && (
           /* `dialog-footer` is what the button reads to draw a secondary action
              quiet beside the primary, leaving exactly one filled action. */
-          <DialogFooter actions={footer} aside={footerAside} navigation={footerNavigation} />
+          <DialogFooter actions={footer} aside={footerAside} navigation={footerNavigation} readingOrder={footerReadingOrder} />
         )}
       </DialogContent>
     </DialogRoot>

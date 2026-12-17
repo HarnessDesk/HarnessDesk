@@ -312,6 +312,7 @@ export interface BrowserAccessRequest {
   readonly url: string
   /** For `browser`: the protocol method the call sends, named on the card the same way. */
   readonly method?: string
+  readonly expression?: string
 }
 
 let access: BrowserAccess | null = null
@@ -913,9 +914,9 @@ export class BrowserService extends Service {
   }
 
   /** The person's say over one kind of access to an address, for an agent's call. */
-  private async admit(kind: BrowserCallKind, url: string, method?: string): Promise<void> {
+  private async admit(kind: BrowserCallKind, url: string, method?: string, expression?: string): Promise<void> {
     if (!access || currentActor() !== 'agent') return
-    await access.admit({ kind, url, ...(method ? { method } : {}) }, currentBrowserIdentity(true)!, currentInvocationSignal())
+    await access.admit({ kind, url, ...(method ? { method } : {}), ...(expression !== undefined ? { expression } : {}) }, currentBrowserIdentity(true)!, currentInvocationSignal())
   }
 
   /**
@@ -1456,7 +1457,10 @@ export class BrowserService extends Service {
     // browser, so it is asked about as the whole browser — naming the method
     // and the page it opens or acts on, so the person reads what that is.
     const cdp = await this.reach()
-    if (access && currentActor() === 'agent') await this.admit('browser', await browserWholeAddress(cdp, params), method)
+    if (access && currentActor() === 'agent') {
+      const expression = method === 'Runtime.evaluate' && typeof params.expression === 'string' ? params.expression : undefined
+      await this.admit('browser', await browserWholeAddress(cdp, params), method, expression)
+    }
     const result = await cdp.send(method, params)
     await pump(cdp)
     return result ?? null

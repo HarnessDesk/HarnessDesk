@@ -1,9 +1,7 @@
 {
   "lead-off-line": {
-    "count": 1,
-    "signatures": {
-      "preview.html / transcript-background-tasks / lead-off-line / [data-testid=background-tasks-panel]": 1
-    }
+    "count": 0,
+    "signatures": {}
   },
   "trailing-glyph-off-column": {
     "count": 2,

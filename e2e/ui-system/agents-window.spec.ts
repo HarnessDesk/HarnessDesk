@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test'
 
+test('Agents puts built-in roles before the combined empty-origins note', async ({ page }) => {
+  await page.goto('/preview.html?frame-wall=agents&frame-agent-case=builtin-only')
+  const agents = page.locator('[data-page-destination="agents"]:visible')
+  const builtIn = agents.getByRole('region', { name: 'Built in', exact: true })
+  const empty = agents.getByText('No Agents in this project · None of your own yet', { exact: true })
+  await expect(builtIn.getByRole('button').first()).toBeVisible()
+  await expect(empty).toBeVisible()
+  await expect(agents.getByRole('region', { name: /^(Project|Yours)$/ })).toHaveCount(0)
+  const cards = (await builtIn.boundingBox())!
+  expect((await empty.boundingBox())!.y).toBeGreaterThanOrEqual(cards.y + cards.height)
+})
+
 test('the sidebar and Agents window mark agents and align names with their section', async ({ page }) => {
   await page.goto('/preview.html')
 

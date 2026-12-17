@@ -48,10 +48,11 @@ interface Rig {
   /** The conversation's folder and the repository's: a project folder it shares, or its own worktree. */
   readonly folder?: string
   readonly treeDiff?: string
+  readonly turnDiff?: string
 }
 
-const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '' }: Rig = {}) => {
-  const session = { runtime: 'fixture', id: 'worktree', cwd: folder, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [] }] } as unknown as Session
+const rig = async ({ base = BASE, files = [], ancestor = true, diffFails = false, branch = 'harnessdesk/readme', folder = '/work/wt', treeDiff = '', turnDiff }: Rig = {}) => {
+  const session = { runtime: 'fixture', id: 'worktree', cwd: folder, status: { type: 'idle' }, turns: [{ id: turnId('t1'), status: 'completed', items: [], diff: turnDiff }] } as unknown as Session
   const snapshot = { ...emptySnapshot(), activeSessionKey: KEY, sessions: new Map([[KEY, session]]), workspace: { path: folder, name: 'wt', lastOpenedAt: 1 } } as AppSnapshot
   const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
     if (method === 'git/status') return { root: folder, branch, headSha: HEAD, ahead: 1, behind: 0, files }
@@ -152,6 +153,16 @@ it('keeps the scope in view on Review: the committed heading, then its file (ken
   // so the file never reads as this turn's own edit.
   expect(scrolled[0]?.textContent).toBe('Committed since this conversation started · 1')
   expect(scrolled[1]?.textContent).toContain('README.md')
+})
+
+it('labels the working-tree total when opened from a turn that touched fewer files', async () => {
+  await rig({
+    turnDiff: BRANCH_DIFF,
+    files: [{ path: 'README.md', status: 'modified', staged: false }, { path: 'notes.md', status: 'untracked', staged: false }],
+  })
+  await act(async () => requestChangesReveal(KEY, ['README.md']))
+  expect(host.textContent).toContain('This turn · 1 file')
+  expect(host.textContent).toContain('2 working tree files')
 })
 
 it('lands on the file in the tree when the turn left it uncommitted', async () => {

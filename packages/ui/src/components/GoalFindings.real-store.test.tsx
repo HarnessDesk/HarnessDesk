@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type {
-  FindingDetailPage, FindingPage, FindingRunView, GoalView, HostMethodName, HostParams, SeatRecord, WireNotification,
+  FindingDetailPage, FindingPage, FindingRunState, FindingRunView, FlowExecution, GoalView, HostMethodName, HostParams, SeatRecord, WireNotification,
 } from '@harnessdesk/protocol'
 
 import { PaneProvider, StoreProvider } from '../state/context'
@@ -12,6 +12,7 @@ import { WorkViewControlsOutlet, TopBarOutlet, TopBarProvider } from '../panels/
 import { AppStore } from '../state/store'
 import { GoalFindings } from './GoalFindings'
 import { overviewRun } from '../preview/team-overview-fixture'
+import { TEAM_START_POLICIES } from '../preview/team-start-fixture'
 
 installTopBarTestLayout()
 
@@ -186,7 +187,7 @@ const reasonBox = (): Promise<HTMLTextAreaElement> =>
 
 it('refreshes the round budget and blind reviewer counts from a flow execution push', { timeout: TEST_MS }, async () => {
   const store = new AppStore('ws://localhost:0/')
-  let current = runView({ round: 5, finished: 5, total: 5, embargoed: true, reviewersFinished: 1, reviewersTotal: 2 })
+  let current = runView({ round: 4, finished: 3, total: 5, embargoed: true, reviewersFinished: 1, reviewersTotal: 2 })
   let lists = 0
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
     switch (method) {
@@ -196,21 +197,36 @@ it('refreshes the round budget and blind reviewer counts from a flow execution p
     }
   }) as never)
 
+  const base = overviewRun()
+  const pushExecution = (steps: number, extraRound: FindingRunState['extraRound'] = null) => {
+    const rounds: FlowExecution['rounds'] = Array.from({ length: steps }, (_, index) => ({
+      ...base.rounds[index % 2]!, n: index + 1, state: index + 1 === steps ? 'running' : 'closed',
+    }))
+    notify(store, { method: 'flow/execution-changed', params: { execution: {
+      ...base, id: 'run-1', goal: 'g1', rounds,
+      document: { format: 'agents', flow: TEAM_START_POLICIES['fix-and-review']! },
+      findings: {
+        version: 1, budget: { rounds: 5, withoutProgress: 2 }, closedRounds: rounds.slice(0, -1).map(round => round.n),
+        idleRounds: 0, progress: [], series: [], stopped: null, extraRound, overrides: [], lastDecision: null,
+      },
+    } } })
+  }
   notify(store, { method: 'goal/changed', params: { view: goalView() } })
-  notify(store, { method: 'flow/execution-changed', params: { execution: { id: 'run-1', goal: 'g1', findings: {} } as never } })
+  pushExecution(4)
   act(() => {
     root.render(<FindingsFrame store={store} />)
   })
   await eventually(() => {
-    expect(container.textContent).toContain('Round5 of 5')
+    // The frozen Flow pairs each write with its review and reserves the final handoff.
+    expect(container.querySelector('[aria-label="This round"]')?.textContent).toContain('Round2 of 2')
     expect(container.textContent).toContain('1 of 2 reviewers finished')
   })
 
-  current = runView({ round: 7, finished: 7, total: 8, embargoed: true, reviewersFinished: 2, reviewersTotal: 3 })
+  current = runView({ round: 6, finished: 5, total: 5, embargoed: true, reviewersFinished: 2, reviewersTotal: 3 })
   const listsBefore = lists
-  notify(store, { method: 'flow/execution-changed', params: { execution: { id: 'run-1', goal: 'g1', findings: { extraRound: { after: 5, reason: 'make room', count: 3 } } } as never } })
+  pushExecution(6, { after: 5, reason: 'make room', count: 3 })
   await eventually(() => {
-    expect(container.textContent).toContain('Round7 of 8')
+    expect(container.querySelector('[aria-label="This round"]')?.textContent).toContain('Round3 of 3')
     expect(container.textContent).toContain('2 of 3 reviewers finished')
   })
   // The run views only: a push that moves a run must not reload the list, or

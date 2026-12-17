@@ -161,7 +161,7 @@ export const closeWorkToolTab = (before: Workbench, subject: string, contributio
   const next = neighbor ? selectWorkToolTab(before, subject, toolOf(neighbor.mode)!, contributions) : before
   const { tabs: _oldTabs, ...selected } = next.frameTools[subject]!
   const updated = neighbor ? rememberMount(next, subject, { ...selected, ...(remaining.length > 1 ? { tabs: remaining } : {}) }, neighbor.mount)
-    : { ...selected, tool: 'details' as const, mode: 'details', open: before.navigation.current.kind === 'work', expanded: false, tabs: [] }
+    : { ...selected, tool: 'details' as const, mode: 'details', open: false, expanded: false, tabs: [] }
   let beforeEditor = intent.beforeEditor
   if (beforeEditor && intent.tool !== 'conversation') {
     const returning = intentTabs(beforeEditor).filter(tab => toolOf(tab.mode) !== intent.tool)

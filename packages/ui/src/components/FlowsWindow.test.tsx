@@ -50,7 +50,7 @@ it('lists the real catalogue plus Just a Team, opens an origin-bound Flow and cr
   const edit = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Edit a copy')!
   expect(edit.title).toContain('saving makes your own copy')
   await act(async () => edit.click())
-  expect(open).toHaveBeenCalledWith('/work/demo', 'review', 'builtin')
+  expect(open).toHaveBeenCalledWith('/work/demo', 'review', 'builtin', 'Review a change')
   await act(async () => button('New Flow').click())
   expect(create).toHaveBeenCalledWith('/work/demo')
 })

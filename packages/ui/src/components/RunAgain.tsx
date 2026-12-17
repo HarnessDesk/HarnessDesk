@@ -49,7 +49,7 @@ export const RunAgain = ({ execution, root, sentence, onClose, onStarted }: {
     <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
   </>}>
     <FormStack>
-      <Note>The new Run starts from the first step on this Team’s current checkout. You can compare its inputs and checks with the earlier Run in Details.</Note>
+      <Note>The new Run starts from the first step on this Team’s current checkout. You can edit its inputs and agent choices below before starting.</Note>
       {initial ? <FlowStart root={root} continues={execution.id} initial={initial} disabled={busy} onChange={setChoice} onStatus={setProgress} /> : null}
       {problem && <ActionError>{problem}</ActionError>}
     </FormStack>

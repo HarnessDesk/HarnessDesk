@@ -33,7 +33,7 @@ import { FindingDecision } from './FindingDecision'
 import { FindingDetail } from './FindingDetail'
 import { FindingPublications } from './FindingPublications'
 import { FindingRoundStatus } from './FindingRoundStatus'
-import { reviewRound } from '../lib/team-run-facts'
+import { recordedRoundLimit, reviewRound } from '../lib/team-run-facts'
 
 /**
  * The Goal's findings, as a person reads them: filterable, paged, with the
@@ -160,7 +160,7 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
         )}
         {runView && !record && !noFindings && (
           <>
-            <FindingRoundStatus view={runView} publicationOn={confirmedPublication} round={run?.document ? reviewRound(run, null) : null} />
+            <FindingRoundStatus view={runView} publicationOn={confirmedPublication} round={run?.document ? reviewRound(run, null) ?? { now: run.rounds.at(-1)?.n ?? 1, of: recordedRoundLimit(run) } : null} />
             {runView.undecidable && <Note>{runView.undecidable}</Note>}
             {!runView.undecidable && <FindingPublications goal={goal} run={runView.run} stamp={runView.stamp} />}
           </>

@@ -115,9 +115,11 @@ for (const theme of ['light', 'dark'] as const) test(`E5 Teams body choices surv
   await page.locator('[data-slot="teams-board-toolbar"]').getByRole('button',{name:'New Team',exact:true}).click()
   await expect(page.getByRole('dialog')).toBeVisible()
 })
-test('E5 Teams without a folder refuses New Team', async ({ page }) => {
-
+test('E5 Teams without a folder offers Choose folder', async ({ page }) => {
   await openFrame(page, 'frame-wall=teams&frame-no-folder=1', 'light')
-  const create = page.locator('[data-slot="teams-board-toolbar"]').getByRole('button', { name: 'New Team', exact: true })
-  await expect(create).toBeDisabled(); await expect(create).toHaveAttribute('title', 'Open a project folder first.')
+  const toolbar = page.locator('[data-slot="teams-board-toolbar"]')
+  const chooseFolder = toolbar.getByRole('button', { name: 'Choose folder…', exact: true })
+  await expect(chooseFolder).toBeVisible()
+  await expect(chooseFolder).toBeEnabled()
+  await expect(toolbar.getByRole('button', { name: 'New Team', exact: true })).toHaveCount(0)
 })
