@@ -188,7 +188,7 @@ test('a remote window may copy text from its own page, and nothing else', async 
     setPermissionCheckHandler: handler => { handlers.check = handler },
     setPermissionRequestHandler: handler => { handlers.request = handler },
     setDevicePermissionHandler() {}, setDisplayMediaRequestHandler() {}, on() {},
-    webRequest: { onBeforeRequest() {} },
+    webRequest: { onBeforeRequest() {}, onCompleted() {}, onErrorOccurred() {} },
   }
   class BrowserWindow {
     webContents = { session: isolated, setWindowOpenHandler() {}, on() {} }
@@ -213,4 +213,50 @@ test('a remote window may copy text from its own page, and nothing else', async 
   assert.equal(handlers.check(null, 'clipboard-sanitized-write', 'http://127.0.0.1:4101/', elsewhere), false)
   const framed = { isMainFrame: false, requestingUrl: `${origin}/` }
   assert.equal(asked('clipboard-sanitized-write', framed), false)
+})
+
+test('a remote page whose scripts failed while the tunnel dropped loads again when it reconnects', async t => {
+  const { createRemoteWindow } = await import('./machines-window.mjs')
+  const origin = 'http://127.0.0.1:4100'
+  const url = `${origin}/?token=x`
+  const request = {}
+  const isolated = {
+    setPermissionCheckHandler() {}, setPermissionRequestHandler() {}, setDevicePermissionHandler() {},
+    setDisplayMediaRequestHandler() {}, on() {},
+    webRequest: { onBeforeRequest() {}, onCompleted: handler => { request.completed = handler }, onErrorOccurred: handler => { request.failed = handler } },
+  }
+  const loads = []
+  let failNext = null
+  class BrowserWindow {
+    webContents = { session: isolated, setWindowOpenHandler() {}, on() {} }
+    on() {}
+    isDestroyed() { return false }
+    isMinimized() { return false }
+    setTitle() {}
+    async loadURL(target) {
+      loads.push(target)
+      if (target === url && failNext) { failNext(); failNext = null }
+    }
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const remote = createRemoteWindow({ BrowserWindow, name: 'Work box', origin, openExternal() {}, onClose() {} })
+  const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
+  // The document arrives, then the tunnel drops and the app's script fails.
+  failNext = () => request.completed({ url: `${origin}/assets/app.js`, resourceType: 'script', statusCode: 503 })
+  remote.update({ state: 'connected', url })
+  await settle()
+  remote.update({ state: 'reconnecting' })
+  remote.update({ state: 'connected', url })
+  await settle()
+  assert.deepEqual(loads.filter(one => one === url).length, 2, 'the same address loads again after the reconnect')
+  // A page that loaded whole is not reloaded by a later reconnect to the same address.
+  remote.update({ state: 'reconnecting' })
+  remote.update({ state: 'connected', url })
+  await settle()
+  assert.equal(loads.filter(one => one === url).length, 2)
+  // An aborted request (the page navigating on) is not a failure.
+  request.failed({ url: `${origin}/assets/chunk.js`, resourceType: 'script', error: 'net::ERR_ABORTED' })
+  remote.update({ state: 'connected', url })
+  await settle()
+  assert.equal(loads.filter(one => one === url).length, 2)
 })

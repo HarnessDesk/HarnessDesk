@@ -64,11 +64,19 @@ export const createRemoteWindow = ({ BrowserWindow, name, origin, openExternal, 
   let loadedUrl = null
   let loading = false
   let retry
+  // A dropped tunnel can fail the page's scripts after its document arrived,
+  // leaving a window that finished loading but never started. Any failed
+  // page asset marks the load incomplete, so a reconnect loads it again.
+  let incomplete = false
+  const pageAsset = details => inTunnel(details.url) && ['mainFrame', 'script', 'stylesheet'].includes(details.resourceType)
+  isolated.webRequest.onCompleted(details => { if (pageAsset(details) && details.statusCode >= 400) incomplete = true })
+  isolated.webRequest.onErrorOccurred(details => { if (pageAsset(details) && details.error !== 'net::ERR_ABORTED') incomplete = true })
   const load = async () => {
     if (loading || window.isDestroyed() || !connectedUrl || connectedUrl === loadedUrl) return
     loading = true
     const url = connectedUrl
-    try { await window.loadURL(url); loadedUrl = url }
+    incomplete = false
+    try { await window.loadURL(url); if (!incomplete) loadedUrl = url }
     catch { /* Retry an interrupted top-level load while the tunnel is still open. */ }
     finally {
       loading = false
@@ -87,6 +95,7 @@ export const createRemoteWindow = ({ BrowserWindow, name, origin, openExternal, 
       if (window.isDestroyed()) return
       clearTimeout(retry)
       connectedUrl = event.state === 'connected' ? event.url : null
+      if (incomplete) loadedUrl = null
       window.setTitle(connectedUrl ? `${name} — HarnessDesk` : `${name} — Reconnecting…`)
       if (connectedUrl) void load()
     },
