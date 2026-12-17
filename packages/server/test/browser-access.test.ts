@@ -663,11 +663,30 @@ test('a question names the page, the file or the protocol call it is asked for',
 
 test('the gate carries the whole browser call\'s page and method onto its question', async () => {
   const { gate, next } = rig()
-  const admitted = gate.admit(jane, 'browser', 'http://127.0.0.1:8000/', undefined, 'Runtime.evaluate', 'document.title')
+  const admitted = gate.admit(jane, 'browser', 'http://127.0.0.1:8000/', undefined, {
+    method: 'Runtime.evaluate', expression: 'document.title',
+  })
   const question = await next()
   assert.deepEqual(question.question, {
     kind: 'browser', address: 'http://127.0.0.1:8000/', method: 'Runtime.evaluate', expression: 'document.title',
   })
   question.answer(BROWSER_ALLOW_TURN)
   await admitted
+})
+
+test('a resize request gives the requested viewport alongside the scope of full access', async () => {
+  const { gate, next } = rig()
+  const admitted = gate.admit(jane, 'browser', 'http://127.0.0.1:8000/', undefined, {
+    method: 'Emulation.setDeviceMetricsOverride', viewport: { width: 375, height: 812 },
+  })
+  const question = await next()
+  const words = browserQuestionWords('Jane Doe', question.question)
+  question.answer(BROWSER_ALLOW_TURN)
+  await admitted
+  assert.deepEqual(words.facts, [
+    { label: 'Page', value: 'http://127.0.0.1:8000/' },
+    { label: 'Requested action', value: 'Resize the page to 375 × 812 px' },
+  ])
+  assert.equal(words.summary, "Allow Jane Doe full developer access to this conversation's browser?")
+  assert.equal(words.reason, 'It can read and change every site open in it, including sign-ins.')
 })

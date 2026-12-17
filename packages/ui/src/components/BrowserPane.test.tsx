@@ -885,6 +885,7 @@ describe('BrowserPane', () => {
     expect(harness.calls.closeBrowserTab).toHaveBeenCalledWith('p1', view.tabs[1]!.id)
     click(container.querySelector('[aria-label="New tab"]'))
     expect(harness.calls.newBrowserTab).toHaveBeenCalledWith('p1')
+    expect(document.activeElement).toBe(container.querySelector('input[aria-label="Address"]'))
   })
 
   it.each(['Enter', ' '])('leaves %s on the tab close button to the button', (key) => {
@@ -1042,14 +1043,31 @@ describe('BrowserPane', () => {
     expect(container.querySelector('[aria-label="Reload"]')).not.toBeNull()
   })
 
-  /**
-   * Switching to Mobile gives the guest a phone user agent, which means a
-   * *new* `<webview>` — and every listener has to follow it. Held in a ref,
-   * they stayed bound to the guest that had gone: the tab stopped reporting
-   * its title and its history, so back and forward were dead for the rest of
-   * the session.
-   */
-  it('rebinds to the new guest when a device preset replaces it', () => {
+  it('resizes the live guest and sets the user agent without reloading it', () => {
+    const view = browserView('https://a.test/')
+    const id = view.tabs[0]!.id
+    const harness = mount(view)
+    const guest = webviews()[0]!
+    const setUserAgent = vi.fn()
+    const loadURL = vi.fn(async () => {})
+    const reload = vi.fn()
+    Object.assign(guest, { setUserAgent, loadURL, reload, getURL: () => view.tabs[0]!.url })
+    act(() => guest.dispatchEvent(new Event('dom-ready')))
+
+    mount(patchBrowserTab(view, id, { device: 'mobile' }), harness)
+    expect(webviews()[0]).toBe(guest)
+    expect(guest.style.width).toBe('375px')
+    expect(setUserAgent).toHaveBeenLastCalledWith(expect.stringContaining('Mobile'))
+
+    mount(patchBrowserTab(view, id, { device: 'desktop' }), harness)
+    expect(webviews()[0]).toBe(guest)
+    expect(guest.style.width).toBe('1280px')
+    expect(setUserAgent).toHaveBeenLastCalledWith('')
+    expect(loadURL).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('rebinds to the new guest when a session partition replaces it', () => {
     const view = browserView('https://a.test/')
     const id = view.tabs[0]!.id
     const harness = mount(view)
@@ -1058,7 +1076,10 @@ describe('BrowserPane', () => {
       first.dispatchEvent(new Event('dom-ready'))
     })
 
-    mount(patchBrowserTab(view, id, { device: 'mobile' }), harness)
+    const original = harness.store.getSnapshot()
+    const ephemeral = { ...original, browserPrefs: { ...original.browserPrefs, persistSession: false } }
+    harness.store.getSnapshot = () => ephemeral
+    mount(view, harness)
     const second = webviews()[0]!
     expect(second).not.toBe(first)
 

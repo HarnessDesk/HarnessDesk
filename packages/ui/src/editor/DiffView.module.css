@@ -20,9 +20,7 @@
   tab-size: 4; /* the hanging indent below counts a tab as four columns */
 }
 
-/* See `DiffViewProps.wrap`. `anywhere` rather than `break-word`, because the
-   long line in a skill is as often one unbroken path as it is prose.
-   `fixed` is what lets a cell wrap at all — and it makes the gutters' `1%`
+/* See `DiffViewProps.wrap`. `fixed` is what lets a cell wrap at all — and it makes the gutters' `1%`
    mean one percent of the table, which collapsed them to a character wide
    and stacked "10" down two lines. So under wrapping they take a real width:
    four digits of the code face, plus the padding the cell already carries —
@@ -42,7 +40,10 @@
    and every continuation starts after the +/− mark and the line's own
    indentation (`--diff-hang`, set per line), so wrapped code keeps its shape.
    The mark is 10px; the cell's own start padding is 10px. */
-.table[data-wrap] .code {
+.table[data-wrap] .codeLine {
+  /* Identifiers wider than the code column stay intact in the scroll box. */
+  overflow-wrap: normal;
+  min-width: min-content;
   padding-left: calc(20px + var(--diff-hang, 0ch));
   text-indent: calc(-10px - var(--diff-hang, 0ch));
 }
@@ -65,13 +66,16 @@
 /* The line number as the control that picks the line: it keeps the number's
    own ink and register, and gains only a pointer and a quiet underline. */
 .row[data-picked] .gutter,
-.row[data-picked] .code {
+.row[data-picked] .codeLine {
   background: color-mix(in srgb, var(--hd-accent) 18%, var(--hd-code-fill));
 }
 
 .code {
-  padding: 0 10px; /* desk: the cell class owns its spacing (#954) */
   width: 100%;
+}
+
+.codeLine {
+  padding: 0 10px;
 }
 
 .add {
@@ -79,6 +83,9 @@
 }
 .add .gutter {
   color: var(--hd-success-ink);
+}
+.add .gutter,
+.add .codeLine {
   background: var(--hd-code-add-fill); /* desk: a stronger transparent wash → the same opaque tint, never composited twice */
 }
 
@@ -87,6 +94,9 @@
 }
 .remove .gutter {
   color: var(--hd-danger-ink);
+}
+.remove .gutter,
+.remove .codeLine {
   background: var(--hd-code-remove-fill); /* desk: a stronger transparent wash → the same opaque tint, never composited twice */
 }
 

@@ -54,19 +54,27 @@ export const summarise = (options: readonly ConfigOption[]): string =>
  * left as it is, because there the prefix is what tells two "Kimi"s apart.
  * Only labels change; values are the agent's identifiers and stay whole.
  */
-export const withoutSharedProvider = (option: SelectOption): { option: SelectOption; provider: string | null } => {
-  const routed = /^([^/\s]+)\/(\S.*)$/
+export const compactModelLabels = (labels: readonly string[]): { labels: readonly string[]; provider: string | null } => {
+  if (labels.length < 2) return { labels, provider: null }
+  const routed = /^([^/\s]+)\/(\S.*)$|^([^/]+?)\s+\/\s+(\S.*)$/
   let provider: string | null = null
-  for (const choice of option.choices) {
-    const match = routed.exec(choice.label)
-    if (!match || (provider !== null && match[1] !== provider)) return { option, provider: null }
-    provider = match[1] ?? null
+  const compact: string[] = []
+  for (const label of labels) {
+    const match = routed.exec(label)
+    const prefix = match?.[1] ?? match?.[3]
+    const name = match?.[2] ?? match?.[4]
+    if (!prefix || !name || (provider !== null && prefix !== provider)) return { labels, provider: null }
+    provider = prefix
+    compact.push(name)
   }
-  // One row under a heading says nothing the row did not.
-  if (provider === null || option.choices.length < 2) return { option, provider: null }
-  const prefix = `${provider}/`
+  return { labels: compact, provider }
+}
+
+export const withoutSharedProvider = (option: SelectOption): { option: SelectOption; provider: string | null } => {
+  const { labels, provider } = compactModelLabels(option.choices.map(choice => choice.label))
+  if (!provider) return { option, provider }
   return {
-    option: { ...option, choices: option.choices.map((choice) => ({ ...choice, label: choice.label.slice(prefix.length) })) },
+    option: { ...option, choices: option.choices.map((choice, index) => ({ ...choice, label: labels[index]! })) },
     provider,
   }
 }

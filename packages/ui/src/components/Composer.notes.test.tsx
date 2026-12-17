@@ -203,6 +203,24 @@ describe('the hover text of a note chip', () => {
   })
 })
 
+it('opens the full attached page comment and returns focus to the chip', async () => {
+  mount()
+  const lastLine = 'Keep the original instruction visible through its final line.'
+  handOverBlock('Page comment: Check the preview', wrapContext('Page annotations',
+    `# Page annotations:\nPage: Checkout preview\n\n## Comment 1\nTarget: Retry button\n\nCheck the preview.\nFirst detail.\nSecond detail.\n${lastLine}`))
+  const chip = container.querySelector<HTMLButtonElement>('[data-slot="composer-chip"] button[aria-haspopup="dialog"]')!
+  expect(chip).not.toBeNull()
+  chip.focus()
+  await act(async () => chip.click())
+  const dialog = document.querySelector('[role="dialog"][aria-label="Attached note"]')!
+  expect(dialog.textContent).toContain(lastLine)
+  expect(dialog.textContent).not.toContain('<context source=')
+  const done = [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Done')!
+  await act(async () => done.click())
+  expect(document.querySelector('[role="dialog"][aria-label="Attached note"]')).toBeNull()
+  await vi.waitFor(() => expect(document.activeElement).toBe(chip))
+})
+
 describe('a block the desk composed', () => {
   it('does not inherit a draft left in the reload mirror by another mount', () => {
     sessionStorage.setItem('harnessdesk:drafts:v1', JSON.stringify({

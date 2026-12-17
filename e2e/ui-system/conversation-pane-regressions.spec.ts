@@ -32,6 +32,33 @@ test('a pending decision stays in reach when Changes takes the main area', async
   await expect(decision).toHaveCount(1)
 })
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`browser permission keeps each pair of answers together in a narrow split in ${theme}`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-browser-ask=resize', theme, 1280)
+    const scope = page.locator('[data-slot="approval-dialog-scope"]')
+    await expect(scope).toBeVisible()
+    await expect(scope.getByText('Resize the page to 375 × 812 px', { exact: true })).toBeVisible()
+    await expect(scope.getByText('It can read and change every site open in it, including sign-ins.', { exact: true })).toBeVisible()
+    const actions = scope.locator('[data-part="decision-actions"]')
+    const buttons = actions.getByRole('button')
+    await expect(buttons).toHaveCount(4)
+    for (const width of [560, 660]) {
+      await test.step(`at a ${width}px pane width`, async () => {
+        await scope.evaluate((node, width) => { node.style.width = `${width}px` }, width)
+        const [deny, reason, conversation, once] = await buttons.evaluateAll(nodes => nodes.map(node => {
+          const { x, y, width } = node.getBoundingClientRect()
+          return { x, y, width, variant: (node as HTMLElement).dataset.variant }
+        }))
+        expect(deny!.y).toBe(reason!.y)
+        expect(conversation!.y).toBe(once!.y)
+        expect(once!.x).toBeGreaterThan(conversation!.x)
+        expect(once!.width).toBeLessThan((await actions.boundingBox())!.width / 2)
+        for (const button of [deny, reason, conversation, once]) expect(button!.variant).toBe('outline')
+      })
+    }
+  })
+}
+
 test('closing Chat after a swap gives the open Browser the reading width', async ({ page }) => {
   await openFrame(page, 'frame-wall=conversation', 'light', 1440)
   await page.locator('[data-work-tool="browser"]:visible').click()

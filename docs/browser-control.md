@@ -373,12 +373,11 @@ down with a CSS transform. The guest genuinely has that viewport, so
 have to learn about devices at all. The visual scale is a compositor transform,
 so your clicks hit-test correctly through it too.
 
-Mobile also carries a phone user agent, because a load-time device gate reads
-the UA and not the width. Changing the UA re-creates the guest, which reloads
-the page — deliberately, since that is what makes such a gate run again.
-Tablet, desktop and responsive share the desktop UA and only resize, so
-switching between them keeps the page's state. Touch-point emulation is *not*
-claimed: the viewport and the UA are what this does.
+All presets resize the live page, keeping its state and navigation history.
+Mobile also sets a phone user agent. Use **Reload** if the site chooses its
+layout when the document loads. Tablet, Desktop and Responsive use the default
+user agent. The presets control viewport size and user agent, while touch
+emulation is a separate tool option.
 
 `browser_page {action:"emulate", width:916, height:576}` sizes the open
 driven tab the same way. Each supplied dimension must be a whole number from
@@ -426,9 +425,10 @@ wears a number. **Add to message** hands them to the composer as a **chip**,
 beside the page's own picture of them: the text box holds what you typed and
 nothing else, so a block of envelope is never pasted into it for you to scroll
 past or delete around. The chip quotes the first comment and counts the rest
-(**Page comment: "…"**, **Page comments: "…" and 2 more**), offers its first
-lines on hover, and can be taken back off the message like any other attachment. On send
-it goes as a `<context source="Page annotations">` block — the transcript's
+(**Page comment: "…"**, **Page comments: "…" and 2 more**). Hover for the
+first lines or open the chip to read the full note. You can remove it like any
+other attachment. On send it goes as a `<context source="Page annotations">`
+block — the transcript's
 folded "Context added · Page annotations" row beside the sentence you typed.
 While the picture waits in the composer, its notice says it goes with the next
 message and is not kept if the app restarts before then.

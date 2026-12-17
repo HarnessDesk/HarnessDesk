@@ -129,9 +129,9 @@ export const createBrowserSitesFixture = (mode: 'fresh' | 'rules' | 'reset' = 'f
  * conversation's pane is on screen in the app, and otherwise (here, with no
  * in-app browser) as an ordinary card with the same answers.
  */
-export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' | 'browser' | 'handoff', agent: string): AppSnapshot['approvals'][number] => {
+export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' | 'browser' | 'resize' | 'handoff', agent: string): AppSnapshot['approvals'][number] => {
   const approval: Approval =
-    kind === 'browser'
+    kind === 'browser' || kind === 'resize'
       ? {
           id: approvalId('frame-browser-whole'),
           sessionId: session.id,
@@ -141,8 +141,10 @@ export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' 
           reason: 'It can read and change every site open in it, including sign-ins.',
           facts: [
             { label: 'Page', value: 'http://127.0.0.1:5173/' },
-            { label: 'Requested action', value: 'Run JavaScript in the page' },
-            { label: 'Expression', value: 'document.title' },
+            ...(kind === 'resize' ? [{ label: 'Requested action', value: 'Resize the page to 375 × 812 px' }] : [
+              { label: 'Requested action', value: 'Run JavaScript in the page' },
+              { label: 'Expression', value: 'document.title' },
+            ]),
           ],
           browser: { kind: 'browser' },
           options: [

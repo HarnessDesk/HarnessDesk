@@ -89,6 +89,7 @@ import {
   Fieldset,
   FileState,
   ImageAttachmentDropHint,
+  ComposerNoteChip,
   ImageAttachmentPreview,
   ImageAttachmentTiles,
   Input,
@@ -1394,6 +1395,10 @@ const QueueBoard = () => (
         </div>
       </Case>
       <QueueBoardImage />
+      <Case label="text attachment">
+        <ComposerNoteChip label="Page comment: Check the checkout heading"
+          preview="Check the checkout heading" text="Check the checkout heading after adding a retry card." onRemove={() => {}} />
+      </Case>
       <MenuPresentation icons="none" wide>
         <PopoverSurface limit="trigger" role="listbox" aria-label="Command suggestions">
           <MenuLabel>Commands</MenuLabel>

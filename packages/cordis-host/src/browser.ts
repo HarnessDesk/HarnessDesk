@@ -4,7 +4,9 @@ import {
   browserSiteOf,
   isBrowserPageDimension,
   MAX_BROWSER_PAGE_DIMENSION,
+  readBrowserPageSize,
   type BrowserCallKind,
+  type BrowserPageSize,
   type BrowserViewport,
 } from '@harnessdesk/protocol'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -334,6 +336,8 @@ export interface BrowserAccessRequest {
   /** For `browser`: the protocol method the call sends, named on the card the same way. */
   readonly method?: string
   readonly expression?: string
+  /** Requested page size, for the decision card only. */
+  readonly viewport?: BrowserPageSize
 }
 
 let access: BrowserAccess | null = null
@@ -1001,9 +1005,9 @@ export class BrowserService extends Service {
   }
 
   /** The person's say over one kind of access to an address, for an agent's call. */
-  private async admit(kind: BrowserCallKind, url: string, method?: string, expression?: string): Promise<void> {
+  private async admit(kind: BrowserCallKind, url: string, details?: Pick<BrowserAccessRequest, 'method' | 'expression' | 'viewport'>): Promise<void> {
     if (!access || currentActor() !== 'agent') return
-    await access.admit({ kind, url, ...(method ? { method } : {}), ...(expression !== undefined ? { expression } : {}) }, currentBrowserIdentity(true)!, currentInvocationSignal())
+    await access.admit({ kind, url, ...details }, currentBrowserIdentity(true)!, currentInvocationSignal())
   }
 
   /** Keep the tab, never the permission. Every step still calls admitted. */
@@ -1627,7 +1631,12 @@ export class BrowserService extends Service {
     const cdp = await this.reach(clearMetrics || setMetrics ? { inPlace: true } : undefined)
     if (access && currentActor() === 'agent') {
       const expression = method === 'Runtime.evaluate' && typeof params.expression === 'string' ? params.expression : undefined
-      await this.admit('browser', await browserWholeAddress(cdp, params), method, expression)
+      const viewport = setMetrics ? readBrowserPageSize(params) : undefined
+      await this.admit('browser', await browserWholeAddress(cdp, params), {
+        method,
+        ...(expression !== undefined ? { expression } : {}),
+        ...(viewport ? { viewport } : {}),
+      })
     }
     let result: unknown
     if ((clearMetrics || setMetrics) && cdp.paneViewport) {

@@ -1110,13 +1110,13 @@ export const FrameWall = () => {
     // Browser work: a finished stretch as its one card (frame-browser-stretch=1), and the browser's
     // questions to the person — a new site as an approval card, a hand-off as the pane's bar where
     // the app draws the page, and as an ordinary card where it does not, as here; and full
-    // developer access to the conversation's browser (frame-browser-ask=site|browser|handoff).
+    // developer access to the conversation's browser (frame-browser-ask=site|browser|resize|handoff).
     if (destination === 'conversation' && session && query.get('frame-browser-stretch') === '1') {
       const current = snapshot.sessions.get(PREVIEW_SESSION_KEY) ?? session
       Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...current, turns: [...current.turns, browserStretchTurn()] }) })
     }
     const browserAsk = query.get('frame-browser-ask')
-    if (destination === 'conversation' && session && (browserAsk === 'site' || browserAsk === 'browser' || browserAsk === 'handoff')) {
+    if (destination === 'conversation' && session && (browserAsk === 'site' || browserAsk === 'browser' || browserAsk === 'resize' || browserAsk === 'handoff')) {
       const agent = snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime)?.presentation.name ?? 'The agent'
       Object.assign(snapshot, { approvals: [browserQuestion(PREVIEW_SESSION_KEY, session, browserAsk, agent)] })
     }

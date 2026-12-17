@@ -18,7 +18,7 @@ import { withDraftApprovals } from '../lib/folder-approvals'
 import { type Brand, brandForRuntime } from '../lib/brands'
 import { brandOf } from '../lib/identity'
 import { draftLastModel } from '../lib/last-models'
-import { defaultValues, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
+import { compactModelLabels, defaultValues, levelWorthNaming, riskTone, selectedChoice, withoutRepeatedNames, withoutSharedProvider } from '../lib/options'
 import { matchPreset, presetsFor } from '../state/presets'
 import { describeChecked, describeUpdate, describeVersion } from '../lib/versions'
 import { openExternal } from '../lib/desktop'
@@ -208,7 +208,7 @@ const foldStages = (layout: string | undefined): readonly FoldStage[] => layout 
 type FoldableTrack = (typeof FOLD_STAGES)[number][0]
 type ToolbarTrack = FoldableTrack | 'work-in'
 /** Which fold order the toolbar follows, and how many of its stages apply. */
-type ToolbarStep = { readonly stages: readonly FoldStage[]; readonly step: number }
+type ToolbarStep = { readonly stages: readonly FoldStage[]; readonly step: number; readonly compressModel?: boolean }
 
 const WIDE_TRACKS_WITH_OWN_MEASURE = new Set(['permissions', 'mode', 'context'])
 const trackToken = (track: string, size: 'wide' | 'folded' | 'tight'): string =>
@@ -308,7 +308,10 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
       const words = controls.length > 0
         ? Math.max(...controls.map((box) => box.right)) - Math.min(...controls.map((box) => box.left))
         : width
-      measuredWidths.set('model-fitted', Math.min(width, words))
+      const label = track.querySelector<HTMLElement>('[data-role="row"]')
+      const clipped = label ? Math.max(0, label.scrollWidth - label.clientWidth) : 0
+      measuredWidths.set('model-label', label?.scrollWidth ?? 0)
+      measuredWidths.set('model-fitted', Math.min(width, words) + clipped)
       if (track.hasAttribute('data-fitted')) continue
     }
     measuredWidths.set(trackName, width)
@@ -337,6 +340,16 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     const value = style.getPropertyValue(trackToken(track, size))
     return value.trim() ? px(value, style) : undefined
   }
+  const modelPlace = px(style.getPropertyValue(trackToken('model', 'wide')), style)
+  const modelFittedFloor = (sized('model', 'folded') ?? 0) + px(style.getPropertyValue('--hd-space-4'), style)
+  const modelWordPlace = modelPlace - px(style.getPropertyValue('--hd-space-12'), style)
+  const compressModel = layout === 'draft' && (measuredWidths.get('model-label') ?? 0) > modelWordPlace
+  const fittedWidth = (track: string, previous: number): number => {
+    const fitted = Math.min(previous, measuredWidths.get(`${track}-fitted`) || previous)
+    // Count what the fitted track may shrink to when a long draft model
+    // would otherwise take the runtime and permission labels off the row.
+    return track === 'model' && compressModel ? Math.min(fitted, modelFittedFloor) : fitted
+  }
   // The permission kind word is a label, and a label never costs the folder
   // its name: while the word is drawn the folder counts whole ("No folder"
   // read "N…" beside "Permissions Workspace write", blind test round 23).
@@ -350,7 +363,7 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     for (const [index, [track, size]] of stages.entries()) {
       if (width >= total(widths) + (index <= kindWord ? yields : 0)) break
       if (widths.has(track)) widths.set(track, size === 'fitted'
-        ? Math.min(widths.get(track)!, measuredWidths.get(`${track}-fitted`) || widths.get(track)!)
+        ? fittedWidth(track, widths.get(track)!)
         : sized(track, size) ?? sized(track, 'folded') ?? widths.get(track)!)
       step += 1
     }
@@ -362,9 +375,9 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     // The mode gave up its word for the kind word, and the kind word went
     // anyway: fold in the order that keeps the mode's word instead.
     if (stages === DRAFT_FOLD_STAGES && step > kindWordAt(stages)) {
-      return { stages: DRAFT_FOLD_STAGES_KEEPING_MODE, step: stepIn(DRAFT_FOLD_STAGES_KEEPING_MODE, width) }
+      return { stages: DRAFT_FOLD_STAGES_KEEPING_MODE, step: stepIn(DRAFT_FOLD_STAGES_KEEPING_MODE, width), compressModel }
     }
-    return { stages, step }
+    return { stages, step, compressModel }
   }
 }
 
@@ -380,6 +393,7 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
   folded: boolean
   tight: boolean
   fitted: boolean
+  compressModel: boolean
 } => {
   const menu = useContext(OptionMenuContext)
   const layout = useActiveSession() ? 'live' : 'draft'
@@ -394,7 +408,9 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
     if (!toolbar) return
     const update = () => {
       const next = toolbarStepper(toolbar)(contentBoxWidth(toolbar))
-      setStep((current) => current.stages === next.stages && current.step === next.step ? current : next)
+      const compressModel = name === 'model' && next.compressModel
+      setStep((current) => current.stages === next.stages && current.step === next.step && current.compressModel === compressModel
+        ? current : { ...next, compressModel })
     }
     update()
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
@@ -417,12 +433,13 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
       mutationObserver?.disconnect()
       window.removeEventListener('resize', onViewportResize)
     }
-  }, [toolbar, layout])
+  }, [toolbar, layout, name])
   // A step read before the conversation started (or ended) counts in this
   // layout's own order until the next read.
   const stages = (layout === 'live') === (step.stages === FOLD_STAGES) ? step.stages : foldStages(layout)
   const applied = menu ? [] : stages.slice(0, step.step).filter(([track]) => track === name)
-  return { ref, folded: applied.some(([, size]) => size !== 'fitted'), tight: applied.some(([, size]) => size === 'tight'), fitted: applied.some(([, size]) => size === 'fitted') }
+  return { ref, folded: applied.some(([, size]) => size !== 'fitted'), tight: applied.some(([, size]) => size === 'tight'),
+    fitted: applied.some(([, size]) => size === 'fitted'), compressModel: step.compressModel === true }
 }
 
 /** A control's wrapper: no box of its own, just a way to reach the toolbar. */
@@ -814,6 +831,22 @@ export const PermissionControl = () => {
  */
 const FEATURED_MODELS = 4
 const FOLD_FROM = FEATURED_MODELS + 2
+const DRAFT_MODEL_SCOPE = 'Sets the model for this and future new conversations with this agent.'
+
+/** Keep the current choice and one explicitly free choice within one click. */
+const modelMenuLevels = (choices: readonly OptionChoice[], currentValue?: string): {
+  featured: readonly OptionChoice[]
+  rest: readonly OptionChoice[]
+} => {
+  if (choices.length < FOLD_FROM) return { featured: choices, rest: [] }
+  const free = choices.find(choice => !choice.disabled && /\bfree\)?$/i.test(choice.label.trim()))
+  const kept = choices.filter(choice => choice.value === currentValue || choice === free)
+  const featured = new Set([...kept, ...choices.filter(choice => !kept.includes(choice)).slice(0, FEATURED_MODELS - kept.length)])
+  return {
+    featured: choices.filter(choice => featured.has(choice)),
+    rest: choices.filter(choice => !featured.has(choice)),
+  }
+}
 
 /**
  * Model and reasoning in one control, on more than one level.
@@ -833,7 +866,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const store = useStore()
   const key = useSessionKey()
   const snapshot = useSnapshot()
-  const { ref, folded, tight, fitted } = useNarrowToolbar('model')
+  const { ref, folded, tight, fitted, compressModel } = useNarrowToolbar('model')
   const session = useActiveSession()
   const refused = useMemo(() => {
     const refused = new Set<string>()
@@ -872,25 +905,26 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // is a setting you cannot read back.
   const hidden = runtime ? (snapshot.hiddenModels[runtime] ?? []) : []
   const first = models[0]
-  const offered =
-    first && first.type === 'select' && hidden.length > 0
-      ? {
-          ...first,
-          choices: first.choices.filter(
-            (choice) => !hidden.includes(choice.value) || choice.value === first.currentValue,
-          ),
-        }
-      : first
   // Judged over everything the runtime offers, not what Settings left in the
   // picker, so hiding a model never changes how the others are named.
-  const provider = first?.type === 'select' ? withoutSharedProvider(first).provider : null
-  const routed = offered?.type === 'select' && provider !== null ? withoutSharedProvider(offered).option : offered
+  const compact = first?.type === 'select' ? withoutSharedProvider(first) : null
+  const provider = compact?.provider
+  const full = compact?.option ?? first
+  const offered =
+    full && full.type === 'select' && hidden.length > 0
+      ? {
+          ...full,
+          choices: full.choices.filter(
+            (choice) => !hidden.includes(choice.value) || choice.value === full.currentValue,
+          ),
+        }
+      : full
   // One model, one row and one name: a runtime that offers it under two
   // values names both the same, and the trigger and the menu then agree.
-  const model = routed?.type === 'select' ? withoutRepeatedNames(routed) : routed
+  const model = offered?.type === 'select' ? withoutRepeatedNames(offered) : offered
   // The agent's default, marked where the person picks: by the agent's own
   // alias marker, on whichever row of the pair is listed.
-  const defaults = routed?.type === 'select' ? defaultValues(routed) : undefined
+  const defaults = offered?.type === 'select' ? defaultValues(offered) : undefined
   // A new conversation's agent can take seconds to say what it offers — one
   // that has only just been picked is still starting. A greyed control read
   // as broken; this one opens, and says what it is waiting for. It names a
@@ -902,9 +936,12 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // so a menu opened while waiting stays open when the list arrives.
   if (waitingOpen || (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable')) {
     const saved = Object.values(snapshot.draftValues ?? {})
-    const listed = (snapshot.models ?? []).find((one) => one.id === earlyPick) ?? (snapshot.models ?? []).find((one) => saved.includes(one.id))
+    const catalogue = snapshot.models ?? []
+    const earlyLabels = compactModelLabels(catalogue.map(one => one.displayName))
+    const earlyChoices = catalogue.map((one, index) => ({ value: one.id, label: earlyLabels.labels[index]! }))
+    const listed = earlyChoices.find(one => one.value === earlyPick) ?? earlyChoices.find(one => saved.includes(one.value))
     const last = listed || earlyPick !== null ? null : draftLastModel(snapshot)
-    const known = listed ? { id: listed.id, name: listed.displayName } : last ? { id: last.id, name: last.label } : null
+    const known = listed ? { id: listed.value, name: listed.label } : last ? { id: last.id, name: last.label } : null
     // Reading this folder's list opens a conversation on the agent, which can
     // take seconds (blind test round 18). The catalogue the desk already holds
     // is offered meanwhile, so a pick need not wait for it: it goes through the
@@ -915,20 +952,20 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
     // the same ("Opus 5.5" twice, round 26). Folded the way the loaded menu
     // folds, so the short list is the shape it will have.
     const named = new Set<string>()
-    const early = earlyPick === null ? (snapshot.models ?? []).filter((one) => {
-      if (hidden.includes(one.id) || named.has(one.displayName)) return false
-      named.add(one.displayName)
+    const early = earlyPick === null ? earlyChoices.filter((one) => {
+      if (hidden.includes(one.value) || named.has(one.label)) return false
+      named.add(one.label)
       return true
     }) : []
-    const earlyFold = early.length >= FOLD_FROM
-    const earlyRow = (one: (typeof early)[number]) => (
+    const earlyLevels = modelMenuLevels(early)
+    const earlyRow = (one: OptionChoice) => (
       <MenuItem
-        key={one.id}
-        icon={<ModelMark model={`${one.id} ${one.displayName}`} agent={agent} size={14} />}
-        label={one.displayName}
-        name={one.displayName}
-        title="Applies to the next conversation once the list for this folder arrives."
-        onSelect={() => { setEarlyPick({ where, id: one.id }); void store.setOption('model', one.id) }}
+        key={one.value}
+        icon={<ModelMark model={`${one.value} ${one.label}`} agent={agent} size={14} />}
+        label={one.label}
+        name={one.label}
+        title="Applied when the model list for this folder is ready."
+        onSelect={() => { setEarlyPick({ where, id: one.value }); void store.setOption('model', one.value) }}
       />
     )
     const waitingFor = !snapshot.health || snapshot.health.state === 'starting'
@@ -947,7 +984,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
             label={
               <>
                 {!folded && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                <Text role="row" truncate><bdi>{known?.name ?? 'Model'}</bdi></Text>
+                <Text role="row" truncate data-composer-compressed-model={compressModel || undefined}><bdi>{known?.name ?? 'Model'}</bdi></Text>
                 <Chevron />
               </>
             }
@@ -955,10 +992,13 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
             onOpenChange={setWaitingOpen}>
             {(close) => (
               <Menu close={close}>
-                {(earlyFold ? early.slice(0, FEATURED_MODELS) : early).map(earlyRow)}
-                {earlyFold && (
-                  <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${early.length - FEATURED_MODELS}`} wide icons="none">
-                    {early.slice(FEATURED_MODELS).map(earlyRow)}
+                {early.length > 0 && <MenuNote>{DRAFT_MODEL_SCOPE}</MenuNote>}
+                {early.length > 0 && earlyLabels.provider && <MenuLabel>{earlyLabels.provider}</MenuLabel>}
+                {earlyLevels.featured.map(earlyRow)}
+                {earlyLevels.rest.length > 0 && (
+                  <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${earlyLevels.rest.length}`} wide icons="none">
+                    {earlyLabels.provider && <MenuLabel>{earlyLabels.provider}</MenuLabel>}
+                    {earlyLevels.rest.map(earlyRow)}
                   </Submenu>
                 )}
                 <MenuNote>{waitingFor}</MenuNote>
@@ -1004,18 +1044,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const statuses = [...new Set((all ?? []).flatMap((option) => option.modelStatus ? [option.modelStatus] : []))]
 
   // The short list: the first few the runtime offers, plus the current one.
-  const featured: OptionChoice[] = []
-  const rest: OptionChoice[] = []
-  if (model.type === 'select') {
-    const current = selectedChoice(model)
-    const fold = model.choices.length >= FOLD_FROM
-    const lead = fold ? model.choices.slice(0, FEATURED_MODELS) : [...model.choices]
-    if (fold && current && !lead.includes(current)) lead.pop()
-    for (const choice of model.choices) {
-      const isLead = lead.includes(choice) || choice === current
-      ;(isLead ? featured : rest).push(choice)
-    }
-  }
+  const { featured, rest } = model.type === 'select' ? modelMenuLevels(model.choices, model.currentValue) : { featured: [], rest: [] }
 
   return (
     <OptionTrack name="model" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted}>
@@ -1047,7 +1076,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
               ))}
               {stale.length > 0 && <DefaultWarning />}
               {/* The model reads as the subject, its effort as the qualifier. */}
-              <Text role="row" truncate><bdi>{name}</bdi></Text>
+              <Text role="row" truncate data-composer-compressed-model={compressModel || undefined}><bdi>{name}</bdi></Text>
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
               {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
                 <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>
@@ -1063,6 +1092,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                 <Chip key={status} tone="neutral">{status}</Chip>)}</MenuLabel>}
               {model.type === 'select' ? (
                 <>
+                  {!session && !model.disabled && <MenuNote>{DRAFT_MODEL_SCOPE}</MenuNote>}
                   <UnavailableChoice option={model} />
                   {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
                   {provider && <MenuLabel>{provider}</MenuLabel>}
@@ -1150,6 +1180,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
+                  {provider && <MenuLabel>{provider}</MenuLabel>}
                   <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
                 </Submenu>
               )}

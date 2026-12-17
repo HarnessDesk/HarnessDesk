@@ -32,6 +32,47 @@ test('the View menu zooms through the app’s Text size, on ⌘= as well as ⌘+
   assert.deepEqual(calls.at(-1), ['harnessdesk:shortcut', 'browser-zoom-reset:15'])
 })
 
+test('a page can consume other keys, but its zoom chords reach the owning window once', () => {
+  const messages = []
+  const handlers = new Map()
+  const guest = {
+    id: 47,
+    on: (name, handler) => handlers.set(name, handler),
+    setWindowOpenHandler() {},
+  }
+  const sandbox = {
+    window: { webContents: {
+      on: (_name, handler) => handler(null, guest),
+      send: (...args) => messages.push(args),
+    } },
+    browserEngine: { profileOfSession: () => 'fixture' },
+    watchDownloads() {},
+  }
+  const start = source.indexOf("  window.webContents.on('did-attach-webview'")
+  const end = source.indexOf('  // Nothing in this app should navigate', start)
+  vm.runInNewContext(source.slice(start, end), sandbox)
+  const onInput = handlers.get('before-input-event')
+  assert.equal(typeof onInput, 'function')
+  const press = (key, overrides = {}) => {
+    let consumed = 0
+    onInput({ preventDefault: () => { consumed++ } }, { type: 'keyDown', key, meta: true, ...overrides })
+    return consumed
+  }
+  assert.equal(press('='), 1)
+  assert.equal(press('+', { shift: true }), 1)
+  assert.equal(press('-'), 1)
+  assert.equal(press('0'), 1)
+  assert.equal(press('=', { type: 'keyUp' }), 0)
+  assert.equal(press('=', { meta: false }), 0)
+  assert.equal(press('=', { alt: true }), 0)
+  assert.equal(press('=', { control: true }), 0)
+  assert.equal(press('=', { isComposing: true }), 0)
+  assert.equal(press('p'), 0)
+  assert.deepEqual(messages, ['in', 'in', 'out', 'reset'].map(action => [
+    'harnessdesk:shortcut', `browser-zoom-${action}:47`,
+  ]))
+})
+
 test('every zoom name the menu sends is one the app’s shortcut handler answers', () => {
   // The two ends live in different packages and nothing type-checks across
   // the bridge, so a renamed action would compile and never fire. The

@@ -57,7 +57,7 @@ export interface BrowserDeviceSpec {
   readonly label: string
   /** null fills the pane; otherwise the CSS pixels the guest is given. */
   readonly size: { readonly width: number; readonly height: number } | null
-  /** Set when a load-time device gate should see something other than a desktop. */
+  /** Override for sites that distinguish devices by user agent. */
   readonly userAgent?: string
 }
 
@@ -67,8 +67,6 @@ export const BROWSER_DEVICES: readonly BrowserDeviceSpec[] = [
     id: 'mobile',
     label: 'Mobile',
     size: { width: 375, height: 812 },
-    // Width alone does not fool a gate that reads the user agent, and the
-    // reload a UA change forces is the point: such gates run again.
     userAgent:
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
   },

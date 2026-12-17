@@ -13,7 +13,13 @@ export const COMPOSERTRACK_CATALOG_VARIANTS = ['default'] as const
 export const COMPOSERTRACK_CATALOG_SIZES = ['default'] as const
 export const COMPOSERTRACK_CATALOG_STATES = ['default', 'folded-state'] as const
 
-const optionsFor = (shape: number): ConfigOption[] => {
+const PROVIDER_MODELS = [
+  'Comet Contributor Edition',
+  ...Array.from({ length: 28 }, (_, index) => `Comet Model ${index + 1}`),
+  'Pulsar Compact 1.4 Free',
+]
+
+const optionsFor = (shape: number, live: boolean): ConfigOption[] => {
   const mode: ConfigOption = { id: 'mode', type: 'select', label: 'Mode', category: 'mode', currentValue: 'direct', choices: [{ value: 'direct', label: 'Direct' }, { value: 'plan', label: 'Plan' }] }
   const model: ConfigOption = { id: 'model', type: 'select', label: 'Model', category: 'model', currentValue: 'model-a', choices: [{ value: 'model-a', label: 'Model A' }, { value: 'model-b', label: 'Model B' }] }
   const reasoning: ConfigOption = { id: 'reasoning', type: 'select', label: 'Reasoning', category: 'thought_level', currentValue: 'standard', choices: [{ value: 'standard', label: 'Standard' }, { value: 'deep', label: 'Deep' }] }
@@ -39,6 +45,11 @@ const optionsFor = (shape: number): ConfigOption[] => {
       collaboration: { planValue: 'plan', actValue: 'auto' },
       choices: [{ value: 'manual', label: 'Manual' }, { value: 'workspace-write', label: 'Workspace write' }, { value: 'plan', label: 'Plan' }, { value: 'auto', label: 'Auto' }],
     }, { ...model, currentValue: 'model-g', choices: [{ value: 'model-g', label: 'Model G-6.2' }] }, { ...reasoning, currentValue: 'medium', choices: [{ value: 'medium', label: 'Medium' }] }, other]
+    case 9: return [mode, permissions, other, {
+      ...model,
+      currentValue: live ? 'studio/29' : 'studio/0',
+      choices: PROVIDER_MODELS.map((name, index) => ({ value: `studio/${index}`, label: `Example Studio / ${name}` })),
+    }]
     default: return [mode, model, reasoning, permissions, other]
   }
 }
@@ -46,10 +57,10 @@ const optionsFor = (shape: number): ConfigOption[] => {
 const SHAPES = ['Assistant A', 'Assistant B', 'Assistant C', 'Assistant D'] as const
 
 const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = false, noFolder = false }: { shape: number; live: boolean; extensionAction?: boolean; contentBoxProbe?: boolean; noFolder?: boolean }) => {
-  const name = shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : shape >= 7 ? 'Agent' : SHAPES[shape] ?? 'Assistant'
+  const name = shape === 9 ? 'Example Agent' : shape === 5 ? 'Assistant E' : shape === 6 ? 'Assistant F' : shape >= 7 ? 'Agent' : SHAPES[shape] ?? 'Assistant'
   const runtime = { id: runtimeId(`preview-${shape}`), name, capabilities: { metered: false }, presentation: { name } } as unknown as RuntimeInfo
   const key = sessionKey(runtime.id, sessionId(`composer-slots-${shape}`))
-  const options = optionsFor(shape).map(option => contentBoxProbe && option.type === 'select' && ['mode', '_permissions'].includes(option.category ?? '')
+  const options = optionsFor(shape, live).map(option => contentBoxProbe && option.type === 'select' && ['mode', '_permissions'].includes(option.category ?? '')
     ? { ...option, choices: option.choices.map(choice => choice.value === option.currentValue
       ? { ...choice, label: option.category === 'mode' ? 'Direct conversation mode' : 'Ask before editing the workspace' } : choice) }
     : option)
@@ -57,16 +68,20 @@ const SlotToolbar = ({ shape, live, extensionAction = false, contentBoxProbe = f
     id: sessionId(`composer-slots-${shape}`), runtime: runtime.id, cwd: '/workspace', status: { type: 'idle' },
     createdAt: 0, updatedAt: 0, turns: [], itemsLoaded: true, options,
   } as unknown as Session
+  const workspace = shape === 9 ? { path: '/project-1', name: 'project-1' }
+    : contentBoxProbe ? { path: '/workspace/project-with-a-detailed-folder-name', name: 'project-with-a-detailed-folder-name' }
+      : { path: '/workspace', name: 'Workspace' }
   const snapshot: AppSnapshot = {
     ...emptySnapshot(), runtimes: [runtime], activeRuntime: runtime.id,
     ...(live ? { sessions: new Map([[key, session]]), activeSessionKey: key } : { draftOptions: options }),
-    workspace: noFolder ? null : { path: contentBoxProbe ? '/workspace/project-with-a-detailed-folder-name' : '/workspace', name: contentBoxProbe ? 'project-with-a-detailed-folder-name' : 'Workspace' } as AppSnapshot['workspace'],
+    workspace: noFolder ? null : { ...workspace, lastOpenedAt: 0 },
+    ...(shape === 9 ? { draftPlace: { kind: 'worktree', root: workspace.path, name: workspace.name } } : {}),
   }
   const state = previewStore(snapshot)
   const toolbar = (
     <ComposerTools className="w-full min-w-0" data-composer-layout={live ? 'live' : 'draft'}>
       <ComposerTrack name="add"><Button variant="ghost" size="sm" aria-label="Add" title="Add">+</Button></ComposerTrack>
-      <PlaceControl onChooseProject={noFolder ? () => {} : undefined} />
+      <PlaceControl onChooseProject={noFolder || shape === 9 ? () => {} : undefined} />
       <AgentControl />
       <PermissionControl />
       <ModeControl />
@@ -149,6 +164,16 @@ const Window1280Case = () => (
   </section>
 )
 
+const ProviderModelsCase = () => (
+  <section data-provider-models-case className="grid max-w-full gap-1" style={{ width: WINDOW_1280_COMPOSER }}>
+    <h3 className="text-sm font-medium">Models with a shared provider</h3>
+    <SlotToolbar shape={9} live={false} />
+    <div className="w-(--hd-composer-slots-preview-narrow) max-w-full">
+      <SlotToolbar shape={9} live />
+    </div>
+  </section>
+)
+
 const EmptyMoreCase = () => (
   <section data-empty-more-case className="grid w-(--hd-composer-slots-preview-narrow) max-w-full gap-1">
     <h3 className="text-sm font-medium">Empty slots</h3>
@@ -208,5 +233,6 @@ export const ComposerSlotsContent = () => (
       <EmptyMoreCase />
       <NoFolderCase />
       <Window1280Case />
+      <ProviderModelsCase />
     </div>
 )

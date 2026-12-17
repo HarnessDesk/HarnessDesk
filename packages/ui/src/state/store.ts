@@ -5469,6 +5469,18 @@ export class AppStore {
       // that case: a folder that would not open is said by its own refusal.
       if (wanted && !reveal && navigation !== this.#navigationEpoch) sayOnce()
       if (reveal) {
+        if (options.draft && draftPane) {
+          const current = findPane(this.#snapshot.layout, draftPane.id)
+          // The follow-up was typed into the draft this session is replacing.
+          // Move it before the conversation's composer reads its draft.
+          if (current?.view.kind === 'conversation' && current.view.session === null && !left()) {
+            const followup = this.drafts.live(NEW_SESSION_DRAFT_KEY)
+            if (followup) {
+              this.drafts.setLive(key, followup)
+              this.drafts.setLive(NEW_SESSION_DRAFT_KEY, { text: '', attachments: [] })
+            }
+          }
+        }
         this.#showInPane(key, options.split, options.area, draftPane?.id)
         const promoted = focusedPane(this.#snapshot.layout)
         if (draftSubject && promoted.id === draftPane?.id && promoted.view.kind === 'conversation' && promoted.view.session === key) {
@@ -7317,7 +7329,7 @@ export class AppStore {
   }
 
   /** Replaces a tab's exited process with a fresh one of the same shape. */
-  async restartTerminal(terminalId = activeTerminal(this.#snapshot.workbench)?.terminalId): Promise<void> {
+  async restartTerminal(terminalId = activeTerminal(this.#snapshot.workbench)?.terminalId, keepsFocus?: () => boolean): Promise<void> {
     if (!terminalId || this.#terminalRestarts.has(terminalId)) return
     const view = terminalsIn(this.#snapshot.workbench).find((entry) => entry.terminalId === terminalId)
     if (!view) return
@@ -7339,6 +7351,9 @@ export class AppStore {
       // The tab keeps its place in the strip: the process is new, the tab is
       // not, and re-docking would send it to the end and take the screen from
       // whatever the person had moved to.
+      if (activeTerminal(this.#snapshot.workbench)?.terminalId === view.terminalId && keepsFocus?.() !== false) {
+        this.#terminalsAskedFor.set(terminalId, Date.now() + TERMINAL_KEYS_MS)
+      }
       this.#setWorkbench(replaceViewIn(this.#snapshot.workbench, mount, {
         ...view,
         terminalId,

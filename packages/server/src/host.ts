@@ -10757,10 +10757,10 @@ export class Host {
       const caller = this.#browserCaller(identity)
       return caller ? this.#browserSites.actionSignal(caller) : undefined
     },
-    admit: async ({ kind, url, method, expression }, identity, signal) => {
+    admit: async ({ kind, url, ...details }, identity, signal) => {
       const caller = this.#browserCaller(identity)
       if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
-      await this.#browserSites.admit(caller, kind, url, signal, method, expression)
+      await this.#browserSites.admit(caller, kind, url, signal, details)
     },
     handoff: async (reason, identity, signal) => {
       const caller = this.#browserCaller(identity)

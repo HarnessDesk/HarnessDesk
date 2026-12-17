@@ -17,6 +17,7 @@ import {
   browserSiteOf,
   type BrowserAccessKind,
   type BrowserCallKind,
+  type BrowserPageSize,
   type BrowserSite,
   type BrowserSiteRule,
   type BrowserSitesChange,
@@ -75,6 +76,7 @@ export interface BrowserWholeQuestion {
   readonly address?: string
   readonly method?: string
   readonly expression?: string
+  readonly viewport?: BrowserPageSize
 }
 
 /**
@@ -276,15 +278,19 @@ export const browserQuestionWords = (
 } => {
   if (question.kind === 'handoff') return { summary: `${agent} needs you`, reason: question.reason, facts: [], options: HANDOFF_OPTIONS }
   if (question.kind === 'browser') {
+    const viewport = question.method === 'Emulation.setDeviceMetricsOverride' ? question.viewport : undefined
+    const call = viewport
+      ? [{ label: 'Requested action', value: `Resize the page to ${viewport.width} × ${viewport.height} px` }]
+      : question.method === 'Runtime.evaluate'
+        ? [{ label: 'Requested action', value: 'Run JavaScript in the page' },
+            ...(question.expression !== undefined ? [{ label: 'Expression', value: question.expression }] : [])]
+        : question.method ? [{ label: 'Call', value: question.method }] : []
     return {
       summary: `Allow ${agent} full developer access to this conversation's browser?`,
       reason: 'It can read and change every site open in it, including sign-ins.',
       facts: [
         ...addressFacts(question.address, cwd, 'Page'),
-        ...(question.method === 'Runtime.evaluate'
-          ? [{ label: 'Requested action', value: 'Run JavaScript in the page' },
-              ...(question.expression !== undefined ? [{ label: 'Expression', value: question.expression }] : [])]
-          : question.method ? [{ label: 'Call', value: question.method }] : []),
+        ...call,
       ],
       options: CONVERSATION_OPTIONS,
     }
@@ -375,12 +381,14 @@ export class BrowserAccessGate {
    * the whole browser: its address, and the `method` the call sends, only
    * name on the card what the person is letting in, and decide nothing.
    */
-  async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal, method?: string, expression?: string): Promise<void> {
+  async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal, details?: Pick<BrowserWholeQuestion, 'method' | 'expression' | 'viewport'>): Promise<void> {
     const conversation = this.#conversation(caller)
     if (conversation.handoff) throw new BrowserRefusal(HANDED_OVER)
     let question: AccessQuestion
     if (kind === 'browser') {
-      question = { kind, ...(url ? { address: url } : {}), ...(method ? { method } : {}), ...(expression !== undefined ? { expression: shownExpression(expression) } : {}) }
+      const { method, expression, viewport } = details ?? {}
+      question = { kind, ...(url ? { address: url } : {}), ...(method ? { method } : {}),
+        ...(expression !== undefined ? { expression: shownExpression(expression) } : {}), ...(viewport ? { viewport } : {}) }
     } else {
       const refused = browserAddressRefusal(url)
       if (refused) throw new BrowserRefusal(refused)

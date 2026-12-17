@@ -335,6 +335,26 @@ it('says a provider every model shares once, and leaves a default level off the 
   expect([...document.querySelectorAll('[data-menu-group]')].map((label) => label.textContent)).toContain('go')
 })
 
+it('shows the draft model’s scope and keeps an explicitly free choice on the first level', () => {
+  const example = { id: 'example', presentation: { name: 'Example Agent' }, capabilities: {} } as RuntimeInfo
+  const routed: ConfigOption = {
+    ...model,
+    currentValue: 'model-1',
+    choices: ['Model One', 'Model Two', 'Model Three', 'Model Four', 'Model Five', 'Model Six Free'].map((name, index) =>
+      ({ value: `model-${index + 1}`, label: `Example Studio / ${name}` })),
+  }
+  const snapshot = { ...emptySnapshot(), status: 'open', runtimes: [example], activeRuntime: example.id, draftOptions: [routed] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, setOption: vi.fn(async () => {}) } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><ModelControl /></StoreProvider>))
+
+  click(document.querySelector('button[aria-haspopup="dialog"]')!)
+  expect(document.body.textContent).toContain('Sets the model for this and future new conversations with this agent.')
+  const rows = [...document.querySelectorAll('[role="menuitemradio"]')]
+  expect(rows.map(row => row.querySelector('[data-menu-name]')?.textContent)).toContain('Model Six Free')
+  expect(rows.map(row => row.querySelector('[data-menu-name]')?.textContent)).toContain('Model One')
+  expect(rows).toHaveLength(4)
+})
+
 /**
  * A faster lane is a property of the model, so it is chosen beside the model
  * and not among the conversation's other settings — and the trigger names it

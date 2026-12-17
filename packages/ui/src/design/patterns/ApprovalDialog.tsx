@@ -1,6 +1,6 @@
 import { forwardRef, useLayoutEffect, useState, type ComponentProps, type ReactNode } from 'react'
 
-import { DecisionCard, DecisionCardContent } from './DecisionCard'
+import { DecisionActionGroup, DecisionCard, DecisionCardContent } from './DecisionCard'
 import { Button } from '../ui/button'
 import { DisclosureChevron } from '../ui/disclosure-chevron'
 import { Keycap } from './Settings'
@@ -143,6 +143,10 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   const proceed = actions.filter((action) => action.placement === 'proceed')
   const primaryProceed = emphasis === 'even' ? undefined : proceed.at(-1)?.id
   const even = emphasis === 'even'
+  const renderActions = (render: (action: ApprovalDialogAction) => ReactNode) => even ? <>
+    <DecisionActionGroup className={styles.evenGroup}>{safe.map(render)}</DecisionActionGroup>
+    <DecisionActionGroup className={styles.evenGroup}>{proceed.map(render)}</DecisionActionGroup>
+  </> : [...safe, ...proceed].map(render)
 
   useLayoutEffect(() => {
     if (!focused || !surface) return
@@ -159,7 +163,10 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
   if (placement === 'docked') {
     const act = even ? undefined : actions.find(action => action.id === dockPrimaryAction)?.id ?? primaryProceed
     const disclosedAction = review && actions.find(action => action.id === review.actionId)
-    const visibleActions = review ? actions.filter(action => action !== disclosedAction) : [...safe, ...proceed]
+    const render = (action: ApprovalDialogAction) => (
+      <Action key={action.id} action={action} size="sm"
+        variant={action.id === act ? 'default' : even || action.placement === 'proceed' ? 'outline' : 'quiet'} />
+    )
     return (
       <DecisionCard
         {...surfaceEvents}
@@ -177,10 +184,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
         aside={queue && <span className={styles.queue}>{queue}</span>}
         choicesSlot="approval-choices"
         beforeActions={beforeActions}
-        actions={visibleActions.map(action => (
-          <Action key={action.id} action={action} size="sm"
-            variant={action.id === act ? 'default' : even || action.placement === 'proceed' ? 'outline' : 'quiet'} />
-        ))}
+        actions={review ? actions.filter(action => action !== disclosedAction).map(render) : renderActions(render)}
         options={review && disclosedAction && <div className={styles.disclosure}>
           <Button variant="ghost" size="sm" aria-expanded={review.expanded} onClick={review.toggle}><DisclosureChevron open={review.expanded} />{review.disclosure}</Button>
           {review.expanded && <Action action={disclosedAction} variant="quiet" size="sm" />}
@@ -231,11 +235,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
                 mark={icon && <span className={styles.icon}>{icon}</span>}
                 aside={queue && <span className={styles.queue}>{queue}</span>}
                 beforeActions={beforeActions}
-                actions={<>
-                  {/* Every answer but the primary is drawn alike. Answers without an edge, each centred in a row of
-                      its own, left a ragged stack of words beside the ones that had a fill. */}
-                  {[...safe, ...proceed].map(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'outline'} />)}
-                </>}>
+                actions={renderActions(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'outline'} />)}>
                 {children}
               </DecisionCardContent>
             </DialogPopup>

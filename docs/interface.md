@@ -98,6 +98,9 @@ numbered by where it was and marked *(before the change)*. A long selection is
 cut with an ellipsis rather than flooding the box. A diff that is only read —
 a turn's card, a history view — has no line buttons.
 
+Diffs wrap at word boundaries by default. If an identifier is wider than the
+available code column, scroll within the diff to read it whole.
+
 For a conversation's own changes the bar also offers **Add note…**: a field
 opens under the last picked line, for what should change there, and stays
 beside those lines while the agent is still writing the file. **Add to
@@ -1551,9 +1554,11 @@ reaches the agent as a sentence it can read, so it can ask in chat instead.
 The card names the page the call acts on (**Address**), and for files on this
 computer, asked as **Allow *agent* to open files on this computer?**, the
 **File**, relative to the conversation's folder when it is inside it; full
-developer access names the **Page** and the protocol **Call**. Every answer to
-a browser question is drawn alike, at one width on one row: a grant of access
-has no default answer. A download, a
+developer access names the **Page** and the **Requested action** or protocol
+**Call**. A resize request includes the requested dimensions when both are
+given. Every answer to a browser question is drawn alike, and the declines and
+grants can move to separate rows together. A grant of access has no default
+answer. A download, a
 file upload and developer access on the site (**Allow *agent* developer access
 on example.com?**, for running its own code in the site's pages) each ask their
 own question in the same card, with the same four answers. A download that

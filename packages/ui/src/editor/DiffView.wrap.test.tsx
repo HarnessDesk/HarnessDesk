@@ -71,7 +71,7 @@ describe('DiffView in a narrow pane (M14)', () => {
     expect(markup).toContain('--diff-hang:8ch')
     // Unwrapped, nothing hangs.
     expect(renderToStaticMarkup(<DiffView diff={added} options={false} wrap={false} />)).not.toContain('--diff-hang')
-    expect(diffCss).toMatch(/\.table\[data-wrap\] \.code\s*\{[^}]*text-indent/s)
+    expect(diffCss).toMatch(/\.table\[data-wrap\] \.codeLine\s*\{[^}]*text-indent/s)
   })
 })
 

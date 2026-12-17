@@ -23,6 +23,7 @@ import {
   ComposerNotice,
   ComposerChip,
   ComposerChips,
+  ComposerNoteChip,
   ConversationComposerFrame,
   ComposerGap,
   ComposerTrack,
@@ -86,7 +87,6 @@ import {
   ImageIcon,
   IssueIcon,
   HistoryIcon,
-  NoteIcon,
   PaperclipIcon,
   PlusIcon,
   ResourceIcon,
@@ -142,13 +142,8 @@ interface RecoverableDetail {
   readonly reason: string
 }
 
-/**
- * What a note chip says on hover. The block itself can be thousands of
- * characters, and a chip is the only sight of it before it is sent — so the
- * first few lines, and an honest count of the rest.
- */
-const notePreview = (note: { readonly name: string; readonly text?: string }): string => {
-  const raw = note.text ?? ''
+/** Reads the actual text that will be attached, including escaped markup. */
+const noteBody = (raw: string): string => {
   /* Read back with the protocol's own reader rather than a fifth hand-rolled
      spelling of "does this open an envelope" (#289). The block is one the
      composer itself wrapped, so this could never produce #224's failure — but
@@ -157,7 +152,11 @@ const notePreview = (note: { readonly name: string; readonly text?: string }): s
      the regex left on screen as `<\/context>`. Text that is not an envelope
      is shown whole: it is somebody's words, not markup. */
   const blocks = opensEnvelope(raw) ? splitContext(raw).injections : []
-  const body = blocks.length > 0 ? blocks.map((block) => block.text).join('\n') : raw
+  return blocks.length > 0 ? blocks.map((block) => block.text).join('\n') : raw
+}
+
+/** The chip shows a short excerpt on hover and opens the whole note on press. */
+const notePreview = (body: string): string => {
   const lines = body.split('\n').filter((line) => line.trim().length > 0)
   const head = lines.slice(0, 6).join('\n')
   const rest = lines.length - 6
@@ -1325,34 +1324,32 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
                 </Button>
               </ComposerChip>
             )}
-            {attachments.filter((entry) => entry.kind !== 'image').map((attachment) => (
-              <ComposerChip
-                key={attachment.id}
-                tone="brand"
-                removeLabel={`Remove ${attachment.name}`}
-                onRemove={() =>
-                  setAttachments((current) => current.filter((entry) => entry.id !== attachment.id))
-                }
-                title={
-                  attachment.kind === 'context'
-                    ? 'Resolved by its plugin when you send.'
-                    : attachment.kind === 'note'
-                      ? notePreview(attachment)
-                      : attachment.path
-                }
-              >
-                {attachment.kind === 'context' ? (
-                  <PaperclipIcon size={12} />
-                ) : attachment.kind === 'note' ? (
-                  <NoteIcon size={12} />
-                ) : attachment.kind === 'skill' ? (
-                  <SparkIcon size={12} />
-                ) : (
-                  <FileIcon size={12} />
-                )}
-                <span className={styles.chipText}>{attachment.name}</span>
-              </ComposerChip>
-            ))}
+            {attachments.filter((entry) => entry.kind !== 'image').map((attachment) => {
+              const remove = () => setAttachments((current) => current.filter((entry) => entry.id !== attachment.id))
+              if (attachment.kind === 'note') {
+                const body = noteBody(attachment.text ?? '')
+                return <ComposerNoteChip key={attachment.id} label={attachment.name}
+                  text={body} preview={notePreview(body)} onRemove={remove} />
+              }
+              return (
+                <ComposerChip
+                  key={attachment.id}
+                  tone="brand"
+                  removeLabel={`Remove ${attachment.name}`}
+                  onRemove={remove}
+                  title={attachment.kind === 'context' ? 'Resolved by its plugin when you send.' : attachment.path}
+                >
+                  {attachment.kind === 'context' ? (
+                    <PaperclipIcon size={12} />
+                  ) : attachment.kind === 'skill' ? (
+                    <SparkIcon size={12} />
+                  ) : (
+                    <FileIcon size={12} />
+                  )}
+                  <span className={styles.chipText}>{attachment.name}</span>
+                </ComposerChip>
+              )
+            })}
           </ComposerChips>
         )}
 
