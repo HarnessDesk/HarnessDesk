@@ -383,13 +383,19 @@ function overlay(): void {
   }
 
   /*
-    The comment is a few lines that grow as they are typed, up to five, and
-    the button says what it does. A one-line box showed only the tail of a
-    two-sentence comment, and a bare ↵ could as well have meant "send to the
-    agent" as "keep this comment" (UX round 12-15). Enter keeps it; Shift+Enter
-    starts a new line.
+    The comment is a small card, not a bare field: a line that says what it is
+    about (the mark's number and the element's own words), a field that grows
+    as it is typed up to six lines, and a footer with the keys and both ways
+    out. The first box was a field and a pill button that wrapped onto its own
+    line, with nothing to say what was being commented on and no visible way
+    to back out (UX round 12-16). Enter keeps it; Shift+Enter starts a new
+    line; Escape or Cancel drops it.
   */
-  const FIELD_MAX = 'calc(7em + 6px)'
+  const INK = '#111827'
+  const QUIET = '#6b7280'
+  const LINE = 'rgba(17, 24, 39, 0.08)'
+  const FONT = 'ui-sans-serif, system-ui, -apple-system, sans-serif'
+  const FIELD_MAX = 'calc(6 * 1.45em + 10px)'
   type Spot = { left: number; top: number; width: number; height: number }
   /** What the open comment is about, so the box can be placed again as it grows. */
   let about: Spot | null = null
@@ -397,27 +403,61 @@ function overlay(): void {
   const bubble = make('div', {
     position: 'absolute',
     display: 'none',
-    flexWrap: 'wrap',
-    alignItems: 'flex-end',
-    justifyContent: 'flex-end',
-    gap: '6px',
+    flexDirection: 'column',
     boxSizing: 'border-box',
+    width: BUBBLE_MAX + 'px',
     maxWidth: BUBBLE_MAX + 'px',
-    padding: '6px 6px 6px 10px',
     borderRadius: '10px',
     background: '#ffffff',
     colorScheme: 'light',
-    boxShadow: '0 6px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06)',
-    font: '13px/1.4 ui-sans-serif, system-ui, sans-serif',
-    color: '#111111',
+    boxShadow: '0 12px 32px rgba(17, 24, 39, 0.18), 0 2px 6px rgba(17, 24, 39, 0.08), 0 0 0 1px rgba(17, 24, 39, 0.08)',
+    font: '13px/1.45 ' + FONT,
+    color: INK,
+    textAlign: 'left',
     pointerEvents: 'auto',
+    overflow: 'hidden',
   })
-  const field = make('textarea', {
-    flex: '1 1 220px',
+  bubble.setAttribute('data-hd-annotate-comment', '')
+
+  const head = make('div', {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
     minWidth: '0',
+    padding: '10px 12px 0',
+  })
+  const numeral = make('span', {
+    flex: 'none',
+    minWidth: '18px',
+    height: '18px',
+    padding: '0 5px',
+    boxSizing: 'border-box',
+    borderRadius: '9px',
+    background: BLUE,
+    color: '#fff',
+    font: '600 11px/18px ' + FONT,
+    textAlign: 'center',
+  })
+  const subject = make('span', {
+    flex: '1 1 auto',
+    minWidth: '0',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    font: '500 12px/18px ' + FONT,
+    color: QUIET,
+  })
+  head.appendChild(numeral)
+  head.appendChild(subject)
+
+  const field = make('textarea', {
+    display: 'block',
+    width: '100%',
+    minHeight: 'calc(2 * 1.45em + 10px)',
     maxHeight: FIELD_MAX,
     boxSizing: 'border-box',
-    padding: '3px 0',
+    margin: '0',
+    padding: '6px 12px 4px',
     border: 'none',
     outline: 'none',
     resize: 'none',
@@ -426,7 +466,7 @@ function overlay(): void {
     font: 'inherit',
     color: 'inherit',
   }) as HTMLTextAreaElement
-  field.rows = 1
+  field.rows = 2
   field.placeholder = 'Add a comment…'
   const grow = (): void => {
     field.style.height = 'auto'
@@ -438,24 +478,66 @@ function overlay(): void {
     if (about) placeBubble(about)
   }
   field.addEventListener('input', grow)
-  const accept = make('button', {
-    flex: 'none',
-    height: '26px',
-    padding: '0 10px',
-    border: 'none',
-    borderRadius: '13px',
-    background: BLUE,
-    color: '#fff',
-    font: '600 12px/1 ui-sans-serif, system-ui, sans-serif',
-    whiteSpace: 'nowrap',
-    cursor: 'pointer',
-  }) as HTMLButtonElement
-  accept.textContent = 'Add comment'
+
+  const foot = make('div', {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: '6px 8px',
+    padding: '8px 8px 8px 12px',
+    borderTop: '1px solid ' + LINE,
+  })
+  const keys = make('span', {
+    flex: '1 1 auto',
+    minWidth: '0',
+    font: '12px/16px ' + FONT,
+    color: QUIET,
+  })
+  keys.textContent = 'Shift+Enter for a new line'
+  const actions = make('div', { display: 'flex', gap: '6px', flex: 'none', marginLeft: 'auto' })
+  const button = (label: string, primary: boolean): HTMLButtonElement => {
+    const node = make('button', {
+      height: '28px',
+      padding: '0 10px',
+      border: primary ? '1px solid ' + BLUE : '1px solid rgba(17, 24, 39, 0.14)',
+      borderRadius: '6px',
+      background: primary ? BLUE : '#ffffff',
+      color: primary ? '#ffffff' : INK,
+      font: (primary ? '600' : '500') + ' 13px/1 ' + FONT,
+      whiteSpace: 'nowrap',
+      cursor: 'pointer',
+    }) as HTMLButtonElement
+    const rest = node.style.background
+    node.addEventListener('mouseenter', () => { node.style.background = primary ? '#1d4ed8' : '#f3f4f6' })
+    node.addEventListener('mouseleave', () => { node.style.background = rest })
+    node.type = 'button'
+    node.textContent = label
+    return node
+  }
+  const cancel = button('Cancel', false)
+  cancel.title = 'Drop this comment (Escape)'
+  const accept = button('Add comment', true)
   accept.title = 'Add comment (Enter). Shift+Enter starts a new line.'
-  accept.type = 'button'
+  actions.appendChild(cancel)
+  actions.appendChild(accept)
+  foot.appendChild(keys)
+  foot.appendChild(actions)
+
+  bubble.appendChild(head)
   bubble.appendChild(field)
-  bubble.appendChild(accept)
+  bubble.appendChild(foot)
   ui.appendChild(bubble)
+
+  /** The line at the top of the card: what this comment will be about. */
+  const subjectOf = (kind: 'element' | 'region' | 'drawing', element: Element | null): string => {
+    if (kind === 'region') return 'Comment on this area'
+    if (kind === 'drawing') return 'Comment on this drawing'
+    const words = element ? wordsOf(element) : ''
+    if (words) return 'Comment on \u201c' + (words.length > 48 ? words.slice(0, 48).trimEnd() + '…' : words) + '\u201d'
+    const tag = element ? element.tagName.toLowerCase() : ''
+    return tag === 'img' || tag === 'svg' || tag === 'canvas' || tag === 'video' ? 'Comment on this ' + (tag === 'img' || tag === 'svg' ? 'image' : tag) : 'Comment on this element'
+  }
 
   let pending: { kind: 'element' | 'region' | 'drawing'; element: Element | null; rect: DOMRect | { left: number; top: number; width: number; height: number } } | null = null
 
@@ -497,10 +579,13 @@ function overlay(): void {
       height: Math.min(window.innerHeight || Infinity, root.clientHeight || Infinity),
     }
     const gap = 8
-    /* In a pane narrower than the box, the button goes under the field and
-       both stay whole (a 320px pane used to cut "Add comment" in half). An
-       absolute box shrinks to what is right of it, so it is measured from 0. */
-    bubble.style.maxWidth = Math.min(BUBBLE_MAX, Math.max(0, (seen.width - 2 * gap) / ink)) + 'px'
+    /* In a pane narrower than the card, the card takes the width there is and
+       the keys line wraps above the buttons, so both stay whole (a 320px pane
+       used to cut "Add comment" in half). An absolute box shrinks to what is
+       right of it, so it is measured from 0. */
+    const room = Math.min(BUBBLE_MAX, Math.max(0, (seen.width - 2 * gap) / ink)) + 'px'
+    bubble.style.width = room
+    bubble.style.maxWidth = room
     bubble.style.left = '0'
     const width = (bubble.offsetWidth || 300) * ink
     const height = (bubble.offsetHeight || 40) * ink
@@ -513,6 +598,8 @@ function overlay(): void {
 
   const openBubble = (at: Spot): void => {
     about = at
+    if (pending) subject.textContent = subjectOf(pending.kind, pending.element)
+    numeral.textContent = String(count + 1)
     bubble.style.display = 'flex'
     placeBubble(at)
     field.focus()
@@ -600,6 +687,10 @@ function overlay(): void {
   accept.addEventListener('click', (event: MouseEvent) => {
     event.preventDefault()
     commit()
+  })
+  cancel.addEventListener('click', (event: MouseEvent) => {
+    event.preventDefault()
+    closeBubble()
   })
 
   const onMove = (event: MouseEvent): void => {

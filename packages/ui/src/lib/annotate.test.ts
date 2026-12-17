@@ -118,7 +118,7 @@ describe('the overlay, as source', () => {
       at('mousedown', 40, 556)
       at('mouseup', 160, 590)
       const field = document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Add a comment…"]')!
-      const bubble = field.parentElement!
+      const bubble = field.closest<HTMLElement>('[data-hd-annotate-comment]')!
       expect(bubble.style.display).toBe('flex')
       const top = parseFloat(bubble.style.top)
       expect(top).toBeLessThan(556)
@@ -165,7 +165,7 @@ describe('the overlay, as source', () => {
       // The save button, too.
       at('mousedown', 40, 300)
       at('mouseup', 160, 340)
-      const accept = field.parentElement!.querySelector('button')!
+      const accept = [...field.closest('[data-hd-annotate-comment]')!.querySelectorAll('button')].find(node => node.textContent === 'Add comment')!
       for (const type of ['mousedown', 'mouseup', 'click']) accept.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
       expect(window.eval(annotateCall('list'))).toHaveLength(2)
       expect(heard).toEqual([])
@@ -191,12 +191,12 @@ describe('the overlay, as source', () => {
       at('mousedown', 40, 100)
       at('mouseup', 160, 140)
       const field = document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Add a comment…"]')!
-      const bubble = field.parentElement!
+      const bubble = field.closest<HTMLElement>('[data-hd-annotate-comment]')!
       expect(bubble.style.transform).toBe('scale(2)')
       expect(bubble.style.transformOrigin).toMatch(/^0(px)? 0(px)?/)
       field.value = 'Too small'
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-      const number = [...document.querySelectorAll<HTMLElement>('[data-hd-annotate]')].find(node => node.childElementCount === 0 && node.textContent === '1')!
+      const number = [...document.querySelectorAll<HTMLElement>('[data-hd-annotate]')].find(node => node.childElementCount === 0 && node.textContent === '1' && !node.closest('[data-hd-annotate-comment]'))!
       expect(number.style.transform).toBe('scale(2)')
       // Shown at its own size again, everything goes back to its own size.
       window.eval(annotateCall('setScale', '1'))
@@ -218,11 +218,11 @@ describe('the overlay, as source', () => {
       at('mousedown', 40, 100)
       at('mouseup', 160, 140)
       const field = document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Add a comment…"]')!
-      const accept = field.parentElement!.querySelector('button')!
+      const accept = [...field.closest('[data-hd-annotate-comment]')!.querySelectorAll('button')].find(node => node.textContent === 'Add comment')!
       expect(accept.textContent).toBe('Add comment')
       expect(accept.title).toContain('Enter')
       expect(field.style.overflowY).toBe('hidden')
-      expect(field.parentElement!.style.colorScheme).toBe('light')
+      expect(field.closest<HTMLElement>('[data-hd-annotate-comment]')!.style.colorScheme).toBe('light')
       // Shift+Enter is a new line, not a save.
       field.value = 'The helper text wraps badly.'
       const shifted = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })
@@ -232,6 +232,35 @@ describe('the overlay, as source', () => {
       field.value = 'The helper text wraps badly.\nKeep it to one line.'
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
       expect(window.eval(annotateCall('list'))[0].comment).toBe('The helper text wraps badly.\nKeep it to one line.')
+    } finally {
+      window.eval(annotateCall('stop'))
+    }
+  })
+
+  // UX round 12-16: the box gave no hint of what was being commented on, and no way out but Escape.
+  it('says what the comment is about, numbers it, and can be cancelled', () => {
+    try {
+      window.eval(ANNOTATE_SOURCE)
+      window.eval(annotateCall('setMode', 'comment'))
+      const layer = [...document.body.children].find((node) => node.hasAttribute('data-hd-annotate')) as HTMLElement
+      const at = (type: string, x: number, y: number) =>
+        layer.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+      at('mousedown', 40, 100)
+      at('mouseup', 160, 140)
+      const field = document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Add a comment…"]')!
+      const card = field.closest<HTMLElement>('[data-hd-annotate-comment]')!
+      expect(card.textContent).toContain('Comment on this area')
+      expect(card.textContent).toContain('Shift+Enter for a new line')
+      const buttons = [...card.querySelectorAll('button')].map(node => node.textContent)
+      expect(buttons).toEqual(['Cancel', 'Add comment'])
+      // The card names the number the mark will wear.
+      expect([...card.querySelectorAll('span')].some(node => node.textContent === '1')).toBe(true)
+      field.value = 'Not this one'
+      const cancel = [...card.querySelectorAll('button')].find(node => node.textContent === 'Cancel')!
+      cancel.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect(card.style.display).toBe('none')
+      expect(field.value).toBe('')
+      expect(window.eval(annotateCall('list'))).toHaveLength(0)
     } finally {
       window.eval(annotateCall('stop'))
     }
