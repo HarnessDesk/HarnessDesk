@@ -1267,6 +1267,32 @@ const plainSeats = async (entries: AgentEntry[], root = '/repo') => {
 const teamChoice = (name: string) => document.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="Include ${name}"]`)
 const expectedAgent = ({ path, origin, digest }: AgentEntry) => ({ path, origin, digest })
 
+it('Just a Team uses the runtime and model chosen for a checked role', async () => {
+  const reviewer = teamAgent('reviewer', 'Reviewer', 'one')
+  const { store, seat } = await plainSeats([reviewer])
+  Object.assign(store.getSnapshot(), { runtimes: [{ id: 'alternate', presentation: { name: 'Alternate runtime' }, capabilities: {} }] })
+  vi.spyOn(store, 'modelsFor').mockResolvedValue([{ id: 'small', displayName: 'Small model', hidden: false, supportsImages: false, reasoningLevels: [] }])
+  vi.spyOn(store, 'startModelFor').mockResolvedValue(null)
+  await act(async () => teamChoice('Reviewer')!.click())
+  const open = async (name: string) => {
+    const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)
+    expect(button).not.toBeNull()
+    await act(async () => button!.click())
+  }
+  const pick = async (label: string) => {
+    const option = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!
+    await act(async () => option.click())
+  }
+  await open('Configure Reviewer')
+  await open('Runtime for Reviewer')
+  await pick('Alternate runtime')
+  await open('Model for Reviewer')
+  await pick('Small model')
+  await act(async () => button('Start Team').click())
+  expect(seat).toHaveBeenCalledWith({ goal: 'team', agent: 'reviewer', expected: expectedAgent(reviewer),
+    seats: [{ runtime: 'alternate', model: 'small' }] })
+})
+
 it.each(['replacement', 'removal'] as const)('Just a Team requires an explicit choice after a checked Agent’s %s', async change => {
   const first = teamAgent('reviewer', 'Original reviewer', 'first')
   const second = teamAgent('reviewer', 'Second reviewer', 'second')

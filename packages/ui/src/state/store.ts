@@ -4174,6 +4174,15 @@ export class AppStore {
     }
   }
 
+  /**
+   * Starts one runtime if it is idle and re-reads what it declares, for a seat
+   * menu that cannot say whether it holds a ceiling until it has run once: a
+   * model read alone never starts it. The answer arrives by `runtime/infoChanged`.
+   */
+  async readDeclarations(runtime: RuntimeId): Promise<void> {
+    await this.transport.request('runtime/refreshCatalog', { runtime }).catch(() => null)
+  }
+
   /** The focus-return version: only when the last answer is old enough to doubt. */
   async refreshCatalogIfStale(): Promise<void> {
     const runtime = this.#snapshot.runtimes.find((entry) => entry.id === this.#snapshot.activeRuntime)

@@ -40,13 +40,14 @@ const STUCK_INCIDENT = {
  choices:{target:{runtime:runtimeId('claude'),name:'Beta',mode:'handoff',tier:0},wait:true},
  others:[{runtime:runtimeId('cursor'),name:'Gamma',mode:'handoff',tier:1}],alwaysScope:'desk',
 } as const satisfies import('@harnessdesk/protocol').CarryOnIncidentView
-export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'needs-you' | 'stalled' | 'no-run' | 'seat-stuck' | keyof typeof OVERVIEW_RUN_REASONS = 'done') => {
+export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'needs-you' | 'stalled' | 'no-run' | 'unstaffed' | 'seat-stuck' | keyof typeof OVERVIEW_RUN_REASONS = 'done') => {
  const stuck=scene==='seat-stuck'
+ const unstaffed=scene==='unstaffed'
  const evidenceWait=scene==='waiting-evidence'||scene==='findings-and-posting'||scene==='unreadable-ledger'
- const input=overviewInput(evidenceWait?'idle':scene==='stopped-unknown'||stuck?'running':scene==='unrouted'?'done':scene)
+ const input=overviewInput(unstaffed?'no-seats':evidenceWait?'idle':scene==='stopped-unknown'||stuck?'running':scene==='unrouted'?'done':scene)
  const seats=input.seats.slice(0,2).map(one=>one.record as SeatRecord)
- const board={...PREVIEW_GOAL.board,id:'overview-team',name:'Retry the checkout call',root:'/work/storefront',members:[],intents:scene==='unchecked'?Array.from({length:141},(_,n)=>({...input.cards[0]!,id:n+1,state:'done' as const,claim:null})):input.cards.slice(0,2),channel:input.signals!.slice(0,2),nicknames:{}}
- const goal:GoalView={...PREVIEW_GOAL,...(scene==='unchecked'?{uncheckedDone:141,readyAt:at}:{}),goal:{...PREVIEW_GOAL.goal,id:board.id,sentence:board.name,root:board.root,cwd:board.root,origin:{kind:'person'}},board,members:seats,activity:scene==='done'||scene==='unchecked'?'ready-to-wrap':null}
+ const board={...PREVIEW_GOAL.board,id:'overview-team',name:'Retry the checkout call',root:'/work/storefront',members:[],intents:unstaffed?[{...card(0),state:'open' as const,role:null,claim:null}]:scene==='unchecked'?Array.from({length:141},(_,n)=>({...input.cards[0]!,id:n+1,state:'done' as const,claim:null})):input.cards.slice(0,2),channel:input.signals!.slice(0,2),nicknames:{}}
+ const goal:GoalView={...PREVIEW_GOAL,...(scene==='unchecked'?{uncheckedDone:141,readyAt:at}:{}),goal:{...PREVIEW_GOAL.goal,id:board.id,sentence:board.name,root:board.root,cwd:board.root,origin:{kind:'person'}},board,members:seats,activity:unstaffed?'working':scene==='done'||scene==='unchecked'?'ready-to-wrap':null}
  const baseRun=overviewRun(scene==='done'||scene==='unrouted'?'settled':scene==='stopped-unknown'?'stopped':scene==='stalled'?'stalled':'running')
  const run:FlowExecution=evidenceWait
   ? {...baseRun,...(scene==='findings-and-posting' ? {findings:{version:1 as const,budget:{rounds:3,withoutProgress:2},closedRounds:[],idleRounds:0,progress:[],series:[],stopped:null,extraRound:null,overrides:[],lastDecision:null}} : {}),reason:OVERVIEW_RUN_REASONS[scene],pendingReleaseNote:'Waiting for a Seat to finish before releasing its checkout.',rounds:baseRun.rounds.map(round=>round.n===2?{...round,state:'waiting-evidence'}:round)}
@@ -59,7 +60,7 @@ export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'nee
  const seededFindings = scene==='running'||scene==='findings-and-posting'
  const findings = { filter: 'all' as const, rows: ledger, totals: { all: 3, open: 3, blocking: 3 }, next: null, problem: null, loading: false, loadingMore: false, error: null, stale: false }
  const requestedTheme = new URLSearchParams(location.search).get('theme')
- const base=previewStore({theme:requestedTheme==='light'||requestedTheme==='dark'?requestedTheme:'system',findings:seededFindings?new Map([[board.id,findings]]):new Map(),teams:new Map([[board.id,board]]),goals:new Map([[board.id,goal]]),flowExecutions:scene==='no-run'||scene==='unchecked'?new Map():new Map([[run.id,run]]),findingRuns:seededFindings?new Map([[run.id,findingRun]]):new Map(),sessions,history:[...sessions.values()],inbox:[],approvals,...(stuck?{seatCarryOn:new Map([[sessionKey(runtimeId('codex'),'overview-0'),STUCK_INCIDENT]])}:{}),workspace:{path:board.root,name:'Storefront',lastOpenedAt:at},workspaces:[{path:board.root,name:'Storefront',lastOpenedAt:at}],listPrefs:{...previewStore().getSnapshot().listPrefs,collapsed:[],pinned:[]}})
+ const base=previewStore({theme:requestedTheme==='light'||requestedTheme==='dark'?requestedTheme:'system',findings:seededFindings?new Map([[board.id,findings]]):new Map(),teams:new Map([[board.id,board]]),goals:new Map([[board.id,goal]]),flowExecutions:unstaffed||scene==='no-run'||scene==='unchecked'?new Map():new Map([[run.id,run]]),findingRuns:seededFindings?new Map([[run.id,findingRun]]):new Map(),sessions,history:[...sessions.values()],inbox:[],approvals,...(stuck?{seatCarryOn:new Map([[sessionKey(runtimeId('codex'),'overview-0'),STUCK_INCIDENT]])}:{}),workspace:{path:board.root,name:'Storefront',lastOpenedAt:at},workspaces:[{path:board.root,name:'Storefront',lastOpenedAt:at}],listPrefs:{...previewStore().getSnapshot().listPrefs,collapsed:[],pinned:[]}})
  if (scene === 'unchecked' && new URLSearchParams(location.search).has('team-overview-wrap')) {
    base.patch({ flowExecutions: new Map([[run.id, run]]) })
  }

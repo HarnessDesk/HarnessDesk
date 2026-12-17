@@ -1,5 +1,6 @@
 import { teamChangesUnavailable } from '../lib/team-changes'
 import { overviewAttention } from '../lib/overview-attention'
+import { teamNeedsSeat } from '../lib/teams-list'
 import { readinessOfRuntime } from '../lib/readiness'
 import { strandedCards } from '../lib/stranded'
 import { stepDoor } from '../lib/needs-you'
@@ -1041,7 +1042,8 @@ export const TeamRoomPane = ({
   // approval does, though the run's own record knows nothing of it — and a
   // Seat's usage-limit card waiting for its answer is such a card (#2317).
   const seatAsked = (seat: { readonly key: string }) => snapshot.seatCarryOn.get(String(seat.key))?.state === 'asked'
-  const needsYou = Boolean(overview.run?.needsYou) || personWaits.length > 0 || roster.some(seatAsked) || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || (flowExecution?.end?.kind === 'unrouted' && !endedOnPersonAnswer(flowExecution)) || flowExecution?.end?.kind === 'budget' || seats.some(seatAsked)
+  const needsSeat = teamNeedsSeat(goal, team, flowExecution)
+  const needsYou = needsSeat || Boolean(overview.run?.needsYou) || personWaits.length > 0 || roster.some(seatAsked) || goal?.activity === 'needs-you' || flowExecution?.state === 'stalled' || (flowExecution?.end?.kind === 'unrouted' && !endedOnPersonAnswer(flowExecution)) || flowExecution?.end?.kind === 'budget' || seats.some(seatAsked)
   // That question is answered on the seat's own card above the list, so the
   // list does not ask it a second time.
   // A claim nobody is working on says why and offers its card, never only "Review the Board": the peer list is the
@@ -1050,7 +1052,7 @@ export const TeamRoomPane = ({
     runtimes: snapshot.runtimes, readiness: info => readinessOfRuntime(info, snapshot),
     seats: [...goal.members, ...(goal.pastMembers ?? [])],
   }, peers ? claim => peers.some(peer => peer.here && peer.runtime === claim.runtime && peer.sessionId === claim.sessionId) : null) : []
-  const attentionRows = overviewAttention(overview, { needsYou, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})), stranded,
+  const attentionRows = overviewAttention(overview, { needsYou, needsSeat, runReason: flowExecution?.reason ? runReasonWords(flowExecution.reason, flowExecution.document.flow.rules) : null, personWaits: personWaits.map(wait => ({summary: wait.waitingOn.label})), stranded,
     run: flowExecution ? teamRunStory(flowExecution, intents, overview.run) : null })
     .filter(row => !(row.kind === 'seat' && seats.some(seat => seat.record.id === row.seat && seatAsked(seat))))
   // Compatibility Teams can have a live requester before a durable Seat record arrives.
@@ -1293,7 +1295,7 @@ export const TeamRoomPane = ({
   // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
   const seatNotices = <SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} />
   const workSummary = (
-<TeamOverview pendingInChat onTask={openRecordedCard} onBoardCard={card => { setBoardTarget({ room, card }); show('board') }}
+<TeamOverview pendingInChat onTask={openRecordedCard} onSeatAgent={() => setAdding(true)} onBoardCard={card => { setBoardTarget({ room, card }); show('board') }}
               notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:[...overview.seats,...unlinked.map(seat => ({seat:seat.record.id,name:seat.name,role:seat.role,card:null,round:null,state:'idle' as const,reason:'Conversation not kept',doing:null,since:null,cost:null,done:false}))]}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
               faces={seatFaces}
               metered={new Map(seats.flatMap(seat => {

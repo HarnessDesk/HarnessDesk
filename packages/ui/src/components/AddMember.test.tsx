@@ -97,6 +97,10 @@ const rig = (withGoal = true) => {
     agentsIn: vi.fn().mockResolvedValue([agent('reviewer', 'Reviewer'), agent('judge', 'Judge')]),
     plansIn: vi.fn().mockResolvedValue(plans),
     seatGoal: vi.fn().mockResolvedValue({ id: 'seat-1' }),
+    agentCatalog: vi.fn().mockResolvedValue([]),
+    acpRegistry: vi.fn().mockResolvedValue({ agents: [] }),
+    modelsFor: vi.fn().mockResolvedValue([]),
+    startModelFor: vi.fn().mockResolvedValue(null),
   } as unknown as AppStore
   return store
 }
@@ -125,6 +129,32 @@ it('lists project Agents with their seat result and seats the selected Agent dur
   await press('Seat Agent')
   expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity })
   expect(onClose).toHaveBeenCalled()
+})
+
+it('seats the selected role on the explicit runtime and model', async () => {
+  const store = rig()
+  const snapshot = store.getSnapshot()
+  Object.assign(snapshot, { runtimes: [...snapshot.runtimes, { id: 'alternate', presentation: { name: 'Alternate runtime' }, capabilities: {} }] })
+  vi.mocked(store.modelsFor).mockResolvedValue([{ id: 'small', displayName: 'Small model', hidden: false, supportsImages: false, reasoningLevels: [] }])
+  const onClose = await render(store)
+  const open = async (name: string) => {
+    const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)
+    expect(button).not.toBeNull()
+    await act(async () => button!.click())
+  }
+  const pick = async (label: string) => {
+    const option = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!
+    await act(async () => option.click())
+  }
+  await open('Configure Reviewer')
+  await open('Runtime for Reviewer')
+  await pick('Alternate runtime')
+  await open('Model for Reviewer')
+  await pick('Small model')
+  await press('Seat Agent')
+  expect(store.seatGoal).toHaveBeenCalledWith({ goal: 'goal-1', agent: 'reviewer', expected: plans[0]!.identity,
+    seats: [{ runtime: 'alternate', model: 'small' }] })
+  expect(onClose).toHaveBeenCalledOnce()
 })
 
 it('shows a refused Agent as selectable with its reason and partial fade', async () => {

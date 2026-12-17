@@ -864,7 +864,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const repeatsInReviewLoop = seat.reviews && flow.rules.some(rule => rule.on === seat.role && rule.then.role === flow.seed.role)
     const alternative = alternativeFor(seat)
     const optional = hasJudge && role.id === 'judge'
-    const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? (optional ? judgeNeeds : null) }
+    const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     return {
       key: `${role.id}-${seat.index}`,
@@ -1005,7 +1005,23 @@ const TeamSeatPicker = ({ label, title, value, choices, disabled, onChange, onOp
     label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
 </Popover>
 
-const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, onChange }: { readonly flowRole?: string; readonly label: string; /** The access this seat must be held to: a runtime that cannot hold it is marked in the menu before it is picked. */ readonly needs?: CeilingLevel | null; readonly root?: string; readonly seat?: FlowSeat; readonly automaticSeat?: FlowSeat; readonly automaticName: string | null; readonly instructions?: ReactNode; readonly disabled?: boolean; readonly optional?: boolean; /** Only the agent and model, as words: where the choice is shown, not made. */ readonly display?: boolean; readonly onChange: (seat: FlowSeat | undefined) => void }) => {
+export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, manual, onChange }: {
+  readonly flowRole?: string
+  readonly label: string
+  /** The access an unattended seat must hold before its runtime can be selected. */
+  readonly needs?: CeilingLevel | null
+  readonly root?: string
+  readonly seat?: FlowSeat
+  readonly automaticSeat?: FlowSeat
+  readonly automaticName: string | null
+  readonly instructions?: ReactNode
+  readonly disabled?: boolean
+  readonly optional?: boolean
+  /** A manual seat can return to the role's automatic preference. */
+  readonly manual?: boolean
+  readonly display?: boolean
+  readonly onChange: (seat: FlowSeat | undefined) => void
+}) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const effectiveSeat = seat ?? automaticSeat
@@ -1042,44 +1058,43 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
   const model = effectiveSeat?.model || startModel ? models.find(one => one.id === (effectiveSeat?.model ?? startModel))
     : started ? models.find(one => one.isDefault) : undefined
   const selectedRuntime = snapshot.runtimes.find(one => one.id === seat?.runtime)
-  // An agent installed on this Mac but not yet added is offered here too, as "Add …": a second step
-  // otherwise offered only the writer's runtime and "Nothing can run", and the way to another agent
-  // was to leave the dialog for Settings. Adding it uses the Add a runtime page's own registration,
-  // in place, and the seat takes it; the draft stays as it was (2026-12-15).
-  /* A runtime that has not started yet has declared no access it can hold, so whether it can take this seat is
-     unknown until it answers. Opening the Runtime menu asks each such runtime once — the read the seat's dry run
-     would make after the choice — and its row says "Checking…", not chosen, until it answers: then it is offered,
-     or marked with why it cannot hold the seat, before it is picked (UX round 12-15). */
+  // Opening the menu checks registered runtimes whose capabilities are unknown.
+  // Only a declared ceiling makes an unattended seat eligible.
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set())
   const checkUnknown = (open: boolean) => {
     if (!open || !needs) return
-    const unknown = snapshot.runtimes.filter(one => one.id !== seat?.runtime && ceilingUnknown(one) && !checking.has(one.id)).map(one => one.id)
+    const unknown = snapshot.runtimes.filter(one => ceilingUnknown(one) && !checking.has(one.id)).map(one => one.id)
     if (!unknown.length) return
     setChecking(now => new Set([...now, ...unknown]))
-    for (const id of unknown) void store.modelsFor(runtimeId(id)).catch(() => []).then(() => setChecking(now => { const next = new Set(now); next.delete(id); return next }))
+    for (const id of unknown) void store.readDeclarations(runtimeId(id)).then(() => setChecking(now => { const next = new Set(now); next.delete(id); return next }))
   }
   const installed = useInstalledAgents(store, snapshot.runtimes)
   const ADD = 'add:'
+  const unverified = needs === 'read' ? 'Read-only access could not be verified.' : 'Access could not be verified.'
+  const defaultLabel = automaticName ? `Automatic · ${automaticName}` : manual ? 'Automatic' : 'Automatic · Nothing can run'
   const agentChoices = [
-    ...(optional ? [{ value: '', label: 'You' }] : !seat ? [{ value: '', label: automaticName ? `Automatic · ${automaticName}` : 'Automatic · Nothing can run' }] : []),
+    ...(optional ? [{ value: '', label: 'You' }] : manual || !seat ? [{ value: '', label: defaultLabel }] : []),
     ...(seat && !snapshot.runtimes.some(one => one.id === seat.runtime) ? [{ value: seat.runtime, label: 'Selected runtime' }] : []),
     // A runtime the host would refuse for this seat says why on its own row, rather than being taken and then
     // refused above the roles, in the role and in the footer at once (UX round 12-15).
     ...snapshot.runtimes.map(one => {
-      const unknownJudge = optional && needs && ceilingUnknown(one)
       const refused = unheldChoice(one, needs)
-        ?? (checking.has(one.id) ? 'Checking…' : unknownJudge ? 'Read-only access could not be verified.' : null)
+        ?? (needs && ceilingUnknown(one) ? checking.has(one.id) ? 'Checking…' : unverified : null)
       return { value: one.id, label: one.presentation.name, ...(refused ? { disabled: refused } : {}) }
     }),
     ...installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
+      // Adding one here registers it and leaves the seat as it was: its own row then says whether it can hold
+      // this seat, rather than the seat taking it and then refusing it (UX round 12-16).
       title: addInstalledTitle(offer.name), ...(installed.busy !== null ? { disabled: 'An agent is being added.' } : {}) })),
   ]
   const chooseRuntime = (value: string) => {
+    const choice = agentChoices.find(one => one.value === value)
+    if (!choice || ('disabled' in choice && choice.disabled)) return
     setEffortDropped(null)
     if (!value.startsWith(ADD)) { onChange(value ? { runtime: value } : undefined); return }
-    void installed.add(value.slice(ADD.length)).then(added => { if (added) onChange({ runtime: added }) })
+    void installed.add(value.slice(ADD.length))
   }
-  const runtimeName = selectedRuntime?.presentation.name ?? automaticName ?? (seat ? 'Selected runtime' : optional ? 'You' : 'Nothing can run')
+  const runtimeName = selectedRuntime?.presentation.name ?? (seat ? 'Selected runtime' : automaticName ?? (optional ? 'You' : manual ? 'Automatic' : 'Nothing can run'))
   const modelName = effectiveSeat?.model
     ? models.find(one => one.id === effectiveSeat.model)?.displayName ?? effectiveSeat.model
     : startModel ? model?.displayName ?? startModel : model?.displayName
