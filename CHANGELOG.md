@@ -7,6 +7,10 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Adding an agent that is already there shows it instead of failing.** Adding the same agent twice ended in an error about an id already running; the add now points at the existing one with **Show runtime**. A custom command that is not on your PATH is refused at the Command field before anything is saved.
+- **Removing an agent finishes cleanly, and it can be added back.** The registration was deleted before the agent had stopped, so a failed stop could leave half an agent behind; removal now waits for the stop. An agent still installed on this Mac is offered again under **Found on this Mac** right after you remove it.
+- **A message to a removed agent says what happened.** Sending, queueing or reading tasks on a conversation whose agent was removed showed a raw host error; it now says the agent is not added, and Team seats whose agent is gone read **Unavailable** with **Add a runtime**.
+- **A reopened conversation keeps every earlier reply.** When an agent's replay skipped a tool step, the reply after it could take over an earlier turn's place; saved turns now keep their identity and the next turn gets a fresh one.
 - **Keep reading after you remove an agent.** Add it back from the conversation to pick up where you left off. Built-in Team roles can now use a fourth agent even when it’s the only one you’ve added.
 - **A model your account may not use says so.** A provider's account or data-policy refusal arrived as an unknown error with raw provider text. The turn now says the model is not available to your account, keeps the provider's reason behind **Provider details**, and offers **Choose another model**, which opens the conversation's model menu with the refused model marked.
 - **Spend counts sessions from newer agent databases.** An agent that moved its sessions to a new table read as having no recorded usage; both tables are read now, and a session copied between them is counted once.
