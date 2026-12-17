@@ -24,8 +24,8 @@ import { CodexRuntime } from '../packages/adapter-codex/dist/src/index.js'
  * adapter answers there instead, over the same `fake-codex.mjs` every other
  * adapter-codex test runs. This seeds exactly that way, registers every
  * configured row plus the real `CodexRuntime`, and seats the real shipped
- * `implementer` Agent's own role (`prefer: [claude-code, codex, cursor]`) —
- * `claude-code` and `cursor` are not registered runtime ids here (the rig's
+ * `implementer` Agent's own role (`prefer: [claude-code, codex, cursor, opencode]`) —
+ * `claude-code`, `cursor` and `opencode` are not registered runtime ids here (the rig's
  * own rows are `shots-claude-code`/`shots-cursor`), so `codex` is the one
  * candidate this seating can actually reach, and it must read back held.
  */
@@ -71,7 +71,7 @@ test('a front-door start over the rig staged by the real seed.mjs seats the code
   // The real shipped Agent's own frontmatter (packages/server/agents/implementer/AGENT.md).
   writeFileSync(
     join(builtinAgents, 'implementer', 'AGENT.md'),
-    '---\nname: Implementer\nceiling: publish\nprefer: [claude-code, codex, cursor]\n---\nBuild the change.\n',
+    '---\nname: Implementer\nceiling: publish\nprefer: [claude-code, codex, cursor, opencode]\n---\nBuild the change.\n',
     'utf8',
   )
 

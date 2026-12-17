@@ -183,7 +183,7 @@ const render = (store: AppStore, key: string | null = KEY, props: Partial<React.
             onChooseProject={() => undefined}
             onSignIn={() => undefined}
             onOpenUsage={() => undefined}
-            onOpenRuntimes={() => undefined}
+            onOpenRuntimes={props.onOpenRuntimes ?? (() => undefined)}
           /></KeyboardHereContext.Provider>
         </PaneProvider></TopBarProvider>
       </StoreProvider>,
@@ -297,7 +297,8 @@ it('keeps a saved conversation identity visible when its runtime is absent', () 
   render(store, key)
 
   expect(container.textContent).toContain('Judge the storefront layout')
-  expect(container.textContent).toContain('Add it in Settings')
+  expect(container.textContent).toContain('This agent was removed from HarnessDesk')
+  expect(container.textContent).toContain('Settings › Runtimes')
   expect(container.textContent).not.toContain('What should we build?')
   expect(container.textContent).not.toContain('Waiting for the runtime')
   expect(container.querySelector('textarea')).toBeNull()
@@ -1390,6 +1391,94 @@ const registryAgent = (id: string, name: string, over: Record<string, unknown> =
   ...over,
 })
 
+it('can add the same agent back after Add and use and removal in one window', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const info = harness.runtime('beta', 'Beta')
+  const saved = session({ runtime: info.id, turns: [{ id: turnId('kept'), status: 'completed', items: [
+    { id: itemId('reply'), type: 'assistantMessage', text: 'The layout fits.' },
+  ] }] })
+  const key = sessionKey(info.id, saved.id)
+  Object.assign(store.getSnapshot(), rig(null, new Map(), {
+    status: 'open', historyLoaded: true, deskWorked: false, runtimes: [], activeRuntime: null,
+  }).store.getSnapshot())
+  const events = store.transport as unknown as { handlers: import('../lib/transport').TransportEvents }
+  vi.spyOn(store, 'loadAccounts').mockResolvedValue()
+  vi.spyOn(store, 'loadUsage').mockResolvedValue()
+  vi.spyOn(store, 'checkRuntime').mockResolvedValue()
+  vi.spyOn(store, 'refreshRuntime').mockResolvedValue()
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
+    if (method === 'acp/catalog') return [installedTemplate('beta', 'Beta')]
+    if (method === 'acp/registry') return { agents: [], fetchedAt: null }
+    if (method === 'acp/register') {
+      events.handlers.onNotification({ method: 'runtime/added', params: { info } })
+      return { runtime: info.id, info }
+    }
+    if (method === 'acp/remove') events.handlers.onNotification({ method: 'runtime/removed', params: { runtime: info.id } })
+    if (method === 'session/read' || method === 'session/resume') return saved
+    if (method === 'runtime/sessionDefaults') return []
+    return null
+  }) as never)
+  render(store, null)
+  await act(async () => {})
+  const add = container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!
+  expect(add.textContent).toBe('Add and use')
+  await act(async () => add.click())
+  await act(async () => { await store.openSession(saved.id, { runtime: info.id }) })
+  render(store, key)
+  await act(async () => { await store.removeAgent(info.id) })
+  request.mockClear()
+  await act(async () => { await store.openSession(saved.id, { runtime: info.id }) })
+  expect(request).not.toHaveBeenCalledWith('session/resume', expect.anything())
+  const back = [...container.querySelectorAll('button')].find(one => one.textContent === 'Add Beta back')
+  expect(back).toBeDefined()
+  await act(async () => back!.click())
+  expect(request).toHaveBeenCalledWith('acp/register', { template: 'beta' })
+  expect(request).toHaveBeenCalledWith('session/resume', { runtime: info.id, sessionId: saved.id })
+  expect(container.querySelector('textarea')).not.toBeNull()
+  expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('The layout fits.')
+  expect(store.getSnapshot().notices).toEqual([])
+})
+
+it.each([true, false])('keeps the transcript and offers the right recovery when installed is %s', async installed => {
+  const runtime = runtimeId('synthetic-missing')
+  const saved = session({ runtime, turns: [{ id: turnId('kept'), status: 'completed', items: [
+    { id: itemId('answer'), type: 'assistantMessage', text: 'The layout fits.' },
+  ] }] })
+  const key = sessionKey(runtime, saved.id)
+  const { store } = rig(null, new Map(), { runtimes: [], sessions: new Map([[key, saved]]), activeSessionKey: key })
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1,
+    agents: [registryAgent(runtime, 'Demo Agent', installed ? {} : { installed: undefined })] })
+  store.selectRuntime = vi.fn()
+  store.openSession = vi.fn(async () => true)
+  vi.mocked(store.addAgent).mockImplementation(async () => {
+    Object.assign(store.getSnapshot(), { runtimes: [harness.runtime(runtime, 'Demo Agent')] })
+    return runtime
+  })
+  const onOpenRuntimes = vi.fn()
+  render(store, key, { onOpenRuntimes })
+  await act(async () => {})
+  expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('The layout fits.')
+  expect(container.textContent).toContain('Demo Agent was removed from HarnessDesk. Add it back to continue this conversation.')
+  expect(container.textContent).not.toContain(runtime)
+  expect(container.querySelector('textarea')).toBeNull()
+  const label = installed ? 'Add Demo Agent back' : 'Settings › Runtimes'
+  const button = [...container.querySelectorAll('button')].find(one => one.textContent === label)
+  expect(button).toBeDefined()
+  await act(async () => button!.click())
+  if (installed) {
+    expect(store.addAgent).toHaveBeenCalledWith({ registry: { id: runtime } })
+    expect(store.openSession).toHaveBeenCalledWith(saved.id, { runtime, reveal: false })
+    render(store, key)
+    expect(container.textContent).not.toContain('removed from HarnessDesk')
+    expect(container.querySelector('textarea')).not.toBeNull()
+    expect(container.textContent).toContain('The layout fits.')
+  } else {
+    expect(onOpenRuntimes).toHaveBeenCalledOnce()
+    expect(store.addAgent).not.toHaveBeenCalled()
+  }
+  expect(store.notice).not.toHaveBeenCalled()
+})
+
 it('offers an installed registry agent beside the template agents and adds it by registry id', async () => {
   const { store } = rig(null)
   vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
@@ -2277,7 +2366,7 @@ describe('agent switch history', () => {
     render(store)
     await act(async () => {})
     expect(container.textContent).toContain('Earlier reply')
-    expect(container.textContent).toContain('The current agent isn’t installed')
+    expect(container.textContent).toContain('The current agent was removed from HarnessDesk')
     expect(container.textContent).toContain('Switched from First agent to an unavailable agent')
   })
 
