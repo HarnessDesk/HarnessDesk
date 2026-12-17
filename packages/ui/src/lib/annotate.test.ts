@@ -287,6 +287,9 @@ describe('the overlay, as source', () => {
       expect(card.style.colorScheme).toBe('dark')
       const accept = [...card.querySelectorAll('button')].find(node => node.textContent === 'Add comment')!
       expect(accept.style.background).toContain('--hda-action')
+      // Its size comes from the app's small-button tokens too.
+      expect(accept.style.height).toContain('--hda-button-height')
+      expect(accept.style.fontSize).toContain('--hda-button-text')
     } finally {
       window.eval(annotateCall('stop'))
     }

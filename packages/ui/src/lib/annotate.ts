@@ -164,6 +164,12 @@ function overlay(): void {
     'action-ink': '#ffffff',
     'action-hover': '#374151',
     'button-radius': '6px',
+    'button-height': '28px',
+    'button-padding': '0 10px',
+    'button-text': '12px',
+    'button-weight': '500',
+    text: '13px',
+    meta: '12px',
     scheme: 'light',
   }
   const tone = (name: string): string => 'var(--hda-' + name + ', ' + THEME[name] + ')'
@@ -436,7 +442,9 @@ function overlay(): void {
     background: tone('surface'),
     colorScheme: 'light',
     boxShadow: '0 12px 32px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.10), 0 0 0 1px ' + tone('edge'),
-    font: '13px/1.45 ' + FONT,
+    fontFamily: FONT,
+    fontSize: tone('text'),
+    lineHeight: '1.45',
     color: INK,
     textAlign: 'left',
     pointerEvents: 'auto',
@@ -469,7 +477,10 @@ function overlay(): void {
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-    font: '500 12px/18px ' + FONT,
+    fontFamily: FONT,
+    fontSize: tone('meta'),
+    fontWeight: '500',
+    lineHeight: '18px',
     color: QUIET,
   })
   head.appendChild(numeral)
@@ -516,7 +527,9 @@ function overlay(): void {
   const keys = make('span', {
     flex: '1 1 auto',
     minWidth: '0',
-    font: '12px/16px ' + FONT,
+    fontFamily: FONT,
+    fontSize: tone('meta'),
+    lineHeight: '16px',
     color: QUIET,
   })
   keys.textContent = 'Shift+Enter for a new line'
@@ -527,13 +540,16 @@ function overlay(): void {
   const button = (label: string, primary: boolean): HTMLButtonElement => {
     const rest = primary ? tone('action') : 'transparent'
     const node = make('button', {
-      height: '28px',
-      padding: '0 10px',
+      height: tone('button-height'),
+      padding: tone('button-padding'),
       border: 'none',
       borderRadius: tone('button-radius'),
       background: rest,
       color: primary ? tone('action-ink') : tone('secondary'),
-      font: (primary ? '600' : '500') + ' 13px/1 ' + FONT,
+      fontFamily: FONT,
+      fontSize: tone('button-text'),
+      fontWeight: tone('button-weight'),
+      lineHeight: '1',
       whiteSpace: 'nowrap',
       cursor: 'pointer',
     }) as HTMLButtonElement
@@ -916,6 +932,12 @@ export const annotateTheme = (from: Element = document.body): string => {
     'action-ink': read('--hd-btn-primary-foreground'),
     'action-hover': read('--hd-btn-primary-hover'),
     'button-radius': read('--hd-btn-radius'),
+    'button-height': read('--hd-btn-h-sm'),
+    'button-padding': read('--hd-btn-padding-sm'),
+    'button-text': read('--hd-btn-text-sm'),
+    'button-weight': read('--hd-btn-weight'),
+    text: read('--hd-text-sm'),
+    meta: read('--hd-text-xs'),
     scheme: /dark/.test(style.colorScheme) ? 'dark' : 'light',
   }
   return JSON.stringify(Object.fromEntries(Object.entries(theme).filter(([, value]) => value !== '')))
