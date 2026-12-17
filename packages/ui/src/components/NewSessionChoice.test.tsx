@@ -504,7 +504,7 @@ it('Flow uses the shared strict preview and starts exactly one Team', async () =
     done.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(async () => button('Start Team').click())
-  expect(store.startFlowGoal).toHaveBeenCalledExactlyOnceWith({ root: '/repo', source, token: 'tok-1', sentence: 'Ship the fix', vars: { task: 'Fix the ticket' } })
+  expect(store.startFlowGoal).toHaveBeenCalledExactlyOnceWith({ root: '/repo', source, token: 'tok-1', sentence: 'Ship the fix', vars: { task: 'Fix the ticket' }, returnAfterCreate: true })
   expect(store.createGoal).not.toHaveBeenCalled()
   expect(store.startTeam).not.toHaveBeenCalled()
   expect(store.openGoal).toHaveBeenCalledWith('goal-1')
@@ -539,7 +539,7 @@ it('Start Team waits for an imported brief and its strict preview', async () => 
   await act(async () => resolvePreview({ flow: { ...preview, token: 'file-token' }, source, vars: { task: 'Fix the ticket', brief: 'New file brief' }, sentence: 'Fix this project', goal: null, target: { label: 'this project', base: null, head: null, dirty: false, independence: 'unknown' } }))
   vi.mocked(store.transport.request).mockImplementation(original)
   await act(async () => button('Start Team').click())
-  expect(store.startFlowGoal).toHaveBeenCalledExactlyOnceWith({ root: '/repo', source, token: 'file-token', sentence: 'Fix the ticket', vars: { task: 'Fix the ticket', brief: 'New file brief' } })
+  expect(store.startFlowGoal).toHaveBeenCalledExactlyOnceWith({ root: '/repo', source, token: 'file-token', sentence: 'Fix the ticket', vars: { task: 'Fix the ticket', brief: 'New file brief' }, returnAfterCreate: true })
   expect(onClose).toHaveBeenCalledOnce()
 })
 

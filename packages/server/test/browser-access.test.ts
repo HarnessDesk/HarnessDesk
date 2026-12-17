@@ -17,6 +17,8 @@ import {
   BrowserRefusal,
   PAGE_MADE_FILE,
   browserQuestionWords,
+  EXPRESSION_SHOWN,
+  shownExpression,
   type BrowserCaller,
   type BrowserQuestion,
 } from '../src/browser-access.js'
@@ -639,6 +641,11 @@ test('a question names the page, the file or the protocol call it is asked for',
     { label: 'Requested action', value: 'Run JavaScript in the page' },
     { label: 'Expression', value: 'document.title' },
   ])
+
+  // The question is audited and sent to paired phones: a long page script is cut, and says so.
+  assert.equal(shownExpression('document.title'), 'document.title')
+  const long = 'x'.repeat(EXPRESSION_SHOWN + 25)
+  assert.equal(shownExpression(long), `${'x'.repeat(EXPRESSION_SHOWN)}… (25 more characters not shown)`)
 
   // A file inside the conversation's folder by its relative path; outside it, whole.
   const inside = browserQuestionWords('Jane Doe', { kind: 'site', site: files, address: 'file:///work/kite-run/dist/index.html' }, '/work/kite-run')

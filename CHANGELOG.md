@@ -7,6 +7,23 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A race whose attempts agree on a commit finishes.** When both attempts left the same commit, the judge's pick could not be matched and the Team stayed Working with nothing under **Needs you**. Each attempt is now told apart by its own checkout, and reviews that truly disagree stop the run under **Needs you**.
+- **A merge decision names one destination.** It named one branch while the attempts loaded and another after; it now names the destination once it is known, and its choices hold still while loading.
+- **A wrapped Team keeps its record.** Wrap changed a finished step's time and saved its seats without names or models; both now stay as they were measured.
+- **Side by side says each attempt must commit.** A run stopped three turns in on uncommitted work and blamed write permissions; New Team says it before you start, the stop says it plainly, and **Run again** starts from the first step.
+- **Race lanes lead with their attempt.** Tasks cards and **Work in** rows began with the whole repeated task; they begin with **Attempt A** or **B**, and the task is cut to two lines.
+- **A new Team opens as soon as it exists.** The dialog no longer waits behind two “Starting” lines for the first round.
+- **Teams without a folder offer Choose folder.** New Team was greyed out with no way forward.
+- **The attempt chooser works from the keyboard.** Closing a diff returns to **Show diff**, the focus follows the attempt you pick, and **Show diff** stays in reach.
+- **A pending decision stays in reach.** With Changes filling the window at a larger text size, a permission card disappeared until you toggled the split.
+- **Browser presets keep your place.** Switching between Mobile and Desktop jumped back to the top of the page.
+- **Closing the last tool tab gives the conversation its width back.** It left an empty column reading “No open tabs”.
+- **The two send buttons during a turn are named.** **Add to this turn** and **Queue for after this turn** say which they are on hover and focus.
+- **Developer access says what it runs.** The card said only “Call Runtime.evaluate”; it says “Run JavaScript in the page” and shows the code.
+- **Settings › General holds still.** Its row buttons share one look, and the rows that arrive a moment later no longer push the page down. Changing Text size keeps Settings' navigation open.
+- **Push says when there is nowhere to push.** In a repository with no remote it is disabled with the reason, instead of failing after a click.
+- **Money shows cents everywhere.** Activity rounded a day's cost to whole dollars.
+
 - **See when a running conversation has gone quiet.** Its sidebar row shows a clock, and the conversation says how long it has had no activity. Quiet updates across windows, including Team seats and sidebar search. Choose **Stop** or **Keep waiting** beside the live step.
 - **Start a conversation from an issue or pull request.** Open the picker from the command palette or the composer’s **+** menu. Search the verified checkout’s open items by title or number, even before the project’s first push. Confirming a number waits for its match and attaches the row’s title and reference when found. The palette opens the draft directly, keeps your words, and fills an empty draft with an editable message that opens with the item’s title, so the conversation is named after it. The conversation starts when you press Send.
 - **See diagrams in finished replies and Markdown previews.** Switch to **Code** to read the source, copy it from either view, or select the drawing to open it larger. Find in conversation goes to the matching source line. A long fence stays in **Code** while you are reading it, and diagrams with author colors use a light surface in both themes.

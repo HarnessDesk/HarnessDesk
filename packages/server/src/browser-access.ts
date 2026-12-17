@@ -77,6 +77,14 @@ export interface BrowserWholeQuestion {
   readonly expression?: string
 }
 
+/**
+ * The most of a page script the card shows. The question is recorded in the audit log and sent to paired phones, so
+ * an agent's whole script never travels with it: a person reads the start, and a longer one says it was cut.
+ */
+export const EXPRESSION_SHOWN = 4000
+export const shownExpression = (expression: string): string =>
+  expression.length <= EXPRESSION_SHOWN ? expression : `${expression.slice(0, EXPRESSION_SHOWN)}… (${expression.length - EXPRESSION_SHOWN} more characters not shown)`
+
 /** What the person is asked. */
 export type BrowserQuestion =
   | BrowserSiteQuestion
@@ -371,7 +379,7 @@ export class BrowserAccessGate {
     if (conversation.handoff) throw new BrowserRefusal(HANDED_OVER)
     let question: AccessQuestion
     if (kind === 'browser') {
-      question = { kind, ...(url ? { address: url } : {}), ...(method ? { method } : {}), ...(expression !== undefined ? { expression } : {}) }
+      question = { kind, ...(url ? { address: url } : {}), ...(method ? { method } : {}), ...(expression !== undefined ? { expression: shownExpression(expression) } : {}) }
     } else {
       const refused = browserAddressRefusal(url)
       if (refused) throw new BrowserRefusal(refused)

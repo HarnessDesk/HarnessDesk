@@ -14,7 +14,7 @@
   position: relative;
   height: 100%;
   min-height: 0;
-  overflow: clip; /* Focus inside a changing grid must not scroll the desk sideways. */
+  overflow: clip; /* desk: hidden → clip, so focus inside a changing grid cannot scroll the desk sideways. */
   grid-template-columns: var(--frame-left) minmax(0, 1fr) var(--frame-rail) var(--frame-right); /* desk: D1 separates the rail and gives the tool pane its own full-height region. */
   grid-template-rows: var(--hd-bar-h) minmax(0, 1fr); /* desk: D1 separates the rail and gives the tool pane its own full-height region. */
   grid-template-areas: 'left top top right' 'left main rail right'; /* desk: D1 separates the rail and gives the tool pane its own full-height region. */

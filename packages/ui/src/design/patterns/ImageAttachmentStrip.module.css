@@ -4,8 +4,8 @@
 
 .tileRemove {
   position: absolute;
-  top: var(--hd-space-1);
-  right: var(--hd-space-1);
+  top: var(--hd-space-1); /* desk: the remove button sits inside the tile, where the strip cannot clip it. */
+  right: var(--hd-space-1); /* desk: inside the tile, as above. */
   display: grid;
   place-items: center;
 }
