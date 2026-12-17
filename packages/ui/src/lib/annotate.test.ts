@@ -271,7 +271,7 @@ describe('the overlay, as source', () => {
     try {
       window.eval(ANNOTATE_SOURCE)
       window.eval(annotateCall('setMode', 'comment'))
-      const theme = JSON.stringify({ action: 'rgb(20, 20, 20)', 'action-ink': 'rgb(250, 250, 250)', surface: 'rgb(30, 30, 30)', accent: 'rgb(120, 80, 220)', scheme: 'dark', ink: 'url(https://example.com/x)' })
+      const theme = JSON.stringify({ action: 'rgb(20, 20, 20)', 'action-ink': 'rgb(250, 250, 250)', surface: 'rgb(30, 30, 30)', accent: 'rgb(229, 229, 229)', 'accent-ink': 'rgb(23, 23, 23)', scheme: 'dark', ink: 'url(https://example.com/x)' })
       window.eval(annotateCall('setTheme', theme))
       const layer = [...document.body.children].find((node) => node.hasAttribute('data-hd-annotate')) as HTMLElement
       const at = (type: string, x: number, y: number) =>
@@ -281,7 +281,11 @@ describe('the overlay, as source', () => {
       const card = document.querySelector<HTMLElement>('[data-hd-annotate-comment]')!
       const holder = card.parentElement!
       expect(holder.style.getPropertyValue('--hda-action')).toBe('rgb(20, 20, 20)')
-      expect(holder.style.getPropertyValue('--hda-accent')).toBe('rgb(120, 80, 220)')
+      expect(holder.style.getPropertyValue('--hda-accent')).toBe('rgb(229, 229, 229)')
+      // A light accent carries dark numbers: the number is drawn in the theme's ink for the accent.
+      expect(holder.style.getPropertyValue('--hda-accent-ink')).toBe('rgb(23, 23, 23)')
+      const numeral = [...card.querySelectorAll<HTMLElement>('span')].find(node => node.textContent === '1')!
+      expect(numeral.style.color).toContain('--hda-accent-ink')
       // A value that is not a colour is never set.
       expect(holder.style.getPropertyValue('--hda-ink')).toBe('')
       expect(card.style.colorScheme).toBe('dark')

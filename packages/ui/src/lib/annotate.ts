@@ -152,6 +152,7 @@ function overlay(): void {
   */
   const THEME: Record<string, string> = {
     accent: '#2563eb',
+    'accent-ink': '#ffffff',
     'accent-dim': 'rgba(37, 99, 235, 0.08)',
     surface: '#ffffff',
     ink: '#111827',
@@ -285,7 +286,7 @@ function overlay(): void {
       padding: '0 4px',
       borderRadius: '9px',
       background: BLUE,
-      color: '#fff',
+      color: tone('accent-ink'),
       font: '600 11px/18px ui-sans-serif, system-ui, sans-serif',
       textAlign: 'center',
       boxSizing: 'border-box',
@@ -467,7 +468,7 @@ function overlay(): void {
     boxSizing: 'border-box',
     borderRadius: '9px',
     background: BLUE,
-    color: '#fff',
+    color: tone('accent-ink'),
     font: '600 11px/18px ' + FONT,
     textAlign: 'center',
   })
@@ -920,6 +921,7 @@ export const annotateTheme = (from: Element = document.body): string => {
   const read = (token: string): string => style.getPropertyValue(token).trim()
   const theme: Record<string, string> = {
     accent: read('--hd-accent'),
+    'accent-ink': read('--hd-primary-foreground'),
     'accent-dim': read('--hd-accent-dim'),
     surface: read('--hd-popover'),
     ink: read('--hd-popover-foreground'),
