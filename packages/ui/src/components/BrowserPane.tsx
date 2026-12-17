@@ -36,6 +36,7 @@ import {
   ANNOTATION_LABEL,
   annotationChipName,
   annotateCall,
+  annotateTheme,
   annotationContext,
   annotationSummary,
   readAnnotations,
@@ -1502,6 +1503,7 @@ const BrowserPaneContent = () => {
     const entry = elements.current.get(annotatedTab)
     let alive = true
     let told: number | null = null
+    let toldTheme: string | null = null
     const tick = async (): Promise<void> => {
       if (!entry?.ready()) return
       try {
@@ -1512,6 +1514,14 @@ const BrowserPaneContent = () => {
           await inOverlayWorld(entry.element, ANNOTATE_SOURCE)
           await inOverlayWorld(entry.element, annotateCall('setMode', annotateMode.current))
           told = null
+          toldTheme = null
+        }
+        // The card and the marks are drawn in the app's own colours, so a
+        // theme or accent change reaches them on the next tick.
+        const theme = annotateTheme()
+        if (theme !== toldTheme) {
+          await inOverlayWorld(entry.element, annotateCall('setTheme', theme))
+          toldTheme = theme
         }
         // A page fitted smaller than its size (a device preset) is scaled
         // whole; the overlay keeps its field at the interface's size.
