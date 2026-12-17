@@ -101,7 +101,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   /* Settings › Appearance › Text size, a step at a time. */
   { action: 'zoom-in', label: 'Make everything larger', key: '=', group: 'Window' },
   { action: 'zoom-out', label: 'Make everything smaller', key: '-', group: 'Window' },
-  { action: 'zoom-reset', label: 'Actual size', key: '0', group: 'Window' },
+  { action: 'zoom-reset', label: 'Actual size', key: '0', code: 'Digit0', group: 'Window' },
   { action: 'usage', label: 'Dashboard', key: 'u', group: 'Window' },
   { action: 'palette', label: 'Command palette', key: 'k', group: 'Finding things' },
   { action: 'find', label: 'Find in conversation', key: 'f', group: 'Finding things' },

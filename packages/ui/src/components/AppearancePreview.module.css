@@ -23,15 +23,3 @@
   width: 100%;
   height: auto;
 }
-
-
-/* The sample: a short file in the real editor, inside the card the rows use. */
-.sample {
-  overflow: hidden;
-  margin-bottom: var(--hd-space-1-5);
-}
-
-.sampleEditor,
-.sampleBlank {
-  height: 100%; /* desk: 176px → 100%, CardViewport owns the fixed preview height */
-}

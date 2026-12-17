@@ -111,12 +111,12 @@ export const ExtensionsSection = () => {
 
   return (
     <>
-      <PageExplanation>Extensions are plugins, apps and MCP servers managed by {runtime.presentation.name}. For HarnessDesk plugins, open <Button variant="link" size="content"
-        onClick={() => store.openDestination({ kind: 'plugins', section: 'installed', id: null })}>Customize › Plugins</Button>.</PageExplanation>
+      {supported && <PageExplanation>Extensions are plugins, apps and MCP servers managed by {runtime.presentation.name}. For HarnessDesk plugins, open <Button variant="link" size="content"
+        onClick={() => store.openDestination({ kind: 'plugins', section: 'installed', id: null })}>Customize › Plugins</Button>.</PageExplanation>}
 
-      {!supported && <EmptyState title={`${runtime.presentation.name} offers no extensions here`}>
-        <Button variant="outline" onClick={() => store.openDestination({ kind: 'library', section: 'mcp' })}>Open MCP servers in Customize</Button>
-      </EmptyState>}
+      {!supported && <Rows><EmptyState variant="row" title="Extensions are not available" description={`${runtime.presentation.name} offers no extensions here.`}>
+        <Button variant="outline" size="wrap" onClick={() => store.openDestination({ kind: 'library', section: 'mcp' })}>Open MCP servers in Customize</Button>
+      </EmptyState></Rows>}
 
       {/* A row per marketplace that failed, each with its own words. One row
           counted them all and showed the first message, so with three

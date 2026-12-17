@@ -516,9 +516,8 @@ export const ImportDialog = ({
   return (
     <Dialog
       title="Import between runtimes"
-      description="Pick where to import from, and which runtime should get it. Nothing changes until a preview is confirmed."
+      description="Choose a source and destination runtime, then preview the import."
       size="lg"
-      tall
       onClose={onClose}
       footer={
         <>

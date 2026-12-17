@@ -11,7 +11,7 @@ const Table = ({
   viewport,
   variant = 'default',
   inset,
-  density = variant === 'panel' ? 'compact' : 'comfortable',
+  density = variant === 'panel' || variant === 'settings' ? 'compact' : 'comfortable',
   rows = 'default',
   ...props
 }: React.ComponentProps<'table'> & {
@@ -20,7 +20,7 @@ const Table = ({
   containerClassName?: string
   /** Bounded page scroll owner, including its ref, events and data attributes. */
   viewport?: React.ComponentProps<'div'> & { [attribute: `data-${string}`]: unknown }
-  variant?: 'default' | 'framed' | 'panel'
+  variant?: 'default' | 'framed' | 'panel' | 'settings'
   /** The table and its replacement list keep the same row-content edge. */
   inset?: 'row'
 }) => (
@@ -33,6 +33,7 @@ const Table = ({
       viewport && 'max-h-(--hd-table-page-max-height) overflow-auto',
       variant === 'framed' && 'rounded-(--hd-radius) border border-(--hd-border-strong)',
       variant === 'panel' && 'rounded-(--hd-radius-sm) border border-(--hd-border)',
+      variant === 'settings' && 'rounded-(--hd-card-radius) border-(length:--hd-card-border-width) border-(--hd-card-border) bg-(--hd-card-fill)',
       containerClassName,
       viewport?.className,
     )}
@@ -41,7 +42,13 @@ const Table = ({
       data-slot="table"
       data-hd-table={density}
       data-rows={rows}
-      className={cn('w-full caption-bottom border-collapse', variant === 'panel' ? 'text-xs' : 'text-sm', inset === 'row' && '[&_tr>:first-child]:ps-(--hd-inset-row) [&_tr>:last-child]:pe-(--hd-inset-row)', className)}
+      className={cn(
+        'w-full caption-bottom border-collapse',
+        variant === 'panel' ? 'text-xs' : 'text-sm',
+        inset === 'row' && '[&_tr>:first-child]:ps-(--hd-inset-row) [&_tr>:last-child]:pe-(--hd-inset-row)',
+        variant === 'settings' && '[&_tr>:first-child]:ps-(--hd-card-inset) [&_tr>:last-child]:pe-(--hd-card-inset)',
+        className,
+      )}
       {...props}
     />
   </div>

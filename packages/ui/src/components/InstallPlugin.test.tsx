@@ -20,7 +20,7 @@ it('E7 install and confirm use shared Dialog slots with no title icon and footer
     const head = dialog.querySelector('[data-slot="dialog-head"]')!
     expect(head.querySelector(':scope > span > svg')).toBeNull()
     expect(dialog.querySelector('[data-slot="modal-dialog-body"]')).toBeTruthy()
-    expect(dialog.textContent).toContain('Get a plugin folder or package name from the plugin’s author.')
+    expect(head.textContent).toContain('Enter a plugin folder or package to review it before installing.')
     const footer = dialog.querySelector('[data-slot="dialog-footer"]')!
     expect([...footer.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Continue', 'Cancel'])
     const input = dialog.querySelector('input')!

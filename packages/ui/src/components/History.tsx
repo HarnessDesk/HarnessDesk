@@ -138,9 +138,9 @@ export const HistorySection = ({ focus = null, onOpenAgent, onOpen }: {
     {problem && <Note tone="bad" action={<Button variant="outline" size="sm" onClick={() => setRetry(was => was + 1)}>Retry</Button>}>{problem}</Note>}
     {!loading && !problem && rows.length === 0 && (hasSearchableHistory
       ? <EmptyState variant="inline" align="start" title="Nothing matches these filters." />
-      : <EmptyState title="Nothing imported yet" description="Import history from a runtime’s settings page."
-          stretchChildren children={<Rows>{importable.map(info => <RowButton key={info.id} kind="record" mark={<RuntimeFace runtime={info} size="navigation" />}
-            title={info.presentation.name} onClick={() => onOpenAgent(info.id)} />)}</Rows>} />)}
+      : <Rows><EmptyState variant="row" title="Nothing imported yet" description="Import history from a runtime’s settings page." />
+          {importable.map(info => <RowButton key={info.id} kind="record" mark={<RuntimeFace runtime={info} size="navigation" />}
+            title={info.presentation.name} onClick={() => onOpenAgent(info.id)} />)}</Rows>)}
     {rows.length > 0 && <Table aria-rowcount={rows.length + 1} rows="bare" density="comfortable" inset="row" viewport={{ref:scroll, 'data-history-scroll':true, onScroll:event => {
       const node = event.currentTarget
       setViewport(was => ({ ...was, top: node.scrollTop, height: node.clientHeight || 440 }))
@@ -224,7 +224,7 @@ export const AgentHistory = ({ info, onBrowse }: { info: RuntimeInfo; onBrowse: 
       {state && <RowValue numeric>{state.count.toLocaleString()} conversations</RowValue>}
       {complete && <RowValue>{scanTime(state.lastScanAt)}</RowValue>}
       <Button variant="outline" size="sm" disabled={busy || state === undefined} onClick={() => void run(running ? 'history/cancel' : 'history/import')}>
-        {running ? 'Cancel' : complete ? 'Rescan' : failed ? 'Retry' : state?.state === 'cancelled' ? 'Retry' : 'Import history'}
+        {running ? 'Cancel' : complete ? 'Rescan' : failed ? 'Retry' : state?.state === 'cancelled' ? 'Retry' : 'Import'}
       </Button>
       {complete && <><Button variant="outline" size="sm" onClick={() => onBrowse(info.id)}>Browse</Button>
         <Button variant="outline" size="sm" disabled={busy} onClick={() => setRemoving(true)}>Remove imported</Button></>}

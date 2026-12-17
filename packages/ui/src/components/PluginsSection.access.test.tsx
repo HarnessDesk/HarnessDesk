@@ -178,8 +178,9 @@ it('states the built-in origin once for the built-in group and keeps varying ori
   const builtins = [plugin('builtin-one', 'Builtin one', {}), plugin('builtin-two', 'Builtin two', {})]
   mount([...builtins, local])
 
-  const note = container.querySelector('[data-slot="note"][data-plugin-origin-group="builtin"]')
-  expect(note?.textContent).toBe('Built in')
+  const group = container.querySelector('section[aria-label="Built in"][data-plugin-origin-group="builtin"]')
+  expect(group?.querySelector('h2[data-section-name]')?.textContent).toBe('Built in')
+  expect(group?.querySelectorAll('[data-slot="row-action"] [role="switch"]')).toHaveLength(2)
   const rows = [...container.querySelectorAll<HTMLElement>('[data-plugin-id]')]
   expect(rows.filter(row => ['builtin-one', 'builtin-two'].includes(row.dataset.pluginId ?? ''))).toHaveLength(2)
   expect(rows.filter(row => ['builtin-one', 'builtin-two'].includes(row.dataset.pluginId ?? '')).every(row => !row.textContent?.includes('Built in'))).toBe(true)

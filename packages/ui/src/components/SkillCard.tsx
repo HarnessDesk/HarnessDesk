@@ -1,8 +1,7 @@
 import { useId, type KeyboardEvent } from 'react'
 import type { LibraryEntry } from '@harnessdesk/protocol'
-import { Button, Chip, CompactBoardCard, ContextMenu, MenuItem, RowButton, Text, useContextMenu } from '../design'
-import { MoreIcon } from './Icons'
-import { inlineMarkdown } from '../lib/markdown-inline'
+import { Chip, CompactBoardCard, ContextMenu, MenuItem, RowButton, Text, useContextMenu } from '../design'
+import { inlineMarkdownText } from '../lib/markdown-inline'
 import { libraryUpdateFor } from '../lib/library-updates'
 import { findingFor } from './SkillRow'
 import { removeSkillCopy, type LibraryColumn, type LibraryFlow } from './LibraryActions'
@@ -38,15 +37,16 @@ export const SkillCard = ({ entry, columns, onOpen, onFlow, view = 'cards' }: {
     {writable.map(copy => <MenuItem key={copy.path} danger label="Remove…" hint={copy.path}
       onSelect={() => onFlow(removeSkillCopy(entry.name, copy.path))} />)}
   </ContextMenu>
+  const description = inlineMarkdownText(entry.description ?? 'No description in its frontmatter')
   if (view === 'list') return <><RowButton kind="record" title={entry.title ?? entry.name} onClick={onOpen}
     data-skill-open={entry.name} {...menuProps}
-    action={writable.length > 0 ? <Button variant="ghost" size="icon-sm" aria-label={actionsLabel} title={actionsLabel}
-      aria-haspopup="menu" aria-expanded={menu.at !== null} onClick={menu.open}><MoreIcon size={16} /></Button> : undefined}
-    desc={<Text role="muted" lines={2}><span dangerouslySetInnerHTML={{ __html: inlineMarkdown(entry.description ?? 'No description in its frontmatter') }} /></Text>}
-    control={problem ? <Chip tone={warning ? 'warning' : 'neutral'} size="sm">{problem}</Chip> : <Text role="meta" title={reachTitle}>{reachLabel}</Text>} />{actions}</>
+    titleChip={problem ? <Chip tone={warning ? 'warning' : 'neutral'} size="sm">{problem}</Chip> : undefined}
+    desc={<Text role="muted" truncate className="block" title={description}>{description}</Text>}
+    truncateDesc
+    control={<Text role="meta" numeric align="end" title={reachTitle}>{reachLabel}</Text>} />{actions}</>
   return <><CompactBoardCard data-slot="skill-card" data-skill-open={entry.name} {...menuProps} label={entry.title ?? entry.name} title={entry.title ?? entry.name} onOpen={onOpen}
     aria-describedby={`${descriptionId} ${scopeId} ${reachId} ${readersId}${problem ? ` ${findingId}` : ''}`} detailProps={{ id: descriptionId }}
-    detailLines={2} detail={<span data-skill-description="" dangerouslySetInnerHTML={{ __html: inlineMarkdown(entry.description ?? 'No description in its frontmatter') }} />}
+    detailLines={2} detail={<span data-skill-description="">{description}</span>}
     footer={<><Text id={scopeId} role="meta" ink="muted">{scope}</Text><Text id={reachId} role="meta" ink="muted" title={reachTitle}>{reachLabel}</Text><span id={readersId} className="sr-only">{readers ? `Loaded by ${readers}` : reachTitle}</span></>}
     finding={problem ? { text: problem, tone: warning ? 'warn' : 'quiet', id: findingId } : undefined} />{actions}</>
 }

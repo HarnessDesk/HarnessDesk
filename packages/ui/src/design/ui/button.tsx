@@ -423,7 +423,7 @@ const Button = ({
       !hoverFill && 'hover:bg-transparent',
       edgePlate && 'h-full w-full -mx-(--hd-space-2) px-(--hd-space-2) items-start justify-start text-left whitespace-normal',
       quietHover && 'not-data-[trouble]:hover:text-(--hd-secondary-foreground)',
-      'data-[swatch]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-border-strong)]',
+      'data-[swatch]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-accent)]',
       swatch !== undefined && 'bg-(--swatch) bg-clip-border hover:bg-(--swatch)',
       edgeSize && (edge === 'end' ? 'me-(--edge-pull)' : 'ms-(--edge-pull)'),
       textEdge === 'start' && size === 'row' && 'ps-0',
@@ -450,3 +450,6 @@ const Button = ({
 }
 
 export { Button, buttonVariants, buttonEdge, type ButtonProps }
+
+/** The secondary control shared by settings actions and file pickers. */
+export const rowActionLook = { variant: 'outline', size: 'wrap' } as const

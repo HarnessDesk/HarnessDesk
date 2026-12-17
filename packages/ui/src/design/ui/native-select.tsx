@@ -35,6 +35,7 @@ type NativeSelectVariants = VariantProps<typeof nativeSelectVariants>
 type NativeSelectProps = React.ComponentProps<'select'> & {
   variant?: NonNullable<NativeSelectVariants['variant']>
   controlSize?: NonNullable<NativeSelectVariants['size']>
+  width?: 'settings'
 }
 
 const NativeSelect = ({
@@ -42,9 +43,10 @@ const NativeSelect = ({
   children,
   variant = 'default',
   controlSize = 'default',
+  width,
   ...props
 }: NativeSelectProps) => (
-  <span data-slot="native-select" className={cn('relative inline-flex', className)}>
+  <span data-slot="native-select" className={cn('relative inline-flex min-w-0 max-w-full', width === 'settings' && 'w-[calc(var(--hd-space-16)*3)]', className)}>
     <select
       data-slot="native-select-control"
       className={nativeSelectVariants({ variant, size: controlSize })}
@@ -54,7 +56,7 @@ const NativeSelect = ({
     </select>
     <span
       aria-hidden="true"
-      className="text-muted-foreground pointer-events-none absolute top-1/2 right-2 -translate-y-1/2"
+      className="text-muted-foreground pointer-events-none absolute inset-y-0 right-2 flex items-center"
     >
       <CaretIcon size={13} />
     </span>

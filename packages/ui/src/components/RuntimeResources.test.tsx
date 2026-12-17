@@ -61,7 +61,7 @@ it('shows process cost, keeps a refused recycle disabled, and refreshes after re
   } finally { vi.useRealTimers(); act(() => root.unmount()); box.remove() }
 })
 
-it('lists only process holders and states a shared recycle refusal once', async () => {
+it('lists only process holders and associates each recycle refusal with its runtime', async () => {
   const cost = (id: string, processes: number | null, reason: string): Cost => ({ runtime: runtimeId(id), observedAt: Date.now(), processes, residentBytes: processes === null ? null : 0, canRecycle: false, reason })
   const refusal = 'Close its conversations and let its work finish before recycling.'
   const costs = [cost('first', 2, refusal), cost('second', 3, refusal), cost('stopped', 0, 'This runtime is not running.'), cost('unmeasured', null, 'Process measurement is unavailable.')]
@@ -73,7 +73,9 @@ it('lists only process holders and states a shared recycle refusal once', async 
   try {
     await act(async () => root.render(<StoreProvider store={store}><RuntimeResources /></StoreProvider>))
     expect(box.querySelectorAll('tbody tr')).toHaveLength(3)
-    expect(box.textContent?.split(refusal)).toHaveLength(2)
+    expect(box.querySelector('[data-slot="table-container"]')?.getAttribute('data-variant')).toBe('settings')
+    const blockers = [...box.querySelectorAll('tbody th[scope="row"]')].filter(cell => cell.textContent?.includes(refusal))
+    expect(blockers).toHaveLength(2)
     expect(box.textContent).not.toContain('This runtime is not running.')
     expect(box.textContent).toContain('Process measurement is unavailable.')
     await act(async () => root.render(<StoreProvider store={store}><RuntimeResources runtime={runtimeId('stopped')} /></StoreProvider>))

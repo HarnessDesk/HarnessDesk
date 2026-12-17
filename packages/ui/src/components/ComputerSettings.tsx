@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ComputerSettings, ComputerState } from '@harnessdesk/protocol'
-import { ActionError, Banner, Button, Chip, Field, FormStack, Input, Note, Row, Rows, SectionHead, Switch } from '../design'
+import { ActionError, Banner, Button, Chip, FormStack, InlineParts, Input, Note, Row, RowAction, Rows, Section, SectionHead, Switch } from '../design'
 import { useStore } from '../state/context'
 
 /** Native app access belongs to this desk, independently of any runtime. */
@@ -32,7 +32,7 @@ export const ComputerSettingsSection = () => {
     })
   }
   return <FormStack spacing="section">
-    <Rows><Row title="Enable computer use" titleChip={<Chip tone="neutral">{state?.settings.enabled ? 'On' : 'Off'}</Chip>}
+    <Rows><Row title="Enable computer use"
       desc="Let agents see and operate apps on this Mac. Press Esc to stop while an agent holds control."
       control={<Switch aria-label="Enable computer use" checked={state?.settings.enabled ?? false} disabled={busy || !state || (!state.settings.enabled && !state.available)}
         onCheckedChange={enabled => { if (state) void run(() => save({ ...state.settings, enabled })) }} />} /></Rows>
@@ -45,26 +45,36 @@ export const ComputerSettingsSection = () => {
         const name = permission === 'accessibility' ? 'Accessibility' : 'Screen Recording'
         return <Row key={permission} title={name} titleChip={<Chip tone="neutral">{state ? state.permissions[permission] ? 'Granted' : 'Not granted' : 'Unknown'}</Chip>}
           control={<Button variant="outline" disabled={busy || !state?.available} onClick={() => void run(() => store.openComputerPermissionSettings(permission))}>Open {name} settings</Button>} />
-      })}</Rows>
-      <Button variant="quiet" disabled={busy} onClick={() => void refresh()}>Refresh permission status</Button>
+      })}
+        <Row title="Permission status" control={<RowAction disabled={busy} onClick={() => void refresh()}>Refresh</RowAction>} />
+      </Rows>
     </div>
-    <div><SectionHead name="Access tiers" level="label" /><Rows>
+    <Section title="Access tiers"><Rows>
       <Row title="Web browsers" titleChip={<Chip tone="neutral">View only</Chip>} desc="Agents use the browser tools to operate web pages." />
       <Row title="Terminals, editors and script runners" titleChip={<Chip tone="neutral">Click only</Chip>} desc="Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused." />
       <Row title="Other apps" titleChip={<Chip tone="neutral">Full</Chip>} desc="Each app needs approval for this conversation unless you have saved a rule below." />
-    </Rows><Note>HarnessDesk, security settings, Keychain Access and known password managers are never allowed. Saved rules cannot override these restrictions.</Note></div>
+    </Rows><Note measure="container">Saved rules cannot grant access to HarnessDesk, security settings, Keychain Access or known password managers.</Note></Section>
     {(['alwaysAllow', 'alwaysDeny'] as const).map(kind => {
       const allowing = kind === 'alwaysAllow', label = allowing ? 'Always allow' : 'Always deny'
       const value = allowing ? allow : deny, onChange = allowing ? setAllow : setDeny
-      return <div key={kind}><SectionHead name={label} level="label" />
+      return <Section key={kind} title={label}>
         <Rows>{state?.settings[kind].map(app => <Row key={app} kind="record" title={app}
-          control={<Button variant="quiet" aria-label={`Remove ${app} from ${allowing ? 'always allow' : 'always deny'}`} disabled={busy}
-            onClick={() => void run(() => save({ ...state.settings, [kind]: state.settings[kind].filter(id => id !== app) }))}>Remove</Button>} />)}</Rows>
-        {state?.settings[kind].length === 0 && <Note>No saved apps.</Note>}
-        <Field label={`${label} app bundle id`} hint="Use an exact bundle id, such as com.apple.TextEdit.">{control => <Input {...control} value={value} disabled={busy || !state}
-          onChange={event => onChange(event.target.value)} />}</Field>
-        <Button variant="outline" disabled={busy || !state || !value.trim()} onClick={() => list(kind, value)}>Add to {label.toLowerCase()}</Button>
-      </div>
+          control={<RowAction aria-label={`Remove ${app} from ${label.toLowerCase()}`} disabled={busy}
+            onClick={() => void run(() => save({ ...state.settings, [kind]: state.settings[kind].filter(id => id !== app) }))}>Remove</RowAction>} />)}
+          <Row title="Add an app" desc="Enter its exact bundle ID." control={
+            <form aria-label={`Add to ${label.toLowerCase()}`} onSubmit={event => {
+              event.preventDefault()
+              if (!busy) list(kind, value)
+            }}>
+              <InlineParts>
+                <Input measure="name" aria-label={`${label} app bundle ID`} placeholder="com.example.App" value={value}
+                  disabled={busy || !state} onChange={event => onChange(event.target.value)} />
+                <RowAction type="submit" aria-label={`Add to ${label.toLowerCase()}`} disabled={busy || !state || !value.trim()}>Add</RowAction>
+              </InlineParts>
+            </form>
+          } />
+        </Rows>
+      </Section>
     })}
     {error && <ActionError>{error}{!state && <Button variant="outline" disabled={busy} onClick={() => void refresh()}>Try again</Button>}</ActionError>}
   </FormStack>
