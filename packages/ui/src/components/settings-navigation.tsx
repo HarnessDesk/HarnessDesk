@@ -6,7 +6,7 @@ import { agentGroups } from '../lib/accounts'
 import { agentReadiness } from './SettingsAgents'
 import { isBlocking, worstReadiness, type Readiness } from '../lib/readiness'
 import { ArchiveIcon, BellIcon, CanvasHandIcon, ExtensionIcon, FolderIcon, GlobeIcon, KeyboardIcon,
-  LeadIcon, MobileIcon, ModelIcon, HistoryIcon, ResourceIcon, RouteIcon, ServerIcon, ShieldIcon, SlidersIcon, SparkIcon, ThemeSystemIcon, UserIcon } from './Icons'
+  LeadIcon, MobileIcon, ModelIcon, HistoryIcon, ResourceIcon, RouteIcon, ServerIcon, ShieldIcon, SlidersIcon, SparkIcon, StashIcon, ThemeSystemIcon, UserIcon } from './Icons'
 
 export interface SettingsNavEntry {
   readonly id: Section
@@ -50,6 +50,7 @@ export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, inte
       { id: 'notifications', label: 'Notifications', icon: <BellIcon size={16} />, keywords: ['banner', 'message', 'mute', 'silence', 'alert', 'stop showing', 'remind', 'finished turns', 'failures', 'approvals', 'needs you', 'quota', 'rate limit', 'macos'] },
       // A phone is set up once from here, so it sits with the desk's own preferences rather than at the list's end.
       { id: 'phone', label: 'Mobile', icon: <MobileIcon size={16} />, keywords: MOBILE_KEYWORDS },
+      { id: 'machines', label: 'Machines', icon: <StashIcon size={16} />, keywords: ['ssh', 'remote', 'hosts', 'linux', 'server', 'computer'] },
       { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon size={16} />, keywords: ['keys', 'bindings', 'command', 'new session', 'open folder', 'close pane', 'sidebar', 'changes', 'palette', 'send', 'new line'] },
     ] },
     { label: 'Agents', entries: [

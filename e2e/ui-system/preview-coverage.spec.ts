@@ -56,6 +56,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'components/LineNotes.tsx#LineNotes': 'Draws nothing until a note is pinned to diff lines; no preview frame starts with a pinned note yet.',
   'components/ProjectCommands.tsx#BrowserRunCommand': 'Drawn in an inline browser pane with no agent pages for a project with a run command; no preview frame sets that up yet.',
   'components/RepositoriesFound.tsx#RepositoriesFound': 'Draws nothing until a folder turns out to hold repositories; no preview workspace does yet.',
+  'components/ChangesWalkthrough.tsx#ChangesWalkthrough': 'The wrapper that reads a walkthrough from the host for the Changes pane; the walkthrough frames (?walkthrough) draw what it renders, its panel and the view switch, from fixed views.',
   'components/SettingsYou.tsx#KeepAgentsRunningRow': 'Settings draws it only when the desktop reports macOS; the preview has no desktop platform. Its states are covered by SettingsYou.keep-running.test.tsx.',
 }
 
@@ -786,7 +787,7 @@ test.describe('preview coverage', () => {
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
 
-    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow']).entries()) test(`coverage page 1: query ${item}`, async () => {
+    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow', '?walkthrough']).entries()) test(`coverage page 1: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto(`/preview.html${query}`)
       if (query === '?board-list') {

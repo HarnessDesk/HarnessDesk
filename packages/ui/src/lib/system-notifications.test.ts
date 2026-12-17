@@ -48,6 +48,10 @@ it('reads stored switches defensively', () => {
   expect(readSystemNotifications({ turns: false, junk: 'yes' })).toEqual({ turns: false })
 })
 
+it('explains that the wrap notification switch also controls Team completion alerts on your phone', () => {
+  expect(SYSTEM_NOTIFICATION_KINDS.find(entry => entry.kind === 'goalReadyToWrap')?.detail)
+    .toBe('A Goal is ready for its receipt. This also controls Team completion alerts on your phone.')
+})
 
 it('names runtimes for conversation events that do not require a saved Agent role', () => {
   expect(SYSTEM_NOTIFICATION_KINDS.filter(one => ['turns', 'approvals', 'needsYou'].includes(one.kind)).map(one => one.detail)).toEqual([

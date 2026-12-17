@@ -964,3 +964,11 @@ describe('hasTurnFiles', () => {
     expect(hasTurnFiles([], { diff: null })).toBe(false)
   })
 })
+
+test('a walkthrough turn keeps its readable reply and leaves the reserved payload in Review', () => {
+  const ask = item('userMessage', 'ask', { content: [{ type: 'text', text: 'Write a walkthrough of this change.' }],
+    context: [{ label: 'Walkthrough request', text: 'Captured diff' }] })
+  const response = item('assistantMessage', 'reply', { text: 'Start with the retry path.\n\n```walkthrough\n[{"title":"Retry"}]\n```' })
+  expect(splitTurn(turn([ask, response])).answer).toEqual([{ ...response, text: 'Start with the retry path.' }])
+  expect(splitTurn(turn([response])).answer).toEqual([response])
+})

@@ -83,6 +83,8 @@ import { canonicalDestination } from './git-worktree.js'
  */
 
 export type StoredFlowExecution = FlowExecution & {
+  /** A settled ending still eligible for a phone alert. Cleared durably before sending. */
+  phoneDonePending?: true
   /** Durable one-shot ownership fence; stored as version 3, never projected to clients. */
   mentionStopOnce?: string
   compiled: CompiledFlow
@@ -898,6 +900,7 @@ const questionStall = (card: number, reason: string): string => `Card #${card}: 
 const now = (): number => Date.now()
 
 export interface FlowExecutionsOptions {
+  readonly phoneDoneEnabled?: () => boolean
   readonly lead?: FlowLeadGuard
   readonly now?: () => number
   /** How long a pending release waits, past `RELEASE_STALL_MS`, before it stops being silent about it (#1027). Tests inject a small value; production leaves it at the default. */
@@ -1017,6 +1020,7 @@ export class FlowExecutions {
   readonly #closeListeners = new Set<(run: string, round: number) => void | Promise<void>>()
   /** Close processing a listener started, so `idle()` waits for it as it waits for the run queues. */
   readonly #closing = new Map<Promise<void>, string>()
+  readonly #phoneDoneEnabled: () => boolean
   /** The closes being processed now, by run and round: never two of one close at once. */
   readonly #processingCloses = new Set<string>()
   /** What a ready rule also needs besides its guards: no open admitted blocker and no pending exception. */
@@ -1029,6 +1033,7 @@ export class FlowExecutions {
     this.#team = team
     this.#port = port
     this.#now = options.now ?? now
+    this.#phoneDoneEnabled = options.phoneDoneEnabled ?? (() => false)
     this.#facts = options.facts ?? null
     this.#lead = options.lead ?? null
     this.#triggered = options.triggered ?? null
@@ -1764,6 +1769,22 @@ export class FlowExecutions {
 
   stored(id: string): StoredFlowExecution | null {
     return this.#runs.get(id) ?? null
+  }
+
+  phoneDoneRuns(): FlowExecution[] {
+    return [...this.#runs.values()].filter(run => run.phoneDonePending).map(projectExecution)
+  }
+
+  /** Clear this ending once, in the same queue that writes the run. */
+  takePhoneDone(id: string, at: number): Promise<boolean> {
+    return this.#queue.within(id, async () => {
+      const run = this.#runs.get(id)
+      if (this.#disposed || !run?.phoneDonePending || run.currentEndedAt !== at) return false
+      const { phoneDonePending: _pending, ...kept } = run
+      await this.#files.save(kept)
+      this.#runs.set(id, kept)
+      return true
+    })
   }
 
   owns(goal: string): boolean {
@@ -2702,7 +2723,7 @@ export class FlowExecutions {
        written. Otherwise a later, unrelated stop would offer an answer given
        for another moment. `continueAnswer` puts it back itself when its
        hand-back fails. */
-    const { keptAnswer, ...unkept } = run
+    const { keptAnswer, phoneDonePending: _pending, ...unkept } = run
     const previous = this.#runs.get(run.id)
     const at = this.#now()
     const departing = run.state !== 'running' && previous?.state !== run.state
@@ -2716,7 +2737,11 @@ export class FlowExecutions {
     } : run.state === 'running' && previous && previous.state !== 'running' ? { end: null, currentEndedAt: null } : {}
     const { mentionStopOnce: _mentionStopOnce, ...base } = run.state === 'stalled' && keptAnswer ? run : unkept
     const marker = !clearMentionStop && run.state === 'stopped' ? run.mentionStopOnce ?? previous?.mentionStopOnce : undefined
-    const next = { ...base, ...(marker ? { mentionStopOnce: marker } : {}), ...ending, updatedAt: at }
+    const phoneDonePending = run.state === 'settled' && (departing
+      ? run.end?.kind === 'complete' && this.#phoneDoneEnabled()
+      : previous?.phoneDonePending === true)
+    const next: StoredFlowExecution = { ...base, ...(marker ? { mentionStopOnce: marker } : {}),
+      ...(phoneDonePending ? { phoneDonePending: true } : {}), ...ending, updatedAt: at }
     try {
       await this.#files.save(next)
     } catch (error) {

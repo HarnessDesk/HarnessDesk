@@ -11,6 +11,7 @@ import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from 
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
 import { phoneReach, PhonePushSender, type PushNoticeRequest } from './phone-push.js'
+import type { PhoneDone } from './phone-done.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
@@ -162,6 +163,7 @@ export interface PhoneLinkOptions {
   readonly threadVisible?: (runtime: string, sessionId: string) => boolean
   /** How careful an answer to a session's request must be, for a push about it (`PhoneWork.pushRisk`). */
   readonly approvalRisk?: (runtime: string, sessionId: string, approval: Approval) => 'low' | 'high'
+  readonly done?: PhoneDone
   /** The desk's HarnessDesk account. With it, phones away from this network reach the desk through the relay. */
   readonly account?: PhoneRelayAccount
   /** For tests. */
@@ -319,12 +321,13 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     onError: error => log.info('workspace snapshot failed', { error: error instanceof Error ? error.name : 'error' }),
   })
   const account = options.account
-  // A push for each phone the account linked when something newly waits on the person; nothing without an account.
+  // Account-linked phones can hear what newly needs the person and when a Team finishes.
   const push = account ? new PhonePushSender({
     account, devices: () => service.devices(),
     inbox: () => host.call('lead/inbox/read', {}),
     leadName: async () => leadDisplayName((await host.call('lead/thread/read', {})).settings?.name ?? 'dex'),
     log: (message, fields) => log.info(message, fields),
+    ...(options.done ? { done: options.done } : {}),
     ...(options.approvalRisk ? { approvalRisk: options.approvalRisk } : {}),
     ...(options.pushDelayMs === undefined ? {} : { delayMs: options.pushDelayMs }),
   }) : null
@@ -368,7 +371,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     }
     if (push) {
       if (notification.method === 'event') push.noteEvent(notification.params.runtime, notification.params.event)
-      if (PUSH_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) push.poke()
+      if (PUSH_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type)) ||
+        (options.done && notification.method === 'flow/execution-changed' && notification.params.execution.state === 'settled') ||
+        (notification.method === 'session/cache-invalidated' && options.done?.watching(notification.params.runtime, notification.params.sessionId))) push.poke()
     }
     // A Lead change can move a Team row too (its step, `canWrap`, `relayed`, who started it) without any Team event,
     // so the workspace is rebuilt as well; the feed publishes only when the snapshot differs.

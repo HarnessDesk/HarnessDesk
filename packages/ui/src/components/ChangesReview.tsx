@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { currentTurn, splitSessionKey, type GitFileStatus, type GitStatus } from '@harnessdesk/protocol'
+import { currentTurn, splitSessionKey, type GitFileStatus, type WalkthroughRange } from '@harnessdesk/protocol'
 
 import { COLLAPSE_AFTER, countChanges, DiffOptions, isBinaryDiff, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
 import { inView } from '../lib/git-view'
@@ -13,6 +13,7 @@ import { handOverToComposer } from '../lib/compose'
 import { landedEdits, useSlowRead, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
+import { ChangesWalkthrough, ReviewViews, reviewStep } from './ChangesWalkthrough'
 
 
 /**
@@ -135,7 +136,18 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
   const cwd = session?.cwd
   const noteKey = sessionKey && root && cwd && (cwd === root || cwd.startsWith(`${root.replace(/\/$/, '')}/`)) ? sessionKey : null
 
+  const original = returnTo.kind === 'conversation' ? returnTo.session : null
+  const snapshot = useSnapshot()
+  const owner = original ? snapshot.sessions.get(original) : undefined
+  const ownedReview = !!(original && root && owner?.cwd === root)
+  const [view, setView] = useState<'files' | 'walkthrough'>('files')
+  const walkthroughOpen = ownedReview && view === 'walkthrough'
   const [staged, setStaged] = useState(false)
+  const walkthroughAddress = useMemo(() => {
+    if (!original) return null
+    const { runtime, id } = splitSessionKey(original)
+    return { runtime, sessionId: id, staged }
+  }, [original, staged])
   const [query, setQuery] = useState('')
   useEffect(() => { if (!active) setQuery('') }, [active])
   /** Large files the person asked to read in full. */
@@ -260,18 +272,11 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     ...groups.flatMap(group => group.files.map(file => file.path)),
   ], [committed, groups])
   useEffect(() => {
-    if (!active || paths.length === 0) return
+    if (!active || walkthroughOpen || paths.length === 0) return
     const step = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      const delta = event.key === 'j' ? 1 : event.key === 'k' ? -1 : 0
-      if (delta === 0) return
-      const from = event.target instanceof Element ? event.target : null
-      if (from?.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return
-      // Only a key meant for the review: with nothing focused, or the focus
-      // inside it. A sidebar row whose typeahead passes on `j` is not (#2561).
       const first = sections.current.get(paths[0]!)
-      const review = first?.closest('[data-page-destination]') ?? first?.closest('[data-slot="page-columns"]')
-      if (from && from !== document.body && from !== document.documentElement && !(review?.contains(from))) return
+      const delta = reviewStep(event, first?.closest('[data-slot="page-columns"]'))
+      if (!delta) return
       const box = scrollBox(first)
       const top = box ? box.getBoundingClientRect().top : 0
       // -1 above the first file, so J reaches it rather than skipping it.
@@ -288,7 +293,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     }
     document.addEventListener('keydown', step)
     return () => document.removeEventListener('keydown', step)
-  }, [active, paths])
+  }, [active, paths, walkthroughOpen])
 
   /*
    * The keyboard starts on the review, not on the window's chrome. Opened
@@ -317,25 +322,33 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
     const page = entry.closest('[data-page-destination]') ?? entry.closest('[data-slot="page-columns"]')
     const chosen = !lost && (page?.contains(held) === true || held.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
     if (!chosen || held?.closest('[data-terminal-frame]')) entry.focus({ preventScroll: true })
-  }, [active, paths])
+  }, [active, paths, walkthroughOpen])
 
   const absolute = (path: string): string => (path.startsWith('/') || !root ? path : `${root}/${path}`)
   const empty = git !== null && git.files.length === 0 && branch !== undefined && !branchFailed(branch) && branchFiles(branch).length === 0
   const noteTo = useLineNoteTarget(noteKey)
+  const walkthroughNotes = useLineNoteTarget(ownedReview ? original : null)
+  const ownerTurn = owner ? currentTurn(owner) : undefined
+  const ownerQueue = original ? snapshot.queues.get(original) : undefined
+  const treeFingerprint = useMemo(() => diffFingerprint(treeDiff), [treeDiff])
+  const walkthroughRefresh = walkthroughOpen ? JSON.stringify([read.sweep, git?.headSha, treeFingerprint,
+    git?.files, ownerTurn?.id, ownerTurn?.status, ownerQueue?.status, ownerQueue?.messages.map(message => [message.id, message.state])]) : ''
 
   /** One file's card: its header, then its hunks, each with Revise. `id` is where J, K and the index find it. */
-  const fileCard = (id: string, path: string, diff: string | undefined, status: GitFileStatus['status'], origin?: string) => {
+  const fileCard = (id: string, path: string, diff: string | undefined, status: GitFileStatus['status'], origin?: string,
+    guided?: { readonly highlight?: WalkthroughRange; readonly reveal: number }) => {
     const hunks = splitHunks(diff ?? '')
     const count = countChanges(diff ?? '')
     const binary = isBinaryDiff(diff ?? '')
-    const diffState = !id.startsWith(COMMITTED) && diff === undefined && status !== 'untracked' ? read.diffState : 'read'
+    const diffState = !guided && !id.startsWith(COMMITTED) && diff === undefined && status !== 'untracked' ? read.diffState : 'read'
     // The card owns the fold, so the hunks below draw in full once it is open.
-    const folded = renderedRows(hunks) > COLLAPSE_AFTER && !unfolded.has(id)
+    const folded = !guided?.highlight && renderedRows(hunks) > COLLAPSE_AFTER && !unfolded.has(id)
     return (
       <section
         key={id}
         data-review-file={path}
         ref={(element) => {
+          if (guided) return
           if (element) sections.current.set(id, element)
           else sections.current.delete(id)
         }}
@@ -349,7 +362,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             {origin && <Text role="meta" truncate title={origin}>from {origin}</Text>}
             <Counts added={count.added} removed={count.removed} binary={binary} {...(id.startsWith(COMMITTED) ? {} : { title: countTitle })} />
             <ToolbarGap />
-            <Button variant="quiet" size="content" onClick={() => store.openFile(absolute(path))}>
+            <Button variant="quiet" size="content" onClick={() => store.openFile(guided && git?.root ? `${git.root}/${path}` : absolute(path))}>
               Open
             </Button>
             {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
@@ -396,7 +409,9 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                     Revise this hunk…
                   </Button>
                 </PatchHeader>
-                <DiffView diff={hunk.text} options={false} unfolded hunkHeader={false} quote={{ path, send: toComposer, ...noteTo }} />
+                <DiffView diff={hunk.text} options={false} unfolded hunkHeader={false}
+                  {...(guided?.highlight ? { highlight: guided.highlight, reveal: guided.reveal } : {})}
+                  quote={{ path, send: toComposer, ...(guided ? walkthroughNotes : noteTo) }} />
               </section>
             ))
           )}
@@ -414,11 +429,19 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             a review that is empty, clean or long is never a dead end, and the way out does not depend on
             where the keyboard is — a terminal that has the focus keeps Escape for its shell (2026-12-15). */}
         <PageOptions actionLast action={{ label: returnTo.kind === 'room' ? 'Back to the Team' : 'Back to the conversation', run: () => store.returnToWork() }}
-          choices={empty ? [] : [{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
+          choices={empty && !ownedReview ? [] : [{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
             items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
-            change: value => setStaged(value === 'staged') }]} />
+            change: value => setStaged(value === 'staged') }]}>
+          {ownedReview && <ReviewViews value={view} change={setView} />}
+        </PageOptions>
         {/* Nothing to review is a page with nothing on it, and says so. */}
-        {reading ? (
+        {walkthroughOpen && walkthroughAddress ? (
+          <ChangesWalkthrough key={String(staged)} active={active} address={walkthroughAddress} refresh={walkthroughRefresh}
+            notes={<LineNotes sessionKey={original} />}
+            renderFile={(file, place, reveal) => fileCard(`walkthrough:${file.part}:${file.path}`, file.path, file.diff, file.status, file.origin,
+              { reveal, ...(place.side !== undefined && place.start !== undefined && place.end !== undefined
+                ? { highlight: { side: place.side, start: place.start, end: place.end } } : {}) })} />
+        ) : reading ? (
           <EmptyState role="status" title="Reading the working tree…" description="Its changes show here once Git has answered." />
         ) : empty ? (
           /* A clean tree while the agent works is not finished: the edits are on

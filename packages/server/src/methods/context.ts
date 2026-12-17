@@ -141,6 +141,7 @@ export interface HostContext {
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
   /** The commit a conversation started on, for the review that diffs from it. */
+  readonly walkthroughs: import('../walkthrough.js').Walkthroughs
   readonly reviewBase: import('../review-base.js').ReviewBase
   readonly options: HostOptions
   readonly registry: SessionRegistry

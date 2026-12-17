@@ -1,4 +1,4 @@
-import { cutOffByStop, effectiveItemStatus, formatWorkDuration, toolSentence, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, toolSentence, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
@@ -102,7 +102,18 @@ export const splitTurn = (turn: Turn): TurnView => {
     boundary = index
   }
   const limit = turn.status === 'failed' && turn.error && reportedUsageLimit(turn.error)
-  turn.items.forEach((item, index) => {
+  const walkthrough = turn.items.some(isWalkthroughPrompt)
+  let suppliedWalkthrough = false
+  turn.items.forEach((source, index) => {
+    let item = source
+    if (walkthrough && item.type === 'assistantMessage') {
+      if (suppliedWalkthrough) return
+      suppliedWalkthrough = WALKTHROUGH_FENCE.test(item.text)
+      const prose = walkthroughChatText(item.text).trim().split(/\r?\n[ \t]*\r?\n/, 1)[0] ?? ''
+      const text = /^[\[{`]/.test(prose) ? '' : prose.length > 480 ? prose.slice(0, 479).trimEnd() + '…' : prose
+      if (!text && !suppliedWalkthrough) return
+      item = { ...item, text: text || 'See Walkthrough in Review.' }
+    }
     if (limit && item.type === 'assistantMessage' && isUsageWindowRefusal(item.text)) return
     if (item.type === 'carryOn') {
       ;(closesTurn(item) ? closing : opening).push(item)

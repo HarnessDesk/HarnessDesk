@@ -24,7 +24,7 @@ import {
   useStore,
 } from '../state/context'
 import { findPane } from '../state/layout'
-import { draftIdOf } from '../state/snapshot'
+import { draftIdOf, type FirstSend } from '../state/snapshot'
 import { shownView, sidebarPlacement } from '../state/workbench'
 import { summonable } from '../panels/views'
 import { toolOf } from '../state/frame-tools'
@@ -158,10 +158,10 @@ const NEAR_BOTTOM_PX = 120
  * first prompt — a worktree cut, an agent started — and an empty pane in that
  * time reads as a message lost.
  */
-const FirstMessageStarting = ({ text }: { text: string }) => (
+const FirstMessageStarting = ({ text, attached = [] }: FirstSend) => (
   <Page width="reading" gutter="none" role="status" aria-label="Starting the session">
-    {text.trim() !== '' && (
-      <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [{ type: 'text', text }] }} />
+    {(text.trim() !== '' || attached.length > 0) && (
+      <ItemView item={{ id: 'first-message' as UserMessageItem['id'], type: 'userMessage', content: [...(text.trim() !== '' ? [{ type: 'text' as const, text }] : []), ...attached] }} />
     )}
     <ConversationEmptyState row height="content">
       <Spinner size="sm" tone="brand" />
@@ -251,7 +251,7 @@ const ConversationEmpty = ({
   const starting = session
     ? (key ? snapshot.firstSends.get(key) : undefined)
     : snapshot.draftsStarting.get(draftIdOf(snapshot, pane?.paneId.split(':')[0]))
-  if (starting) return <FirstMessageStarting text={starting.text} />
+  if (starting) return <FirstMessageStarting {...starting} />
 
   // A new draft on a desk that has never finished a turn opens on the
   // welcome (#2346): it lists every runtime with its one next move, so it

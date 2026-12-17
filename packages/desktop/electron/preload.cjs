@@ -9,8 +9,27 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron')
  * window chrome, menu commands, and opening links in the real browser.
  */
 
+const machineAction = async (operation, ...args) => {
+  const response = await ipcRenderer.invoke('harnessdesk:machines', operation, ...args)
+  if (response.error) throw new Error(response.error)
+  return response.value
+}
+
 contextBridge.exposeInMainWorld('harnessdesk', {
   platform: process.platform,
+  machines: {
+    list: () => machineAction('list'),
+    check: destination => machineAction('check', destination),
+    add: (name, destination) => machineAction('add', name, destination),
+    open: id => machineAction('open', id),
+    start: id => machineAction('start', id),
+    remove: id => machineAction('remove', id),
+    onChange: handler => {
+      const receive = (_event, rows) => handler(rows)
+      ipcRenderer.on('harnessdesk:machines-changed', receive)
+      return () => ipcRenderer.removeListener('harnessdesk:machines-changed', receive)
+    },
+  },
   readAppUpdate: () => ipcRenderer.invoke('harnessdesk:app-update-read'),
   onAppUpdate: (handler) => {
     if (typeof handler !== 'function') return () => {}
