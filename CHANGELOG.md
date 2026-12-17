@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Keep your simulators separate.** Automatic device selection and screen comparisons use only simulators HarnessDesk created. You can still name another device explicitly. Remove unused HarnessDesk devices in Settings › Simulator.
 - **Test on more phone sizes.** A conversation can reserve its own simulator, compare the same app across screen sizes, build a scheme and inspect app logs and crashes. Android tools can swipe, drag, long press, pinch on supported devices, rotate, open links, stop apps and change appearance or text size.
 
 - **Keep pictures from a play test.** Agents can save browser and phone screenshots with the conversation and make labelled comparison sheets. For a pair of matching sizes, they can outline what changed.

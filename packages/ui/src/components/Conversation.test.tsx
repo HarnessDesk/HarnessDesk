@@ -2282,11 +2282,14 @@ it('keeps the tested hash and subject on the title line when the folder HEAD mov
 
 it('shows the held simulator only on its conversation, alongside the tested revision', () => {
   const one = session({ testCommit: { hash: 'a'.repeat(40), subject: 'First version' } })
-  const held = { ...one, simulator: { name: 'iPhone Small', udid: '00000000-0000-0000-0000-000000000001', count: 2 } }
+  const held = { ...one, simulator: { managed: true, name: 'HarnessDesk iPhone 1', udid: '00000000-0000-0000-0000-000000000001', count: 2 } }
   render(rig(one, new Map(), { history: [held] }).store)
   const chip = container.querySelector('[data-topbar-title] [title*="000000000001"]')
-  expect(chip?.textContent).toBe('iPhone Small +1')
+  expect(chip?.textContent).toBe('HarnessDesk iPhone 1 +1')
+  expect(chip?.getAttribute('title')).toContain('Created by HarnessDesk')
+  render(rig(one, new Map(), { history: [{ ...held, simulator: { ...held.simulator, managed: false } }] }).store)
+  expect(container.querySelector('[data-topbar-title] [title*="000000000001"]')?.getAttribute('title')).toContain('Requires an explicit device ID')
   expect(container.textContent).toContain('Testing aaaaaaaa')
   render(rig(one, new Map(), { history: [{ ...held, id: sessionId('other') }] }).store)
-  expect(container.textContent).not.toContain('iPhone Small')
+  expect(container.textContent).not.toContain('HarnessDesk iPhone 1')
 })

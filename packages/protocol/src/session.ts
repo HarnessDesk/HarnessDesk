@@ -624,7 +624,7 @@ export interface SessionWorktree {
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */
 export interface SessionSummary {
-  readonly simulator?: { readonly name: string; readonly udid: string; readonly count: number }
+  readonly simulator?: { readonly managed: boolean; readonly name: string; readonly udid: string; readonly count: number }
   readonly fromPhone?: true
   /** Host-owned routing for a chat that has switched agents. */
   readonly conversation?: ConversationLineage

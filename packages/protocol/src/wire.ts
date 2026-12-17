@@ -3534,6 +3534,7 @@ export interface HostMethods {
   'simulator/state': { params: Record<string, never>; result: SimulatorState }
   'simulator/setDefault': { params: { udid: string | null }; result: string | null }
   'simulator/boot': { params: { udid: string }; result: void }
+  'simulator/remove': { params: { udid: string }; result: void }
   'simulator/frame': { params: { udid: string }; result: IosFrame }
   'simulator/tap': { params: { udid: string; x: number; y: number; frameId: string }; result: { readonly outcome: 'tapped' | 'stale'; readonly frame: IosFrame } }
   'app/features/repair': { params: Record<string, never>; result: DeskFeatureState }

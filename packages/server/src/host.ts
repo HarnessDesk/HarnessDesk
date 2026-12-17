@@ -7690,6 +7690,8 @@ export class Host {
       briefs: this.#sessionIndex,
       observe: listener => this.addBroadcaster(listener),
       sessionIndex: {
+        simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
+        removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
         worked: () => this.#sessionIndex.worked(),
         list: (params) => {
           const page = this.#listSessionIndex(params)

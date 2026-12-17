@@ -2545,6 +2545,10 @@ export class AppStore {
     return this.transport.request('simulator/setDefault', { udid })
   }
 
+  removeSimulator(udid: string): Promise<void> {
+    return this.transport.request('simulator/remove', { udid })
+  }
+
   bootSimulator(udid: string): Promise<void> {
     return this.transport.request('simulator/boot', { udid })
   }

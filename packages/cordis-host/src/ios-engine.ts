@@ -149,21 +149,21 @@ export class IosEngine {
     if (claims && (!udid || !claims.held().includes(udid.toUpperCase()))) {
       udid = (await this.reservations.select(this.run, claims, this.dependencies.getDefaultDevice?.() ?? null, udid)).udid
     }
-    const booted = (await this.devices()).filter((device) => device.state === 'Booted')
-    const target = udid ?? this.dependencies.getDefaultDevice?.()
-    if (target != null) {
-      const device = booted.find((device) => device.udid === target.toUpperCase())
-      if (!device) {
-        if (udid === undefined) throw new Error(`The default simulator ${target} is not booted. Boot it in Settings › Simulator or pass another booted device's udid.`)
-        throw new Error(`Simulator ${udid} is not booted. Choose a device from ios_devices and boot it with ios_boot.`)
-      }
-      return device
+    if (!udid) throw new Error('Automatic simulator selection requires a live conversation.')
+    const target = udid.toUpperCase()
+    const device = (await this.devices()).find(d => d.udid === target && d.state === 'Booted')
+    if (!device) throw new Error(`Simulator ${udid} is not booted. Choose a device from ios_devices and boot it with ios_boot.`)
+    return device
+  }
+
+  /** Settings calls this only while the host excludes new reservations for this device. */
+  async remove(device: SimDevice): Promise<void> {
+    if (device.state === 'Booted') {
+      await this.run(SIMCTL_BIN, ['simctl', 'shutdown', device.udid], { what: 'Shutting down the simulator' })
+    } else if (device.state !== 'Shutdown') {
+      throw new Error('Wait for this simulator to finish starting or stopping, then refresh.')
     }
-    if (booted.length > 1) throw new Error(`More than one simulator is booted (${booted.map((device) => device.udid).join(', ')}). Name one with udid.`)
-    if (booted.length === 0) {
-      throw new Error('No simulator is booted. Boot one with ios_boot (see ios_devices for the list).')
-    }
-    return booted[0]!
+    await this.run(SIMCTL_BIN, ['simctl', 'delete', device.udid], { what: 'Removing the simulator' })
   }
 
   async boot(udid: string, options: { openWindow?: boolean } = {}): Promise<void> {

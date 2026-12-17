@@ -5,6 +5,8 @@ import { currentIosInputSignal } from './ios-invocation.js'
 
 type Identity = Pick<SimDevice, 'udid' | 'name'>
 export interface SimulatorClaims {
+  created(udid: string): boolean
+  recordCreated(udid: string): void
   held(): string[]
   taken(udid: string): boolean
   hold(device: Identity): void
@@ -53,23 +55,31 @@ export class SimulatorReservations {
       for (const d of devices) {
         if (d.deviceTypeIdentifier && !types.some(t => t.identifier === d.deviceTypeIdentifier && t.runtime === d.runtime)) {
           const type = inventory.devicetypes?.find(t => t.identifier === d.deviceTypeIdentifier)
-          types.push({ name: type?.name ?? d.name, identifier: d.deviceTypeIdentifier, runtime: d.runtime })
+          const model = d.deviceTypeIdentifier.split('.').at(-1)!
+          const name = type?.name ?? (/^iPhone|^iPad/i.test(model) ? model.replaceAll('-', ' ') : d.name)
+          types.push({ name, identifier: d.deviceTypeIdentifier, runtime: d.runtime })
         }
       }
       const typeName = (d: Device) => types.find(t => t.identifier === d.deviceTypeIdentifier)?.name ?? d.name
-      const available = devices.filter(d => !claims.taken(d.udid) && (!size || matches(typeName(d), size)))
+      const available = devices.filter(d => claims.created(d.udid) && !claims.taken(d.udid) && (!size || matches(typeName(d), size)))
       const existing = held.map(id => available.find(d => d.udid === id)).find(d => d !== undefined)
-      let device = explicit ? devices.find(d => d.udid === explicit.toUpperCase()) : existing ??
-        available.find(d => d.udid === preferred && d.state === 'Booted') ?? available.find(d => d.state === 'Booted')
+      let device = explicit ? devices.find(d => d.udid === explicit.toUpperCase()) : existing ?? available[0]
       if (explicit && !device) throw new Error('Choose an available iOS simulator from ios_devices.')
       if (!device) {
         const type = (!size && configured && types.find(t => t.identifier === configured.deviceTypeIdentifier && t.runtime === configured.runtime)) ||
           types.filter(t => matches(t.name, size)).sort((a,b) => rank(b.name, size) - rank(a.name, size))[0]
         if (!type) throw new Error('No compatible device type in the installed iOS runtimes.')
-        const created = await run('xcrun', ['simctl', 'create', type.name, type.identifier, type.runtime], { what: 'Creating a simulator', timeoutMs: IOS_COMMAND_TIMEOUTS.create })
+        const prefix = /^iPad/i.test(type.name) ? 'HarnessDesk iPad' : 'HarnessDesk iPhone'
+        const names = new Set(devices.map(d => d.name))
+        let number = 1
+        while (names.has(prefix + ' ' + number)) number++
+        const name = prefix + ' ' + number
+        const created = await run('xcrun', ['simctl', 'create', name, type.identifier, type.runtime], { what: 'Creating a simulator', timeoutMs: IOS_COMMAND_TIMEOUTS.create })
         const udid = created.stdout.trim().toUpperCase()
         if (!SIMULATOR_UDID.test(udid)) throw new Error('Simulator creation returned no device identifier.')
-        device = { udid, name: type.name, runtime: type.runtime, state: 'Shutdown' }
+        if (devices.some(d => d.udid === udid)) throw new Error('Simulator creation returned an existing device identifier.')
+        claims.recordCreated(udid)
+        device = { udid, name, runtime: type.runtime, state: 'Shutdown' }
       }
       currentIosInputSignal()?.throwIfAborted()
       if (explicit && !bootOnly && device.state !== 'Booted') throw new Error('This simulator is not booted. Use ios_boot first.')

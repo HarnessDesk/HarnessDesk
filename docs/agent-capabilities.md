@@ -111,9 +111,13 @@ takes `scale` from 0.5 to 2 and checks the result. Device settings persist.
 Android pinch requires API 26 or later, a JDK, SDK platform and d8 build tools.
 An unsupported gesture returns a refusal.
 
-Omit the iOS device to reserve one for this conversation. Listing devices
-and checking setup leave reservations alone. A different conversation
-needs your approval to take over a named device.
+Omit the iOS device to use only simulators created by HarnessDesk.
+The conversation reuses its own reservation, takes an unreserved
+HarnessDesk simulator or creates one. The same rule applies to every
+size in `ios_screenshots_on`. To use another simulator, pass its `udid`
+on each call. Taking over a held device requires your approval.
+Listing devices and checking setup leave reservations alone. Remove
+unused HarnessDesk simulators in **Settings › Simulator**.
 
 - `ios_build` takes a `scheme` and optionally a simulator `destination`
   (`platform=iOS Simulator,id=<udid>` or `generic/platform=iOS Simulator`).

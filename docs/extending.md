@@ -307,10 +307,13 @@ or display geometry. Captures by other callers do not invalidate it.
 Durations are 1–10000ms; drag paths contain 2–600 points, start at zero and have
 strictly increasing times. Key counts are 1–100. All input tools require edit.
 
-For a first reservation the host prefers the default among free booted
-simulators. Otherwise it uses another free booted simulator or creates
-and boots a new one of the preferred type. A named device held by somebody
-else requires the person's approval to transfer. The parent binds installed
+For unnamed operations and size comparisons the host checks the live
+inventory against its persistent list of simulator IDs created by HarnessDesk.
+It reuses this conversation’s matching reservation, then an unreserved
+matching device, booting it if needed. Otherwise it creates a device.
+The default supplies a creation template only. Explicitly naming another
+device never adds it to this list. Transferring a reservation requires
+the person's approval. Only Settings can remove an idle managed simulator. The parent binds installed
 calls to their invocation's conversation. The built-in simulator plugin also
 has host-only `appLog`, `crashReports`, `build` and `reserveSize` operations.
 These accept no commands, diagnostic directories or checkout overrides.

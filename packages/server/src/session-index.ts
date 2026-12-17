@@ -95,8 +95,10 @@ const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
   ELSE json_extract(t.payload,'$.turn.status') END END`
 
 const SELECT = `SELECT s.*,
-  (SELECT json_object('udid',c.udid,'name',c.name,'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
-    FROM simulator_claims c WHERE c.runtime=s.runtime AND c.id=s.id ORDER BY c.rowid LIMIT 1) AS simulator,
+  (SELECT json_object('udid',c.udid,'name',c.name,'managed',json(CASE WHEN m.udid IS NULL THEN 'false' ELSE 'true' END),
+      'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
+    FROM simulator_claims c LEFT JOIN created_simulators m ON m.udid=c.udid
+    WHERE c.runtime=s.runtime AND c.id=s.id ORDER BY m.udid IS NULL,c.rowid LIMIT 1) AS simulator,
   EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
   CASE WHEN f.path IS NULL THEN raw."exists"
     WHEN measured."exists"=0 THEN 0
@@ -162,7 +164,8 @@ export class SessionIndex {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
-    this.#db.exec(`CREATE TABLE IF NOT EXISTS simulator_claims (
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS created_simulators (udid TEXT PRIMARY KEY COLLATE NOCASE);
+      CREATE TABLE IF NOT EXISTS simulator_claims (
       udid TEXT PRIMARY KEY COLLATE NOCASE, runtime TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE);
       CREATE INDEX IF NOT EXISTS simulator_owner ON simulator_claims(runtime,id);
@@ -204,6 +207,33 @@ export class SessionIndex {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(pendingKey(runtime, id))
   }
 
+  // Creation survives the end of a conversation. A reservation alone never proves creation.
+  readonly #removingSimulators = new Set<string>()
+
+  #createdSimulator(udid: string): boolean {
+    return !!this.#db.prepare('SELECT 1 FROM created_simulators WHERE udid=?').get(udid)
+  }
+
+  simulatorStatus(udid: string) {
+    return {
+      managed: this.#createdSimulator(udid),
+      held: !!this.#db.prepare('SELECT 1 FROM simulator_claims WHERE udid=?').get(udid),
+    }
+  }
+
+  async removeSimulator(udid: string, remove: () => Promise<void>): Promise<void> {
+    const key = udid.toUpperCase()
+    const { managed, held } = this.simulatorStatus(key)
+    if (!managed) throw new Error('Only simulators created by HarnessDesk can be removed here.')
+    if (held) throw new Error('This simulator is reserved by a conversation.')
+    if (this.#removingSimulators.has(key)) throw new Error('This simulator is already being removed.')
+    this.#removingSimulators.add(key)
+    try {
+      await remove()
+      this.#db.prepare('DELETE FROM created_simulators WHERE udid=?').run(key)
+    } finally { this.#removingSimulators.delete(key) }
+  }
+
   /** The unique device key arbitrates simultaneous requests, including across a restart. */
   simulators(runtime: RuntimeId, id: SessionId, approve?: (name: string, udid: string, signal?: AbortSignal) => Promise<boolean>) {
     const owner = (udid: string) => this.#db.prepare('SELECT runtime,id FROM simulator_claims WHERE udid=?').get(udid) as
@@ -216,8 +246,9 @@ export class SessionIndex {
       this.#transaction(() => {
         const row = this.#row(runtime, id)
         if (!row || row.archived || row.removed_at !== null) throw new Error('This conversation has closed.')
-        if (prior) this.#db.prepare('DELETE FROM simulator_claims WHERE udid=? AND runtime=? AND id=?')
-          .run(device.udid, prior.runtime, prior.id)
+        if (this.#removingSimulators.has(device.udid.toUpperCase())) throw new Error('This simulator is being removed.')
+        if (prior && !this.#db.prepare('DELETE FROM simulator_claims WHERE udid=? AND runtime=? AND id=?')
+          .run(device.udid, prior.runtime, prior.id).changes) throw new Error('The simulator reservation changed. Try again.')
         if (taken(device.udid)) throw new Error('This simulator is held by another conversation.')
         this.#db.prepare('INSERT OR IGNORE INTO simulator_claims VALUES (?,?,?,?)').run(device.udid, runtime, id, device.name)
       })
@@ -225,6 +256,10 @@ export class SessionIndex {
       this.#notify(runtime, id, false)
     }
     return {
+      created: (udid: string) => this.#createdSimulator(udid),
+      recordCreated: (udid: string) => {
+        this.#db.prepare('INSERT OR IGNORE INTO created_simulators VALUES (?)').run(udid)
+      },
       held: () => this.#db.prepare('SELECT udid FROM simulator_claims WHERE runtime=? AND id=? ORDER BY rowid').all(runtime, id).map(r => String(r.udid)),
       taken, hold,
       release: (udid: string) => {

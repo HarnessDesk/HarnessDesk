@@ -816,7 +816,7 @@ export const Conversation = ({
       {session?.testCommit && <Chip tone="neutral" title={`${session.testCommit.hash} · ${sanitizeText(session.testCommit.subject)}`}>
         Testing {session.testCommit.hash.slice(0, 8)}
       </Chip>}
-      {held && <Chip tone="neutral" title={`Reserved simulator · ${sanitizeText(held.name)} · ${held.udid}`}>
+      {held && <Chip tone="neutral" title={`Reserved simulator · ${held.managed ? 'Created by HarnessDesk' : 'Requires an explicit device ID'} · ${sanitizeText(held.name)} · ${held.udid}`}>
         {sanitizeText(held.name)}{held.count > 1 ? ` +${held.count - 1}` : ''}
       </Chip>}
     </>,

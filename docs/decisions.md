@@ -14,10 +14,24 @@ session index keeps a unique device identifier per reservation. Queries
 read these rows directly after restart. Archiving, removal or deletion
 releases every device held by that conversation. An explicit request for
 another conversation’s device requires the person to transfer it.
-Automatic selection never requests a transfer. It reuses a held device,
-prefers the configured default among free booted devices, then takes any
-free booted device. Otherwise it creates a clean device of the preferred
-type and waits for boot. Creating avoids copying another test’s app data.
+
+Only a successful host creation puts a UDID in the session index’s separate
+creation record. That record survives restart and release. Each automatic
+selection checks it against the current inventory. A booted device could
+be in use elsewhere. A matching name, an old reservation or explicitly
+naming a device gives no evidence of who created it.
+
+Unnamed calls and each size in a comparison reuse a matching HarnessDesk
+device held by this conversation, then an unreserved HarnessDesk device,
+booting it if necessary. Otherwise the host creates and boots a clean
+simulator with a numbered name such as **HarnessDesk iPhone 1**. The
+configured default supplies only the model and runtime for creation.
+It has no priority during reuse. Size requests choose their own type.
+
+Settings can remove an unreserved simulator created by HarnessDesk.
+The host checks inventory and reservations again, blocks claims during
+removal and forgets the creation record only after simctl deletes the device.
+Plugins have no removal operation.
 
 Size captures use installed device types and compatible runtimes. Small
 phones prefer mini or SE when creating, large phones use Max, Plus or Air,

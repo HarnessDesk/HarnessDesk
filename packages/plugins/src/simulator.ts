@@ -26,7 +26,7 @@ export const simulatorPlugin: HarnessPlugin = {
     name: 'simulator',
     inject: ['tools', 'ios', 'pictures'],
     apply(ctx: HarnessContext) {
-      const udidSchema = { type: 'string', minLength: 1, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', description: 'The device udid. If omitted, use this conversation’s reserved simulator.' }
+      const udidSchema = { type: 'string', minLength: 1, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', description: 'The device udid. If omitted, reserve a simulator created by HarnessDesk for automatic use.' }
       registerIosWork(ctx, udidSchema)
       const bundleId = (value: string): string => {
         if (value.startsWith('-')) throw new Error('An app bundle id cannot begin with -.')

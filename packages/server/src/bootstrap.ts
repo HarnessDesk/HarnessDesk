@@ -805,6 +805,7 @@ export const createDefaultHost = (
       diagnose: () => iosEngine.diagnose(),
       devices: () => iosEngine.devices(),
       boot: udid => iosEngine.boot(udid),
+      remove: device => iosEngine.remove(device),
       defaultDevice,
       showFrame: udid => iosEngine.frame(udid),
       tapFrame: (udid, x, y, frameId) => iosEngine.tapFrame(udid, x, y, frameId),

@@ -34,6 +34,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     }
     if (method === 'simulator/state') return fixture.readSimulator()
     if (method === 'simulator/setDefault') return fixture.setDefaultSimulator((params as HostParams<'simulator/setDefault'>).udid)
+    if (method === 'simulator/remove') return fixture.removeSimulator((params as HostParams<'simulator/remove'>).udid)
     if (method === 'simulator/boot') return fixture.bootSimulator((params as HostParams<'simulator/boot'>).udid)
     if (method === 'simulator/frame') return fixture.readSimulatorFrame((params as HostParams<'simulator/frame'>).udid)
     if (method === 'simulator/tap') {

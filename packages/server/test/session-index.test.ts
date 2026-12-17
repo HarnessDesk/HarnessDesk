@@ -728,7 +728,7 @@ test('simulator claims survive restart, reject competing claims, and release on 
   const claims = (id: SessionId) => index.simulators(runtime, id)
   claims(a.id).hold(device)
   claims(a.id).hold(device)
-  assert.deepEqual(index.get(runtime, a.id)?.simulator, { ...device, count: 1 })
+  assert.deepEqual(index.get(runtime, a.id)?.simulator, { ...device, managed: false, count: 1 })
   index.close()
   index = new SessionIndex(file)
   try {
@@ -773,5 +773,44 @@ test('a late approval cannot transfer a simulator after its invocation expires',
     const second = index.simulators(runtime, b.id, async () => { controller.abort(); return true })
     await assert.rejects(second.request(d, controller.signal), /abort/i)
     assert.deepEqual(first.held(), [d.udid])
+  } finally { index.close() }
+})
+
+test('creation records outlive claims, protect deletion during a hold and survive failed removal', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'hd-managed-')), 'sessions.sqlite')
+  let index = new SessionIndex(file)
+  const a = row('a'), b = row('b')
+  const phone = { name: 'HarnessDesk iPhone 1', udid: '00000000-0000-0000-0000-000000000001' }
+  const other = { ...phone, udid: '00000000-0000-0000-0000-000000000002' }
+  index.upsert(a)
+  index.upsert(b)
+  const claims = index.simulators(runtime, a.id)
+  claims.hold(other)
+  claims.recordCreated(phone.udid)
+  claims.hold(phone)
+  assert.deepEqual(index.get(runtime, a.id)?.simulator, { ...phone, managed: true, count: 2 })
+  index.close()
+  index = new SessionIndex(file)
+  try {
+    const next = index.simulators(runtime, b.id)
+    assert.equal(next.created(phone.udid), true)
+    assert.equal(next.created(other.udid), false)
+    let calls = 0
+    const remove = async () => { calls++ }
+    await assert.rejects(index.removeSimulator(phone.udid, remove), /reserved/i)
+    index.setArchived(runtime, a.id, true)
+    await assert.rejects(index.removeSimulator(other.udid, remove), /created/i)
+    assert.equal(calls, 0)
+    await assert.rejects(index.removeSimulator(phone.udid, async () => {
+      assert.throws(() => next.hold(phone), /remov/i)
+      await assert.rejects(index.removeSimulator(phone.udid, remove), /remov/i)
+      throw new Error('simctl failed')
+    }), /simctl failed/)
+    assert.equal(next.created(phone.udid), true)
+    next.hold(phone)
+    index.deleted(runtime, b.id)
+    await index.removeSimulator(phone.udid, remove)
+    assert.equal(calls, 1)
+    assert.equal(next.created(phone.udid), false)
   } finally { index.close() }
 })

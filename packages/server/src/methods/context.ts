@@ -126,6 +126,7 @@ export interface HostContext {
   readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'icons' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
   readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
     defaultDevice(): string | null
+    remove(device: import('@harnessdesk/protocol').SimDevice): Promise<void>
     /** A frame for the person's Simulator pane, from the same engine the agent's screenshots use. */
     showFrame(udid: string): Promise<import('@harnessdesk/protocol').IosFrame>
     /**
@@ -171,7 +172,7 @@ export interface HostContext {
   readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'readOnly' | 'isOwn'>
   readonly clientSignal?: AbortSignal
   observe(listener: (event: WireNotification) => void): () => void
-  readonly sessionIndex: {
+  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
     worked(): boolean

@@ -15,12 +15,52 @@ const device = { name: 'iPhone Small', state: 'Booted', udid: id, deviceTypeIden
 const list = { devices: { 'iOS-27': [device] } }
 const ok = (stdout: string) => ({ stdout, stderr: '' })
 
+function pool(...ids: string[]) {
+  const created = new Set(ids)
+  return { created: (udid: string) => created.has(udid), recordCreated: (udid: string) => { created.add(udid) } }
+}
+
+test('a free booted device is never adopted, even if configured, named like ours or explicitly held', async () => {
+  const registry = pool(), held = new Set<string>(), calls: string[][] = []
+  const personal = { ...device, name: 'HarnessDesk iPhone 1' }
+  const devices = [personal]
+  const engine = new IosEngine({
+    getDefaultDevice: () => id,
+    claims: () => ({
+      ...registry, held: () => [...held], taken: () => false, hold: d => { held.add(d.udid) },
+      request: async () => { assert.fail('unheld') },
+    }),
+    run: async (_, args) => {
+      calls.push([...args])
+      if (args[1] === 'list') return ok(JSON.stringify({ devices: { 'iOS-27': devices }, runtimes: [{
+        identifier: 'iOS-27', supportedDeviceTypes: [{ identifier: 'other', name: 'iPhone Other' }, { identifier: 'small', name: device.name }],
+      }] }))
+      if (args[1] === 'create') { devices.push({ ...device, name: args[2]!, udid: fresh, state: 'Shutdown' }); return ok(fresh) }
+      if (args[1] === 'boot') devices[1]!.state = 'Booted'
+      return ok('')
+    },
+  })
+  await withIosScope(scope, async () => {
+    assert.equal((await engine.booted()).udid, fresh)
+    assert.ok(registry.created(fresh))
+    assert.equal(registry.created(id), false)
+    assert.deepEqual(calls.find(c => c[1] === 'create'), ['simctl', 'create', 'HarnessDesk iPhone 2', 'small', 'iOS-27'])
+    held.clear()
+    assert.equal((await engine.booted(id)).udid, id)
+    devices[1]!.state = 'Shutdown'
+    assert.equal((await engine.booted()).udid, fresh)
+    assert.equal(calls.filter(c => c[1] === 'boot' && c[2] === fresh).length, 2)
+    assert.equal(calls.filter(c => c[1] === 'create').length, 1)
+  })
+})
+
 test('host reserves once, avoids held devices, creates the default type and reuses the result', async () => {
   const calls: string[] = [], owned = new Set<string>()
+  const registry = pool()
   let created = false
   const engine = new IosEngine({
     claims: () => ({
-      held: () => [...owned], taken: udid => udid === id,
+      ...registry, held: () => [...owned], taken: udid => udid === id,
       hold: d => { owned.add(d.udid) },
       request: async () => { throw new Error('Held by another conversation') },
     }),
@@ -115,7 +155,7 @@ test('build success finds the scheme product under fresh host-owned DerivedData'
 test('size selection uses installed types, refuses a missing class and never borrows a held phone', async () => {
   const held: string[] = []
   const engine = new IosEngine({ claims: () => ({
-    held: () => held, hold: d => { held.push(d.udid) }, taken: value => value === id,
+    ...pool(fresh), held: () => held, hold: d => { held.push(d.udid) }, taken: value => value === id,
     request: async () => { assert.fail('must not ask to borrow for a sheet') },
   }), run: async (_bin, args) => {
     assert.equal(args[1], 'list')
@@ -133,7 +173,7 @@ test('a pending transfer cannot block the next free simulator', async () => {
   const pending = new Promise<void>(resolve => { release = resolve })
   const asked = new Promise<void>(resolve => { entered = resolve })
   const engine = new IosEngine({ claims: () => ({
-    held: () => [], taken: udid => udid === id, hold: () => {},
+    ...pool(fresh), held: () => [], taken: udid => udid === id, hold: () => {},
     request: async () => { entered(); await pending; throw new Error('Refused') },
   }), run: async () => ok(JSON.stringify({ devices: { 'iOS-27': [device, { ...device, udid: fresh }] } })) })
   const blocked = assert.rejects(withIosScope(scope, () => engine.booted(id)), /Refused/)
@@ -160,4 +200,31 @@ test('an unnamed installed call budgets inventory, creation and boot before the 
   const { iosCallTimeoutMs } = await import('../src/ios-deadlines.js')
   const time = (args: string[]) => iosCallTimeoutMs({ method: 'frame', args })
   assert.ok(time([]) >= time([id]) + 260000)
+})
+
+test('a missing managed udid is never targeted and an unrelated phone cannot fill a size', async () => {
+  const released: string[] = []
+  const engine = new IosEngine({ claims: () => ({
+    ...pool(fresh), held: () => [fresh], taken: () => false, hold: () => assert.fail('foreign device'),
+    release: udid => { released.push(udid) }, request: async () => assert.fail('transfer'),
+  }), run: async (_, args) => {
+    assert.equal(args[1], 'list')
+    return ok(JSON.stringify({ devices: { 'iOS-27': [{ name: 'iPhone SE', udid: id, state: 'Booted' }] } }))
+  } })
+  await withIosScope(scope, async () => {
+    await assert.rejects(engine.reserveSize('small'), /No compatible/)
+    assert.deepEqual(released, [fresh])
+  })
+})
+
+test('a numbered managed device is matched by type even without a runtime type catalogue', async () => {
+  const engine = new IosEngine({ claims: () => ({
+    ...pool(id), held: () => [id], taken: () => false, hold: () => assert.fail('already reserved'),
+    request: async () => assert.fail('transfer'),
+  }), run: async (_, args) => {
+    assert.equal(args[1], 'list')
+    return ok(JSON.stringify({ devices: { 'iOS-27': [{ ...device, name: 'HarnessDesk iPhone 1',
+      deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max' }] } }))
+  } })
+  await withIosScope(scope, async () => assert.equal((await engine.reserveSize('large')).udid, id))
 })

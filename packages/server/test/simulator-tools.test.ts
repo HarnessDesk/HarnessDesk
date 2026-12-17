@@ -17,6 +17,8 @@ test('the built-in simulator tool reserves and captures three sizes into a real 
   const claims = index.simulators(runtime, id)
   const devices = ['iPhone SE', 'iPhone Pro Max', 'iPad'].map((name, i) =>
     ({ name, state: 'Booted', udid: '00000000-0000-0000-0000-00000000000' + i }))
+  const personal = devices.map(d => ({ ...d, udid: d.udid.replace(/^0/, 'F') }))
+  const allocated: typeof devices = []
   const calls: string[][] = []
   const engine = new IosEngine({
     claims: scope => {
@@ -26,7 +28,15 @@ test('the built-in simulator tool reserves and captures three sizes into a real 
     },
     run: async (binary, args) => {
       calls.push([binary, ...args])
-      const stdout = args[1] === 'list' ? JSON.stringify({ devices: { 'iOS-27': devices } }) : ''
+      if (args[1] === 'create') {
+        const device = devices.find(d => d.name === args[3])!
+        allocated.push({ ...device, name: args[2]! })
+        return { stdout: device.udid, stderr: '' }
+      }
+      const stdout = args[1] === 'list' ? JSON.stringify({
+        devices: { 'iOS-27': [...personal, ...allocated] },
+        runtimes: [{ identifier: 'iOS-27', supportedDeviceTypes: devices.map(d => ({ name: d.name, identifier: d.name })) }],
+      }) : ''
       if (args[3] === 'screenshot') await writeFile(args[4]!, encode({ width: 2, height: 3, data: Buffer.alloc(24, 255) }))
       return { stdout, stderr: '' }
     },
@@ -45,6 +55,9 @@ test('the built-in simulator tool reserves and captures three sizes into a real 
   assert.ok(first?.type === 'text')
   const { saved, skipped } = JSON.parse(first.text)
   assert.equal(saved.length, 3)
+  assert.equal(allocated.length, 3)
+  assert.equal(calls.some(call => personal.some(d => call.includes(d.udid))), false)
+  assert.ok(allocated.every(d => d.name.startsWith('HarnessDesk ') && claims.created(d.udid)))
   assert.match(skipped[0], /Foldable.*No compatible/)
   for (const picture of saved) assert.equal((await pictures.read(picture.id)).name, picture.name)
   const images = result.content.filter(p => p.type === 'image')

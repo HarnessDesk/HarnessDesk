@@ -22,7 +22,8 @@ export const simulatorMethods = {
     const defaultDevice = engine.defaultDevice()
     if (!setup.available) return { setup, defaultDevice, devices: [] }
     try {
-      return { setup, defaultDevice, devices: await iosDevices(ctx) }
+      const devices = (await iosDevices(ctx)).map(device => ({ ...device, ...ctx.sessionIndex.simulatorStatus(device.udid) }))
+      return { setup, defaultDevice, devices }
     } catch (error) {
       return { setup, defaultDevice, devices: [], inventoryError: error instanceof Error ? error.message : String(error) }
     }
@@ -36,6 +37,12 @@ export const simulatorMethods = {
     const device = await deviceById(ctx, udid)
     if (device.state === 'Booted' || device.state === 'Booting') return
     await simulator(ctx).boot(device.udid)
+  },
+  'simulator/remove': async (ctx, { udid }) => {
+    const device = await deviceById(ctx, udid)
+    const engine = simulator(ctx)
+    await ctx.sessionIndex.removeSimulator(device.udid, () => engine.remove(device))
+    if (engine.defaultDevice() === device.udid) await ctx.state.setPreferences({ iosDefaultDevice: null })
   },
   // The person's own actions from the desk window. They reach the host engine directly, like Settings above, so the
   // permission an agent's tools need (the plugin gate) is not asked of the person; the loopback token is the person.

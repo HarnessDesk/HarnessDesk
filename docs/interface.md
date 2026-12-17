@@ -2848,13 +2848,18 @@ cannot be tapped. While the agent's turn is working the pane does not read the d
 does not ask the plugin permission an agent's `ios_tap` needs.
 The panel's gear opens **Settings › Simulator**. The page checks Xcode and iOS
 runtimes, shows installed devices and their boot state, and can boot a shut
-down device. An agent that leaves out the device reuses the conversation’s
-reserved simulator. The first time, the host prefers the selected default
-among available booted devices. If all are busy or shut down, it creates
-and boots a new one, using the default type when available.
+down device. **Default simulator** supplies the model and iOS version
+for new devices. Without a device ID, an agent uses only simulators
+HarnessDesk created. It reuses this conversation’s reservation, then
+an unreserved device, or creates one. Other simulators require an explicit ID.
 
-A chip beside the conversation title names its first reserved simulator.
-Hover for the device identifier. A count such as **+2** means the conversation
+**Reserved** marks devices held by a conversation. **Remove** appears only
+for unreserved devices created by HarnessDesk. Confirming permanently
+deletes the simulator and its app data, including any installed apps.
+
+A chip beside the conversation title names the first reserved HarnessDesk
+simulator, or a separately named device if that is all it holds.
+Hover for the device identifier and whether HarnessDesk created it. A count such as **+2** means the conversation
 holds two more devices. Another conversation must ask you before taking one.
 Archiving or deleting the conversation releases its reservations. Restarting
 the host keeps them.
