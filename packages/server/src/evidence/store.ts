@@ -12,10 +12,11 @@ export type { CardHint, StoreFile } from './records.js'
  *
  * One folder per project under `~/.harnessdesk/evidence/`, named for the
  * project and a hash of its path — never inside the project, which is somebody
- * else's repository. Two files in each, both append-only NDJSON: `seats.ndjson`
+ * else's repository. Append-only NDJSON files: `seats.ndjson`
  * holds every Seat's opening and closing, `evidence.ndjson` every fact. They
  * are apart so that a launch, which needs every Seat, never reads a year of
- * facts to find them.
+ * facts to find them. Play reports and decisions use play.ndjson, under
+ * the project for a run or pictures/<conversation digest> for an individual turn.
  *
  * Nothing here updates or deletes a line, and there is no method that could.
  *
@@ -97,6 +98,7 @@ export type Admit = (
 ) => 'add' | 'duplicate' | 'refused'
 
 const FILE_OF: Readonly<Record<StoreFile, string>> = {
+  play: 'play.ndjson',
   seats: 'seats.ndjson',
   evidence: 'evidence.ndjson',
 }
@@ -138,6 +140,7 @@ export class EvidenceStore {
     let unknown = false
     for (const line of lines) {
       this.#indexSeat(project, line)
+      if (line.type === 'play') continue
       const goal = line.type === 'seat' ? this.#seatBoards.get(this.#seatKey(project, line.record.id)) : line.type === 'evidence' ? line.record.card?.board : this.#seatBoards.get(this.#seatKey(project, line.type === 'seat-closed' ? line.closing.seat : line.consult.seat))
       if (goal) goals.add(goal)
       else unknown = true
@@ -180,11 +183,12 @@ export class EvidenceStore {
 
   /** The folder a project's records live in: its name and the first ten hex characters of its path's hash. */
   folderOf(project: string): string {
+    if (/^conversation:[a-f0-9]{64}$/.test(project)) return join(this.#dir, 'pictures', project.slice(13))
     const hash = createHash('sha256').update(project).digest('hex').slice(0, 10)
     return join(this.#dir, `${basename(project) || 'root'}-${hash}`)
   }
 
-  /** Appends lines to one of a project's two files, after every write queued before them. Resolves once they are synced. */
+  /** Appends lines to one of a project's files, after every write queued before them. Resolves once they are synced. */
   append(project: string, file: StoreFile, lines: readonly StoredLine[]): Promise<void> {
     return this.#enqueue(project, lines, () => this.#write(project, file, lines))
   }

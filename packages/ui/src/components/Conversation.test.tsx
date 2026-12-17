@@ -203,6 +203,24 @@ const expectNoticeBelowEmptyState = () => {
   expect(empty!.compareDocumentPosition(notice!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 }
 
+it('shows play findings in an individual conversation without a Team', async () => {
+  const { store } = rig(session({ turns: [{ id: turnId('play'), status: 'completed', items: [
+    { id: itemId('play'), type: 'userMessage', content: [{ type: 'text', text: 'Test the start button' }] },
+  ] }] }))
+  Object.assign(store.transport, { request: async (method: string) => method === 'finding/conversation' ? [{
+    id: 'finding-a', title: 'Start does nothing', where: '/home', confidence: 'sure', tester: 'Tester',
+    steps: 'Tap Start twice', commit: null, pictures: ['after'], consoleErrors: ['Start failed'], alsoSeenBy: [],
+  }] : method === 'finding/picture' ? { name: 'After', url: 'data:image/png;base64,AAAA' } : { run: null } })
+  await act(async () => render(store))
+  const body = container.querySelector('[aria-label="Play findings"] [data-slot="row-body"]')
+  expect(body?.textContent).toContain('Tap Start twice')
+  expect(body?.querySelector('[data-slot="alert-description"]')?.textContent).toContain('Start failed')
+  const preview = body?.querySelector('[data-slot="attachment-viewport"]')
+  expect(preview?.querySelector('img[alt="After"]')).toBeTruthy()
+  expect(preview?.nextElementSibling?.textContent).toContain('After')
+  expect(preview?.nextElementSibling?.textContent).toContain('Show in Finder')
+})
+
 it('a session that has never been used is not reported as a broken one', () => {
   // `updatedAt === createdAt`: the host made it and nothing has happened since.
   render(rig(session()).store)
@@ -2276,4 +2294,28 @@ describe('agent switch history', () => {
     expect(container.textContent).toContain('Unrelated question')
     expect(container.textContent).not.toContain('Leaked question')
   })
+})
+
+it('keeps the tested hash and subject on the title line when the folder HEAD moves', () => {
+  const testCommit = { hash: 'a1234567' + 'b'.repeat(32), subject: 'First version' }
+  for (const sha of [testCommit.hash, 'f'.repeat(40)]) {
+    render(rig(session({ testCommit, git: { branch: 'main', sha } as Session['git'] })).store)
+    const chip = container.querySelector('[data-topbar-title] [title*="First version"]')
+    expect(chip?.textContent).toBe('Testing a1234567')
+    expect(chip?.getAttribute('title')).toContain(testCommit.hash)
+  }
+})
+
+it('shows the held simulator only on its conversation, alongside the tested revision', () => {
+  const one = session({ testCommit: { hash: 'a'.repeat(40), subject: 'First version' } })
+  const held = { ...one, simulator: { managed: true, name: 'HarnessDesk iPhone 1', udid: '00000000-0000-0000-0000-000000000001', count: 2 } }
+  render(rig(one, new Map(), { history: [held] }).store)
+  const chip = container.querySelector('[data-topbar-title] [title*="000000000001"]')
+  expect(chip?.textContent).toBe('HarnessDesk iPhone 1 +1')
+  expect(chip?.getAttribute('title')).toContain('Created by HarnessDesk')
+  render(rig(one, new Map(), { history: [{ ...held, simulator: { ...held.simulator, managed: false } }] }).store)
+  expect(container.querySelector('[data-topbar-title] [title*="000000000001"]')?.getAttribute('title')).toContain('Requires an explicit device ID')
+  expect(container.textContent).toContain('Testing aaaaaaaa')
+  render(rig(one, new Map(), { history: [{ ...held, id: sessionId('other') }] }).store)
+  expect(container.textContent).not.toContain('HarnessDesk iPhone 1')
 })

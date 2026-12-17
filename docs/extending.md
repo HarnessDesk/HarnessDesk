@@ -70,6 +70,8 @@ never runs half-wired.
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
 | `ctx.http` | Network access, limited to declared hosts |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
+| `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
+| `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
 | `ctx.browser` | A real browser in the DevTools protocol — see [browser control](browser-control.md) |
 | `ctx.editor` | The file the person is looking at — show it, mark it, edit it |
 | `ctx.team` | The shared board and messages between conversations |
@@ -284,9 +286,8 @@ components. A failed service query stays a service failure, rather than being
 reported as a missing runtime.
 
 Device operations take an optional UUID `udid` from `ios_devices`. Booting
-requires an exact identifier from that inventory. Operations on a booted device
-require exactly one when `udid` is omitted; with several, the refusal lists
-their identifiers. Each tool keeps
+requires an exact identifier from that inventory. An unnamed device operation
+uses a reservation for the calling conversation. Each tool keeps
 its chosen device for the action and the screenshot that follows.
 `boot(udid, { openWindow: false })` boots without opening the Simulator window;
 the default still opens it. `screenshot(udid?)` remains a PNG data URL, while
@@ -306,9 +307,23 @@ or display geometry. Captures by other callers do not invalidate it.
 Durations are 1–10000ms; drag paths contain 2–600 points, start at zero and have
 strictly increasing times. Key counts are 1–100. All input tools require edit.
 
-When a tool omits its device, the host uses the default from Settings ›
-Simulator. It requires that device to be booted. An explicit device takes
-precedence, and without a saved default the host requires one booted simulator.
+For unnamed operations and size comparisons the host checks the live
+inventory against its persistent list of simulator IDs created by HarnessDesk.
+It reuses this conversation’s matching reservation, then an unreserved
+matching device, booting it if needed. Otherwise it creates a device.
+The default supplies a creation template only. Explicitly naming another
+device never adds it to this list. Transferring a reservation requires
+the person's approval. Only Settings can remove an idle managed simulator. The parent binds installed
+calls to their invocation's conversation. The built-in simulator plugin also
+has host-only `appLog`, `crashReports`, `build` and `reserveSize` operations.
+These accept no commands, diagnostic directories or checkout overrides.
+
+`ctx.android.frame(serial?)` returns the PNG URL, dimensions and a geometry
+identifier. `ctx.android.interact(action, serial?)` uses the same swipe,
+timed drag, long press, pinch and device rotation shapes as simulator input.
+`openUrl`, `terminate`, `getAppearance`, `setAppearance`, `getFontScale` and
+`setFontScale` also accept a trailing serial. See the
+[phone tools](agent-capabilities.md#phone-tools) for arguments and limits.
 
 `ios_tap_sequence` accepts 2–12 points on one stable layout and the frame ID
 they came from. Taps use one native connection and return one PNG after the
@@ -953,7 +968,7 @@ surfaces Codex's. See
 
 ### The built-ins
 
-Thirteen plugins are built in, all written against this same API — with no
+Fifteen plugins are built in, all written against this same API — with no
 privileged path:
 
 | Plugin | Engine | What it adds |
@@ -967,10 +982,36 @@ privileged path:
 | checkpoints | `ctx.shell` | record and list recoverable working-tree snapshots; provide the person's recovery command |
 | guardrails | hooks | repeated-identical-call escalation, destructive-command checks |
 | web | `ctx.http` | fetch a page as text |
-| browser | `ctx.browser` (CDP) | open, look, click, type, read the page as refs, console, network, and any DevTools method |
-| iOS simulator | `ctx.ios` (simctl) | setup diagnosis, devices, boot, install, launch, terminate, screenshot, headless input, open URL, appearance |
-| Android | `ctx.android` (adb) | devices, install, launch, screenshot, tap, key, text, logcat |
+| servers | `ctx.servers` | `server_start`, `server_logs`, `server_stop` and `server_list` |
+| computer | `ctx.computer` | inspect and operate desktop apps |
+| browser | `ctx.browser` (CDP), `ctx.pictures` | `browser_screenshot` and `browser_steps` with `saveAs`, `picture_compare`, `report_play_finding`, open, look, click, type, hold keys, use touch, run [browser steps](browser-control.md#trying-a-moving-page), read refs, console, network, and any DevTools method |
+| iOS simulator | `ctx.ios`, `ctx.pictures` | setup diagnosis, devices, boot, install, launch, terminate, screenshots and input with `saveAs`, open URL, appearance, `ios_app_log`, `ios_crash_reports`, `ios_build`, `ios_screenshots_on` |
+| Android | `ctx.android` (adb), `ctx.pictures` | devices, install, launch, screenshot, tap, key, text, logcat, `android_swipe`, `android_drag`, `android_long_press`, `android_pinch`, `android_rotate`, `android_open_url`, `android_terminate`, `android_get_appearance`, `android_set_appearance`, `android_get_font_scale`, `android_set_font_scale` |
 | tests | `ctx.shell` | `run_tests` with the framework detected, structured pass/fail; the `/test` command |
+
+Pass the tool invocation scope to `ctx.pictures.save(pngUrl, name, scope)`,
+`ctx.pictures.compare(options, scope)` and
+`ctx.pictures.report(input, errors, scope)`. The host checks the caller,
+resolves picture references and chooses the destination. Both
+`picture_compare` and `report_play_finding` accept saved picture ids or names
+in `pictures`. Use an id if a name repeats within the conversation.
+The capability accepts no path.
+
+The built-in server tools call `ctx.servers.manage(request, scope)` with the
+tool’s invocation scope. The service checks the manifest’s `shell` grant on
+every call and verifies the calling plugin and conversation. The host supplies
+the folder and the same sandboxed process provider a terminal would use.
+The plugin receives only data. The service runs in the host kernel and has
+no bridge for installed plugin processes.
+
+The `start` action accepts `name`, `command`, `readyPattern` and `timeoutMs`.
+The shell gets a free loopback port in `PORT`. A printed loopback URL or a
+match for the optional regular expression signals readiness. A match alone
+uses the assigned port on 127.0.0.1. The wait defaults to 60 seconds and is
+capped at 180 seconds. A timeout stops the group. The `logs` action filters
+the last 64 KiB of plain text before taking the requested line count.
+The `list` action reports ownership. Only the starting conversation can
+use `stop` on that name. A new start after exit is an explicit retry.
 
 `pr_create` uses the upstream to check for unpublished commits only when it
 names the current branch on `origin` (or the first remote when there is no

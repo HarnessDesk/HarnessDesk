@@ -45,6 +45,14 @@ test('Lead ordinary chats use selected runtime/defaults, queue and interrupt wit
   assert.equal(reply.queued, true, 'a busy ordinary session queues the reply')
   await execute({ method: 'lead/chat/stop', params: { id: created.id } })
   await assert.rejects(host.call('lead/chat/send', { id: created.id, text: 'Unjournaled' }), /attempt/i)
+
+  Object.assign(runtime.info, { ceilings: { read: { settings: [], how: 'Read only' } } })
+  const tester = await execute({ method: 'lead/chat/start', params: { text: 'Test this version', commit: 'main' } })
+  assert.equal(tester.problem, undefined)
+  assert.notEqual(runtime.lastCreateOptions?.cwd, project.path)
+  assert.equal(runtime.lastCreateOptions?.requestedCeiling, 'read')
+  assert.ok((await host.call('lead/chat/list', {})).items.some(item => item.id === tester.id))
+  assert.equal((await host.call('lead/chat/read', { id: tester.id })).id, tester.id)
 })
 
 const refusalRig = async (t: import('node:test').TestContext) => {

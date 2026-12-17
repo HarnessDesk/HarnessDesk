@@ -594,6 +594,8 @@ export interface RuntimeInfo {
    */
   readonly install?: InstallInfo | null
   readonly capabilities: RuntimeCapabilities
+  /** Explicit workspace approval policy and unattended access for a single conversation. */
+  readonly briefModes?: Readonly<Partial<Record<'write' | 'full', CeilingControl>>>
   readonly ceilings?: Readonly<Partial<Record<CeilingLevel, CeilingControl>>>
   /** How this runtime holds a narrowed grant, per dimension; absent means it holds none and every list is asked. */
   readonly grantControls?: { readonly write?: GrantControl }
@@ -959,12 +961,19 @@ export interface RuntimeTasks {
 }
 
 export interface RuntimeProcesses {
+  /** Whether the profile used by spawn for this session prevents listening on a port. */
+  blocksListening?(session: SessionId): Promise<boolean>
   spawn(options: {
     readonly cwd: string
     readonly command: readonly string[]
     readonly tty: boolean
     readonly size?: TerminalSize
     readonly session?: SessionId
+    /**
+     * Run outside any sandbox (full access), not under the session's profile
+     * nor the runtime's configured default. Only after the person allowed it.
+     */
+    readonly outsideSandbox?: boolean
     /**
      * Variables set on top of the environment the runtime would give the
      * process anyway. A terminal names the emulator that draws it here

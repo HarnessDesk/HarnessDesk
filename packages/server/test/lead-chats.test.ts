@@ -1220,3 +1220,11 @@ test('a request from an issue or pull request is never quoted as the person\'s w
   await r.service.start(params)
   assert.equal(r.calls.at(-1)!.params.text, 'Repair the test')
 })
+
+test('chat_start forwards a test commit with the brief', async t => {
+  const r = await rig(t)
+  const params = { text: 'Check the app', commit: 'candidate' }
+  r.authorize('lead/chat/start', params)
+  assert.equal((await r.service.start(params)).id, 'fixture:created')
+  assert.equal(r.calls.find(one => one.method === 'start')?.params.commit, 'candidate')
+})

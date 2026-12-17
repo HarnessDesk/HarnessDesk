@@ -54,6 +54,23 @@ const BROWSER: PaneView = browserView()
 const conversations = (layout: ReturnType<typeof emptyLayout>) =>
   panes(layout.root).filter((pane) => pane.view.kind === 'conversation')
 
+test('restores a valid custom browser size alongside the preset and discards invalid stored sizes', () => {
+  const sizes = [
+    { width: 916, height: 576 },
+    { width: 0, height: 576 },
+    { width: 4097, height: 576 },
+    { width: 916, height: 576.5 },
+    { width: '916', height: 576 },
+    { width: 916 },
+  ]
+  const view = readView({
+    kind: 'browser',
+    tabs: sizes.map((pageSize, index) => ({ id: String(index), url: 'about:blank', device: 'tablet', pageSize })),
+  }) as BrowserView
+  expect(view.tabs.map(tab => tab.pageSize)).toEqual([sizes[0], undefined, undefined, undefined, undefined, undefined])
+  expect(view.tabs.map(tab => tab.device)).toEqual(sizes.map(() => 'tablet'))
+})
+
 describe('open', () => {
   test('shows the session in the focused pane', () => {
     const layout = open(emptyLayout(), A)

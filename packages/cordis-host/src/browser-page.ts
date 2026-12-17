@@ -458,8 +458,8 @@ export const PAGE_HELPERS = `(() => {
   /** Has the page reached the state the caller is waiting for? */
   const settled = (options) => {
     const opts = options || {};
-    if (opts.selector) {
-      const selector = String(opts.selector);
+    if (opts.selector || opts.gone) {
+      const selector = String(opts.selector || opts.gone);
       /*
        * A wait is for a state, not for a value. \`[value^="a"]\` asked once a
        * letter is a character-by-character read of a field the tree
@@ -478,13 +478,13 @@ export const PAGE_HELPERS = `(() => {
         );
       }
       const found = document.querySelector(selector);
+      if (!opts.selector) return !found;
       return found ? visible(found) : false;
     }
     if (opts.text) {
       const needle = String(opts.text).toLowerCase();
       return String((document.body && document.body.innerText) || '').toLowerCase().includes(needle);
     }
-    if (opts.gone) return !document.querySelector(String(opts.gone));
     return document.readyState === 'complete';
   };
 

@@ -220,3 +220,15 @@ test('every Lead tool has explicit step words for the shared activity bar', asyn
   const missing = Object.entries(LEAD_TOOLS).flatMap(([name, tool]) => leadStepWords(tool.method) === null ? [`${name}: ${tool.method}`] : [])
   assert.deepEqual(missing, [])
 })
+
+test('Lead reads, splits and judges play findings through the scoped run methods', async () => {
+  const { parseLeadToolCall } = await import('../src/tools.js')
+  const target = { goal: 'team-1', run: 'run-1' }
+  const parse = (name: string, input: Record<string, unknown>) => parseLeadToolCall({ type: 'tool_use', id: 't1', name, input })
+  assert.deepEqual(parse('list_findings', target), { method: 'finding/run', params: target })
+  for (const state of ['real', 'not real', 'intended', 'card', 'split']) {
+    const input = { ...target, finding: 'finding-1', state }
+    assert.deepEqual(parse('decide_finding', input), { method: 'finding/play', params: { ...input, fault: undefined } })
+  }
+  assert.throws(() => parse('decide_finding', { ...target, finding: 'finding-1', state: 'repaired' }))
+})

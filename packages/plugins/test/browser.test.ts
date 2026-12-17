@@ -12,7 +12,7 @@ import { browserPlugin } from '../src/browser.js'
  * says back, not what a browser does.
  */
 const withBrowser = (browser: Record<string, unknown>) => {
-  const tools = new Map<string, { execute: (args: unknown) => Promise<unknown>; description?: string; title?: string }>()
+  const tools = new Map<string, { execute: (args: unknown) => Promise<unknown>; description?: string; title?: string; inputSchema?: { properties: Record<string, unknown> } }>()
   const ctx = {
     tools: {
       register: (tool: { name: string; title?: string; description?: string; execute: (args: unknown) => Promise<unknown> }) =>
@@ -24,6 +24,16 @@ const withBrowser = (browser: Record<string, unknown>) => {
   browserPlugin.plugin.apply(ctx as never)
   return tools
 }
+
+test('both picture tools advertise ids or names in their descriptions and schemas', () => {
+  const tools = withBrowser({})
+  for (const name of ['picture_compare', 'report_play_finding']) {
+    const tool = tools.get(name)!
+    const pictures = tool.inputSchema!.properties['pictures'] as { description?: string }
+    assert.match(tool.description ?? '', /ids or names/)
+    assert.match(pictures.description ?? '', /ids or names/)
+  }
+})
 
 test('browser tools publish short human titles beside their descriptions', () => {
   const tools = withBrowser({})
@@ -37,6 +47,7 @@ test('browser tools publish short human titles beside their descriptions', () =>
       ['browser_pointer', 'Pointer'],
       ['browser_key', 'Press a key'],
       ['browser_type', 'Type'],
+      ['browser_steps', 'Run browser steps'],
       ['browser_fill', 'Fill a form'],
       ['browser_page', 'The page itself'],
       ['browser_console', 'Read the console'],
@@ -45,6 +56,8 @@ test('browser tools publish short human titles beside their descriptions', () =>
       ['browser_cdp', 'Use browser protocol'],
       ['browser_handoff', 'Hand the browser to the person'],
       ['browser_close', 'Close the browser'],
+      ['picture_compare', 'Compare pictures'],
+      ['report_play_finding', 'Report a play finding'],
     ],
   )
 })
@@ -75,6 +88,40 @@ test('a page opened where it can be seen comes back with a screenshot', async ()
   const parts = (await tools.get('browser_open')!.execute({ url: 'http://a.test/' })) as { type: string; text?: string }[]
   assert.deepEqual(parts.map((part) => part.type), ['text', 'image'])
   assert.match(parts[0]!.text ?? '', /Opened — A page/)
+})
+
+test('page emulation exposes touch and density and describes the settled page size and fit', async () => {
+  const calls: unknown[] = []
+  const tools = withBrowser({
+    emulate: async (options: Record<string, unknown>) => {
+      calls.push(options)
+      return options['reset']
+        ? { width: 768, height: 1024, scale: 1 }
+        : { width: 916, height: 576, scale: 0.43, screenshot: 'data:image/png;base64,AAAA' }
+    },
+    screenshot: async () => 'data:image/png;base64,AAAA',
+    page: async () => ({ url: 'http://a.test/', title: 'A page' }),
+  })
+  const tool = tools.get('browser_page')!
+  const result = await tool.execute({ action: 'emulate', width: 916, deviceScaleFactor: 2, touch: false })
+  assert.deepEqual(calls, [{ width: 916, deviceScaleFactor: 2, touch: false, screenshot: true }])
+  assert.deepEqual(tool.inputSchema?.properties['touch'], { type: 'boolean', description: 'emulate: enable touch input.' })
+  assert.deepEqual(result, [
+    { type: 'text', text: 'The page is now 916 x 576, shown at 43% in the pane. Screenshots and clicks use the full size.' },
+    { type: 'image', url: 'data:image/png;base64,AAAA', mimeType: 'image/png' },
+  ])
+  assert.deepEqual(await tool.execute({ action: 'emulate', reset: true }), [{ type: 'text', text: 'The page is now 768 x 1024.' }])
+})
+
+test('page emulation names the screenshot pixels a click is aimed in when they are not the page pixels', async () => {
+  const header = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+  const size = Buffer.alloc(16)
+  size.writeUInt32BE(1832, 0)
+  size.writeUInt32BE(1152, 4)
+  const shot = `data:image/png;base64,${Buffer.concat([header, size]).toString('base64')}`
+  const tools = withBrowser({ emulate: async () => ({ width: 916, height: 576, scale: 0.43, screenshot: shot }) })
+  const [text] = (await tools.get('browser_page')!.execute({ action: 'emulate', width: 916, height: 576 })) as { text?: string }[]
+  assert.equal(text!.text, 'The page is now 916 x 576, shown at 43% in the pane. Screenshots are 1832 x 1152; aim x and y in those pixels.')
 })
 
 test('the tool surface redacts where a page is read for you, and not where you asked for a value', async () => {
@@ -185,4 +232,12 @@ test('browser_open tells the agent where the person sees a local dev server', ()
   assert.match(description, /HarnessDesk.*Browser pane/)
   assert.match(description, /local dev server/)
   assert.match(description, /console/)
+})
+
+test('every interaction with a picture accepts full, small and none', () => {
+  const tools = withBrowser({})
+  for (const name of ['open', 'screenshot', 'click', 'key', 'type', 'pointer', 'steps', 'fill', 'page']) {
+    const properties = tools.get('browser_' + name)?.inputSchema?.properties
+    assert.deepEqual((properties?.shot as { enum?: string[] })?.enum, ['full', 'small', 'none'], name)
+  }
 })

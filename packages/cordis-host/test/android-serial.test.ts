@@ -77,8 +77,14 @@ const fakeAdb = (t: TestContext, attached: readonly string[], options: { readonl
       `if [ "$1" != -s ] && [ ${attached.length} -gt 1 ]; then echo 'adb: error: more than one device/emulator' >&2; exit 1; fi`,
       `if [ "$1" = -s ] && ! grep -q "^$2[[:space:]]" '${listing}'; then echo "adb: device '$2' not found" >&2; exit 1; fi`,
       `if [ "$1" = -s ]; then shift 2; fi`,
+      'case "$*" in',
+      '  "shell getprop ro.build.version.sdk") echo 25 ;;',
+      '  "shell cmd uimode night") echo "Night mode: yes" ;;',
+      '  "shell settings get system font_scale") echo 1.3 ;;',
+      '  "shell input --help") echo "swipe draganddrop motionevent" ;;',
+      'esac',
       // Octal escapes are portable to /bin/sh (dash on the Linux runner).
-      `if [ "$1" = exec-out ]; then printf '\\211PNG\\r\\n\\032\\n'; fi`,
+      `if [ "$1" = exec-out ]; then printf '\\211PNG\\r\\n\\032\\n\\000\\000\\000\\015IHDR\\000\\000\\001\\000\\000\\000\\002\\000'; fi`,
       'exit 0',
       '',
     ].join('\n'),
@@ -224,4 +230,54 @@ test('when the refusal cannot list the devices either, it still says how to choo
     (await call('tap', 1, 2)).error,
     'More than one Android device or emulator is connected. Name one with `serial`, or set ANDROID_SERIAL for the desk.',
   )
+})
+
+test('pixel gestures, links, orientation and settings use the chosen device and reject unsupported input', { skip: !posixShell }, async t => {
+  const adb = fakeAdb(t, ['a\tdevice', 'b\tdevice'])
+  const call = await withKernel(t)
+  const act = (action: unknown) => call('interact', action, 'b')
+  const from = { x: 10, y: 20 }, to = { x: 30, y: 40 }
+  assert.ok((await act({ kind: 'swipe', from, to, durationMs: 350 })).out)
+  assert.ok((await act({ kind: 'longPress', ...from, durationMs: 750 })).out)
+  assert.ok((await act({ kind: 'drag', path: [{ ...from, tMs: 0 }, { ...to, tMs: 800 }] })).out)
+  assert.ok((await act({ kind: 'rotateDevice', orientation: 'landscapeLeft' })).out)
+  assert.match((await act({ kind: 'pinch', center: to, startDistance: 20, endDistance: 40, durationMs: 500 })).error!, /two pointers.*26/i)
+  assert.match((await act({ kind: 'longPress', x: 256, y: 2, durationMs: 750 })).error!, /inside/)
+  assert.match((await act({ kind: 'swipe', from, to, durationMs: 350, frameId: 'wrong' })).error!, /stale/)
+  await call('openUrl', 'demo://cart?a=1&b=2', 'b')
+  await call('terminate', 'com.example.demo', 'b')
+  assert.equal((await call('getAppearance', 'b')).out, 'dark')
+  assert.equal((await call('setAppearance', 'light', 'b')).out, 'dark')
+  assert.equal((await call('getFontScale', 'b')).out, 1.3)
+  assert.equal((await call('setFontScale', 1.3, 'b')).out, 1.3)
+  assert.match((await call('setFontScale', 8, 'b')).error!, /scale/i)
+  const commands = adb.calls()
+  assert.ok(commands.every(line => line.startsWith('-s b ')))
+  for (const cmd of ['input swipe 10 20 30 40 350', 'input swipe 10 20 10 20 750', 'input draganddrop 10 20 30 40 800',
+    'wm user-rotation lock 1', "am start -a android.intent.action.VIEW -d 'demo://cart?a=1&b=2'", "am force-stop 'com.example.demo'",
+    'cmd uimode night no', 'settings put system font_scale 1.3']) assert.ok(commands.includes('-s b shell ' + cmd), cmd)
+  assert.ok(!commands.some(line => line.includes('font_scale 8')))
+})
+
+test('a timed drag holds before moving, then releases the same pointer', { skip: !posixShell }, async t => {
+  const adb = fakeAdb(t, ['a\tdevice'])
+  const call = await withKernel(t)
+  const path = [{ x: 2, y: 3, tMs: 0 }, { x: 2, y: 3, tMs: 600 }, { x: 8, y: 9, tMs: 800 }]
+  assert.ok((await call('interact', { kind: 'drag', path }, 'a')).out)
+  assert.ok(adb.calls().some(line => /DOWN 2 3 && sleep 0.600 .*MOVE 2 3 && sleep 0.200 .*MOVE 8 9 .*UP 8 9/.test(line)))
+})
+
+test('two-pointer input uses one temporary program and removes it on success or refusal', async () => {
+  const { pinch } = await import('../src/android-pinch.js')
+  for (const ack of ['pinch complete', 'unsupported']) {
+    const commands: string[][] = []
+    const result = pinch({ kind: 'pinch', center: { x: 100, y: 80 }, startDistance: 60, endDistance: 20, durationMs: 500 },
+      async args => { commands.push(args); return args.includes('getprop') ? '35' : ack }, undefined, async () => {})
+    if (ack === 'unsupported') await assert.rejects(result, /two pointers/)
+    else await result
+    const remote = commands[1]![2]!
+    assert.match(remote, /^\/data\/local\/tmp\/hd-[a-f0-9-]+\.dex$/)
+    assert.deepEqual(commands[3], ['shell', 'CLASSPATH=' + remote, 'app_process', '/system/bin', 'Pinch', '100', '80', '60', '20', '500'])
+    assert.deepEqual(commands[4], ['shell', 'rm', '-f', remote])
+  }
 })

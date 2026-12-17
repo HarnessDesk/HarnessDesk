@@ -442,6 +442,32 @@ describe('the browser pane', () => {
     expect(after.tabs.find((tab) => tab.id !== view.tabs[0]!.id)?.device).toBeUndefined()
   })
 
+  it('resets agent sizing to the prior preset and keeps a later person pick', () => {
+    store.openBrowser('https://a.test/')
+    const { id, view } = browser()
+    const driven = view.driven
+    const custom = { width: 916, height: 576 }
+    const page = () => browser().view.tabs.find(tab => tab.id === driven)!
+    store.setBrowserDevice(id, driven, 'tablet')
+    store.newBrowserTab(id, 'https://b.test/')
+    const active = browser().view.active
+
+    store.setBrowserPageSize(id, driven, custom)
+    expect(page()).toMatchObject({ device: 'tablet', pageSize: custom })
+    expect(browser().view.active).toBe(active)
+    expect(activeBrowserTab(browser().view).pageSize).toBeUndefined()
+    store.setBrowserPageSize(id, driven, null)
+    expect(page().device).toBe('tablet')
+    expect(page().pageSize).toBeUndefined()
+
+    store.setBrowserPageSize(id, driven, custom)
+    store.setBrowserDevice(id, driven, 'tablet')
+    expect(page().pageSize).toBeUndefined()
+    store.setBrowserDevice(id, driven, 'mobile')
+    store.setBrowserPageSize(id, driven, null)
+    expect(page().device).toBe('mobile')
+  })
+
   it('puts back the last tab closed by its ×, and nothing else', () => {
     store.openBrowser('https://a.test/')
     const { id } = browser()

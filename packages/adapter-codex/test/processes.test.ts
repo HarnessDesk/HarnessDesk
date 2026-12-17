@@ -174,6 +174,19 @@ test('a command that cannot start is a spawn error, not a dead process', async (
   )
 })
 
+test('command/exec passes environment overrides to the child alongside inherited variables', async t => {
+  const runtime = await started(t)
+  const child = await runtime.processes.spawn({
+    cwd: LOCAL_CWD, tty: false,
+    command: [process.execPath, '-e', 'console.log(process.env.PORT, process.env.ELECTRON_RUN_AS_NODE, Boolean(process.env.PATH), process.env.FAKE_TTY)'],
+    env: { PORT: '5733', ELECTRON_RUN_AS_NODE: '1' },
+  })
+  const output = collect(child)
+  const exit = await new Promise<number>(resolve => child.onExit(resolve))
+  assert.equal(exit, 0)
+  assert.equal(output.join('').trim(), '5733 1 true 0')
+})
+
 test('command/exec starts in the requested folder and reports a missing folder refusal', async (t) => {
   const runtime = await started(t)
   const requested = mkdtempSync(join(tmpdir(), 'harnessdesk-terminal-cwd-'))
@@ -232,6 +245,32 @@ test('a terminal for a session runs under that session\'s permission profile', a
   process.onExit((code) => (exit = code))
   await waitFor(() => exit !== null, 'exit')
   assert.equal(exit, 1)
+})
+
+test('the process provider reports port restrictions from the current profile', async t => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w', options: { permissions: ':read-only' } })
+  assert.equal(await runtime.processes.blocksListening(session.id), true)
+  await session.setOption('permissions', ':workspace')
+  assert.equal(await runtime.processes.blocksListening(session.id), true)
+  await session.setOption('permissions', ':danger-full-access')
+  assert.equal(await runtime.processes.blocksListening(session.id), false)
+})
+
+test('a process allowed outside the sandbox names full access, never the configured default', async t => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w', options: { permissions: ':workspace' } })
+  const profileOf = async (options: { session?: typeof session.id; outsideSandbox?: boolean }) => {
+    const process = await runtime.processes.spawn({ cwd: LOCAL_CWD, command: ['sh', '-c', 'printf %s "$FAKE_PROFILE"'], tty: false, ...options })
+    const out = collect(process)
+    let exit: number | null = null
+    process.onExit((code) => (exit = code))
+    await waitFor(() => exit !== null, 'exit')
+    return out.join('')
+  }
+  assert.equal(await profileOf({ session: session.id }), ':workspace')
+  assert.equal(await profileOf({ session: session.id, outsideSandbox: true }), ':danger-full-access')
+  assert.equal(await profileOf({}), 'configured')
 })
 
 test('a finished process reports its exit to a listener that subscribes late', async (t) => {

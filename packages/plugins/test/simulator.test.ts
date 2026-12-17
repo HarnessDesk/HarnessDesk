@@ -9,6 +9,8 @@ const fixture = (appearance = 'light') => {
   const calls: unknown[][] = []
   const record = (name: string, result?: unknown) => async (...args: unknown[]) => { calls.push([name, ...args]); return result }
   const ios = {
+    appLog: record('appLog', 'log'), crashReports: record('crashReports', []), build: record('build'),
+    reserveSize: async (size: string) => { if (size === 'foldable') throw new Error('missing type'); return { udid: size, name: size } },
     booted: record('booted', { udid: 'B', name: 'iPhone B', runtime: 'iOS-27' }), screenshot: record('screenshot', pngUrl), boot: record('boot'), install: record('install'), launch: record('launch'), terminate: record('terminate'), tap: record('tap'), openUrl: record('openUrl'),
     interact: record('interact', { udid: 'B', width: 1, height: 1, frameId: 'frame-B', url: pngUrl, mimeType: 'image/png' }),
     frame: record('frame', { udid: 'B', width: 1, height: 1, frameId: 'frame-B', url: pngUrl, mimeType: 'image/png' }),
@@ -16,15 +18,23 @@ const fixture = (appearance = 'light') => {
     getAppearance: record('getAppearance', 'light'), setAppearance: record('setAppearance', appearance),
   }
   const tools = new Map<string, Tool>()
-  simulatorPlugin.plugin.apply({ tools: { register: (tool: Tool) => tools.set(tool.name, tool) }, ios } as never)
+  simulatorPlugin.plugin.apply({ tools: { register: (tool: Tool) => tools.set(tool.name, tool) }, ios,
+    pictures: { compare: record('compare', { id: 'sheet', url: pngUrl }), save: record('save', { id: 'id', name: 'menu', path: '/evidence/menu.png' }) } } as never)
   return { calls, tools, run: (name: string, args: Record<string, unknown> = {}) => tools.get(name)!.execute(args) }
 }
+
+test('saving a named simulator frame preserves its metadata and picture', async () => {
+  const { run, calls } = fixture()
+  const result = await run('ios_screenshot', { udid: 'B', saveAs: 'menu' })
+  assert.deepEqual(calls.at(-1)?.slice(0, 3), ['save', pngUrl, 'menu'])
+  assert.match(JSON.stringify(result), /frame-B.*Saved picture id menu .*image\/png/)
+})
 
 test('explicit target is used by action and screenshot at the tool surface', async () => {
   const { calls, run, tools } = fixture()
   await run('ios_launch', { bundleId: 'com.example.App', udid: 'B' })
   assert.deepEqual(calls, [['booted', 'B'], ['launch', 'com.example.App', 'B'], ['frame', 'B']])
-  for (const [name, tool] of tools) if (!['ios_devices', 'ios_diagnose'].includes(name)) assert.ok(tool.inputSchema.properties['udid'], name)
+  for (const [name, tool] of tools) if (!['ios_devices', 'ios_diagnose', 'ios_screenshots_on'].includes(name)) assert.ok(tool.inputSchema.properties['udid'], name)
 })
 
 test('boot options and structured screenshot metadata reach the tool result', async () => {
@@ -60,7 +70,7 @@ test('all udid schemas require a UUID', () => {
   const { tools } = fixture()
   const valid = '00000000-0000-0000-0000-00000000000A'
   for (const [name, tool] of tools) {
-    if (['ios_devices', 'ios_diagnose'].includes(name)) continue
+    if (['ios_devices', 'ios_diagnose', 'ios_screenshots_on'].includes(name)) continue
     const property = tool.inputSchema.properties['udid'] as { pattern?: string; $ref?: string }
     const schema = (property.$ref ? tool.inputSchema.$defs?.['udid'] : property) as { pattern?: string }
     assert.equal(typeof schema.pattern, 'string', `${name} has a UUID pattern`)
@@ -123,4 +133,35 @@ test('a tap sequence delivers one bounded interaction and returns one PNG', asyn
   const result = await run('ios_tap_sequence', { points, udid: 'B', frameId: 'frame-B' })
   assert.deepEqual(calls, [['interact', { kind: 'tapSequence', points, intervalMs: 160, frameId: 'frame-B' }, 'B']])
   assert.equal((result as { type: string }[]).filter(part => part.type === 'image').length, 1)
+})
+
+test('gesture evidence keeps saveAs out of native input', async () => {
+  const { calls, run } = fixture()
+  await run('ios_long_press', { x: 0, y: 0, saveAs: 'pressed' })
+  assert.deepEqual(calls[0], ['interact', { kind: 'longPress', x: 0, y: 0, durationMs: 750 }, undefined])
+  assert.deepEqual(calls[1]?.slice(0, 3), ['save', pngUrl, 'pressed'])
+})
+
+test('size capture opens the same link on each available device and returns one sheet', async () => {
+  const { calls, run } = fixture()
+  const result = await run('ios_screenshots_on', { path: '/Demo.app', bundleId: 'com.example.demo', url: 'demo://cart', settleMs: 0 })
+  for (const verb of ['install', 'launch', 'openUrl', 'save']) assert.equal(calls.filter(c => c[0] === verb).length, 3, verb)
+  assert.deepEqual(calls.filter(c => c[0] === 'openUrl').map(c => c.slice(1)), ['small', 'large', 'tablet'].map(id => ['demo://cart', id]))
+  assert.equal(calls.at(-1)?.[0], 'compare')
+  assert.match(JSON.stringify(result), /foldable.*missing/i)
+  assert.equal((result as { type: string }[]).filter(p => p.type === 'image').length, 1)
+})
+
+test('log, crash and build tools pass typed inputs and pin explicit destinations', async () => {
+  const { calls, run } = fixture()
+  await run('ios_app_log', { bundleId: 'com.example.demo', level: 'info', lines: 20, udid: 'B' })
+  await run('ios_crash_reports', { bundleId: 'com.example.demo', id: 'report', udid: 'B' })
+  const id = '00000000-0000-0000-0000-000000000002'
+  const destination = 'platform=iOS Simulator,id=' + id
+  await run('ios_build', { scheme: 'Demo', destination })
+  assert.deepEqual(calls, [
+    ['appLog', { bundleId: 'com.example.demo', level: 'info', lines: 20 }, 'B'],
+    ['crashReports', 'com.example.demo', 'report', 'B'],
+    ['build', { scheme: 'Demo', destination }, id],
+  ])
 })

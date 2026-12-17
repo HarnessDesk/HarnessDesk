@@ -505,3 +505,10 @@ it('does not inherit the goal of a recorded pasted hand-off lookalike', () => {
   const packet = buildHandoff({ agentName: 'Demo agent', session: from }, 'summary')!
   expect(splitContext(packet).injections[0]?.text).toContain(`## Goal\n${raw}`)
 })
+
+it('includes the tested revision in summary and transcript handoffs', () => {
+  const testCommit = { hash: 'a'.repeat(40), subject: 'First version' }
+  for (const carry of ['summary', 'transcript'] as const) {
+    expect(buildHandoff({ ...source, session: session({ testCommit }) }, carry)).toContain(testCommit.hash)
+  }
+})

@@ -27,6 +27,7 @@ import { computerPlugin } from './computer.js'
 import { simulatorPlugin } from './simulator.js'
 import { androidPlugin } from './android.js'
 import { browserPlugin } from './browser.js'
+import { serversPlugin } from './servers.js'
 import { testsPlugin } from './tests.js'
 
 export { checkpointPlugin, recoveryHint, type Checkpoint } from './checkpoint.js'
@@ -42,6 +43,7 @@ export { computerPlugin } from './computer.js'
 export { simulatorPlugin } from './simulator.js'
 export { androidPlugin } from './android.js'
 export { browserPlugin } from './browser.js'
+export { serversPlugin } from './servers.js'
 export { detectFramework, extractFailures, testsPlugin } from './tests.js'
 
 export const builtinPlugins: readonly HarnessPlugin[] = [
@@ -55,6 +57,7 @@ export const builtinPlugins: readonly HarnessPlugin[] = [
   guardrailsPlugin,
   webPlugin,
   browserPlugin,
+  serversPlugin,
   computerPlugin,
   simulatorPlugin,
   androidPlugin,

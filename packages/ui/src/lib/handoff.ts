@@ -280,7 +280,9 @@ export const buildHandoff = (source: HandoffSource, carry: Carry): string | null
   }
 
   const truth: string[] = [`Working folder: \`${session.cwd}\``]
-  if (session.git?.branch) {
+  if (session.testCommit) {
+    truth.push(`Tested commit \`${session.testCommit.hash}\` in a read-only checkout.`)
+  } else if (session.git?.branch) {
     truth.push(
       `Branch \`${session.git.branch}\`${session.git.sha ? ` at \`${session.git.sha.slice(0, 10)}\`` : ''} when handed off — run \`git diff\` there for the actual changes rather than trusting this summary.`,
     )

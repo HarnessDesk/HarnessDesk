@@ -5,11 +5,20 @@ import type { MethodsUnder } from './context.js'
  *
  * A Seat's own scoped read and its raise/repair/verdict tools stay behind the
  * Team capability — `readForSeat` in the findings plane, reached through the
- * extension protocol, never through a wire method. Everything here is a
- * loopback read or a person-only decision, confined to the Goal the caller
- * names through the existing Goal resolution `ctx.findings` closes over.
+ * extension protocol, never through a wire method. Play decisions are also available to
+ * the Lead through its private, run-scoped client door.
  */
 export const findingMethods = {
+  'finding/picture': async (ctx, { id, reveal }) => {
+    const picture = await ctx.pictures.read(id, reveal)
+    if (reveal) {
+      if (!ctx.options.revealPath) throw new Error('Showing a file in the file browser needs the desktop app.')
+      await ctx.options.revealPath(picture.path)
+    }
+    return { name: picture.name, url: reveal ? '' : picture.url }
+  },
+  'finding/conversation': (ctx, input) => ctx.pictures.findings(input),
+  'finding/play': (ctx, input) => ctx.findings.play(input),
   'finding/list': (ctx, params) => ctx.findings.list(params),
   'finding/read': (ctx, params) => ctx.findings.read(params),
   'finding/carry': (ctx, params) => ctx.findings.carry(params),

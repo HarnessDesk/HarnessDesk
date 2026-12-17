@@ -65,7 +65,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 720] 
     await openPreview(page, 'frame-wall=plugins&frame-plugin-page=detail', theme, width)
 
     const tools = page.locator('section[aria-label="Tools"] [data-slot="row"]')
-    await expect(tools).toHaveCount(14)
+    await expect(tools).toHaveCount(15)
     const expected = [
       ['Open a page', 'Open a URL in the browser and return a screenshot.'],
       ['Screenshot', 'Screenshot the browser as it is right now'],
@@ -74,6 +74,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 720] 
       ['Pointer', 'Pointer gestures beyond a click'],
       ['Press a key', 'Press a key, optionally several times'],
       ['Type', 'Type a whole string'],
+      ['Run browser steps', 'Run up to 20 steps'],
       ['Fill a form', 'Set a form control to a value'],
       ['The page itself', 'The page itself: go back or forward'],
     ] as const

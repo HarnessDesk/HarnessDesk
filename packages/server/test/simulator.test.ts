@@ -15,6 +15,7 @@ test('Simulator Settings validates device targets and can clear a saved default 
   const boots: string[] = []
   let available = true
   const rig = await start({ state, simulator: {
+    remove: async () => assert.fail('unexpected removal'),
     diagnose: async () => available
       ? { available: true, code: 'ready', message: 'Ready.' }
       : { available: false, code: 'xcodeMissing', message: 'Choose Xcode.' },
@@ -40,4 +41,54 @@ test('Simulator Settings validates device targets and can clear a saved default 
     assert.equal(await client.call('simulator/setDefault', { udid: null }), null)
     assert.equal((await new StateStore(path).load()).preferences['iosDefaultDevice'], null)
   } finally { client.close(); await stop(rig) }
+})
+
+test('Settings verifies ownership, live reservations and inventory before deleting through simctl', async () => {
+  const { IosEngine } = await import('@harnessdesk/cordis-host')
+  const { runtimeId, sessionId } = await import('@harnessdesk/protocol')
+  const { SessionIndex } = await import('../src/session-index.js')
+  const root = tempDir('hd-sim-remove-')
+  const state = new StateStore(join(root, 'state.json'))
+  const udid = 'AAAAAAAA-1111-1111-1111-111111111111'
+  const personal = 'BBBBBBBB-1111-1111-1111-111111111111'
+  const missing = 'CCCCCCCC-1111-1111-1111-111111111111'
+  const name = 'HarnessDesk iPhone 1'
+  const db = new SessionIndex(join(root, 'sessions.sqlite'))
+  const runtime = runtimeId('example'), id = sessionId('a')
+  db.upsert({ runtime, id, createdAt: 1, updatedAt: 1, cwd: '/demo', status: { type: 'idle' } })
+  const claims = db.simulators(runtime, id)
+  claims.recordCreated(udid)
+  claims.recordCreated(missing)
+  const actions: string[][] = []
+  const engine = new IosEngine({ run: async (binary, args) => {
+    if (args[1] === 'list') return { stdout: JSON.stringify({ devices: { 'iOS-27': [udid, personal].map(value => ({ name, udid: value, state: 'Booted' })) } }), stderr: '' }
+    actions.push([binary, ...args])
+    return { stdout: '', stderr: '' }
+  } })
+  const rig = await start({ state, simulator: {
+    diagnose: async () => ({ available: true, code: 'ready', message: 'Ready.' }),
+    devices: () => engine.devices(), boot: async () => {}, remove: d => engine.remove(d),
+    showFrame: async () => { throw new Error('unused') }, tapFrame: async () => { throw new Error('unused') },
+    defaultDevice: () => (state.state.preferences['iosDefaultDevice'] as string | null | undefined) ?? null,
+  } }, root)
+  const client = await Client.connect(rig.server)
+  try {
+    const read = () => client.call('simulator/state', {}) as Promise<SimulatorState>
+    const remove = (key: string) => client.call('simulator/remove', { udid: key })
+    assert.equal((await read()).devices[0]?.managed, true)
+    assert.equal((await read()).devices[1]?.managed, false)
+    await assert.rejects(remove('--all'))
+    await assert.rejects(remove(missing), /no longer available/)
+    await assert.rejects(remove(personal), /created/i)
+    claims.hold({ udid, name })
+    assert.equal((await read()).devices[0]?.held, true)
+    await assert.rejects(remove(udid), /reserved/i)
+    assert.deepEqual(actions, [])
+    db.setArchived(runtime, id, true)
+    await client.call('simulator/setDefault', { udid })
+    await remove(udid.toLowerCase())
+    assert.deepEqual(actions, [['xcrun', 'simctl', 'shutdown', udid], ['xcrun', 'simctl', 'delete', udid]])
+    assert.equal(claims.created(udid), false)
+    assert.equal((await read()).defaultDevice, null)
+  } finally { client.close(); await stop(rig); db.close() }
 })

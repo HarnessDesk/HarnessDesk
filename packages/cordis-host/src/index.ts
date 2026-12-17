@@ -6,6 +6,8 @@
  * `adapter-codex` imports Codex.
  */
 
+export type { PictureEngine, Comparison } from './pictures.js'
+export type { ServerEngine, ServerRequest } from './servers.js'
 export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginManifest } from './kernel.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { ContributionStore } from './store.js'
@@ -89,6 +91,7 @@ export {
   type CdpSender,
   type ConsoleEntry,
   type EmulateOptions,
+  type EmulateResult,
   type NetworkEntry,
   type PointerOptions,
   type PointerTarget,
@@ -114,12 +117,12 @@ export {
 export { validateForgeArgs, type ForgeVerb, type ForgeAssociatedPullRequest, type ForgePush, type ForgeCreate, type ForgeUpdate, type ForgeMerge, type ForgeReview, type ForgeComment, type ForgeRecordQuery, type ForgeAttribute, type ForgeRequester, type ForgeGitEntry, type ForgeWriteResult, type ForgeThreadsQuery, type ForgeReviewThreads, type ForgeThreadSettle, type ForgeThreadSettled, FORGE_READS, ForgeService, setForgeEngine, type ForgeEngine, type ForgeIdentity, type ForgeScope, type ForgeSeat } from './forge.js'
 export { IosService, type SimDevice } from './ios.js'
 export type { IosAction, IosAppearance, IosCapability, IosFrame, IosKey, IosOrientation, IosSetup, PixelPoint, TimedPoint } from './ios-types.js'
-export { AndroidService, type AndroidDevice } from './android.js'
+export { AndroidService, type AndroidAction, type AndroidDevice } from './android.js'
 
 export { IosEngine, IosStaleFrameError } from './ios-engine.js'
 export { validateIosAction, iosActionWorkMs, iosInteractionTimeoutMs } from './ios-validation.js'
 export { iosCallTimeoutMs, iosReplyTimeoutMs } from './ios-deadlines.js'
-export { currentIosInvocation, withIosInvocation, withIosInputSignal } from './ios-invocation.js'
+export { currentIosInvocation, withIosScope, withIosInvocation, withIosInputSignal } from './ios-invocation.js'
 export { ComputerService } from './computer.js'
 export { ComputerEngine, ComputerBusyError, computerNeverAllowed, validateComputerAction, type ComputerEngineDependencies, type ComputerApproval, type ComputerControl } from './computer-engine.js'
 export { ComputerHelper, macControlExecutable, type ComputerHelperTransport } from './computer-helper.js'

@@ -40,3 +40,11 @@ it('reads the address a serve command names when none was printed', () => {
   expect(commandLocalUrl('vite --host 192.168.1.20 --port 5173')).toBeNull()
   expect(commandLocalUrl('vite --port 99999')).toBeNull()
 })
+
+it('keeps a normalized default port and rejects untrusted server destinations', () => {
+  const urls = (url: string) => conversationServers([task({ server: { name: 'web', url } })])[0]?.urls
+  expect(urls('http://localhost/')).toEqual(['http://localhost/'])
+  expect(urls('https://example.com/localhost:8080')).toEqual([])
+  expect(urls('file://localhost/private')).toEqual([])
+  expect(urls('http://person@localhost:8080/')).toEqual([])
+})

@@ -59,7 +59,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
   const ctx = contextWith({
     loadouts: { observe: () => {} },
     sessionIndex: { refreshMissingFolder: async () => {}, reopen: () => {}, record: (session: unknown) => indexed.push(session) },
-    sessionWorktrees: { prepare: async () => ({}) },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
     runtimes: { resolve: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined, forSession: async () => undefined },
     sessions: {
@@ -113,7 +113,8 @@ const fakeRuntime = (id: string, options: { processes?: boolean; ready?: boolean
   }) as unknown as AgentRuntime
 
 const contextWith = (overrides: object): HostContext => ({
-  logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} }, ...overrides,
+  logger: { warn: () => {} }, conversations: { project: (session: unknown) => session }, grants: { view: () => null, hold: async () => {} },
+  briefs: { readOnly: () => false }, ...overrides,
 }) as unknown as HostContext
 
 test('client methods belong only to the client door', async () => {

@@ -84,6 +84,7 @@ import { mcpStatus } from './mapping/mcp.js'
 import { keepObservedCap, mapNotification, mapRateLimits } from './mapping/notifications.js'
 import { mapAccountActivity } from './mapping/account-usage.js'
 import {
+  BRIEF_MODES,
   CODEX_CEILINGS,
   CODEX_GRANT_CONTROLS,
   effortLabel,
@@ -508,7 +509,7 @@ export class CodexRuntime implements AgentRuntime {
         : this.#sharesHistory
           ? { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection(), listHistory: false, searchHistory: false }
           : { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection() },
-      ...(this.#everStarted ? { ceilings: CODEX_CEILINGS, grantControls: CODEX_GRANT_CONTROLS } : {}),
+      ...(this.#everStarted ? { ceilings: CODEX_CEILINGS, grantControls: CODEX_GRANT_CONTROLS, briefModes: BRIEF_MODES } : {}),
       // Observations, not defaults, the same rule `capabilities` above
       // follows: nothing is claimed before the app-server has answered.
       ...(this.#everStarted ? { attachments: codexAttachmentSupport(this.#version ?? '') } : {}),

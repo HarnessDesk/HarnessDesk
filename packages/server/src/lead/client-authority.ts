@@ -118,7 +118,7 @@ export const createLeadClientAuthority = async (options: LeadClientAuthorityOpti
             return await runInScope(request.params.run) ? null : 'leadScope'
           case 'goal/read': case 'insight/goal': case 'finding/list':
             return await goalInScope(request.params.goal) ? null : 'leadScope'
-          case 'finding/run':
+          case 'finding/play': case 'finding/run':
             return await runInScope(request.params.run, request.params.goal) ? null : 'leadScope'
           case 'evidence/board': return await goalInScope(request.params.room) ? null : 'leadScope'
           case 'evidence/seat': return await seatInScope(request.params.runtime, request.params.sessionId) ? null : 'leadScope'
