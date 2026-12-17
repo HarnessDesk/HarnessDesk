@@ -252,7 +252,7 @@ it('says the model, and how hard it thinks, when the toolbar has the room', () =
   expect(model().title).toBe('Small · medium · Model and reasoning')
 })
 
-it('shows the model name while folded and gives the full value when only the icon fits', () => {
+it('keeps the model name and disclosure after the other controls have folded', () => {
   draw(500)
   expect(triggers()).toHaveLength(2)
   expect(model().textContent?.trim()).toBe('Small')
@@ -260,7 +260,8 @@ it('shows the model name while folded and gives the full value when only the ico
   expect(model().getAttribute('aria-label')).toBe('Small medium')
 
   resize(foldThreshold('model', 'tight') - 1)
-  expect(model().textContent?.trim()).toBe('')
+  expect(model().textContent?.trim()).toBe('Small')
+  expect(model().querySelector('svg')).not.toBeNull()
   expect(model().title).toBe('Small · medium · Model and reasoning')
   expect(model().getAttribute('aria-label')).toBe('Small medium')
 })
@@ -434,13 +435,15 @@ it('keeps the model chevron at a phone’s width', () => {
   expect(glyphs()).toEqual([2, 2])
 
   resize(300)
-  expect(glyphs()).toEqual([1, 2])
+  expect(glyphs()).toEqual([1, 1])
+  expect(model().textContent?.trim()).toBe('Small')
   expect(model().title).toBe('Small · medium · Model and reasoning')
 
   // A 360px box leaves 342px inside the toolbar after its padding. All folded
   // tracks still need the tight token there, but the model keeps its caret.
   resize(342)
-  expect(glyphs()).toEqual([1, 2])
+  expect(glyphs()).toEqual([1, 1])
+  expect(model().textContent?.trim()).toBe('Small')
 
   // And back, as the window widens again.
   resize(700)

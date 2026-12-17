@@ -4,8 +4,19 @@
   position: relative;
 }
 
+.toolbarWidth {
+  container: composer-toolbar / inline-size;
+}
+
 .tools[data-composer-layout] {
   container: composer-tools / inline-size;
+}
+
+@container composer-toolbar (max-width: 352px) {
+  .tools[data-composer-layout] {
+    column-gap: var(--hd-space-0-5);
+    padding-inline: var(--hd-space-1);
+  }
 }
 
 .tools [data-composer-track='work-in'] {

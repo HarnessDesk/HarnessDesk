@@ -37,7 +37,7 @@
 .trackModelFolded { width: var(--hd-composer-track-model-folded); }
 .trackModelFolded:not([data-tight]) { width: max-content; min-width: var(--hd-composer-track-model-folded); flex-shrink: 1; }
 .trackModelTight { width: var(--hd-composer-track-model-tight); }
-.trackModelTight :global([data-align] > button) { gap: var(--hd-space-0-5); padding-inline: var(--hd-space-1); }
+.trackModelFolded :global([data-align] > button) { gap: var(--hd-space-0-5); padding-inline: var(--hd-space-1); }
 .trackSend { width: var(--hd-composer-track-send); }
 /* The corner is one coin wide. When it holds two — the message being written
    beside Stop, while a turn runs or sub-agents outlast it — it takes their

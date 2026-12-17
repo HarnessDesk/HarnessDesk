@@ -2558,6 +2558,9 @@ class PreviewStore {
       }
       if (method === 'terminal/attach') {
         const query = new URLSearchParams(location.search)
+        if (query.get('frame-terminal-ended') === '1' && (params as { terminalId: string }).terminalId === 'frame-pty') {
+          throw new Error('This terminal ended when HarnessDesk restarted, or was closed.')
+        }
         const command = query.get('frame-setup-command') === '1' ? this.#projectCommands.setup : query.has('frame-run-command') ? this.#projectCommands.run : null
         return command ? { ...terminalAttach(), scrollback: btoa(`$ ${command}\r\n${query.get('frame-setup-command') === '1' ? 'Installing project dependencies...' : 'Local: http://localhost:5733/'}\r\n`) } : terminalAttach()
       }

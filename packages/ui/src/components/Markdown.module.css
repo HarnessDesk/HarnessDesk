@@ -335,7 +335,7 @@
 .markdown pre {
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  overflow-x: auto;
   background: transparent; /* desk: var(--hd-code-fill) → transparent, the outer code plate owns the shared fill */
 }
 
@@ -356,18 +356,7 @@
   box-shadow: none;
   font-size: var(--hd-code-text); /* desk: 13 → 12, one code size across prose and steps */
   line-height: var(--hd-code-line);
-  overflow-x: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--hd-scrollbar-fill) transparent;
-}
-
-.markdown pre code::-webkit-scrollbar {
-  height: var(--hd-scrollbar-width);
-}
-
-.markdown pre code::-webkit-scrollbar-thumb {
-  border-radius: var(--hd-radius-full);
-  background: var(--hd-scrollbar-fill); /* desk: keep the horizontal scrollbar visible when a code line exceeds the column */
+  min-width: max-content;
 }
 
 /* A table's plate is a header row for the copy control at its right edge, as

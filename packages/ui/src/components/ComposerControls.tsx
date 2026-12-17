@@ -946,8 +946,8 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
             drop="up"
             label={
               <>
-                {(!folded || tight) && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                {!tight && <Text role="row" truncate><bdi>{known?.name ?? 'Model'}</bdi></Text>}
+                {!folded && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
+                <Text role="row" truncate><bdi>{known?.name ?? 'Model'}</bdi></Text>
                 <Chevron />
               </>
             }
@@ -981,8 +981,8 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Model" reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={folded} tight={tight}>
-            <ModelIcon size={13} />
+          <MissingOptionControl stale={stale} label={session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
+            {!folded && <ModelIcon size={13} />}
           </MissingOptionControl>
         </InToolbar>
       </OptionTrack>
@@ -1034,7 +1034,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
           drop="up"
           label={
             <>
-              {(!folded || tight && stale.length === 0) && (!session && activeRoute ? (
+              {!folded && (!session && activeRoute ? (
                 <RouteIcon size={13} />
               ) : model.type === 'select' && selectedChoice(model) ? (
                 <ModelMark
@@ -1047,7 +1047,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
               ))}
               {stale.length > 0 && <DefaultWarning />}
               {/* The model reads as the subject, its effort as the qualifier. */}
-              {!tight && <Text role="row" truncate><bdi>{name}</bdi></Text>}
+              <Text role="row" truncate><bdi>{name}</bdi></Text>
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
               {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
                 <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>

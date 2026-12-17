@@ -219,7 +219,8 @@
             "agent",
             "permissions",
             "more",
-            "context"
+            "context",
+            "model"
           ],
           "fitted": []
         },

@@ -333,8 +333,8 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-track-more-tight` | `24px` |
 | `--hd-composer-track-context` | `32px` |
 | `--hd-composer-track-model` | `176px` |
-| `--hd-composer-track-model-folded` | `48px` |
-| `--hd-composer-track-model-tight` | `calc(24px + 12px)` |
+| `--hd-composer-track-model-folded` | `64px` |
+| `--hd-composer-track-model-tight` | `56px` |
 | `--hd-composer-track-send` | `32px` |
 | `--hd-composer-send-size` | `30px` |
 | `--hd-composer-slots-preview-narrow` | `560px` |
@@ -1665,6 +1665,12 @@ A borrowed reading's activity summary belongs to that account, in one band.
 `packages/ui/src/design/patterns/DashboardBands.tsx`
 
 Paid plus named chart measures such as Usage cost; the shared quiet button's pressed fill shows selection without a repeated chip.
+
+### `DecisionActionGroup`
+
+`packages/ui/src/design/patterns/DecisionCard.tsx`
+
+Secondary choices can move to the next line together.
 
 ### `DecisionCardContent`
 

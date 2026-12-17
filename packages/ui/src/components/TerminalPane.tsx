@@ -133,6 +133,16 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     }
     term.current = terminal
     let disposed = false
+    let screenEnded = false
+    const hideCursor = () => {
+      screenEnded = true
+      // Queue DECTCEM after output, which can itself set cursor visibility.
+      terminal.write('\x1b[?25l')
+    }
+    const writeOutput = (data: string) => {
+      terminal.write(decode(data))
+      if (screenEnded) hideCursor()
+    }
     setExitCode(null)
     setError(null)
     setStopError(null)
@@ -142,8 +152,11 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
       .request('terminal/attach', { terminalId })
       .then((attached) => {
         if (disposed) return
-        terminal.write(decode(attached.scrollback))
-        if (attached.exitCode !== null) setExitCode(attached.exitCode)
+        writeOutput(attached.scrollback)
+        if (attached.exitCode !== null) {
+          hideCursor()
+          setExitCode(attached.exitCode)
+        }
         fit.fit()
         // Take the keyboard when the person just asked for this terminal: one
         // that opens unfocused leaves keystrokes with whatever had focus
@@ -158,14 +171,18 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
       })
       .catch((thrown: unknown) => {
         if (disposed) return
+        hideCursor()
         const message = thrown instanceof Error ? thrown.message : String(thrown)
         // Older hosts use the longer message for a restored terminal that no longer exists.
         setError(message === 'This terminal ended when HarnessDesk restarted, or was closed.' ? 'This terminal has ended.' : message)
       })
 
     const offLive = store.onTerminal(terminalId, (notification) => {
-      if (notification.method === 'terminal/output') terminal.write(decode(notification.params.data))
-      else setExitCode(notification.params.exitCode)
+      if (notification.method === 'terminal/output') writeOutput(notification.params.data)
+      else {
+        hideCursor()
+        setExitCode(notification.params.exitCode)
+      }
     })
 
     const onData = terminal.onData((data) => {
