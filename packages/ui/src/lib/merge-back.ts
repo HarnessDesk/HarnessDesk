@@ -79,7 +79,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       message: `This work is not in ${base} yet.`,
       detail: state.merging
         ? `Conflicts resolved, ${state.uncommitted.length > 0 ? `${plural(state.uncommitted.length, 'file')} ` : ''}not committed`
-        : `${plural(state.uncommitted.length, 'file')} not committed`,
+        : `${plural(state.uncommitted.length, 'file')} not committed. ${reuse}`,
       choices: [
         // The button says the agent does it: it starts a turn, not a Git command.
         { id: 'commit', label: `Ask the agent to commit, then merge into ${base}`, primary: true, title: `Starts a turn in which the agent writes the commit; the merge into ${base} runs when it ends` },

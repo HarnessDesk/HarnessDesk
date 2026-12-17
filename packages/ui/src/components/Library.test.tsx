@@ -629,7 +629,7 @@ it('arriving from the banner opens the import flow over the same page', async ()
     initialFlow: 'import',
   })
   expect(document.body.textContent).toContain('Import between runtimes')
-  expect(document.body.textContent).toContain('Choose a source and destination runtime, then preview the import.')
+  expect(document.body.textContent).toContain('Choose a source and destination runtime. Nothing changes until you confirm the preview.')
 })
 
 it('a row whose copies disagree offers Resolve, never Install', async () => {

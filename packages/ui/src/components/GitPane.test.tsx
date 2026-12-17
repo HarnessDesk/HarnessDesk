@@ -17,6 +17,7 @@ import { GitPane } from './GitPane'
 import gitPaneSource from './GitPane.tsx?raw'
 import tokensCss from '../design/foundation/tokens.css?raw'
 import { TREE_POLL_MS } from '../lib/tree-refresh'
+import { switcherItem } from '../design/ui/switcher'
 
 /**
  * The history pane against a scripted host. What is held: the pane asks for
@@ -419,9 +420,9 @@ it('uses padded canonical segments for the branch scope', async () => {
   expect(options.map((option) => option.textContent)).toEqual(['All branches', 'Current'])
   for (const option of options) {
     expect(option.getAttribute('data-slot')).toBe('toggle-group-item')
-    // The canonical default size owns horizontal padding; a content-sized
+    // The shared switcher segment owns horizontal padding; a content-sized
     // Button has none and made these two labels read as one phrase.
-    expect(option.classList.contains('px-2')).toBe(true)
+    expect(switcherItem && option.classList.contains(switcherItem)).toBe(true)
   }
   expect(options[0]!.getAttribute('aria-checked')).toBe('true')
   expect(options[1]!.getAttribute('aria-checked')).toBe('false')
