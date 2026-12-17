@@ -153,6 +153,8 @@ const rig = (
     acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null),
     checkRuntime: vi.fn(async () => {}),
+    selectRuntime: vi.fn(async () => {}),
+    loadDraftOptions: vi.fn(async () => {}),
     // The front door the ready empty pane opens, once its own project (this
     // session's folder) is known — an empty catalogue is enough to mount it.
     openFrontDoor: vi.fn(),
@@ -1360,7 +1362,7 @@ it('offers two installed runtimes and registers each through the Add page path',
   expect(offer()).toBeNull()
 })
 
-it('Add, while the draft\u2019s runtime is out of its window, makes the added runtime the draft\u2019s (#2333)', async () => {
+it('Add selects the added runtime for this draft even when its current runtime is out of its window', async () => {
   const spent = {
     runtime: 'codex', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
     lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
@@ -1374,10 +1376,10 @@ it('Add, while the draft\u2019s runtime is out of its window, makes the added ru
   render(store, null)
   await act(async () => {})
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
-  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { remember: false })
+  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { thisChat: true })
 })
 
-it('Add leaves a draft whose runtime can run where it is', async () => {
+it('Add selects the added runtime for this draft and confirms the addition', async () => {
   const ready = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } }
   const { store } = rig(null, new Map(), { runtimes: [ready] as never, activeRuntime: runtimeId('codex') })
   store.selectRuntime = vi.fn(async () => {})
@@ -1387,7 +1389,29 @@ it('Add leaves a draft whose runtime can run where it is', async () => {
   await act(async () => {})
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
-  expect(store.selectRuntime).not.toHaveBeenCalled()
+  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { thisChat: true })
+  expect(store.notice).toHaveBeenCalledWith('info', 'Beta was added to HarnessDesk.')
+})
+
+it('a model refusal opens the scoped composer menu and marks the refused model', async () => {
+  const one = session({
+    options: [{ id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: 'standard',
+      choices: [{ value: 'standard', label: 'Standard' }, { value: 'alternate', label: 'Alternate' }] }],
+    turns: [{
+      id: turnId('refused'), model: 'standard', status: 'failed',
+      items: [{ id: itemId('ask'), type: 'userMessage', content: [{ type: 'text', text: 'Review the changes.' }] }],
+      error: { code: 'modelUnavailable', message: 'This model is not available to your account.' },
+    }],
+  })
+  const { store } = rig(one)
+  render(store)
+  const choose = [...container.querySelectorAll('button')].find(button => button.textContent === 'Choose another model')!
+  await act(async () => choose.click())
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+  expect(rows.find(row => row.textContent?.includes('Standard'))?.textContent).toContain('Refused')
+  const alternate = rows.find(row => row.textContent === 'Alternate')!
+  await act(async () => alternate.click())
+  expect(store.setOption).toHaveBeenCalledWith('model', 'alternate', KEY)
 })
 
 const registryAgent = (id: string, name: string, over: Record<string, unknown> = {}) => ({

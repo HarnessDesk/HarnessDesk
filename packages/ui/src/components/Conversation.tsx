@@ -228,7 +228,7 @@ const ConversationEmpty = ({
           <Button key={template.key} type="button" variant="secondary" size="sm"
             aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
             title={addInstalledTitle(template.name)}
-            onClick={() => void installed.add(template.key)}>
+            onClick={() => void installed.add(template.key, { selectForDraft: !session })}>
             <PlusIcon size={13} />{installed.busy === template.key ? `Adding ${template.name}…` : template.name}
           </Button>
         ))}
@@ -522,6 +522,8 @@ export const Conversation = ({
   const lineage = activeLineage(key ? snapshot.conversationLineages?.get(key) : undefined, session)
   const pane = usePane()
   const scroll = useRef<HTMLDivElement>(null)
+  const openModel = useRef<(() => void) | null>(null)
+  const chooseModel = useCallback(() => openModel.current?.(), [])
   const readingBeforeFile = useRef<{
     key: SessionKey
     top: number
@@ -758,6 +760,9 @@ export const Conversation = ({
   const jumpShown = !pinned && (items.length > 0 || !!lineage)
   const jump = <Button type="button" variant="floating" size="sm" onClick={jumpToBottom}>Jump to latest</Button>
   const docked = workbench.navigation.current.kind === 'work'
+  const model = session?.options?.find(option => option.category === 'model')
+  const canChooseModel = composer && docked && !folderGone && !session?.continueFromCopy && !sessionCannotRun &&
+    model?.type === 'select' && !model.disabled
 
   // ⌘F: the find bar for the conversation the keyboard is in. `release` stops
   // the transcript following its end, which would otherwise carry the reader
@@ -913,6 +918,7 @@ export const Conversation = ({
                     <TurnTail
                       turn={turn}
                       session={session}
+                      onChooseModel={canChooseModel ? chooseModel : undefined}
                       answer={view.answer
                         .map((item) => (item.type === 'assistantMessage' ? item.text : ''))
                         .join('\n\n')}
@@ -975,7 +981,7 @@ export const Conversation = ({
         ) : session?.continueFromCopy && key ? (
           <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
         ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
-          <Composer onChooseProject={onChooseProject} />
+          <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
         )}
       </ConversationDock>}
       </>}

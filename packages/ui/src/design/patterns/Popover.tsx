@@ -1,4 +1,4 @@
-import { forwardRef, isValidElement, useEffect, useLayoutEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode, type Ref, type RefObject } from 'react'
+import { forwardRef, isValidElement, useEffect, useImperativeHandle, useLayoutEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode, type Ref, type RefObject } from 'react'
 
 import { escapeSurface, onDismissOverlays, type DismissDetail } from '../../lib/overlays'
 import {
@@ -134,6 +134,7 @@ export const Popover = ({
   triggerEdge,
   triggerEdgeGlyph = 16,
   triggerRef,
+  openRef,
   returnFocusTo,
   onOpenChange,
   children,
@@ -162,6 +163,8 @@ export const Popover = ({
   triggerEdgeGlyph?: number
   /** The trigger itself, for a caller that sends focus back to it. */
   triggerRef?: Ref<HTMLButtonElement>
+  /** Opens this menu from a related action and gives keyboard focus to its choices. */
+  openRef?: Ref<() => void>
   /**
    * Where focus goes when the menu closes, asked at that moment. A control
    * whose choice is a step on the way to something else — the composer's
@@ -215,6 +218,10 @@ export const Popover = ({
     told.current = next
     onOpenChange?.(next)
   }
+  useImperativeHandle(openRef, () => () => {
+    setKeyboardOpening(true)
+    setOpen(true)
+  })
   const trigger = useRef<HTMLButtonElement>(null)
   const edge = triggerEdge ? buttonEdge('icon-sm', triggerEdge, triggerEdgeGlyph) : undefined
   const triggerClasses = triggerEdge || tightTrigger

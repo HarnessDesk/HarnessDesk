@@ -3,12 +3,11 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 import { carryOnMarker, typedUserText, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { ChartKey, ChartKeys, CodeText, inkTint, inkTone, ProgressStack, publicationVerb, Separator, Text, type Tint, type Tone } from '../design'
-import { formatTokensWithFloor } from '../lib/context-usage'
+import { formatSessionCost, formatTokensWithFloor } from '../lib/context-usage'
 import { stripMarkdown } from '../lib/conversation-map'
 import { formatReset } from '../lib/limits'
 import { sanitizeText } from '../lib/sanitize'
 import { toolWords } from '../lib/tool-names'
-import { formatMoney } from '../lib/usage'
 import { useActiveSession } from '../state/context'
 import type { ReportFoot } from './Details'
 import { GroupLine, PanelEmpty, PanelRow, RowTime } from './Panel'
@@ -300,11 +299,11 @@ export const trajectorySummary = (turns: readonly Turn[]): string => {
 export const trajectorySpend = (session: Pick<Session, 'usage' | 'turns'> | null | undefined): { readonly short: string | null; readonly words: string } => {
   const usage = session?.usage ?? null
   const tokens = usage && usage.total.totalTokens > 0 ? `${formatTokensWithFloor(usage.total)} tokens` : null
-  const cost = usage?.cost ? formatMoney(usage.cost.amount, usage.cost.currency) : null
+  const cost = formatSessionCost(usage)
   const soFar = session?.turns.some(turn => turn.status === 'inProgress') ? ' so far' : ''
   return {
     short: cost ? `${cost}${soFar}` : null,
-    words: `${tokens ?? 'tokens not reported'} · ${cost ?? 'cost not reported'}${soFar}`,
+    words: `${tokens ?? 'tokens not reported'} · ${cost === 'Free' ? 'free' : cost ?? 'cost not reported'}${soFar}`,
   }
 }
 

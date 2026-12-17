@@ -166,6 +166,30 @@ test('trajectory rows wrap, fold reasoning, avoid text collisions, and reconcile
 })
 
 for (const theme of ['light', 'dark'] as const) {
+  test(`trajectory distinguishes recorded free usage from an unreported cost in ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1024, height: 900 })
+    await page.emulateMedia({ colorScheme: theme })
+    await page.goto(`/preview.html?theme=${theme}`)
+    await page.waitForFunction(() => '__hdPreview' in window)
+    await page.evaluate(async () => { await document.fonts.ready })
+    const panel = page.locator('[data-frame-id="panel-trajectory"]')
+    const spent = panel.locator('[data-slot="inspector-group"]').filter({ has: page.getByText('Spent', { exact: true }) })
+    for (const count of [1_200, 0]) {
+      await page.evaluate(count => {
+        const { store, sessionKey } = (window as unknown as { __hdPreview: PreviewBridge }).__hdPreview
+        const sessions = new Map(store.getSnapshot().sessions)
+        const session = sessions.get(sessionKey)!
+        const tokens = { totalTokens: count, inputTokens: count, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 }
+        sessions.set(sessionKey, { ...session, usage: { total: tokens, last: tokens, contextUsed: 1_200, cost: { amount: 0, currency: 'USD' } } })
+        store.patch({ sessions })
+      }, count)
+      await expect(spent).toContainText(count > 0 ? '1.2K tokens · free' : 'tokens not reported · cost not reported')
+      await expect(spent).not.toContainText('$0')
+      expect(await spent.locator('[title]').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+      await spent.screenshot({ path: testInfo.outputPath(count > 0 ? 'free.png' : 'unreported.png') })
+    }
+  })
+
   test(`session rail folds its time summary and puts Events behind a filter in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation', theme)
     const railToggle = page.getByRole('button', { name: 'Toggle rail', exact: true })

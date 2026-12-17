@@ -1919,6 +1919,28 @@ test('a provider that rejects the configured API key leaves a readable sign-in a
   }
 })
 
+test('a model refused by provider policy records the selected model and a readable reason', async () => {
+  const runtime = make()
+  await runtime.start()
+  const tape = record(runtime)
+  try {
+    const session = await runtime.createSession({ cwd: '/tmp/w' })
+    const knownModel = session.settings().model
+    assert.ok(knownModel)
+    await session.send([{ type: 'text', text: 'use a model blocked by data policy' }])
+    const event = await tape.until((entry) => entry.type === 'turn/completed')
+    const { turn } = event as Extract<AgentEvent, { type: 'turn/completed' }>
+    assert.equal(turn.model, knownModel)
+    assert.equal(turn.status, 'failed')
+    assert.equal(turn.error?.code, 'modelUnavailable')
+    assert.equal(turn.error?.message, 'This model is not available to your account.')
+    assert.match(turn.error?.providerReason ?? '', /current data policy/)
+    assert.doesNotMatch(JSON.stringify(turn.error), /https:\/\/|400|Internal error/)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a spent window fails the turn as a limit and carries the reset its refusal states (#2331)', async () => {
   const runtime = make()
   await runtime.start()

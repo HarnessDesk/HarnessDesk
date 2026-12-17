@@ -18,7 +18,7 @@ import { Pricing, defaultPricingPaths, type ModelRates } from './pricing.js'
 import { canonicalPath, sameCanonicalPath, withCanonicalPaths } from '../path-identity.js'
 import { safeLedgerDiagnostic } from './diagnostics.js'
 import type { RemoteEventsSource } from './remote.js'
-import { HOUR_CAPABLE_KINDS, listTargets, scanFile, transcriptIdentity, wholeFile, type CorpusSpec, type EventOwners, type ScanResult, type ScanTarget } from './scan.js'
+import { HOUR_CAPABLE_KINDS, corpusCursorCurrent, listTargets, scanFile, transcriptIdentity, wholeFile, type CorpusSpec, type EventOwners, type ScanResult, type ScanTarget } from './scan.js'
 import { LedgerStore, type UsageRow } from './store.js'
 import { INSIGHT_BYTE_LIMIT, INSIGHT_BYTE_LIMIT_MESSAGE, InsightBudgetExceededError, InsightSourceChangedError, type UsageDetail, type UsageSample } from './insight.js'
 import { InsightCache, InsightCacheUnavailableError, type InsightReference } from './insight-cache.js'
@@ -827,7 +827,7 @@ export class Ledger {
       if (full) return true
       const cursor = this.#store.cursor(target.path)
       if (!cursor) return true
-      return target.size !== cursor.size || target.mtime !== cursor.mtime
+      return target.size !== cursor.size || target.mtime !== cursor.mtime || !corpusCursorCurrent(target.kind, cursor.tail)
     }).sort((a, b) => b.mtime - a.mtime)
     const bytesTotal = pending.reduce((sum, target) => sum + target.size, 0)
     this.#report({

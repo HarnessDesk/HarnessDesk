@@ -4,12 +4,14 @@ import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { runtimeId } from '@harnessdesk/protocol'
 
 import { tempDir } from './scratch.js'
 
 import { readForeignDatabase } from '../src/ledger/foreign-db.js'
 import { Ledger } from '../src/ledger/index.js'
 import { InsightBudgetExceededError, InsightSourceChangedError } from '../src/ledger/insight.js'
+import { PersistentInsight } from '../src/ledger/insight-persistent.js'
 import { Pricing } from '../src/ledger/pricing.js'
 import { corpusRoot, listTargets, projectRootOf, scanClineDatabase, scanGeminiChat, scanQwenTranscript } from '../src/ledger/scan.js'
 import { LedgerStore } from '../src/ledger/store.js'
@@ -147,18 +149,24 @@ test('a Qwen Code transcript counts a call once, with the Gemini API’s arithme
 })
 
 /** OpenCode's `session` table, the columns it is read by, in WAL mode as OpenCode keeps it. */
-const opencodeDatabase = (path: string): DatabaseSync => {
+type SessionTable = 'session' | 'session_v2'
+
+const createSessionTable = (database: DatabaseSync, table: SessionTable): void => {
+  database.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, directory TEXT, model TEXT, cost REAL, tokens_input INTEGER,
+    tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER,
+    time_created INTEGER, time_updated INTEGER)`)
+}
+
+const opencodeDatabase = (path: string, table: SessionTable = 'session'): DatabaseSync => {
   const database = new DatabaseSync(path)
-  database.exec(`PRAGMA journal_mode = WAL;
-    CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, model TEXT, cost REAL, tokens_input INTEGER,
-      tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER,
-      time_created INTEGER, time_updated INTEGER)`)
+  database.exec('PRAGMA journal_mode = WAL')
+  createSessionTable(database, table)
   return database
 }
 
-const addOpencodeSession = (database: DatabaseSync, id: string, model: string, cost: number | null, tokens: number[]): void => {
+const addOpencodeSession = (database: DatabaseSync, id: string, model: string, cost: number | null, tokens: number[], table: SessionTable = 'session'): void => {
   database
-    .prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .prepare(`INSERT INTO ${table} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, '/work/oc', model, cost, ...tokens, NOON - 1000, NOON)
 }
 
@@ -205,6 +213,53 @@ test('OpenCode’s sessions are counted at the cost OpenCode priced them, a free
   assert.equal(ledger.query({ days: 7, groupBy: 'model' }).totalCost, 0.75, 'replaced, not doubled')
   again.close()
   ledger.close()
+})
+
+test('session_v2 usage is counted and migrated sessions are counted only once', async (t) => {
+  const dir = scratch()
+  const path = join(dir, 'opencode.db')
+  const writer = opencodeDatabase(path, 'session_v2')
+  t.after(() => writer.close())
+  addOpencodeSession(writer, 'current', '{"id":"model-free","providerID":"provider"}', 0, [20, 5, 2, 6, 7], 'session_v2')
+  addOpencodeSession(writer, 'unused', 'model-free', 0, [0, 0, 0, 0, 0], 'session_v2')
+  const runtime = runtimeId('opencode')
+  const corpora = [{ runtime, kind: 'opencode' as const, root: path }]
+  const databasePath = join(dir, 'usage.sqlite')
+  const ledger = new Ledger({
+    stateDir: dir,
+    databasePath,
+    corpora,
+    pricing: await pricingIn(dir),
+    now: () => NOON,
+  })
+  t.after(() => ledger.close())
+  const byModel = () => ledger.query({ days: 7, groupBy: 'model', runtime })
+  await ledger.scan()
+  assert.equal(byModel().totalTokens, 40)
+  assert.equal(byModel().totalCost, 0)
+  assert.equal(byModel().provenance, 'vendorMetered')
+  assert.equal(byModel().coverage.priced, 1, 'an unused session does not report a price')
+
+  createSessionTable(writer, 'session')
+  addOpencodeSession(writer, 'current', 'model-free', 9, [10, 2, 0, 0, 0])
+  addOpencodeSession(writer, 'unmigrated', 'model-paid', 0.25, [26, 4, 0, 0, 0])
+  const [target] = await listTargets(corpora)
+  assert.ok(target)
+  const oldStore = new LedgerStore(databasePath)
+  oldStore.commit({ ...target, offset: target.size, tail: [] }, [], NOON, true)
+  oldStore.close()
+  const oldInsight = new PersistentInsight(dir)
+  assert.ok(oldInsight.acquire())
+  assert.ok(oldInsight.put({ target, offset: target.size, tail: [], samples: [], limited: false }))
+  oldInsight.close()
+  await ledger.scan()
+  const report = byModel()
+  assert.equal(report.totalTokens, 70)
+  assert.equal(report.totalCost, 0.25)
+  assert.deepEqual(report.rows.map(row => [row.label, row.tokens, row.cost]).sort(), [['model-free', 40, 0], ['model-paid', 30, 0.25]])
+  assert.equal((await ledger.scan()).filesDone, 0, 'the upgraded cursor resumes normal incremental scans')
+  const insight = await ledger.readInsight({ root: '/work/oc', runtime, from: NOON - 1000, to: NOON + 1000 })
+  assert.deepEqual(insight.samples.map(sample => [sample.model, sample.usd.value]).sort(), [['model-free', 0], ['model-paid', 0.25]])
 })
 
 test('Cline’s sessions count their own usage, never their subagents’ twice', async () => {
