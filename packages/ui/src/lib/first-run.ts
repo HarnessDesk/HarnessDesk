@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
-import type { AppSnapshot } from '../state/snapshot'
+import { draftIdOf, type AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { isBlocking, readinessOfRuntime } from './readiness'
 
@@ -117,13 +117,17 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   ]
 
   /** Adds the offer and answers the runtime it became, or null when nothing was added. */
-  const add = async (key: string): Promise<RuntimeId | null> => {
+  const add = async (key: string, { selectForDraft = false } = {}): Promise<RuntimeId | null> => {
     if (pending.current) return null
+    const subject = selectForDraft ? store.workSubject() : null
+    const draft = subject ? draftIdOf(store.getSnapshot()) : null
+    const stillHere = (): boolean => draft !== null && mounted.current &&
+      store.workSubject() === subject && draftIdOf(store.getSnapshot()) === draft
     pending.current = true
     setBusy(key)
     try {
-      const source = offers.find(offer => offer.key === key)?.source
-      const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
+      const offer = offers.find(offer => offer.key === key)
+      const added = await store.addAgent(offer?.source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
         // The draft's runtime cannot run (out of its window, signed out, broken), or the desk had none at all:
         // the one just added is why the person pressed Add, so new drafts run on it (#2333). Not saved, like any
@@ -131,7 +135,17 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const snapshot = store.getSnapshot()
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
-        if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
+        if (selectForDraft) {
+          if (stillHere()) {
+            void store.selectRuntime(added, { thisChat: true }).then(() => {
+              const now = store.getSnapshot()
+              if (stillHere() && now.activeRuntime === added && now.health?.state === 'idle') void store.loadDraftOptions()
+            })
+          }
+          if (offer) store.notice('info', `${offer.name} was added to HarnessDesk.`)
+        } else if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) {
+          void store.selectRuntime(added, { remember: false })
+        }
         // Asked now, not on the first send: a row that said "Not checked yet"
         // for as long as nobody sent anything read as an agent that was stuck.
         if (mounted.current) setChecking(added)

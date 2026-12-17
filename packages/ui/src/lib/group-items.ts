@@ -1,6 +1,6 @@
 import { editedPathOf, effectiveItemStatus, toolCallVerb } from '@harnessdesk/protocol'
 
-import type { AgentItem } from '@harnessdesk/protocol'
+import type { AgentItem, ToolCallVerb } from '@harnessdesk/protocol'
 
 import { isBrowserCall } from './browser-stretch'
 import { planOf } from './todos'
@@ -43,6 +43,8 @@ export const describedTitle = (item: AgentItem): string | null => {
 }
 
 export const isDescribed = (item: AgentItem): boolean => describedTitle(item) !== null
+
+export const isInspectionVerb = (verb: ToolCallVerb): boolean => verb === 'read' || verb === 'search'
 
 /** A tool call that wrote the turn's task list, by the reading the Tasks panel uses. */
 export const isPlanCall = (item: AgentItem): boolean => item.type === 'toolCall' && planOf(item.args) !== null
@@ -219,7 +221,7 @@ export type DisplayNode =
       readonly kind: 'group'
       readonly id: string
       readonly items: readonly AgentItem[]
-      /** True while any member is still running, so the group defaults open. */
+      /** True while any member is still running. */
       readonly running: boolean
     }
   | {

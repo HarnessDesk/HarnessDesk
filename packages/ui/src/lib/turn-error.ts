@@ -33,12 +33,14 @@ export const reportedUsageLimit = (error: TurnError): 'credits' | 'rateLimit' | 
 export type TurnErrorAction =
   | { readonly kind: 'fix'; readonly fix: SeatFix; readonly label: string }
   | { readonly kind: 'retry'; readonly label: string }
+  | { readonly kind: 'chooseModel'; readonly label: string }
 
 export const turnErrorAction = (
   error: TurnError,
   runtime: RuntimeInfo | undefined,
   /** Whether this turn's prompt can be queued again: the last turn, in a conversation that can still run. */
   canRetry: boolean,
+  canChooseModel = false,
 ): TurnErrorAction | null => {
   if (error.retrying) return null
   const fix = (made: SeatFix, info: RuntimeInfo): TurnErrorAction =>
@@ -52,6 +54,8 @@ export const turnErrorAction = (
     case 'versionGate':
     case 'runtimeUnavailable':
       return runtime ? fix({ kind: 'runtime', runtime: runtime.id }, runtime) : null
+    case 'modelUnavailable':
+      return canChooseModel ? { kind: 'chooseModel', label: 'Choose another model' } : null
     case 'network':
     case 'protocol':
     case 'unknown':

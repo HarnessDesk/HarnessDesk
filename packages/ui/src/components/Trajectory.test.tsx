@@ -392,6 +392,11 @@ it('says what the conversation spent beside its time, or that the runtime did no
   const usage = (extra: Record<string, unknown> = {}) => ({ total: { totalTokens: 42_300, inputTokens: 40_000, cachedInputTokens: 0, outputTokens: 2_300, reasoningOutputTokens: 0 }, ...extra })
   expect(trajectorySpend({ turns: [done], usage: usage({ cost: { amount: 0.1234, currency: 'USD' } }) } as never))
     .toEqual({ short: '$0.123', words: '42.3K tokens · $0.123' })
+  const zero = { amount: 0, currency: 'USD' }
+  expect(trajectorySpend({ turns: [done], usage: usage({ cost: zero }) } as never))
+    .toEqual({ short: 'Free', words: '42.3K tokens · free' })
+  expect(trajectorySpend({ turns: [done], usage: usage({ cost: zero, total: { totalTokens: 0 } }) } as never))
+    .toEqual({ short: null, words: 'tokens not reported · cost not reported' })
   expect(trajectorySpend({ turns: [done], usage: usage() } as never)).toEqual({ short: null, words: '42.3K tokens · cost not reported' })
   expect(trajectorySpend({ turns: [done], usage: null } as never).words).toBe('tokens not reported · cost not reported')
   expect(trajectorySpend({ turns: [{ ...done, status: 'inProgress' }], usage: usage({ cost: { amount: 2, currency: 'USD' } }) } as never).short).toBe('$2.00 so far')

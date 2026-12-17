@@ -1085,8 +1085,10 @@ export const FrameWall = () => {
         : runtime) })
     }
     if (destination === 'conversation' && session && query.get('frame-browser-driving') === '1') {
+      const driverName = query.get('frame-browser-driver')
       Object.assign(snapshot, { runtimes: snapshot.runtimes.map(runtime => runtime.id === session.runtime
-        ? { ...runtime, capabilities: { ...runtime.capabilities, pluginTools: true } }
+        ? { ...runtime, capabilities: { ...runtime.capabilities, pluginTools: true },
+          presentation: { ...runtime.presentation, name: driverName ?? runtime.presentation.name } }
         : runtime),
         sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
         ...session, status: { type: 'active' as const }, turns: [...session.turns, {

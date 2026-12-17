@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 
 import { AlertIcon, InfoIcon } from '../../components/Icons'
 import { Alert, AlertContent, AlertDescription } from '../ui/alert'
 import { Button } from '../ui/button'
+import { DisclosureChevron } from '../ui/disclosure-chevron'
 import { cn } from '@/lib/utils'
 
 /**
@@ -22,6 +23,7 @@ const ActionError = ({
   children,
   className,
   action,
+  details,
   tone = 'danger',
   ...rest
 }: {
@@ -30,27 +32,37 @@ const ActionError = ({
   tone?: 'danger' | 'neutral'
   'data-turn-stopped'?: boolean
   action?: { readonly label: string; readonly onSelect: () => void; readonly disabled?: boolean; readonly title?: string }
-}) => (
-  /* With a button beside it the row is the button's height, and the icon and
-     the reason sit on its middle rather than on its top edge. */
-  <Alert tone={tone} role={tone === 'danger' ? 'alert' : 'status'} className={cn(action && 'items-center', className)} {...rest}>
-    {tone === 'danger' ? <AlertIcon /> : <InfoIcon />}
-    <AlertContent>
-      <AlertDescription>{children}</AlertDescription>
-    </AlertContent>
-    {action ? (
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={action.disabled}
-        {...(action.title ? { title: action.title } : {})}
-        onClick={action.onSelect}
-      >
-        {action.label}
-      </Button>
-    ) : null}
-  </Alert>
-)
+  details?: { readonly label: string; readonly content: ReactNode }
+}) => {
+  const detailsId = useId()
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <Alert tone={tone} role={tone === 'danger' ? 'alert' : 'status'} className={cn(action && !details && 'items-center', className)} {...rest}>
+      {tone === 'danger' ? <AlertIcon /> : <InfoIcon />}
+      <AlertContent>
+        <AlertDescription>{children}</AlertDescription>
+        {details && <>
+          <Button type="button" variant="ghost" size="sm" className="self-start px-0"
+            aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
+            <DisclosureChevron open={expanded} />{details.label}
+          </Button>
+          <AlertDescription id={detailsId} hidden={!expanded}>{details.content}</AlertDescription>
+        </>}
+      </AlertContent>
+      {action ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={action.disabled}
+          {...(action.title ? { title: action.title } : {})}
+          onClick={action.onSelect}
+        >
+          {action.label}
+        </Button>
+      ) : null}
+    </Alert>
+  )
+}
 
 export { ActionError }

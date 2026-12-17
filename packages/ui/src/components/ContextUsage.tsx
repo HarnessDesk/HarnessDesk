@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { cacheHealthOf } from '../lib/cache-health'
 import {
   describeContext,
-  formatCost,
+  formatSessionCost,
   formatTokens,
   type ContextFill,
 } from '../lib/context-usage'
@@ -64,7 +64,7 @@ export const ContextUsage = () => {
     ...(fill ? [{ id: 'context', label: 'Context', value: `${formatTokens(fill.used)} of ${formatTokens(fill.size)} tokens` }, { id: 'full', label: 'Full', value: `${fill.percent}%` }] : [{ id: 'context', label: 'Context', value: 'Window size unknown', note: `${agent} does not report its context window size.` }]),
     ...(last ? [{ id: 'input', label: 'Input', value: formatTokens(last.inputTokens), note: cache?.label }, { id: 'output', label: 'Output', value: formatTokens(last.outputTokens) }, ...(last.reasoningOutputTokens > 0 ? [{ id: 'thinking', label: 'Thinking', value: formatTokens(last.reasoningOutputTokens) }] : [])] : []),
     ...(total ? [{ id: 'tokens', label: 'Session tokens', value: formatTokens(total.totalTokens), note: total.outputTokens > 0 ? `${formatTokens(total.outputTokens)} out` : undefined }] : []),
-    ...(cost ? [{ id: 'cost', label: 'Cost', value: formatCost(cost) }] : []),
+    ...(cost ? [{ id: 'cost', label: 'Cost', value: formatSessionCost(usage) ?? 'Not reported' }] : []),
     ...(delegated && total ? [{ id: 'delegated', label: 'Delegated', value: formatTokens(delegated.totalTokens), note: total.totalTokens > 0 ? `${Math.round(delegated.totalTokens / total.totalTokens * 100)}% of the session` : undefined }] : []),
     ...(composition ? composition.segments.map(segment => ({ id: `composition:${segment.id}`, label: segment.label, value: `${formatTokens(segment.tokens)} · ${segment.percent}%`, note: segment.count != null ? `${segment.count} items` : undefined })) : []),
     ...(limits ? limits.windows.map(window => {

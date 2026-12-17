@@ -153,6 +153,42 @@ it('keeps an expanded step surface-free in the light work register', () => {
   expect(row?.className).not.toContain('shadow-(--hd-hairline)')
 })
 
+it('keeps live file read and search output behind their disclosures', () => {
+  const read: AgentItem = {
+    id: itemId('live-read'), type: 'toolCall', tool: 'read', source: { kind: 'builtin' },
+    status: 'inProgress', args: { filePath: '/work/src/view.ts' },
+    result: [{ type: 'text', text: 'Page source contents' }],
+  }
+  const search: AgentItem = {
+    id: itemId('live-search'), type: 'toolCall', tool: 'glob', source: { kind: 'builtin' },
+    status: 'inProgress', args: { pattern: '*.ts' },
+    result: [{ type: 'text', text: '/work/src/view.ts\n/work/src/model.ts' }],
+  }
+  const snapshot = emptySnapshot()
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  const draw = (items: readonly AgentItem[]) => {
+    const turn: Turn = { id: turnId('inspect-files'), status: 'inProgress', items }
+    act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={items} root="/work" /></StoreProvider>))
+  }
+  const button = (words: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes(words))
+
+  draw([read])
+  expect(button('Read view.ts')?.getAttribute('aria-expanded')).toBe('false')
+  expect(container.textContent).not.toContain('Page source contents')
+  act(() => button('Read view.ts')?.click())
+  expect(container.textContent).toContain('Page source contents')
+
+  const model: AgentItem = { ...read, id: itemId('read-model'), args: { filePath: '/work/src/model.ts' }, status: 'completed' }
+  draw([{ ...read, status: 'completed' }, model, search])
+  const group = button('Read 2 files, searched 1 time')
+  expect(group?.getAttribute('aria-expanded')).toBe('false')
+  expect(button('Searched for *.ts')).toBeUndefined()
+  act(() => group?.click())
+  expect(button('Searched for *.ts')?.getAttribute('aria-expanded')).toBe('false')
+  act(() => button('Searched for *.ts')?.click())
+  expect(container.textContent).toContain('/work/src/model.ts')
+})
+
 it('says a running turn is running in its ink, its live line, and its fold', () => {
   const command = {
     id: 'command-2',

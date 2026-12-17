@@ -44,6 +44,9 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   ['a version gate', new Error('This model requires a newer version of the agent.'), 'versionGate'],
   ['an unknown model', new AcpError('Internal error', -32603, 'Unknown model: gpt-9'), 'modelUnavailable'],
   ['a model that is not found', new Error('The model `x-1` was not found'), 'modelUnavailable'],
+  ['a model refused by account data policy', new AcpError('Internal error: All providers for this model train on request data. Change the account settings to use it.', -32603, '{"status":400}'), 'modelUnavailable'],
+  ['a model denied to this account', new AcpError('Internal error', -32603, '{"message":"This account does not have access to the requested model."}'), 'modelUnavailable'],
+  ['an unrelated bad request', new AcpError('Internal error', -32603, '{"status":400,"message":"The request is too large for this model."}'), 'unknown'],
   // Nothing certain is unknown.
   ['a bare -32000', new AcpError('Internal server error', -32000), 'unknown'],
   ['a bare internal error', new AcpError('Internal error', -32603), 'unknown'],
