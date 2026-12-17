@@ -957,12 +957,14 @@ test('a snippet reads as rendered text, not markdown', () => {
 test('prompt-only replay retains a failure but a real reply supersedes it', async () => {
   await withStore(async store => {
     const prompt: AgentItem = { id: item('u','userMessage').id, type: 'userMessage', content: [{ type: 'text', text: 'Hello' }] }
-    const failed = session([turn('t', [prompt], { status: 'failed', error: { message: 'Unavailable' } })])
+    const failure = { code: 'modelUnavailable', message: 'Unavailable', providerReason: 'The provider refused this model.' }
+    const failed = session([turn('t', [prompt], { status: 'failed', model: 'standard', error: failure })])
     store.record(failed, { now: true })
     await store.flush()
     const restored = await store.enrich(session([turn('t', [prompt])]))
     assert.equal(restored.turns[0]?.status, 'failed')
-    assert.equal(restored.turns[0]?.error?.message, 'Unavailable')
+    assert.deepEqual(restored.turns[0]?.error, failure)
+    assert.equal(restored.turns[0]?.model, 'standard')
     const reply = await store.enrich(session([turn('t', [prompt, item('a', 'assistantMessage')])]))
     assert.equal(reply.turns[0]?.status, 'completed')
   })

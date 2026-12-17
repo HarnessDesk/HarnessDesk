@@ -195,11 +195,25 @@ test('changing a device restores the replacement guest to the same part of the p
   })).toBeCloseTo(before, 2)
 })
 
-test('the driven tab keeps a readable badge and page name alongside another tab', async ({ page }) => {
+test('the driven tab keeps the whole badge name when there is room alongside another tab', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&theme=light')
+  await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&frame-browser-driver=Checkout%20QA&theme=light')
   await page.locator('[data-work-tool="browser"]').click()
   const panel = page.locator('[data-frame-region="right"]')
+  const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
+  const driven = strip.getByRole('tab').filter({ has: page.locator('[data-slot="chip"]') })
+  const badge = driven.locator('[data-slot="chip"]')
+  const badgeLabel = badge.getByText('Checkout QA', { exact: true })
+  const wholeBadge = () => badgeLabel.evaluate(node => node.scrollWidth <= node.clientWidth)
+  // The blank page's short title leaves room for the driver from the start.
+  await expect.poll(wholeBadge).toBe(true)
+  const seam = await page.getByRole('separator', { name: 'Resize the right panel' }).boundingBox()
+  const panelWidth = (await panel.boundingBox())!.width
+  await page.mouse.move(seam!.x + seam!.width / 2, seam!.y + seam!.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(seam!.x + seam!.width / 2 + panelWidth - 640, seam!.y + seam!.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(640)
   const address = panel.getByRole('textbox', { name: 'Address', exact: true })
   await page.route('https://example.com/**', route => route.fulfill({ body: 'Preview' }))
   await address.fill('https://example.com/preview')
@@ -207,13 +221,10 @@ test('the driven tab keeps a readable badge and page name alongside another tab'
   await panel.getByRole('button', { name: 'New tab', exact: true }).click()
   await address.fill('https://example.com/second')
   await address.press('Enter')
-  const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
-  const driven = strip.getByRole('tab').filter({ has: page.locator('[data-slot="chip"]') })
   await expect(driven).toHaveCount(1)
   await driven.focus()
   await expect(strip.getByRole('tab', { selected: true })).toBeInViewport()
   const title = driven.getByText('example.com', { exact: true })
-  const badge = driven.locator('[data-slot="chip"]')
   for (const element of [title, badge]) {
     await expect(element).toBeInViewport({ ratio: 1 })
     const box = await element.evaluate(node => {
@@ -224,8 +235,6 @@ test('the driven tab keeps a readable badge and page name alongside another tab'
     expect(box.width).toBeGreaterThan(32)
     expect(box.insideTab).toBe(true)
   }
-  const badgeLabel = badge.locator('[data-slot="chip-words"] > span').last()
-  expect(await badgeLabel.evaluate(node => node.scrollWidth > node.clientWidth &&
-    getComputedStyle(node).textOverflow === 'ellipsis')).toBe(true)
-  await expect(badge).toHaveAttribute('title', /drives this tab/)
+  await expect.poll(wholeBadge).toBe(true)
+  await expect(badge).toHaveAttribute('title', /Checkout QA drives this tab/)
 })

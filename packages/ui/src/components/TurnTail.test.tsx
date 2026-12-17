@@ -168,12 +168,12 @@ describe('the remedy beside a failed turn', () => {
     ...extra,
   } as Turn)
 
-  const renderFailed = async (turn: Turn, runtime: RuntimeInfo | null = info(), turns?: Turn[]) => {
+  const renderFailed = async (turn: Turn, runtime: RuntimeInfo | null = info(), turns?: Turn[], onChooseModel?: () => void) => {
     const snapshot = { ...emptySnapshot(), runtimes: runtime ? [runtime] : [] } as unknown as AppSnapshot
     const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, queue: vi.fn(), askSeatFix: vi.fn(), openSession: vi.fn() }
     const session = { id: sessionId('s1'), runtime: agent, cwd: '/work', turns: turns ?? [turn], usage: null } as unknown as Session
     await act(async () => root.render(
-      <StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} /></StoreProvider>,
+      <StoreProvider store={store as unknown as AppStore}><TurnTail turn={turn} session={session} onChooseModel={onChooseModel} /></StoreProvider>,
     ))
     const alert = container.querySelector<HTMLElement>('[data-slot="alert"]')
     return { store, alert, button: alert?.querySelector<HTMLButtonElement>('button') ?? null }
@@ -199,6 +199,28 @@ describe('the remedy beside a failed turn', () => {
     act(() => button!.click())
     // The person's words again, without the provenance of the first sending.
     expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'Fix the build' }], sessionKey(agent, sessionId('s1')))
+  })
+
+  it('keeps the provider reason behind a disclosure and opens the model picker without retrying', async () => {
+    const onChooseModel = vi.fn()
+    const turn = failedTurn('modelUnavailable', { error: {
+      code: 'modelUnavailable',
+      message: 'Internal error 400',
+      providerReason: 'The selected model is blocked by your data policy.',
+    } })
+    const { store, alert } = await renderFailed(turn, info(), undefined, onChooseModel)
+    expect(alert?.textContent).toContain('This model is not available to your account.')
+    expect(alert?.textContent).not.toMatch(/Internal error|Try again/)
+    const buttons = Array.from(alert!.querySelectorAll('button'))
+    const details = buttons.find(button => button.textContent === 'Provider details')!
+    const reason = document.getElementById(details.getAttribute('aria-controls')!)!
+    expect(reason.hidden).toBe(true)
+    act(() => details.click())
+    expect(reason.hidden).toBe(false)
+    expect(reason.textContent).toBe(turn.error?.providerReason)
+    act(() => buttons.find(button => button.textContent === 'Choose another model')!.click())
+    expect(onChooseModel).toHaveBeenCalledOnce()
+    expect(store.queue).not.toHaveBeenCalled()
   })
 
   it('a turn stopped by a quit says so and offers Continue, which sends the conversation on', async () => {
