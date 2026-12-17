@@ -73,6 +73,8 @@ type AvatarStackProps = Omit<React.ComponentProps<'div'>, 'children'> & {
   /** Keep every glyph whole when these are runtime identities to compare. */
   overlap?: boolean
   size?: 'sm' | 'default' | 'stack'
+  /** Display named marks on the surrounding surface, without avatar tiles. */
+  marksOnly?: boolean
   /**
    * A face is someone, so it follows the person's choice for faces
    * (`--hd-face-radius`, solid like every other face). `square` and `round`
@@ -87,6 +89,7 @@ const AvatarStack = ({
   max = 4,
   overlap = true,
   size = 'default',
+  marksOnly = false,
   shape = 'face',
   ...props
 }: AvatarStackProps) => {
@@ -106,7 +109,12 @@ const AvatarStack = ({
       {...props}
     >
       <span className={cn('inline-flex', !overlap ? 'gap-(--hd-space-2)' : compact ? '-space-x-2' : size === 'sm' ? '-space-x-1' : '-space-x-1.5')}>
-      {shown.map((member) => (
+      {shown.map((member) => marksOnly ? (
+        <span key={member.id} title={member.name} role={member.name ? 'img' : undefined} aria-label={member.name}
+          className="inline-flex items-center justify-center">
+          {member.mark ?? member.initials ?? initialsFor(member.name ?? '')}
+        </span>
+      ) : (
         <Avatar
           key={member.id}
           title={member.name}

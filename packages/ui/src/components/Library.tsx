@@ -64,9 +64,10 @@ import { SkillPage } from './SkillPage'
 import { DestinationBar } from '../panels/destination-page'
 import { shortPath } from '../lib/paths'
 import { REACH_NAME } from '../lib/reach-states'
+import { inlineMarkdownText } from '../lib/markdown-inline'
 import { LibraryBar } from '../panels/library-bar'
 import { useDestinationPage } from '../panels/destination-page'
-import { LibraryMatrix, PageExplanation, FormStack, Row, Rows, SectionHead, type PageOption } from '../design'
+import { InlineParts, LibraryMatrix, PageExplanation, FormStack, Row, Rows, SectionHead, type PageOption } from '../design'
 
 /**
  * The library: every skill and MCP server on this machine, and which agents
@@ -158,7 +159,7 @@ const ReachMark = ({
       data-placement={placement}
     >
       {/* The mark is a picture of its label; `Text`'s own `role` is its type role. */}
-      <span role="img" aria-label={label}>{mark}</span>
+      <InlineParts role="img" aria-label={label} wrap={false}>{mark}</InlineParts>
     </Text>
   )
 }
@@ -194,15 +195,17 @@ const Legend = ({ rows }: { rows: readonly LibraryEntry[] }) => {
     const seen = new Set(rows.flatMap((entry) => entry.reach.map((one) => one.state)))
     return order.filter((state) => seen.has(state))
   }, [rows])
-  if (present.length < 2) return null
+  if (present.length === 0) return null
   return (
     <div data-slot="library-legend">
       <Toolbar>
         {present.map((state) => (
-          <Text key={state} role="meta">
-            <ReachMark state={state} label={REACH_NAME[state]} />
+          <InlineParts key={state} wrap={false}>
+            <span aria-hidden="true"><ReachMark state={state} label={REACH_NAME[state]} /></span>
+            <Text role="meta">
             {REACH_NAME[state]}
-          </Text>
+            </Text>
+          </InlineParts>
         ))}
       </Toolbar>
     </div>
@@ -989,6 +992,7 @@ const EntryDetail = ({
 
   return (
     <FormStack>
+            {entry.description && <Text as="p" role="muted">{inlineMarkdownText(entry.description)}</Text>}
             <Text as="p" role="meta" ink="secondary">
               {entry.copies.length === 1 ? 'One copy on disk' : `${entry.copies.length} copies on disk`}
             </Text>

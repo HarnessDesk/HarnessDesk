@@ -289,12 +289,14 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-rail-inset` | `8px` |
 | `--hd-bar-ink` | `calc(8px + 8px + 1px)` |
 | `--hd-column` | `736px` |
+| `--hd-page-settings` | `784px` |
 | `--hd-composer-notices-max-height` | `60dvh` |
 | `--hd-page-wide` | `1320px` |
 | `--hd-page-aside` | `320px` |
 | `--hd-page-gutter` | `24px` |
 | `--hd-page-stack` | `16px` |
 | `--hd-menu-min` | `200px` |
+| `--hd-submenu-max-height` | `60dvh` |
 | `--hd-popover-width-wide` | `340px` |
 | `--hd-menu-row-radius` | `calc(10px - 6px)` |
 | `--hd-info-card-width` | `288px` |
@@ -331,8 +333,8 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-track-more-tight` | `24px` |
 | `--hd-composer-track-context` | `32px` |
 | `--hd-composer-track-model` | `176px` |
-| `--hd-composer-track-model-folded` | `48px` |
-| `--hd-composer-track-model-tight` | `24px` |
+| `--hd-composer-track-model-folded` | `64px` |
+| `--hd-composer-track-model-tight` | `56px` |
 | `--hd-composer-track-send` | `32px` |
 | `--hd-composer-send-size` | `30px` |
 | `--hd-composer-slots-preview-narrow` | `560px` |
@@ -548,7 +550,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-external-canvas` | `rgb(255, 255, 255)` |
 | `--hd-secondary-foreground` | `rgb(49, 49, 49)` |
 | `--hd-tertiary-foreground` | `rgb(107, 107, 107)` |
-| `--hd-disabled-foreground` | `color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))` |
+| `--hd-disabled-foreground` | `color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))` |
 | `--hd-sidebar-hover` | `rgba(9, 12, 17, 0.05)` |
 | `--hd-left-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
 | `--hd-sidebar-selected` | `color-mix(in srgb, rgb(27, 27, 27) 12%, transparent)` |
@@ -1433,7 +1435,7 @@ Header search without a second box or icon inset inside the panel.
 
 `packages/ui/src/design/patterns/CommandPalette.tsx`
 
-Type tabs and their tool-output filter share one toolbar row.
+Type tabs and their tool-output filter wrap when the panel needs room.
 
 ### `CommandPaletteDivider`
 
@@ -1545,9 +1547,9 @@ Reconcile a held-pointer move before a reply or resize follows, even if its scro
 
 `packages/ui/src/design/patterns/ConversationShell.tsx`
 
-The same floating composer and approval dock in every conversation. `lead` is one centred control on the dock's own
-ground, at the reading area's bottom edge, such as the way back to the latest: floated over the transcript it
-covered a line of the reply being read.
+The shared composer and approval dock. `ConversationShell` can put it in
+flow below the transcript. `lead` gives Jump to latest its own space at the
+top of the dock, clear of the reply.
 
 ### `TranscriptAssistantMessage`
 
@@ -1663,6 +1665,12 @@ A borrowed reading's activity summary belongs to that account, in one band.
 `packages/ui/src/design/patterns/DashboardBands.tsx`
 
 Paid plus named chart measures such as Usage cost; the shared quiet button's pressed fill shows selection without a repeated chip.
+
+### `DecisionActionGroup`
+
+`packages/ui/src/design/patterns/DecisionCard.tsx`
+
+Secondary choices can move to the next line together.
 
 ### `DecisionCardContent`
 
@@ -1942,6 +1950,18 @@ wrap as words do; a status or an alert in it takes a line of its own.
 `packages/ui/src/design/patterns/DockPanel.tsx`
 
 Plugin sections join Details' flow; hidden native layers keep their existing boxes.
+
+### `DocumentTabStrip`
+
+`packages/ui/src/design/patterns/DocumentTabStrip.tsx`
+
+Keep the selected document in view and expose every clipped tab by name.
+
+### `FileChangeChip`
+
+`packages/ui/src/design/patterns/FileChangeChip.tsx`
+
+A file's change status sits beside its name across the tree and diff list.
 
 ### `FindBar`
 
@@ -2233,7 +2253,7 @@ A persistent bottom rail for a list's bulk selection, wrapping at narrow widths.
 
 `packages/ui/src/design/patterns/LibraryMatrix.tsx`
 
-Availability geometry belongs to this data block; Page owns the outer measure. Descriptions use sanitized inline markdown.
+Availability geometry belongs to this data block; Page owns the outer measure.
 
 ### `Lightbox`
 
@@ -2478,8 +2498,9 @@ the title and its chooser or verb scroll together under the fixed bar.
 
 A screen says what kind of page it is and passes its blocks; it does not
 write a max-width, a padding or an outer margin of its own. `reading` is the
-app's reading measure (`--hd-column`), centred: a conversation, a setting, a
-round's findings. `wide` is for tables and card grids (`--hd-page-wide`),
+app's reading measure (`--hd-column`), centred: a conversation or a round's
+findings. `settings` gives descriptions and their controls a wider column.
+`wide` is for tables and card grids (`--hd-page-wide`),
 centred. `canvas` fills the width and keeps `PaneColumn`'s dense canvas
 inset (`--hd-space-2`) on all four edges. A canvas may name a `measure` for
 its page blocks: the canvas keeps its frame inset while those blocks use the
@@ -2606,9 +2627,8 @@ Row actions and portalled menus never activate the record; the title is its keyb
 Tabs under a pane's top bar keep the reading gutter and a small vertical
 step. Tabs yield and scroll; their current view and action stay beside them.
 
-With a `title` the pane has a head: its name as the page's h1, with the
-controls at its end on one bar-tall line, and the tabs on their own line
-below. A page says what it is and what it can do before the views it has.
+With a `title` the pane gives its h1 the full measure. Tabs and actions
+share the next row when they fit and wrap independently when they don't.
 The head declares the page inset: its h1 stands on the pane's gutter while
 the cards under it keep their own inner column.
 
@@ -2717,6 +2737,12 @@ A pull request's state in a word, toned as the judgement it is: merged is good n
 A selection keeps focus while its actions float above the selected text:
 ask about it in the conversation and, on a change, write a note on it that
 waits with the others until they are sent to the agent.
+
+### `ProcessResourcesTable`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+Keep numeric readings and actions aligned while explanations wrap under the runtime name.
 
 ### `Dot`
 
@@ -3336,7 +3362,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1962 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1905 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

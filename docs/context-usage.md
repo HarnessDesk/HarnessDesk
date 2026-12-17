@@ -136,11 +136,10 @@ cumulative.
 
 ## The control
 
-**Trigger.** A ring button in the composer, labelled *Usage* — a 16px
-`ProgressRing` (12px when the toolbar folds), a CSS conic gradient over a
-masked disc rather than an `<svg>`, because it is a meter, not a glyph. Fill
-colour follows the fill: brand to 70%, warning to 90%, danger above. Its
-accessible label is the card's title: "Context window 66% full — 171K of 258K
+**Trigger.** The composer’s *Usage* button shows a 16px `ProgressRing` while
+the toolbar has room. The folded toolbar uses a static gauge icon. The ring
+uses brand colour to 70%, warning to 90% and danger above. The card's title
+gives the reading: "Context window 66% full — 171K of 258K
 tokens" when the window is known; when it is not (Cursor), "1.3K tokens this
 session — Cursor Agent does not report its context window". The control is
 always drawn: before the session has any usage the ring is empty and the card

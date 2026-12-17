@@ -31,7 +31,7 @@ const TeamChanges = ({ room }: { room: string }) => {
     return () => { live = false }
   }, [store, key, root, from, to])
   const shown = range?.key === key ? range : null
-  return <ToolBody><ToolSection label="Changes">
+  return <ToolBody><ToolSection label="Changes" hideHeading>
     {!key ? <ToolProse>The Team branch and base are not recorded yet.</ToolProse>
       : shown?.problem ? <ToolProse>{shown.problem}</ToolProse>
       : shown?.diff == null ? <ToolProse variant="note">Reading the branch diff…</ToolProse>
@@ -71,7 +71,7 @@ export const WorkChangesView = () => {
       <TabsTrigger value="changes">Changes</TabsTrigger><TabsTrigger value="history" disabled={!root}>History</TabsTrigger>
     </TabsList></Tabs></ToolBodyControls>
     {view === 'history' && root ? <MountProvider scope={{ area: mount?.area ?? 'right', id: mount?.id ?? pane?.paneId ?? 'changes-history', view: { kind: 'git', root }, fixed: true }}><GitPane /></MountProvider>
-      : room ? <TeamChanges room={room} /> : <ToolBody><ToolBodySections><ToolSection label="Changes"><ChangesView turnReveal={turnReveal} /></ToolSection></ToolBodySections></ToolBody>}
+      : room ? <TeamChanges room={room} /> : <ToolBody><ToolBodySections><ToolSection label="Changes" hideHeading><ChangesView turnReveal={turnReveal} /></ToolSection></ToolBodySections></ToolBody>}
   </FixedPanelBody>
 }
 export const WorkActivityView = () => {

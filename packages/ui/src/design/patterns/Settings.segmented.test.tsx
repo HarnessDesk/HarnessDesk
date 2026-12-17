@@ -81,14 +81,9 @@ it('keeps a read-only value on the same segmented track with exactly one disable
   expect(items.every(item => item.disabled)).toBe(true)
 })
 
-it('lifts the chosen segment on the page, its strong ring, and primary ink — never the hover wash', () => {
+it('uses the shared switcher for the chosen segment', () => {
   const { chosen } = draw()
-  // Pinned against `design/ui/toggle-group.tsx`'s `toggleVariants`: a
-  // re-vendoring that brings back `bg-accent`/`text-accent-foreground` fails
-  // here rather than only being visible in a screenshot.
-  expect(chosen.className).toContain('data-pressed:bg-(--hd-background)')
-  expect(chosen.className).toContain('data-pressed:text-(--hd-foreground)')
-  expect(css).toContain('var(--hd-border-strong)')
+  expect(chosen.hasAttribute('data-pressed')).toBe(true)
   expect(chosen.className).not.toContain('data-pressed:bg-accent')
   expect(chosen.className).not.toContain('data-pressed:text-accent-foreground')
 })
@@ -110,12 +105,9 @@ it('keeps an unchosen answer at secondary ink — explanation, not a count', () 
   expect(css).not.toMatch(/\.track \.item.item\s*\{[^}]*color:\s*var\(--hd-muted-foreground\)/s)
 })
 
-it('agrees with the Tailwind utilities on the same three tokens, so load order cannot put them out of sync', () => {
-  const block = css.match(/\.track \.item:is\(\[data-active\], \[data-pressed\]\)\s*\{([^}]*)\}/s)?.[1] ?? ''
-  // Three independent assertions, not one ordered regex: each token stands
-  // on its own, so reordering the declarations inside the rule can't fail
-  // this test for a reason that has nothing to do with the values.
-  expect(block).toMatch(/background:\s*var\(--hd-background\)/)
+it('raises the selected fill toward the primary ink in either theme', () => {
+  const block = css.match(/\.track \.item\.item:is\(\[data-active\], \[data-pressed\]\)\s*\{([^}]*)\}/s)?.[1] ?? ''
+  expect(block).toMatch(/background:\s*light-dark\(var\(--hd-background\), color-mix\(in srgb, var\(--hd-muted\) 85%, var\(--hd-foreground\)\)\)/)
   expect(block).toMatch(/color:\s*var\(--hd-foreground\)/)
   expect(block).toMatch(/box-shadow:[^;]*var\(--hd-border-strong\)/)
 })

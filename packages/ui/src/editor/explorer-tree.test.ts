@@ -33,27 +33,27 @@ it('maps canonical Git changes through an admitted alias without escaping a conv
   const changes = editor.explorerChanges(displayed, status)
   expect([...changes.keys()]).toEqual([`${displayed}/app/a.ts`, `${displayed}/gone.ts`, `${displayed}/newdir`])
   const rows = editor.explorerRows(displayed, new Map(), [`${displayed}/app`], 'changed', changes)
-  expect(rows.find(row => row.name === 'a.ts')?.letter).toBe('M')
-  expect(rows.find(row => row.name === 'gone.ts')?.letter).toBe('D')
+  expect(rows.find(row => row.name === 'a.ts')?.status).toBe('modified')
+  expect(rows.find(row => row.name === 'gone.ts')?.status).toBe('deleted')
   expect(editor.explorerChanges(displayed, { ...status, resolvedRoot: '/private/tmp/project-sibling/src' }).size).toBe(0)
   expect(editor.explorerChanges(displayed, { ...status, resolvedRoot: undefined }).size).toBe(0)
 })
 it('Changed synthesizes ancestors and deleted files without turning untracked directories into tabs', () => {
   const rows = editor.explorerRows(root, new Map(), [], 'changed', editor.explorerChanges(root, git))
-  expect(rows.map(row => [row.name, row.kind, row.letter])).toEqual([
-    ['app', 'directory', null], ['newdir', 'directory', null], ['gone.ts', 'file', 'D'],
+  expect(rows.map(row => [row.name, row.kind, row.status])).toEqual([
+    ['app', 'directory', null], ['newdir', 'directory', null], ['gone.ts', 'file', 'deleted'],
   ])
   const opened = editor.explorerRows(root, new Map(), [`${root}/app`], 'changed', editor.explorerChanges(root, git))
   expect(opened.map(row => row.name)).toEqual(['app', 'a.ts', 'newdir', 'gone.ts'])
-  expect(opened[1]?.letter).toBe('M')
+  expect(opened[1]?.status).toBe('modified')
 })
-it('All loads only expanded folders and suppresses letters when not in Git', () => {
+it('All loads only expanded folders and suppresses file status when not in Git', () => {
   const listings = new Map([[root, [
     { name: 'app', path: `${root}/app`, kind: 'directory' as const },
     { name: 'note.md', path: `${root}/note.md`, kind: 'file' as const },
   ]], [`${root}/app`, [{ name: 'a.ts', path: `${root}/app/a.ts`, kind: 'file' as const }]]])
   expect(editor.explorerRows(root, listings, [], 'all', new Map()).map(row => row.name)).toEqual(['app', 'note.md'])
-  expect(editor.explorerRows(root, listings, [`${root}/app`], 'all', new Map()).map(row => [row.name, row.depth, row.letter])).toEqual([
+  expect(editor.explorerRows(root, listings, [`${root}/app`], 'all', new Map()).map(row => [row.name, row.depth, row.status])).toEqual([
     ['app', 0, null], ['a.ts', 1, null], ['note.md', 0, null],
   ])
 })
@@ -61,7 +61,7 @@ it('a collapsed untracked directory admits lazily read files under Changed', () 
   const path = `${root}/newdir`
   const listings = new Map([[path, [{ name: 'new.ts', path: `${path}/new.ts`, kind: 'file' as const }]]])
   const rows = editor.explorerRows(root, listings, [path], 'changed', editor.explorerChanges(root, git))
-  expect(rows.find(row => row.name === 'new.ts')?.letter).toBe('A')
+  expect(rows.find(row => row.name === 'new.ts')?.status).toBe('untracked')
 })
 
 for (const filter of ['all', 'changed'] as const) it(`preserves a listed directory for a non-slash Git path under ${filter}, including expanded children`, () => {
@@ -74,7 +74,7 @@ for (const filter of ['all', 'changed'] as const) it(`preserves a listed directo
   const changes = editor.explorerChanges(root, { root: '/project/branch', ahead: 0, behind: 0,
     files: [{ path: 'src/vendor/library', status: 'modified', staged: false }] })
   const closed = editor.explorerRows(root, listings, [vendor], filter, changes)
-  expect(closed.map(row => [row.name, row.kind, row.letter])).toEqual([
+  expect(closed.map(row => [row.name, row.kind, row.status])).toEqual([
     ['vendor', 'directory', null], ['library', 'directory', null],
   ])
   const expanded = editor.explorerRows(root, listings, [vendor, library], filter, changes)
@@ -102,14 +102,14 @@ for (const filter of ['all', 'changed'] as const) it(`keeps children visible wit
       { path: 'src/vendor/library/changed.ts', status: 'deleted', staged: false },
     ] })
     const rows = editor.explorerRows(root, listings, [vendor, library, nested], filter, changes)
-    expect(rows.find(row => row.name === 'library'), status).toMatchObject({ kind: 'directory', letter: null })
-    expect(rows.find(row => row.name === 'unchanged.ts'), status).toMatchObject({ kind: 'file', letter: null })
-    expect(rows.find(row => row.name === 'also-unchanged.ts'), status).toMatchObject({ kind: 'file', letter: null })
-    expect(rows.find(row => row.name === 'changed.ts'), status).toMatchObject({ kind: 'file', letter: 'D' })
+    expect(rows.find(row => row.name === 'library'), status).toMatchObject({ kind: 'directory', status: null })
+    expect(rows.find(row => row.name === 'unchanged.ts'), status).toMatchObject({ kind: 'file', status: null })
+    expect(rows.find(row => row.name === 'also-unchanged.ts'), status).toMatchObject({ kind: 'file', status: null })
+    expect(rows.find(row => row.name === 'changed.ts'), status).toMatchObject({ kind: 'file', status: 'deleted' })
   }
 })
 
-it('inherits A through untracked folders while named statuses retain authority', () => {
+it('inherits untracked status through untracked folders while named statuses retain authority', () => {
   const folder = `${root}/newdir`, nested = `${folder}/nested`
   const listings = new Map<string, readonly editor.ExplorerEntry[]>([
     [folder, [
@@ -123,6 +123,6 @@ it('inherits A through untracked folders while named statuses retain authority',
     { path: 'src/newdir/named.ts', status: 'modified', staged: false },
   ] })
   const rows = editor.explorerRows(root, listings, [folder, nested], 'changed', changes)
-  expect(rows.find(row => row.name === 'new.ts')?.letter).toBe('A')
-  expect(rows.find(row => row.name === 'named.ts')?.letter).toBe('M')
+  expect(rows.find(row => row.name === 'new.ts')?.status).toBe('untracked')
+  expect(rows.find(row => row.name === 'named.ts')?.status).toBe('modified')
 })

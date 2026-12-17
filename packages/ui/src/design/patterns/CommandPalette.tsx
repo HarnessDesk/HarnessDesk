@@ -1,4 +1,4 @@
-import { forwardRef, useLayoutEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -57,7 +57,7 @@ export const CommandPaletteSearch = (props: ComponentProps<typeof Search>) => (
   <Search {...props} size="bare" icon="none" className={cn(styles.search, props.className)} />
 )
 
-/** Type tabs and their tool-output filter share one toolbar row. */
+/** Type tabs and their tool-output filter wrap when the panel needs room. */
 export const CommandPaletteControls = ({ children }: { children: ReactNode }) => (
   <div className={styles.controls}>{children}</div>
 )
@@ -69,9 +69,36 @@ export const CommandPaletteDivider = (props: ComponentProps<typeof Separator>) =
 
 /** Scrollable result list, inset to the panel's content edge. */
 export const CommandPaletteResults = forwardRef<HTMLDivElement, ComponentProps<typeof NavigationList>>(
-  ({ className, ...props }, ref) => (
-    <NavigationList {...props} ref={ref} className={cn(styles.results, className)} />
-  ),
+  ({ className, children, ...props }, ref) => {
+    const space = useRef<HTMLDivElement>(null)
+    const list = useRef<HTMLDivElement>(null)
+    useImperativeHandle(ref, () => list.current!, [])
+    useLayoutEffect(() => {
+      const region = space.current
+      const viewport = list.current
+      if (!region || !viewport) return
+      const measure = () => {
+        const available = region.clientHeight
+        const rows = viewport.querySelectorAll<HTMLElement>('[data-palette-result]')
+        let whole = 0
+        for (const row of rows) {
+          const bottom = row.offsetTop + row.offsetHeight
+          if (bottom > available) break
+          whole = bottom
+        }
+        // Keep complete results above the footer on open. The full list is
+        // still scrollable, including a result taller than the viewport.
+        viewport.style.maxBlockSize = whole > 0 && whole < viewport.scrollHeight ? `${whole}px` : ''
+      }
+      measure()
+      const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+      observer?.observe(region)
+      return () => observer?.disconnect()
+    }, [children])
+    return <div ref={space} className={styles.resultsSpace}>
+      <NavigationList {...props} ref={list} className={cn(styles.results, className)}>{children}</NavigationList>
+    </div>
+  },
 )
 CommandPaletteResults.displayName = 'CommandPaletteResults'
 
@@ -80,13 +107,14 @@ type ResultProps = Omit<ComponentProps<typeof Button>, 'children' | 'size' | 'va
   readonly label: ReactNode
   readonly meta?: ReactNode
   readonly metaInk?: 'secondary' | 'muted'
+  readonly wrapMeta?: boolean
   readonly shortcut?: string
   readonly match?: ReactNode
 }
 
 /** A title-led palette result with a trailing, right-aligned fact. The fact is cut to fit, so hover gives it whole. */
 export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
-  ({ className, icon, label, meta, metaInk = 'muted', shortcut, match, title, ...props }, ref) => (
+  ({ className, icon, label, meta, metaInk = 'muted', wrapMeta, shortcut, match, title, ...props }, ref) => (
     <Button
       {...props}
       title={title ?? (typeof meta === 'string' ? meta : undefined)}
@@ -106,6 +134,7 @@ export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
           role={metaInk === 'secondary' ? 'meta' : 'muted'}
           ink={metaInk}
           className={styles.resultMeta}
+          data-wrap={wrapMeta ? '' : undefined}
           data-palette-result-meta=""
         >
           {meta}

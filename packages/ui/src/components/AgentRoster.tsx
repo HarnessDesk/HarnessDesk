@@ -18,7 +18,7 @@ import { AgentFace } from './AgentFace'
 import { AgentNew } from './AgentNew'
 import { AgentPage } from './AgentPage'
 import { CeilingChip } from './CeilingChip'
-import { AgentCatalogue, AgentCatalogueCard, AgentCatalogueSources, Banner, Button, Chip, EmptyState, MiddleTruncate, Note, PageExplanation, PageOptions, Row, RowButton, RowValue, Rows, Section, SummaryItem, SummaryList } from '../design'
+import { AgentCatalogue, AgentCatalogueCard, AgentCatalogueSources, Banner, Button, Chip, EmptyState, MiddleTruncate, Note, PageExplanation, PageOptions, Row, RowButton, RowValue, Rows, Section, SettingsBack, SummaryItem, SummaryList, Toolbar } from '../design'
 
 /** Reusable roles in precedence order; source files and shadowed copies remain inspectable in one disclosure. */
 const ORDER: readonly AgentOrigin[] = ['project', 'user', 'builtin']
@@ -99,7 +99,8 @@ export const AgentsRosterSection = ({
   if (opened) {
     if (retainedCatalogue) return <>
       <DestinationBar place={agentName(opened)} />
-      <PageOptions title={agentName(opened)} action={{ label: 'Back to Agents', run: () => setOpen(null) }} />
+      <Toolbar><SettingsBack onClick={() => setOpen(null)}>Back to Agents</SettingsBack></Toolbar>
+      <PageOptions title={agentName(opened)} />
       {status}
       {opened.definition?.description && <PageExplanation>{opened.definition.description}</PageExplanation>}
       <SummaryList>

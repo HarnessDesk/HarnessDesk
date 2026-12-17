@@ -43,11 +43,11 @@ import { AgentSeatCosts } from './AgentSeatCosts'
 import { PlusIcon, TrashIcon, FolderIcon, FileIcon, ShieldIcon, ClockIcon } from './Icons'
 import {
   Banner,
-  Chip,
   MenuItem,
   PageExplanation,
   PreservedText,
   PageOptions,
+  SettingsBack,
   BoardMenuButton,
   Button,
   Checkbox,
@@ -76,7 +76,6 @@ import {
   useSortable,
 } from '../design'
 import { AgentAttachments } from './AgentAttachments'
-import { AgentFace } from './AgentFace'
 import { AgentFields, AgentPageSections, FieldEditDialog, PreferFieldDialog } from './AgentFields'
 import { AgentNotes } from './AgentNotes'
 import { CeilingUpdate } from './CeilingUpdate'
@@ -256,17 +255,15 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
           {folder && <MenuItem icon={<FolderIcon size={14} />} label="Reveal" onSelect={() => { void store.revealAgent(entry.id, entry.origin); close() }} />}
           {folder && entry.origin !== 'builtin' && <MenuItem icon={<TrashIcon size={14} />} label="Remove…" danger onSelect={() => { setRemoving(true); close() }} />}
       </>} />
+      <Toolbar><SettingsBack onClick={onBack}>Back to Agents</SettingsBack></Toolbar>
       <PageOptions title={name}><Toolbar>
         {definition && <Button variant="outline" size="sm" onClick={start}>Start a conversation as {definition.name}</Button>}
-        <Button variant="ghost" size="sm" onClick={onBack}>Back to Agents</Button>
       </Toolbar></PageOptions>
       <Toolbar>
         {definition && <Button variant="outline" size="sm" disabled={primaryChoiceDisabled}
           title={seatingUnreadable ? 'The file cannot be read, so nothing here writes to it — fix it by hand first.' : (localSeats?.length ?? 0) > SEAT_PREFERENCE_LIMIT ? `An Agent names at most ${SEAT_PREFERENCE_LIMIT} seats.` : undefined}
           onClick={() => setAdding('primary')}>Choose runtime…</Button>}
         {targets.length > 0 && <Button variant="outline" size="sm" onClick={() => setCustomizing(true)}>Customize…</Button>}
-        <AgentFace entry={entry} />
-        {definition && <Chip label={ceilingWords(definition.ceiling)} tone="neutral" title={ceilingFlag ?? undefined} />}
       </Toolbar>
       {definition?.description && <PageExplanation>{definition.description}</PageExplanation>}
 

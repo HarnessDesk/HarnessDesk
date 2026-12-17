@@ -41,7 +41,7 @@ export default function SettingsNewConversations() {
   // hand-off the open draft (`draftValues`) belongs to another agent.
   const saved = !runtime || runtime === snapshot.activeRuntime ? snapshot.draftValues : store.savedNewSessionDefaults?.(runtime) ?? {}
   const control = (option: ConfigOption, label: string) => <PageOptions choices={[{
-    id: option.id, label, mode: 'menu',
+    id: option.id, label, mode: 'menu', width: 'settings',
     value: Object.hasOwn(saved, option.id) ? String(saved[option.id]) : RECOMMENDED,
     items: [
       { value: RECOMMENDED, label: 'Recommended', title: option.type === 'select'
@@ -75,17 +75,17 @@ export default function SettingsNewConversations() {
   ]
   return <Section title="New conversations">
     {shown && <Banner tone="warning">{shown}</Banner>}
+    <span className="sr-only" role="status">{loading ? 'Loading…' : ''}</span>
     <Rows>
       <Row title="Default runtime" control={snapshot.runtimes.length === 0 ? <RowValue>No runtime added</RowValue> : <PageOptions choices={[{
-        id: 'runtime', label: 'Default runtime', mode: 'menu', value: runtime ?? '',
+        id: 'runtime', label: 'Default runtime', mode: 'menu', width: 'settings', value: runtime ?? '',
         items: snapshot.runtimes.map(info => ({ value: info.id, label: info.presentation.name })),
         change: value => { void store.chooseDefaultRuntime(runtimeId(value)) },
       }]} />} />
       {defaults.map(({ label, option }, index) => option || loading ? (
         <Row key={label} title={label} control={option ? control(option, label) : (
-          <RowValue reserveControl>
-            {index === 0 && <span role="status">Loading…</span>}
-          </RowValue>
+          <PageOptions choices={[{ id: label, label, mode: 'menu', width: 'settings', disabled: true,
+            value: index === 0 ? 'Loading…' : '—', items: [], change: () => {} }]} />
         )} />
       ) : null)}
     </Rows>

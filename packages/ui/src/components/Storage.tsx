@@ -97,7 +97,7 @@ export const StorageSection = () => {
     return <span title={reading?.error}>{label}</span>
   }
   const clearReason = !usage ? 'Measuring cached previews…' : busy ? 'A storage action is in progress.'
-    : usage.cachedPreviews.count === 0 ? 'No cached previews to clear.' : undefined
+    : undefined
   const candidates = preview?.candidates ?? [], clean = candidates.filter(row => row.clean), dirty = candidates.filter(row => !row.clean)
   const selected = candidates.filter(row => row.clean || includeDirty)
   const candidate = (row: StorageCandidate, inventory = false) => <Fragment key={row.path}>
@@ -121,12 +121,12 @@ export const StorageSection = () => {
     <Rows>
       <Row title="Conversation database" reading={readingValue(usage?.database)} />
       <Row title="Snapshots" reading={readingValue(usage?.snapshots)} />
-      <Row title="Cached previews" reading={readingValue(usage ? { ...usage.cachedPreviews, computing: false } : undefined)} control={
+      <Row title="Cached previews" reading={readingValue(usage ? { ...usage.cachedPreviews, computing: false } : undefined)} control={usage && usage.cachedPreviews.count > 0 ? (
         <span title={clearReason}>
           <Button variant="secondary" size="sm" disabled={clearReason !== undefined} aria-description={clearReason}
             onClick={() => setClearing(true)}>Clear</Button>
         </span>
-      } />
+      ) : undefined} />
       <Row title="Worktrees" titleChip={usage?.worktrees.kept ? <Chip size="sm" tone="warning">{usage.worktrees.kept} kept</Chip> : undefined} reading={readingValue(usage?.worktrees, 'worktrees')} />
     </Rows>
     {!!kept.length && <>

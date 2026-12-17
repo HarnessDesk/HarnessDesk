@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(bounds.y).toBe(0)
     expect(bounds.width).toBe(width)
     expect(bounds.height).toBe(900)
-    await pane.getByRole('button', { name: 'Return to main', exact: true }).click()
+    await pane.getByRole('button', { name: /^Back to (conversation|work)$/ }).click()
     await expect(shell).toHaveAttribute('data-right-open', 'false')
     await expect(frame.locator('[data-frame-region="main"]')).toBeVisible()
    }

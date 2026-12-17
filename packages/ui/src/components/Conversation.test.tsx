@@ -1105,6 +1105,12 @@ it.each([
   await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')!.click())
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(reason)
+  if (base === 'b'.repeat(40)) {
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+    expect(dialog.textContent).not.toContain('Try again')
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toBe('Close')
+  }
   expect(store.readAuthoring).not.toHaveBeenCalled()
   expect(store.openFrontDoor).not.toHaveBeenCalled()
 })
@@ -1974,6 +1980,7 @@ it('a window PageUp reaches only the focused pane when two are visible and the p
   expect(jumps).toHaveLength(1)
   const shellOf = (node: Element) => node.closest('[data-slot="conversation-shell"]')!
   expect(shellOf(scrolls[0]!).contains(jumps[0]!)).toBe(true)
+  expect(shellOf(scrolls[0]!).hasAttribute('data-dock-in-flow')).toBe(true)
   expect(shellOf(scrolls[1]!).contains(jumps[0]!)).toBe(false)
   // It stands on the dock's own ground at the reading area's bottom edge, never floated over the transcript's words.
   expect(jumps[0]!.closest('[data-slot="conversation-dock"]')).not.toBeNull()

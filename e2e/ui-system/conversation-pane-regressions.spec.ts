@@ -1,5 +1,11 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { openFrame } from './frame-contract-helpers'
+
+const widestSplit = async (page: Page) => {
+  const seam = page.getByRole('separator', { name: 'Resize the right panel' })
+  await seam.focus()
+  await seam.press('End')
+}
 
 test('a pending decision stays in reach when Changes takes the main area', async ({ page }) => {
   await openFrame(page, 'frame-wall=conversation&frame-browser-ask=browser', 'light', 1280)
@@ -43,6 +49,69 @@ test('closing Chat after a swap gives the open Browser the reading width', async
   await tool.getByRole('button', { name: 'Show Chat' }).click()
   await expect(chat).toBeVisible()
   await expect(chat.getByRole('button', { name: 'Close Chat' })).toBeFocused()
+})
+
+test('expanding Browser from the widest dock gives it more room immediately', async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation', 'dark', 1440)
+  await page.locator('[data-work-tool="browser"]:visible').click()
+  const tool = page.locator('[data-frame-region="right"]')
+  await widestSplit(page)
+  const before = (await tool.boundingBox())!.width
+  await tool.getByRole('button', { name: 'Swap pane into main' }).click()
+  await expect.poll(async () => (await tool.boundingBox())!.width).toBeGreaterThan(before)
+  await tool.getByRole('button', { name: 'Show Chat' }).click()
+  await expect(page.getByRole('button', { name: 'Close Chat' })).toBeFocused()
+  await page.getByRole('button', { name: 'Swap back' }).click()
+  await expect.poll(async () => (await tool.boundingBox())!.width).toBe(before)
+})
+
+for (const theme of ['light', 'dark'] as const) test(`the model keeps its name and disclosure in the narrowest Browser split in ${theme}`, async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation&frame-composer-values=1&frame-fix6-model=long', theme, 1280)
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await page.locator('[data-work-tool="browser"]:visible').click()
+  await widestSplit(page)
+  const track = page.locator('[data-composer-track="model"]:visible')
+  const model = track.getByRole('button', { name: /GPT-6\.2-Sol/ })
+  const label = model.locator('[data-role="row"]')
+  const name = 'GPT-6.2-Sol with extended context for repository review'
+  await expect(label).toHaveText(name)
+  const words = await label.evaluate(node => ({ width: node.clientWidth, full: node.scrollWidth, overflow: getComputedStyle(node).textOverflow }))
+  expect(words.width).toBeGreaterThan(20)
+  expect(words.full).toBeGreaterThan(words.width)
+  expect(words.overflow).toBe('ellipsis')
+  const chevron = model.locator('svg.lucide-chevron-right')
+  expect((await chevron.boundingBox())!.x + (await chevron.boundingBox())!.width).toBeLessThanOrEqual((await track.boundingBox())!.x + (await track.boundingBox())!.width + 1)
+  await model.click()
+  await expect(page.getByRole('menuitemradio', { name, exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(model).toBeFocused()
+})
+
+test('fenced code advertises horizontal scrolling at the widest docked split', async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation&frame-long-code=1', 'dark', 1440)
+  await page.locator('[data-work-tool="browser"]:visible').click()
+  await widestSplit(page)
+  const block = page.locator('[data-code-block]').filter({ hasText: 'END_OF_LINE' })
+  const scroll = block.locator('[data-scroll-affordance]')
+  await expect(scroll).toBeVisible()
+  expect(await scroll.evaluate(node => node.scrollWidth - node.clientWidth)).toBeGreaterThan(0)
+  await scroll.evaluate(node => { node.scrollLeft = node.scrollWidth })
+  expect(await scroll.evaluate(node => node.scrollLeft + node.clientWidth)).toBeGreaterThanOrEqual(await scroll.evaluate(node => node.scrollWidth - 1))
+  await expect(block.getByRole('button', { name: 'Copy this code' })).toBeInViewport()
+})
+
+test('the merge decision keeps its secondary actions together at 125% text size', async ({ page }) => {
+  await openFrame(page, 'merge-back=uncommitted', 'light', 1280)
+  const card = page.locator('[data-slot="decision-notice"]')
+  await card.evaluate(node => {
+    document.documentElement.style.zoom = '1.25'
+    node.style.width = '310px'
+  })
+  const review = card.getByRole('button', { name: 'Review first' })
+  const defer = card.getByRole('button', { name: 'Not now' })
+  await expect(review).toBeVisible()
+  await expect(defer).toBeVisible()
+  expect((await review.boundingBox())!.y).toBe((await defer.boundingBox())!.y)
 })
 
 test('Background tasks keeps its heading and wraps a long task name beside Clear', async ({ page }) => {

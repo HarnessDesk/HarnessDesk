@@ -45,6 +45,7 @@ describe('fenced code in prose', () => {
     render('```ts\nconst opened = true\n```')
 
     expect(container.querySelector('[data-code-language]')?.textContent).toBe('ts')
+    expect(container.querySelector('[data-code-block] pre[data-scroll-affordance] > code')?.textContent).toBe('const opened = true\n')
     const copy = container.querySelector('button[aria-label="Copy this code"]')
     expect(copy).not.toBeNull()
     expect(copy?.getAttribute('data-slot')).toBe('button')

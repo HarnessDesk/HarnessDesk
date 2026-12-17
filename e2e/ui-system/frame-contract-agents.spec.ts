@@ -138,16 +138,19 @@ test('R10 Agents source notes keep middle-truncated paths content-sized', async 
   expect((await userNote.boundingBox())!.height).toBeLessThanOrEqual(21)
 })
 
-test('R10 Release checker keeps the roster face and drops the redundant origin line', async ({ page }) => {
+test('R10 Release checker keeps its face in the roster and one explanation on its page', async ({ page }) => {
   await openFrame(page, 'frame-wall=agents&frame-detail=agent&frame-agent-case=release', 'light', 1440)
   const bar = page.locator('[data-slot="top-bar"]:visible')
-  const face = page.locator('[data-page-destination="agents"]:visible [data-slot="toolbar"] [data-slot="icon-tile"]')
-  await expect(page.locator('[data-page-destination="agents"]:visible h1')).toHaveText('Release checker')
+  const agents = page.locator('[data-page-destination="agents"]:visible')
+  await expect(agents.getByRole('heading', { name: 'Release checker', exact: true })).toBeVisible()
   await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
-  await expect(face).toContainText('RC')
-  const explanations = page.locator('[data-page-destination="agents"]:visible [data-slot="page"] > p[data-role="prose"]')
+  await expect(agents.locator('[data-slot="toolbar"] [data-slot="icon-tile"]')).toHaveCount(0)
+  const explanations = agents.locator('[data-slot="page"] > p[data-role="prose"]')
   await expect(explanations).toHaveCount(1)
   await expect(explanations).toContainText('Reads a release branch')
+  await agents.getByRole('button', { name: 'Back to Agents', exact: true }).click()
+  const card = agents.getByRole('button', { name: 'Release checker', exact: true })
+  await expect(card.locator('[data-slot="icon-tile"]')).toContainText('RC')
 })
 
 test('R10 Release checker automatic trigger names its action and keeps dialog rhythm', async ({ page }) => {
@@ -168,6 +171,16 @@ test('R10 Release checker automatic trigger names its action and keeps dialog rh
   const forks = events.locator('[data-slot="form-field"]').first()
   const gap = (await forks.boundingBox())!.y - ((await eventRows.boundingBox())!.y + (await eventRows.boundingBox())!.height)
   expect(gap).toBeGreaterThanOrEqual(await resolvedPx(page, '--hd-space-6') - 1)
+})
+
+test('the Agent detail scrolls without overflowing the desk', async ({ page }) => {
+  await openFrame(page, 'frame-wall=agents&frame-detail=agent', 'light', 1440)
+  const detail = page.locator('[data-page-destination="agents"]:visible')
+  await expect(detail.getByRole('heading', { name: 'Code reviewer', exact: true })).toBeVisible()
+  const desk = page.locator('[data-slot="fixed-shell"]')
+  expect(await desk.evaluate(el => el.scrollHeight)).toBe(await desk.evaluate(el => el.clientHeight))
+  await detail.evaluate(el => { el.scrollTop = el.scrollHeight })
+  expect(await detail.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
 })
 
 test('R10 built-in shadow status uses the source row reserved chip column', async ({ page }) => {

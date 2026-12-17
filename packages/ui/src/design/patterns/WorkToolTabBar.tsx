@@ -16,12 +16,13 @@ interface ToolTab {
 
 /** The fixed tool pane's primary tabs. The terminal shells, browser pages and
  * other tool-specific choices stay in a second row owned by the active tool. */
-export const WorkToolTabBar = ({ tabs, add, selected, panelId, onClose, actions }: {
+export const WorkToolTabBar = ({ tabs, add, selected, panelId, onClose, leading, actions }: {
   readonly tabs: readonly ToolTab[]
   readonly add: readonly ToolTab[]
   readonly selected: string
   readonly panelId: string
   readonly onClose: () => void
+  readonly leading?: ReactNode
   readonly actions?: ReactNode
 }) => {
   const list = useRef<HTMLDivElement>(null)
@@ -81,6 +82,7 @@ export const WorkToolTabBar = ({ tabs, add, selected, panelId, onClose, actions 
       </DropdownMenuContent>
     </DropdownMenu>
   return <DockPanelBar data-work-pane-header contentInset="canvas" className={styles.bar}>
+    {leading}
     <div className={styles.slot}>
       <div className={styles.measure} ref={measureRow} aria-hidden="true">
         {tabs.map(tab => <span key={tab.value} className={styles.tab} data-tool={tab.value}>{tab.icon}<span>{tab.label}</span></span>)}

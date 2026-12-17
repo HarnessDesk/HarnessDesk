@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
+import { Chip, Text } from '../patterns/Settings'
 
 /* Vendored from shadcn/ui (table), with the app's shared row anatomy. */
 
@@ -10,7 +11,7 @@ const Table = ({
   viewport,
   variant = 'default',
   inset,
-  density = variant === 'panel' ? 'compact' : 'comfortable',
+  density = variant === 'panel' || variant === 'settings' ? 'compact' : 'comfortable',
   rows = 'default',
   ...props
 }: React.ComponentProps<'table'> & {
@@ -19,7 +20,7 @@ const Table = ({
   containerClassName?: string
   /** Bounded page scroll owner, including its ref, events and data attributes. */
   viewport?: React.ComponentProps<'div'> & { [attribute: `data-${string}`]: unknown }
-  variant?: 'default' | 'framed' | 'panel'
+  variant?: 'default' | 'framed' | 'panel' | 'settings'
   /** The table and its replacement list keep the same row-content edge. */
   inset?: 'row'
 }) => (
@@ -30,8 +31,9 @@ const Table = ({
     className={cn(
       'relative w-full overflow-x-auto',
       viewport && 'max-h-(--hd-table-page-max-height) overflow-auto',
-      variant === 'framed' && 'rounded-(--hd-radius) shadow-(--hd-hairline)',
+      variant === 'framed' && 'rounded-(--hd-radius) border border-(--hd-border-strong)',
       variant === 'panel' && 'rounded-(--hd-radius-sm) border border-(--hd-border)',
+      variant === 'settings' && 'rounded-(--hd-card-radius) border-[length:var(--hd-card-border-width,var(--hd-border-width))] border-(--hd-card-border) bg-(--hd-card-fill)',
       containerClassName,
       viewport?.className,
     )}
@@ -40,7 +42,13 @@ const Table = ({
       data-slot="table"
       data-hd-table={density}
       data-rows={rows}
-      className={cn('w-full caption-bottom border-collapse', variant === 'panel' ? 'text-xs' : 'text-sm', inset === 'row' && '[&_tr>:first-child]:ps-(--hd-inset-row) [&_tr>:last-child]:pe-(--hd-inset-row)', className)}
+      className={cn(
+        'w-full caption-bottom border-collapse',
+        variant === 'panel' ? 'text-xs' : 'text-sm',
+        inset === 'row' && '[&_tr>:first-child]:ps-(--hd-inset-row) [&_tr>:last-child]:pe-(--hd-inset-row)',
+        variant === 'settings' && '[&_tr>:first-child]:ps-[var(--hd-card-inset,var(--hd-table-edge))] [&_tr>:last-child]:pe-[var(--hd-card-inset,var(--hd-table-edge))]',
+        className,
+      )}
       {...props}
     />
   </div>
@@ -243,5 +251,22 @@ const TableCaption = ({
     {...props}
   />
 )
+
+/** A log reserves most of the description for its subject. One reference can
+ * identify the row, and the count carries the full list of remaining names. */
+export const LogDescription = ({ subject, secondary, reference, extraReferences, trailing }: {
+  subject: string
+  secondary?: boolean
+  reference?: React.ReactNode
+  extraReferences: readonly string[]
+  trailing?: React.ReactNode
+}) => <span role="gridcell" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+  <Text role="row" ink={secondary ? 'secondary' : undefined} weight={secondary ? 'normal' : undefined} truncate className="min-w-0 flex-1" title={subject}>{subject}</Text>
+  {reference && <span className="flex max-w-1/4 min-w-0 items-center gap-1 [&>[data-slot=chip]:first-child]:min-w-0 [&>[data-slot=chip]:first-child]:overflow-hidden">
+    {reference}
+    {extraReferences.length > 0 && <Chip size="sm" tone="neutral" className="shrink-0" title={extraReferences.join('\n')}>+{extraReferences.length}</Chip>}
+  </span>}
+  {trailing}
+</span>
 
 export { Table, TableHeader, TableBody, TableFooter, TableHead, TableRow, TableCell, TableCaption }

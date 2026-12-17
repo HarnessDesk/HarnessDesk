@@ -248,7 +248,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
       row: element.getBoundingClientRect().height,
       control: element.querySelector('button')!.getBoundingClientRect().height,
     }))
-    expect(bareGeometry).toEqual({ row: 52, control: 28 })
+    expect(bareGeometry).toEqual({ row: 56, control: 28 })
     const wrapped = page.locator('[data-inset-probe="wrapped"]')
     await expect(wrapped).toBeVisible()
     const wrappedGeometry = await wrapped.evaluate(element => {
@@ -525,7 +525,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2000, 720])
     await page.evaluate(() => document.fonts.ready)
     const expected = {
       chat: 'reading', library: 'wide', agents: 'wide', agent: 'reading', dashboard: 'wide', plugins: 'wide', plugin: 'reading',
-      settings: 'reading', teams: 'wide', changes: 'canvas', overview: 'canvas', findings: 'reading', receipt: 'reading',
+      settings: 'settings', teams: 'wide', changes: 'canvas', overview: 'canvas', findings: 'reading', receipt: 'reading',
     } as const
     for (const [name, measure] of Object.entries(expected)) {
       const frame = page.locator(`[data-page-measure-probe="${name}"]`)
@@ -537,18 +537,19 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2000, 720])
       await expect(column, name).toBeVisible()
       await expect(column, name).toHaveAttribute('data-width', measure)
       await expect.poll(() => column.evaluate(element => getComputedStyle(element).getPropertyValue('--hd-column').trim()), { message: `${name} foundation ready` }).toBe('736px')
-      const geometry = await column.evaluate(element => {
+      const token = { reading: '--hd-column', settings: '--hd-page-settings', wide: '--hd-page-wide', canvas: '--hd-page-wide' }[measure]
+      const geometry = await column.evaluate((element, token) => {
         const box = element.getBoundingClientRect(), host = element.parentElement!, outer = host.getBoundingClientRect(), css = getComputedStyle(element)
         // A reserved scrollbar gutter is outside the usable scrollport content.
         const available = host.clientWidth, left = outer.left + host.clientLeft, right = left + available
         const padding = parseFloat(css.paddingLeft) + parseFloat(css.paddingRight)
-        const limit = css.getPropertyValue(element.getAttribute('data-width') === 'reading' ? '--hd-column' : '--hd-page-wide')
+        const limit = css.getPropertyValue(token)
         return { width: box.width, available, padding, cap: parseFloat(limit), left: box.left - left, right: right - box.right }
-      })
+      }, token)
       const target = measure === 'canvas' ? geometry.available : Math.min(geometry.available, geometry.cap + geometry.padding)
       expect(Math.abs(geometry.width - target), `${name} measure`).toBeLessThanOrEqual(1)
       expect(Math.abs(geometry.left - geometry.right), `${name} centred`).toBeLessThanOrEqual(1)
-      expect(geometry.cap, `${name} foundation measure`).toBe(measure === 'reading' ? 736 : 1320)
+      expect(geometry.cap, `${name} foundation measure`).toBe({ reading: 736, settings: 784, wide: 1320, canvas: 1320 }[measure])
     }
   })
 }

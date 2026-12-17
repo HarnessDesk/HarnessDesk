@@ -104,7 +104,7 @@ it('says the seat in words, each Agent ceiling, and what saving to the project k
   expect(choice('Edit').textContent).toContain('May change files and commit in its own checkout, and never push.')
   expect(choice('Publish').textContent).toContain('May push its own branch and open a pull request, and never merge.')
   expect(choice('Merge').textContent).toContain('May merge what it is asked to merge.')
-  expect(choice('For storefront').textContent).toContain('seating.json')
+  expect(choice('For storefront').textContent).toContain('Your model and effort stay on this Mac.')
   // Never the spec.
   expect(text).not.toContain('opus-5')
   expect(button('Save and open the brief').disabled).toBe(true)
@@ -131,12 +131,9 @@ it('saves the conversation’s seat under a name, with a description and a ceili
 
 it('bounds the dialog’s own height so a long choice list scrolls inside it, never taking the footer down with it', () => {
   mount()
-  // `Dialog`'s own `tall` mechanism — a fixed floor and ceiling on the
-  // surface — is what keeps the footer in place while the body inside it
-  // scrolls; that is the same class the folder picker and other list bodies
-  // already carry, not a new one hand-rolled here.
   const dialog = document.body.querySelector('[role="dialog"]')
-  expect(dialog?.className).toContain('62vh')
+  expect(dialog?.className).toContain('max-h-(--hd-dialog-max-height)')
+  expect(dialog?.className).not.toContain('62vh')
   // The footer's own buttons are still reachable without first scrolling
   // through the choice lists above them.
   expect(button('Cancel')).toBeTruthy()

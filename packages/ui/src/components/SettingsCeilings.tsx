@@ -135,14 +135,14 @@ export const CeilingsSection = ({ focus = null }: { readonly focus?: string | nu
         <Rows role="radiogroup" aria-label="If a runtime cannot hold a ceiling">
           <RowChoice
             title="Seat it and say so"
-            desc="The seat opens with its ceiling asked, drawn in the warning tone wherever it appears."
+            desc="The ceiling is requested and marked with a warning."
             selected={watched === 'seat'}
             disabled={disabled}
             onClick={() => void choose('seat')}
           />
           <RowChoice
             title="Refuse to seat it"
-            desc="It is passed over, with why, and the next seat the Agent prefers is tried."
+            desc="Try the Agent’s next preferred seat."
             selected={watched === 'refuse'}
             disabled={disabled}
             onClick={() => void choose('refuse')}
@@ -154,14 +154,13 @@ export const CeilingsSection = ({ focus = null }: { readonly focus?: string | nu
         <Rows role="radiogroup" aria-label="If a runtime cannot hold a ceiling in a Goal a trigger opened">
           <RowChoice
             title="Refuse to seat it"
-            desc="It is passed over, with why. This is the default: unattended work never seats a Seat it cannot hold."
             selected={unattended === 'refuse'}
             disabled={unattendedDisabled}
             onClick={() => void chooseUnattended('refuse')}
           />
           <RowChoice
             title="Seat it and say so"
-            desc="The seat opens with its ceiling asked, drawn in the warning tone wherever it appears — choosing this is an explicit decision, not a default."
+            desc="The ceiling is requested and marked with a warning."
             selected={unattended === 'seat'}
             disabled={unattendedDisabled}
             onClick={() => void chooseUnattended('seat')}

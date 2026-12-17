@@ -28,12 +28,15 @@ for (const theme of WALL_THEMES) {
       else {
         await expect(icon).toBeVisible()
         expect(await icon.evaluate(node => node.closest('[data-slot="top-bar"]'))).toBeNull()
-        // The control sits on the page head with the Team's name; the tabs follow below.
-        expect(await icon.evaluate(node => node.closest('[data-page-head]') !== null)).toBe(true)
-        const tabs = (await main.getByRole('tablist', { name: 'Team views', exact: true }).boundingBox())!
-        const control = (await icon.boundingBox())!
-        expect(control.y + control.height).toBeLessThanOrEqual(tabs.y)
-        expect(control.x).toBeGreaterThanOrEqual(tabs.x)
+        const header = main.locator('[data-pane-tabs-row]')
+        const [title, tabs, control] = [
+          (await header.getByRole('heading', { level: 1 }).boundingBox())!,
+          (await header.getByRole('tablist', { name: 'Team views', exact: true }).boundingBox())!,
+          (await header.getByRole('button', { name: /^(View|Chat|Split)$/ }).boundingBox())!,
+        ]
+        expect(control.y).toBeGreaterThanOrEqual(title.y + title.height)
+        expect(control.y + control.height / 2).toBeCloseTo(tabs.y + tabs.height / 2, 0)
+        expect(control.x).toBeGreaterThanOrEqual(tabs.x + tabs.width)
       }
       await expect(page.locator('[data-slot="top-bar"]').getByRole('button', { name: 'View', exact: true })).toHaveCount(0)
       await expect(page.locator('[data-slot="view-bar"]')).toHaveCount(0)

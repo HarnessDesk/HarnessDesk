@@ -62,7 +62,7 @@ export const WorkTools = ({ draft = false, changesRefusal, menu = false, close }
  */
 export const workToolLabel = (mode: string | undefined, label: string): string => (mode === 'git' ? 'History' : label)
 
-export const WorkPaneTabs = ({ subject, panelId, actions }: { subject: string; panelId: string; actions: ReactNode }) => {
+export const WorkPaneTabs = ({ subject, panelId, leading, actions }: { subject: string; panelId: string; leading?: ReactNode; actions: ReactNode }) => {
   const store = useStore(), snapshot = useSnapshot()
   const workbench = snapshot.workbench
   const intent = workbench.frameTools[subject]
@@ -96,7 +96,7 @@ export const WorkPaneTabs = ({ subject, panelId, actions }: { subject: string; p
     return [{ value: item.value, label: item.label, icon: <item.Icon />, disabled: item.value === 'changes' ? changesRefusal : undefined,
       select: () => select(item.value) }]
   })
-  return <WorkToolTabBar tabs={open} add={add} selected={intent.tool} panelId={panelId} actions={actions} onClose={() => store.closeWorkToolTab()} />
+  return <WorkToolTabBar tabs={open} add={add} selected={intent.tool} panelId={panelId} leading={leading} actions={actions} onClose={() => store.closeWorkToolTab()} />
 }
 
 /** A destination page's rail, toggled from its bar the way a session's is. */

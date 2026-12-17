@@ -1,6 +1,6 @@
 import {
   AccountMark, Button, Chip, EmptyState, Face, AvatarStack, IconTile, KeyValue, KeyValueRow, ListRow, ListRows,
-  Row, RowAction, RowButton, RowChoice, RowValue, Rows, SectionHead, Switch,
+  ProcessResourcesTable, Row, RowAction, RowButton, RowChoice, RowValue, Rows, SectionHead, Switch,
   Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow,
 } from '..'
 import { AgentIcon, FolderIcon, ShieldAlertIcon } from '../../components/Icons'
@@ -71,5 +71,12 @@ export const TablesFamily = () => (
         <p className="text-(length:--hd-text-xs) text-(--hd-muted-foreground)">Log: see the Git surface for its fixed 26px row pitch. Hover the first project to see the interactive row.</p>
       </section>
     ))}
+    <section className="min-w-0 lg:col-span-2">
+      <SectionHead name="Process resources" />
+      <ProcessResourcesTable rows={[
+        { id: 'review', name: 'Review agent', processes: '2 processes', memory: '240 MiB', action: <Button size="sm" variant="outline">Recycle</Button> },
+        { id: 'build', name: 'Build agent', reason: 'Finish its work and close its conversations.', processes: '3 processes', memory: '680 MiB', action: <Button size="sm" variant="outline" disabled>Recycle</Button> },
+      ]} />
+    </section>
   </div>
 )

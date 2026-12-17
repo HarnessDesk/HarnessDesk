@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { Workbench } from '../panels/Workbench'
 import '../panels/builtins'
 import { StoreProvider } from '../state/context'
-import { dockViews, emptyWorkbench } from '../state/workbench'
+import { emptyWorkbench } from '../state/workbench'
 import { BLANK } from '../state/layout'
 import { runtimeId } from '@harnessdesk/protocol'
 import { SignInMode } from '../components/SignInMode'
@@ -54,13 +54,6 @@ const store = previewStore({
   sidebarCollapsed: true,
   usage,
 })
-// The synthetic shell closes the actual mounted resource through the same
-// view lifecycle as the host-backed store's terminal-id convenience method.
-Object.assign(store, { closeTerminal: (terminalId: string) => {
-  const entry = dockViews(store.getSnapshot().workbench.bottom).find(one => one.view.kind === 'terminal' && one.view.terminalId === terminalId)
-  if (entry) store.closeView(entry.id)
-} })
-
 if (panelView.kind === 'terminal') void store.openTerminal()
 else store.showViewIn('right', panelView as never)
 

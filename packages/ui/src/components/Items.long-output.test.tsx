@@ -74,7 +74,8 @@ describe('long transcript content stays inside the conversation column', () => {
     } as unknown as ToolCallItem
     renderItem(item, true)
     expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe(token)
-    expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(markdownCss).toMatch(/\.markdown pre\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*min-width:\s*max-content/s)
   })
 
   it('leads a failed test report with the assertion and keeps the full report', () => {
@@ -89,7 +90,8 @@ describe('long transcript content stays inside the conversation column', () => {
   })
 
   it('keeps code blocks and tables horizontally contained by their own boxes', () => {
-    expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(markdownCss).toMatch(/\.markdown pre\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(markdownCss).toMatch(/\.markdown pre code\s*\{[^}]*min-width:\s*max-content/s)
     expect(markdownCss).toMatch(/\.tableScroll\s*\{[^}]*overflow-x:\s*auto/s)
     expect(itemsCss).toMatch(/\.wire\s*\{[^}]*overflow-wrap:\s*anywhere/s)
     expect(itemsCss).toMatch(/\.argValue\s*\{[^}]*overflow-wrap:\s*anywhere/s)

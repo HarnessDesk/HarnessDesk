@@ -380,7 +380,7 @@ export const Card = ({
     <SurfaceCard
       as="article"
       contentInset={contentInset}
-      variant={hero || balance || money ? 'default' : 'muted'}
+      variant={onDetails || contentInset === 'row' || hero || balance || money ? 'default' : 'muted'}
     >
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}
@@ -393,10 +393,10 @@ export const Card = ({
       <DashboardAccountBody>
         {/* A silent agent has no figure: a dash and "not reporting" were its chip said again. */}
         {!silent && <DashboardLanes>
-          <DashboardFigure>
+          {figure === '—' && contentInset === 'row' ? <Text role="muted">{word === 'not metered' ? 'Not metered' : 'Usage unavailable'}</Text> : <DashboardFigure>
             <Text role="figure" tone={unread ? 'neutral' : hero ? usageReadingTone(hero.tone) : balance || money ? undefined : 'neutral'}>{figure}</Text>
             <Text role="muted" truncate>{word}</Text>
-          </DashboardFigure>
+          </DashboardFigure>}
         {/* No lane, no meter: an empty track under a balance or a month's spend
             reads as "nothing left", which is the opposite of what those cards
             are saying. */}
@@ -434,7 +434,7 @@ export const Card = ({
 
         {!onDetails && report.historical && <HistoricalReading history={report.historical} now={now} />}
 
-        {note && (
+        {note && !(contentInset === 'row' && 'title' in note && note.title === NOT_CURRENT_TITLE) && (
           <DashboardReadingNote glyph={noteGlyph(note.tone)} text={<Text role="muted" tone={note.tone ? paletteTone(note.tone) : 'neutral'} title={'title' in note ? note.title : undefined}>{note.text}</Text>} />
         )}
       </DashboardAccountBody>
@@ -1042,7 +1042,7 @@ export const Spend = ({
           </ChartCard>
         )}
 
-        {detailFacts ? <ToolFold label="Usage details">
+        {detailFacts ? <ToolFold label="Usage details" inset="frame">
           <PageStack spacing="compact">
             <ChartCard>{detailFacts}</ChartCard>
             <ChartCard>{periodFigures}</ChartCard>

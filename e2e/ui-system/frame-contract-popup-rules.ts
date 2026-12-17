@@ -96,13 +96,10 @@ export const checkMenuGeometry = (popup: PopupFacts) => {
 }
 
 export const checkMenuAnatomy = (popup: PopupFacts) => {
-  // The anatomy's secondary ink is the custom property's own value, read on
-  // the plate; the hint check's is the same property through `var()`.
   const secondaryColor = popup.inks.anatomySecondary
   for (const group of popup.groups) expect(group).toEqual({ size: `${FRAME_MENU.groupSize}px`, weight: String(FRAME_MENU.groupWeight), color: secondaryColor, icon: false })
-  for (const color of popup.hints.refused) expect(color).toBe(popup.inks.secondary)
   for (const color of popup.hints.enabled) expect(color).toBe(secondaryColor)
-  for (const color of popup.hints.refused) expect(color).toBe(secondaryColor)
+  for (const color of popup.hints.refused) expect(color).toBe(popup.inks.disabled)
   for (const separator of popup.separators) expect(separator).toEqual({ height: FRAME_MENU.separator, margins: [`${FRAME_MENU.padding - 2}px`, `${FRAME_MENU.separatorInset}px`, `${FRAME_MENU.padding - 2}px`, `${FRAME_MENU.separatorInset}px`], left: FRAME_MENU.padding + FRAME_MENU.separatorInset, right: FRAME_MENU.padding + FRAME_MENU.separatorInset })
   for (const x of popup.edges) {
     expect(x.left).toBeCloseTo(FRAME_MENU.contentInset, 2)

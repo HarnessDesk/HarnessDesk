@@ -14,6 +14,11 @@ type DecisionContentProps = {
   beforeActions?: ReactNode
 }
 
+const actionRow = 'flex min-w-0 flex-wrap items-center gap-2 empty:hidden [&>button]:h-auto [&>button]:min-h-(--hd-btn-h-sm) [&>button]:max-w-full [&>button]:whitespace-normal'
+
+/** Secondary choices can move to the next line together. */
+export const DecisionActionGroup = ({ children }: { children: ReactNode }) => <div className={actionRow}>{children}</div>
+
 /** Shared reading order for inline decisions and the pane-local approval dialog. */
 export const DecisionCardContent = ({ heading, mark, aside, actions, children, options, choicesSlot, beforeActions, headingId, titleAs: Title = 'h2' }: DecisionContentProps & {
   headingId?: string
@@ -28,7 +33,7 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
       </header>
       {children && <div data-part="decision-evidence" className="min-w-0 empty:hidden">{children}</div>}
       {beforeActions}
-      <div data-slot={choicesSlot} data-part="decision-actions" className="flex flex-wrap items-center gap-2 empty:hidden [&>button]:h-auto [&>button]:min-h-(--hd-btn-h-sm) [&>button]:max-w-full [&>button]:whitespace-normal">{actions}</div>
+      <div data-slot={choicesSlot} data-part="decision-actions" className={actionRow}>{actions}</div>
       {options}
     </div>
   </div>

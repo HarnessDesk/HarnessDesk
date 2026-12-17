@@ -101,26 +101,43 @@ test('overflowing browser tabs stay readable and the new tab target stays put', 
   const panel = page.locator('[data-frame-region="right"]')
   const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
   const add = panel.getByRole('button', { name: 'New tab', exact: true })
+  const selected = strip.getByRole('tab', { selected: true })
+  const expectSelectedFits = async () => {
+    await expect.poll(() => selected.evaluate(tab => {
+      const box = tab.getBoundingClientRect()
+      const viewport = tab.parentElement!.getBoundingClientRect()
+      return box.left >= viewport.left - 1 && box.right <= viewport.right + 1
+    })).toBe(true)
+  }
   const anchor = (await add.boundingBox())!
   for (let count = 2; count <= 7; count += 1) {
     await page.mouse.click(anchor.x + anchor.width / 2, anchor.y + anchor.height / 2)
-    await expect(strip.getByRole('tab')).toHaveCount(count)
+    await expect(strip.getByRole('tab', { includeHidden: true })).toHaveCount(count)
+    await expectSelectedFits()
     expect((await add.boundingBox())!.x).toBeCloseTo(anchor.x, 0)
     await expect.poll(() => strip.evaluate(viewport => {
       const { left, right } = viewport.getBoundingClientRect()
       const visible = [...viewport.querySelectorAll<HTMLElement>('[role="tab"]')]
-        .filter(tab => getComputedStyle(tab).opacity !== '0')
+        .filter(tab => getComputedStyle(tab).visibility === 'visible')
         .map(tab => tab.getBoundingClientRect())
       return visible.length > 0 && visible.every(tab => tab.left >= left - 1 && tab.right <= right + 1 && tab.width >= 72)
     })).toBe(true)
   }
-  const first = strip.getByRole('tab').first()
+  const first = strip.getByRole('tab', { includeHidden: true }).first()
+  const firstName = (await first.getAttribute('aria-label'))!
+  const more = panel.getByTitle(/^More tabs \(\d+\)$/)
+  await more.click()
+  const hidden = await strip.locator('[role="tab"][data-clipped]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label')))
+  const menu = page.getByRole('menu')
+  await expect(menu.getByRole('menuitem')).toHaveCount(hidden.length)
+  for (const name of hidden) await expect(menu.getByRole('menuitem', { name: name!, exact: true })).toBeVisible()
+  await menu.getByRole('menuitem', { name: firstName, exact: true }).click()
+  await expect(first).toHaveAttribute('aria-selected', 'true')
+  await expectSelectedFits()
   await first.focus()
-  await expect.poll(() => first.evaluate(tab => {
-    const box = tab.getBoundingClientRect()
-    const viewport = tab.parentElement!.getBoundingClientRect()
-    return box.left >= viewport.left - 1 && box.right <= viewport.right + 1 && getComputedStyle(tab).opacity === '1'
-  })).toBe(true)
+  await page.keyboard.press('End')
+  await expect(selected).toBeFocused()
+  await expectSelectedFits()
 })
 
 test('browser settings names device fit independently of page zoom', async ({ page }) => {
@@ -195,25 +212,11 @@ test('changing a device restores the replacement guest to the same part of the p
   })).toBeCloseTo(before, 2)
 })
 
-test('the driven tab keeps the whole badge name when there is room alongside another tab', async ({ page }) => {
+test('the driven tab keeps a compact marker and a distinct page name alongside another tab', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&frame-browser-driver=Checkout%20QA&theme=light')
+  await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&theme=light')
   await page.locator('[data-work-tool="browser"]').click()
   const panel = page.locator('[data-frame-region="right"]')
-  const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
-  const driven = strip.getByRole('tab').filter({ has: page.locator('[data-slot="chip"]') })
-  const badge = driven.locator('[data-slot="chip"]')
-  const badgeLabel = badge.getByText('Checkout QA', { exact: true })
-  const wholeBadge = () => badgeLabel.evaluate(node => node.scrollWidth <= node.clientWidth)
-  // The blank page's short title leaves room for the driver from the start.
-  await expect.poll(wholeBadge).toBe(true)
-  const seam = await page.getByRole('separator', { name: 'Resize the right panel' }).boundingBox()
-  const panelWidth = (await panel.boundingBox())!.width
-  await page.mouse.move(seam!.x + seam!.width / 2, seam!.y + seam!.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(seam!.x + seam!.width / 2 + panelWidth - 640, seam!.y + seam!.height / 2, { steps: 6 })
-  await page.mouse.up()
-  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(640)
   const address = panel.getByRole('textbox', { name: 'Address', exact: true })
   await page.route('https://example.com/**', route => route.fulfill({ body: 'Preview' }))
   await address.fill('https://example.com/preview')
@@ -221,10 +224,17 @@ test('the driven tab keeps the whole badge name when there is room alongside ano
   await panel.getByRole('button', { name: 'New tab', exact: true }).click()
   await address.fill('https://example.com/second')
   await address.press('Enter')
+  const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
+  const driven = strip.getByRole('tab', { includeHidden: true }).filter({ has: page.locator('[data-browser-driven-tab]') })
   await expect(driven).toHaveCount(1)
-  await driven.focus()
+  await expect(strip.getByRole('tab', { selected: true })).toHaveAccessibleName('2 · example.com')
+  const more = panel.getByTitle(/^More tabs \(\d+\)$/)
+  await more.click()
+  await page.getByRole('menuitem', { name: '1 · example.com', exact: true }).click()
+  await expect(driven).toHaveAttribute('aria-selected', 'true')
   await expect(strip.getByRole('tab', { selected: true })).toBeInViewport()
-  const title = driven.getByText('example.com', { exact: true })
+  const title = driven.getByText('1 · example.com', { exact: true })
+  const badge = driven.locator('[data-browser-driven-tab]')
   for (const element of [title, badge]) {
     await expect(element).toBeInViewport({ ratio: 1 })
     const box = await element.evaluate(node => {
@@ -232,9 +242,8 @@ test('the driven tab keeps the whole badge name when there is room alongside ano
       const tab = node.closest('[role="tab"]')!.getBoundingClientRect()
       return { width, insideTab: left >= tab.left && right <= tab.right }
     })
-    expect(box.width).toBeGreaterThan(32)
+    expect(box.width).toBeGreaterThan(0)
     expect(box.insideTab).toBe(true)
   }
-  await expect.poll(wholeBadge).toBe(true)
-  await expect(badge).toHaveAttribute('title', /Checkout QA drives this tab/)
+  await expect(badge).toHaveAttribute('title', /drives this tab/)
 })

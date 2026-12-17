@@ -592,6 +592,7 @@ const ChoiceRows = ({
               icon={choiceIcon(option, choice, agent)}
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
+              name={option.category === 'model' ? choice.label : undefined}
               badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default' : undefined}
               /* What a choice means is the hover's to say: a menu is a list of names. A
                  permission level is the exception (blind test round 18): "Auto" or "Accept
@@ -925,6 +926,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
         key={one.id}
         icon={<ModelMark model={`${one.id} ${one.displayName}`} agent={agent} size={14} />}
         label={one.displayName}
+        name={one.displayName}
         title="Applies to the next conversation once the list for this folder arrives."
         onSelect={() => { setEarlyPick({ where, id: one.id }); void store.setOption('model', one.id) }}
       />
@@ -944,9 +946,9 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
             drop="up"
             label={
               <>
-                {(!folded || tight) && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                {!tight && <Text role="row" truncate>{known?.name ?? 'Model'}</Text>}
-                {!folded && <Chevron />}
+                {!folded && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
+                <Text role="row" truncate><bdi>{known?.name ?? 'Model'}</bdi></Text>
+                <Chevron />
               </>
             }
             panelWidth="wide" icons="none"
@@ -979,8 +981,8 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
     return (
       <OptionTrack name="model" folded={folded} tight={tight}>
         <InToolbar refer={ref}>
-          <MissingOptionControl stale={stale} label="Model" reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={folded} tight={tight}>
-            <ModelIcon size={13} />
+          <MissingOptionControl stale={stale} label={session?.settings?.model || 'Model'} reason={all ? 'This runtime has no model setting' : NOT_REPORTED} narrow={false} tight={false}>
+            {!folded && <ModelIcon size={13} />}
           </MissingOptionControl>
         </InToolbar>
       </OptionTrack>
@@ -1032,7 +1034,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
           drop="up"
           label={
             <>
-              {(!folded || tight && stale.length === 0) && (!session && activeRoute ? (
+              {!folded && (!session && activeRoute ? (
                 <RouteIcon size={13} />
               ) : model.type === 'select' && selectedChoice(model) ? (
                 <ModelMark
@@ -1045,12 +1047,12 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
               ))}
               {stale.length > 0 && <DefaultWarning />}
               {/* The model reads as the subject, its effort as the qualifier. */}
-              {!tight && <Text role="row" truncate>{name}</Text>}
+              <Text role="row" truncate><bdi>{name}</bdi></Text>
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
               {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
                 <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>
               )}
-              {!folded && <Chevron />}
+              <Chevron />
             </>
           }
          panelWidth="wide" icons="none">

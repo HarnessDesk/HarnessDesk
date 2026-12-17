@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { splitSessionKey, type FileMatch, type GitStatus, type RuntimeId, type SessionKey } from '@harnessdesk/protocol'
-import { Button, Dialog, LeftColumnBody, LeftColumnEmpty, LeftColumnExplorerFoot, LeftColumnExplorerHead, LeftColumnRow, NavigationList, Search } from '../design'
+import { Button, Dialog, FileChangeChip, LeftColumnBody, LeftColumnEmpty, LeftColumnExplorerFoot, LeftColumnExplorerHead, LeftColumnRow, NavigationList, Search } from '../design'
 import { FileIcon, FolderIcon } from '../components/Icons'
 import { useSnapshot, useStore } from '../state/context'
 import { editorConversation, effectiveExplorerFilter } from './state'
@@ -87,9 +87,9 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
       {gitError && <LeftColumnEmpty>Changes could not be read.</LeftColumnEmpty>}
       {rows.map(row => <LeftColumnRow key={row.path} label={row.name} title={row.path}
         icon={row.kind === 'directory' ? <FolderIcon size={16} /> : <FileIcon size={16} />}
-        tree={{ depth: row.depth, expanded: row.kind === 'directory' ? state.expanded.includes(row.path) : undefined, letter: row.letter }}
+        tree={{ depth: row.depth, expanded: row.kind === 'directory' ? state.expanded.includes(row.path) : undefined }}
         selected={row.kind === 'file' && row.path === state.active}
-        trailing={row.letter ? { kind: 'mark', icon: row.letter, label: `${row.name}: ${changes.get(row.path)?.status ?? 'added'}` } : undefined}
+        badge={row.status ? <FileChangeChip status={row.status} /> : undefined}
         onClick={() => row.kind === 'directory'
           ? store.setEditorExpandedFolders(subject, state.expanded.includes(row.path) ? state.expanded.filter(path => path !== row.path) : [...state.expanded, row.path])
           : onOpen ? onOpen(row.path) : store.openEditorFile(subject, row.path)}

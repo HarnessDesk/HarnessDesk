@@ -32,7 +32,7 @@ test('the listbox adapter keeps option semantics and canonical content without B
   expect(box.querySelector('button')?.hasAttribute('class')).toBe(false)
 })
 
-test('a disabled popup row gives its icon and trailing content the disabled ink and keeps its reason secondary', () => {
+test('a disabled popup row gives its icon and trailing content the disabled ink and draws its reason no louder than its label', () => {
   const style = document.createElement('style')
   style.textContent = `
     :root {
@@ -67,13 +67,13 @@ test('a disabled popup row gives its icon and trailing content the disabled ink 
   }
 
   const disabled = ink('--hd-disabled-foreground')
-  const secondary = ink('--hd-secondary-foreground')
   expect({
     label: getComputedStyle(row.querySelector('[data-menu-label]')!).color,
     icon: getComputedStyle(row.querySelector('[data-menu-icon]')!).color,
     trailing: getComputedStyle(row.querySelector('[data-menu-trailing]')!).color,
   }).toEqual({ label: disabled, icon: disabled, trailing: disabled })
-  expect(getComputedStyle(row.querySelector('[data-menu-hint]')!).color).toBe(secondary)
+  // The reason is never louder than the label it explains.
+  expect(getComputedStyle(row.querySelector('[data-menu-hint]')!).color).toBe(disabled)
 
   box.remove()
   style.remove()

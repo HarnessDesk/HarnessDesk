@@ -10,12 +10,21 @@ const report: UsageReport = {
   credits: null, spend: null, reached: null, source: { kind: 'runtime', label: 'from the agent' },
   fetchedAt: 0, staleAfterMs: 60000, error: null,
 }
-const render = (input: UsageReport) => {
+const render = (input: UsageReport, onDetails?: () => void) => {
   const host = document.createElement('div')
-  host.innerHTML = renderToStaticMarkup(<Card report={input} info={null} now={0} onRefresh={() => {}} onStopTracking={() => {}} />)
+  host.innerHTML = renderToStaticMarkup(<Card report={input} info={null} now={0} onRefresh={() => {}} onStopTracking={() => {}} onDetails={onDetails} />)
   return host
 }
 describe('plan card windows', () => {
+  it('gives a no-quota Overview card the same surface and header slots as a metered card', () => {
+    const overview = () => {}
+    const metered = render(report, overview).querySelector('article')!
+    const unmetered = render({ ...report, plan: null, lanes: [], notReporting: true }, overview).querySelector('article')!
+    expect(unmetered.getAttribute('data-variant')).toBe(metered.getAttribute('data-variant'))
+    expect(unmetered.querySelector('[data-slot="account-head"]')?.lastElementChild?.textContent).toBe('Not reporting')
+    expect(unmetered.querySelector('[data-slot="account-foot"]')?.textContent).toContain('Details')
+  })
+
   it('shows adapter plan presentation with its raw type in the title', () => {
     const host = render({ ...report, plan: 'self_serve_business_prolite', planLabel: 'Business Pro Lite' })
     expect(host.textContent).toContain('Business Pro Lite')

@@ -7,7 +7,7 @@ import { InboxMenu } from './InboxMenu'
 import { inlineNoticeTitle } from '../primitives/Notice'
 import { NoticeHost, type BannerTone } from '../primitives/Banner'
 import { cn } from '@/lib/utils'
-import { DecisionCard } from './DecisionCard'
+import { DecisionActionGroup, DecisionCard } from './DecisionCard'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import { revealMotion } from '../ui/motion'
@@ -469,25 +469,27 @@ export const DecisionNotice = ({
   const hintId = useId()
   const lead: NoticeMessage = { id: 'decision', tone, title: message, ...(mark ? { mark } : {}) }
   const hints = choices.filter(choice => choice.disabled && choice.hint)
+  const actions = [...choices].sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary))).map(choice => (
+    <Button
+      key={choice.id}
+      size="sm"
+      variant={choice.primary ? 'default' : 'outline'}
+      type="button"
+      disabled={busy || choice.disabled}
+      title={choice.disabled ? choice.hint ?? choice.title : choice.title}
+      {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
+      onClick={() => onChoose(choice.id, remember)}
+    >
+      {choice.label}
+    </Button>
+  ))
+  const pairSecondary = actions.length === 3 && choices.some(choice => choice.primary) && !alternatives?.items.length
   return (
     <div className={styles.composerFrame}>
       <DecisionCard data-slot="decision-notice" data-surface="" data-tone={tone} role="group" aria-busy={busy || undefined}
         heading={<span data-part="notice-title">{message}</span>} mark={<Lead message={lead} />}
         choicesSlot="decision-choices" actions={<>
-          {[...choices].sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary))).map(choice => (
-            <Button
-              key={choice.id}
-              size="sm"
-              variant={choice.primary ? 'default' : 'outline'}
-              type="button"
-              disabled={busy || choice.disabled}
-              title={choice.disabled ? choice.hint ?? choice.title : choice.title}
-              {...(choice.disabled && choice.hint ? { 'aria-describedby': `${hintId}-${choice.id}` } : {})}
-              onClick={() => onChoose(choice.id, remember)}
-            >
-              {choice.label}
-            </Button>
-          ))}
+          {pairSecondary ? <>{actions[0]}<DecisionActionGroup>{actions.slice(1)}</DecisionActionGroup></> : actions}
           {alternatives && alternatives.items.length > 0 ? (
             <Button
               variant="link"

@@ -178,12 +178,14 @@ it('keeps hourly figures unknown when hourly is absent, but shows a quiet year f
   expect(container.querySelector('[data-role="metric"]')?.textContent).toBe('—')
   expect(container.textContent).toContain('No hours recorded yet')
   expect(container.querySelector('[role="group"]')).toBeNull()
+  expect(container.querySelector('[data-slot="chart-foot"]')).toBeNull()
 
   await renderSuppliedReport(groupedLedgerReport([], [CLAUDE, CODEX]))
   await act(async () => choose('By hour'))
   expect(container.querySelector('[data-role="metric"]')?.textContent).toBe('0')
   expect(container.textContent).not.toContain('No hours recorded yet')
   expect(container.querySelector('[role="group"]')).not.toBeNull()
+  expect(container.querySelector('[data-slot="chart-foot"]')).not.toBeNull()
 })
 
 it('keeps day and hour measures independently when switching views', async () => {

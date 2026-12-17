@@ -319,12 +319,11 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   await act(async () => rowFor('Review').click())
   await settle()
   expect(document.body.textContent).toContain(question)
-  // The footer points at the question rather than repeating it, and the
-  // question sits over the plan, not under its graph.
+  // Both answers belong to the question named in the footer.
   expect(document.getElementById('team-start-reason')?.textContent).toBe('Answer “One question before it starts” first.')
-  const refusal = [...document.querySelectorAll('[data-slot="banner"], [role="alert"], section, div')].find(one => one.textContent?.startsWith('One question before it starts'))!
-  const plan = document.querySelector('[aria-label="Who does what"]')
-  if (plan) expect(refusal.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const refusal = [...document.querySelectorAll('[data-slot="alert"]')].find(one => one.textContent?.startsWith('One question before it starts'))!
+  expect(refusal.contains(button('Yes, a different kind'))).toBe(true)
+  expect(refusal.contains(button('No, the same kind'))).toBe(true)
   await act(async () => button('Yes, a different kind').click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])

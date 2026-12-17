@@ -10,8 +10,8 @@ useFrameContractEvidence()
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [2200, 1440, 1100, 720]) {
     for (const section of ['general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'history', 'storage', 'archive', 'runtimes', 'models', 'hooks', 'extensions', 'permissions', 'browser']) {
-      test(`E2 Settings ${section} is reading at ${width} in ${theme}`, async ({ page }) => {
-        await measureDestination(page, `frame-wall=settings&frame-section=${section}`, 'reading', theme, width, { more: 'absent' })
+      test(`E2 Settings ${section} fits its settings column at ${width} in ${theme}`, async ({ page }) => {
+        await measureDestination(page, `frame-wall=settings&frame-section=${section}`, 'settings', theme, width, { more: 'absent' })
         await expect(page.locator('[data-slot="app-window"]:visible')).toHaveCount(0)
         await expect(page.locator('[data-left-column]:visible')).toHaveCount(width < 1000 ? 0 : 1)
       })

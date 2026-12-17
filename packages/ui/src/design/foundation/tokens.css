@@ -538,6 +538,7 @@ body {
      the bar shares one x. */
   --hd-bar-ink: calc(var(--hd-rail-inset) + var(--hd-nav-inset) + var(--hd-border-width));
   --hd-column: 736px;
+  --hd-page-settings: 784px;
   /* The tallest the notices over a composer stand: past it they scroll inside
      themselves, so a long card (an away digest) never pushes its own title and
      dismiss above the page while the composer holds the bottom. */
@@ -557,6 +558,7 @@ body {
      search, agents with meters) at most 340 — long names wrap rather than
      widen it. The seat menu's account rows and usage line fit at 340. */
   --hd-menu-min: 200px;
+  --hd-submenu-max-height: 60dvh;
   --hd-popover-width-wide: 340px; /* desk: 320 → 340, the app frame's wide menu */
   /* A menu row's corner runs parallel to the menu's: the surface's radius
      less the 6px it is padded by. */
@@ -628,8 +630,8 @@ body {
   --hd-composer-track-more-tight: var(--hd-target-min);
   --hd-composer-track-context: 32px;
   --hd-composer-track-model: 176px; /* desk: 160 → 176, the model keeps one place for its usual names */
-  --hd-composer-track-model-folded: 48px;
-  --hd-composer-track-model-tight: var(--hd-target-min);
+  --hd-composer-track-model-folded: 64px; /* desk: retain room for the model name and chevron after the mark and effort fold */
+  --hd-composer-track-model-tight: 56px; /* desk: keep a truncated name and chevron at the smallest composer width */
   --hd-composer-track-send: 32px;
   --hd-composer-send-size: 30px;
   --hd-composer-slots-preview-narrow: 560px;
@@ -821,9 +823,9 @@ body {
   --hd-skeleton: var(--hdp-alias-bg-skeleton);
   --hd-placeholder-foreground: var(--hdp-alias-label-quaternary, var(--hd-muted-foreground));
 
-  /* A disabled popup row gets one quiet label ink. The palette's caption tier
-     is raised toward primary just enough to stay near 3:1 on a light surface. */
-  --hd-disabled-foreground: color-mix(in srgb, var(--hdp-alias-label-caption) 80%, var(--hd-foreground));
+  /* Refused labels and their explanations share a quiet ink that still reaches
+     4.5:1 on the menu surface. */
+  --hd-disabled-foreground: color-mix(in srgb, var(--hdp-alias-label-caption) 60%, var(--hd-foreground)); /* desk: keep refusal text at 4.5:1 against the light popup */
 
   /* Secondary text: present, readable, not the point of the sentence. */
   --hd-secondary-foreground: var(--hdp-static-grey-800); /* Secondary ink sits one tier under the foreground. */
@@ -1428,7 +1430,7 @@ body[data-hd-dark-theme] {
   --hd-secondary-foreground: var(--hdp-alias-label-secondary);
   --hd-tertiary-foreground: var(--hdp-alias-label-tertiary);
   /* The dark caption tier already measures near 3:1 on a popup surface. */
-  --hd-disabled-foreground: var(--hdp-alias-label-caption);
+  --hd-disabled-foreground: color-mix(in srgb, var(--hdp-alias-label-caption) 74%, var(--hd-foreground)); /* desk: keep refusal text at 4.5:1 against the dark popup */
   --hd-sidebar-hover: color-mix(in srgb, var(--hd-foreground) 6%, transparent); /* desk: palette hover → 6% ink, keeps hover quieter than selection */
   --hd-left-selected: color-mix(in srgb, var(--hd-foreground) 18%, transparent); /* desk: 12% → 18% ink, distinguishes the current row */
   --hd-sidebar-selected: var(--hd-left-selected); /* desk: follows the left column's current row */

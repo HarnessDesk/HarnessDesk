@@ -309,9 +309,11 @@ it('reads Team names and range-scoped Run counts without showing the Goal brief'
  const loadTeamRunsBatch=vi.fn(async (teams: readonly string[])=>({loaded:new Set(teams),unavailable:new Set<string>()}))
  const store={subscribe:()=>()=>{},getSnapshot:()=>snapshot,loadGoals:vi.fn(async()=>{}),loadTeamRunsBatch} as unknown as AppStore
  await act(async()=>{root.render(<StoreProvider store={store}><InsightUsage root="/repo" runtime={null} view="goal" onGoal={()=>{}} report={{...base,goals:[goal]}} /></StoreProvider>);await Promise.resolve();await Promise.resolve()})
- const row=container.querySelector('tbody tr')!
+ const row=container.querySelector<HTMLTableRowElement>('tbody tr')!
  expect(row.textContent).toContain('Storefront')
- expect(row.textContent).toContain('Team Storefront · Build flow · branch feature/storefront')
+ expect(row.textContent).toContain('Build flow · branch feature/storefront')
+ expect(row.cells[0]?.textContent?.match(/Storefront/g)).toHaveLength(1)
+ expect(row.cells[0]?.querySelector('[title="Storefront"]')).not.toBeNull()
  expect(row.textContent).not.toContain('A very long instruction')
  expect(row.children[1]?.textContent).toBe('1')
 })
@@ -390,7 +392,7 @@ it('states Historical Seats once beneath the table and omits a restated footer r
  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
  await act(async () => root.render(<StoreProvider store={store}><InsightUsage root="/repo" runtime={null} view="goal" onGoal={() => {}} report={shown} /></StoreProvider>))
  expect(container.querySelector('tbody')?.textContent).not.toContain('Historical Seats')
- expect([...container.querySelectorAll('[data-slot="note"]')].filter(n => n.textContent === 'Historical Seats')).toHaveLength(1)
+ expect([...container.querySelectorAll('[data-slot="note"]')].filter(n => n.textContent === 'Usage is attributed using historical Seat records.')).toHaveLength(1)
  expect(container.querySelector('tfoot td')?.textContent).toBe('Not attributed to a Team')
 })
 

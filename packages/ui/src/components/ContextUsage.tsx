@@ -11,6 +11,7 @@ import { hostLimits, retainedLimits, formatReset } from '../lib/limits'
 import { formatResetCountdown } from '../lib/usage'
 import { useActiveSession, useRuntime, useSnapshot, useStore } from '../state/context'
 import { useNarrowToolbar } from './ComposerControls'
+import { UsageIcon } from './Icons'
 import { Button, ComposerTrack, InfoCard, ProgressRing, type InfoFact, type Tone } from '../design'
 
 /**
@@ -51,7 +52,7 @@ export const ContextUsage = () => {
     title="Usage"
     data-info-source="context"
   >
-    <Ring fill={fill} size={folded ? 12 : 16} label={ringLabel} />
+    {folded ? <UsageIcon size={14} /> : <Ring fill={fill} size={16} label={ringLabel} />}
   </Button>
   if (!view) return <ComposerTrack name="context" folded={folded} tight={tight}>
     <span ref={ref} style={{ display: 'contents' }}>

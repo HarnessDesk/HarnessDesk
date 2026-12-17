@@ -235,7 +235,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 720])
     await page.getByRole('menuitemradio', { name: /Terminal/ }).click()
     const row = page.locator('[data-terminal-shell-tabs]')
     await expect(row).toBeVisible()
-    await page.getByRole('button', { name: 'Close terminal', exact: true }).hover()
+    await row.getByRole('button', { name: 'New shell', exact: true }).hover()
 
     const measurements = await row.evaluate(element => {
       const bounds = (node: Element) => {
@@ -246,8 +246,8 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 720])
       const bottomRule = Number.parseFloat(getComputedStyle(element).borderBottomWidth)
       const controls = [...element.querySelectorAll<HTMLButtonElement>('[data-terminal-shell-actions] button')].map(bounds)
       const allButtons = [...element.querySelectorAll<HTMLButtonElement>('button')].map(bounds)
-      const close = element.querySelector<HTMLButtonElement>('[aria-label="Close terminal"]')
-      return { row: rowBox, bottomRule, controls, buttons: allButtons, rightInset: close ? rowBox.right - bounds(close).right : null }
+      const add = element.querySelector<HTMLButtonElement>('[aria-label="New shell"]')
+      return { row: rowBox, bottomRule, controls, buttons: allButtons, rightInset: add ? rowBox.right - bounds(add).right : null }
     })
     expect(measurements.row.height).toBe(FRAME.bar.height)
     expect(measurements.rightInset).toBe(FRAME.bar.pad)

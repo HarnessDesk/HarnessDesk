@@ -220,7 +220,7 @@ const MarkdownDiagram = ({ source, dark, holdCode, onCopyError }: {
               }} />
             </Button>
           </div>
-          : (failed || shownView === 'code' || near || !result) && <pre><code>{source}</code></pre>}
+          : (failed || shownView === 'code' || near || !result) && <pre data-scroll-affordance=""><code>{source}</code></pre>}
         {held && failure}
       </div>
       {larger && drawing && <Lightbox images={[{ url, name: alt }]} index={0} onClose={() => setLarger(false)} />}
@@ -261,6 +261,7 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
       }
     }
     if (!pre) continue
+    pre.dataset.scrollAffordance = ''
 
     const plate = document.createElement('div')
     plate.className = language?.toLowerCase() === 'mermaid'

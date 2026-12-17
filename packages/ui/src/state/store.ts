@@ -315,6 +315,7 @@ import {
   sidebarPlacement,
   activate as activateIn,
   activeTerminal,
+  closeEmptyTerminalFrame,
   areaOfMount,
   dockViews,
   resizeDockSplit as resizeDockSplitIn,
@@ -334,6 +335,7 @@ import {
   replaceView as replaceViewIn,
   resizeDock as resizeDockIn,
   rightPanelDrawn,
+  tuckTerminalOnResize,
   settle as settleWorkbench,
   terminals as terminalsIn,
   toggleDock as toggleDockIn,
@@ -7878,12 +7880,7 @@ export class AppStore {
     if (found) this.#release(found.view)
     let next = undockIn(mounted, id)
     if (found?.view.kind === 'browser') next = this.#withoutEmptyBrowserIntent(mounted, next, id)
-    const owner = mounted.toolOwners[id]
-    const intent = owner ? next.frameTools[owner] : undefined
-    if (found?.view.kind === 'terminal' && owner && intent?.tool === 'terminal'
-      && !dockViews(next.bottom).some(one => one.view.kind === 'terminal' && next.toolOwners[one.id] === owner)) {
-      next = { ...next, frameTools: { ...next.frameTools, [owner]: { ...intent, open: false, expanded: false } } }
-    }
+    if (found?.view.kind === 'terminal') next = closeEmptyTerminalFrame(next, mounted.toolOwners[id])
     this.#setWorkbench(next)
   }
 
@@ -11810,25 +11807,12 @@ export class AppStore {
    * widening one gives back the column as it was left.
    */
   setWindowWidth(width: number): void { this.setWindowSize(width, this.#snapshot.windowHeight) }
-  #windowTextSize = this.#snapshot.textSize
   setWindowSize(width: number, height: number): void {
-    const { windowWidth, windowHeight, textSize, workbench } = this.#snapshot
-    const previousSize = this.#windowTextSize
-    this.#windowTextSize = textSize
+    const { windowWidth, windowHeight, workbench, adjacentSession } = this.#snapshot
     if (width === windowWidth && height === windowHeight) return
-    const destination = workbench.navigation.current
-    // Native zoom changes the reported CSS dimensions without resizing the window.
-    const zoomedInSettings = destination.kind === 'settings' && previousSize !== textSize &&
-      Math.abs(width * textSize - windowWidth * previousSize) <= 2 &&
-      Math.abs(height * textSize - windowHeight * previousSize) <= 2
-    const narrowWindow = sidebarCannotHaveColumn(workbench, width)
-    if (zoomedInSettings && narrowWindow !== this.#snapshot.narrowWindow) {
-      const visible = sidebarPlacement(this.#snapshot) !== 'away'
-      this.#patch({ windowWidth: width, windowHeight: height, narrowWindow,
-        ...(narrowWindow ? { sidebarFloating: visible } : { sidebarCollapsed: !visible, sidebarFloating: false }) })
-      return
-    }
-    this.#patch({ windowWidth: width, windowHeight: height })
+    const next = adjacentSession ? workbench : tuckTerminalOnResize(workbench, windowWidth, width)
+    this.#patch({ windowWidth: width, windowHeight: height, ...(next !== workbench ? { workbench: next } : {}) })
+    if (next !== workbench) this.#keepWorkbench(this.#snapshot.workbench)
   }
   /**
    * The window's width, known before the first frame. Learned after the first

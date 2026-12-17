@@ -38,7 +38,7 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
-test('sidebar navigation names stay regular and truncate at their trailing edge', async ({ page }) => {
+test('sidebar conversation names stay regular and keep their trailing words', async ({ page }) => {
   await page.goto('/preview.html')
   await page.locator('[data-frame-id="sidebar-column"]').getByRole('button', { name: 'Show more', exact: true }).first().click()
 
@@ -47,19 +47,24 @@ test('sidebar navigation names stay regular and truncate at their trailing edge'
   }).first()
   await expect(title).toBeVisible()
 
-  const style = await title.evaluate((node) => {
-    const text = [...node.querySelectorAll<HTMLElement>('*')].filter((child) => child.textContent?.trim() === 'Pin the flaky inventory test after reconciling every retry branch').at(-1)
-    if (!text) throw new Error('session label text missing')
-    const computed = getComputedStyle(text)
+  const style = await title.locator('bdi').evaluate((text) => {
+    const clippingBox = text.parentElement!
+    const bounds = clippingBox.getBoundingClientRect()
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const ink = range.getBoundingClientRect()
+    const computed = getComputedStyle(clippingBox)
     return {
       weight: computed.fontWeight,
       mask: computed.maskImage,
       overflow: computed.textOverflow,
-      clipped: text.scrollWidth > text.clientWidth,
+      clippedStart: ink.left < bounds.left,
+      keepsEnd: Math.abs(ink.right - bounds.right) <= 1,
     }
   })
   expect(style.weight).toBe('400')
-  expect(style.clipped).toBe(true)
+  expect(style.clippedStart).toBe(true)
+  expect(style.keepsEnd).toBe(true)
   expect(style.mask).not.toContain('linear-gradient')
   expect(style.overflow).toBe('ellipsis')
 })

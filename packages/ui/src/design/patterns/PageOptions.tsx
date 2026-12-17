@@ -13,6 +13,9 @@ export interface PageOption {
   readonly items: readonly { readonly value: string; readonly label: string; readonly count?: number; readonly disabled?: string | false; readonly title?: string }[]
   readonly change: (value: string) => void
   readonly mode?: 'select' | 'menu'
+  readonly disabled?: boolean
+  /** Align the choice with other controls in a settings card. */
+  readonly width?: 'settings'
   /** Keep the selected section's size visible beside its label. */
   readonly showCount?: boolean
 }
@@ -57,13 +60,13 @@ export const PageOptions = ({ title, choices = [], search, read, action, actionL
   {items.map(choice => {
     const current = choice.items.find(item => item.value === choice.value)
     return (choice.mode ?? mode) === 'menu'
-    ? <Popover key={choice.id} title={choice.label} icons="none" label={<><span className={styles.current}>{current?.label ?? choice.value}</span>{choice.showCount && current?.count !== undefined && <Text role="meta">{current.count}</Text>}<CaretIcon /></>}
-        triggerVariant={{ variant: 'outline', size: 'wrap' }}>{close => <Menu close={close}>
+    ? <Popover key={choice.id} title={choice.label} icons="none" disabled={choice.disabled} label={<><span className={styles.current}>{current?.label ?? choice.value}</span>{choice.showCount && current?.count !== undefined && <Text role="meta">{current.count}</Text>}<CaretIcon size={13} /></>}
+        triggerVariant={{ variant: 'outline', size: 'wrap', className: choice.width === 'settings' ? styles.settingsChoice : undefined }}>{close => <Menu close={close}>
         {choice.items.map(item => <MenuItem key={item.value} label={item.label} value={item.count}
           title={item.title} selected={item.value === choice.value} disabled={item.disabled}
           onSelect={() => { choice.change(item.value); close() }} />)}
       </Menu>}</Popover>
-    : <NativeSelect key={choice.id} aria-label={choice.label} value={choice.value}
+    : <NativeSelect key={choice.id} aria-label={choice.label} value={choice.value} disabled={choice.disabled} width={choice.width}
         onChange={event => choice.change(event.target.value)}>
         {choice.items.map(item => <option key={item.value} value={item.value} disabled={Boolean(item.disabled)}>
           {item.label}{item.count === undefined ? '' : ` · ${item.count}`}

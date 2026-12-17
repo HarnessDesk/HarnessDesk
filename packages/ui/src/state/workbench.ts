@@ -128,7 +128,7 @@ export const VIEW_DRAG_TYPE = 'application/x-harnessdesk-view'
  */
 const LIMITS = {
   sidebar: { min: FRAME.sidebar.min, max: FRAME.sidebar.max, start: FRAME.sidebar.width },
-  right: { min: FRAME.rightPanel.min, max: FRAME.rightPanel.max, start: FRAME.rightPanel.width },
+  right: { min: FRAME.rightPanel.min, max: Number.POSITIVE_INFINITY, start: FRAME.rightPanel.width },
   bottom: { min: FRAME.bottomPanel.min, max: Number.POSITIVE_INFINITY, start: FRAME.bottomPanel.height },
 } satisfies Record<DockId, { min: number; max: number; start: number }>
 
@@ -924,6 +924,14 @@ export const mountOfTerminal = (workbench: Workbench, terminalId: string): Mount
     (entry) => isTerminal(entry.view) && entry.view.terminalId === terminalId,
   )?.id ?? null
 
+/** After a shell closes, tuck its owner's terminal frame if it has no shells left. */
+export const closeEmptyTerminalFrame = (workbench: Workbench, owner: string | undefined): Workbench => {
+  if (!owner) return workbench
+  const intent = workbench.frameTools[owner]
+  if (intent?.tool !== 'terminal' || dockViews(workbench.bottom).some(entry => isTerminal(entry.view) && workbench.toolOwners[entry.id] === owner)) return workbench
+  return { ...workbench, frameTools: { ...workbench.frameTools, [owner]: { ...intent, open: false, expanded: false } } }
+}
+
 // -------------------------------------------------------------- inspectors
 
 /**
@@ -1079,15 +1087,33 @@ export const sidebarCannotHaveColumn = (_workbench: Workbench, windowWidth: numb
 export const rightPanelOverlays = (workbench: Workbench, windowWidth: number): boolean =>
   windowWidth < FRAME.fold.panelFloats && rightPanelDrawn(workbench)
 
+/** A docked terminal stays available without taking over the work on resize. */
+export const tuckTerminalOnResize = (workbench: Workbench, before: number, width: number): Workbench => {
+  const subject = fixedSubject(workbench.main)
+  const intent = subject === null ? undefined : workbench.frameTools[subject]
+  if (subject === null || intent?.tool !== 'terminal' || intent.expanded || zoomedArea(workbench, 'right') || intent.tabs?.length === 0 ||
+      rightPanelOverlays(workbench, before) || !rightPanelOverlays(workbench, width)) return workbench
+  return {
+    ...workbench,
+    right: { ...workbench.right, collapsed: true },
+    frameTools: { ...workbench.frameTools, [subject]: { ...intent, open: false } },
+  }
+}
+
 /** The reading floor yields only enough to keep the tool's minimum usable. */
 const frameReadingFloor = (windowWidth: number, standingSidebar = 0, seam = 1): number =>
   Math.min(FRAME.main.min, Math.max(0, windowWidth - standingSidebar - FRAME.rightPanel.min - 2 * seam))
+/** The widest split pane leaves a reading column, unless the tool needs its minimum. */
+export const maxStandingRightWidth = (windowWidth: number, standingSidebar: number): number => {
+  const available = windowWidth - standingSidebar
+  return Math.max(0, Math.min(available - frameReadingFloor(windowWidth, standingSidebar, SEAM) - 2 * SEAM, available - FRAME.page.canvasGutter))
+}
+
 /** Requested preferences survive viewport changes; only drawing is clamped. */
 export const effectiveRightWidth = (workbench: Workbench, windowWidth: number, standingSidebar: number): number => {
   if (!rightPanelDrawn(workbench)) return 0
   if (rightPanelOverlays(workbench, windowWidth)) return Math.max(0, windowWidth - standingSidebar)
-  const max = Math.max(0, windowWidth - standingSidebar - frameReadingFloor(windowWidth, standingSidebar, SEAM) - 2 * SEAM)
-  return Math.max(0, Math.min(workbench.right.size, FRAME.rightPanel.max, max, Math.max(0, windowWidth - standingSidebar - FRAME.page.canvasGutter)))
+  return Math.min(workbench.right.size, maxStandingRightWidth(windowWidth, standingSidebar))
 }
 export const effectiveBottomHeight = (workbench: Workbench, windowHeight: number): number =>
   windowHeight < FRAME.bottomPanel.min * 2 || workbench.bottom.collapsed || terminals(workbench).length === 0 || !areaVisible(workbench, 'bottom')

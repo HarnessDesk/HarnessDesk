@@ -20,7 +20,7 @@ import { ConflictView } from './ConflictView'
 import { Agents, hasSessionAgents } from './Agents'
 import { SeatRecordBlock } from './SeatRecordBlock'
 import { FileIcon, ReviewIcon } from './Icons'
-import { Button, Chip, ConfirmDialog, Dialog, DisclosureChevron, InlineParts, ListRowDetail, Note, Row, Rows, Text, Textarea, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Tabs, TabsList, TabsTrigger } from '../design'
+import { Button, Chip, ConfirmDialog, Dialog, DisclosureChevron, FileChangeChip, InlineParts, ListRowDetail, Note, Row, Rows, Text, Textarea, ToolBodyControls, ToolBodySections, ToolFooterSuppressed, ToolSection, Tabs, TabsList, TabsTrigger } from '../design'
 import {
   Counts,
   GroupLine,
@@ -71,15 +71,6 @@ const dirname = (path: string): string => {
   return cut > 0 ? path.slice(0, cut) : ''
 }
 
-const STATUS_WORD: Record<string, string> = {
-  modified: 'modified',
-  added: 'added',
-  deleted: 'deleted',
-  renamed: 'renamed',
-  untracked: 'new',
-  conflicted: 'conflicted',
-}
-
 /**
  * A file row's face, on one line: its folder in secondary ink before the
  * name, and what happened to it as a chip beside the name (rule 9: a state
@@ -90,11 +81,10 @@ const STATUS_WORD: Record<string, string> = {
  */
 const fileFace = (path: string, status: string, origin?: string): { title: string; prefix?: string; chip: ReactNode; sub?: string } => {
   const dir = dirname(path)
-  const word = STATUS_WORD[status] ?? status
   return {
     title: basename(path),
     ...(dir !== '' ? { prefix: `${dir}/` } : {}),
-    chip: <Chip size="sm" tone={status === 'conflicted' ? 'danger' : 'neutral'} title={status === 'untracked' ? 'A new file git does not track yet' : undefined}>{word}</Chip>,
+    chip: <FileChangeChip status={status} />,
     ...(origin ? { sub: `renamed from ${origin}` } : {}),
   }
 }

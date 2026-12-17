@@ -68,9 +68,19 @@ for (const theme of ['light', 'dark']) {
         }
         if (scene.startsWith('library')) {
           await expect(page.getByText('_hd', { exact: true })).toHaveCount(0)
-          const code = scene === 'library-matrix' ? '[data-slot="library-matrix"] code'
-            : scene === 'library-page' ? '[data-slot="skill-page"] code' : '[data-skill-description] code'
-          await expect(page.locator(code).filter({ hasText: /^src\/$/ }).first()).toHaveText('src/')
+          if (scene === 'library-page') {
+            await expect(page.locator('[data-slot="skill-page"] code').filter({ hasText: /^src\/$/ }).first()).toHaveText('src/')
+          } else if (scene === 'library-matrix') {
+            const comparison = page.locator('[data-slot="library-matrix"]')
+            const skill = comparison.getByRole('button', { name: 'code-review', exact: true })
+            await expect(skill).toHaveAttribute('title', /src\//)
+            await expect(skill).not.toHaveAttribute('title', /\x60/)
+          } else {
+            const card = page.locator('[data-skill-open="code-review"]:visible').first()
+            const description = card.locator('[data-skill-description]')
+            await expect(description).toContainText('src/')
+            await expect(description).not.toContainText('\x60')
+          }
         }
       })
     }

@@ -13,7 +13,7 @@ import { toggleWorkRail as toggleWorkRailIn, togglePageRail as togglePageRailIn,
 import { browserView, drivenBrowserTab, findPane, show as showPane, type PaneView } from '../state/layout'
 import { BrowserTileRegistry, type BrowserTileMount } from '../lib/browser-tiles'
 import { addBrowserTab, patchBrowserTab, type BrowserView } from '../state/layout'
-import { replaceView, viewAt } from '../state/workbench'
+import { closeEmptyTerminalFrame, mountOfTerminal, replaceView, tuckTerminalOnResize, viewAt } from '../state/workbench'
 import { destinationOf, stepDestination, visitDestination } from '../state/destinations'
 import type { ReactNode } from 'react'
 
@@ -1408,8 +1408,10 @@ class PreviewStore {
      that stands for a narrow window states the width rather than a flag. */
   setWindowWidth(width: number): void { this.setWindowSize(width, this.#snapshot.windowHeight) }
   setWindowSize(width: number, height: number): void {
-    if (width === this.#snapshot.windowWidth && height === this.#snapshot.windowHeight) return
-    this.patch({ windowWidth: width, windowHeight: height })
+    const { windowWidth, windowHeight, workbench, adjacentSession } = this.#snapshot
+    if (width === windowWidth && height === windowHeight) return
+    const next = adjacentSession ? workbench : tuckTerminalOnResize(workbench, windowWidth, width)
+    this.patch({ windowWidth: width, windowHeight: height, ...(next !== workbench ? { workbench: next } : {}) })
   }
 
   /* Closing a turn-files card, with the function the app's store runs. */
@@ -1614,6 +1616,11 @@ class PreviewStore {
     const entry = dockViews(next.bottom).find(one => one.view.kind === 'terminal' && !before.toolOwners[one.id])
     this.#workbench({ ...next, toolOwners: entry && subject ? { ...next.toolOwners, [entry.id]: subject } : next.toolOwners })
     this.chooseWorkTool('terminal')
+  }
+  closeTerminal(terminalId: string): void {
+    const before = this.#snapshot.workbench
+    const mount = mountOfTerminal(before, terminalId)
+    if (mount) this.#workbench(closeEmptyTerminalFrame(undock(before, mount), before.toolOwners[mount]))
   }
   closeTerminalDock(subject?: string): void {
     let workbench = this.#snapshot.workbench
@@ -2551,6 +2558,9 @@ class PreviewStore {
       }
       if (method === 'terminal/attach') {
         const query = new URLSearchParams(location.search)
+        if (query.get('frame-terminal-ended') === '1' && (params as { terminalId: string }).terminalId === 'frame-pty') {
+          throw new Error('This terminal ended when HarnessDesk restarted, or was closed.')
+        }
         const command = query.get('frame-setup-command') === '1' ? this.#projectCommands.setup : query.has('frame-run-command') ? this.#projectCommands.run : null
         return command ? { ...terminalAttach(), scrollback: btoa(`$ ${command}\r\n${query.get('frame-setup-command') === '1' ? 'Installing project dependencies...' : 'Local: http://localhost:5733/'}\r\n`) } : terminalAttach()
       }

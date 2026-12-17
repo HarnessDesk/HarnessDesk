@@ -304,18 +304,19 @@ it('opens from its roster row, names its file, and opens or reveals it', () => {
   expect(onLeave).toHaveBeenCalled()
 })
 
-it('keeps the title row to starting and returning, with configuration and identity in the next toolbar', async () => {
+it('places Back before the title, with the start action in the title row', async () => {
   mount({ focus: 'code-reviewer' })
   await settle()
   const options = container.querySelector('[data-slot="page-options"]')!
   expect([...options.querySelectorAll('button')].map(button => button.textContent)).toEqual([
-    'Start a conversation as Code reviewer', 'Back to Agents',
+    'Start a conversation as Code reviewer',
   ])
+  expect(options.previousElementSibling?.textContent).toBe('Back to Agents')
   const configuration = options.nextElementSibling!
   expect(configuration.getAttribute('data-slot')).toBe('toolbar')
   expect(configuration.textContent).toContain('Choose runtime…')
-  expect(configuration.querySelector('[data-shape="face"]')).not.toBeNull()
-  expect(configuration.textContent).toContain('Edit')
+  expect(configuration.querySelector('[data-shape="face"], [data-slot="chip"]')).toBeNull()
+  expect(summaryItem('Ceiling')?.textContent).toContain('Edit')
 })
 
 it('names a project Agent’s File relative to the project, since the header already says which one, with the full path on hover', () => {

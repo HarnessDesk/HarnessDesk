@@ -133,8 +133,8 @@
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
 --hd-composer-track-model = 176px
---hd-composer-track-model-folded = 48px
---hd-composer-track-model-tight = 24px
+--hd-composer-track-model-folded = 64px
+--hd-composer-track-model-tight = 56px
 --hd-composer-track-more = 80px
 --hd-composer-track-more-folded = 48px
 --hd-composer-track-more-tight = 24px
@@ -161,7 +161,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))
+--hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s
@@ -257,6 +257,7 @@
 --hd-notice-bar = 3px
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -363,6 +364,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -759,8 +761,8 @@
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
 --hd-composer-track-model = 176px
---hd-composer-track-model-folded = 48px
---hd-composer-track-model-tight = 24px
+--hd-composer-track-model-folded = 64px
+--hd-composer-track-model-tight = 56px
 --hd-composer-track-more = 80px
 --hd-composer-track-more-folded = 48px
 --hd-composer-track-more-tight = 24px
@@ -787,7 +789,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = rgb(107, 107, 107)
+--hd-disabled-foreground = color-mix(in srgb, rgb(107, 107, 107) 74%, rgb(231, 231, 231))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s
@@ -883,6 +885,7 @@
 --hd-notice-bar = 3px
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -989,6 +992,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -1386,8 +1390,8 @@
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
 --hd-composer-track-model = 176px
---hd-composer-track-model-folded = 48px
---hd-composer-track-model-tight = 24px
+--hd-composer-track-model-folded = 64px
+--hd-composer-track-model-tight = 56px
 --hd-composer-track-more = 80px
 --hd-composer-track-more-folded = 48px
 --hd-composer-track-more-tight = 24px
@@ -1414,7 +1418,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))
+--hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s
@@ -1512,6 +1516,7 @@
 --hd-page-aside = 320px
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -1620,6 +1625,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -2017,8 +2023,8 @@
 --hd-composer-track-mode-tight = 24px
 --hd-composer-track-mode-wide = 68px
 --hd-composer-track-model = 176px
---hd-composer-track-model-folded = 48px
---hd-composer-track-model-tight = 24px
+--hd-composer-track-model-folded = 64px
+--hd-composer-track-model-tight = 56px
 --hd-composer-track-more = 80px
 --hd-composer-track-more-folded = 48px
 --hd-composer-track-more-tight = 24px
@@ -2045,7 +2051,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = rgb(107, 107, 107)
+--hd-disabled-foreground = color-mix(in srgb, rgb(107, 107, 107) 74%, rgb(231, 231, 231))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s
@@ -2143,6 +2149,7 @@
 --hd-page-aside = 320px
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -2251,6 +2258,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)

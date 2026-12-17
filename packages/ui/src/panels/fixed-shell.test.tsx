@@ -782,14 +782,14 @@ it('B7 actual session removal retains the admitted Browser node, original owner 
   expect(container.querySelector('[data-slot="tool-pane"]')).toBeNull()
 })
 
-it('the terminal shell close action leaves another subject’s hidden terminal retained', async () => {
+it('closing the last shell tab leaves another subject’s hidden terminal retained', async () => {
   const store = mountWork(true), runtime = splitSessionKey(PREVIEW_SESSION_KEY).runtime
   act(() => store.showViewIn('bottom', { kind: 'terminal', terminalId: 'subject-a-pty', runtime, cwd: '/repo/a' }))
   const original = dockViews(store.getSnapshot().workbench.bottom)[0]!
   await act(async () => store.openTeamRoom('terminal-b'))
   act(() => store.showViewIn('bottom', { kind: 'terminal', terminalId: 'subject-b-pty', runtime, cwd: '/repo/b' }))
   const subject = store.workSubject()!
-  await act(async () => button('Close terminal')!.click())
+  await act(async () => button('Close b')!.click())
   expect(dockViews(store.getSnapshot().workbench.bottom)).toEqual([original])
   expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(false)
 })

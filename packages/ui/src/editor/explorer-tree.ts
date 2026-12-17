@@ -7,14 +7,13 @@ export interface ExplorerEntry {
   readonly path: string
   readonly kind: 'file' | 'directory'
 }
-export type ExplorerLetter = 'M' | 'A' | 'D' | 'R' | '!'
 export interface ExplorerChange {
   readonly kind: 'file' | 'directory'
   readonly status: GitFileStatus['status']
 }
 export interface ExplorerTreeRow extends ExplorerEntry {
   readonly depth: number
-  readonly letter: ExplorerLetter | null
+  readonly status: GitFileStatus['status'] | null
 }
 /** Browser-side lexical normalization matches the host's absolute tab identities. */
 export const explorerPath = (root: string, path: string): string | null => {
@@ -29,14 +28,11 @@ export const explorerPath = (root: string, path: string): string | null => {
   const base = root.replace(/\/+$/, '') || '/'
   return normalized === base || normalized.startsWith(base === '/' ? '/' : `${base}/`) ? normalized : null
 }
-const letterOf = (status: GitFileStatus['status']): ExplorerLetter => ({
-  modified: 'M', added: 'A', deleted: 'D', renamed: 'R', untracked: 'A', conflicted: '!',
-} as const)[status]
 /**
  * Every changed path under `root`, keyed by its absolute path. `committed` are
  * the files the conversation committed on its branch since it started, named
  * as git names them: a worktree whose agent committed its edit is changed,
- * not "Changed 0". A file still changing in the tree keeps the tree's letter.
+ * not "Changed 0". A file still changing in the tree keeps the working tree status.
  */
 export const explorerChanges = (
   root: string,
@@ -96,7 +92,7 @@ export const explorerRows = (
       // Aggregate tracked-directory changes admit descendants, but do not describe their status.
       // A collapsed untracked directory is the exception: its unnamed descendants are untracked.
       const status = change?.status ?? (untracked ? 'untracked' : null)
-      rows.push({ ...entry, depth, letter: entry.kind === 'file' && status ? letterOf(status) : null })
+      rows.push({ ...entry, depth, status: entry.kind === 'file' ? status : null })
       if (entry.kind === 'directory' && expanded.includes(entry.path)) {
         walk(entry.path, depth + 1, changedDirectory || Boolean(change), change ? change.status === 'untracked' : untracked)
       }

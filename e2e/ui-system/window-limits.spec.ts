@@ -83,7 +83,7 @@ test('the narrow pane replaces main within the window and returns to Chat', asyn
     await expect(shell(page)).toHaveAttribute('data-left-floats', 'true')
     await insideWindow(rightPanel(page), width, 'floating right tool')
     expect(await main(page).evaluate(node => node.closest('[inert]') !== null)).toBe(true)
-    await page.getByRole('button', { name: 'Return to main', exact: true }).click()
+    await page.getByRole('button', { name: /^Back to (conversation|work)$/ }).click()
     await expect(page.locator('[data-slot="work-tools"]')).toBeHidden()
     await widthRestsAt(main(page), width, 'conversation retains the window')
     const show = page.getByRole('button', { name: 'Show sidebar', exact: true })
@@ -103,7 +103,7 @@ test('the narrow pane replaces main within the window and returns to Chat', asyn
 test('sidebar stands at exactly 1000 and floats at 999 independently of requested right width', async ({ page }) => {
   await open(page)
   await dragSeamTo(page, 0)
-  await widthRestsAt(rightPanel(page), FRAME.rightPanel.max, 'requested maximum')
+  await widthRestsAt(rightPanel(page), 1440 - MIN_READING - 2 * SEAM, 'requested maximum')
   await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
   await page.setViewportSize({ width: 1000, height: 900 })
   await expect(shell(page)).toHaveAttribute('data-left-floats', 'false')
@@ -114,7 +114,7 @@ test('sidebar stands at exactly 1000 and floats at 999 independently of requeste
   await expect(page.getByRole('dialog', { name: 'Sidebar' })).toHaveCount(0)
   await expect(main(page)).toBeHidden()
   await widthRestsAt(rightPanel(page), 999, 'pane replaces main at the narrow boundary')
-  await page.getByRole('button', { name: 'Return to main', exact: true }).click()
+  await page.getByRole('button', { name: /^Back to (conversation|work)$/ }).click()
   // Under FRAME.fold.railFloats the card rail floats over the thread however much room is left (#2353).
   await expect(shell(page)).toHaveAttribute('data-rail-floats', 'true')
   await widthRestsAt(main(page), 999, 'under the rail line the card rail floats and the thread keeps the width')
@@ -130,7 +130,7 @@ test('sidebar stands at exactly 1000 and floats at 999 independently of requeste
 test('right keeps its column above 1000 and restores requested width after passive clamping', async ({ page }) => {
   await open(page)
   await dragSeamTo(page, 0)
-  await widthRestsAt(rightPanel(page), FRAME.rightPanel.max, 'requested maximum')
+  await widthRestsAt(rightPanel(page), 1440 - MIN_READING - 2 * SEAM, 'requested maximum')
   await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
   await page.setViewportSize({ width: 1280, height: 900 })
   await expect(shell(page)).toHaveAttribute('data-panel-floats', 'false')
@@ -140,7 +140,7 @@ test('right keeps its column above 1000 and restores requested width after passi
   await expect(shell(page)).toHaveAttribute('data-panel-floats', 'false')
   await widthRestsAt(rightPanel(page), 1279 - SIDEBAR - MIN_READING - 2 * SEAM, 'pane preserves the reading floor')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await widthRestsAt(rightPanel(page), FRAME.rightPanel.max, 'wide restores request')
+  await widthRestsAt(rightPanel(page), 1440 - SIDEBAR - MIN_READING - 2 * SEAM, 'wide restores request')
   expect(await widthOf(main(page))).toBeGreaterThanOrEqual(MIN_READING)
 })
 
@@ -148,7 +148,7 @@ test('real right seam obeys floor ceiling current viewport landing and double-cl
   await open(page)
   await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
   await dragSeamTo(page, 0)
-  await widthRestsAt(rightPanel(page), FRAME.rightPanel.max, 'ceiling')
+  await widthRestsAt(rightPanel(page), 1440 - SIDEBAR - MIN_READING - 2 * SEAM, 'ceiling')
   await dragSeamTo(page, 1440)
   await widthRestsAt(rightPanel(page), FRAME.rightPanel.min, 'floor')
   const box = (await seam(page).boundingBox())!
@@ -170,7 +170,7 @@ test('real right seam obeys floor ceiling current viewport landing and double-cl
 test('a live sidebar seam preserves main480 and restores the requested right width', async ({ page }) => {
   await open(page)
   await dragSeamTo(page, 0)
-  await widthRestsAt(rightPanel(page), FRAME.rightPanel.max, 'requested right maximum')
+  await widthRestsAt(rightPanel(page), 1440 - MIN_READING - 2 * SEAM, 'requested right maximum')
   await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
   const left = page.locator('[data-frame-region="left"]')
   const paneHeader = page.locator('[data-work-pane-header]')
@@ -195,5 +195,5 @@ test('a live sidebar seam preserves main480 and restores the requested right wid
   await page.mouse.down()
   await page.mouse.move(landed.x + landed.width / 2 - FRAME.sidebar.max + FRAME.sidebar.width, 400, { steps: 8 })
   await page.mouse.up()
-  await widthRestsAt(rightPanel(page), FRAME.rightPanel.max, 'requested right maximum returns')
+  await widthRestsAt(rightPanel(page), 1440 - SIDEBAR - MIN_READING - 2 * SEAM, 'requested right maximum returns')
 })

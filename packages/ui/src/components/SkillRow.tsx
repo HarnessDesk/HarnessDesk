@@ -4,9 +4,8 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import type { LibraryEntry } from '@harnessdesk/protocol'
 
 import { RuntimeMark } from './BrandIcons'
-import { Button, Chip, CodeText, AvatarStack, InlineParts, ListRow, ListRows, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
+import { AvatarStack, Button, Chip, CodeText, Dot, InlineParts, ListRow, ListRows, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
 import { useNarrowLayout } from '../lib/use-narrow-layout'
-import { runtimeTint } from '../lib/accounts'
 import { libraryUpdateFor } from '../lib/library-updates'
 import { ChevronIcon } from './Icons'
 import type { LibraryColumn } from './LibraryActions'
@@ -124,37 +123,31 @@ export const SkillRow = ({ entry, columns, onOpen, actions }: {
   const loaded = entry.reach.filter(reach => reach.state === 'reaches')
   const title = <span className={`${styles.name} ${narrow ? styles.narrowName : ''}`}>
     <Text role="subject" truncate>{entry.title ?? entry.name}</Text>
-    <Text role="meta" ink="muted" truncate className={narrow ? 'max-w-1/2 shrink-0' : 'max-w-full shrink-0'}>
+    {(entry.kind === 'skill' || (entry.title && entry.title !== entry.name)) && <Text role="meta" ink="muted" truncate className={narrow ? 'max-w-1/2 shrink-0' : 'max-w-full shrink-0'}>
       <CodeText as="code" size="inherit">{entry.kind === 'skill' ? `/${entry.name}` : entry.name}</CodeText>
-    </Text>
+    </Text>}
   </span>
   const description = <Text as="span" role="muted" ink="muted" data-skill-description="" className={`whitespace-normal line-clamp-2 [overflow-wrap:anywhere] ${narrow ? 'text-balance' : ''}`}><span
     dangerouslySetInnerHTML={{ __html: inlineMarkdown(entry.description ?? (entry.kind === 'skill' ? 'No description in its frontmatter' : 'No description provided')) }} /></Text>
-  const members = loaded.flatMap(reach => {
-    const column = columns.find(column => column.id === reach.runtime)
-    return column ? [{
-      id: reach.runtime,
-      name: column.label,
-      tint: runtimeTint(column.info ?? { id: column.id, presentation: { name: column.label } }),
-      mark: column.info ? <RuntimeMark runtime={column.info} size={12} /> : undefined,
-    }] : []
-  })
-  const faces = members.length ? <AvatarStack
-    size="stack"
-    overlap={false}
-    aria-label={`Loaded by ${members.map(member => member.name).join(', ')}`}
-    members={members}
+  const readers = loaded.map(reach => columns.find(column => column.id === reach.runtime)).filter(column => column !== undefined)
+  const faces = readers.length ? <AvatarStack marksOnly size="stack" overlap={false}
+    aria-label={`Loaded by ${readers.map(column => column.label).join(', ')}`}
+    members={readers.map(column => ({
+      id: column.id, name: column.label, mark: column.info ? <RuntimeMark runtime={column.info} size={13} /> : undefined,
+    }))}
   /> : <span>{narrow && <span className="sr-only">Loaded by </span>}<Text role="muted" ink="muted" title={narrow ? 'Loaded by none' : undefined}>None</Text></span>
+  const state = finding ? <Chip tone={finding.tone === 'warn' ? 'warning' : 'neutral'} size="sm" title={finding.title}>{finding.text}</Chip>
+    : <InlineParts wrap={false}><Dot state="ready" /><Text role="muted" ink="muted">Ready</Text></InlineParts>
   if (narrow) return <ListRow
     as={actions ? 'div' : 'button'}
     interactive
     data-slot="skill-row"
     onClick={onOpen}
-    title={<>{actions ? <Button variant="ghost" size="content" hoverFill={false}
-      onClick={event => { event.stopPropagation(); onOpen() }} className={styles.name}>{title}</Button> : title}{!finding && <span className="sr-only"> Ready</span>}</>}
+    title={actions ? <Button variant="ghost" size="content" hoverFill={false}
+      onClick={event => { event.stopPropagation(); onOpen() }} className={styles.name}>{title}</Button> : title}
     subtitle={description}
     wrapSubtitle
-    meta={finding ? <Chip tone={finding.tone === 'warn' ? 'warning' : 'neutral'} size="sm" title={finding.title}>{finding.text}</Chip> : undefined}
+    meta={state}
     trail={<>{actions}{faces}<ChevronIcon size={15} /></>}
   />
   return (
@@ -176,17 +169,10 @@ export const SkillRow = ({ entry, columns, onOpen, actions }: {
           {description}
         </Button>
       </TableCell>
-      <TableCell className="w-px whitespace-nowrap">
-        <InlineParts>{actions}
-        {finding?.tone === 'warn'
-          ? <Chip tone="warning" size="sm">{finding.text}</Chip>
-          : <Text role="muted" ink="muted" title={finding?.title}>{finding?.text ?? 'Ready'}</Text>}</InlineParts>
-      </TableCell>
-      <TableCell className="w-px whitespace-nowrap">
-        <span className="flex items-center justify-between gap-3">
-          {faces}
-          <ChevronIcon size={15} />
-        </span>
+      <TableCell className="w-px whitespace-nowrap">{state}</TableCell>
+      <TableCell className="w-px whitespace-nowrap">{faces}</TableCell>
+      <TableCell align="end" className="w-px whitespace-nowrap">
+        <InlineParts wrap={false}>{actions}<ChevronIcon size={15} /></InlineParts>
       </TableCell>
     </TableRow>
   )
@@ -196,7 +182,7 @@ export const SkillList = ({ children, kind = 'skill' }: { children: React.ReactN
   const { ref, narrow } = useNarrowLayout<HTMLDivElement>(NARROW_LIST_WIDTH)
   return <div ref={ref} data-slot="skill-list" data-layout={narrow === null ? 'unmeasured' : narrow ? 'list' : 'table'}>
     <NarrowList.Provider value={narrow ?? false}>
-    {narrow === null ? null : narrow ? <ListRows>{children}</ListRows> : <Table variant="framed">
+    {narrow === null ? null : narrow ? <ListRows>{children}</ListRows> : <Table variant="settings">
     <TableCaption variant="sr-only">
       Each row is one entry; its state and the runtimes that load it appear in separate columns.
     </TableCaption>
@@ -205,6 +191,7 @@ export const SkillList = ({ children, kind = 'skill' }: { children: React.ReactN
         <TableHead>{kind === 'skill' ? 'Skill' : 'Server'}</TableHead>
         <TableHead className="w-px whitespace-nowrap">State</TableHead>
         <TableHead className="w-px whitespace-nowrap">Loaded by</TableHead>
+        <TableHead align="end" aria-label="Actions" />
       </TableRow>
     </TableHeader>
     <TableBody>{children}</TableBody>

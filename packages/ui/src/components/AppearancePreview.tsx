@@ -30,8 +30,7 @@ const SAMPLE = `export const plan = async (task: Task): Promise<Step[]> => {
     ...step,
     order: index + 1,
   }))
-}
-`
+}`
 
 /** Whether the window is dark right now, following the system when asked to. */
 export const useResolvedDark = (): boolean => {
@@ -118,7 +117,7 @@ export const ThemeCards = () => {
           value={entry.value}
           variant="choice"
           nativeButton
-          render={<Button type="button" variant="choice" size="row" className={styles.card} data-swatch data-on={theme === entry.value ? '' : undefined} />}
+          render={<Button type="button" variant="choice" size="row" className={styles.card} data-swatch="accent" data-on={theme === entry.value ? '' : undefined} />}
         >
           <Mini dark={entry.dark} both={entry.both} />
           <Text role="row">{entry.label}</Text>
@@ -134,11 +133,10 @@ export const EditorSample = () => {
   const dark = useResolvedDark()
   const appearance = useMemo(() => editorLook(editorPrefs), [editorPrefs])
   return (
-    <Card variant="flush" radius="lg" className={styles.sample} aria-label="Code editor preview">
-      <CardViewport size="editor">
-        <Suspense fallback={<div className={styles.sampleBlank} />}>
+    <Card variant="flush" radius="lg" aria-label="Code editor preview">
+      <CardViewport size="lines">
+        <Suspense fallback={<CardViewport size="editor" />}>
           <CodeView
-            className={styles.sampleEditor}
             value={SAMPLE}
             path="plan.ts"
             readOnly
