@@ -244,8 +244,10 @@ test(`workspace hover keeps its pin fact on hover and label width fixed (${theme
         expect((await marks.boundingBox())!.x + (await marks.boundingBox())!.width).toBeLessThanOrEqual((await action.boundingBox())!.x)
         const after = await settled(open.locator('[data-slot="sidebar-menu-label-content"]'))
         expect(after.left).toBe(before.left)
-        // The name gives up one control's width, and no more, so the mark and the action both show.
-        expect(before.right - after.right).toBe(24)
+        // The title's column already leaves room for the mark and the action.
+        expect(after.right).toBe(before.right)
+        await expect(open.locator('bdi')).toHaveText(label)
+        await expect(open.locator('bdi').locator('..')).toHaveCSS('direction', 'rtl')
         expect(await open.getAttribute('title')).toBe(title)
         expect(await unobstructed(action)).toBe(true)
         if (width === 260 && testInfo.project.use.screenshot !== 'off') {

@@ -1,4 +1,6 @@
 .column { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
+.column:has([data-left-settings]) { user-select: none; }
+.column:has([data-left-settings]) input { user-select: text; }
 .footer { flex: none; }
 .body { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
 .body::-webkit-scrollbar { display: none; }
@@ -13,6 +15,9 @@
 .row + .row { margin-block-start: var(--hd-left-row-gap); }
 .row .button[data-active='true'] { background: var(--hd-left-selected); color: var(--hd-foreground); }
 .button [data-slot='sidebar-menu-label'] { padding-inline-end: var(--hd-icon-target); }
+/* Crop the shared beginning of a long conversation title. The name itself
+   keeps its own direction, including punctuation and numbers. */
+.labelEnd { display: block; direction: rtl; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .button [data-slot='sidebar-menu-icon'] { width: var(--hd-space-4); height: var(--hd-space-4); }
 .button [data-slot='sidebar-menu-icon'] svg { width: var(--hd-space-4); height: var(--hd-space-4); display: block; }
 /* A glyph inside an inline wrapper (the hover-card trigger, a label span) sits on the text baseline of a 20px line box, a few pixels above the row's centre line; as a block it fills its wrapper and the slot centres it. */
@@ -32,7 +37,7 @@
    arrow under the pointer, and a press on the name folds the row. Its state
    stays in the row's own hover text. */
 .row[data-left-disclosable]:is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action) .mark, .row[data-left-disclosable]:has(.action[aria-expanded='true']) .mark { visibility: hidden; }
-.row:not([data-left-disclosable]):is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action):has(.mark) .button [data-slot='sidebar-menu-label'], .row:not([data-left-disclosable]):has(.action[aria-expanded='true']):has(.mark) .button [data-slot='sidebar-menu-label'] { padding-inline-end: calc(2 * var(--hd-icon-target)); }
+.row:not([data-left-disclosable], [data-left-prefix]):has(.action):has(.mark) .button [data-slot='sidebar-menu-label'] { padding-inline-end: calc(2 * var(--hd-icon-target)); }
 .row:not([data-left-disclosable]):is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)):has(.action):has(.mark) .markPrefix, .row:not([data-left-disclosable]):has(.action[aria-expanded='true']):has(.mark) .markPrefix { margin-inline-end: var(--hd-space-1); }
 .head { display: flex; align-items: center; gap: var(--hd-space-2); min-height: var(--hd-left-row-h); }
 .headLabel { flex: 1; min-width: 0; }

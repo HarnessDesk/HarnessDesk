@@ -590,6 +590,7 @@ const ChoiceRows = ({
               icon={choiceIcon(option, choice, agent)}
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
+              name={option.category === 'model' ? choice.label : undefined}
               {...(marked?.has(choice.value) ? { badge: 'Default' } : {})}
               /* What a choice means is the hover's to say: a menu is a list of names. A
                  permission level is the exception (blind test round 18): "Auto" or "Accept
@@ -914,6 +915,7 @@ export const ModelControl = () => {
         key={one.id}
         icon={<ModelMark model={`${one.id} ${one.displayName}`} agent={agent} size={14} />}
         label={one.displayName}
+        name={one.displayName}
         title="Applies to the next conversation once the list for this folder arrives."
         onSelect={() => { setEarlyPick({ where, id: one.id }); void store.setOption('model', one.id) }}
       />
@@ -934,7 +936,7 @@ export const ModelControl = () => {
             label={
               <>
                 {(!folded || tight) && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                {!tight && <Text role="row" truncate>{known?.name ?? 'Model'}</Text>}
+                {!tight && <Text role="row" truncateFrom="start"><bdi>{known?.name ?? 'Model'}</bdi></Text>}
                 {!folded && <Chevron />}
               </>
             }
@@ -1033,7 +1035,7 @@ export const ModelControl = () => {
               ))}
               {stale.length > 0 && <DefaultWarning />}
               {/* The model reads as the subject, its effort as the qualifier. */}
-              {!tight && <Text role="row" truncate>{name}</Text>}
+              {!tight && <Text role="row" truncateFrom="start"><bdi>{name}</bdi></Text>}
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
               {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
                 <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>

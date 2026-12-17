@@ -83,7 +83,6 @@ import {
   Spinner,
   Submenu,
   Text,
-  useComposerHeightVar,
   type Tone,
 } from '../design'
 import { STATUS_LABEL, paneStatus, type PaneStatus } from '../lib/pane-status'
@@ -751,14 +750,6 @@ export const Conversation = ({
     if (lastTurnId != null) setPinned(true)
   }, [lastTurnId])
 
-  // The transcript scrolls behind the floating composer; its measured height
-  // becomes the scroll padding, so the last message always clears it — even
-  // as the textarea grows. `useComposerHeightVar` owns the observing and the
-  // `--composer-h` custom property it flows through; this pane only wires
-  // the two refs to its own markup.
-  const conversationRoot = useRef<HTMLDivElement>(null)
-  const dockArea = useComposerHeightVar(conversationRoot)
-
   const jumpToBottom = useCallback(() => {
     clearScrollIntent()
     const element = scroll.current
@@ -838,7 +829,7 @@ export const Conversation = ({
 
   return (
     <FindQueryContext.Provider value={find.query}>
-    <ConversationShell ref={conversationRoot}>
+    <ConversationShell dockInFlow>
       {renaming && <Dialog title="Rename conversation" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim()} onClick={() => void renameSubject()}>Rename</Button>
         <Button variant="quiet" onClick={() => setRenaming(false)}>Cancel</Button>
@@ -962,10 +953,7 @@ export const Conversation = ({
         {jumpShown && !docked && <span className={styles.jumpButton}>{jump}</span>}
       </div>
 
-      {/* `ComposerDock`'s `floating` fade: no other pane holds a scrolling
-          transcript under a dock that floats over it — the room's own
-          composer sits in flow below its stream instead. */}
-      {!awaitingSession && docked && <ConversationDock ref={dockArea} lead={jumpShown && jump}>
+      {!awaitingSession && docked && <ConversationDock lead={jumpShown && jump}>
         {/* Stacked by lifetime, shortest first: the jobs strip goes when this
             turn does, the queue happens after it. That order puts the thing
             you can act on nearest the composer and the transcript's own

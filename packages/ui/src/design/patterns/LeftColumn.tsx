@@ -41,6 +41,7 @@ export interface LeftColumnRowProps {
   readonly menu?: LeftColumnMenu
   readonly label: string
   readonly icon?: ReactNode
+  readonly keepLabelEnd?: boolean
   readonly title?: string
   readonly multiSelected?: boolean
   readonly selected?: boolean
@@ -83,7 +84,9 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
   return <div data-left-row data-multi-selected={props.multiSelected ? '' : undefined} data-left-disclosable={props.disclosure ? '' : undefined} data-left-prefix={props.trailing?.kind === 'mark' && props.trailing.prefix ? '' : undefined} data-left-nested={props.nested ? '' : undefined} data-left-tree={props.tree ? '' : undefined} data-letter={props.tree?.letter ?? undefined} data-left-badged={props.badge != null ? '' : undefined} data-left-project={props.project ? '' : undefined} data-insert={props.insertion} data-current={props.current ? '' : undefined} data-dragging={props.dragging ? '' : undefined} className={styles.row} onContextMenu={props.onContextMenu}>
     <SidebarMenuButton data-draggable={props.project ? '' : undefined} ref={ref} className={styles.button}
       style={props.tree ? { paddingInlineStart: `calc(var(--hd-space-2) + ${props.tree.depth} * var(--hd-space-4))` } : undefined}
-      label={props.tree ? <span className={styles.treeLabel}><span className={styles.treeIcon}>{props.icon}</span><span className={styles.treeName}>{props.label}</span></span> : props.disclosure ? <span data-left-fold-name className={styles.foldName}>{props.label}</span> : props.expanded === undefined ? props.label : <><span data-left-fold-name className={styles.foldName}>{props.label}</span><DisclosureChevron open={props.expanded} size="xs" className={styles.disclosure} /></>}
+      label={props.tree ? <span className={styles.treeLabel}><span className={styles.treeIcon}>{props.icon}</span><span className={styles.treeName}>{props.label}</span></span> : props.disclosure ? <span data-left-fold-name className={styles.foldName}>{props.label}</span> : props.expanded === undefined ? (
+        props.keepLabelEnd ? <span className={styles.labelEnd}><bdi>{props.label}</bdi></span> : props.label
+      ) : <><span data-left-fold-name className={styles.foldName}>{props.label}</span><DisclosureChevron open={props.expanded} size="xs" className={styles.disclosure} /></>}
       labelEnd={props.trailing?.kind === 'mark' && props.trailing.prefix || props.badge != null ? <>
         {props.trailing?.kind === 'mark' && props.trailing.prefix && <Text role="meta" numeric data-left-mark-prefix className={styles.markPrefix}>{props.trailing.prefix}</Text>}
         {props.badge != null && <span id={badgeId} data-left-badge className={styles.badge}>{props.badge}</span>}

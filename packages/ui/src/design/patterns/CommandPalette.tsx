@@ -57,7 +57,7 @@ export const CommandPaletteSearch = (props: ComponentProps<typeof Search>) => (
   <Search {...props} size="bare" icon="none" className={cn(styles.search, props.className)} />
 )
 
-/** Type tabs and their tool-output filter share one toolbar row. */
+/** Type tabs and their tool-output filter wrap when the panel needs room. */
 export const CommandPaletteControls = ({ children }: { children: ReactNode }) => (
   <div className={styles.controls}>{children}</div>
 )
@@ -80,13 +80,14 @@ type ResultProps = Omit<ComponentProps<typeof Button>, 'children' | 'size' | 'va
   readonly label: ReactNode
   readonly meta?: ReactNode
   readonly metaInk?: 'secondary' | 'muted'
+  readonly wrapMeta?: boolean
   readonly shortcut?: string
   readonly match?: ReactNode
 }
 
 /** A title-led palette result with a trailing, right-aligned fact. The fact is cut to fit, so hover gives it whole. */
 export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
-  ({ className, icon, label, meta, metaInk = 'muted', shortcut, match, title, ...props }, ref) => (
+  ({ className, icon, label, meta, metaInk = 'muted', wrapMeta, shortcut, match, title, ...props }, ref) => (
     <Button
       {...props}
       title={title ?? (typeof meta === 'string' ? meta : undefined)}
@@ -106,6 +107,7 @@ export const CommandPaletteResult = forwardRef<HTMLButtonElement, ResultProps>(
           role={metaInk === 'secondary' ? 'meta' : 'muted'}
           ink={metaInk}
           className={styles.resultMeta}
+          data-wrap={wrapMeta ? '' : undefined}
           data-palette-result-meta=""
         >
           {meta}

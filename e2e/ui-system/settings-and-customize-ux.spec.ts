@@ -26,18 +26,21 @@ test('General reserves its default rows while the runtime reads them', async ({ 
   expect(Math.abs((await folders.boundingBox())!.y - before.y)).toBeLessThanOrEqual(1)
 })
 
-test('Settings navigation stays open when text size crosses the column breakpoint', async ({ page }) => {
-  await page.setViewportSize({ width: 1050, height: 900 })
+test('Appearance stays clear when text size crosses the sidebar breakpoint', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 840 })
   await page.goto('/preview.html?frame-wall=settings&frame-section=appearance')
   const nav = page.getByRole('navigation', { name: 'Settings navigation' })
   await expect(nav.getByRole('searchbox')).toBeVisible()
   const textSize = page.locator('button[title="Text size"]')
   await textSize.click()
-  await page.getByRole('menuitemradio', { name: '110%', exact: true }).click()
-  await expect(textSize).toHaveText('110%')
+  await page.getByRole('menuitemradio', { name: '150%', exact: true }).click()
+  await expect(textSize).toHaveText('150%')
   // Native zoom reports a smaller CSS viewport. The preview uses document zoom.
-  await page.setViewportSize({ width: 955, height: 818 })
+  await page.setViewportSize({ width: 853, height: 560 })
   await expect(page.locator('[data-slot="workbench-main"]')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Sidebar', exact: true })).toHaveCount(0)
+  await expect(textSize).toBeVisible()
+  await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Sidebar', exact: true })).toBeVisible()
   await expect(nav.getByRole('searchbox')).toBeVisible()
 })

@@ -88,7 +88,8 @@ it('puts Show Terminal first for "Terminal", above the /terminal command', async
   await type('Terminal')
   expect(highlighted()).toContain('Terminal')
   expect(highlighted()).not.toContain('/terminal')
-  expect(options().some(row => row.startsWith('/terminal'))).toBe(true)
+  const command = [...document.body.querySelectorAll('[role="option"]')].find(row => row.textContent?.startsWith('/terminal'))
+  expect(command?.querySelector('[data-palette-result-meta][data-wrap]')?.textContent).toContain('Open a terminal')
 })
 
 it('marks the agent’s commands as messages to it, and keeps the app’s under Commands', async () => {

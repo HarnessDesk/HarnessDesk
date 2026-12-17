@@ -1000,7 +1000,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         />
         <CommandPaletteControls>
           <Tabs value={filter} onValueChange={selectFilter}>
-            <TabsList aria-label="Search type" variant="line">
+            <TabsList aria-label="Search type" variant="line" wrap>
               {PALETTE_FILTERS.map((value) => (
                 <TabsTrigger key={value} value={value} data-palette-tab={value}>{value}</TabsTrigger>
               ))}
@@ -1051,6 +1051,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   label={entry.group === 'Messages' ? <MiddleTruncate at="word" renderPart={(part, offset) => highlightLabel(part, entry.labelMatches ?? [], offset)}>{entry.label}</MiddleTruncate>
                     : highlightLabel(entry.label, entry.labelMatches ?? [])}
                   meta={entry.hint}
+                  wrapMeta={entry.filter === 'Commands'}
                   shortcut={entry.shortcut}
                   metaInk={session ? 'secondary' : 'muted'}
                   match={entry.matchLine && (

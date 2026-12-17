@@ -102,14 +102,16 @@ const TabsList = ({
   variant = 'default',
   contentInset,
   scrollable = false,
+  wrap = false,
   ...props
-}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants> & { contentInset?: 'reading'; scrollable?: boolean }) => (
+}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants> & { contentInset?: 'reading'; scrollable?: boolean; wrap?: boolean }) => (
   <TabsPrimitive.List
     data-slot="tabs-list"
     data-variant={variant}
     {...(scrollable ? { 'data-scrollable': '' } : {})}
     className={cn(tabsListVariants({ variant }),
       scrollable && 'max-w-full overflow-x-auto',
+      wrap && 'max-w-full flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:h-(--hd-tabs-h) [&>[role=tab]]:px-(--hd-space-2)',
       contentInset === 'reading' && 'pl-[calc(var(--hd-space-6)+var(--hd-table-edge)-var(--hd-space-2))]', className)}
     {...props}
   />

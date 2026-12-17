@@ -35,7 +35,7 @@
 .trackModel { width: var(--hd-composer-track-model); }
 /* Without its chevron the model is its name alone: counted at this floor, it reads whole where the row has room. */
 .trackModelFolded { width: var(--hd-composer-track-model-folded); }
-.trackModelFolded:not([data-tight]) { width: auto; min-width: var(--hd-composer-track-model-folded); max-width: var(--hd-composer-track-model); flex-shrink: 1; }
+.trackModelFolded:not([data-tight]) { width: max-content; min-width: var(--hd-composer-track-model-folded); flex-shrink: 1; }
 .trackModelTight { width: var(--hd-composer-track-model-tight); }
 .trackSend { width: var(--hd-composer-track-send); }
 /* The corner is one coin wide. When it holds two — the message being written

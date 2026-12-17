@@ -1840,6 +1840,7 @@ it('a window PageUp reaches only the focused pane when two are visible and the p
   expect(jumps).toHaveLength(1)
   const shellOf = (node: Element) => node.closest('[data-slot="conversation-shell"]')!
   expect(shellOf(scrolls[0]!).contains(jumps[0]!)).toBe(true)
+  expect(shellOf(scrolls[0]!).hasAttribute('data-dock-in-flow')).toBe(true)
   expect(shellOf(scrolls[1]!).contains(jumps[0]!)).toBe(false)
   // It stands on the dock's own ground at the reading area's bottom edge, never floated over the transcript's words.
   expect(jumps[0]!.closest('[data-slot="conversation-dock"]')).not.toBeNull()

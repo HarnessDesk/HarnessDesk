@@ -538,6 +538,7 @@ body {
      the bar shares one x. */
   --hd-bar-ink: calc(var(--hd-rail-inset) + var(--hd-nav-inset) + var(--hd-border-width));
   --hd-column: 736px;
+  --hd-page-settings: 784px;
   /* The tallest the notices over a composer stand: past it they scroll inside
      themselves, so a long card (an away digest) never pushes its own title and
      dismiss above the page while the composer holds the bottom. */
@@ -557,6 +558,7 @@ body {
      search, agents with meters) at most 340 — long names wrap rather than
      widen it. The seat menu's account rows and usage line fit at 340. */
   --hd-menu-min: 200px;
+  --hd-submenu-max-height: 60dvh;
   --hd-popover-width-wide: 340px; /* desk: 320 → 340, the app frame's wide menu */
   /* A menu row's corner runs parallel to the menu's: the surface's radius
      less the 6px it is padded by. */

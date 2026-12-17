@@ -1539,7 +1539,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     else if (view.kind === 'agent') onRoute({ kind: 'runtime', runtime: view.runtime })
     else onRoute({ kind: 'account', runtime: view.runtime, key: view.key })
   }
-  return <Page width="reading">
+  return <Page width="settings">
     <PageOptions title={settingsTitle} action={section === 'runtimes' && runtimeView.kind === 'list'
       ? { label: 'Add a runtime', icon: <PlusIcon size={13} />, run: () => onRoute({ kind: 'add-runtime' }) }
       : undefined} />

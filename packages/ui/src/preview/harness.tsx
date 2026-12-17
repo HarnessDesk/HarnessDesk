@@ -13,7 +13,7 @@ import { toggleWorkRail as toggleWorkRailIn, togglePageRail as togglePageRailIn,
 import { browserView, drivenBrowserTab, findPane, show as showPane, type PaneView } from '../state/layout'
 import { BrowserTileRegistry, type BrowserTileMount } from '../lib/browser-tiles'
 import { addBrowserTab, patchBrowserTab, type BrowserView } from '../state/layout'
-import { replaceView, viewAt } from '../state/workbench'
+import { replaceView, tuckTerminalOnResize, viewAt } from '../state/workbench'
 import { destinationOf, stepDestination, visitDestination } from '../state/destinations'
 import type { ReactNode } from 'react'
 
@@ -1408,8 +1408,10 @@ class PreviewStore {
      that stands for a narrow window states the width rather than a flag. */
   setWindowWidth(width: number): void { this.setWindowSize(width, this.#snapshot.windowHeight) }
   setWindowSize(width: number, height: number): void {
-    if (width === this.#snapshot.windowWidth && height === this.#snapshot.windowHeight) return
-    this.patch({ windowWidth: width, windowHeight: height })
+    const { windowWidth, windowHeight, workbench, adjacentSession } = this.#snapshot
+    if (width === windowWidth && height === windowHeight) return
+    const next = adjacentSession ? workbench : tuckTerminalOnResize(workbench, windowWidth, width)
+    this.patch({ windowWidth: width, windowHeight: height, ...(next !== workbench ? { workbench: next } : {}) })
   }
 
   /* Closing a turn-files card, with the function the app's store runs. */

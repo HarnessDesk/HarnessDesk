@@ -257,6 +257,7 @@
 --hd-notice-bar = 3px
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -363,6 +364,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -883,6 +885,7 @@
 --hd-notice-bar = 3px
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -989,6 +992,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -1512,6 +1516,7 @@
 --hd-page-aside = 320px
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -1620,6 +1625,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)
@@ -2143,6 +2149,7 @@
 --hd-page-aside = 320px
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px
+--hd-page-settings = 784px
 --hd-page-stack = 16px
 --hd-page-title-line = 28px
 --hd-page-title-size = 20px
@@ -2251,6 +2258,7 @@
 --hd-space-8 = 32px
 --hd-space-px = 1px
 --hd-stat-size = 20px
+--hd-submenu-max-height = 60dvh
 --hd-success = rgb(65, 189, 111)
 --hd-success-dim = rgba(65, 189, 111, 0.14)
 --hd-success-foreground = rgb(17, 17, 17)

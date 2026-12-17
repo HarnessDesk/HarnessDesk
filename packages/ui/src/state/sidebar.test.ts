@@ -108,12 +108,15 @@ describe('the store', () => {
     expect(state().sidebarFloating).toBe(false)
   })
 
-  it('keeps visible Settings navigation when text size crosses the sidebar breakpoint', () => {
+  it('keeps Appearance clear when text size crosses the sidebar breakpoint', () => {
     store.setTextSize(0.8)
     store.setWindowSize(1050, 900)
     store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'appearance', focus: null } })
     store.setTextSize(0.9)
     store.setWindowSize(933, 800)
+    expect(sidebarPlacement(store.getSnapshot())).toBe('away')
+    expect(store.getSnapshot().workbench.navigation.current).toMatchObject({ kind: 'settings', route: { section: 'appearance' } })
+    store.toggleSidebar()
     expect(sidebarPlacement(store.getSnapshot())).toBe('floating')
     store.setTextSize(0.8)
     store.setWindowSize(1050, 900)

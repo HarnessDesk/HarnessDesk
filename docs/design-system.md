@@ -289,12 +289,14 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-rail-inset` | `8px` |
 | `--hd-bar-ink` | `calc(8px + 8px + 1px)` |
 | `--hd-column` | `736px` |
+| `--hd-page-settings` | `784px` |
 | `--hd-composer-notices-max-height` | `60dvh` |
 | `--hd-page-wide` | `1320px` |
 | `--hd-page-aside` | `320px` |
 | `--hd-page-gutter` | `24px` |
 | `--hd-page-stack` | `16px` |
 | `--hd-menu-min` | `200px` |
+| `--hd-submenu-max-height` | `60dvh` |
 | `--hd-popover-width-wide` | `340px` |
 | `--hd-menu-row-radius` | `calc(10px - 6px)` |
 | `--hd-info-card-width` | `288px` |
@@ -1433,7 +1435,7 @@ Header search without a second box or icon inset inside the panel.
 
 `packages/ui/src/design/patterns/CommandPalette.tsx`
 
-Type tabs and their tool-output filter share one toolbar row.
+Type tabs and their tool-output filter wrap when the panel needs room.
 
 ### `CommandPaletteDivider`
 
@@ -1545,9 +1547,9 @@ Reconcile a held-pointer move before a reply or resize follows, even if its scro
 
 `packages/ui/src/design/patterns/ConversationShell.tsx`
 
-The same floating composer and approval dock in every conversation. `lead` is one centred control on the dock's own
-ground, at the reading area's bottom edge, such as the way back to the latest: floated over the transcript it
-covered a line of the reply being read.
+The shared composer and approval dock. `ConversationShell` can put it in
+flow below the transcript. `lead` gives Jump to latest its own space at the
+top of the dock, clear of the reply.
 
 ### `TranscriptAssistantMessage`
 
@@ -2478,8 +2480,9 @@ the title and its chooser or verb scroll together under the fixed bar.
 
 A screen says what kind of page it is and passes its blocks; it does not
 write a max-width, a padding or an outer margin of its own. `reading` is the
-app's reading measure (`--hd-column`), centred: a conversation, a setting, a
-round's findings. `wide` is for tables and card grids (`--hd-page-wide`),
+app's reading measure (`--hd-column`), centred: a conversation or a round's
+findings. `settings` gives descriptions and their controls a wider column.
+`wide` is for tables and card grids (`--hd-page-wide`),
 centred. `canvas` fills the width and keeps `PaneColumn`'s dense canvas
 inset (`--hd-space-2`) on all four edges. A canvas may name a `measure` for
 its page blocks: the canvas keeps its frame inset while those blocks use the

@@ -7,7 +7,10 @@ import { Text } from './Settings'
 import styles from './ConversationShell.module.css'
 
 /** The shared session window frame, independent of its transcript source. */
-export const ConversationShell = forwardRef<HTMLDivElement, ComponentProps<'div'>>(({ className, ...props }, ref) => <div ref={ref} data-slot="conversation-shell" className={`${styles.shell} ${className ?? ''}`} {...props} />)
+export const ConversationShell = forwardRef<HTMLDivElement, ComponentProps<'div'> & { readonly dockInFlow?: boolean }>(
+  ({ className, dockInFlow, ...props }, ref) => <div ref={ref} data-slot="conversation-shell"
+    data-dock-in-flow={dockInFlow ? '' : undefined} className={`${styles.shell} ${className ?? ''}`} {...props} />,
+)
 /** How close to its end a reader still counts as reading the end. */
 const END_SLACK = 24
 
@@ -107,9 +110,9 @@ export const ConversationThread = forwardRef<HTMLDivElement, ComponentProps<'div
     onScroll={event => { readScroll(event.currentTarget); onScroll?.(event) }} {...props} />
 })
 /**
- * The same floating composer and approval dock in every conversation. `lead` is one centred control on the dock's own
- * ground, at the reading area's bottom edge, such as the way back to the latest: floated over the transcript it
- * covered a line of the reply being read.
+ * The shared composer and approval dock. `ConversationShell` can put it in
+ * flow below the transcript. `lead` gives Jump to latest its own space at the
+ * top of the dock, clear of the reply.
  */
 export const ConversationDock = forwardRef<HTMLDivElement, ComponentProps<'div'> & { readonly lead?: ReactNode }>(({ className, lead, children, ...props }, ref) => <ComposerDock floating ref={ref} data-slot="conversation-dock" className={`${styles.dock} ${className ?? ''}`} {...props}>
   {lead && <div className={styles.dockLead}>{lead}</div>}{children}

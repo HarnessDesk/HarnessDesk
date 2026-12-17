@@ -7,13 +7,14 @@
 }
 
 .search {
-  flex: 1;
+  flex: none;
   min-width: 0;
 }
 
 .controls {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--hd-space-2);
@@ -22,14 +23,13 @@
 }
 
 .controls > :first-child {
-  flex: 1;
+  flex: 1 1 max-content;
   min-width: 0;
 }
 
-.controls [role='tablist'] {
-  max-width: 100%;
-  overflow-x: auto;
-  white-space: nowrap;
+.controls > button {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 .separator {
@@ -80,6 +80,11 @@
   white-space: nowrap;
 }
 
+.resultMeta[data-wrap] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .resultMatch {
   flex: 0 0 calc(100% - var(--hd-space-6));
   margin-inline-start: var(--hd-space-6);
@@ -91,6 +96,7 @@
 .footer {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--hd-space-2);

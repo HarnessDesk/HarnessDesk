@@ -1079,6 +1079,19 @@ export const sidebarCannotHaveColumn = (_workbench: Workbench, windowWidth: numb
 export const rightPanelOverlays = (workbench: Workbench, windowWidth: number): boolean =>
   windowWidth < FRAME.fold.panelFloats && rightPanelDrawn(workbench)
 
+/** A docked terminal stays available without taking over the work on resize. */
+export const tuckTerminalOnResize = (workbench: Workbench, before: number, width: number): Workbench => {
+  const subject = fixedSubject(workbench.main)
+  const intent = subject === null ? undefined : workbench.frameTools[subject]
+  if (subject === null || intent?.tool !== 'terminal' || intent.expanded || zoomedArea(workbench, 'right') || intent.tabs?.length === 0 ||
+      rightPanelOverlays(workbench, before) || !rightPanelOverlays(workbench, width)) return workbench
+  return {
+    ...workbench,
+    right: { ...workbench.right, collapsed: true },
+    frameTools: { ...workbench.frameTools, [subject]: { ...intent, open: false } },
+  }
+}
+
 /** The reading floor yields only enough to keep the tool's minimum usable. */
 const frameReadingFloor = (windowWidth: number, standingSidebar = 0, seam = 1): number =>
   Math.min(FRAME.main.min, Math.max(0, windowWidth - standingSidebar - FRAME.rightPanel.min - 2 * seam))

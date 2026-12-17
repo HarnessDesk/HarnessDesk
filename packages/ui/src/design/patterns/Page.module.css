@@ -45,12 +45,25 @@
   max-width: calc(var(--hd-column) + 2 * var(--hd-page-gutter));
 }
 
+.page[data-width='settings'] {
+  max-width: calc(var(--hd-page-settings) + 2 * var(--hd-page-gutter));
+  user-select: none;
+}
+
+.page[data-width='settings'] :is(input, textarea, [contenteditable], pre, code) {
+  user-select: text;
+}
+
 .page[data-width='wide'] {
   max-width: calc(var(--hd-page-wide) + 2 * var(--hd-page-gutter));
 }
 
 .page[data-gutter='none'][data-width='reading'] {
   max-width: var(--hd-column);
+}
+
+.page[data-gutter='none'][data-width='settings'] {
+  max-width: var(--hd-page-settings);
 }
 
 .page[data-gutter='none'][data-width='wide'] {
