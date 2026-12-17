@@ -80,9 +80,111 @@ the older setup is no longer needed and should be removed. (This cell was
 re-measured on DSH `0.1.7-rc.2` on 2026-09-25: a DeepSeek seat finished a
 flow card through the per-session server, attributed to its own session.)
 
+The [browser tools](browser-control.md#trying-a-moving-page) include
+`browser_steps` for an ordered sequence on the conversation’s driven tab.
+It requires edit access. Each step keeps its own site and developer checks.
+
 Codex is the fullest column because it is the one HarnessDesk speaks to
 natively; everything else reaches it through ACP, which carries less. That is
 a property of the protocol, not a ranking of the agents.
+
+## Phone tools
+
+Phone tools use the same screenshot pixels on both platforms. The origin is
+the top left. Supply the optional `frameId` from a capture to check its target
+and geometry. Use `serial` on Android and `udid` on iOS. Give a gesture
+`saveAs` to keep its resulting frame in the conversation.
+
+| Action | Android | iOS | Arguments |
+| --- | --- | --- | --- |
+| Swipe | `android_swipe` | `ios_swipe` | `from`, `to` as x/y points, optional `durationMs` |
+| Hold and drag | `android_drag` | `ios_drag` | `path` of 2–600 x/y/tMs points. Start at zero and repeat a position for a hold. |
+| Long press | `android_long_press` | `ios_long_press` | `x`, `y`, optional `durationMs` |
+| Pinch | `android_pinch` | `ios_pinch` | `center`, `startDistance`, `endDistance`, optional `durationMs`. Increase distance to spread. |
+| Device orientation | `android_rotate` | `ios_rotate` | `orientation` of `portrait`, `portraitUpsideDown`, `landscapeLeft` or `landscapeRight`. Unverified device operations can refuse. |
+| Open link | `android_open_url` | `ios_open_url` | `url` |
+| Stop app | `android_terminate` | `ios_terminate` | `bundleId` (package name on Android) |
+| Appearance | `android_get_appearance`, `android_set_appearance` | `ios_get_appearance`, `ios_set_appearance` | Set `appearance` to `light` or `dark`. Check the observed value. |
+
+`android_get_font_scale` reads the current scale. `android_set_font_scale`
+takes `scale` from 0.5 to 2 and checks the result. Device settings persist.
+Android pinch requires API 26 or later, a JDK, SDK platform and d8 build tools.
+An unsupported gesture returns a refusal.
+
+Omit the iOS device to use only simulators created by HarnessDesk.
+The conversation reuses its own reservation, takes an unreserved
+HarnessDesk simulator or creates one. The same rule applies to every
+size in `ios_screenshots_on`. To use another simulator, pass its `udid`
+on each call. Taking over a held device requires your approval.
+Listing devices and checking setup leave reservations alone. Remove
+unused HarnessDesk simulators in **Settings › Simulator**.
+
+- `ios_build` takes a `scheme` and optionally a simulator `destination`
+  (`platform=iOS Simulator,id=<udid>` or `generic/platform=iOS Simulator`).
+  It returns diagnostics, result and the product path when identified.
+- `ios_app_log` reads a `bundleId` subsystem and optionally a `process`.
+  Supply literal `filter` text, a `level` (default, info, debug, error or fault),
+  `since` such as `5m` and `lines` (default 100, maximum 1000). Newest lines come last.
+- `ios_crash_reports` lists up to 50 recent reports for the `bundleId` and
+  simulator, newest first. Pass a returned `id` for the full report.
+- `ios_screenshots_on` takes an app `path`, `bundleId`, optional deep link
+  `url`, `settleMs` (default 1200) and `saveAs` prefix. It tries a small and
+  large phone, tablet and foldable. It saves individual pictures and labels
+  a sheet when two or more succeed. Skipped sizes include reasons. Use a
+  deep link that sets the desired state. App data stays local to each device.
+
+## Play evidence
+
+Give `browser_screenshot`, `browser_steps`, `ios_screenshot` or
+`android_screenshot` a short `saveAs` name. Use `picture_compare` with
+2–9 saved picture ids or names from the same conversation to make a
+labelled sheet. See [picture options](browser-control.md#saved-pictures).
+
+Call `report_play_finding` with a title, reproduction steps as text,
+`where` (a URL, position or app state), `confidence` (`sure` or `unsure`)
+and optionally up to nine saved picture ids or names in `pictures`. Both
+tools accept a name only when it identifies one picture. Use the id if
+the name repeats. Reports keep the resolved ids. The host uses
+the pinned commit, otherwise the checkout HEAD at report time, or null
+outside a repository. It attaches up to ten recent captured console errors,
+each limited to 512 characters. An individual brief returns reports from
+its own turn. A Team tester must hold one active card.
+
+A Lead can use `list_findings` on its run and `decide_finding` with the
+report id and state `real`, `not real` or `intended`. Include the zero-based
+`fault` index with `real` to mark a match. Use `split` with an attached id
+to separate it, or `card` with a real finding to add it to the board.
+These decisions leave code review verdicts unchanged.
+
+## Named development servers
+
+The built-in `servers` plugin offers four tools through the agent’s tool
+interface. They need a conversation with a verified checkout and a process
+provider for starting work. They work independently of native
+background task support.
+
+If the conversation’s sandbox prevents listening on a port, the first start
+asks to run its servers outside the sandbox. **Allow for this conversation**
+lets server commands change files, listen on a port and reach the network.
+The choice survives a restart and ends when you archive or delete the
+conversation. If you refuse or leave the question unanswered, no server
+starts and the next attempt asks again. Reusing a running server needs no
+additional permission.
+
+- `server_start` starts or reuses a name (default `dev`) in that checkout.
+  Supply a shell line or use the saved run command, then the manifest
+  suggestion if none is saved. It never installs dependencies on its own.
+  The result includes the name, URL, port, state and whether the server is
+  yours. A failed start includes the exit code when known and recent output.
+- `server_logs` reads the latest 100 lines by default. Set `lines` to change
+  the count, `errorsOnly` for errors and their neighbours, or `search` for
+  a literal substring.
+- `server_list` includes servers started here and live servers shared by this
+  checkout. A shared server has `yours: false`.
+- `server_stop` stops only a server started by this conversation. A requested
+  stop returns `stopped` without an error. A server that ends on its own
+  returns `exited`. Both keep the exit code. If a signal ended the process,
+  the code is 128 plus the signal number.
 
 ## Claude bridge capability update — 2026-11-06
 

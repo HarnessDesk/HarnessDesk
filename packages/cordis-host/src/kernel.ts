@@ -1,3 +1,4 @@
+import { withIosScope } from './ios-invocation.js'
 import { randomUUID } from 'node:crypto'
 
 import { Context } from '@deepseek-ai/cordis'
@@ -36,6 +37,8 @@ import { runBrowserInvocation, type BrowserIdentity } from './browser-scopes.js'
 import { EditorService } from './editor.js'
 import { TeamService } from './team.js'
 import { AgentsService } from './agents.js'
+import { PicturesService, type PictureEngine } from './pictures.js'
+import { ServersService, type ServerEngine } from './servers.js'
 import { ForgeService } from './forge.js'
 import { ComputerService } from './computer.js'
 import type { ComputerCapability } from '@harnessdesk/protocol'
@@ -213,6 +216,17 @@ export class ExtensionKernel implements CapabilityRegistry {
       constructor(ctx: Context) {
         super(ctx, runtime)
       }
+    })
+    const pictures = () => {
+      if (!this.#pictures) throw new Error('Pictures need a running host.')
+      return this.#pictures
+    }
+    this.#install(class extends PicturesService {
+      constructor(ctx: Context) { super(ctx, runtime, pictures) }
+    })
+    const manage: ServerEngine = (request, scope) => this.#serverEngine(request, scope)
+    this.#install(class extends ServersService {
+      constructor(ctx: Context) { super(ctx, runtime, manage) }
     })
     this.#install(class extends BrowserService {
       constructor(ctx: Context) {
@@ -425,6 +439,13 @@ export class ExtensionKernel implements CapabilityRegistry {
     return [...this.#plugins.values()].map((entry) => this.#describe(entry))
   }
 
+  #pictures?: PictureEngine
+  setPictureEngine(engine: PictureEngine): void { this.#pictures = engine }
+
+  #serverEngine: ServerEngine = async () => { throw new Error('Development servers need a running host.') }
+
+  setServerEngine(engine: ServerEngine): void { this.#serverEngine = engine }
+
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
 
@@ -494,7 +515,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read
       // another Team's files.
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
-        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => entry.executor!(args, scope)))), admission.enterCheckout)
+        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () => entry.executor!(args, scope))))), admission.enterCheckout)
       return identity ? await runBrowserInvocation(identity, execute) : await execute()
     } catch (error) {
       if (error instanceof PermissionDenied) {

@@ -58,6 +58,7 @@ export const BEYOND_FOLDERS: Readonly<Record<string, string>> = {
   simulator: 'use the iOS Simulator',
   android: 'use the Android device',
   tests: 'run the tests',
+  servers: 'manage a development server',
 }
 
 /**

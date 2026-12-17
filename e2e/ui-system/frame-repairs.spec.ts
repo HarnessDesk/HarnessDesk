@@ -10,25 +10,7 @@ const openTeam = async (page: Page, theme: 'light' | 'dark', width: number, tab:
   await page.clock.setFixedTime(WALL_TIME)
   await page.setViewportSize({ width, height: 900 })
   await page.emulateMedia({ colorScheme: theme })
-  // The default wall scene has no finding round; select the existing
-  // posting scene so the real Findings page includes its mixed facts card.
-  await page.route('**/src/preview/frames-frame-wall.tsx*', async route => {
-    const response = await route.fetch()
-    const source = await response.text()
-    // Target the actual team route. Replacing a separate running fixture
-    // helper leaves the displayed Team without the round under test.
-    const body = source.replace(/(case ["']team["']:\s*return showing\()overviewTeamStore\([^\n]*?\)(?=,)/, `$1(() => {
-      const store = overviewTeamStore("findings-and-posting");
-      const snapshot = store.getSnapshot();
-      for (const [id, run] of snapshot.flowExecutions) snapshot.flowExecutions.set(id, { ...run,
-        findings: { version: 1, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0,
-          progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } });
-      return store;
-    })()`)
-    if (body === source) throw new Error('frame wall scene was not found')
-    await route.fulfill({ response, body })
-  })
-  await page.goto(`/preview.html?frame-wall=team&theme=${theme}`)
+  await page.goto(`/preview.html?frame-wall=team&frame-play=1&theme=${theme}`)
   await selectTeamDestination(page.locator('[data-slot="fixed-shell"]'), tab)
   await page.evaluate(() => document.fonts.ready)
 }
@@ -38,6 +20,38 @@ const capture = async (page: Page, name: string) => {
   if (!directory) return
   mkdirSync(directory, { recursive: true })
   await page.screenshot({ path: path.join(directory, name) })
+}
+
+const checkPlayCard = async (page: Page) => {
+  const picture = page.getByRole('img', { name: 'Cart after adding' })
+  await expect(picture).toBeVisible()
+  const layout = await picture.evaluate(async (image: HTMLImageElement) => {
+    await image.decode()
+    const body = image.closest('[data-slot="row-body"]')!
+    const title = body.previousElementSibling!.querySelector('[data-slot="row-title"]')!
+    const steps = body.firstElementChild!
+    const banner = body.querySelector('[data-slot="alert"]')!
+    const frame = image.closest('[data-slot="attachment-viewport"]')!
+    const caption = frame.nextElementSibling!
+    const box = (element: Element) => element.getBoundingClientRect()
+    const edge = box(title).left
+    const right = box(body.previousElementSibling!).right - (edge - box(body.previousElementSibling!).left)
+    return {
+      inset: edge - box(body).left,
+      edges: [steps, banner, frame].map(element => [box(element).left - edge, box(element).right - right]),
+      widthError: box(image).width - frame.clientWidth,
+      aspectError: box(image).height - box(image).width * image.naturalHeight / image.naturalWidth,
+      heightError: box(frame).height - Math.min(box(image).height, parseFloat(getComputedStyle(frame).maxHeight)),
+      captionGap: box(caption).top - box(frame).bottom,
+      captionEdge: box(caption.querySelector('[data-slot="row-title"]')!).left - edge,
+      caption: caption.textContent,
+    }
+  })
+  expect(layout.inset).toBeGreaterThan(0)
+  for (const delta of [...layout.edges.flat(), layout.widthError, layout.aspectError, layout.heightError,
+    layout.captionGap, layout.captionEdge]) expect(Math.abs(delta)).toBeLessThanOrEqual(1)
+  expect(layout.caption).toContain('Cart after adding')
+  expect(layout.caption).toContain('Show in Finder')
 }
 
 for (const theme of WALL_THEMES) {
@@ -98,6 +112,9 @@ for (const theme of WALL_THEMES) {
       await openTeam(page, theme, width, 'findings')
       const facts = page.locator('dl[aria-label="This round"]')
       await expect(facts).toBeVisible()
+      await expect(page.getByRole('table', { name: 'Tester trust' })).toContainText('Scout')
+      await expect(page.getByText('Cart stays empty', { exact: true })).toBeVisible()
+      await checkPlayCard(page)
       await capture(page, `team-findings-${width}-${theme}.png`)
       const rows = await facts.locator('[data-slot="summary-item"]').evaluateAll(items => items.map(item => {
         const value = item.querySelector('[data-slot="summary-value"]')!

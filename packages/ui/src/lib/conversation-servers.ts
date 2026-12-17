@@ -1,28 +1,8 @@
+import { firstLocalUrl as readLocalUrl, isLoopback } from '@harnessdesk/protocol'
 import type { BackgroundTask } from '@harnessdesk/protocol'
 import { sanitizeText } from './sanitize'
 
-const isLoopback = (url: URL): boolean =>
-  !url.username && !url.password && (url.hostname === 'localhost' || url.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(url.hostname))
-
-/**
- * The first loopback address a dev server printed, from raw terminal output:
- * colour codes stripped first (Vite bolds the port), a bare
- * `localhost:5173` read as http. Null until one has been printed whole —
- * up to the whitespace after it, so a port split across two chunks is
- * never read short.
- */
-export const firstLocalUrl = (output: string): string | null => {
-  // An address starts a word: `https://evil.com/localhost:80` has a
-  // loopback-looking path, not a loopback host, and is never read as one.
-  for (const match of sanitizeText(output).matchAll(/(?<![^\s<>"'(])(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]):\d{2,5}[^\s<>"']*(?=\s)/gi)) {
-    try {
-      const text = match[0].replace(/[.,;)]+$/, '')
-      const url = new URL(/^https?:\/\//i.test(text) ? text : `http://${text}`)
-      if (isLoopback(url)) return url.href
-    } catch { /* A partial printed URL is not an address yet. */ }
-  }
-  return null
-}
+export const firstLocalUrl = (output: string): string | null => readLocalUrl(sanitizeText(output))
 
 /**
  * One base64 chunk of terminal output as text, through a decoder kept for
@@ -72,9 +52,24 @@ export const commandLocalUrl = (command: string): string | null => {
   return host === 'localhost' || /^127\.\d+\.\d+\.\d+$/.test(host) ? `http://${host}:${port}/` : null
 }
 
-/** A projection of the agent's registry only; never an OS process or port scan. */
+// A parsed URL may have lost its default port. Check the address itself,
+// even after the ready line has scrolled out of the log.
+export const namedServerUrl = (task: BackgroundTask): string | null => {
+  if (task.state !== 'running' || !task.server?.url) return null
+  try {
+    const url = new URL(sanitizeText(task.server.url))
+    if (isLoopback(url) && (url.protocol === 'http:' || url.protocol === 'https:')) return url.href
+  } catch { /* A malformed address has no Open action. */ }
+  return null
+}
+
+/** Use only known tasks and the addresses they reported. */
 export const conversationServers = (tasks: readonly BackgroundTask[]): readonly { task: BackgroundTask; urls: readonly string[] }[] => tasks.flatMap(task => {
   if (task.state !== 'running' || task.kind !== 'command' || !task.command) return []
+  if (task.server) {
+    const url = namedServerUrl(task)
+    return [{ task, urls: url ? [url] : [] }]
+  }
   const urls = new Set<string>()
   for (const match of sanitizeText(task.output ?? '').matchAll(/https?:\/\/[^\s<>"']+/gi)) {
     try {

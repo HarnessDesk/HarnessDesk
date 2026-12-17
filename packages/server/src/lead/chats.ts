@@ -31,6 +31,7 @@ export interface LeadChatsPorts {
   readonly queuedSends?: () => boolean
   readonly context: (call: LeadPermissionCall) => Promise<LeadPermissionContext>
   readonly member: () => Promise<boolean>
+  readonly testFolder?: (runtime: RuntimeId, id: SessionId, project: string, cwd: string) => Promise<boolean>
   readonly now: () => number
   readonly index: Pick<SessionIndex, 'list' | 'get' | 'isOwn'>
   /** Actual live/transcript cwd, without restoring archived or removed sessions. */
@@ -287,6 +288,15 @@ export class LeadChats {
     } catch { refuse('Lead project is outside the selected scope.') }
   }
 
+  async #checkFolder(id: string, cwd: string, project: string): Promise<void> {
+    const at = id.indexOf(':')
+    try {
+      const path = await realpath(cwd)
+      if (path === project || await this.ports.testFolder?.(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1)), project, path)) return
+    } catch { /* A missing or changed checkout is outside the project. */ }
+    refuse('That session is outside the Lead project scope.')
+  }
+
   async #target(id: string, archived: boolean): Promise<void> {
     await this.#project()
     const at = id.indexOf(':')
@@ -294,8 +304,7 @@ export class LeadChats {
     const runtime = runtimeId(id.slice(0, at)), session = sessionId(id.slice(at + 1))
     const check = async (cwd: string | null) => {
       if (!this.ports.index.isOwn(runtime, session, archived) || !cwd) refuse('That session is outside the Lead project scope.')
-      try { if (await realpath(cwd!) !== this.ports.project.path) refuse('That session is outside the Lead project scope.') }
-      catch { refuse('That session is outside the Lead project scope.') }
+      await this.#checkFolder(id, cwd!, this.ports.project.path)
     }
     await check(this.ports.index.get(runtime, session)?.cwd ?? null)
     await check(await this.ports.cwd(runtime, session))
@@ -423,8 +432,7 @@ export class LeadChats {
     await this.#gate({ method: 'lead/chat/read', params }); await this.#target(params.id, true)
     const result = await this.ports.work.threadRead(params, async cwd => {
       await this.#target(params.id, true)
-      try { if (await realpath(cwd) !== this.ports.project.path) refuse('That session is outside the Lead project scope.') }
-      catch { refuse('That session is outside the Lead project scope.') }
+      await this.#checkFolder(params.id, cwd, root)
     })
     await this.#target(params.id, true); await this.#gate({ method: 'lead/chat/read', params })
     await this.#watch(params.id)
@@ -586,7 +594,7 @@ export class LeadChats {
       const scope = this.#liveScope(call, attemptId, () => createdId)
       try {
         // A chat the Lead starts never inherits a permission the person picked for their own chats (Bypass and the like).
-        const begin = (chosen: string | undefined) => this.ports.work.startInProject({ text, cautious: true, ...(chosen ? { agent: chosen } : {}) }, this.ports.project.path, async (id, runtime) => {
+        const begin = (chosen: string | undefined) => this.ports.work.startInProject({ text, cautious: true, ...(params.commit ? { commit: params.commit } : {}), ...(chosen ? { agent: chosen } : {}) }, this.ports.project.path, async (id, runtime) => {
           createdId = id
           await admit(id)
           if (params.moveFrom) {
@@ -735,8 +743,7 @@ export class LeadChats {
       if (!id) refuse('The chat identity is unavailable.')
       if (currentRetry && !currentRetry()) refuse('That recovery retry was cancelled.')
       await this.#target(id!, false)
-      try { if (await realpath(cwd) !== selected.path) refuse('That session is outside the Lead project scope.') }
-      catch { refuse('That session is outside the Lead project scope.') }
+      await this.#checkFolder(id!, cwd, selected.path)
       await this.#target(id!, false)
       if (this.ports.project.path !== selected.path || this.ports.project.id !== selected.id) refuse('Lead project scope changed.')
       // Queue drains run independently of the mutation tail. Healthy concurrent

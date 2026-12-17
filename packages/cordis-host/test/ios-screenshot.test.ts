@@ -73,7 +73,7 @@ const driver: HarnessPlugin = {
         name: 'ios_shot',
         description: 'Takes one simulator screenshot.',
         inputSchema: { type: 'object', properties: {} },
-        execute: async () => JSON.stringify({ shot: await ctx.ios.screenshot() }),
+        execute: async () => JSON.stringify({ shot: await ctx.ios.screenshot('FAKE-UDID') }),
       })
     },
   },
@@ -106,5 +106,6 @@ test('a screenshot that fails leaves nothing behind either', { skip: !posixShell
   const tool = kernel.list('tool').find((entry) => entry.name === 'ios_shot')!
   const result = await kernel.invokeTool(tool.id, {}, {})
   assert.equal(result.ok, false, 'the control: the screenshot failed')
+  assert.match(result.error, /the screenshot failed/)
   assert.deepEqual(xcrun.left(), [])
 })

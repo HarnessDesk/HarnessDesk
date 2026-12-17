@@ -1,7 +1,9 @@
-import { LEAD_STEP_THINKING, leadStepWords, type ClientMethodName } from '@harnessdesk/protocol'
+import { LEAD_STEP_THINKING, leadStepWords, type ClientMethodName, type CLI_ONLY_METHODS } from '@harnessdesk/protocol'
+
+type LeadMethod = Exclude<ClientMethodName, keyof typeof CLI_ONLY_METHODS>
 
 /** One human vocabulary for permission cards and host-observed activity. Unknown calls stay Thinking. */
-const LEAD_METHOD_LABELS: Readonly<Record<ClientMethodName, { readonly permission: string; readonly activity?: string }>> = {
+const LEAD_METHOD_LABELS: Readonly<Record<LeadMethod, { readonly permission: string; readonly activity?: string }>> = {
   'lead/usage/summary': { permission: 'Read account allowance', activity: 'Checking what is left' },
   'lead/desk/summary': { permission: 'Read the desk summary', activity: 'Reading the desk' },
   'lead/chat/list': { permission: 'List project chats', activity: 'Finding chats' },
@@ -25,6 +27,7 @@ const LEAD_METHOD_LABELS: Readonly<Record<ClientMethodName, { readonly permissio
   'flow/execution': { permission: 'Read a run', activity: 'Checking work' },
   'flow/execution/stop': { permission: 'Stop a run', activity: 'Stopping work' },
   'flow/executions': { permission: 'List runs', activity: 'Checking runs' },
+  'finding/play': { permission: 'Judge a play finding' },
   'finding/run': { permission: 'Read run findings' },
   'finding/list': { permission: 'List findings' },
   'evidence/board': { permission: 'Read board evidence', activity: 'Reading the board' },
@@ -44,7 +47,7 @@ const LEAD_METHOD_LABELS: Readonly<Record<ClientMethodName, { readonly permissio
   'lead/rules/propose': { permission: 'Propose a rule for you to apply', activity: 'Proposing a rule' },
 }
 export const PERMISSION_LABELS = Object.fromEntries(Object.entries(LEAD_METHOD_LABELS)
-  .map(([method, labels]) => [method, labels.permission])) as Record<ClientMethodName, string>
+  .map(([method, labels]) => [method, labels.permission])) as Partial<Record<ClientMethodName, string>>
 /** An older desk publishes only the method; the host's step words come first, so both surfaces say the same. */
 export const leadActivityLabel = (method?: string | null): string =>
-  !method ? LEAD_STEP_THINKING : leadStepWords(method) ?? (Object.hasOwn(LEAD_METHOD_LABELS, method) ? LEAD_METHOD_LABELS[method as ClientMethodName].activity : undefined) ?? LEAD_STEP_THINKING
+  !method ? LEAD_STEP_THINKING : leadStepWords(method) ?? (Object.hasOwn(LEAD_METHOD_LABELS, method) ? LEAD_METHOD_LABELS[method as LeadMethod].activity : undefined) ?? LEAD_STEP_THINKING

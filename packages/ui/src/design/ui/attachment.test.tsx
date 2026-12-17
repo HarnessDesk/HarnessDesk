@@ -33,6 +33,17 @@ it('offers the image-only tile used by a composer preview', () => {
   expect(media?.className).toContain('group-data-[orientation=tile]/attachment:size-full')
 })
 
+it('fills the available width at natural aspect and caps the viewport for tall evidence', () => {
+  act(() => root.render(<AttachmentMedia variant="picture" fill="width" src="data:image/png;base64,AA" alt="After" />))
+  const frame = container.querySelector('[data-slot="attachment-viewport"]')
+  expect(frame?.className).toContain('max-h-(--hd-image-max-height)')
+  expect(frame?.className).toContain('overflow-y-auto')
+  const image = frame?.querySelector('img')
+  expect(image?.className).toContain('w-full')
+  expect(image?.className).toContain('h-auto')
+  expect(image?.className).not.toContain('max-h-')
+})
+
 it('draws a picture as the img itself: a lone one contained under the image token, one in a tile covering it, every image prop passed through', () => {
   act(() => root.render(
     <>

@@ -1839,7 +1839,7 @@ test('a conversation restricted before the host wrote down whether a caller aske
   // The index the way an earlier version of the desk left it: it knew that a conversation was restricted, not why.
   const second = await hostRestarted(rig, agent, [routed.id, plain.id], () => {
     const db = indexOf(scratch, false)
-    try { db.exec('DROP TABLE conversation_asked_folders; DROP TABLE conversation_grants; DROP TABLE conversation_parents; PRAGMA user_version = 14') } finally { db.close() }
+    try { db.exec('DROP TABLE conversation_asked_folders; DROP TABLE conversation_grants; DROP TABLE conversation_parents; DROP TABLE session_tests; DROP TABLE brief_runs; PRAGMA user_version = 14') } finally { db.close() }
   })
   try {
     await second.call('session/resume', { runtime: agent.info.id, sessionId: routed.id })
@@ -1991,7 +1991,7 @@ test('a conversation restricted before the host wrote down whether a caller aske
   // The index the way an earlier version of the desk left it: it knew that a conversation was restricted, not why.
   const second = await hostRestarted(rig, agent, [routed.id, plain.id], () => {
     const db = indexOf(scratch, false)
-    try { db.exec('DROP TABLE conversation_asked_folders; DROP TABLE conversation_grants; DROP TABLE conversation_parents; PRAGMA user_version = 14') } finally { db.close() }
+    try { db.exec('DROP TABLE conversation_asked_folders; DROP TABLE conversation_grants; DROP TABLE conversation_parents; DROP TABLE session_tests; DROP TABLE brief_runs; PRAGMA user_version = 14') } finally { db.close() }
   })
   try {
     // Nothing says it was not a caller who asked, so the host adds nothing to what the agent holds of it, nor takes any.
@@ -2408,4 +2408,17 @@ test('after the host restarted, a window open of a conversation on the Cursor br
     await say(third, again.info.id, 'after the second restart')
     assert.deepEqual(await foldersPerTurn(log), [[outside], [outside], []])
   } finally { await third.dispose() }
+})
+
+for (const [mode, permission, approvals] of [
+  ['read', ':read-only', 'on-request'], ['write', ':workspace', 'on-request'], ['full', ':danger-full-access', 'never'],
+] as const) test(`brief on the scripted thread agent holds ${mode} and the expected approvals`, async t => {
+  const { host, scratch, work } = await desk(t)
+  const agent = await keepingThreads(t, host, scratch)
+  const run = await host.call('brief/start', { cwd: work, mode, brief: 'Check the folder', seat: { runtime: agent.info.id } })
+  const live = host.registry.get(run.runtime, run.sessionId)?.live
+  assert.ok(live)
+  const value = (id: string) => live.options().find(option => option.id === id)?.currentValue
+  assert.equal(value('permissions'), permission)
+  assert.equal(value('approvals'), approvals)
 })

@@ -457,7 +457,7 @@ const flowSeatOverrides: Validator<Record<string, FlowSeat[]>> = (value, path = 
  */
 const withoutHostOnly = <T>(read: Validator<T>): Validator<T> => (value: unknown, path = '') => {
   const object = isObject(value, path)
-  for (const key of ['attachments', 'knownCwd', 'runtimeServers', 'withheldTools', 'grant', 'narrowed', 'grantWrite']) {
+  for (const key of ['attachments', 'knownCwd', 'testCheckout', 'runtimeServers', 'withheldTools', 'grant', 'narrowed', 'grantWrite']) {
     if (Object.hasOwn(object, key)) throw new ValidationError(`${path}.${key}`, 'set by the host only')
   }
   return read(value, path)
@@ -602,6 +602,10 @@ const findingPublishAction = taggedUnion<FindingPublishAction, 'kind'>('kind', {
 })
 
 const findingValidators = {
+  'finding/picture': goalShape({ id: atMost(101, isFilled), reveal: optional(isBoolean) }),
+  'finding/conversation': goalShape({ runtime: isFilled, sessionId: isFilled }),
+  'finding/play': goalShape({ goal: goalId, run: findingRun, finding: findingId,
+    state: literalUnion('real', 'not real', 'intended', 'split', 'card'), fault: optional(goalInteger(0)) }),
   'finding/list': goalShape({
     goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')),
   }),
@@ -1365,7 +1369,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     return limit
   }) }),
   'lead/chat/read': phoneShape({ id: phoneText(300) }),
-  'lead/chat/start': phoneShape({ text: phoneText(16_384), agent: optional(phoneText(300)), moveFrom: optional(phoneText(300)), quote: optional((value, path = '') => {
+  'lead/chat/start': phoneShape({ commit: optional(phoneText(512)), text: phoneText(16_384), agent: optional(phoneText(300)), moveFrom: optional(phoneText(300)), quote: optional((value, path = '') => {
     const ids = arrayOf((value, at = '') => {
       const id = phoneText(256)(value, at)
       if (!/^[A-Za-z0-9._:/@-]+$/.test(id)) throw new ValidationError(at, 'expected a message id')
@@ -1574,6 +1578,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'transcripts/search': shape({ query: isString, includeTools: optional(isBoolean) }),
   'backup/export': isObject,
   'backup/import': shape({ backup: isObject }),
+  'brief/start': goalShape({
+    brief: isFilled, cwd: optional(isFilled), seat: optional(flowSeatValidator), mode: optional(literalUnion('read', 'write', 'full')),
+    commit: optional(isFilled), title: optional(isFilled), continue: optional(isFilled),
+  }),
+  'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
   'session/cache-snapshot': shape({ runtime: isString, sessionId: isString }),
@@ -1587,7 +1596,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     return parsed
   },
   'session/read': shape({ runtime: isString, sessionId: isString }),
-  'session/create': shape({ runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
+  'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
@@ -2117,6 +2126,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'simulator/state': isObject,
   'simulator/setDefault': shape({ udid: nullableSimulatorUdid }),
   'simulator/boot': shape({ udid: simulatorUdid }),
+  'simulator/remove': shape({ udid: simulatorUdid }),
   'simulator/frame': shape({ udid: simulatorUdid }),
   'simulator/tap': shape({ udid: simulatorUdid, x: nonNegativeSafeInteger, y: nonNegativeSafeInteger, frameId: isString }),
   'app/features/repair': isObject,

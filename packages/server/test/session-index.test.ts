@@ -253,7 +253,7 @@ test('repository answers persist, enrich rows and notify only eligible rows', as
   } finally { reopened.close() }
   const db = new DatabaseSync(file)
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 16)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 18)
     assert.equal(db.prepare('SELECT repo_root FROM sessions WHERE id = ?').get('one')?.repo_root, '/demo')
   } finally { db.close() }
 })
@@ -715,5 +715,102 @@ test('history filters include a removed managed worktree and a direct recorded r
     finally { persistent.close() }
     assert.deepEqual(index.history({ repoRoot: '/work/widgets' }).data.map(entry => entry.id), [tree.id])
     assert.deepEqual(index.history({ repoRoot: '/recorded' }).data.map(entry => entry.id), [direct.id])
+  } finally { index.close() }
+})
+
+test('simulator claims survive restart, reject competing claims, and release on archive and deletion', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'hd-claims-')), 'sessions.sqlite')
+  let index = new SessionIndex(file)
+  const a = row('a'), b = row('b')
+  index.upsert(a)
+  index.upsert(b)
+  const device = { udid: '00000000-0000-0000-0000-000000000001', name: 'Small' }
+  const claims = (id: SessionId) => index.simulators(runtime, id)
+  claims(a.id).hold(device)
+  claims(a.id).hold(device)
+  assert.deepEqual(index.get(runtime, a.id)?.simulator, { ...device, managed: false, count: 1 })
+  index.close()
+  index = new SessionIndex(file)
+  try {
+    assert.deepEqual(claims(a.id).held(), [device.udid])
+    assert.throws(() => claims(b.id).hold(device), /another conversation/)
+    index.setArchived(runtime, a.id, true)
+    assert.deepEqual(claims(a.id).held(), [])
+    assert.throws(() => claims(a.id).hold(device), /closed/)
+    claims(b.id).hold(device)
+    index.deleted(runtime, b.id)
+    assert.deepEqual(claims(b.id).held(), [])
+  } finally { index.close() }
+})
+
+test('only a person-approved transfer can displace an active simulator owner', async () => {
+  const index = new SessionIndex(':memory:')
+  const a = row('a'), b = row('b')
+  const d = { udid: '00000000-0000-0000-0000-000000000002', name: 'Phone' }
+  try {
+    index.upsert(a)
+    index.upsert(b)
+    const first = index.simulators(runtime, a.id)
+    first.hold(d)
+    await assert.rejects(index.simulators(runtime, b.id, async () => false).request(d), /another conversation/)
+    assert.deepEqual(first.held(), [d.udid])
+    await index.simulators(runtime, b.id, async () => true).request(d)
+    assert.deepEqual(first.held(), [])
+    assert.deepEqual(index.simulators(runtime, b.id).held(), [d.udid])
+  } finally { index.close() }
+})
+
+test('a late approval cannot transfer a simulator after its invocation expires', async () => {
+  const index = new SessionIndex(':memory:')
+  const a = row('a'), b = row('b')
+  const d = { udid: '00000000-0000-0000-0000-000000000003', name: 'Phone' }
+  const controller = new AbortController()
+  try {
+    index.upsert(a)
+    index.upsert(b)
+    const first = index.simulators(runtime, a.id)
+    first.hold(d)
+    const second = index.simulators(runtime, b.id, async () => { controller.abort(); return true })
+    await assert.rejects(second.request(d, controller.signal), /abort/i)
+    assert.deepEqual(first.held(), [d.udid])
+  } finally { index.close() }
+})
+
+test('creation records outlive claims, protect deletion during a hold and survive failed removal', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'hd-managed-')), 'sessions.sqlite')
+  let index = new SessionIndex(file)
+  const a = row('a'), b = row('b')
+  const phone = { name: 'HarnessDesk iPhone 1', udid: '00000000-0000-0000-0000-000000000001' }
+  const other = { ...phone, udid: '00000000-0000-0000-0000-000000000002' }
+  index.upsert(a)
+  index.upsert(b)
+  const claims = index.simulators(runtime, a.id)
+  claims.hold(other)
+  claims.recordCreated(phone.udid)
+  claims.hold(phone)
+  assert.deepEqual(index.get(runtime, a.id)?.simulator, { ...phone, managed: true, count: 2 })
+  index.close()
+  index = new SessionIndex(file)
+  try {
+    const next = index.simulators(runtime, b.id)
+    assert.equal(next.created(phone.udid), true)
+    assert.equal(next.created(other.udid), false)
+    let calls = 0
+    const remove = async () => { calls++ }
+    await assert.rejects(index.removeSimulator(phone.udid, remove), /reserved/i)
+    index.setArchived(runtime, a.id, true)
+    await assert.rejects(index.removeSimulator(other.udid, remove), /created/i)
+    assert.equal(calls, 0)
+    await assert.rejects(index.removeSimulator(phone.udid, async () => {
+      assert.throws(() => next.hold(phone), /remov/i)
+      await assert.rejects(index.removeSimulator(phone.udid, remove), /remov/i)
+      throw new Error('simctl failed')
+    }), /simctl failed/)
+    assert.equal(next.created(phone.udid), true)
+    next.hold(phone)
+    index.deleted(runtime, b.id)
+    await index.removeSimulator(phone.udid, remove)
+    assert.equal(calls, 1)
+    assert.equal(next.created(phone.udid), false)
   } finally { index.close() }
 })

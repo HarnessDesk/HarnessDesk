@@ -969,6 +969,19 @@
   padding-bottom: calc(var(--hd-inset-row) + var(--hd-border-width));
 }
 
+.rowBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hd-card-gap);
+  padding: var(--hd-inset-row) var(--rows-edge, var(--hd-table-edge));
+  overflow-wrap: anywhere;
+}
+
+/* A caption inside the body already stands on the row's text edge. */
+.rowBody .row[data-density='compact'] {
+  padding-inline: var(--hd-space-0);
+}
+
 .row::after {
   content: '';
   position: absolute;

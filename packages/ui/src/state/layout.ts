@@ -1,5 +1,5 @@
-import { isBrowserProfile } from '@harnessdesk/protocol'
-import type { RuntimeId, SessionKey, UiDock } from '@harnessdesk/protocol'
+import { isBrowserProfile, readBrowserPageSize } from '@harnessdesk/protocol'
+import type { BrowserPageSize, RuntimeId, SessionKey, UiDock } from '@harnessdesk/protocol'
 import { fromStored, toStored, type StoredSideBySide } from '../lib/side-by-side'
 
 /**
@@ -86,6 +86,8 @@ export interface BrowserTab {
   readonly url: string
   readonly title?: string
   readonly device?: BrowserDevice
+  /** The agent's size, layered over the person's last preset. */
+  readonly pageSize?: BrowserPageSize | undefined
 }
 
 export interface BrowserView {
@@ -400,7 +402,8 @@ export const duplicateBrowserTab = (view: BrowserView, tabId: string): BrowserVi
   const index = view.tabs.findIndex((tab) => tab.id === tabId)
   const source = view.tabs[index]
   if (!source) return view
-  const copy: BrowserTab = { ...source, id: nextId('tab') }
+  const { pageSize: _pageSize, ...rest } = source
+  const copy: BrowserTab = { ...rest, id: nextId('tab') }
   return { ...view, tabs: [...view.tabs.slice(0, index + 1), copy, ...view.tabs.slice(index + 1)], active: copy.id }
 }
 
@@ -873,12 +876,14 @@ const readBrowser = (record: Record<string, unknown>): BrowserView => {
     const device = BROWSER_DEVICES.some((spec) => spec.id === tab['device'])
       ? (tab['device'] as BrowserDevice)
       : undefined
+    const pageSize = readBrowserPageSize(tab['pageSize'])
     return [
       {
         id,
         url: typeof tab['url'] === 'string' ? tab['url'] : BLANK,
         ...(typeof tab['title'] === 'string' ? { title: tab['title'] } : {}),
         ...(device ? { device } : {}),
+        ...(pageSize ? { pageSize } : {}),
       },
     ]
   })

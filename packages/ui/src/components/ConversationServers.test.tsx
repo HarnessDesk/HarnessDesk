@@ -67,3 +67,19 @@ it('names a server by the command inside its shell, with its options held whole 
     expect(row.title).toBe(command)
   } finally { act(() => root.unmount()); host.remove() }
 })
+
+it('keeps a named server and its Stop control even without native tasks or the original ready line', () => {
+  const owner = sessionKey('alpha', 'owned')
+  const task = { id: 'server:1', label: 'web · http://localhost:5733/', server: { name: 'web', url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'node app.js', output: 'http://localhost:9999/', stoppable: true }
+  const snapshot = { ...emptySnapshot(), runtimes: [{ id: 'alpha', capabilities: { backgroundTasks: false } }], tasks: new Map([[owner, [task]]]) }
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, stopTask: vi.fn() } as unknown as AppStore
+  const host = document.createElement('div'), root = createRoot(host)
+  try {
+    act(() => root.render(<StoreProvider store={store}><ConversationServers sessionKey={owner} compact /></StoreProvider>))
+    expect(host.textContent).toContain('web')
+    expect(host.textContent).toContain('http://localhost:5733/')
+    expect(host.textContent).not.toContain('9999')
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Stop web"]')!.click())
+    expect(store.stopTask).toHaveBeenCalledWith('server:1', owner)
+  } finally { act(() => root.unmount()) }
+})

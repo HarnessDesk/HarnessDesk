@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
  */
 
 export interface DeviceRun {
+  readonly exitCode?: number
   readonly stdout: string
   readonly stderr: string
 }
@@ -20,15 +21,22 @@ export const isPng = (buffer: Buffer): boolean =>
 export const runDevice = (
   binary: string,
   args: readonly string[],
-  options: { readonly timeoutMs?: number; readonly what: string; readonly signal?: AbortSignal },
+  options: { readonly cwd?: string; readonly buildDirectory?: string; readonly timeoutMs?: number; readonly what: string; readonly signal?: AbortSignal },
 ): Promise<DeviceRun> =>
   new Promise((resolve, reject) => {
     execFile(
       binary,
       [...args],
-      { timeout: options.timeoutMs ?? DEVICE_RUN_TIMEOUT_MS, ...(options.signal ? { signal: options.signal } : {}), maxBuffer: 32 * 1024 * 1024, encoding: 'buffer' },
+      { cwd: options.cwd, ...(options.buildDirectory ? { env: {
+          PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: options.buildDirectory, TMPDIR: options.buildDirectory,
+          ...(process.env['DEVELOPER_DIR'] ? { DEVELOPER_DIR: process.env['DEVELOPER_DIR'] } : {}),
+        } } : {}), timeout: options.timeoutMs ?? DEVICE_RUN_TIMEOUT_MS, ...(options.signal ? { signal: options.signal } : {}), maxBuffer: 32 * 1024 * 1024, encoding: 'buffer' },
       (error, stdout, stderr) => {
-        if (error) {
+        if (options.buildDirectory && error) {
+          if (typeof error.code === 'number' && !error.killed) {
+            resolve({ exitCode: error.code, stdout: stdout.toString(), stderr: stderr.toString() })
+          } else reject(new Error(error.killed ? 'Simulator build timed out.' : 'Simulator build unavailable or exceeded its output limit.'))
+        } else if (error) {
           const detail = stderr.toString().trim().split('\n').slice(-2).join(' · ')
           reject(new Error(`${options.what} failed: ${detail || error.message}`))
         } else {

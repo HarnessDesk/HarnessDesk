@@ -110,21 +110,28 @@ const Attachment = ({
 
 type AttachmentMediaProps =
   | (React.ComponentProps<'span'> & { variant?: 'icon' | 'image' })
-  | (React.ComponentProps<'img'> & { variant: 'picture'; fill?: boolean })
+  | (React.ComponentProps<'img'> & { variant: 'picture'; fill?: boolean | 'width' })
 
 /**
  * The thumbnail or the file glyph. `image` is a framed tile an `<img>` fills.
  *
  * `picture` is the thumbnail itself: the `<img>`, with every image prop
  * reaching it and no frame of its own — whatever holds it (a transcript's
- * tile, an `image` tile in a draft) is the frame. Two shapes, one per layout.
+ * tile, an `image` tile in a draft) is the frame.
  * A lone picture keeps its proportions, contained under
  * `--hd-image-max-height`, the ceiling that keeps one photo from becoming a
  * wall of it; a picture in a tile (`fill`) covers the tile.
+ * With `fill="width"`, a tall screenshot scrolls within the same height
+ * limit so its text stays readable and its caption stays close.
  */
 const AttachmentMedia = (allProps: AttachmentMediaProps) => {
   if (allProps.variant === 'picture') {
     const { className, variant, fill = false, ...props } = allProps
+    if (fill === 'width') return (
+      <div data-slot="attachment-viewport" className="max-h-(--hd-image-max-height) overflow-y-auto">
+        <img data-slot="attachment-media" data-variant={variant} className={cn('block w-full h-auto', className)} {...props} />
+      </div>
+    )
     return (
       <img
         data-slot="attachment-media"

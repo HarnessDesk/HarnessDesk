@@ -1249,3 +1249,21 @@ test('an MCP client cannot continue an earlier Run: Run again is work on an exis
   assert.notEqual(started.result.goal, earlier.goal)
   assert.equal((await h.host.call('app/mcpStarts/get', {})).started, 1)
 })
+
+test('a client cannot use a brief to bypass the start policy or send into an arbitrary chat', async t => {
+  const { door, home } = await rig(t)
+  const client = await Peer.open(door.socketPath)
+  const tool = await Peer.open(door.socketPath)
+  t.after(() => { client.socket.close(); tool.socket.close() })
+  await client.hello()
+  await tool.call('client/hello', { client: { name: 'test', version: '1' }, protocol: 1, surface: 'mcp' })
+  const params = { brief: 'Read', cwd: home, mode: 'full' }
+  assert.equal((await tool.call('brief/start', params)).error.code, 'notOnClientSurface')
+  assert.equal((await tool.call('brief/read', { run: 'brief-example' })).error.code, 'notOnClientSurface')
+  assert.equal((await client.call('brief/start', { ...params, mode: 'other' })).error.code, 'badRequest')
+  assert.equal((await client.call('brief/start', { ...params, sessionId: 'ordinary' })).error.code, 'badRequest')
+  assert.equal((await client.call('brief/start', { brief: 'Read', continue: 'ordinary' })).error.code, 'refused')
+  const unsupported = await client.call('brief/start', params)
+  assert.equal(unsupported.error.code, 'refused')
+  assert.match(unsupported.error.message, /cannot hold --mode full/)
+})
