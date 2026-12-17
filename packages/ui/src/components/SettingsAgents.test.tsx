@@ -143,6 +143,14 @@ it('renders the catalogue with honesty per row', async () => {
   expect(document.body.textContent).toContain('Added')
 })
 
+it('explains the effect on automatic seating before an agent is added', async () => {
+  const { addAgent } = await mount()
+  const notice = [...container.querySelectorAll('p')].find(one => one.textContent?.includes('future Team seats'))
+  expect(notice?.textContent).toContain('first ready runtime')
+  expect(notice?.compareDocumentPosition(button('Add')!) ?? 0).toEqual(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(addAgent).not.toHaveBeenCalled()
+})
+
 it('adds a template and re-reads the catalogue', async () => {
   const { agentCatalog, addAgent } = await mount()
 

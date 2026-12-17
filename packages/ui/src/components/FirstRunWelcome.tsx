@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
@@ -8,7 +8,7 @@ import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
 import {
-  Button, Chip, ConversationEmptySection, ConversationEmptyState, IconTile, InlineParts, Row, Rows, Text,
+  Button, Chip, ConversationEmptySection, ConversationEmptyState, IconTile, InlineParts, Menu, MenuItem, MenuNote, Popover, Row, Rows, Text,
 } from '../design'
 import { runtimeTint } from '../lib/accounts'
 import { RuntimeMark } from './BrandIcons'
@@ -130,10 +130,9 @@ export const FirstRunWelcome = ({
   const orderedRows = slots.current.flatMap(key => rows.get(key) ?? [])
   // A desk that cannot take the task yet needs every offer in view, since one
   // of them is how it gets ready. A ready one shows a few and folds the rest.
-  const [allOffers, setAllOffers] = useState(false)
-  const offerKeys = orderedRows.flatMap(row => row.kind === 'offer' ? [row.key] : [])
-  const foldedOffers = ready && !allOffers ? offerKeys.slice(WELCOME_OFFERS_SHOWN) : []
-  const shownRows = orderedRows.filter(row => !foldedOffers.includes(row.key))
+  const foldedOffers = ready ? orderedRows.flatMap(row => row.kind === 'offer' ? [row.offer] : []).slice(WELCOME_OFFERS_SHOWN) : []
+  const foldedKeys = new Set(foldedOffers.map(offer => offer.key))
+  const shownRows = orderedRows.filter(row => !foldedKeys.has(row.key))
 
   // With nothing ready yet, the one line under the list names the moves that would make it so.
   const moves = [
@@ -176,8 +175,11 @@ export const FirstRunWelcome = ({
             })() : (() => {
               const offer = row.offer
               return (
-                <Row key={`offer:${row.key}`} face={<OfferFace offer={offer} />} title={offer.name} desc="Installed on this Mac."
-                  titleChip={offer.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${offer.alias}`}>{offer.alias}</Chip> : undefined}
+                <Row key={`offer:${row.key}`} face={<OfferFace offer={offer} />} title={<InlineParts>
+                  <span>{offer.name}</span>
+                  {offer.alias && <Chip tone="neutral" variant="quiet" size="sm" title={`Also known as ${offer.alias}`}>{offer.alias}</Chip>}
+                  <Chip tone="neutral" variant="quiet" size="sm" title="Installed on this Mac. Add to check whether it is ready.">Not added</Chip>
+                </InlineParts>}
                   control={(
                     <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`} title={addInstalledTitle(offer.name)}
                       disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
@@ -188,7 +190,15 @@ export const FirstRunWelcome = ({
             })())}
             {foldedOffers.length > 0 && (
               <Row title={`${foldedOffers.length} more installed on this Mac`}
-                control={<Button type="button" size="sm" variant="ghost" onClick={() => setAllOffers(true)}>Show</Button>} />
+                desc={foldedOffers.map(offer => offer.name).join(', ')}
+                control={<Popover label="Show" aria-label="Show more installed agents" drop="up" triggerVariant={{ variant: 'ghost', size: 'sm' }}>
+                  {close => <Menu close={close}>
+                    <MenuNote>Add to check whether an agent is ready.</MenuNote>
+                    {foldedOffers.map(offer => <MenuItem key={offer.key} label={`Add ${offer.name}`}
+                      title={addInstalledTitle(offer.name)} disabled={installed.busy !== null}
+                      onSelect={() => void installed.add(offer.key)} />)}
+                  </Menu>}
+                </Popover>} />
             )}
           </Rows>
         </ConversationEmptySection>

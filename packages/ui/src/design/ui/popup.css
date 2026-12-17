@@ -78,6 +78,9 @@
 [data-menu-label]:has(> [data-menu-name]) { display: flex; align-items: center; }
 [data-menu-name] { min-width: 0; direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-menu-label]:has(> [data-menu-name]) [data-menu-badge] { flex: none; }
+/* A name with a useful prefix keeps room for it beside the identifying chip. */
+[data-menu-name][data-truncate-from='end'] { direction: ltr; }
+[data-menu-name][data-truncate-from='end'] + [data-menu-badge] { max-width: 50%; }
 [data-menu-row][data-selected] { background: var(--hd-hover); }
 [data-menu-hint] { font-size: var(--hd-text-xs); line-height: var(--hd-line-xs); color: var(--hd-secondary-foreground); white-space: normal; overflow-wrap: anywhere; word-break: normal; }
 [data-menu-badge] { display: inline-flex; min-width: 0; max-width: calc(100% - var(--hd-space-2)); margin-left: var(--hd-space-2); vertical-align: top; }

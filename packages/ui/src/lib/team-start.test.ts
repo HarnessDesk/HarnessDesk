@@ -265,12 +265,12 @@ it('says a seat no runtime can take at that seat only, and marks a runtime that 
   expect(refusalAtSeat({ ...refusal, at: 'roles.competitor.seat[0]' }, flow, seats)).toBeNull()
   expect(refusalAtSeat({ level: 'error', at: 'roles.competitor.seat[1]', text: 'A tool problem' }, flow, seats)).toBeNull()
   expect(refusalAtSeat({ ...refusal, at: 'roles.competitor' }, flow, seats)).toBeNull()
-  expect(unheldChoice({ ceilings: { read: {} as never } }, 'edit')).toBe('Cannot enforce editing and local commits without publishing')
+  expect(unheldChoice({ ceilings: { read: {} as never } }, 'edit')).toBe('Cannot enforce local-only editing and commits')
   expect(unheldChoice({ ceilings: { read: {} as never, edit: {} as never } }, 'edit')).toBeNull()
   expect(unheldChoice({}, null)).toBeNull()
   // A runtime that has not started yet has claimed nothing, so the host's own check decides.
   expect(unheldChoice({}, 'edit')).toBeNull()
-  expect(unheldChoice({ attachments: {} as never }, 'edit')).toBe('Cannot enforce editing and local commits without publishing')
+  expect(unheldChoice({ attachments: {} as never }, 'edit')).toBe('Cannot enforce local-only editing and commits')
 })
 
 it('says beside Start the first refusal, and names the independence question rather than repeating it', () => {

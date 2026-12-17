@@ -62,6 +62,37 @@ for (const theme of WALL_THEMES) {
     await expectTrailingChildGaps(page, menu)
   })
 
+  test(`Work in keeps each attempt and model inside the menu in ${theme}`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=draft&frame-work-in=race', theme, 1024)
+    const trigger = page.locator('[data-composer-track="work-in"]').getByRole('button').and(page.getByTitle(/^Starts in/))
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    const menu = page.getByRole('menu').filter({ hasText: 'Continue earlier work' })
+    for (const [attempt, model] of [['A', 'Model 1'], ['B', 'Model 2']]) {
+      const row = menu.getByRole('menuitemradio', { name: new RegExp(`^Attempt ${attempt} ·`) })
+      await expect(row).toHaveCount(1)
+      await expect(row).toHaveAttribute('title', /each missing configuration value/)
+      await expect(row.locator('[data-menu-badge]')).toHaveText(model)
+      const layout = await row.evaluate(node => {
+        const label = node.querySelector('[data-menu-label] > :not([data-menu-badge])')!
+        const badge = node.querySelector('[data-menu-badge]')!
+        const bounds = node.getBoundingClientRect()
+        const labelBox = label.getBoundingClientRect()
+        const badgeBox = badge.getBoundingClientRect()
+        const style = getComputedStyle(label)
+        return {
+          ellipsis: style.textOverflow,
+          direction: style.direction,
+          clipped: label.clientWidth > 0 && label.scrollWidth > label.clientWidth,
+          sameLine: labelBox.right < badgeBox.left && Math.abs(labelBox.y - badgeBox.y) < badgeBox.height / 2,
+          inset: bounds.right - badgeBox.right,
+        }
+      })
+      expect(layout).toMatchObject({ ellipsis: 'ellipsis', direction: 'ltr', clipped: true, sameLine: true })
+      expect(layout.inset).toBeGreaterThan(0)
+    }
+  })
+
   test(`Frame composer keeps short control values whole at 1280 in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=draft&frame-composer-labels=1', theme, 1280)
     // Keep the full-value contract's original main width beside the standing sidebar.

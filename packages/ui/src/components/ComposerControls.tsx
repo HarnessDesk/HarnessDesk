@@ -2139,20 +2139,22 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
             {others.length > 0 && (
               <>
                 <MenuLabel>Continue earlier work</MenuLabel>
-                {others.map((entry) => (
-                  <MenuItem
+                {others.map((entry) => {
+                  const label = worktreeLabel(entry)
+                  return <MenuItem
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
-                    label={laneOf(entry) ? <Text role="row" truncate>{worktreeLabel(entry)}</Text> : worktreeLabel(entry)}
+                    label={label}
+                    {...(laneOf(entry) ? { name: label, truncateNameFrom: 'end' } : {})}
                     {...(apart.get(entry.path) ? { badge: apart.get(entry.path) } : {})}
-                    title={`${laneOf(entry) ? `${worktreeLabel(entry)} · ` : ''}${entry.branch ?? '(detached)'} — ${entry.path}`}
+                    title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}
                     onSelect={() =>
                       pickPlace({ kind: 'existing', path: entry.path, branch: entry.branch ?? null })
                     }
                   />
-                ))}
+                })}
               </>
             )}
           </Menu>

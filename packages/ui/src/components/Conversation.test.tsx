@@ -2213,7 +2213,7 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.textContent).not.toContain('Or start from an example')
   })
 
-  it('leads a ready desk with the folder and folds all but two offers behind one row', async () => {
+  it('names folded offers and opens their Add actions without growing the welcome list', async () => {
     const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, workspace: null })
     vi.mocked(store.agentCatalog).mockResolvedValue(['beta', 'gamma', 'delta', 'epsilon'].map(key => installedTemplate(key, key[0]!.toUpperCase() + key.slice(1))))
     render(store, null)
@@ -2226,9 +2226,14 @@ describe('the first-run welcome (#2346)', () => {
     const adds = () => buttons().filter(button => /^Add /.test(button.getAttribute('aria-label') ?? '')).map(button => button.getAttribute('aria-label'))
     expect(adds()).toEqual(['Add Beta', 'Add Gamma'])
     expect(welcome()?.textContent).toContain('2 more installed on this Mac')
+    expect(welcome()?.textContent).toContain('Delta, Epsilon')
+    const beta = buttons().find(button => button.getAttribute('aria-label') === 'Add Beta')!
+    expect(beta.closest('[data-slot="row"]')?.textContent).toContain('Not added')
     await act(async () => buttons().find(button => button.textContent === 'Show')!.click())
-    expect(adds()).toEqual(['Add Beta', 'Add Gamma', 'Add Delta', 'Add Epsilon'])
-    expect(welcome()?.textContent).not.toContain('more installed on this Mac')
+    expect(adds()).toEqual(['Add Beta', 'Add Gamma'])
+    const menu = document.querySelector('[role="menu"]')!
+    expect(menu.textContent).toContain('Add to check whether an agent is ready.')
+    expect([...menu.querySelectorAll('[role="menuitem"]')].map(row => row.textContent?.trim())).toEqual(['Add Delta', 'Add Epsilon'])
   })
 
   it('a desk with no runtime and nothing installed is not ready: it offers Add a runtime, not a folder', async () => {

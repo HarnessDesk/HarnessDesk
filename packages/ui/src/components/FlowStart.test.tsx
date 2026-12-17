@@ -258,7 +258,9 @@ it('adds an installed runtime from a seat that requires held access without seat
   }} /></StoreProvider>))
   await openConfiguration('Writes')
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Runtime for Writes"]')!.click())
-  const offer = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent?.startsWith('Add Delta'))!
+  const menu = document.querySelector('[role="menu"]')!
+  expect(menu.textContent).toContain('Seat access is checked after adding.')
+  const offer = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(one => one.textContent?.startsWith('Add Delta'))!
   expect(offer.disabled || offer.getAttribute('aria-disabled') === 'true').toBe(false)
   await act(async () => offer.click())
   // Added here, in place; the seat is not given a runtime whose access is still unknown.
@@ -1399,7 +1401,7 @@ it('explains an edit refusal next to Writes and offers a compatible runtime', as
     { id: 'alpha', presentation: { name: 'Runtime Alpha' }, ceilings: {} } as never,
     { id: 'beta', presentation: { name: 'Runtime Beta' }, ceilings: { edit: { settings: [], how: 'Workspace guard' } } } as never,
   ])
-  expect(container.textContent).toContain('Runtime Alpha cannot enforce editing and local commits without publishing. Choose another runtime that supports this access.')
+  expect(container.textContent).toContain('Runtime Alpha cannot enforce local-only editing and commits. Choose another runtime that supports this access.')
   expect(container.querySelector('button[aria-label="Configure Writes"]')).not.toBeNull()
   expect([...container.querySelectorAll('button')].some(one => one.textContent === 'Use Runtime Beta')).toBe(true)
 })
@@ -1506,7 +1508,7 @@ it('marks in the Runtime menu an agent that cannot be held to the access its sea
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Writes"]')!.click())
   const items = [...document.body.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]')]
   const delta = items.find(item => item.textContent?.includes('Delta'))!
-  expect(delta.textContent).toContain('Cannot enforce editing and local commits without publishing')
+  expect(delta.textContent).toContain('Cannot enforce local-only editing and commits')
   expect(delta.getAttribute('aria-disabled') === 'true' || (delta as HTMLButtonElement).disabled).toBe(true)
   const gamma = items.find(item => item.textContent?.includes('Gamma') && !item.textContent.includes('Automatic'))!
   expect(gamma.textContent).not.toContain('Cannot enforce')

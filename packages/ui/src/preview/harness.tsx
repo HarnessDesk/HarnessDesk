@@ -1489,8 +1489,10 @@ class PreviewStore {
   navigateForward(): Promise<void> { this.#navigateHistory('forward'); return Promise.resolve() }
   setTeamFramePage(room: string, framePage: TeamFramePage, chatLayout?: TeamChatLayout): void {
     const pane = panes(this.#snapshot.workbench.main.root).find(one => one.view.kind === 'room' && one.view.room === room)
-    if (pane?.view.kind !== 'room' || pane.view.framePage === framePage && (chatLayout === undefined || pane.view.chatLayout === chatLayout)) return
-    this.#workbench(replaceTeamPayload(this.#snapshot.workbench, pane.id, { ...pane.view, framePage, ...(chatLayout ? { chatLayout } : {}) }))
+    if (pane?.view.kind !== 'room') return
+    const { chatMember, ...current } = pane.view
+    if (chatMember === undefined && current.framePage === framePage && (chatLayout === undefined || current.chatLayout === chatLayout)) return
+    this.#workbench(replaceTeamPayload(this.#snapshot.workbench, pane.id, { ...current, framePage, ...(chatLayout ? { chatLayout } : {}) }))
   }
   setRoomWatching(id: string, watching: readonly import('@harnessdesk/protocol').SessionKey[]): void {
     const current = viewAt(this.#snapshot.workbench, id)

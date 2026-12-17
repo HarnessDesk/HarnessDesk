@@ -14,6 +14,28 @@ const captureFrame = async (page: import('@playwright/test').Page, name: string)
   await page.screenshot({ path: `${directory}/${name}.png` })
 }
 
+test('changing a seat model updates Work and Details without moving either seat', async ({ page }) => {
+  await page.goto('/preview.html?team-frame=seat-models&theme=light')
+  const team = page.locator('[data-frame-id="team-frame"]')
+  const work = team.locator('[data-slot="team-overview"]')
+  const details = await teamSeats(team)
+  const order = ['Alpha', 'Beta']
+  await expect(details.locator('[data-slot="list-row-title"]')).toHaveText(order)
+  await expect(work.locator('[data-seat] button[aria-label^="Open "]')).toHaveText(order)
+  await work.getByRole('button', { name: 'Open Alpha' }).click()
+  await team.getByRole('button', { name: 'Standard model', exact: true }).click()
+  const choice = page.getByRole('menuitemradio', { name: 'Detailed model', exact: true })
+  await choice.click()
+  await expect(choice).toBeHidden()
+  await expect(team.getByRole('button', { name: 'Detailed model', exact: true })).toBeVisible()
+  await selectTeamPage(team, 'overview')
+  await expect(work.locator('[data-seat="seat-0"]')).toContainText('Detailed model')
+  await expect(details.locator('[data-slot="list-row-subtitle"]')).toHaveText(['Detailed model', 'Standard model'])
+  await expect(details.locator('[data-slot="list-row-title"]')).toHaveText(order)
+  await expect(work.locator('[data-seat] button[aria-label^="Open "]')).toHaveText(order)
+  await captureFrame(page, 'after-seat-model-light')
+})
+
 for (const theme of ['light', 'dark'] as const) {
   test(`Team frame: one sidebar, segmented tabs and a reversible layout toggle in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })

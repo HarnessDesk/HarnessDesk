@@ -136,6 +136,38 @@ it('focuses the first attempt as the list arrives, one Tab stop, and the arrows 
   expect(after.map(one => one.tabIndex)).toEqual([-1, 0])
 })
 
+it('puts inspection before merge actions in the footer’s keyboard order', async () => {
+  const r = await rig()
+  await r.choose()
+  const actions = document.querySelector('[data-slot="dialog-footer-actions"]')!
+  expect(actions.hasAttribute('data-reading-order')).toBe(true)
+  expect([...actions.querySelectorAll('button')].map(one => one.textContent)).toEqual([
+    'Show diff', 'I merged it', 'Merge Attempt B into main…',
+  ])
+})
+
+it('keeps the picked attempt mounted under the merge confirmation', async () => {
+  const r = await rig()
+  await r.choose()
+  const candidate = document.querySelector('[aria-label="Attempts"] [aria-checked="true"]')!
+  await act(async () => button('Merge Attempt B into main…').click())
+  expect(candidate.isConnected).toBe(true)
+  const confirmation = document.querySelector('[aria-label="Merge into main"]')!
+  await act(async () => [...confirmation.querySelectorAll('button')].find(one => one.textContent === 'Cancel')!.click())
+  expect(document.querySelector('[aria-label="Attempts"] [aria-checked="true"]')).toBe(candidate)
+  expect(r.decideFlowReview).not.toHaveBeenCalled()
+})
+
+it('names the chosen attempt and both short commits in its diff heading', async () => {
+  const r = await rig()
+  await r.choose()
+  await act(async () => button('Show diff').click())
+  const title = `Attempt B · ${REFS.headSha.slice(0, 7)} → ${SHAPE_REV[1]!.slice(0, 7)}`
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find(one => one.getAttribute('aria-label') === title)
+  expect(dialog?.querySelector('h2')?.textContent).toBe(title)
+  expect(r.request).toHaveBeenCalledWith('git/diffRange', { root: '/code/project', from: REFS.headSha, to: SHAPE_REV[1]! })
+})
+
 it('keeps its own words on the primary button while the attempts load, and says Saving… only once the person acts', async () => {
   let release!: (value: readonly ReviewCandidate[]) => void
   const r = await rig(undefined, 'picked')
@@ -312,7 +344,7 @@ const reopen = async (r: Awaited<ReturnType<typeof rig>>, candidates: ReviewCand
 it('restores a dismissed attempt only when its revision is still offered', async () => {
   const r = await rig()
   await r.choose()
-  await act(async () => button('Cancel').click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')!.click())
   const remembered = { id: 'new-token', card: 2, at: SHAPE_REV[1]!, branch: 'lane-2', evidence: [] }
   const selected = () => document.querySelector('[aria-label="Attempts"] [aria-checked="true"]')?.textContent
   await reopen(r, [remembered], async () => {})
