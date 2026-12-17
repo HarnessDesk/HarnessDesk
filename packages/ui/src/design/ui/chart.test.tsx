@@ -645,7 +645,7 @@ describe('ChartTip', () => {
       </>,
     )
     const [plotted, owned] = [...container.querySelectorAll<HTMLElement>('[data-slot="chart-tip"]')]
-    expect(plotted?.style.left).toBe('50%')
+    expect(plotted?.style.left).toBe('clamp(0px, calc(50.00% - var(--chart-tip-width) / 2), calc(100% - var(--chart-tip-width)))')
     expect(plotted?.className).toContain('bottom-full')
     expect(owned?.dataset['placement']).toBe('owner')
     expect(owned?.getAttribute('style')).toBeNull()

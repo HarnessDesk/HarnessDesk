@@ -1858,12 +1858,12 @@ it('a branch pill in a row shows the part that tells it apart, the full name on 
   expect(name.getAttribute('title')).toBe('harnessdesk/build-the-landing-page')
 })
 
-it('caps a row at two pills and counts the rest, so the subject keeps its line (mara-49)', async () => {
+it('shows the first ref and counts all remaining refs in the log row', async () => {
   await mount({ log: [{ ...commit('aaaa1111111', 'Add an inclusive date filter'), refs: ['HEAD -> harnessdesk/round-check', 'main', 'line-tally-since', 'harnessdesk/round-an'] }] })
   const row = container.querySelector<HTMLElement>('[role="grid"] [role="row"][id="git-commit-aaaa1111111"]')!
   const pills = [...row.querySelectorAll<HTMLElement>('[data-slot="chip"]')]
-  expect(pills.map(pill => pill.getAttribute('title'))).toEqual(['harnessdesk/round-check', 'main', 'line-tally-since\nharnessdesk/round-an'])
-  expect(pills[2]!.textContent).toBe('+2')
+  expect(pills.map(pill => pill.getAttribute('title'))).toEqual(['harnessdesk/round-check', 'main\nline-tally-since\nharnessdesk/round-an'])
+  expect(pills[1]!.textContent).toBe('+3')
   expect(row.textContent).toContain('Add an inclusive date filter')
 })
 

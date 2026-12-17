@@ -248,38 +248,17 @@ const ChartTip = ({
     role="presentation"
     {...(at === undefined ? { 'data-placement': 'owner' } : {})}
     className={cn(
-      at !== undefined && 'pointer-events-none absolute bottom-full z-10 mb-1.5 w-max max-w-56',
-      'rounded-(--hd-radius-sm) border border-(--hd-border) bg-(--hd-popover) px-2 py-1.5',
+      at !== undefined && 'pointer-events-none absolute bottom-full z-10 mb-1.5 w-(--chart-tip-width) [--chart-tip-width:min(100%,14rem)]',
+      'rounded-(--hd-radius-sm) border border-(--hd-border) bg-(--hd-popover) px-2 py-1.5 [overflow-wrap:anywhere]',
       'text-(--hd-popover-foreground) shadow-(--hd-shadow) text-xs',
       className,
     )}
-    /* One property owns the horizontal offset, and it is this one.
-       Tailwind v4 implements `-translate-x-1/2` on the `translate` property
-       rather than on `transform`, so an inline `style.translate` does not
-       compose with the class — it replaces it. The pair used to be written as
-       "centre with the class, nudge with the style", which meant every tip in
-       the body of a chart lost its centring and sat with its left edge on the
-       cursor, and a tip on the last column ran off the card entirely. */
-    {...(at !== undefined ? { style: { left: `${(at * 100).toFixed(2)}%`, translate: `${tipShift(at)}% 0` } } : {})}
+    {...(at !== undefined ? { style: { left: `clamp(0px, calc(${(at * 100).toFixed(2)}% - var(--chart-tip-width) / 2), calc(100% - var(--chart-tip-width)))` } } : {})}
     {...props}
   >
     {children}
   </Element>
 )
-
-/**
- * How far to pull a tip back from the point it marks, as a share of its width.
- *
- * Centred (−50%) across the middle four-fifths of the plot, easing to 0% at
- * the very left and −100% at the very right so the tip stays inside the card
- * without ever jumping sides. Continuous at both hinges, which is what stops
- * it twitching as the cursor crosses them.
- */
-const tipShift = (at: number): number => {
-  if (at < 0.1) return -at * 500
-  if (at > 0.9) return -100 + (1 - at) * 500
-  return -50
-}
 
 /** One `label — value` line inside a tip. */
 const ChartTipRow = ({
@@ -302,7 +281,7 @@ const ChartTipRow = ({
   >
     {tint && <SeriesDot tint={tint} className="size-1.5" />}
     <span className="min-w-0 flex-1 truncate">{label}</span>
-    <span className="shrink-0 font-medium tabular-nums">{value}</span>
+    <span className="min-w-0 max-w-3/4 text-end whitespace-normal font-medium tabular-nums">{value}</span>
   </div>
 )
 

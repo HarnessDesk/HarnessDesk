@@ -32,7 +32,13 @@ export const DashboardColumns = ({ primary, secondary }: { readonly primary: Rea
 /** Plan readings share a responsive card grid. */
 export const DashboardAccounts = ({ accounts, summary = false }: { readonly accounts: readonly ReactNode[]; readonly summary?: boolean }) => <div className={styles.accounts} data-summary={summary || undefined}>{accounts}</div>
 export const DashboardAccountHead = ({ mark, name, agent, states }: { readonly mark?: ReactNode; readonly name: ReactNode; readonly agent?: ReactNode; readonly states: ReactNode }) =>
-  <CardContent><div data-slot="account-head" className={styles.accountHead}>{mark && <span data-slot="account-mark" className={styles.mark}>{mark}</span>}<Text role="subject" truncate>{name}</Text>{agent && <Text role="meta" truncate>{agent}</Text>}<span className={styles.states}><ChipLook.Provider value="quiet">{states}</ChipLook.Provider></span></div></CardContent>
+  <CardContent><div data-slot="account-head" className={styles.accountHead}>
+    <div className={styles.accountIdentity}>
+      {mark && <span data-slot="account-mark" className={styles.mark}>{mark}</span>}
+      <Text role="subject" truncate>{name}</Text>{agent && <Text role="meta" truncate>{agent}</Text>}
+    </div>
+    <span className={styles.states}><ChipLook.Provider value="quiet">{states}</ChipLook.Provider></span>
+  </div></CardContent>
 export const DashboardAccountBody = ({ children }: { readonly children: ReactNode }) => <CardContent><div className={styles.accountBody}>{children}</div></CardContent>
 /** Where a reading came from and how old it is, on the card's own inset like the heading and figures above it. */
 export const DashboardAccountFoot = ({ source, age, actions, stale }: { readonly source: ReactNode; readonly age?: ReactNode; readonly actions?: ReactNode; readonly stale?: boolean }) =>

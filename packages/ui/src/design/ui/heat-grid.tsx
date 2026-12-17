@@ -106,7 +106,7 @@ export const HeatGrid = ({
   minCellPx?: number
   /** Enable a persistent exact reading and native picker below the grid. */
   inspectLabel?: string
-  /** A quarter uses fixed squares; a year fits the available card width. */
+  /** A recent quarter and a year use different limits on the size of their cells. */
   calendar?: 'recent' | 'year'
 }) => {
   const [active, setActive] = useState<Cursor | null>(null)
@@ -117,7 +117,7 @@ export const HeatGrid = ({
   const shown = cellAt(rows, active)
   const selected = readings.find(cell => cell.key === selection) ?? readings.find(cell => cell.state !== 'not-scanned') ?? readings[0]
   const inspected = shown?.reading ? shown : selected
-  const track = calendar === 'recent' ? 'var(--hd-space-4)' : `minmax(${minCellPx}px, 1fr)`
+  const track = calendar === 'recent' ? 'minmax(var(--hd-space-3), 1fr)' : `minmax(${minCellPx}px, 1fr)`
   const hasHeaders = rows.some((row) => row.header !== undefined)
   const headerCol = hasHeaders ? 1 : 0
   const labelRow = columnLabels ? 1 : 0
@@ -174,10 +174,8 @@ export const HeatGrid = ({
       {shown?.tooltip && (
         // `ChartTip` anchors to the bottom of its own relative box by default
         // — right for a single plot, where the tip sits above the columns.
-        // A calendar has many rows, so the tip is pinned to the top of the
-        // whole grid instead and only its *horizontal* placement follows the
-        // cursor; `at` still owns that half through the tip's own inline
-        // `translate`, which is why only `top`/`bottom` are overridden here.
+        // A calendar pins the tip to the top of the whole grid and lets
+        // ChartTip place it horizontally.
         <ChartTip at={at} className="bottom-auto top-0">
           <ChartTitle>{shown.tooltip.title}</ChartTitle>
           {shown.tooltip.note ? (

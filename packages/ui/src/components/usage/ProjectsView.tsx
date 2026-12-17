@@ -84,7 +84,7 @@ const ProjectRanking = ({ ledger, current, query }: { readonly ledger: LedgerRep
             <TableCell numeric><DashboardProjectTokens tokens={row.tokens} peak={peak} value={reportedCount(row.tokens === null ? undefined : formatTokens(row.tokens), row.accounting)} /></TableCell>
             {hasRequests && <TableCell numeric collapseBelow="sm"><span>{reportedCount(row.requests?.toLocaleString(), row.accounting)}</span></TableCell>}
             {hasCost && <TableCell numeric collapseBelow="sm"><Text role="value" numeric>{amount}</Text>
-              {partialCost && cost !== null && <Text as="div" role="meta">Known subtotal</Text>}</TableCell>}
+              {partialCost && cost !== null && <Text as="div" role="meta" align="end" className="whitespace-normal">Known subtotal</Text>}</TableCell>}
           </TableRow>
           {open && <TableRow><TableCell id={detailId} variant="detail" colSpan={2 + Number(hasRequests) + Number(hasCost)}>
             <Text as="div" role="subject">{row.key || row.label}</Text>

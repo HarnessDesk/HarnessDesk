@@ -141,8 +141,9 @@
   max-width: calc(53 * (var(--hd-space-4) + var(--hd-space-0-5)) + var(--hd-space-10));
 }
 
-.grid[data-calendar='recent'] .cell {
-  height: var(--hd-space-4);
+.grid[data-calendar='recent'] {
+  width: 100%;
+  max-width: calc(13 * (var(--hd-space-8) + var(--hd-space-0-5)) + var(--hd-space-10));
 }
 
 [data-state='unpriced']:is(.cell, .swatch) {

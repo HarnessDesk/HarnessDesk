@@ -204,22 +204,6 @@
   display: block;
 }
 
-.subject {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-}
-
-.subjectText {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* A row's pill gives way to the subject down to its narrowest, which its
    name (`MiddleTruncate at="word"`) sets at the end it is told by. */
 .chip {

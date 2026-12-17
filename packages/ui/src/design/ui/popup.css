@@ -134,6 +134,7 @@
 }
 [data-menu-row]:is([data-disabled], [aria-disabled='true'], :disabled) [data-menu-hint] {
   color: var(--hd-secondary-foreground);
+  font-style: italic;
 }
 [data-menu-row]:is([data-disabled], [aria-disabled='true'], :disabled):is(:hover, :focus-visible, [data-highlighted], [data-selected], [data-current], [aria-expanded='true']) {
   background: transparent;

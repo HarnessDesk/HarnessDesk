@@ -2609,9 +2609,8 @@ Row actions and portalled menus never activate the record; the title is its keyb
 Tabs under a pane's top bar keep the reading gutter and a small vertical
 step. Tabs yield and scroll; their current view and action stay beside them.
 
-With a `title` the pane has a head: its name as the page's h1, with the
-controls at its end on one bar-tall line, and the tabs on their own line
-below. A page says what it is and what it can do before the views it has.
+With a `title` the pane gives its h1 the full measure. Tabs and actions
+share the next row when they fit and wrap independently when they don't.
 The head declares the page inset: its h1 stands on the pane's gutter while
 the cards under it keep their own inner column.
 
@@ -3339,7 +3338,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1962 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1952 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

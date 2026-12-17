@@ -1723,6 +1723,18 @@ pre.mono:not([data-block])[data-wrap] {
   margin-inline-start: 0;
 }
 
+.rowStackedControl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hd-space-1);
+}
+
+.rowStackedControl > .rowCtl,
+.rowStackedControl > .rowCtl > * {
+  width: 100%;
+  margin-inline-start: 0;
+}
+
 .metaListMuted { color: var(--hd-muted-foreground); }
 
 /* One line per item a row owns; each line a name that truncates and facts that do not. */
