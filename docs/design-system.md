@@ -1945,6 +1945,18 @@ wrap as words do; a status or an alert in it takes a line of its own.
 
 Plugin sections join Details' flow; hidden native layers keep their existing boxes.
 
+### `DocumentTabStrip`
+
+`packages/ui/src/design/patterns/DocumentTabStrip.tsx`
+
+Keep the selected document in view and expose every clipped tab by name.
+
+### `FileChangeChip`
+
+`packages/ui/src/design/patterns/FileChangeChip.tsx`
+
+A file's change status sits beside its name across the tree and diff list.
+
 ### `FindBar`
 
 `packages/ui/src/design/patterns/FindBar.tsx`
@@ -3338,7 +3350,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1943 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1913 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
