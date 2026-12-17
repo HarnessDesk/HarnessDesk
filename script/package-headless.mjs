@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const targets = new Set(['linux-x64', 'linux-arm64', 'darwin-arm64'])
+const bridges = ['claude-acp', 'cursor-acp']
 const repository = fileURLToPath(new URL('..', import.meta.url))
 const manifest = async directory => JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
 
@@ -60,7 +61,7 @@ if [ -z "$node" ]; then
   echo "HarnessDesk host requires Node.js 22.19 or later. Install it, then run install.sh again." >&2
   exit 69
 fi
-exec "$node" "$archive/dist/src/bin.js" "$@"
+exec "$node" "$archive/packages/server/dist/src/bin.js" "$@"
 `
 
 const install = `#!/bin/sh
@@ -86,14 +87,19 @@ export const stageHeadless = async ({ root, destination, version, target }) => {
   const server = await realpath(join(root, 'packages/server'))
   const copied = new Map()
 
-  const stage = async (source, dest) => {
+  const workspace = join(root, 'packages') + sep
+  const stage = async source => {
     const prior = copied.get(source)
     if (prior) return prior
-    const path = dest ?? join(destination, '.packages', String(copied.size))
+    // Workspace packages keep the repository's sibling layout: the host finds the
+    // tool bridge and the agent bridges as `../<package>` from its own folder.
+    const path = source.startsWith(workspace)
+      ? join(destination, 'packages', relative(workspace, source))
+      : join(destination, '.packages', String(copied.size))
     copied.set(source, path)
     await mkdir(path, { recursive: true })
     const pkg = await manifest(source)
-    if (source.startsWith(join(root, 'packages') + sep)) {
+    if (source.startsWith(workspace)) {
       // Runtime files for workspace packages come from the existing publish manifest.
       for (const file of ['package.json', ...pkg.files]) {
         await cp(join(source, file), join(path, file), { recursive: true, filter: filePath => runtimeFiles(source, filePath) })
@@ -112,14 +118,19 @@ export const stageHeadless = async ({ root, destination, version, target }) => {
     return path
   }
 
-  await stage(server, destination)
+  await stage(server)
+  // The agent bridges are not host dependencies; the host runs them by path.
+  for (const bridge of bridges) {
+    const source = join(root, 'packages', bridge)
+    if (await stat(join(source, 'package.json')).then(file => file.isFile(), () => false)) await stage(await realpath(source))
+  }
   const ui = join(root, 'packages/ui/dist')
   if (!(await stat(join(ui, 'index.html')).then(file => file.isFile(), () => false))) throw new Error('Build the host interface first.')
-  await cp(ui, join(destination, 'ui'), { recursive: true })
+  await cp(ui, join(destination, 'packages/ui/dist'), { recursive: true })
   await mkdir(join(destination, 'bin'))
   await writeFile(join(destination, 'bin/harnessdesk-host'), launcher, { mode: 0o755 })
   await writeFile(join(destination, 'install.sh'), install, { mode: 0o755 })
-  await writeFile(join(destination, 'host-version'), version + '\n')
+  await writeFile(join(destination, 'packages/server/host-version'), version + '\n')
   await writeFile(join(destination, 'target'), target + '\n')
   const license = join(root, 'LICENSE')
   if (await stat(license).then(file => file.isFile(), () => false)) await cp(license, join(destination, 'LICENSE'))

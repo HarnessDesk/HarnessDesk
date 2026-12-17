@@ -25,14 +25,21 @@ test('the headless staging tree contains UI and resolved production dependencies
   await put(dependency, 'dist/value.js', "export default 'packaged'")
   await put(dependency, 'dist/native/darwin-arm64/helper', 'native')
   await put(fixture, 'packages/ui/dist/index.html', 'interface')
+  // An agent bridge the host runs by path, not as a dependency.
+  await put(fixture, 'packages/claude-acp/package.json', JSON.stringify({ name: '@harnessdesk/claude-acp', type: 'module', files: ['dist'] }))
+  await put(fixture, 'packages/claude-acp/dist/src/main.js', 'bridge')
   await mkdir(join(host, 'node_modules/@harnessdesk'), { recursive: true })
   await symlink(dependency, join(host, 'node_modules/@harnessdesk/dep'))
   await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: 'linux-arm64' })
-  assert.equal(await readFile(join(dest, 'host-version'), 'utf8'), '1.2.3\n')
-  assert.equal(await readFile(join(dest, 'ui/index.html'), 'utf8'), 'interface')
-  assert.equal(execFileSync(process.execPath, [join(dest, 'dist/src/bin.js')], { encoding: 'utf8' }), 'packaged\n')
-  await assert.rejects(readFile(join(dest, 'dist/test/example.js')), { code: 'ENOENT' })
-  await assert.rejects(readFile(join(dest, 'node_modules/@harnessdesk/dep/dist/native/darwin-arm64/helper')), { code: 'ENOENT' })
+  const server = join(dest, 'packages/server')
+  assert.equal(await readFile(join(server, 'host-version'), 'utf8'), '1.2.3\n')
+  assert.equal(await readFile(join(dest, 'packages/ui/dist/index.html'), 'utf8'), 'interface')
+  assert.equal(execFileSync(process.execPath, [join(server, 'dist/src/bin.js')], { encoding: 'utf8' }), 'packaged\n')
+  // The host finds its sibling packages at ../<package> from its own folder, as in the repository.
+  assert.equal(await readFile(join(server, '../dep/dist/value.js'), 'utf8'), "export default 'packaged'")
+  assert.equal(await readFile(join(server, '../claude-acp/dist/src/main.js'), 'utf8'), 'bridge')
+  await assert.rejects(readFile(join(server, 'dist/test/example.js')), { code: 'ENOENT' })
+  await assert.rejects(readFile(join(server, '../dep/dist/native/darwin-arm64/helper')), { code: 'ENOENT' })
 })
 
 const here = `${process.platform}-${process.arch}`
