@@ -308,7 +308,7 @@ export const sentenceOf = (runtime: string, reason: SeatReason): string => {
     case 'openedOtherwise':
       return `${runtime} runs it ${reason.differences.map(fragmentOf).join(', and ')}`
     case 'unheld': {
-      const access = { read: 'read-only access', edit: 'editing and local commits without publishing', publish: 'publishing changes', merge: 'merging changes' }[reason.level] ?? reason.level
+      const access = { read: 'read-only access', edit: 'local-only editing and commits', publish: 'publishing changes', merge: 'merging changes' }[reason.level] ?? reason.level
       return `${runtime} cannot enforce ${access}${reason.detail ? `: ${quoted(reason.detail)}` : ''}. Choose another agent that supports this access.`
     }
     case 'sameProvider':
