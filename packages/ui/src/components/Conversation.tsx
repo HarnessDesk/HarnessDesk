@@ -410,7 +410,6 @@ const ConversationMenuBody = ({
     <MenuItem icon={<AgentIcon size={16} />} label="Save as an Agent…"
       title="This seat, a brief and a ceiling, under a name to start again." onSelect={() => setSaving(true)} />
     {folderActions?.(close)}
-    <MenuLabel>View</MenuLabel>
     {summonable().filter(definition => definition.menu === true && toolOf(definition.kind) === null && definition.kind !== 'run-steps' && definition.kind !== 'terminal').map(definition => {
       const Glyph = definition.icon
       return <MenuItem key={definition.kind} icon={<Glyph size={16} />} label={definition.label} title={definition.hint}

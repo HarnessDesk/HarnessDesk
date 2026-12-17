@@ -435,12 +435,6 @@
   gap: 12px;
 }
 
-.createRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 /* The conflicts a verb left behind. A toast fades; a half-made merge does
    not, so the fact stays on screen with the two ways out beside it. */
 .troubleBar {

@@ -339,8 +339,8 @@ export const MenuItem = ({
       meter={meter}
       trailing={trailing ?? (value != null || shortcut || selected !== undefined ? <>
         {typeof value === 'string' ? <span data-menu-value="">{value}</span> : value}
+        {selected !== undefined && (!shortcut || selected) && <span data-menu-check="" aria-hidden="true">{selected && <CheckIcon size={16} />}</span>}
         {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
-        {selected !== undefined && <span data-menu-check="" aria-hidden="true">{selected && <CheckIcon size={16} />}</span>}
       </> : undefined)}
       disabled={Boolean(disabled)}
       title={name && (reason ?? title) ? `${name} · ${reason ?? title}` : name ?? reason ?? title}
@@ -446,6 +446,7 @@ export const Submenu = ({
   width: _width,
   icons: childIcons = 'none',
   wide = true,
+  compactList = false,
   children,
   onOpenChange,
 }: {
@@ -460,6 +461,7 @@ export const Submenu = ({
   width?: number
   icons?: MenuIcons
   wide?: boolean
+  compactList?: boolean
   children: ReactNode
   onOpenChange?: (open: boolean) => void
 }) => {
@@ -604,6 +606,7 @@ export const Submenu = ({
         ref={placeFlyout}
         icons={childIcons}
         wide={wide}
+        data-compact-list={compactList ? '' : undefined}
         collisionAvoidance={{ fallbackAxisSide: 'none' }}
         sticky
       >

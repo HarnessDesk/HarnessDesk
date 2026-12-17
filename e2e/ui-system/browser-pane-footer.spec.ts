@@ -195,7 +195,7 @@ test('changing a device restores the replacement guest to the same part of the p
   })).toBeCloseTo(before, 2)
 })
 
-test('the driven tab keeps a readable badge and page name alongside another tab', async ({ page }) => {
+test('the driven tab keeps a compact marker and a distinct page name alongside another tab', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&theme=light')
   await page.locator('[data-work-tool="browser"]').click()
@@ -208,12 +208,12 @@ test('the driven tab keeps a readable badge and page name alongside another tab'
   await address.fill('https://example.com/second')
   await address.press('Enter')
   const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
-  const driven = strip.getByRole('tab').filter({ has: page.locator('[data-slot="chip"]') })
+  const driven = strip.getByRole('tab').filter({ has: page.locator('[data-browser-driven-tab]') })
   await expect(driven).toHaveCount(1)
-  await driven.focus()
+  await driven.click()
   await expect(strip.getByRole('tab', { selected: true })).toBeInViewport()
-  const title = driven.getByText('example.com', { exact: true })
-  const badge = driven.locator('[data-slot="chip"]')
+  const title = driven.getByText('1 · example.com', { exact: true })
+  const badge = driven.locator('[data-browser-driven-tab]')
   for (const element of [title, badge]) {
     await expect(element).toBeInViewport({ ratio: 1 })
     const box = await element.evaluate(node => {
@@ -221,11 +221,8 @@ test('the driven tab keeps a readable badge and page name alongside another tab'
       const tab = node.closest('[role="tab"]')!.getBoundingClientRect()
       return { width, insideTab: left >= tab.left && right <= tab.right }
     })
-    expect(box.width).toBeGreaterThan(32)
+    expect(box.width).toBeGreaterThan(0)
     expect(box.insideTab).toBe(true)
   }
-  const badgeLabel = badge.locator('[data-slot="chip-words"] > span').last()
-  expect(await badgeLabel.evaluate(node => node.scrollWidth > node.clientWidth &&
-    getComputedStyle(node).textOverflow === 'ellipsis')).toBe(true)
   await expect(badge).toHaveAttribute('title', /drives this tab/)
 })

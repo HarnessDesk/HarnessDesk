@@ -11,7 +11,7 @@ import { MountProvider } from '../panels/mount'
 import { BLANK, addBrowserTab, browserView, conversationPane, patchBrowserTab, show, type BrowserView, type PaneId } from '../state/layout'
 import { emptySnapshot, type AppSnapshot, AppStore } from '../state/store'
 import { dockViews } from '../state/workbench'
-import { BrowserPane, blankBrowserWords, normaliseUrl, shownScale, stepZoom, tabName, zoomPercent } from './BrowserPane'
+import { BrowserPane, browserTabLabels, blankBrowserWords, normaliseUrl, shownScale, stepZoom, tabName, zoomPercent } from './BrowserPane'
 
 describe('normaliseUrl', () => {
   test('turns what a person types into something a browser loads', () => {
@@ -523,21 +523,21 @@ describe('BrowserPane', () => {
   it('marks the tab the browser tools drive, and only that one', () => {
     const view = addBrowserTab(browserView('https://a.test/'), 'https://b.test/')
     const base = storeOf()
-    const key = 'codex:s1' as unknown as SessionKey
-    const session = { id: 's1', runtime: 'codex', turns: [] } as unknown as Session
+    const key = 'sample-agent:s1' as unknown as SessionKey
+    const session = { id: 's1', runtime: 'sample-agent', turns: [] } as unknown as Session
     const snapshot = {
       ...base.store.getSnapshot(),
       activeSessionKey: key,
       sessions: new Map([[key, session]]),
-      runtimes: [{ id: 'codex', presentation: { name: 'OpenAI Codex' }, capabilities: { pluginTools: true } }] as unknown as AppSnapshot['runtimes'],
+      runtimes: [{ id: 'sample-agent', presentation: { name: 'Sample agent' }, capabilities: { pluginTools: true } }] as unknown as AppSnapshot['runtimes'],
     }
     const harness = { ...base, store: { ...base.store, getSnapshot: () => snapshot } as unknown as AppStore }
     mount(view, harness)
-    const marked = container.querySelectorAll('[title^="OpenAI Codex drives this tab."]')
+    const marked = container.querySelectorAll('[data-browser-driven-tab][title^="Sample agent drives this tab."]')
     // The chip says what driving means, not only who: a person new to the pane could not tell (blind test G7).
     expect(marked[0]?.getAttribute('title')).toContain('the agent reads this page and clicks, types and navigates here')
     expect(marked).toHaveLength(1)
-    expect(marked[0]?.textContent).toContain('OpenAI Codex')
+    expect(marked[0]?.getAttribute('aria-label')).toBe('Sample agent drives this tab')
     expect(tabs()[0]?.contains(marked[0]!)).toBe(true)
   })
 
@@ -1642,4 +1642,14 @@ it('reads how far a page is shown scaled, and 1 when it is not', () => {
   expect(shownScale(page)).toBe(1)
   drawn(0)
   expect(shownScale(page)).toBe(1)
+})
+
+test('distinguishes matching browser titles by host, and repeated hosts by ordinal', () => {
+  const tabs = ['example.com', 'example.org', 'example.net', 'example.com'].map((host, index) => ({
+    id: String(index), title: 'Example Domain', url: `https://${host}/`,
+  }))
+  expect(browserTabLabels(tabs).map(tab => tab.label)).toEqual([
+    '1 · example.com', 'example.org', 'example.net', '2 · example.com',
+  ])
+  expect(browserTabLabels(tabs.slice(0, 1))[0]?.label).toBe('Example Domain')
 })

@@ -56,7 +56,7 @@ export {
   type WindowMode, type ExplorerFilter, type EditorTab, type EditorConversation,
   type EditorState, type EditorDocuments, type EditorLiveDocuments, type EditorLineTarget, type EditorLineTargets, type OpenEditorTabOptions,
 } from './state'
-export { explorerChanges, explorerRows, explorerPath, type ExplorerEntry, type ExplorerChange, type ExplorerTreeRow, type ExplorerLetter } from './explorer-tree'
+export { explorerChanges, explorerRows, explorerPath, type ExplorerEntry, type ExplorerChange, type ExplorerTreeRow } from './explorer-tree'
 export { Explorer, ExplorerFolder } from './Explorer'
 export { FileTabs } from './FileTabs'
 export { EditorMain } from './EditorMain'

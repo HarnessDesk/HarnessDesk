@@ -64,7 +64,7 @@ test('terminal: Escape then Tab moves focus from xterm to the panel controls', a
   await page.keyboard.press('Escape')
   await expect(terminal).toBeFocused()
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'Close terminal' })).toBeFocused()
+  await expect(page.getByRole('button', { name: 'New shell', exact: true })).toBeFocused()
 })
 
 test('git commit history is one Tab stop and uses arrow keys within the grid', async ({ page }) => {

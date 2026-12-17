@@ -111,7 +111,7 @@ const TabsList = ({
     {...(scrollable ? { 'data-scrollable': '' } : {})}
     className={cn(tabsListVariants({ variant }),
       scrollable && 'max-w-full overflow-x-auto',
-      wrap && 'max-w-full flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:h-(--hd-tabs-h) [&>[role=tab]]:px-(--hd-space-2)',
+      wrap && 'h-auto max-w-full flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:min-h-(--hd-tabs-h) [&>[role=tab]]:px-(--hd-space-2)',
       contentInset === 'reading' && 'pl-[calc(var(--hd-space-6)+var(--hd-table-edge)-var(--hd-space-2))]', className)}
     {...props}
   />

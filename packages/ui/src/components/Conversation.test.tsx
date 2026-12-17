@@ -1101,6 +1101,12 @@ it.each([
   await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="More"]')!.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Request independent review…')!.click())
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(reason)
+  if (base === 'b'.repeat(40)) {
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+    expect(dialog.textContent).not.toContain('Try again')
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')?.textContent).toBe('Close')
+  }
   expect(store.readAuthoring).not.toHaveBeenCalled()
   expect(store.openFrontDoor).not.toHaveBeenCalled()
 })

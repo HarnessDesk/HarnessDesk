@@ -44,7 +44,7 @@ import { cn } from '../lib/utils'
 import { KeyboardHereContext, useActiveSession, usePane, useSnapshot, useStore } from '../state/context'
 import { useMount } from '../panels/mount'
 import { ActionError, Alert, Badge, Card, CardContent, ChangeStats, Chip, CodeText, Dialog, DisclosureChevron, Dot, EmptyState, FileState, KeyValue, ListRowDetail, ToolPaneBar, ToolPaneBody, KeyValueRow, Note, PatchHeader, Popover, PopoverGroupLabel, ResizeHandle, Separator, TableHeader, Text, ToolbarGap } from '../design'
-import { Button, buttonVariants, Input, LogDescription, NativeSelect, RefusedAction, Search, Segmented, Switch } from '../design'
+import { Button, buttonVariants, Checkbox, Input, LogDescription, NativeSelect, RefusedAction, Search, Segmented, Switch } from '../design'
 import { DiffView } from '../editor'
 import {
   AgentIcon,
@@ -2504,10 +2504,9 @@ const CreateBranch = ({
             if (event.key === 'Enter') void create()
           }}
         />
-        <div className={styles.createRow}>
-          <Switch checked={checkout} onCheckedChange={setCheckout} aria-label="Check the new branch out" />
-          <Text role="muted">Check it out too — refused if the working tree is dirty.</Text>
-        </div>
+        <Checkbox checked={checkout} onCheckedChange={setCheckout}
+          label={<Text role="row">Check out the new branch</Text>}
+          title="Checkout requires a clean working tree" />
         {error && <ActionError>{error}</ActionError>}
       </div>
     </Dialog>
