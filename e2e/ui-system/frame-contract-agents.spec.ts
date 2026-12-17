@@ -33,7 +33,7 @@ test('E4 Agents sends a person adding a program to Settings › Runtimes', async
   await openFrame(page, 'frame-wall=navigation', 'light')
   await page.locator('[aria-label="Main sections"]').getByRole('button', { name: 'Agents', exact: true }).click()
   const body = page.locator('[data-page-destination="agents"]:visible')
-  await body.getByRole('button', { name: 'Add a runtime', exact: true }).click()
+  await body.getByRole('button', { name: 'Manage runtimes', exact: true }).click()
   await expect(page.locator('[data-page-destination="agents"]:visible')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Runtimes', level: 1 })).toBeVisible()
 })

@@ -717,21 +717,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     [commands, files, runCommand, history, skills, store, trigger],
   )
 
-  /**
-   * `mode: 'now'` is ⌘↵ — add to the turn already running, where the agent can
-   * take it. Everything else goes through `turn/queue`, which is the host's
-   * call to make: it sends at once when nothing is running and holds it when
-   * something is, so the two states cannot disagree across a round trip.
-   */
   const recoverDraft = useCallback((draft: Draft, originKey: ReturnType<typeof sessionKey> | null, failure?: string) => {
-    if (failure && originKey && mounted.current && draftOf.current === originKey && storedUnder.current === draftKey && !drafts.live(draftKey)) {
-      drafts.setLive(draftKey, draft)
-      setText(draft.text)
-      setAttachments([...draft.attachments])
-      setSendRefusal({ key: originKey, message: failure })
-      return
-    }
-    // Keep a late refusal from overwriting newer text or another conversation.
+    // The originating conversation owns the failed message, even across a remount.
     if (originKey) store.addRecoverableDraft(originKey, {
       text: draft.text,
       attachments: draft.attachments,
@@ -744,7 +731,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       detail: 'This message failed before a conversation was created. Restore it to the composer you choose.',
       reason: 'refused',
     })
-  }, [draftKey, drafts, store])
+  }, [store])
 
   const storedRecoverable = [
     ...(key ? (recoverableDrafts.get(key) ?? []).map((item) => ({ key, item })) : []),
@@ -916,20 +903,28 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // holds until the first is through.
     if (key) release()
 
+    // ⌘↵ steers the running turn. Keep a failed steer in recovery so the person
+    // decides when to bring it back, including when the host's reply was lost.
     if (sendAt === undefined && mode === 'now' && busy && canSteer) {
       let failure: string | undefined
       const accepted = await store.steer(content, key, (message) => { failure = message })
       if (!accepted) recoverDraft(draft, key, failure)
       return
     }
-    // A message that did not get anywhere goes back in the box. Losing what
-    // was typed is the failure this whole feature exists to prevent, so the
-    // one path that can fail has to put it back.
+    // The host sends a queued message at once when idle or holds it while busy.
     let failure: string | undefined
     const delivered = key
       ? await store.queue(content, key, sendAt, message => { failure = message })
       : sendAt === undefined ? await store.queue(content, key) : await store.queue(content, key, sendAt)
-    if (!delivered) recoverDraft(draft, key, failure)
+    if (delivered) return
+    if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
+      drafts.setLive(draftKey, draft)
+      setText(draft.text)
+      setAttachments([...draft.attachments])
+      setSendRefusal({ key, message: failure })
+    } else {
+      recoverDraft(draft, key, failure)
+    }
   }, [
     acceptsImages,
     agentName,

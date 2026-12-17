@@ -76,7 +76,7 @@ const session = (busy: boolean, items: readonly unknown[] = [], id = 's1', outla
 
 const calls = {
   queue: vi.fn(async (_input: unknown, _key?: unknown, _sendAt?: number, _refuse?: (message: string) => void) => true),
-  steer: vi.fn(async () => true),
+  steer: vi.fn(async (..._args: Parameters<AppStore['steer']>) => true),
   send: vi.fn(async () => {}),
   interrupt: vi.fn(async (): Promise<boolean> => true),
   stopTasks: vi.fn(async () => {}),
@@ -467,7 +467,10 @@ describe('the composer while a turn is running', () => {
   })
 
   it('keeps a refused steer and its chips in recovery when the composer is empty', async () => {
-    calls.steer.mockImplementationOnce(async () => false)
+    calls.steer.mockImplementationOnce(async (_input, _key, onFailure) => {
+      onFailure?.('The running turn has ended.', true)
+      return false
+    })
     mount({ busy: true, steer: true })
     act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', {
       detail: { text: 'steer me', attachments: [{ name: 'spec.md', path: '/w/spec.md', kind: 'file' }] },
@@ -480,6 +483,7 @@ describe('the composer while a turn is running', () => {
     expect(mockRecoveries.get(KEY)?.[0]).toMatchObject({
       text: 'steer me',
       attachments: [{ name: 'spec.md', kind: 'file' }],
+      detail: 'The running turn has ended.',
     })
     expect(container.textContent).toContain('Restore')
   })
