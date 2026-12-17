@@ -119,8 +119,9 @@ for (const theme of ['light', 'dark'] as const) {
       }))
       expect(readings.length, id).toBeGreaterThan(0)
       for (const row of readings) {
-        // Only the trajectory's wrapping sentences top their row; every other row centres.
-        expect(row.align, id).toBe(row.firstLine && id === 'panel-trajectory' ? 'flex-start' : 'center')
+        // Only wrapping sentences top their row: the trajectory's messages, and a background task's name, which
+        // wraps whole rather than being cut (its face still centres on the first line, below). Every other row centres.
+        expect(row.align, id).toBe(row.firstLine && (id === 'panel-trajectory' || id === 'panel-background-tasks') ? 'flex-start' : 'center')
         expect(row.inset, id).toBe(12)
         expect(row.height, id).toBeGreaterThanOrEqual(row.minimum)
         if (row.markSize !== undefined) {
