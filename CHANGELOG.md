@@ -7,6 +7,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A seat's agent menu says what it cannot do before you pick it.** An installed agent could be added and picked for a race attempt or judge, then refused after a check. Each agent that cannot hold the seat's access now says why on its own row, and adding an installed agent from the menu leaves the seat as it was.
+- **A Team you set up yourself lets you choose each seat's agent and model.** **Just a Team** and **Seat an agent** showed only roles and seated a default agent; both now carry the same agent and model controls as a race.
+- **A Team with work and no seats asks for a seat.** It counted as Working while nothing could run; it now sits under **Needs you** with **Seat an agent**.
 - **A race whose attempts agree on a commit finishes.** When both attempts left the same commit, the judge's pick could not be matched and the Team stayed Working with nothing under **Needs you**. Each attempt is now told apart by its own checkout, and reviews that truly disagree stop the run under **Needs you**.
 - **A merge decision names one destination.** It named one branch while the attempts loaded and another after; it now names the destination once it is known, and its choices hold still while loading.
 - **A wrapped Team keeps its record.** Wrap changed a finished step's time and saved its seats without names or models; both now stay as they were measured.

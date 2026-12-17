@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { overviewInput, overviewRun } from '../preview/team-overview-fixture'
 import { PREVIEW_GOAL } from '../preview/goal-fixture'
 import { teamOverview } from './team-overview'
-import { teamListRow, type TeamListInput } from './teams-list'
+import { teamListRow, teamsList, type TeamListInput } from './teams-list'
 import { teamBoardColumn, teamBoardItem } from './teams-board'
 
 const input = (scene: Parameters<typeof overviewInput>[0] = 'idle'): TeamListInput => {
@@ -32,6 +32,18 @@ it('places every Team state in exactly one column', () => {
 it('keeps a stopped Run in Needs you when its unread messages mask the stopped row state', () => {
  const one=input('unread')
  expect(teamBoardItem({...one,execution:{...one.execution!,state:'stopped'}}).column).toBe('needs-you')
+})
+
+it('counts a manual Team with open work and no seats under Needs you', () => {
+ const idle = input()
+ const one: TeamListInput = { ...idle, goal: { ...PREVIEW_GOAL, members: [], activity: 'working' }, execution: null,
+  overview: { ...idle.overview, seats: [], needsYou: [], run: null },
+  team: { ...idle.team, members: [], intents: [{ ...overviewInput('running').cards[0]!, state: 'open', claim: null }] } }
+ expect(teamBoardItem(one)).toMatchObject({ column: 'needs-you', status: 'Needs a seat', summary: 'Seat an agent' })
+ expect(teamsList([one]).counts['needs-you']).toBe(1)
+ expect(teamBoardItem({ ...one, team: { ...one.team, intents: [] } }).column).toBe('working')
+ expect(teamBoardItem({ ...one, goal: { ...one.goal!, members: [overviewInput('idle').seats[0]!.record as NonNullable<TeamListInput['goal']>['members'][number]] } }).column).toBe('working')
+ expect(teamBoardItem({ ...one, team: { ...one.team, members: PREVIEW_GOAL.board.members } }).column).toBe('working')
 })
 
 it('keeps wrapping Teams Working with a wrapping summary despite unread output or a stopped Run', () => {

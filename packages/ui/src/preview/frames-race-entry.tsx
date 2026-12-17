@@ -9,11 +9,14 @@ import { teamStartStore } from './frames-team-start'
 import { comparisonVerdictStore } from './comparison-verdict-fixture'
 import { TeamFramePreview } from './TeamFramePreview'
 import { TEAM_START_POLICIES } from './team-start-fixture'
+import { overviewTeamStore } from './team-overview-fixture'
+import { PagePreview } from './page-preview'
 
 /** Controlled reads and placeholder identities keep public evidence repeatable. */
 export const RaceEntryFrames = () => {
   const scene = new URLSearchParams(location.search).get('race-entry')
   const store = useMemo(() => {
+    if (scene === 'unstaffed') return overviewTeamStore('unstaffed')
     if (scene === 'tiles') {
       const own = comparisonVerdictStore('person')
       const snapshot = own.getSnapshot()
@@ -40,6 +43,7 @@ export const RaceEntryFrames = () => {
       return typeof value === 'function' ? value.bind(target) : value
     } })
   }, [scene])
+  if (scene === 'unstaffed') return <PagePreview fixture={store} page={{ kind: 'teams', filter: 'active' }} />
   return <StoreProvider store={store}><RaceEntryScene scene={scene} /></StoreProvider>
 }
 const RaceEntryScene = ({ scene }: { readonly scene: string | null }) => {

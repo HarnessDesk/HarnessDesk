@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 
-import type { AgentEntry, SeatPlan } from '@harnessdesk/protocol'
+import type { AgentEntry, FlowSeat, SeatPlan } from '@harnessdesk/protocol'
 
-import { ActionError, Button, ChoiceList, Dialog, FormStack, Note, Text } from '../design'
+import { ActionError, Button, ChoiceList, Dialog, FormStack, Note, Row, Rows, Text } from '../design'
 import { agentName, firstReason, inForce, markFor, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
 import { AgentIcon } from './Icons'
+import { TeamSeatControls } from './FlowStart'
 import styles from './AddMember.module.css'
 
 /** Goal membership has one door: seat an Agent and persist its Seat before its order. */
@@ -29,6 +30,7 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
   const [roster, setRoster] = useState<readonly AgentEntry[] | null>(null)
   const [plans, setPlans] = useState<ReadonlyMap<string, SeatPlan> | null>(null)
   const [picked, setPicked] = useState<AgentEntry | null>(null)
+  const [configured, setConfigured] = useState<FlowSeat>()
   const [refresh, setRefresh] = useState(0)
   const [rosterProblem, setRosterProblem] = useState<string | null>(null)
   const [rosterAtSubmit, setRosterAtSubmit] = useState<readonly AgentEntry[] | null>(null)
@@ -61,6 +63,7 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
   const selected = picked
     ? displayedRoster?.find(entry => entry.id === picked.id && matchesAgentDefinition(entry, picked))
     : displayedRoster?.find(entry => selectable(entry) && seatTaken(planFor(entry)) !== null) ?? displayedRoster?.find(selectable)
+  const automatic = selected ? seatTaken(planFor(selected)) : null
   const refreshRoster = () => {
     setRosterProblem(null)
     setRoster(null)
@@ -74,7 +77,8 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
     setRosterAtSubmit(roster)
     setProblem(null)
     try {
-      await store.seatGoal({ goal: room, agent: selected.id, expected: { path: selected.path, origin: selected.origin, digest: selected.digest } })
+      await store.seatGoal({ goal: room, agent: selected.id, expected: { path: selected.path, origin: selected.origin, digest: selected.digest },
+        ...(configured ? { seats: [configured] } : {}) })
       onClose()
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The Goal would not seat that Agent.')
@@ -113,12 +117,14 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
               disabled={busy || record}
               onChange={id => {
                 setPicked(displayedRoster.find(entry => entry.id === id) ?? null)
+                setConfigured(undefined)
                 setProblem(null)
               }}
               options={displayedRoster.map((entry) => {
                 const plan = planFor(entry)
-                const taken = seatTaken(plan)
-                const reason = refusal(entry)
+                const overridden = selected?.id === entry.id && configured !== undefined
+                const taken = overridden ? null : seatTaken(plan)
+                const reason = overridden ? null : refusal(entry)
                 const name = agentName(entry)
                 return (
                   {
@@ -127,14 +133,17 @@ const MemberPicker = ({ room, root, onClose }: AddMemberProps) => {
                     ...(reason ? { description: <Text role="meta" tone="warning">{`Can't seat here · ${reason}`}</Text> } : {}),
                     refused: Boolean(reason),
                     icon: taken ? <RuntimeMark runtime={markFor(taken, snapshot.runtimes)} size={14} /> : <AgentIcon size={14} />,
-                    trailing: taken ? <Text role="meta">{taken.label}</Text> : reason ? undefined : <Text role="meta">{plans === null ? 'Checking…' : 'Seat unconfirmed'}</Text>,
+                    trailing: taken ? <Text role="meta">{taken.label}</Text> : reason || overridden ? undefined : <Text role="meta">{plans === null ? 'Checking…' : 'Seat unconfirmed'}</Text>,
                   }
                 )
               })}
             />
           )}
-          <Note>The host records a durable Seat before the Agent receives its Goal.</Note>
         </div>
+        {selected && <Rows><Row layout="aligned-control" title="Seat setup" control={<TeamSeatControls key={selected.id} manual label={agentName(selected)} root={root}
+          seat={configured} automaticSeat={automatic?.seat}
+          automaticName={automatic ? markFor(automatic, snapshot.runtimes).presentation.name : null}
+          disabled={busy || record} onChange={seat => { setPicked(selected); setConfigured(seat); setProblem(null) }} />} /></Rows>}
         {problem ? <ActionError>{problem}</ActionError> : null}
       </FormStack>
     </Dialog>
