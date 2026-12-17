@@ -36,11 +36,13 @@ export const TurnTail = ({
   turn,
   session,
   answer = '',
+  onChooseModel,
 }: {
   turn: Turn
   session: Session
   /** The turn's answer, for the copy / rate / retry row. */
   answer?: string
+  onChooseModel?: () => void
 }) => {
   const parts = useMemo(() => {
     // Each part is one fact on the clock's hover line.
@@ -131,9 +133,10 @@ export const TurnTail = ({
     const last = session.turns[session.turns.length - 1]?.id === turn.id
     const canRetry = last && prompt.length > 0 &&
       !isRecordConversation(snapshot.goals.values(), key) && sessionUnavailable(snapshot, session) === null
-    const action = turnErrorAction(failure, runtime, canRetry)
+    const action = turnErrorAction(failure, runtime, canRetry, last && !!onChooseModel)
     if (!action) return null
     if (action.kind === 'fix') return { label: action.label, onSelect: () => store.askSeatFix(action.fix) }
+    if (action.kind === 'chooseModel') return onChooseModel ? { label: action.label, onSelect: onChooseModel } : null
     return {
       label: retrying ? 'Trying again…' : action.label,
       disabled: retrying,
@@ -142,7 +145,7 @@ export const TurnTail = ({
         void Promise.resolve(store.queue(prompt, key)).finally(() => setRetrying(false))
       },
     }
-  }, [continuation, continuationLink, failure, stopped, turn, session, snapshot, store, runtime, retrying])
+  }, [continuation, continuationLink, failure, stopped, turn, session, snapshot, store, runtime, retrying, onChooseModel])
   // A try that failed the same way as the try before it says so, rather than
   // drawing a second identical alert that reads like the first one again.
   const sameAsBefore = useMemo(() => {
@@ -150,6 +153,7 @@ export const TurnTail = ({
     const index = session.turns.findIndex(one => one.id === turn.id)
     const before = index > 0 ? session.turns[index - 1] : undefined
     return before?.status === 'failed' && before.error?.message === failure.message &&
+      (failure.code !== 'modelUnavailable' || before.model === turn.model && before.error?.providerReason === failure.providerReason) &&
       JSON.stringify(promptOf(before)) === JSON.stringify(promptOf(turn))
   }, [failure, stopped, session.turns, turn])
 
@@ -203,8 +207,11 @@ export const TurnTail = ({
         </ActionError>
       )}
       {failure && !stopped && !decisionShowsLimit && (
-        <ActionError tone={limit || continuation ? 'neutral' : 'danger'} className={styles.turnError} {...(remedy ? { action: remedy } : {})}>
-          {homeRelativeText(failure.message, snapshot.home)}
+        <ActionError tone={limit || continuation ? 'neutral' : 'danger'} className={styles.turnError} {...(remedy ? { action: remedy } : {})}
+          {...(failure.code === 'modelUnavailable' && failure.providerReason ? {
+            details: { label: 'Provider details', content: sanitizeText(homeRelativeText(failure.providerReason, snapshot.home)) },
+          } : {})}>
+          {failure.code === 'modelUnavailable' ? 'This model is not available to your account.' : homeRelativeText(failure.message, snapshot.home)}
           {continuation ? (continuation.to ? ` Continued with ${sanitizeText(continuation.to.name)}.` : ' Continued in another conversation.') : sameAsBefore ? ' The same failure as the try before.' : ''}
           {resetLine ? ` ${resetLine}` : ''}
           {failure.retrying && !continuation ? ' Retrying…' : ''}

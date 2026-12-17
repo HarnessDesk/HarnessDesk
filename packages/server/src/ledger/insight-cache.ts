@@ -3,7 +3,7 @@ import { InsightSnapshot } from './insight-snapshot.js'
 import { PersistentInsight } from './insight-persistent.js'
 import { InsightBudgetExceededError, InsightCacheUnavailableError, type UsageSample } from './insight.js'
 export { InsightCacheUnavailableError } from './insight.js'
-import { scanFile, wholeFile, type ScanTarget } from './scan.js'
+import { corpusCursorCurrent, scanFile, wholeFile, type ScanTarget } from './scan.js'
 
 interface Entry {
   readonly target: ScanTarget
@@ -106,7 +106,8 @@ export class InsightCache {
     const prior = fromMemory ?? fromDisk?.entry
     const priorRef: InsightReference | undefined = fromMemory ? { target, samples: fromMemory.samples } : fromDisk ? { target, generation: fromDisk.generation } : undefined
     const sameFile = prior?.target.identity === target.identity
-    const unchanged = sameFile && prior?.target.size === target.size && prior.target.mtime === target.mtime && prior.target.changedAt === target.changedAt
+    const unchanged = sameFile && prior?.target.size === target.size && prior.target.mtime === target.mtime &&
+      prior.target.changedAt === target.changedAt && corpusCursorCurrent(target.kind, prior.tail)
     const priorSamples = fromMemory ? fromMemory.samples.filter((sample) => selected(sample.project)) : prior?.samples ?? []
     if (unchanged && !prior.limited) {
       // A hit keeps its place in the memory fallback: eviction drops the source asked for least recently.

@@ -451,6 +451,18 @@ const runPrompt = async (id, params) => {
     return
   }
 
+  if (text.includes('use a model blocked by data policy')) {
+    send({ jsonrpc: '2.0', id, error: {
+      code: -32603,
+      message: 'Internal error',
+      data: {
+        message: 'All providers for this model train on request data. Change the policy at https://example.com/privacy to proceed.',
+        status: 400,
+      },
+    } })
+    return
+  }
+
   // A prompt that says "spend the window" is refused the way a provider's spent window arrives over ACP: a bare
   // Internal error whose data is the provider's own JSON, stating when the window comes back.
   if (text.includes('spend the window')) {

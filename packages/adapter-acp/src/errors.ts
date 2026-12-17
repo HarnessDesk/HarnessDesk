@@ -112,6 +112,8 @@ export const refusedUnifiedLoad = (error: unknown): boolean => {
  */
 /** Words that say the named model is the problem, not the account or the connection. */
 const MODEL_FAILURE = /(?:unknown|invalid|unsupported|unavailable|retired) model|model\b[^\n.]{0,60}(?:not found|not available|unavailable|not supported|unsupported|does not exist|not exist)|model_not_found/i
+const MODEL_ACCESS = /\b(?:account|organisation|organization|project)\b[^\n.]{0,96}\b(?:does not have access to|is not (?:allowed|entitled|authorized) to (?:use|access))\b[^\n.]{0,48}\bmodel\b/i
+const MODEL_DATA_POLICY = /\b(?:all|every) providers?\b[^\n.]{0,80}\bmodel\b[^\n.]{0,48}\btrains? on request data\b/i
 
 /** Read recognized machine values before falling back to a provider's sentence. */
 const structuredLimit = (data: unknown): 'credits' | 'rateLimit' | undefined => {
@@ -137,6 +139,8 @@ const SNIFFED: readonly (readonly [RegExp, AgentError['code']])[] = [
   [/\b429\b|rate[- ]?limit|too many requests/i, 'rateLimit'],
   [/quota|usage limit|spend cap|\bhit your (?:weekly|daily|session) limit\b/i, 'credits'],
   [MODEL_FAILURE, 'modelUnavailable'],
+  [MODEL_ACCESS, 'modelUnavailable'],
+  [MODEL_DATA_POLICY, 'modelUnavailable'],
   [NETWORK_FAILURE, 'network'],
 ]
 
@@ -192,6 +196,24 @@ export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit', 
 
 const refusalText = (error: unknown): string => error === undefined ? '' : error instanceof Error ? said(error) : String(error)
 
+/** The provider's reason without response metadata or account settings links. */
+export const modelRefusalDetails = (error: unknown): string => {
+  const text = refusalText(error)
+  if (MODEL_DATA_POLICY.test(text)) return 'The providers that offer this model train on request data, which your current data policy does not allow.'
+  const quoted = quotedMessages(text)
+  for (const line of [...quoted, ...text.split('\n')]) {
+    const reason = line.replace(/^\s*(?:internal\s+)?error\s*:\s*/i, '')
+      .replace(/^(?:HTTP|API Error:)\s*\d{3}\s*:?\s*/i, '')
+      .split(/https?:\/\/|\s*[{[]/i, 1)[0]?.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+    if (reason && (MODEL_FAILURE.test(reason) || MODEL_ACCESS.test(reason))) return reason.slice(0, 240)
+  }
+  return 'The provider refused the selected model.'
+}
+
+const quotedMessages = (text: string): string[] =>
+  [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.){1,400})"/g)]
+    .map((match) => match[1]!.replace(/\\[nrt]/g, ' ').replace(/\\(.)/g, '$1'))
+
 /** Whether a `credits` refusal is about the account's money rather than a usage window: credit to add, no reset to wait for. */
 export const isBillingRefusal = (code: string, error: unknown): boolean => {
   const text = refusalText(error)
@@ -209,9 +231,7 @@ const SPENT_WINDOW = /usage limit|rate[- ]?limit|too many requests|resets?\s+(?:
  * most 200 characters. With no such sentence it is the host's own, never the raw refusal.
  */
 const billingWords = (agent: string, text: string): string => {
-  const quoted = [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.){1,400})"/g)]
-    .map((match) => match[1]!.replace(/\\[nrt]/g, ' ').replace(/\\(.)/g, '$1'))
-  for (const raw of [...quoted, ...text.split('\n')]) {
+  for (const raw of [...quotedMessages(text), ...text.split('\n')]) {
     const plain = raw.replace(/^\s*(?:internal\s+)?error\s*:\s*/i, '').replace(/\s*:?\s*[{[][\s\S]*$/, '')
       .replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200)
     if (plain && BILLING.test(plain)) return `${agent} was refused for billing: ${/[.!?]$/.test(plain) ? plain : `${plain}.`}`

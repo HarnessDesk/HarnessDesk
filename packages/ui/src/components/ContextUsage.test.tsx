@@ -183,6 +183,16 @@ describe('ContextUsage', () => {
     expect(text).not.toContain('5-hour46% left')
   })
 
+  it.each([[1200, 'Free'], [0, 'Not reported']] as const)('qualifies a zero cost with %i session tokens', (count, label) => {
+    mount(withSession(runtime('alpha', 'Alpha', false), {
+      total: tokens(count), last: tokens(count), contextUsed: 1200, contextWindow: 10000,
+      cost: { amount: 0, currency: 'USD' },
+    }))
+    open()
+    expect(panelText()).toContain(`Cost${label}`)
+    expect(panelText()).not.toContain('$0')
+  })
+
   it('turns amber, then red, as the window fills', () => {
     const at = (used: number): string | undefined => {
       mount(withSession(runtime('alpha', 'Alpha', false), { total: tokens(1), last: tokens(1), contextUsed: used, contextWindow: 100 }))

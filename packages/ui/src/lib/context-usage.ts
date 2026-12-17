@@ -105,6 +105,14 @@ export const formatCost = (cost: SessionCost): string => {
 const hasTokens = (usage: TokenUsage | null | undefined): boolean =>
   usage !== null && usage !== undefined && (usage.totalTokens > 0 || usage.inputTokens > 0 || usage.outputTokens > 0)
 
+export const formatSessionCost = (usage: SessionUsage | null | undefined): string | null => {
+  const cost = usage?.cost
+  if (!cost || !Number.isFinite(cost.amount)) return null
+  // A context update can carry a zero before the agent reports any session usage.
+  if (cost.amount === 0) return hasTokens(usage.total) ? 'Free' : null
+  return formatCost(cost)
+}
+
 const toneFor = (ratio: number): Tone => (ratio >= ALARM_AT ? 'bad' : ratio >= WARN_AT ? 'warn' : 'good')
 
 /**

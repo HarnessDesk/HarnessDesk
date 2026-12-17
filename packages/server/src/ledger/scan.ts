@@ -69,6 +69,12 @@ export const HOUR_CAPABLE_KINDS: ReadonlySet<CorpusKind> = new Set(['codex', 'cl
  */
 export const wholeFile = (kind: CorpusKind): boolean => kind === 'gemini' || kind === 'opencode' || kind === 'cline'
 
+const SESSION_TABLE_CURSOR = 'session_v2'
+
+/** Re-read an unchanged database if its cursor was produced by the legacy-only reader. */
+export const corpusCursorCurrent = (kind: CorpusKind, tail: readonly string[]): boolean =>
+  kind !== 'opencode' || tail.includes(SESSION_TABLE_CURSOR)
+
 export interface ScanTarget {
   readonly runtime: string
   readonly path: string
@@ -1422,7 +1428,7 @@ const opencodeModel = (value: string | null): string => {
 /**
  * OpenCode's sessions, read from its own database.
  *
- * Measured on OpenCode 1.18 (`opencode.db`): the `session` table carries each
+ * The `session` and `session_v2` tables store each
  * session's totals — tokens and the `cost` OpenCode priced them at — beside its
  * model and folder. OpenCode's input excludes the cache and its output excludes
  * reasoning, both counted apart; reasoning is billed as output, so it is added
@@ -1435,9 +1441,23 @@ export const scanOpencodeDatabase = async (target: ScanTarget, insight?: Insight
   const sessions = readForeign(
     target.path,
     (database) => {
-      requireColumns(database, 'session', OPENCODE_COLUMNS)
-      const columns = hasColumn(database, 'session', 'id') ? ['id', ...OPENCODE_COLUMNS] : OPENCODE_COLUMNS
-      return database.prepare(`SELECT ${columns.join(', ')} FROM session`).all() as unknown as OpencodeSession[]
+      const tables = new Set(database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(row => row.name))
+      const current = tables.has('session_v2')
+      if (!current) {
+        requireColumns(database, 'session', OPENCODE_COLUMNS)
+        const columns = hasColumn(database, 'session', 'id') ? ['id', ...OPENCODE_COLUMNS] : OPENCODE_COLUMNS
+        return database.prepare(`SELECT ${columns.join(', ')} FROM session`).all() as unknown as OpencodeSession[]
+      }
+      const fields = ['id', ...OPENCODE_COLUMNS]
+      const columns = fields.join(', ')
+      requireColumns(database, 'session_v2', fields)
+      const sessions = `SELECT ${columns} FROM session_v2`
+      if (!tables.has('session')) return database.prepare(sessions).all() as unknown as OpencodeSession[]
+      // Migration keeps the legacy table and copies session IDs. Count the current
+      // totals for migrated sessions and keep any sessions that were never copied.
+      requireColumns(database, 'session', fields)
+      return database.prepare(`${sessions} UNION ALL SELECT ${columns} FROM session
+        WHERE NOT EXISTS (SELECT 1 FROM session_v2 WHERE session_v2.id = session.id)`).all() as unknown as OpencodeSession[]
     },
     foreignBudgetOptions(insight, (checked) => { size = checked }),
   )
@@ -1471,7 +1491,7 @@ export const scanOpencodeDatabase = async (target: ScanTarget, insight?: Insight
     }, { hour: false })
     emit(insight, target, JSON.stringify(fields), at, model, project || null, observed, 'session', cost, null, true)
   }
-  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [], bytesRead: size, ...claims.result() }
+  return { rows: [...into.rows.values()], hours: [...into.hours.values()], offset: size, tail: [SESSION_TABLE_CURSOR], bytesRead: size, ...claims.result() }
 }
 
 const CLINE_COLUMNS = ['model', 'cwd', 'workspace_root', 'started_at', 'updated_at', 'metadata_json'] as const
