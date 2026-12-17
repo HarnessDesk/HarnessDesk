@@ -8,7 +8,7 @@ move is real work and is not news to a person weighing an upgrade.
 ## Unreleased
 
 - **Keep reading after you remove an agent.** Add it back from the conversation to pick up where you left off. Built-in Team roles can now use a fourth agent even when it’s the only one you’ve added.
-
+- **A page comment opens as a proper card.** Commenting on a page in the browser opened a bare field whose button wrapped onto its own line, with nothing to say what the comment was about and no visible way back out. The card now names the mark's number and what it is about, grows with the comment, and ends in a footer with the key for a new line, **Cancel** and **Add comment**. The card, its buttons and the marks are drawn in the app's own theme and accent, light or dark.
 - **A race whose attempts agree on a commit finishes.** When both attempts left the same commit, the judge's pick could not be matched and the Team stayed Working with nothing under **Needs you**. Each attempt is now told apart by its own checkout, and reviews that truly disagree stop the run under **Needs you**.
 - **A merge decision names one destination.** It named one branch while the attempts loaded and another after; it now names the destination once it is known, and its choices hold still while loading.
 - **A wrapped Team keeps its record.** Wrap changed a finished step's time and saved its seats without names or models; both now stay as they were measured.
