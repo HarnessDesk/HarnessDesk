@@ -421,12 +421,12 @@ for (const theme of ['light','dark'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Agent body faces follow Faces while provider marks retain their own geometry in ${theme}`, async ({ page }) => {
+  test(`Agent roster faces follow Faces while provider marks retain their own geometry in ${theme}`, async ({ page }) => {
     await open(page, '/preview.html', PREVIEW_READY)
     await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
     await page.getByRole('combobox', { name: 'settings page', exact: true }).selectOption('runtimes')
     await page.locator('[data-frame-id="settings-sheet"] [data-slot="agent-row"]').first().click()
-    await page.getByRole('combobox', { name: 'agents focus', exact: true }).selectOption('code-reviewer')
+    await page.getByRole('combobox', { name: 'agents focus', exact: true }).selectOption('overview')
     const corners: Record<string, string[]> = { square: [], round: [] }
     let providerDrawing: string | null = null
     for (const faces of ['square', 'round'] as const) {
@@ -443,7 +443,7 @@ for (const theme of ['light', 'dark'] as const) {
       if (providerDrawing === null) providerDrawing = drawing
       else expect(drawing).toBe(providerDrawing)
       await expect(page.locator('[data-frame-id="agents-roster"] [data-topbar-mark]')).toHaveCount(0)
-      const mark = page.locator('[data-frame-id="agents-roster"] [data-slot="toolbar"] [data-shape="face"]')
+      const mark = page.locator('[data-frame-id="agents-roster"] [data-slot="agent-card"][aria-label="Code reviewer"] [data-shape="face"]')
       await expect(mark).toHaveCount(1)
       corners[faces]!.push(await mark.evaluate(el => getComputedStyle(el).borderTopLeftRadius))
       expect((await faceReport(page, [])).findings).toEqual([])

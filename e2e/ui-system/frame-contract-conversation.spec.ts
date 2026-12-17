@@ -208,14 +208,16 @@ for (const theme of WALL_THEMES) {
     })
   }
 
-  test(`Frame usage ring is named once in its empty popover in ${theme}`, async ({ page }) => {
+  test(`Frame Usage is named once in its empty popover in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=draft', theme)
     const tools = page.locator('[data-slot="composer-tools"]:visible').last()
     const usage = tools.getByRole('button', { name: 'Usage', exact: true })
     await expect(usage).toHaveAccessibleName('Usage')
     await expect(usage).toHaveAttribute('title', 'Usage')
     await expect(usage).toHaveText('')
-    await expect(usage.getByRole('progressbar', { name: 'No usage yet', exact: true })).toBeVisible()
+    await expect(tools.locator('[data-composer-track="context"]')).toHaveAttribute('data-folded', 'true')
+    await expect(usage.locator('svg')).toBeVisible()
+    await expect(usage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
     await usage.click()
     const card = page.locator('[data-popup-kind="info-card"]:visible').last()
     await expect(card.getByText('Usage', { exact: true })).toHaveCount(1)

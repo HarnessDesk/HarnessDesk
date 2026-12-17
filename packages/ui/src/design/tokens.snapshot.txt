@@ -161,7 +161,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))
+--hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s
@@ -789,7 +789,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = rgb(107, 107, 107)
+--hd-disabled-foreground = color-mix(in srgb, rgb(107, 107, 107) 74%, rgb(231, 231, 231))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s
@@ -1418,7 +1418,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 80%, rgb(27, 27, 27))
+--hd-disabled-foreground = color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s
@@ -2051,7 +2051,7 @@
 --hd-diagram-light-line = rgb(107, 107, 107)
 --hd-diagram-light-node = rgb(255, 255, 255)
 --hd-dialog-max-height = calc(100dvh - 2 * 24px)
---hd-disabled-foreground = rgb(107, 107, 107)
+--hd-disabled-foreground = color-mix(in srgb, rgb(107, 107, 107) 74%, rgb(231, 231, 231))
 --hd-display = 36px
 --hd-duration = 0.2s
 --hd-duration-cadence = 1s

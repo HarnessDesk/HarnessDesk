@@ -1066,7 +1066,8 @@ test.describe('preview coverage', () => {
     test(`coverage page 10`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto('/preview.html?frame-wall=conversation&frame-tool=changes')
-      await expect(page.locator('[data-slot="tool-body"]:visible').getByText('Changes', { exact: true })).toBeVisible()
+      await expect(page.getByRole('tablist', { name: 'Changes view' }).getByRole('tab', { name: 'Changes', exact: true, selected: true })).toBeVisible()
+      await expect(page.locator('[data-slot="tool-body"]:visible')).toBeVisible()
       const workChangesCoverage = await collectCoverage(page)
       expect(workChangesCoverage.covered).toContain('components/WorkToolContents.tsx#WorkChangesView')
       for (const component of workChangesCoverage.covered) covered.add(component)
@@ -1154,7 +1155,7 @@ test.describe('preview coverage', () => {
       expect(historyCoverage.covered).toContain('components/History.tsx#HistorySection')
       expect(historyCoverage.covered).toContain('components/History.tsx#AgentHistory')
       for (const component of historyCoverage.covered) covered.add(component)
-      expect(allComponents).toEqual(expect.arrayContaining([
+      expect(historyCoverage.allComponents).toEqual(expect.arrayContaining([
         'components/Settings.tsx#Settings',
         'components/usage/ActivityView.tsx#ActivityView',
         'panels/Workbench.tsx#Workbench',

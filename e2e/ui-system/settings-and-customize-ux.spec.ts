@@ -19,10 +19,14 @@ test('General reserves its default rows while the runtime reads them', async ({ 
   const settings = page.locator('[data-page-destination="settings"]:visible')
   const folders = settings.getByRole('heading', { name: 'Conversation folders' })
   await expect(settings.getByRole('status').filter({ hasText: 'Loading…' })).toBeVisible()
+  for (const title of ['Default permission level', 'Default model', 'Default reasoning effort']) {
+    await expect(settings.locator(`button[title="${title}"]`)).toBeDisabled()
+  }
   await page.evaluate(() => document.fonts.ready)
   const before = (await folders.boundingBox())!
   await page.evaluate(() => window.dispatchEvent(new Event('preview:defaults-ready')))
   await expect(settings.locator('button[title="Default reasoning effort"]')).toBeVisible()
+  await expect(settings.getByRole('status').filter({ hasText: 'Loading…' })).toHaveCount(0)
   expect(Math.abs((await folders.boundingBox())!.y - before.y)).toBeLessThanOrEqual(1)
 })
 
