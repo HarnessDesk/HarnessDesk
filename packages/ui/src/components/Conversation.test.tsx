@@ -16,6 +16,7 @@ import styles from './Conversation.module.css'
 import { TopBarProvider, TopBarOutlet, WorkDetailsOutlet } from '../panels/top-bar'
 import * as harness from '../preview/harness'
 import { FrameWall } from '../preview/frames-frame-wall'
+import { invalidateInstalledAgents } from '../lib/first-run'
 
 /**
  * What a conversation says when it has nothing to show.
@@ -1669,7 +1670,9 @@ it('offers a still-installed runtime again after it is removed', async () => {
   render(store, null)
   await act(async () => {})
   expect(container.querySelector('button[aria-label="Add Beta"]')).toBeNull()
+  // The store invalidates the scan when a runtime leaves the catalogue.
   Object.assign(snapshot, { runtimes: base })
+  invalidateInstalledAgents(store as never)
   render(store, null)
   await act(async () => {})
   expect(container.querySelector('button[aria-label="Add Beta"]')).not.toBeNull()

@@ -5184,8 +5184,8 @@ export class AppStore {
       )
       const runtimeHealth = this.#snapshot.healthByRuntime[runtime] ??
         (runtime === this.#snapshot.activeRuntime ? this.#snapshot.health : null)
-      const runtimeRemoved = !this.#snapshot.runtimes.some((entry) => entry.id === runtime) || isRuntimeNotRegistered(error)
-      const runtimeCannotRun = runtimeRemoved || runtimeHealth?.state === 'unavailable'
+      const runtimeCannotRun = !this.#snapshot.runtimes.some((entry) => entry.id === runtime) ||
+        isRuntimeNotRegistered(error) || runtimeHealth?.state === 'unavailable'
       const keptIdentity = Boolean(savedIdentity && runtimeCannotRun && !painted)
       if (savedIdentity && runtimeCannotRun && !painted) {
         // The index owns identity, not messages. Keep its title and folder in
@@ -5241,7 +5241,7 @@ export class AppStore {
       if (readSucceeded && painted?.itemsLoaded && !painted.partialHistory &&
           error instanceof Error && (error as { code?: unknown }).code === 'sessionContinuationAvailable') {
         this.#setSession({ ...painted, deskCopy: true, continueFromCopy: true })
-      } else if ((painted && runtimeRemoved) ||
+      } else if ((painted && isRuntimeNotRegistered(error)) ||
           (readSucceeded && this.#snapshot.healthByRuntime[runtime]?.state === 'unavailable')) {
         // The transcript's continuation line owns this persistent refusal.
       } else if (keptIdentity) {
