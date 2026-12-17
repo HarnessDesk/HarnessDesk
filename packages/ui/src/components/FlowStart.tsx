@@ -1059,7 +1059,7 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     const unknown = snapshot.runtimes.filter(one => ceilingUnknown(one) && !checking.has(one.id)).map(one => one.id)
     if (!unknown.length) return
     setChecking(now => new Set([...now, ...unknown]))
-    for (const id of unknown) void store.modelsFor(runtimeId(id)).catch(() => []).then(() => setChecking(now => { const next = new Set(now); next.delete(id); return next }))
+    for (const id of unknown) void store.readDeclarations(runtimeId(id)).then(() => setChecking(now => { const next = new Set(now); next.delete(id); return next }))
   }
   const installed = useInstalledAgents(store, snapshot.runtimes)
   const ADD = 'add:'

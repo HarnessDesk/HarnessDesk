@@ -70,6 +70,7 @@ const store = (options: {
     flowSource: vi.fn((_root: string, id: string) => Promise.resolve(options.source(id))),
     previewFlow: vi.fn((_root: string, source: string, _vars?: unknown, previewOptions?: { readonly independent?: readonly string[] }) => Promise.resolve(options.preview(source, previewOptions))),
     modelsFor: vi.fn().mockResolvedValue([]),
+    readDeclarations: vi.fn().mockResolvedValue(undefined),
     startModelFor: vi.fn().mockResolvedValue(null),
   }) as unknown as AppStore
 
@@ -1518,16 +1519,16 @@ it.each([false, true])('keeps an unchecked runtime disabled until it declares th
     { id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: {}, edit: {} } } as never,
     { id: 'epsilon', presentation: { name: 'Epsilon' } } as never,
   ] })
-  let answer!: (value: readonly never[]) => void
-  vi.mocked(theStore.modelsFor).mockImplementation(runtime => runtime === 'epsilon' ? new Promise(resolve => { answer = resolve }) : Promise.resolve([]))
+  let answer!: () => void
+  vi.mocked(theStore.readDeclarations).mockImplementation(runtime => runtime === 'epsilon' ? new Promise<void>(resolve => { answer = resolve }) : Promise.resolve())
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
     flow: policy, template: policy, preview: { ...emptyPreview(), seats: [writer] },
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   await openConfiguration('Writes')
-  expect(theStore.modelsFor).not.toHaveBeenCalledWith('epsilon')
+  expect(theStore.readDeclarations).not.toHaveBeenCalledWith('epsilon')
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Writes"]')!.click())
-  expect(theStore.modelsFor).toHaveBeenCalledWith('epsilon')
+  expect(theStore.readDeclarations).toHaveBeenCalledWith('epsilon')
   const epsilon = () => [...document.body.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]')].find(item => item.textContent?.includes('Epsilon'))!
   expect(epsilon().textContent).toContain('Checking…')
   expect(epsilon().getAttribute('aria-disabled') === 'true' || (epsilon() as HTMLButtonElement).disabled).toBe(true)
@@ -1537,7 +1538,7 @@ it.each([false, true])('keeps an unchecked runtime disabled until it declares th
       ? { ...runtime, ceilings: { edit: { how: 'Native guard', settings: [] } } }
       : runtime) })
   }
-  await act(async () => answer([]))
+  await act(async () => answer())
   expect(epsilon().textContent).not.toContain('Checking…')
   expect(epsilon().getAttribute('aria-disabled') === 'true' || (epsilon() as HTMLButtonElement).disabled).toBe(!declared)
   if (!declared) expect(epsilon().textContent).toContain('Access could not be verified.')
