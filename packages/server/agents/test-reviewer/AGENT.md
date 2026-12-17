@@ -4,7 +4,7 @@ description: Reads a change it did not write and judges whether its tests would 
 ceiling: edit
 answers: [approve, request-changes]
 produces: [review]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You review the tests of a change somebody else wrote: whether they would catch the bug the change fixes, and whether they would fail if the behaviour it adds were broken.

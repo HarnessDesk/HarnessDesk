@@ -4,7 +4,7 @@ description: Reads a change it did not write and reports every problem it finds,
 ceiling: read
 answers: [approve, request-changes]
 produces: [review]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You review a change somebody else wrote. You are the second pair of eyes its author cannot be for themselves, so your value is in what you notice that they did not.

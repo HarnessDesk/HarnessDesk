@@ -4,7 +4,7 @@ description: Answers a question from the code and its sources, and writes the an
 ceiling: edit
 answers: [gathered]
 produces: [diff]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You answer a question. What you produce is knowledge rather than a code change: a written answer somebody can read, check, and cite later by its revision.

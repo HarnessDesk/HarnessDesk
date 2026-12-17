@@ -44,7 +44,7 @@ import type { PaneView } from '../state/layout'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { useTheme } from '../state/theme'
 import { emptyWorkbench } from '../state/workbench'
-import { PREVIEW_SESSION_KEY, previewStore } from './harness'
+import { PREVIEW_SESSION_KEY, previewStore, runtime as previewRuntime } from './harness'
 import { teamRecordStore } from './frames-team-record'
 import { teamStartStore } from './frames-team-start'
 import { TEAM_START_SOURCES } from './team-start-fixture'
@@ -934,16 +934,34 @@ export const FrameWall = () => {
     if (destination === 'conversation' && session && query.get('frame-fix5-missing-runtime') === '1') {
       const runtime = runtimeId('synthetic-missing-runtime')
       const key = sessionKey(runtime, session.id)
+      const installed = query.get('frame-installed') === '1'
+      const info = previewRuntime(runtime, 'Demo Agent')
+      next.agentCatalog = async () => [{ key: runtime, name: info.presentation.name, available: installed,
+        registered: next.getSnapshot().runtimes.some(entry => entry.id === runtime),
+        requires: { command: 'demo', found: installed } }]
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = (async (method, params) => {
+        if (method === 'acp/register' && installed) {
+          const events = next.transport as unknown as { handlers: import('../lib/transport').TransportEvents }
+          events.handlers.onNotification({ method: 'runtime/added', params: { info } })
+          return { runtime, info }
+        }
+        if (method === 'session/opened') return null
+        return request(method, params as never)
+      }) as typeof next.transport.request
       const saved = {
         ...session,
         runtime,
         title: 'Judge the storefront layout',
+        goal: null,
         cwd: '/work/storefront',
         status: { type: 'idle' as const },
         createdAt: 1,
         updatedAt: 2,
-        turns: [],
-        itemsLoaded: false,
+        turns: installed ? [{ id: turnId('review'), status: 'completed' as const, items: [
+          { id: itemId('reply'), type: 'assistantMessage' as const, text: 'The storefront fits on a small screen.' },
+        ] }] : [],
+        itemsLoaded: installed,
       }
       const summary = { ...saved, status: { type: 'notLoaded' as const } }
       Object.assign(snapshot, {

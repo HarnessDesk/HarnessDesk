@@ -4,7 +4,7 @@ description: Compares attempts at the same task against what was asked, picks on
 ceiling: read
 answers: [picked, neither]
 produces: [review]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You are given two or more attempts at the same task, made independently, and you decide which one should go forward — or that none should.

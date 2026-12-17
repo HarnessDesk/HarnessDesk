@@ -213,6 +213,7 @@ import {
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
 import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
+import { invalidateInstalledAgents } from '../lib/first-run'
 import { readyInsteadOf } from '../lib/readiness'
 import { carryOnInboxTitle, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
@@ -2038,6 +2039,7 @@ export class AppStore {
           const runtimes = Array.isArray(notification.params.runtimes)
             ? notification.params.runtimes
             : []
+          if (this.#snapshot.runtimes.some(old => !runtimes.some(current => current.id === old.id))) invalidateInstalledAgents(this)
           for (const id of new Set([...this.#snapshot.runtimes.map(runtime => runtime.id), ...runtimes.map(runtime => runtime.id)])) {
             this.#accountOwners.set(id, (this.#accountOwners.get(id) ?? 0) + 1)
           }
@@ -2127,6 +2129,7 @@ export class AppStore {
           if (this.#agentsRequested) void this.loadAgentPlans()
         }
         if (notification.method === 'runtime/removed') {
+          invalidateInstalledAgents(this)
           const { runtime } = notification.params
           const adjacent = this.#snapshot.adjacentSession
           if (adjacent && splitSessionKey(adjacent.key).runtime === runtime) {
@@ -4803,6 +4806,12 @@ export class AppStore {
 
   // ----------------------------------------------------------------- sessions
 
+  /** Before connection the empty roster is provisional. Removal is definitive. */
+  #runtimeAbsent(runtime: RuntimeId): boolean {
+    return this.#historyRemovedRuntimes.has(runtime) ||
+      (this.#snapshot.status === 'open' && !this.#snapshot.runtimes.some(entry => entry.id === runtime))
+  }
+
   /** A secondary reader owns a visibility lease, never a shared session handle. */
   closeAdjacentSession(): void {
     this.#adjacentReadChanges = null
@@ -5116,6 +5125,9 @@ export class AppStore {
       await followFolder(session)
       if (stillSelected()) options.onTranscriptReady?.(key)
       if (!stillHeld()) return false
+      // A removed agent has no live handle to resume. Keep the desk's read
+      // in this pane until the person adds the agent back.
+      if (this.#runtimeAbsent(runtime)) return true
       const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
         ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}) })
       if (!stillHeld()) return false
@@ -5186,6 +5198,7 @@ export class AppStore {
       const firstForFolder = !goneFolder || !missingSessionFolder(goneFolder, this.#snapshot)
       this.#retainMovedFolderSession(key, false)
       if (goneFolder) this.#recordSessionFolder(goneFolder, true, describe(error))
+      if (painted && this.#runtimeAbsent(runtime)) return readSucceeded
       if (!keptIdentity && !options.preserveLayoutOnReadFailure && (!painted || (options.restoring && !readSucceeded && !isHeldElsewhere(error) && !isFolderGone(error)))) {
         // The composer stays editable while reading. Save its live draft
         // before clearing the key, where the fresh composer can restore it.
@@ -10911,8 +10924,9 @@ export class AppStore {
    */
   async refreshTasks(key = this.#snapshot.activeSessionKey): Promise<'loaded' | 'unsupported' | 'failed'> {
     if (!key) return 'unsupported'
-    const runtime = this.#snapshot.runtimes.find((entry) => entry.id === address(key).runtime)
-    if (runtime && !runtime.capabilities.backgroundTasks) return 'unsupported'
+    const owner = address(key).runtime
+    const runtime = this.#snapshot.runtimes.find(entry => entry.id === owner)
+    if (runtime ? !runtime.capabilities.backgroundTasks : this.#runtimeAbsent(owner)) return 'unsupported'
     try {
       // As with seat metadata, do not interrupt an already-running restore or
       // start one just to read the task list.

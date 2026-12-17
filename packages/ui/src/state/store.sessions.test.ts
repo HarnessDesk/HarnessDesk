@@ -75,6 +75,23 @@ beforeEach(() => {
 
 const panesOf = () => panes(store.getSnapshot().layout.root)
 
+it('opens a removed agent’s saved transcript without requesting a live resume or showing a toast', async () => {
+  const saved = session({ turns: [{ id: turnId('kept'), status: 'completed',
+    items: [{ id: itemId('reply'), type: 'assistantMessage', text: 'The layout fits.' }] }] })
+  Object.assign(store.getSnapshot(), { status: 'open', runtimes: [] })
+  vi.mocked(store.transport.request).mockImplementation((async (method: HostMethodName) => {
+    if (method === 'session/read') return saved
+    if (method === 'session/resume') throw new Error('No runtime is registered with id "synthetic"')
+    return answers[method] ?? null
+  }) as never)
+  expect(await store.openSession(ID, { runtime: RUNTIME })).toBe(true)
+  expect(store.getSnapshot().sessions.get(KEY)?.turns).toEqual(saved.turns)
+  expect(store.transport.request).not.toHaveBeenCalledWith('session/resume', expect.anything())
+  expect(await store.refreshTasks(KEY)).toBe('unsupported')
+  expect(store.transport.request).not.toHaveBeenCalledWith('tasks/list', expect.anything())
+  expect(store.getSnapshot().notices).toEqual([])
+})
+
 it('a metadata-only reconnect keeps an already displayed transcript after the host unloads it', async () => {
   const full = session({ turns: [{ id: turnId('finished'), status: 'completed',
     items: [{ id: itemId('output'), type: 'assistantMessage', text: 'Synthetic saved answer' }] }] })

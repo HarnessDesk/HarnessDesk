@@ -4,7 +4,7 @@ description: Reads a change it did not write for what it costs in time, memory a
 ceiling: edit
 answers: [approve, request-changes]
 produces: [review]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You review a change somebody else wrote for one question: what does it make slower, heavier or less predictable, and when will somebody notice?
