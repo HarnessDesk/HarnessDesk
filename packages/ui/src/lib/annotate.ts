@@ -142,7 +142,32 @@ function overlay(): void {
   }
 
   const MARK = 'data-hd-annotate'
-  const BLUE = '#2563eb'
+  /*
+    The overlay draws in the app's own colours, which the pane hands it
+    (`setTheme`, read from the app's tokens by `annotateTheme`): the comment
+    card is the app's popover, its button the app's filled action, and the
+    marks the person's accent. They are private properties on the overlay's
+    three layers, so they reach everything drawn inside them, and each has the
+    value it had before as its fallback for a pane that has not said yet.
+  */
+  const THEME: Record<string, string> = {
+    accent: '#2563eb',
+    'accent-dim': 'rgba(37, 99, 235, 0.08)',
+    surface: '#ffffff',
+    ink: '#111827',
+    quiet: '#6b7280',
+    secondary: '#374151',
+    line: 'rgba(17, 24, 39, 0.08)',
+    edge: 'rgba(17, 24, 39, 0.14)',
+    hover: 'rgba(17, 24, 39, 0.06)',
+    action: '#111827',
+    'action-ink': '#ffffff',
+    'action-hover': '#374151',
+    'button-radius': '6px',
+    scheme: 'light',
+  }
+  const tone = (name: string): string => 'var(--hda-' + name + ', ' + THEME[name] + ')'
+  const BLUE = tone('accent')
   const RED = '#e11d48'
   const TOP = 2147483600
 
@@ -232,7 +257,7 @@ function overlay(): void {
   const hover = make('div', {
     position: 'absolute',
     border: '1px solid ' + BLUE,
-    background: 'rgba(37, 99, 235, 0.08)',
+    background: tone('accent-dim'),
     borderRadius: '2px',
     display: 'none',
   })
@@ -243,7 +268,7 @@ function overlay(): void {
       position: 'absolute',
       border: (kind === 'region' ? '2px dashed ' : '2px solid ') + BLUE,
       borderRadius: '3px',
-      background: 'rgba(37, 99, 235, 0.06)',
+      background: tone('accent-dim'),
     }) as HTMLDivElement
 
   const badge = (n: number): HTMLDivElement => {
@@ -391,9 +416,9 @@ function overlay(): void {
     to back out (UX round 12-16). Enter keeps it; Shift+Enter starts a new
     line; Escape or Cancel drops it.
   */
-  const INK = '#111827'
-  const QUIET = '#6b7280'
-  const LINE = 'rgba(17, 24, 39, 0.08)'
+  const INK = tone('ink')
+  const QUIET = tone('quiet')
+  const LINE = tone('line')
   const FONT = 'ui-sans-serif, system-ui, -apple-system, sans-serif'
   const FIELD_MAX = 'calc(6 * 1.45em + 10px)'
   type Spot = { left: number; top: number; width: number; height: number }
@@ -408,9 +433,9 @@ function overlay(): void {
     width: BUBBLE_MAX + 'px',
     maxWidth: BUBBLE_MAX + 'px',
     borderRadius: '10px',
-    background: '#ffffff',
+    background: tone('surface'),
     colorScheme: 'light',
-    boxShadow: '0 12px 32px rgba(17, 24, 39, 0.18), 0 2px 6px rgba(17, 24, 39, 0.08), 0 0 0 1px rgba(17, 24, 39, 0.08)',
+    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.10), 0 0 0 1px ' + tone('edge'),
     font: '13px/1.45 ' + FONT,
     color: INK,
     textAlign: 'left',
@@ -496,21 +521,30 @@ function overlay(): void {
   })
   keys.textContent = 'Shift+Enter for a new line'
   const actions = make('div', { display: 'flex', gap: '6px', flex: 'none', marginLeft: 'auto' })
+  /* A dialog footer's pair, as the app draws it: the act is the one filled
+     button, in the app's action colour, and Cancel beside it is quiet — no
+     fill, the secondary ink, the hover fill. */
   const button = (label: string, primary: boolean): HTMLButtonElement => {
+    const rest = primary ? tone('action') : 'transparent'
     const node = make('button', {
       height: '28px',
       padding: '0 10px',
-      border: primary ? '1px solid ' + BLUE : '1px solid rgba(17, 24, 39, 0.14)',
-      borderRadius: '6px',
-      background: primary ? BLUE : '#ffffff',
-      color: primary ? '#ffffff' : INK,
+      border: 'none',
+      borderRadius: tone('button-radius'),
+      background: rest,
+      color: primary ? tone('action-ink') : tone('secondary'),
       font: (primary ? '600' : '500') + ' 13px/1 ' + FONT,
       whiteSpace: 'nowrap',
       cursor: 'pointer',
     }) as HTMLButtonElement
-    const rest = node.style.background
-    node.addEventListener('mouseenter', () => { node.style.background = primary ? '#1d4ed8' : '#f3f4f6' })
-    node.addEventListener('mouseleave', () => { node.style.background = rest })
+    node.addEventListener('mouseenter', () => {
+      node.style.background = primary ? tone('action-hover') : tone('hover')
+      if (!primary) node.style.color = INK
+    })
+    node.addEventListener('mouseleave', () => {
+      node.style.background = rest
+      if (!primary) node.style.color = tone('secondary')
+    })
     node.type = 'button'
     node.textContent = label
     return node
@@ -824,6 +858,22 @@ function overlay(): void {
       inked(bubble)
       for (const entry of placed) inked(entry.badge)
     },
+    /** The app's colours, as `annotateTheme` reads them; anything else is ignored. */
+    setTheme: (value: string): void => {
+      let given: unknown
+      try { given = JSON.parse(value) } catch { return }
+      if (!given || typeof given !== 'object') return
+      for (const name of Object.keys(THEME)) {
+        const next = (given as Record<string, unknown>)[name]
+        const ok = typeof next === 'string' && next.length > 0 && next.length <= 160 && /^[\w#(),.%\s\/-]+$/.test(next)
+        for (const node of [layer, marks, ui]) {
+          if (ok) node.style.setProperty('--hda-' + name, next as string)
+          else node.style.removeProperty('--hda-' + name)
+        }
+      }
+      const scheme = (given as Record<string, unknown>)['scheme']
+      bubble.style.colorScheme = scheme === 'dark' ? 'dark' : 'light'
+    },
     setMode: (next: string): void => {
       mode = next === 'draw' ? 'draw' : 'comment'
       hover.style.display = 'none'
@@ -843,6 +893,33 @@ function overlay(): void {
 
 /** The overlay's source, ready for `executeJavaScript`. */
 export const ANNOTATE_SOURCE = `(${overlay.toString()})(); true`
+
+/**
+ * The app's colours for the overlay, read from its live tokens so a theme,
+ * a palette or an accent the person picked reaches the page's comment card
+ * too. A string, so the pane can tell when it changed.
+ */
+export const annotateTheme = (from: Element = document.body): string => {
+  const style = getComputedStyle(from)
+  const read = (token: string): string => style.getPropertyValue(token).trim()
+  const theme: Record<string, string> = {
+    accent: read('--hd-accent'),
+    'accent-dim': read('--hd-accent-dim'),
+    surface: read('--hd-popover'),
+    ink: read('--hd-popover-foreground'),
+    quiet: read('--hd-muted-foreground'),
+    secondary: read('--hd-secondary-foreground'),
+    line: read('--hd-border'),
+    edge: read('--hd-border-strong'),
+    hover: read('--hd-hover'),
+    action: read('--hd-btn-primary-fill'),
+    'action-ink': read('--hd-btn-primary-foreground'),
+    'action-hover': read('--hd-btn-primary-hover'),
+    'button-radius': read('--hd-btn-radius'),
+    scheme: /dark/.test(style.colorScheme) ? 'dark' : 'light',
+  }
+  return JSON.stringify(Object.fromEntries(Object.entries(theme).filter(([, value]) => value !== '')))
+}
 
 /** One call into the installed overlay, or a no-op where it is not. */
 export const annotateCall = (method: string, argument?: string): string =>

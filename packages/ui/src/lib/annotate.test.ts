@@ -266,6 +266,32 @@ describe('the overlay, as source', () => {
     }
   })
 
+  // UX round 12-16: the card's button was its own blue, not the app's filled action.
+  it('draws the card and marks in the colours the app hands it', () => {
+    try {
+      window.eval(ANNOTATE_SOURCE)
+      window.eval(annotateCall('setMode', 'comment'))
+      const theme = JSON.stringify({ action: 'rgb(20, 20, 20)', 'action-ink': 'rgb(250, 250, 250)', surface: 'rgb(30, 30, 30)', accent: 'rgb(120, 80, 220)', scheme: 'dark', ink: 'url(https://example.com/x)' })
+      window.eval(annotateCall('setTheme', theme))
+      const layer = [...document.body.children].find((node) => node.hasAttribute('data-hd-annotate')) as HTMLElement
+      const at = (type: string, x: number, y: number) =>
+        layer.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+      at('mousedown', 40, 100)
+      at('mouseup', 160, 140)
+      const card = document.querySelector<HTMLElement>('[data-hd-annotate-comment]')!
+      const holder = card.parentElement!
+      expect(holder.style.getPropertyValue('--hda-action')).toBe('rgb(20, 20, 20)')
+      expect(holder.style.getPropertyValue('--hda-accent')).toBe('rgb(120, 80, 220)')
+      // A value that is not a colour is never set.
+      expect(holder.style.getPropertyValue('--hda-ink')).toBe('')
+      expect(card.style.colorScheme).toBe('dark')
+      const accept = [...card.querySelectorAll('button')].find(node => node.textContent === 'Add comment')!
+      expect(accept.style.background).toContain('--hda-action')
+    } finally {
+      window.eval(annotateCall('stop'))
+    }
+  })
+
   it('reaches for nothing this module holds', () => {
     // It is stringified, so anything it did not bring with it is a reference
     // to nothing once it lands in the guest. Read the identifiers, not the
