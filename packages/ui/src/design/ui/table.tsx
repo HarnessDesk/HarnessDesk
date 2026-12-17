@@ -33,7 +33,7 @@ const Table = ({
       viewport && 'max-h-(--hd-table-page-max-height) overflow-auto',
       variant === 'framed' && 'rounded-(--hd-radius) border border-(--hd-border-strong)',
       variant === 'panel' && 'rounded-(--hd-radius-sm) border border-(--hd-border)',
-      variant === 'settings' && 'rounded-(--hd-card-radius) border-(length:--hd-card-border-width) border-(--hd-card-border) bg-(--hd-card-fill)',
+      variant === 'settings' && 'rounded-(--hd-card-radius) border-[length:var(--hd-card-border-width,var(--hd-border-width))] border-(--hd-card-border) bg-(--hd-card-fill)',
       containerClassName,
       viewport?.className,
     )}
@@ -46,7 +46,7 @@ const Table = ({
         'w-full caption-bottom border-collapse',
         variant === 'panel' ? 'text-xs' : 'text-sm',
         inset === 'row' && '[&_tr>:first-child]:ps-(--hd-inset-row) [&_tr>:last-child]:pe-(--hd-inset-row)',
-        variant === 'settings' && '[&_tr>:first-child]:ps-(--hd-card-inset) [&_tr>:last-child]:pe-(--hd-card-inset)',
+        variant === 'settings' && '[&_tr>:first-child]:ps-[var(--hd-card-inset,var(--hd-table-edge))] [&_tr>:last-child]:pe-[var(--hd-card-inset,var(--hd-table-edge))]',
         className,
       )}
       {...props}

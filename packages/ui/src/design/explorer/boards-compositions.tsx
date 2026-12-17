@@ -1,7 +1,7 @@
 import { LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
-import { CopyButton, FindBar, InfoCardBody, SubjectActionsMenu } from '..'
+import { CopyButton, DocumentTabStrip, FindBar, InfoCardBody, SubjectActionsMenu } from '..'
 import { PlanMetersSpecimen, TerminalToggleSpecimen, MainWorkActionsSpecimen } from '../../preview/frames-supported-controls'
 import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
 import { Timeline, TimelineItem, type TimelineState } from '../ui/timeline'
@@ -193,6 +193,7 @@ import {
   ToolPane,
   ToolPaneBar,
   ToolPaneBody,
+  ToolPaneDocumentTab,
   ToolPaneHeader,
   ToolPaneMessage,
   ToolPaneNotice,
@@ -936,8 +937,16 @@ const KeyValueBoard = () => (
   </>
 )
 
+const DOCUMENT_TABS = [
+  { id: 'checkout', label: 'Checkout review' },
+  { id: 'report', label: 'Regression report' },
+  { id: 'notes', label: 'Release notes' },
+  { id: 'confirmation', label: 'Payment confirmation' },
+]
+
 const ToolPaneBoard = () => {
   const [filter, setFilter] = useState('')
+  const [document, setDocument] = useState(DOCUMENT_TABS[0]!.id)
   return (
     <>
       <div
@@ -968,6 +977,17 @@ const ToolPaneBoard = () => {
               <Text role="meta" className="hidden @[18rem]/browser:inline">Framed pages only — the desktop app runs a real browser</Text>
             </Bar>
           </ToolPane>
+        </Case>
+        <Case label="Document tabs">
+          <div className="flex w-full max-w-xs items-center gap-(--hd-space-0-5)">
+            <DocumentTabStrip tabs={DOCUMENT_TABS} value={document} onValueChange={setDocument} aria-label="Documents">
+              {DOCUMENT_TABS.map(({ id, label }) => <ToolPaneDocumentTab
+                key={id} role="tab" aria-selected={id === document} tabIndex={id === document ? 0 : -1}
+                data-active={id === document ? '' : undefined} onClick={() => setDocument(id)}>
+                <span className="truncate">{label}</span>
+              </ToolPaneDocumentTab>)}
+            </DocumentTabStrip>
+          </div>
         </Case>
         <Case label="Seat browser — slim address bar">
           <ToolPane variant="integrated" className="h-56 w-full" data-catalog-case="seat-browser-slim">
@@ -3648,8 +3668,13 @@ export function LeftColumnBoard() {
   top={<LeftColumnTop shown settings={false} back={false} forward={false} toggle={() => {}} goBack={() => {}} goForward={() => {}}
     search={<Button variant="ghost" size="icon-sm" aria-label="Search everything"><SearchIcon size={16} /></Button>}
     modeSwitch={{ value: mode, onChange: setMode, disabled: false, disabledTitle: "Editor mode opens a conversation's files" }} />}
-  head={mode === 'editor' ? <LeftColumnExplorerHead name="storefront" path="/work/storefront" filter="changed" changes={4} onFilter={() => {}} /> : null} body={<LeftColumnBody>
-  {mode === 'editor' && <><LeftColumnRow label="src" icon={<FolderIcon size={16} />} tree={{ depth: 0, expanded: true }} onClick={() => {}} /><LeftColumnRow label="checkout.ts" icon={<FileIcon size={16} />} tree={{ depth: 1 }} badge={<FileChangeChip status="modified" />} selected onClick={() => {}} /></>}
+  head={mode === 'editor' ? <LeftColumnExplorerHead name="storefront" path="/work/storefront" filter="changed" changes={3} onFilter={() => {}} /> : null} body={<LeftColumnBody>
+  {mode === 'editor' && <>
+    <LeftColumnRow label="src" icon={<FolderIcon size={16} />} tree={{ depth: 0, expanded: true }} onClick={() => {}} />
+    <LeftColumnRow label="checkout.ts" icon={<FileIcon size={16} />} tree={{ depth: 1 }} badge={<FileChangeChip status="modified" />} selected onClick={() => {}} />
+    <LeftColumnRow label="receipt.ts" icon={<FileIcon size={16} />} tree={{ depth: 1 }} badge={<FileChangeChip status="untracked" />} onClick={() => {}} />
+    <LeftColumnRow label="payment.ts" icon={<FileIcon size={16} />} tree={{ depth: 1 }} badge={<FileChangeChip status="conflicted" />} onClick={() => {}} />
+  </>}
   {mode === 'conversation' && <LeftColumnGroup label="Conversations" heading={false}><DisclosureDivider label="Page navigation" defaultOpen><LeftColumnRow label="Teams" icon={<TeamIcon size={16} />} onClick={() => {}} /></DisclosureDivider>
   <LeftColumnGroup label="Projects">
     <LeftColumnRow label="Release notes for checkout retry · 長い会話名" icon={<FolderIcon size={16} />}

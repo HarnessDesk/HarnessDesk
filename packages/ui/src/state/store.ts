@@ -313,6 +313,7 @@ import {
   sidebarPlacement,
   activate as activateIn,
   activeTerminal,
+  closeEmptyTerminalFrame,
   areaOfMount,
   dockViews,
   resizeDockSplit as resizeDockSplitIn,
@@ -7834,12 +7835,7 @@ export class AppStore {
     if (found) this.#release(found.view)
     let next = undockIn(mounted, id)
     if (found?.view.kind === 'browser') next = this.#withoutEmptyBrowserIntent(mounted, next, id)
-    const owner = mounted.toolOwners[id]
-    const intent = owner ? next.frameTools[owner] : undefined
-    if (found?.view.kind === 'terminal' && owner && intent?.tool === 'terminal'
-      && !dockViews(next.bottom).some(one => one.view.kind === 'terminal' && next.toolOwners[one.id] === owner)) {
-      next = { ...next, frameTools: { ...next.frameTools, [owner]: { ...intent, open: false, expanded: false } } }
-    }
+    if (found?.view.kind === 'terminal') next = closeEmptyTerminalFrame(next, mounted.toolOwners[id])
     this.#setWorkbench(next)
   }
 

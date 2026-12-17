@@ -13,7 +13,7 @@ import { toggleWorkRail as toggleWorkRailIn, togglePageRail as togglePageRailIn,
 import { browserView, drivenBrowserTab, findPane, show as showPane, type PaneView } from '../state/layout'
 import { BrowserTileRegistry, type BrowserTileMount } from '../lib/browser-tiles'
 import { addBrowserTab, patchBrowserTab, type BrowserView } from '../state/layout'
-import { replaceView, tuckTerminalOnResize, viewAt } from '../state/workbench'
+import { closeEmptyTerminalFrame, mountOfTerminal, replaceView, tuckTerminalOnResize, viewAt } from '../state/workbench'
 import { destinationOf, stepDestination, visitDestination } from '../state/destinations'
 import type { ReactNode } from 'react'
 
@@ -1616,6 +1616,11 @@ class PreviewStore {
     const entry = dockViews(next.bottom).find(one => one.view.kind === 'terminal' && !before.toolOwners[one.id])
     this.#workbench({ ...next, toolOwners: entry && subject ? { ...next.toolOwners, [entry.id]: subject } : next.toolOwners })
     this.chooseWorkTool('terminal')
+  }
+  closeTerminal(terminalId: string): void {
+    const before = this.#snapshot.workbench
+    const mount = mountOfTerminal(before, terminalId)
+    if (mount) this.#workbench(closeEmptyTerminalFrame(undock(before, mount), before.toolOwners[mount]))
   }
   closeTerminalDock(subject?: string): void {
     let workbench = this.#snapshot.workbench

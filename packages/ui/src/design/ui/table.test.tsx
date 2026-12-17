@@ -40,11 +40,15 @@ it('aligns numeric headers and cells together and supports a centred cell', () =
   expect(host.querySelector('[data-align="center"]')?.className).toContain('text-center')
 })
 
-it('declares compact density and bare rows, with panel tables compact by default', () => {
+it('declares compact density and bare rows, with panel and settings tables compact by default', () => {
   expect(element(renderToStaticMarkup(<Table density="compact" rows="bare" />), 'table').dataset['hdTable']).toBe('compact')
   expect(element(renderToStaticMarkup(<Table rows="bare" />), 'table').dataset['rows']).toBe('bare')
   expect(element(renderToStaticMarkup(<Table variant="panel" />), 'table').dataset['hdTable']).toBe('compact')
   expect(element(renderToStaticMarkup(<Table variant="panel" density="comfortable" />), 'table').dataset['hdTable']).toBe('comfortable')
+  const settings = renderToStaticMarkup(<Table variant="settings" />)
+  expect(element(settings, 'table').dataset['hdTable']).toBe('compact')
+  expect(element(settings, 'table').className).toContain('var(--hd-card-inset,var(--hd-table-edge))')
+  expect(element(settings, 'table-container').className).toContain('var(--hd-card-border-width,var(--hd-border-width))')
 })
 
 it('renders the native header by default and a separate log header as a div', () => {

@@ -17,6 +17,7 @@ import { Input } from '../ui/input'
 import { ChipLook, dotTone as dotToneClass, inkTint, inkTone, softTint, softTone, type Tint, type Tone } from '../ui/tone'
 import { GroupLabel } from '../ui/group-label'
 import { useInPageSection } from '../ui/section'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table'
 import { ChoiceRow, choiceListClass, dialogSectionStackClass, dialogStackClass, FieldsetLegend, stepRadio, useDialogForm } from './DialogForm'
 import styles from './Settings.module.css'
 import { switcherTrack, switcherItem } from '../ui/switcher'
@@ -32,6 +33,36 @@ import { switcherTrack, switcherItem } from '../ui/switcher'
 
 const cx = (...parts: readonly (string | false | undefined)[]): string =>
   parts.filter(Boolean).join(' ')
+
+interface ProcessResourceRow {
+  readonly id: string
+  readonly name: string
+  readonly reason?: string
+  readonly processes: string
+  readonly memory: string
+  readonly action: ReactNode
+}
+
+/** Keep numeric readings and actions aligned while explanations wrap under the runtime name. */
+export const ProcessResourcesTable = ({ rows }: { readonly rows: readonly ProcessResourceRow[] }) => (
+  <Table variant="settings" className="table-fixed min-w-80">
+    <TableHeader><TableRow>
+      <TableHead>Runtime</TableHead>
+      <TableHead numeric className="w-[21%] whitespace-normal">Processes</TableHead>
+      <TableHead numeric className="w-[23%] whitespace-normal">Resident memory</TableHead>
+      <TableHead align="end" className="w-24"><span className="sr-only">Actions</span></TableHead>
+    </TableRow></TableHeader>
+    <TableBody>{rows.map(({ id, name, reason, processes, memory, action }) => <TableRow key={id}>
+      <TableHead variant="row">
+        <Text role="row" className="block" truncate title={name}>{name}</Text>
+        {reason !== undefined && <Text role="meta" ink="secondary" className="block wrap-anywhere">{reason}</Text>}
+      </TableHead>
+      <TableCell numeric>{processes}</TableCell>
+      <TableCell numeric>{memory}</TableCell>
+      <TableCell align="end">{action}</TableCell>
+    </TableRow>)}</TableBody>
+  </Table>
+)
 
 /* --- readiness ----------------------------------------------------------- */
 

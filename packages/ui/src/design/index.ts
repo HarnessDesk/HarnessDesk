@@ -91,6 +91,7 @@ export {
   RowMark,
   RowValue,
   SubRows,
+  ProcessResourcesTable,
   Text,
   TextMark,
   type TextProps,

@@ -5,9 +5,9 @@
 }
 .board {
  container: teams-board / inline-size;
- display: flex;
+ display: flex; /* desk: empty columns take less space so active columns can grow */
  flex-wrap: wrap;
- align-items: flex-start;
+ align-items: start;
  gap: var(--hd-space-4);
  margin-top: var(--hd-space-1);
 }

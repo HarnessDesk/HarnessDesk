@@ -21,7 +21,7 @@ describe('mergeBackView', () => {
   })
 
   it('asks for a commit before a merge, and for an abort while one is underway', () => {
-    expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: expect.stringContaining('2 files not committed. To use this worktree in a new conversation') })
+    expect(mergeBackView({ ...STATE, uncommitted: ['a.ts', 'b.ts'] })).toMatchObject({ kind: 'uncommitted', detail: '2 files not committed.' })
     const resolved = mergeBackView({ ...STATE, merging: true })
     expect(resolved?.detail).toBe('Conflicts resolved, not committed')
     expect(mergeBackView({ ...STATE, merging: true, uncommitted: ['x.ts'] })?.detail).toBe('Conflicts resolved, 1 file not committed')

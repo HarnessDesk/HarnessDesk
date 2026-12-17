@@ -7,7 +7,7 @@
 }
 
 .search {
-  flex: none;
+  flex: none; /* desk: keep the search field at its natural height while the results scroll */
   min-width: 0;
 }
 
@@ -23,7 +23,7 @@
 }
 
 .controls > :first-child {
-  flex: 1 1 max-content;
+  flex: 1 1 max-content; /* desk: wrap the trailing action when the tabs need the full row */
   min-width: 0;
 }
 

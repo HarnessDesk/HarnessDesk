@@ -924,6 +924,14 @@ export const mountOfTerminal = (workbench: Workbench, terminalId: string): Mount
     (entry) => isTerminal(entry.view) && entry.view.terminalId === terminalId,
   )?.id ?? null
 
+/** After a shell closes, tuck its owner's terminal frame if it has no shells left. */
+export const closeEmptyTerminalFrame = (workbench: Workbench, owner: string | undefined): Workbench => {
+  if (!owner) return workbench
+  const intent = workbench.frameTools[owner]
+  if (intent?.tool !== 'terminal' || dockViews(workbench.bottom).some(entry => isTerminal(entry.view) && workbench.toolOwners[entry.id] === owner)) return workbench
+  return { ...workbench, frameTools: { ...workbench.frameTools, [owner]: { ...intent, open: false, expanded: false } } }
+}
+
 // -------------------------------------------------------------- inspectors
 
 /**

@@ -12,7 +12,7 @@ import { Ranked, tintsForRoster } from './usage/shared'
 import { planRows } from '../lib/plans-table'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-it.each(['windows', 'allowance', 'balance', 'metered', 'free'] as const)('keeps each brand tint across Add, roster, Loaded by and Usage (%s), independent of account tint and runtime id', async (kind) => {
+it.each(['windows', 'allowance', 'balance', 'metered', 'free'] as const)('keeps brand marks in Loaded by and brand tints across Add, roster and Usage (%s)', async (kind) => {
   const brands = ['codex', 'claudecode', 'cursor'] as const
   const infos = brands.map((brand, index) => ({ ...runtime(`installed-${index}`, `Runtime ${index}`), presentation: { name: `Runtime ${index}`, brand } }))
   const store = previewStore({ runtimes: infos, accountPrefs: Object.fromEntries(infos.map(info => [`${info.id}:oauth:dev@example.com`, { tint: 'rose' as const }])), accountsByRuntime: Object.fromEntries(infos.map(info => [info.id, { accounts: [{ kind: 'oauth', label: 'dev@example.com' }], signInMethods: [] }])) })
@@ -39,7 +39,9 @@ it.each(['windows', 'allowance', 'balance', 'metered', 'free'] as const)('keeps 
     const tints = (surface: string, selector: string) => [...host.querySelectorAll(`[data-surface="${surface}"] ${selector}`)].map(tile => tile.getAttribute('data-tint'))
     const add = tints('add', '[data-slot="icon-tile"]')
     expect(tints('roster', '[data-slot="icon-tile"]')).toEqual(add)
-    expect(tints('library', '[data-slot="avatar"]')).toEqual(add)
+    const readerMarks = [...host.querySelectorAll('[data-surface="library"] [data-slot="avatar-stack"] [role="img"]')]
+    expect(readerMarks.map(mark => mark.getAttribute('aria-label'))).toEqual(infos.map(info => info.presentation.name))
+    expect(readerMarks.map(mark => mark.querySelector('svg.brand')?.getAttribute('class'))).toEqual(brands.map(brand => `brand brand-${brand}`))
     expect(rows.map(row => row.shape)).toEqual(infos.map(() => kind))
     // Plan sorting is independent of the roster order; compare each named runtime.
     for (const [index, info] of infos.entries()) {
