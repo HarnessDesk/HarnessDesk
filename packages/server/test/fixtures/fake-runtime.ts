@@ -1012,6 +1012,14 @@ export class FakeSession implements AgentSession {
     return this.#activeTurn !== null
   }
 
+  /** Stream the final item before the shorter completion summary. */
+  answer(text: string): void {
+    if (!this.#activeTurn) throw new Error('No turn is running.')
+    this.host.emit({ type: 'item/completed', sessionId: this.id, turnId: this.#activeTurn,
+      item: { id: itemId(`a-${this.#turn}`), type: 'assistantMessage', text } })
+    this.finish(text)
+  }
+
   /** Completes the turn. Tests call this so timing is deterministic. */
   finish(answer = ''): void {
     if (!this.#activeTurn) return

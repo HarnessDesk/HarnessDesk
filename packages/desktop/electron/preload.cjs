@@ -178,6 +178,13 @@ contextBridge.exposeInMainWorld('harnessdesk', {
       ipcRenderer.send('harnessdesk:browser-focused', { request })
     }
   },
+  onBrowserViewport: (handler) => {
+    if (typeof handler !== 'function') return () => {}
+    const listener = (_event, request) => handler(request)
+    ipcRenderer.on('harnessdesk:browser-viewport', listener)
+    return () => ipcRenderer.removeListener('harnessdesk:browser-viewport', listener)
+  },
+  browserViewportReady: (reply) => ipcRenderer.send('harnessdesk:browser-viewport-ready', reply),
   onBrowserShow: (handler) => {
     if (typeof handler !== 'function') return () => {}
     const listener = (_event, request) =>

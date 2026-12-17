@@ -142,6 +142,7 @@ interface Pending<T> {
 }
 
 interface Conversation {
+  actions: AbortController
   /** Grants and refusals that end with the turn, by grant key. */
   readonly turn: Map<string, 'allow' | 'refuse'>
   /** Grants that last the conversation, by grant key. */
@@ -421,6 +422,7 @@ export class BrowserAccessGate {
     let pending = conversation.handoff
     if (!pending) {
       const controller = new AbortController()
+      this.#interruptActions(conversation, 'The person took over the browser.')
       const settled = {
         reason,
         controller,
@@ -517,7 +519,18 @@ export class BrowserAccessGate {
     if (conversation) this.#withdraw(conversation, STOPPED)
   }
 
+  /** Pending input belongs to the turn and ends when the browser changes hands. */
+  actionSignal(caller: BrowserCaller): AbortSignal {
+    return this.#conversation(caller).actions.signal
+  }
+
+  #interruptActions(conversation: Conversation, message: string): void {
+    conversation.actions.abort(new BrowserRefusal(message))
+    conversation.actions = new AbortController()
+  }
+
   #withdraw(conversation: Conversation, reason: symbol): void {
+    this.#interruptActions(conversation, reason === STOPPED ? 'The turn was stopped.' : 'The turn ended.')
     conversation.epoch++
     conversation.withdrawn = reason
     for (const pending of conversation.asking.values()) pending.controller.abort(reason)
@@ -547,7 +560,7 @@ export class BrowserAccessGate {
     const key = conversationKey(caller)
     let conversation = this.#conversations.get(key)
     if (!conversation) {
-      conversation = { turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null, epoch: 0, withdrawn: null }
+      conversation = { actions: new AbortController(), turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null, epoch: 0, withdrawn: null }
       this.#conversations.set(key, conversation)
     }
     return conversation

@@ -8,6 +8,9 @@ import type {
   TerminalSize,
   Unsubscribe,
 } from '@harnessdesk/protocol'
+import { profileBlocksListening } from './mapping/options.js'
+
+const FULL_ACCESS = ':danger-full-access'
 
 /**
  * How many exited processes stay addressable for output that arrives after
@@ -60,12 +63,17 @@ export class CodexProcesses implements RuntimeProcesses {
     private readonly permissionsOf: (session: SessionId) => string | undefined,
   ) {}
 
+  async blocksListening(session: SessionId): Promise<boolean> {
+    return profileBlocksListening(this.permissionsOf(session))
+  }
+
   async spawn(options: {
     readonly cwd: string
     readonly command: readonly string[]
     readonly tty: boolean
     readonly size?: TerminalSize
     readonly session?: SessionId
+    readonly outsideSandbox?: boolean
     readonly env?: Readonly<Record<string, string>>
   }): Promise<RuntimeProcess> {
     const processId = randomUUID()
@@ -73,7 +81,9 @@ export class CodexProcesses implements RuntimeProcesses {
     // Registered before the request: output can arrive before the spawn
     // request is even acknowledged, since the response only comes at exit.
     this.#running.set(processId, process)
-    const profile = options.session ? this.permissionsOf(options.session) : undefined
+    // Omitting the profile would mean the configured default, which is often
+    // a sandbox too; outside the sandbox is named explicitly.
+    const profile = options.outsideSandbox ? FULL_ACCESS : options.session ? this.permissionsOf(options.session) : undefined
     const exit = this.server.request(
       'command/exec',
       {

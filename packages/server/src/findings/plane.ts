@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
+  PlayDecision, PlayReport, PlayRun,
   CarryFindingsInput,
   DecideFindingInput,
   EvidenceRecord,
@@ -45,6 +46,7 @@ import { canonical, foldFindings, isResolved, liveBlockers } from './model.js'
 import { repairPacket } from './packet.js'
 import { boundPullRequest } from './publication.js'
 import type { Publications } from './publication.js'
+import { duplicate, foldPlay, type PlayEvent } from './play.js'
 import { admittedOf, advanceProgress, closeSeries, decideLoop, pendingOf, progressKeys, rejectedRepairs, roundLimit } from './rounds.js'
 
 /**
@@ -182,9 +184,10 @@ export interface FindingGoals {
 export interface FindingsPort {
   /** The one evidence store: read in append order, appended once synced. */
   readonly store: {
-    read(project: string, file: 'evidence'): Promise<StoreRead>
-    append(project: string, file: 'evidence', lines: readonly StoredLine[]): Promise<void>
+    read(project: string, file: 'evidence' | 'play'): Promise<StoreRead>
+    append(project: string, file: 'evidence' | 'play', lines: readonly StoredLine[]): Promise<void>
   }
+  addPlayCard?(goal: string, title: string, detail: string, finding: string): number
   readonly seats: {
     byId(id: string): SeatRecord | null
     latestKeptOf(runtime: string, sessionId: string): SeatRecord | null
@@ -448,6 +451,63 @@ export class FindingsPlane {
     this.#tails.set(project, tail)
     void tail.then(() => { if (this.#tails.get(project) === tail) this.#tails.delete(project) })
     return result
+  }
+
+  async #play(project: string, run: string, snapshot?: FindingRunSnapshot): Promise<PlayRun> {
+    const read = await this.#port.store.read(project, 'play')
+    if (read.skipped) throw new Error('Part of the play findings history is unreadable.')
+    return foldPlay(read.lines.flatMap(line => line.type === 'play' && line.record.run === run ? [line.record] : []), snapshot ?? {})
+  }
+
+  async playRun(run: string): Promise<PlayRun> {
+    const snapshot = this.#port.flows.run?.(run)
+    if (!snapshot) throw new Error('Unknown run.')
+    const project = await this.#port.projectOf(snapshot.goal)
+    return this.#serial(project, () => this.#play(project, run, snapshot))
+  }
+
+  async conversationPlay(key: string, turn?: string) {
+    const view = await this.#serial(key, () => this.#play(key, key))
+    return turn ? view.findings.filter(row => row.turn === turn) : view.findings
+  }
+
+  async raisePlay(project: string, run: string, input: Omit<PlayReport, 'kind' | 'id' | 'at'>, check?: () => void) {
+    return this.#serial(project, async () => {
+      const current = await this.#play(project, run)
+      check?.()
+      const report: PlayReport = { ...input, kind: 'play', id: 'finding-' + mintId(), at: this.#port.now() }
+      const record: PlayEvent = { id: report.id, run, report, parent: duplicate(current.findings, report)?.id }
+      await this.#port.store.append(project, 'play', [{ type: 'play', record }])
+      const snapshot = this.#port.flows.run?.(run)
+      if (snapshot) this.#port.changed?.(snapshot.goal)
+      return report
+    })
+  }
+
+  async decidePlay(input: PlayDecision): Promise<PlayRun> {
+    const { goal, run, state, finding, fault } = input
+    const snapshot = this.#port.flows.run?.(run)
+    if (!snapshot || snapshot.goal !== goal) throw new Error('Choose a run on this Team.')
+    const project = await this.#port.projectOf(goal)
+    return this.#serial(project, async () => {
+      const view = await this.#play(project, run, snapshot)
+      const refusal = this.#port.goalClosed?.(goal)
+      if (refusal) throw new Error(refusal)
+      const row = view.findings.find(one => state === 'split' ? one.alsoSeenBy.some(other => other.id === finding) : one.id === finding)
+      if (!row) throw new Error('Choose a current play report.')
+      if (fault !== undefined && (state !== 'real' || !Number.isSafeInteger(fault) || !view.faults[fault]))
+        throw new Error('Choose a planted fault for a real finding.')
+      let card: number | undefined
+      if (state === 'card') {
+        if (row.card) return view
+        if (row.verdict !== 'real' || !this.#port.addPlayCard) throw new Error('Only a real finding can become a card.')
+        card = this.#port.addPlayCard(goal, row.title, [row.where, row.steps, row.commit, row.id].filter(Boolean).join('\n'), row.id)
+      }
+      const record: PlayEvent = { id: mintId(), run, decision: input, card }
+      await this.#port.store.append(project, 'play', [{ type: 'play', record }])
+      this.#port.changed?.(goal)
+      return this.#play(project, run, snapshot)
+    })
   }
 
   async #ledger(project: string): Promise<Ledger> {
@@ -1249,7 +1309,8 @@ export class FindingsPlane {
       view, evidence: owned.flatMap((one) => one.evidence), series,
       extraRound: snapshot.findings?.extraRound ?? null, overrides: snapshot.findings?.overrides ?? [], heads,
     })).digest('hex')
-    return { ...view, stamp }
+    const play = await this.#serial(project, () => this.#play(project, run, snapshot))
+    return { ...view, stamp, ...(play.findings.length || play.faults.length ? { play } : {}) }
   }
 
   // ---------------------------------------------------------------- decide

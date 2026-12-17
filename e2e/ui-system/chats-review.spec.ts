@@ -84,3 +84,21 @@ for (const theme of ['light', 'dark'] as const) {
     await frame(page, `worktree-${theme}`)
   })
 }
+
+test('Test this commit starts a conversation with the resolved commit in its title', async ({ page }) => {
+  await open(page, 'light', 'repository')
+  // The control and its chip share the title; the control is the button.
+  await page.locator('button[title^="Starts in a fresh worktree"]').click()
+  await page.getByRole('menuitemradio', { name: 'Test this commit…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Test this commit' })
+  await dialog.getByRole('textbox').fill('candidate')
+  await dialog.getByRole('button', { name: 'Test', exact: true }).click()
+  await expect(page.locator('button[title^="Starts in a read-only checkout of candidate"]')).toBeVisible()
+  await frame(page, 'test-draft')
+  const composer = page.locator('[data-slot="composer-text"]').first()
+  await composer.fill('Check the app')
+  await composer.press('Enter')
+  const chip = page.locator('[data-topbar-title] [data-slot="chip"]', { hasText: 'Testing abcd1234' })
+  await expect(chip).toHaveAttribute('title', /abcd1234[a-f0-9]{32}.*First version/)
+  await frame(page, 'test-commit')
+})

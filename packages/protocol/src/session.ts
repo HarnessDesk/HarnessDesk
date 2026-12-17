@@ -128,6 +128,8 @@ export type SessionOptions = Partial<SessionSettings> & {
   readonly cwd: string
   /** Host-only ceiling request applied before a seat opens; never accepted from wire input. */
   readonly requestedCeiling?: CeilingLevel
+  /** Host-only. Let a read guard pass app runs to the normal permission checks. */
+  readonly testCheckout?: boolean
   /**
    * Host-only, and said at every open and reopen the host makes of a conversation: whether limits a person stored narrow it. `true`
    * means an adapter answers nothing on its own (no allow-without-asking, no read auto-allow), `false` that nothing narrows it,
@@ -560,6 +562,11 @@ export interface Turn {
   readonly plan?: readonly PlanStep[]
 }
 
+export interface TestCommit {
+  readonly hash: string
+  readonly subject: string
+}
+
 /**
  * A conversation. `turns` may be empty for history rows that have not been
  * loaded — check `itemsLoaded` before treating an empty transcript as genuinely empty.
@@ -567,6 +574,8 @@ export interface Turn {
 export interface Session {
   /** Last observed agent activity, present only while the host marks the turn quiet. */
   readonly quietSince?: number
+  /** Host-resolved once at creation, independent of subsequent Git status. */
+  readonly testCommit?: TestCommit
   /** On a host read, the current segments of a switched conversation. */
   readonly conversation?: ConversationLineage
   readonly id: SessionId
@@ -619,6 +628,7 @@ export interface SessionWorktree {
 
 /** The lightweight row shown in the sidebar; never carries a transcript. */
 export interface SessionSummary {
+  readonly simulator?: { readonly managed: boolean; readonly name: string; readonly udid: string; readonly count: number }
   readonly fromPhone?: true
   /** Host-owned routing for a chat that has switched agents. */
   readonly conversation?: ConversationLineage

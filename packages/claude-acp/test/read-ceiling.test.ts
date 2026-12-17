@@ -156,3 +156,19 @@ test('the read ceiling survives a load and resume through persisted controls', (
   assert.equal(resumed.claudeCode.options['permissionMode'], 'default')
   assert.ok(resumed.claudeCode.options['hooks'])
 })
+
+test('only a test checkout can exercise the app under the read guard, with normal shell approval', async () => {
+  const meta = { harnessdesk: { ceiling: 'read', testCheckout: true } }
+  const spawn = withOptions(meta, optionsIn(meta), new AbortController()) as {
+    claudeCode: { options: { hooks: { PreToolUse: { hooks: ((input: unknown) => Promise<any>)[] }[] } } }
+  }
+  const check = spawn.claudeCode.options.hooks.PreToolUse[0]!.hooks[0]!
+  for (const name of ['Bash', 'mcp__harnessdesk__server_start', 'mcp__harnessdesk__server_stop', 'mcp__harnessdesk__browser_click']) {
+    const input = { tool_name: name, tool_input: { command: 'npm test' } }
+    assert.equal(denied(name, input.tool_input)?.permissionDecision, 'deny')
+    assert.equal((await check(input)).hookSpecificOutput?.permissionDecision, undefined, name)
+  }
+  for (const name of ['Write', 'Edit', 'mcp__harnessdesk__git_push', 'mcp__harnessdesk__commit_work']) {
+    assert.equal((await check({ tool_name: name, tool_input: {} })).hookSpecificOutput?.permissionDecision, 'deny')
+  }
+})

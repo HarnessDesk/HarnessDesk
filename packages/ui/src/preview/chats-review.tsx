@@ -51,17 +51,19 @@ store.transport.request = (async (method: HostMethodName, params: unknown) => {
   if (method === 'git/status') return (params as { root: string }).root === project.path
     ? { root: project.path, branch: 'main', headSha: 'abcd1234', files: [], ahead: 0, behind: 0 } : null
   if (method === 'session/create') {
-    const { options } = params as { options: { cwd?: string } }
+    const { options, mode, commit } = params as { options: { cwd?: string }; mode?: 'test'; commit?: string }
+    const testing = mode === 'test' && (commit === 'candidate' || commit === 'HEAD')
     const id = sessionId(`chat-${state.sessions.length + 1}`)
     const session: Session = {
-      runtime: info.id, id, cwd: options.cwd ?? `${root}/2026-10-16-${id}`,
+      ...(testing ? { testCommit: { hash: 'abcd1234' + 'e'.repeat(32), subject: 'First version' } } : {}),
+      runtime: info.id, id, cwd: testing ? '/demo/worktrees/test-candidate' : options.cwd ?? `${root}/2026-10-16-${id}`,
       title: 'Plan a weekend project', status: { type: 'idle' }, createdAt: 1, updatedAt: 2,
       itemsLoaded: true, turns: [{ id: turnId('turn'), status: 'completed', items: [
         { id: itemId('question'), type: 'userMessage', content: [{ type: 'text', text: 'Plan a weekend project' }] },
         { id: itemId('answer'), type: 'assistantMessage', text: 'Start with a small prototype, then check the result.' },
       ] }],
     }
-    state.preferences.chatsFolderRoots = [...(state.preferences.chatsFolderRoots as string[]), session.cwd]
+    if (!testing) state.preferences.chatsFolderRoots = [...(state.preferences.chatsFolderRoots as string[]), session.cwd]
     state.sessions.push(session)
     save()
     return session

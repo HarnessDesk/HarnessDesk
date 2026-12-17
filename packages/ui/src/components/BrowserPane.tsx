@@ -2,6 +2,7 @@ import { ConversationServers } from './ConversationServers'
 import { BrowserRunCommand } from './ProjectCommands'
 import { conversationFolder, terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { browserProfileKey } from '../lib/browser-tiles'
+import { afterPaint } from '../lib/after-paint'
 import {
   useCallback,
   useContext,
@@ -19,10 +20,12 @@ import {
   BROWSER_RETURNED,
   browserProfileSession,
   currentTurn,
+  readBrowserPageSize,
   sessionBrowserProfile,
   sessionKey as makeSessionKey,
   splitSessionKey,
   type Approval,
+  type BrowserPageSize,
   type RuntimeInfo,
   type SessionKey,
 } from '@harnessdesk/protocol'
@@ -33,6 +36,7 @@ import {
   ANNOTATION_LABEL,
   annotationChipName,
   annotateCall,
+  annotateTheme,
   annotationContext,
   annotationSummary,
   readAnnotations,
@@ -297,7 +301,17 @@ const DEVICE_ICONS: Record<BrowserDevice, typeof GlobeIcon> = {
  * whole element is scaled by the compositor rather than reflowed. Hit
  * testing goes through a transform, so the person's clicks still land.
  */
-const useStageScale = (size: { width: number; height: number } | null) => {
+const stageFit = (box: BrowserPageSize, size: BrowserPageSize): number =>
+  Math.min(1, box.width / size.width, box.height / size.height)
+
+const viewportAtZoom = (size: BrowserPageSize, zoom: number): BrowserPageSize => {
+  const factor = 1.2 ** zoom
+  return { width: Math.round(size.width / factor), height: Math.round(size.height / factor) }
+}
+
+const tabZoomKey = (id: string, custom: boolean): string => `${custom ? 'custom' : 'preset'}:${id}`
+
+const useStageScale = (size: BrowserPageSize | null) => {
   const stage = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
   useLayoutEffect(() => {
@@ -309,7 +323,7 @@ const useStageScale = (size: { width: number; height: number } | null) => {
     const measure = (): void => {
       const box = node.getBoundingClientRect()
       if (box.width < 1 || box.height < 1) return
-      setScale(Math.min(1, box.width / size.width, box.height / size.height))
+      setScale(stageFit(box, size))
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -403,7 +417,8 @@ const BrowserTabPage = ({
   // fired; until then only its `src` attribute may be touched.
   const ready = useRef(false)
   const spec = browserDevice(tab.device)
-  const { stage, scale } = useStageScale(spec.size)
+  const size = tab.pageSize ?? spec.size
+  const { stage, scale } = useStageScale(size)
   const deviceAt = useRef(spec.id)
   deviceAt.current = spec.id
   useEffect(() => () => { presetScroll.delete(tab.id) }, [presetScroll, tab.id])
@@ -634,10 +649,10 @@ const BrowserTabPage = ({
   }, [element, inline, zoom])
 
 
-  const framed = spec.size
+  const framed = size
     ? {
-        width: spec.size.width,
-        height: spec.size.height,
+        width: size.width,
+        height: size.height,
         transform: scale < 1 ? `scale(${scale})` : undefined,
       }
     : undefined
@@ -652,7 +667,7 @@ const BrowserTabPage = ({
       {...(active ? { 'data-active': '' } : {})}
       {...(driven && !active ? { 'data-driven': '' } : {})}
     >
-      <ToolPaneStage ref={stage} framed={Boolean(spec.size)}>
+      <ToolPaneStage ref={stage} framed={Boolean(size)}>
         {inline
           ? (
               <ToolPaneGuest
@@ -671,13 +686,13 @@ const BrowserTabPage = ({
                 */
                 allowpopups="true"
                 {...(spec.userAgent ? { useragent: spec.userAgent } : {})}
-                framed={Boolean(spec.size)}
+                framed={Boolean(size)}
                 style={framed}
               />
             )
           : tab.url !== BLANK && (
               <ToolPaneGuest
-                framed={Boolean(spec.size)}
+                framed={Boolean(size)}
                 style={framed}
                 src={tab.url}
                 sandbox="allow-scripts allow-forms allow-same-origin"
@@ -1022,7 +1037,8 @@ const BrowserPaneContent = () => {
 
   const tab = view ? activeBrowserTab(view) : null
   const spec = browserDevice(tab?.device)
-  const DeviceGlyph = DEVICE_ICONS[spec.id]
+  const customSize = tab?.pageSize
+  const DeviceGlyph = DEVICE_ICONS[customSize ? 'responsive' : spec.id]
 
   const [address, setAddress] = useState(tab?.url ?? BLANK)
   const [typing, setTyping] = useState(false)
@@ -1065,6 +1081,14 @@ const BrowserPaneContent = () => {
    */
   const [zoom, setZoom] = useState<Record<string, number>>({})
   const zoomRef = useRef<Record<string, number>>({})
+  const activeZoom = tab ? zoom[tabZoomKey(tab.id, Boolean(customSize))] ?? 0 : 0
+  const customViewport = customSize && viewportAtZoom(customSize, activeZoom)
+  const customSizeLabel = customViewport ? `${customViewport.width} × ${customViewport.height}` : null
+  const setTabZoom = useCallback((key: string, level: number) => {
+    if ((zoomRef.current[key] ?? 0) === level) return
+    zoomRef.current = { ...zoomRef.current, [key]: level }
+    setZoom(zoomRef.current)
+  }, [])
   const [previewFit, setPreviewFit] = useState({ tab: '', percent: 100 })
   const onScale = useCallback((tabId: string, scale: number) => {
     const percent = Math.round(scale * 100)
@@ -1239,14 +1263,13 @@ const BrowserPaneContent = () => {
   /** ⌘+, ⌘− and ⌘0, applied to the tab you are looking at. */
   const changeZoom = useCallback(
     (to: 'in' | 'out' | 'reset') => {
-      if (!view) return
-      const current = zoomRef.current[view.active] ?? 0
+      if (!tab) return
+      const key = tabZoomKey(tab.id, Boolean(tab.pageSize))
+      const current = zoomRef.current[key] ?? 0
       const next = to === 'reset' ? 0 : stepZoom(current, to === 'in' ? 1 : -1)
-      if (next === current) return
-      zoomRef.current = { ...zoomRef.current, [view.active]: next }
-      setZoom(zoomRef.current)
+      setTabZoom(key, next)
     },
-    [view],
+    [setTabZoom, tab],
   )
 
   // The native View menu receives zoom shortcuts when focus is inside the guest.
@@ -1261,6 +1284,42 @@ const BrowserPaneContent = () => {
   // webview attaches — it is named again, so `browser_open` and everything
   // after it land on the page wearing the mark.
   const driven = view?.driven ?? null
+  useLayoutEffect(() => {
+    if (!inline || !paneId || !view || !driven) return
+    const bridge = desktop()
+    return bridge?.onBrowserViewport?.(({ request, profile: target, webContentsId, width, height, reset, expiresAt }) => {
+      if (Date.now() >= expiresAt || target !== profile || guests.current.get(driven) !== webContentsId) return
+      const entry = elements.current.get(driven)
+      const deviceTab = view.tabs.find(tab => tab.id === driven)
+      const stage = entry?.element.parentElement?.getBoundingClientRect()
+      if (!entry?.ready() || safely(() => entry.element.getWebContentsId()) !== webContentsId || !deviceTab) return
+      const reply = { request, webContentsId }
+      if (!stage || stage.width < 1 || stage.height < 1) {
+        bridge.browserViewportReady?.({ ...reply, error: 'The browser pane has no room to measure this tab.' })
+        return
+      }
+
+      const preset = browserDevice(deviceTab.device).size
+      const sizing = width !== undefined || height !== undefined
+      const next = reset ? undefined : sizing ? readBrowserPageSize({ width, height }) : deviceTab.pageSize
+      if (!reset && sizing && !next) {
+        bridge.browserViewportReady?.({ ...reply, error: 'Both dimensions must be within the custom size range.' })
+        return
+      }
+      // Exact dimensions are possible at actual size. The person can zoom
+      // the custom page afterwards, and the preset keeps its own zoom.
+      if (sizing && next) setTabZoom(tabZoomKey(driven, true), 0)
+      if (reset || sizing) store.setBrowserPageSize(paneId, driven, next ?? null)
+      const box = next ?? preset
+      const level = zoomRef.current[tabZoomKey(driven, Boolean(next))] ?? 0
+      // Store subscribers wake on the next frame. Let the new box and zoom
+      // commit before the shell starts comparing the page against them.
+      afterPaint(() => {
+        if (Date.now() >= expiresAt) return
+        bridge.browserViewportReady?.({ ...reply, ...viewportAtZoom(box ?? stage, level), scale: box ? stageFit(stage, box) : 1 })
+      })
+    })
+  }, [driven, inline, paneId, profile, setTabZoom, store, view])
   // Deliberately every render: the id arrives from a webview event rather
   // than from a prop, so there is nothing to depend on. `reported` keeps it
   // to one call per guest.
@@ -1444,6 +1503,7 @@ const BrowserPaneContent = () => {
     const entry = elements.current.get(annotatedTab)
     let alive = true
     let told: number | null = null
+    let toldTheme: string | null = null
     const tick = async (): Promise<void> => {
       if (!entry?.ready()) return
       try {
@@ -1454,6 +1514,14 @@ const BrowserPaneContent = () => {
           await inOverlayWorld(entry.element, ANNOTATE_SOURCE)
           await inOverlayWorld(entry.element, annotateCall('setMode', annotateMode.current))
           told = null
+          toldTheme = null
+        }
+        // The card and the marks are drawn in the app's own colours, so a
+        // theme or accent change reaches them on the next tick.
+        const theme = annotateTheme()
+        if (theme !== toldTheme) {
+          await inOverlayWorld(entry.element, annotateCall('setTheme', theme))
+          toldTheme = theme
         }
         // A page fitted smaller than its size (a device preset) is scaled
         // whole; the overlay keeps its field at the interface's size.
@@ -1699,7 +1767,8 @@ const BrowserPaneContent = () => {
   const selectPreset = async (device: BrowserDevice): Promise<void> => {
     const request = ++presetRequest.current
     const current = elements.current.get(tab.id)
-    if (device === spec.id) return
+    // The chosen preset again still leaves a custom page size.
+    if (device === spec.id) { if (tab.pageSize) store.setBrowserDevice(paneId, tab.id, device); return }
     presetScroll.current.delete(tab.id)
     if (current?.ready() && browserDevice(device).userAgent !== spec.userAgent) {
       const { element } = current
@@ -1878,11 +1947,11 @@ const BrowserPaneContent = () => {
               />
               <MenuItem
                 label="Actual size"
-                value={`${zoomPercent(zoom[view.active] ?? 0)}%`}
-                disabled={(zoom[view.active] ?? 0) === 0 ? 'Page zoom is already 100%.' : false}
+                value={`${zoomPercent(activeZoom)}%`}
+                disabled={activeZoom === 0 ? 'Page zoom is already 100%.' : false}
                 onSelect={() => changeZoom('reset')}
               />
-              {spec.size && previewFit.tab === tab.id && previewFit.percent < 100 && (
+              {(customSize || spec.size) && previewFit.tab === tab.id && previewFit.percent < 100 && (
                 <MenuNote>{`Device preview fits at ${previewFit.percent}%.`}</MenuNote>
               )}
               <MenuSeparator />
@@ -1979,24 +2048,25 @@ const BrowserPaneContent = () => {
         {busy && <Spinner size="sm" tone="brand" aria-label="Loading" />}
         {/* Chrome shows the level in the omnibox while a page is not at
             100%, and offers the way back in one click. So does this. */}
-        {(zoom[view.active] ?? 0) !== 0 && (
+        {activeZoom !== 0 && (
           <Button
             type="button"
             variant="quiet" size="content" className={styles.zoomLevel}
             onClick={() => changeZoom('reset')}
             title="Back to actual size"
           >
-            {zoomPercent(zoom[view.active] ?? 0)}%
+            {zoomPercent(activeZoom)}%
           </Button>
         )}
         <Popover
           label={<DeviceGlyph size={14} />}
-          title={`Size: ${spec.label}`}
+          title={`Size: ${customSizeLabel ?? spec.label}`}
           tightTrigger triggerVariant={{ variant: 'ghost', size: 'icon-xs' }}
           align="right"
          icons="none">
           {(close) => (
             <Menu close={close}>
+              {customSizeLabel && <MenuNote>{`Custom size ${customSizeLabel}`}</MenuNote>}
               {BROWSER_DEVICES.map((entry) => {
                 const Glyph = DEVICE_ICONS[entry.id]
                 return (
@@ -2005,7 +2075,7 @@ const BrowserPaneContent = () => {
                     icon={<Glyph size={14} />}
                     label={entry.label}
                     value={entry.size ? `${entry.size.width} × ${entry.size.height}` : undefined}
-                    selected={entry.id === spec.id}
+                    selected={!customSize && entry.id === spec.id}
                     onSelect={() => void selectPreset(entry.id)}
                   />
                 )
@@ -2207,7 +2277,7 @@ const BrowserPaneContent = () => {
             onIcon={onIcon}
             onFound={onFound}
             onPageMenu={onPageMenu}
-            zoom={zoom[entry.id] ?? 0}
+            zoom={zoom[tabZoomKey(entry.id, Boolean(entry.pageSize))] ?? 0}
             onScale={onScale}
             register={register}
             presetScroll={presetScroll.current}

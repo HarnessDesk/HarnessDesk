@@ -1,3 +1,4 @@
+import { briefMethods } from './briefs.js'
 import { computerMethods } from './computer.js'
 import { simulatorMethods } from './simulator.js'
 import { harnessDeskAccountMethods } from './account.js'
@@ -83,6 +84,7 @@ export const hostMethods: HostMethodTable = {
   ...insightMethods,
   ...libraryMethods,
   ...laneMethods,
+  ...briefMethods,
   ...sessionMethods,
   ...historyMethods,
   ...storageMethods,
@@ -130,6 +132,7 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   insightMethods,
   libraryMethods,
   laneMethods,
+  briefMethods,
   sessionMethods,
   historyMethods,
   storageMethods,

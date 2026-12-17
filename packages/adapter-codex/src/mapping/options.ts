@@ -306,6 +306,9 @@ const sandboxKey = (policy: CodexProtocol.v2.SandboxPolicy): string => {
   return JSON.stringify(Object.keys(fields).sort().map((key) => [key, fields[key]]))
 }
 
+export const profileBlocksListening = (profile: string | undefined): boolean =>
+  profile === ':read-only' || profile === ':workspace'
+
 export const CODEX_CEILINGS = {
   read: {
     settings: [
@@ -322,6 +325,17 @@ export const CODEX_CEILINGS = {
     how: 'Workspace sandbox: it changes files here, but cannot commit, reach the network or listen on a port; anything past it asks you',
   },
 } as const satisfies Partial<Record<CeilingLevel, CeilingControl>>
+
+export const BRIEF_MODES = {
+  write: {
+    how: 'Workspace edits with approvals',
+    settings: [...CODEX_CEILINGS.edit.settings, { option: 'approvals', value: 'on-request' }],
+  },
+  full: {
+    how: 'Full access without approvals',
+    settings: [{ option: 'permissions', value: ':danger-full-access' }, { option: 'approvals', value: 'never' }],
+  },
+} as const satisfies Record<'write' | 'full', CeilingControl>
 
 /** How Codex holds a write list: told as the thread's folders, the person as reviewer, read back from its sandbox. */
 export const CODEX_GRANT_CONTROLS = {

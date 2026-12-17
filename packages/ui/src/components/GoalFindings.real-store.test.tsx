@@ -402,3 +402,33 @@ it('a page-two finding keeps its origin run when finding/changed reloads page on
     reason: 'checked the fix myself',
   })
 })
+
+it('shows play reports, evidence, confidence, tested commit and tester trust on the run', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+    if (method === 'finding/list') return findingsPage()
+    if (method === 'finding/picture') return { name: 'Lobby', url: 'data:image/png;base64,AAAA' }
+    if (method === 'finding/run') return runView({ play: {
+      findings: [{ id: 'f1', tester: 'Scout', title: 'Stuck in lobby', where: '/lobby', steps: 'Tap Start', commit: A,
+        confidence: 'unsure', consoleErrors: ['Start failed'], pictures: ['pic'], alsoSeenBy: [] }],
+      faults: ['Start jammed'], trust: [{ tester: 'Scout', found: 1, falseReports: 0, sure: 0, unsure: 1, firstMs: 4000 }],
+    } } as never)
+    throw new Error(method)
+  }) as never)
+  notify(store, { method: 'goal/changed', params: { view: goalView() } })
+  notify(store, { method: 'flow/execution-changed', params: { execution: { id: 'run-1', goal: 'g1', findings: {} } as never } })
+  act(() => root.render(<FindingsFrame store={store} />))
+  await buttonSaying('finding-1')
+  expect(container.textContent).toContain('Stuck in lobby')
+  expect(container.textContent).toMatch(/unsure/i)
+  expect(container.textContent).toContain(A.slice(0, 8))
+  expect(container.textContent).toContain('Start failed')
+  expect(container.querySelector('table')?.textContent).toContain('Scout')
+  await eventually(() => expect(container.querySelector('img[alt="Lobby"]')).toBeTruthy())
+  const body = container.querySelector('[aria-label="Play finding"] [data-slot="row-body"]')
+  expect(body?.textContent).toContain('Tap Start')
+  expect(body?.querySelector('[data-slot="alert-description"]')?.textContent).toContain('Start failed')
+  const preview = body?.querySelector('[data-slot="attachment-viewport"]')
+  expect(preview?.querySelector('img[alt="Lobby"]')).toBeTruthy()
+  expect(preview?.nextElementSibling?.textContent).toContain('Show in Finder')
+})

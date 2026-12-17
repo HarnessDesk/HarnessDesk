@@ -1,3 +1,4 @@
+import { validPlay, type PlayEvent } from '../findings/play.js'
 import { randomUUID } from 'node:crypto'
 import { sameCanonicalPath } from '../path-identity.js'
 import { isNativeServerName } from '@harnessdesk/protocol'
@@ -21,7 +22,7 @@ import type {
  *
  * The evidence store is append-only NDJSON, and every reader of it — the store
  * reading its own files, a backup being restored — goes through `lineOf`, with
- * where the line is being read: which of a project's two files, and whose.
+ * where the line is being read: which of a project's files, and whose.
  * One rule, used everywhere: a restore that admitted a line the store would
  * then skip, or the other way round, is two desks that disagree about what was
  * observed. So the rule is contextual — a Seat line read from the facts file,
@@ -38,8 +39,8 @@ import type {
 /** The only version of a line this build writes and reads. */
 export const LINE_VERSION = 1
 
-/** A project's two files: every Seat's opening and closing, and every fact. */
-export type StoreFile = 'seats' | 'evidence'
+/** Play reports stay local and outside the review publication and backup readers. */
+export type StoreFile = 'seats' | 'evidence' | 'play'
 
 /** Where a line is being read: which file, of which project. */
 export interface LineWhere {
@@ -134,6 +135,7 @@ export interface SeatConsult {
 
 /** One line of a store, as this build reads it. */
 export type StoredLine =
+  | { readonly type: 'play'; readonly record: PlayEvent }
   | { readonly type: 'seat'; readonly record: SeatOpening }
   | { readonly type: 'seat-closed'; readonly closing: SeatClosing }
   | { readonly type: 'seat-consult'; readonly consult: SeatConsult }
@@ -495,6 +497,8 @@ export const cardHintOf = (value: unknown): CardHint | null => {
 export const lineOf = (value: unknown, where: LineWhere): StoredLine | null => {
   if (!isRecord(value) || value['v'] !== LINE_VERSION) return null
   switch (value['type']) {
+    case 'play':
+      return where.file === 'play' && validPlay(value['record']) ? { type: 'play', record: value['record'] } : null
     case 'seat': {
       if (where.file !== 'seats') return null
       const record = seatOpeningOf(value['record'])

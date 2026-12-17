@@ -3,7 +3,7 @@ for (const theme of ['light', 'dark']) test(`conversation servers open in the ow
   await page.goto(`/preview.html?frame-wall=conversation&frame-servers=1&theme=${theme}`)
   const url = page.getByRole('button', { name: 'http://localhost:5733/', exact: true })
   await expect(url.first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Stop pnpm dev', exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop storefront', exact: true }).first()).toBeVisible()
   await page.screenshot({ path: `output/conversation-servers/details-${theme}.png` })
   await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Browser', exact: true }).click()
   await expect(page.getByText('Nothing open yet', { exact: true })).toBeVisible()

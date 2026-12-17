@@ -16,20 +16,21 @@ const fixture = (png = PNG, getDefaultDevice?: () => string | null) => {
   return { service, calls }
 }
 
-test('refuses ambiguous booted devices', async () => {
+test('unnamed actions require an active reservation scope', async () => {
   const { service } = fixture()
-  await assert.rejects(service.booted(), /more than one.*A.*B/i)
+  await assert.rejects(service.booted(), /conversation/i)
   await assert.rejects(service.booted('missing'), /missing.*not booted/i)
 })
 
-test('uses the saved simulator for unnamed actions and never falls back to another device', async () => {
-  let preferred = 'b'
-  const { service, calls } = fixture(PNG, () => preferred)
-  assert.equal((await service.frame()).udid, 'B')
+test('without a conversation even a configured or sole booted device is never adopted', async () => {
+  const { service, calls } = fixture(PNG, () => 'b')
+  await assert.rejects(service.frame(), /conversation/i)
   assert.equal((await service.frame('a')).udid, 'A')
-  preferred = 'offline'
-  await assert.rejects(service.frame(), /default simulator.*not booted/i)
-  assert.deepEqual(calls.filter(call => call[2] === 'io' && call[4] === 'screenshot').map(call => call[3]), ['B', 'A'])
+  assert.deepEqual(calls.filter(call => call[2] === 'io' && call[4] === 'screenshot').map(call => call[3]), ['A'])
+  const single = iosService({ run: async () => ({
+    stdout: JSON.stringify({ devices: { iOS: [{ udid: 'A', name: 'iPhone', state: 'Booted' }] } }), stderr: '',
+  }) })
+  await assert.rejects(single.booted(), /conversation/i)
 })
 
 test('explicit target is used by action and screenshot', async () => {
@@ -127,5 +128,5 @@ test('headless tap uses its explicit target with multiple simulators booted', as
   }, input: { request: async (udid) => { tapped = udid; return {} } } })
   await service.tap(0, 0, 'B')
   assert.equal(tapped, 'B')
-  await assert.rejects(service.tap(0, 0), /more than one.*booted/i)
+  await assert.rejects(service.tap(0, 0), /conversation/i)
 })

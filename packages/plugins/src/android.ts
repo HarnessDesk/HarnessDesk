@@ -1,3 +1,6 @@
+import { phoneInput } from './phone-input.js'
+import type { AndroidAction } from '@harnessdesk/cordis-host'
+import { saveAs, savePictures } from './pictures.js'
 import type { HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
 
 /**
@@ -35,13 +38,13 @@ export const androidPlugin: HarnessPlugin = {
   },
   plugin: {
     name: 'android',
-    inject: ['tools', 'android'],
+    inject: ['tools', 'android', 'pictures'],
     apply(ctx: HarnessContext) {
       const look = async (note: string, serial: string | undefined) => {
-        const shot = await ctx.android.screenshot(serial)
+        const shot = await ctx.android.frame(serial)
         return [
-          { type: 'text' as const, text: note || 'Screen' },
-          { type: 'image' as const, url: shot, mimeType: 'image/png' },
+          { type: 'text' as const, text: `${note || 'Screen'} · ${shot.width} × ${shot.height} pixels · ${shot.frameId}` },
+          { type: 'image' as const, url: shot.url, mimeType: 'image/png' },
         ]
       }
 
@@ -93,8 +96,8 @@ export const androidPlugin: HarnessPlugin = {
         name: 'android_screenshot',
         title: 'Screenshot the Android device',
         description: 'Screenshot the device. Tap coordinates use these exact pixels.',
-        inputSchema: { type: 'object', properties: { serial: SERIAL } },
-        execute: (args: { serial?: string }) => look('', serialOf(args)),
+        inputSchema: { type: 'object', properties: { serial: SERIAL, saveAs } },
+        execute: async (args: { serial?: string; saveAs?: string }, scope) => savePictures(ctx, scope, args.saveAs, await look('', serialOf(args))),
       })
 
       ctx.tools.register({
@@ -149,6 +152,60 @@ export const androidPlugin: HarnessPlugin = {
           return look('Typed', serialOf(args))
         },
       })
+
+      const { defs, gestures } = phoneInput({ serial: SERIAL })
+      for (const input of gestures) ctx.tools.register({
+        name: 'android_' + input.name, title: input.title,
+        description: input.title + '. Use original screenshot pixels. Returns a fresh frame.' +
+          (input.kind === 'drag' ? ' Repeat the start point with a later tMs to hold before moving.' : ''),
+        inputSchema: { type: 'object', $defs: defs, properties: { ...input.properties, saveAs }, required: [...input.required], additionalProperties: false },
+        execute: async (args: Record<string, unknown>, scope) => {
+          const { serial, saveAs: name, ...values } = args
+          const action = { ...('defaults' in input ? input.defaults : {}), ...values, kind: input.kind } as AndroidAction
+          const frame = await ctx.android.interact(action, serialOf({ serial }))
+          return savePictures(ctx, scope, name as string | undefined, [
+            { type: 'text', text: `${frame.width} × ${frame.height} pixels · ${frame.frameId}` },
+            { type: 'image', url: frame.url, mimeType: 'image/png' },
+          ])
+        },
+      })
+      ctx.tools.register({
+        name: 'android_open_url', title: 'Open a URL on Android', description: 'Open a web URL or deep link and return the screen.',
+        inputSchema: { type: 'object', properties: { serial: SERIAL, url: { type: 'string' }, saveAs }, required: ['url'], additionalProperties: false },
+        execute: async (args: { serial?: string; url: string; saveAs?: string }, scope) => {
+          const serial = serialOf(args)
+          await ctx.android.openUrl(args.url, serial)
+          return savePictures(ctx, scope, args.saveAs, await look('Opened link', serial))
+        },
+      })
+      ctx.tools.register({
+        name: 'android_terminate', title: 'Stop an Android app', description: 'Force-stop an app by package name.',
+        inputSchema: { type: 'object', properties: { serial: SERIAL, bundleId: { type: 'string', description: 'Android package name.' } }, required: ['bundleId'], additionalProperties: false },
+        execute: async (args: { serial?: string; bundleId: string }) => {
+          await ctx.android.terminate(args.bundleId, serialOf(args))
+          return `Terminated ${args.bundleId}.`
+        },
+      })
+      for (const setting of ['appearance', 'font_scale'] as const) {
+        const mode = setting === 'appearance'
+        const label = mode ? 'appearance' : 'font scale'
+        ctx.tools.register({
+          name: 'android_get_' + setting, title: 'Read Android ' + label, description: 'Read the current Android ' + label + '.',
+          inputSchema: { type: 'object', properties: { serial: SERIAL }, additionalProperties: false },
+          execute: async (args: { serial?: string }) => mode ? ctx.android.getAppearance(serialOf(args)) : String(await ctx.android.getFontScale(serialOf(args))),
+        })
+        ctx.tools.register({
+          name: 'android_set_' + setting, title: 'Set Android ' + label, description: 'Set Android ' + label + ' and check the result.',
+          inputSchema: { type: 'object', properties: { serial: SERIAL, ...(mode
+            ? { appearance: { type: 'string', enum: ['light', 'dark'] } }
+            : { scale: { type: 'number', minimum: 0.5, maximum: 2 } }) }, required: [mode ? 'appearance' : 'scale'], additionalProperties: false },
+          execute: async (args: { serial?: string; appearance: 'light' | 'dark'; scale: number }) => {
+            const requested = mode ? args.appearance : args.scale
+            const observed = mode ? await ctx.android.setAppearance(args.appearance, serialOf(args)) : await ctx.android.setFontScale(args.scale, serialOf(args))
+            return { requested, observed, applied: requested === observed }
+          },
+        })
+      }
 
       ctx.tools.register({
         name: 'android_logcat',

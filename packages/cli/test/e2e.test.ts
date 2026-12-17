@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { itemId, sessionId, runtimeId, CLIENT_METHODS, type HostResult, type FlowExecution, type FlowPreview, type GoalView } from '@harnessdesk/protocol'
+import { approvalId, itemId, sessionId, runtimeId, CLIENT_METHODS, type HostResult, type FlowExecution, type FlowPreview, type GoalView } from '@harnessdesk/protocol'
 const { openClientDoor } = await import(new URL('../../../server/dist/src/client-door.js', import.meta.url).href) as typeof import('../../server/src/client-door.js')
 const { silent, start, stop } = await import(new URL('../../../server/dist/test/fixtures/harness.js', import.meta.url).href) as typeof import('../../server/test/fixtures/harness.js')
 const { makeRepo } = await import(new URL('../../../server/dist/test/fixtures/evidence-desk.js', import.meta.url).href) as typeof import('../../server/test/fixtures/evidence-desk.js')
@@ -877,7 +877,7 @@ test('run show human output is the shared timeline, with attendance and override
   assert.equal(await json.exit, 0, json.output().stderr)
   assert.deepEqual(json.lines()[0], await r.h.host.call('flow/execution', { run: r.run.id }))
   const jsonSent = json.output().stderr.trim().split('\n').map(line => JSON.parse(line)).filter(e => e.direction === 'send')
-  assert.deepEqual(jsonSent.map(e => e.message.method), ['client/hello', 'flow/execution'])
+  assert.deepEqual(jsonSent.map(e => e.message.method), ['client/hello', 'flow/execution', 'finding/run'])
 })
 
 
@@ -978,4 +978,49 @@ test('status and run show replay the window stream, including check evidence, pa
   assert.equal(await unknown.exit, 1)
   assert.match(unknown.output().stderr, /methodFailed: Unexpected stub method: session\/loadout/)
   assert.deepEqual(unexpectedMethods, ['session/loadout'])
+})
+
+test('built CLI starts, reads and continues single turns without a window', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const { HoldFake } = await import(new URL('../../../server/dist/test/fixtures/hold-runtime.js', import.meta.url).href) as typeof import('../../server/test/fixtures/hold-runtime.js')
+  const directory = await mkdtemp('/tmp/hd-brief-')
+  await chmod(directory, 0o700)
+  const home = join(directory, 'home')
+  await mkdir(home)
+  const agent = new HoldFake()
+  const h = await start({ catalogRefreshMs: 0 }, home, agent)
+  const door = await openClientDoor({ host: h.host, logger: silent, home, directory, hostVersion: '9.9.9' })
+  assert.ok(door)
+  t.after(async () => { await door.close(); await stop(h); await rm(directory, { recursive: true, force: true, maxRetries: 5 }) })
+  const run = async (code: number, ...args: string[]) => {
+    const child = launch(t, directory, home, [...args, '--json'], directory)
+    assert.equal(await child.exit, code, child.output().stderr)
+    assert.equal(child.lines().length, 1)
+    return child.lines()[0]
+  }
+  const startArgs = ['run', 'start', '--brief', 'input.md', '--yes']
+  await writeFile(join(directory, 'input.md'), 'Check this\nDetails')
+  const first = await run(0, ...startArgs)
+  assert.ok(first.run)
+  assert.equal(first.sessionId, agent.held[0]!.id)
+  assert.equal((await run(8, 'run', 'wait', first.run, '--timeout', '0')).outcome, 'timedOut')
+  agent.held[0]!.answer('Done?')
+  assert.equal((await run(0, 'run', 'show', first.run)).lastMessage, 'Done?')
+  assert.equal((await run(0, 'run', 'wait', first.run)).outcome, 'finished')
+  agent.onSend = session => session.answer('Answered')
+  const second = await run(0, ...startArgs, '--continue', first.run, '--out', 'answer.json', '--wait')
+  assert.equal(second.sessionId, first.sessionId)
+  assert.equal(second.lastMessage, 'Answered')
+  assert.deepEqual(second.findings, [])
+  assert.deepEqual((await run(0, 'run', 'show', first.run)).findings, [])
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'answer.json'), 'utf8')), second)
+  for (const [outcome, code] of [['blocked', 5], ['asked', 5], ['failed', 7], ['stopped', 7], ['timedOut', 8]] as const) {
+    agent.onSend = session => {
+      if (outcome === 'blocked') void session.askApproval(approvalId('permission'))
+      if (outcome === 'asked') void session.askQuestion(approvalId('question'), 'Choose', [])
+      if (outcome === 'failed') session.fail('Problem')
+      if (outcome === 'stopped') void session.interrupt()
+    }
+    const result = await run(code, ...startArgs, '--wait', '--timeout', outcome === 'timedOut' ? '0' : '3')
+    assert.equal(result.outcome, outcome)
+  }
 })

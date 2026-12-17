@@ -76,6 +76,7 @@ export class HoldFake extends FakeRuntime {
       ...info,
       presentation: { ...info.presentation, name: 'Hold Fake' },
       ceilings: HOLD_CEILINGS,
+      briefModes: { write: HOLD_CEILINGS.edit, full: { settings: [{ option: 'sandbox', value: 'full' }], how: 'No approvals' } },
     }
   }
 

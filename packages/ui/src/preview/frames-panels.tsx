@@ -181,7 +181,12 @@ export const PanelFrames = () => {
               // here, answers with its own X-Frame-Options — the one
               // console error a fresh load of this page had. A `data:` URL
               // has no such header and needs no network at all.
-              view: { kind: 'browser', tabs: [{ id: 'tab-1', url: BROWSER_DEMO_URL }], active: 'tab-1', driven: 'tab-1' },
+              view: {
+                kind: 'browser',
+                tabs: [{ id: 'tab-1', url: BROWSER_DEMO_URL, pageSize: { width: 916, height: 576 } }],
+                active: 'tab-1',
+                driven: 'tab-1',
+              },
             }}
           >
             <BrowserPane />

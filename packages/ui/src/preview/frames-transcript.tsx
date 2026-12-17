@@ -71,7 +71,8 @@ const backgroundTasksStore = previewStore({
         },
         {
           id: 'task-preview-2',
-          label: 'Serve the storefront',
+          label: 'storefront',
+          server: { name: 'storefront', url: 'http://localhost:5733/' },
           kind: 'command',
           state: 'running',
           stoppable: true,
