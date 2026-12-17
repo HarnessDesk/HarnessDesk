@@ -1,6 +1,6 @@
 import { cataloguePageCases, PAGE_ITEMS } from './catalogue-sweep'
 import { installFramePreviewFixture } from './frame-preview-fixture'
-import { teamDetails, selectTeamPage, closeTeamDetails } from './team-frame-actions'
+import { teamDetails, selectTeamDestination, selectTeamPage, closeTeamDetails } from './team-frame-actions'
 import { selectRunView } from './run-frame-actions'
 import { expect, test, type Page, type Route } from '@playwright/test'
 
@@ -786,7 +786,7 @@ test.describe('preview coverage', () => {
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
 
-    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow']).entries()) test(`coverage page 1: query ${item}`, async () => {
+    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow', '?frame-wall=team&frame-play=1']).entries()) test(`coverage page 1: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto(`/preview.html${query}`)
       if (query === '?board-list') {
@@ -795,12 +795,18 @@ test.describe('preview coverage', () => {
         await page.getByRole('menuitem', { name: 'List', exact: true }).click()
         await expect(board.locator('[data-slot="board-list"]')).toBeVisible()
       }
+      if (query === '?frame-wall=team&frame-play=1') {
+        await selectTeamDestination(page.locator('[data-slot="fixed-shell"]'), 'findings')
+        await expect(page.getByRole('table', { name: 'Tester trust' })).toContainText('Scout')
+        await expect(page.getByRole('img', { name: 'Cart after adding' })).toBeVisible()
+      }
       if (query === '?team-frame=controls') await expect(page.getByRole('menuitem', { name: 'Fill the window', exact: true })).toBeVisible()
       if (query === '?flows-page=catalogue') await expect(page.getByRole('button', { name: 'New Flow', exact: true })).toBeVisible()
       if (query === '?flows-page=editor') await expect(page.getByRole('region', { name: 'Flow editor', exact: true })).toBeVisible()
       if (query.includes('frame-detail=skill')) await expect(page.locator('[data-slot="skill-page"]')).toBeVisible()
       await settleCoveragePage(page)
       const result = await collectCoverage(page)
+      if (query === '?frame-wall=team&frame-play=1') expect(result.covered).toContain('components/PlayFindings.tsx#PlayFindings')
       allComponents = result.allComponents
       for (const file of result.covered) covered.add(file)
     })
@@ -1012,6 +1018,24 @@ test.describe('preview coverage', () => {
       const serversCoverage = await collectCoverage(page)
       expect(serversCoverage.covered).toContain('components/ConversationServers.tsx#ConversationServers')
       for (const component of serversCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?frame-wall=conversation&frame-findings=1')
+      const findings = page.locator('[data-live-transcript] [aria-label="Play findings"]')
+      await expect(findings).toContainText('Cart stays empty')
+      await expect(findings.getByRole('img', { name: 'Cart after adding' })).toBeVisible()
+      await expect(findings.getByRole('button', { name: 'Show in Finder' })).toBeVisible()
+      const cartTurn = page.locator('[data-live-transcript] [data-turn="frame-play-cart"]')
+      await cartTurn.locator('[data-slot="turn-work-header"]').click()
+      await cartTurn.getByRole('button', { name: /Used the browser/ }).click()
+      await cartTurn.getByRole('button', { name: /Browser screenshot/ }).click()
+      await expect(cartTurn.getByRole('img', { name: 'Cart after adding' })).toBeVisible()
+      await expect(cartTurn.getByRole('button', { name: 'Show in Finder' })).toBeVisible()
+      const findingsCoverage = await collectCoverage(page)
+      expect(findingsCoverage.covered).toEqual(expect.arrayContaining([
+        'components/PlayFindings.tsx#ConversationFindings',
+        'components/PlayFindings.tsx#Picture',
+        'components/PlayFindings.tsx#PictureLink',
+      ]))
+      for (const component of findingsCoverage.covered) covered.add(component)
       await page.goto('/preview.html?frame-wall=conversation&frame-run-command=1')
       await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible()
       const runCommandCoverage = await collectCoverage(page)

@@ -271,7 +271,10 @@ export const FrameWall = () => {
       : destination === 'library' && (query.get('frame-library-state') === 'autopilot' || query.get('frame-library-state') === 'import')
         ? frameDestinationStore(showing(libraryAuditFixtureStore(query.get('frame-library-state') as 'autopilot' | 'import'), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
       : destination === 'settings' && query.has('frame-features') ? createLeadFixtureStore('settings-configured')
-      : frameDestinationStore(storeFor(destination), { workspaceOutsideGit: true })
+      : frameDestinationStore(storeFor(destination), {
+        workspaceOutsideGit: true,
+        playConversation: destination === 'conversation' && query.get('frame-findings') === '1',
+      })
     if (destination === 'left-work' && query.has('collaboration')) {
       Object.assign(next.getSnapshot(), { leadAvailable: true })
       next.lead.changed({ method: 'lead/changed', params: leadSceneProjection('empty') })

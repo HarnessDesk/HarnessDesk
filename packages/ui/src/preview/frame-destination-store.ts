@@ -6,12 +6,22 @@ import type { Worktree, HostMethodName, HostParams, RuntimeId, SessionId } from 
 import { runtimeId, sessionId, sessionKey, sessionIndexCompare, sessionIndexCursorOf } from '@harnessdesk/protocol'
 import { focusedPane } from '../state/layout'
 import { destinationOf } from '../state/destinations'
+import { PREVIEW_PAGE_PICTURE, PREVIEW_PLAY, playFindingTurn } from './browser-work-fixture'
 import { captureHealth, provenancePage, sceneCommit } from './provenance-fixture'
-export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit = false } = {}): AppStore => {
+export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit = false, playConversation = false } = {}): AppStore => {
   const store = new AppStore('ws://localhost:0/')
   // The preview destination shares its fixture's explicit clock.
   store.hostTime = () => fixture.hostTime()
   const seed: AppSnapshot = fixture.getSnapshot()
+  const playKey = playConversation ? seed.activeSessionKey : null
+  if (playKey) {
+    const session = seed.sessions.get(playKey)!
+    const cart = { ...session, title: 'Check the cart', status: { type: 'idle' as const }, turns: [playFindingTurn()] }
+    Object.assign(seed, {
+      sessions: new Map(seed.sessions).set(playKey, cart),
+      history: seed.history.map(one => sessionKey(one.runtime, one.id) === playKey ? cart : one),
+    })
+  }
   const setupFixture = new URLSearchParams(location.search).has('frame-worktree-setup')
   if (setupFixture && seed.workspace) {
     if (new URLSearchParams(location.search).get('frame-worktree-setup') === 'default') Object.assign(seed, { draftPlace: null, workspace: { ...seed.workspace, git: { branch: 'development', sha: 'a'.repeat(40) }, repo: { root: seed.workspace.path, worktree: false }, realPath: seed.workspace.path, checkoutRoot: seed.workspace.path } })
@@ -194,8 +204,11 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     if (method === 'agent/seat/dry') return (detail.ids ?? [...seed.agentPlans.keys()]).map(id => seed.agentPlans.get(id)).filter(Boolean)
     if (method === 'agent/seating/read') return seed.seating
     if (method === 'insight/goals') return fixture.readGoalInsights(detail.goals)
-    if (method === 'finding/conversation') return []
-    if (method === 'finding/picture') return { name: 'Cart after adding', url: (await import('./browser-work-fixture')).PREVIEW_PAGE_PICTURE }
+    if (method === 'finding/conversation') {
+      const { runtime, sessionId } = params as HostParams<'finding/conversation'>
+      return sessionKey(runtime, sessionId) === playKey ? PREVIEW_PLAY.findings : []
+    }
+    if (method === 'finding/picture') return { name: 'Cart after adding', url: PREVIEW_PAGE_PICTURE }
     if (method === 'finding/run') {
       const {goal,run} = params as {goal:string;run:string}
       const reading = fixture.getSnapshot().findingRuns.get(run)

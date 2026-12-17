@@ -12,6 +12,7 @@ import {
   type Approval,
   type BrowserSitesChange,
   type BrowserSitesView,
+  type PlayRun,
   type Session,
   type SessionKey,
   type Turn,
@@ -48,6 +49,30 @@ const look = (note: string) => [
   { type: 'image', url: PREVIEW_PAGE_PICTURE, mimeType: 'image/png' },
 ]
 
+const cartPicture = 'a'.repeat(64) + '-12345678-1234-1234-1234-123456789abc'
+const savedCart = { type: 'text', text: `Saved picture ${cartPicture} cart /demo/cart.png` }
+
+export const PREVIEW_PLAY: PlayRun = {
+  faults: ['Adding an item leaves the cart empty'],
+  trust: [
+    { tester: 'Scout', found: 1, falseReports: 0, sure: 1, unsure: 0, firstMs: 18000 },
+    { tester: 'Explorer', found: 0, falseReports: 0, sure: 0, unsure: 0, firstMs: null },
+  ],
+  findings: [{ kind: 'play', id: 'finding-1a', title: 'Cart stays empty', where: '/cart', steps: '1. Open the shop\n2. Press Add to cart',
+    pictures: [cartPicture], consoleErrors: ['Could not refresh cart'], tester: 'Scout', at: Date.now() - 120_000, turn: 'frame-play-cart', confidence: 'sure',
+    commit: '9a76b21f'.repeat(5), verdict: 'real', fault: 0, alsoSeenBy: [] }],
+}
+
+export const playFindingTurn = (): Turn => ({
+  id: turnId(PREVIEW_PLAY.findings[0]!.turn),
+  status: 'completed',
+  items: [
+    { id: itemId('cart-ask'), type: 'userMessage', content: [{ type: 'text', text: 'Check that I can add an item to the cart.' }] },
+    call('cart-picture', 'mcp__harnessdesk__browser_screenshot', { saveAs: 'cart' }, [savedCart]),
+    { id: itemId('cart-answer'), type: 'assistantMessage', text: 'The cart stayed empty after I pressed Add to cart.' },
+  ],
+})
+
 /** A turn that checked a page: six browser calls, one card. */
 export const browserStretchTurn = (): Turn => ({
   id: turnId('frame-browser-stretch'),
@@ -58,7 +83,7 @@ export const browserStretchTurn = (): Turn => ({
     call('frame-browser-2', 'mcp__harnessdesk__browser_read_page', {}, [{ type: 'text', text: `Storefront — ${ADDRESS}\n- heading "Storefront"\n- button "Add to cart"` }]),
     call('frame-browser-3', 'mcp__harnessdesk__browser_click', { ref: 'e12' }),
     call('frame-browser-4', 'mcp__harnessdesk__browser_screenshot', { saveAs: 'cart' }, [
-      { type: 'text', text: 'Saved picture ' + 'a'.repeat(64) + '-12345678-1234-1234-1234-123456789abc cart /demo/cart.png' },
+      savedCart,
       ...look('Clicked'),
     ]),
     call('frame-browser-5', 'mcp__harnessdesk__browser_steps', {

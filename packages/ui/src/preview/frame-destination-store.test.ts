@@ -1,4 +1,4 @@
-import { DEFAULT_LANE_PREFERENCES } from '@harnessdesk/protocol'
+import { DEFAULT_LANE_PREFERENCES, sessionId } from '@harnessdesk/protocol'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { expect, it, vi } from 'vitest'
 import { AppStore } from '../state/store'
@@ -19,6 +19,23 @@ it('reads the play report, trust table and picture for the Findings frame', asyn
   const picture = await store.transport.request('finding/picture', { id: play.findings[0]!.pictures[0]! })
   expect(picture.name).toBe('Cart after adding')
   expect(picture.url).toMatch(/^data:image\/png;base64,/)
+})
+
+it('shows the Team play finding and its saved picture only in the selected conversation', async () => {
+  const team = frameDestinationStore(overviewTeamStore('findings-and-posting'))
+  const play = [...team.getSnapshot().findingRuns.values()][0]!.play!
+  const store = frameDestinationStore(previewStore(), { playConversation: true })
+  const session = store.getSnapshot().sessions.get(PREVIEW_SESSION_KEY)!
+  const params = { runtime: session.runtime, sessionId: session.id }
+  expect(await store.transport.request('finding/conversation', params)).toEqual(play.findings)
+  expect(await store.transport.request('finding/conversation', { ...params, sessionId: sessionId('other') })).toEqual([])
+  expect(await frameDestinationStore(previewStore()).transport.request('finding/conversation', params)).toEqual([])
+  const finding = play.findings[0]!
+  const turn = session.turns.find(one => one.id === finding.turn)
+  expect(turn?.items.find(item => item.type === 'toolCall')).toMatchObject({
+    result: [{ type: 'text', text: `Saved picture ${finding.pictures[0]} cart /demo/cart.png` }],
+  })
+  expect(await store.transport.request('finding/picture', { id: finding.pictures[0]! })).toMatchObject({ name: 'Cart after adding' })
 })
 
 it('admits a selected project for terminal requests without switching the fixture workspace', async () => {
