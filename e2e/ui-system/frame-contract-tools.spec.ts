@@ -57,11 +57,11 @@ for (const theme of WALL_THEMES) {
     await expect(tabs).toHaveCount(1)
 
     const tab = tabs.first()
-    const tabClose = row.locator('[data-slot="dock-panel-tab-close"]')
+    const tabClose = row.locator('[data-terminal-shell-close]')
     const newShell = row.getByRole('button', { name: 'New shell' })
-    const closeTerminal = row.getByRole('button', { name: 'Close terminal' })
-    await expect(tabClose).toHaveCSS('opacity', '0')
-    await tab.hover()
+    await expect(page.getByRole('button', { name: 'Close selected tab', exact: true })).toBeVisible()
+    await expect(tabClose).toBeVisible()
+    await tabClose.hover()
     await expect(tabClose).toHaveCSS('opacity', '1')
     const tooltip = (await newShell.getAttribute('title'))!
     expect(tooltip).toMatch(/^New shell in /)
@@ -73,12 +73,10 @@ for (const theme of WALL_THEMES) {
     const rowBox = (await row.boundingBox())!
     const tabBox = (await tab.boundingBox())!
     const newBox = (await newShell.boundingBox())!
-    const closeBox = (await closeTerminal.boundingBox())!
     const center = (box: { y: number; height: number }) => box.y + box.height / 2
-    for (const box of [tabBox, newBox, closeBox]) expect(Math.abs(center(box) - center(rowBox))).toBeLessThanOrEqual(1)
+    for (const box of [tabBox, newBox]) expect(Math.abs(center(box) - center(rowBox))).toBeLessThanOrEqual(1)
     expect(newBox.x).toBeGreaterThan(tabBox.x + tabBox.width)
-    expect(closeBox.x).toBeGreaterThan(newBox.x)
-    expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width)
+    expect(newBox.x + newBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width)
   })
 
   test(`Owner fix 2 seat usage menu returns focus and has plan actions in ${theme}`, async ({ page }) => {

@@ -107,7 +107,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     event.stopPropagation()
     const panel = event.currentTarget.closest<HTMLElement>('[data-terminal-frame], [data-slot="dock-panel"]')
     panel?.querySelector<HTMLElement>(
-      '[aria-label="Close terminal"], [aria-label="Hide this panel"], [aria-label="Collapse to the tabs"]',
+      '[aria-label="New shell"], [aria-label="Hide this panel"], [aria-label="Collapse to the tabs"]',
     )?.focus()
   }
 

@@ -365,9 +365,7 @@ const ToolPaneDocumentTab = ({ className, ...props }: React.ComponentProps<'span
     className={cn(
       'flex h-(--hd-control-h) min-w-24 shrink cursor-pointer items-center gap-1.5 rounded-(--hd-radius-sm) py-0 pr-2 pl-2 text-base leading-(--hd-line) whitespace-nowrap text-(--hd-secondary-foreground)',
       'hover:bg-(--hd-hover) hover:text-(--hd-foreground)',
-      'data-[clipped]:pointer-events-none data-[clipped]:opacity-0 [&>svg]:shrink-0',
-      // Reserve room for the page name. The cap overrides the shared chip's max-width.
-      'has-[[data-slot=chip]]:min-w-44 [&>[data-slot=chip]]:max-w-2/5! [&>[data-slot=chip]]:shrink-0',
+      'data-[clipped]:invisible [&>svg]:shrink-0',
       'data-[active]:bg-(--hd-muted) data-[active]:text-(--hd-foreground) data-[active]:shadow-[inset_0_0_0_1px_var(--hd-border)]',
       // A tab in a strip the person orders draws its move the way every sortable item does.
       sortableItemClass('horizontal'),
@@ -379,8 +377,8 @@ const ToolPaneDocumentTab = ({ className, ...props }: React.ComponentProps<'span
 
 const ToolPaneTabViewport = React.forwardRef<
   HTMLDivElement,
-  React.ComponentProps<'div'> & { edges: { start: boolean; end: boolean } }
->(({ className, edges, style, ...props }, ref) => {
+  React.ComponentProps<'div'> & { edges: { start: boolean; end: boolean }; wholeTabs?: boolean }
+>(({ className, edges, style, wholeTabs, ...props }, ref) => {
   const maskImage = edges.start && edges.end
     ? 'linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent)'
     : edges.start
@@ -394,7 +392,8 @@ const ToolPaneTabViewport = React.forwardRef<
       data-slot="tool-pane-tab-viewport"
       {...(edges.start ? { 'data-more-start': '' } : {})}
       {...(edges.end ? { 'data-more-end': '' } : {})}
-      className={cn('flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
+      className={cn('flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        wholeTabs && 'overflow-hidden [&>[role=tab]]:max-w-full [&>[role=tab]]:min-w-0 [&>[role=tab]]:shrink-0', className)}
       style={{ ...style, maskImage }}
       {...props}
     />

@@ -55,13 +55,13 @@ const GroupLine = ({ left, right, actions, sticky = false, as = 'div' }: { left:
   return <Element
     data-slot="inspector-group"
     {...(sticky ? { 'data-sticky': '' } : {})}
-    className={cn('m-0 flex items-center gap-2 p-(--hd-inset-dense) px-(--hd-inset-row)', sticky && 'sticky top-0 z-1 bg-(--hd-background)')}
+    className={cn('m-0 flex flex-wrap items-center gap-2 p-(--hd-inset-dense) ps-(--hd-inset-row) pe-(--hd-space-3)', sticky && 'sticky top-0 z-1 bg-(--hd-background)')}
   >
     {/* The label is a name and stays whole; the reading beside it gives way. */}
     <Text role="meta" weight="medium" ink="secondary" className="shrink-0 whitespace-nowrap">{left}</Text>
     <span className="flex-1" />
-    {right != null && <Text role="meta" truncate title={typeof right === 'string' ? right : undefined} className="min-w-0">{right}</Text>}
-    {actions != null && <span data-slot="inspector-group-actions" className="flex shrink-0 items-center gap-1">{actions}</span>}
+    {right != null && <Text role="meta" truncate title={typeof right === 'string' ? right : undefined} className="min-w-0 text-right tabular-nums">{right}</Text>}
+    {actions != null && <span data-slot="inspector-group-actions" className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1">{actions}</span>}
   </Element>
 }
 

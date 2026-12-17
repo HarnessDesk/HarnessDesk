@@ -105,10 +105,15 @@ const mount = async (refuseMain: boolean, opened: string = SESSION, admitted: re
   // The host calls a checkout current only when opened on that very folder.
   if (opened === SESSION) expect(document.body.textContent).toContain('Here')
 
-  // The session row is last; its Remove… is the last one.
-  await act(async () => buttons('Remove…').at(-1)!.click())
+  await act(async () => (await openWorktreeActions(SESSION))('Remove…')!.click())
   await act(async () => button('Remove')!.click())
   return { calls, notice, onDone, onAdd }
+}
+
+const openWorktreeActions = async (path: string) => {
+  const trigger = document.querySelector<HTMLButtonElement>(`[data-slot="row"][title="${path}"] button`)!
+  await act(async () => trigger.click())
+  return (label: string) => buttons(label).find(button => button.getAttribute('role') === 'menuitem')
 }
 
 const buttons = (text: string): HTMLButtonElement[] =>
@@ -126,7 +131,7 @@ it('reads on through the main checkout after removing the folder it was opened f
   expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: MAIN })
   expect(notice).toHaveBeenCalledWith('info', 'Removed session-1. The branch harnessdesk/session-1 is still here.')
   // Reading through the main checkout, the other worktree can still be changed.
-  expect(buttons('Remove…')).toHaveLength(1)
+  expect((await openWorktreeActions(OTHER))('Remove…')).toBeDefined()
 
   await act(async () => button('Done')!.click())
   expect(onDone).toHaveBeenCalledWith(true)
@@ -147,9 +152,11 @@ it('keeps the list for Open and Reveal when the host will not read through anoth
   expect(calls.filter((call) => call.root === SESSION && call.method === 'git/worktrees')).toHaveLength(1)
   expect(calls.filter((call) => call.root === MAIN && call.method === 'git/worktrees')).toHaveLength(0)
   // Open and Reveal stay; nothing that would ask git through a refused folder.
-  expect(buttons('Open')).toHaveLength(2)
-  expect(buttons('Remove…')).toHaveLength(0)
-  expect(buttons('Lock…')).toHaveLength(0)
+  const action = await openWorktreeActions(OTHER)
+  expect(action('Open')).toBeDefined()
+  expect(action('Reveal')).toBeDefined()
+  expect(action('Remove…')).toBeUndefined()
+  expect(action('Lock…')).toBeUndefined()
   expect(button('Add worktree…')!.disabled).toBe(true)
 
   await act(async () => button('Done')!.click())
@@ -181,7 +188,7 @@ it('notices the removal took its folder when it was opened on a folder inside th
   expect(text).not.toContain('harnessdesk/session-1')
   expect(text).toContain('Main checkout')
   expect(calls.at(-1)).toEqual({ method: 'git/worktrees', root: MAIN })
-  expect(buttons('Remove…')).toHaveLength(1)
+  expect((await openWorktreeActions(OTHER))('Remove…')).toBeDefined()
 })
 
 it('continues through a surviving checkout a conversation holds under a symlinked spelling (#2571)', async () => {
@@ -257,7 +264,7 @@ it('lists a session worktree by its conversation, with the branch as the hover (
   expect(text).toContain('Fix the parser')
   expect(text).not.toContain('harnessdesk/session-1')
   const title = document.querySelector('[title="harnessdesk/session-1"]')!
-  expect(title.parentElement?.querySelector('svg')).not.toBeNull()
+  expect(title.closest('[data-slot="row"]')?.querySelector('svg')).not.toBeNull()
 })
 
 it('asks Remove over the Worktrees dialog, and Tab stays in the question: Keep, Remove, Close (mara-31)', async () => {
@@ -276,9 +283,8 @@ it('asks Remove over the Worktrees dialog, and Tab stays in the question: Keep, 
   await act(async () => {
     root.render(<StoreProvider store={store}><WorktreeDialog root={MAIN} onAdd={vi.fn()} onDone={vi.fn()} /></StoreProvider>)
   })
-  const opener = buttons('Remove…').at(-1)!
-  opener.focus()
-  await act(async () => opener.click())
+  const action = await openWorktreeActions(SESSION)
+  await act(async () => action('Remove…')!.click())
   // Base UI places the initial focus a frame after opening.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
 

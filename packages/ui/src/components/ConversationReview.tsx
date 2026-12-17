@@ -36,7 +36,7 @@ const reviewBrief = (session: Session, title: string): string => {
   return `${task.length > available ? task.slice(0, available - 1) + '…' : task}\n\n${evidence}`
 }
 
-type Read = { context: StartContext; localFiles: number; source: string } | { error: string }
+type Read = { context: StartContext; localFiles: number; source: string } | { error: string } | { unavailable: string }
 
 /** Read the originating checkout, even when another project is focused. No seat opens on this read. */
 export const ConversationReview = ({ session, title, author, onClose }: { session: Session; title: string; author: string; onClose: () => void }) => {
@@ -59,11 +59,11 @@ export const ConversationReview = ({ session, title, author, onClose }: { sessio
       if (missing) return { error: missing }
       const status = await store.transport.request('git/status', { root, ...(expected ? { expectedFolder: expected } : {}) })
       const head = status?.headSha
-      if (!head) return { error: 'A committed change is needed for this review. Commit the changes you want reviewed, then try again.' }
+      if (!head) return { unavailable: 'A committed change is needed for this review. Commit the changes you want reviewed first.' }
       // The host's answer: the commit this conversation started on, or for an older one where its worktree branched.
       const { sha: recorded } = await store.transport.request('session/reviewBase', { runtime, sessionId })
       if (!recorded || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(recorded)) return { error: 'No starting point for this review could be found. Pick the commits to review from the history instead.' }
-      if (recorded.toLowerCase() === head.toLowerCase()) return { error: 'No new commits since this conversation started. Commit the changes you want reviewed, then try again.' }
+      if (recorded.toLowerCase() === head.toLowerCase()) return { unavailable: 'No new commits since this conversation started. Commit the changes you want reviewed first.' }
       const context: StartContext = { kind: 'diff', root, from: recorded, to: head }
       // A project may have a different Flow named “Review”. This shortcut uses the
       // read-only built-in the label describes, even when the project shadows it.
@@ -76,6 +76,12 @@ export const ConversationReview = ({ session, title, author, onClose }: { sessio
     return () => { live = false }
   }, [attempt, folder, root, expected, runtime, sessionId, store])
 
+  if (read && 'unavailable' in read) return (
+    <Dialog title="Request independent review" onClose={onClose}
+      footer={<Button variant="default" onClick={onClose}>Close</Button>}>
+      <Note role="status">{read.unavailable}</Note>
+    </Dialog>
+  )
   if (!read || 'error' in read) return <Dialog title="Request independent review" onClose={onClose} footer={read ? <>
     <Button variant="default" onClick={() => { setRead(null); setAttempt(previous => previous + 1) }}>Try again</Button>
     <Button variant="secondary" onClick={onClose}>Cancel</Button>

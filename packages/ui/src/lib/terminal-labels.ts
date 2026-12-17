@@ -12,7 +12,7 @@ export const terminalName = (view: TerminalView, occurrence = 1, numbered = occu
   const folder = view.cwd.split('/').filter(Boolean).at(-1)
   const name = command?.split('/').filter(Boolean).at(-1)
     || (!folder || /^session-[0-9a-f-]{8,}$/i.test(folder) ? 'Terminal' : folder)
-  return numbered ? `${name} ${occurrence}` : name
+  return numbered ? `${occurrence} · ${name}` : name
 }
 
 /** Home-shortened path text for a tab or action tooltip, clipped from its middle. */

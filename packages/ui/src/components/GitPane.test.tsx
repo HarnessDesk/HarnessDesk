@@ -218,6 +218,13 @@ const button = (label: string): HTMLButtonElement => {
   return found as HTMLButtonElement
 }
 
+const worktreeAction = async (path: string, label: string): Promise<HTMLButtonElement | undefined> => {
+  const row = document.querySelector(`[data-slot="row"][title="${path}"]`)!
+  const trigger = row.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!
+  await act(async () => trigger.click())
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.querySelector('[data-menu-label]')?.textContent?.trim() === label)
+}
+
 /** What the pane's header says, and every hint it says on hover. */
 const headerStrip = (): { readonly text: string; readonly tooltips: readonly string[] } => {
   const header = document.body.querySelector('[data-slot="tool-section"][aria-label="Repository history"]')
@@ -818,6 +825,26 @@ it('the rail lists the other checkouts, and one repository with one checkout get
   expect(document.body.textContent).not.toContain('Worktrees ·')
 })
 
+it('uses a checkbox for the one-time checkout option when creating a branch at a commit', async () => {
+  const { request } = await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/createBranch': {} } })
+  const branch = [...document.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')]
+    .find(node => node.textContent?.trim() === 'Branch')!
+  await act(async () => branch.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  const checkbox = dialog.querySelector<HTMLElement>('[role="checkbox"]')!
+  expect(checkbox.getAttribute('aria-checked')).toBe('true')
+
+  const input = dialog.querySelector('input[aria-label="Branch name"]')!
+  await act(async () => {
+    checkbox.click()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'feature/notes')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(checkbox.getAttribute('aria-checked')).toBe('false')
+  await act(async () => button('Create').click())
+  expect(request).toHaveBeenCalledWith('git/createBranch', { root: '/repo/app', name: 'feature/notes', at: 'aaaa111' })
+})
+
 it('the toolbar counts the checkouts beside the main one', async () => {
   await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
   const bar = document.body.querySelector('[role="toolbar"]')!
@@ -837,11 +864,8 @@ it('the manager names what each checkout holds, and never offers to remove the m
   expect(dialog.textContent).toContain('Folder is gone')
 
   // The main row's verbs: no Remove, no Lock — git refuses both, so does this.
-  const rows = [...dialog.querySelectorAll('[title="/repo/app"]')]
-  expect(rows.length).toBe(1)
-  const mainRow = rows[0]!.parentElement!
-  expect(mainRow.textContent).not.toContain('Remove…')
-  expect(mainRow.textContent).not.toContain('Lock…')
+  expect(await worktreeAction('/repo/app', 'Remove…')).toBeUndefined()
+  expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Lock…')
 })
 
 it('removing names what would be discarded first, and only then sends force', async () => {
@@ -861,8 +885,7 @@ it('removing names what would be discarded first, and only then sends force', as
   })
   await act(async () => button('Worktrees').click())
 
-  const dirtyRow = document.querySelector('[title="/repo/app-feature"]')!.parentElement!
-  const remove = [...dirtyRow.querySelectorAll('button')].find((node) => node.textContent?.includes('Remove…'))!
+  const remove = (await worktreeAction('/repo/app-feature', 'Remove…'))!
   await act(async () => remove.click())
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -908,8 +931,8 @@ it('a clean checkout is removed without force', async () => {
     },
   })
   await act(async () => button('Worktrees').click())
-  const row = document.querySelector('[title="/repo/app-clean"]')!.parentElement!
-  await act(async () => [...row.querySelectorAll('button')].find((n) => n.textContent?.includes('Remove…'))!.click())
+  const remove = (await worktreeAction('/repo/app-clean', 'Remove…'))!
+  await act(async () => remove.click())
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
@@ -944,8 +967,8 @@ it('a checkout holding only ignored files still says what would be deleted', asy
     },
   })
   await act(async () => button('Worktrees').click())
-  const row = document.querySelector('[title="/repo/app-env"]')!.parentElement!
-  await act(async () => [...row.querySelectorAll('button')].find((n) => n.textContent?.includes('Remove…'))!.click())
+  const remove = (await worktreeAction('/repo/app-env', 'Remove…'))!
+  await act(async () => remove.click())
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
@@ -967,12 +990,11 @@ it('opening a checkout switches workspace, and the one you are in cannot be open
   const { openCheckout } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
   await act(async () => button('Worktrees').click())
 
-  const dialog = document.querySelector('[role="dialog"]')!
-  const here = dialog.querySelector('[title="/repo/app"]')!.parentElement!
-  expect([...here.querySelectorAll('button')].find((n) => n.textContent?.includes('Open'))!.disabled).toBe(true)
-
-  const other = dialog.querySelector('[title="/repo/app-feature"]')!.parentElement!
-  await act(async () => [...other.querySelectorAll('button')].find((n) => n.textContent?.includes('Open'))!.click())
+  const here = (await worktreeAction('/repo/app', 'Open'))!
+  expect(here.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => here.closest('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  const other = (await worktreeAction('/repo/app-feature', 'Open'))!
+  await act(async () => other.click())
   expect(openCheckout).toHaveBeenCalledWith('/repo/app-feature')
 })
 
@@ -1039,8 +1061,7 @@ it('adds through the surviving admitted checkout after removing the manager root
   })
   await act(async () => updateSnapshot({ workspaces: [{ path: main, name: 'Demo', lastOpenedAt: 1 }] }))
   await act(async () => button('Worktrees').click())
-  const own = document.querySelector(`[role="dialog"] [title="${removedRoot}"]`)!.parentElement!
-  const remove = [...own.querySelectorAll('button')].find(node => node.textContent?.includes('Remove…'))!
+  const remove = (await worktreeAction(removedRoot, 'Remove…'))!
   await act(async () => remove.click())
   const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === 'Remove')!
   await act(async () => confirm.click())

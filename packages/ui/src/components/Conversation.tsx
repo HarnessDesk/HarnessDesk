@@ -411,7 +411,6 @@ const ConversationMenuBody = ({
     <MenuItem icon={<AgentIcon size={16} />} label="Save as an Agent…"
       title="This seat, a brief and a ceiling, under a name to start again." onSelect={() => setSaving(true)} />
     {folderActions?.(close)}
-    <MenuLabel>View</MenuLabel>
     {summonable().filter(definition => definition.menu === true && toolOf(definition.kind) === null && definition.kind !== 'run-steps' && definition.kind !== 'terminal').map(definition => {
       const Glyph = definition.icon
       return <MenuItem key={definition.kind} icon={<Glyph size={16} />} label={definition.label} title={definition.hint}
@@ -962,9 +961,6 @@ export const Conversation = ({
         {jumpShown && !docked && <span className={styles.jumpButton}>{jump}</span>}
       </div>
 
-      {/* `ComposerDock`'s `floating` fade: no other pane holds a scrolling
-          transcript under a dock that floats over it — the room's own
-          composer sits in flow below its stream instead. */}
       {!awaitingSession && docked && <ConversationDock ref={dockArea} lead={jumpShown && jump}>
         {/* Stacked by lifetime, shortest first: the jobs strip goes when this
             turn does, the queue happens after it. That order puts the thing

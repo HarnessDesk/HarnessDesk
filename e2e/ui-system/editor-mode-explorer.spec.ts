@@ -22,7 +22,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(app).toHaveAttribute('aria-expanded', 'true')
     const file = column.getByRole('button', { name: 'checkout.ts', exact: true })
     await expect(file).toBeVisible()
-    await expect(file.locator('..')).toHaveAttribute('data-letter', 'M')
+    await expect(file.locator('..').locator('[data-left-badge]')).toHaveText('modified')
     await file.click()
     await expect.poll(() => metadata(page)).toMatchObject({ active: '/work/storefront-branch/src/app/checkout.ts', preview: '/work/storefront-branch/src/app/checkout.ts', filter: null })
     await file.dblclick()
@@ -33,7 +33,11 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(column.getByRole('button', { name: 'draft.md', exact: true })).toBeVisible()
     await column.getByRole('radio', { name: 'All', exact: true }).click()
     await expect(column.getByRole('button', { name: 'unchanged.ts', exact: true })).toBeVisible()
-    const geometry = await column.evaluate(node => [...node.querySelectorAll<HTMLElement>('[data-left-tree]')].map(row => ({ height: row.getBoundingClientRect().height, label: row.querySelector('[data-slot="sidebar-menu-label-content"]')!.getBoundingClientRect(), trailing: row.querySelector('[data-left-trailing]')!.getBoundingClientRect() })).map(row => ({ height: row.height, labelRight: row.label.right, trailLeft: row.trailing.left })))
+    const geometry = await column.evaluate(node => [...node.querySelectorAll<HTMLElement>('[data-left-tree]')].map(row => {
+      const label = row.querySelector('[data-slot="sidebar-menu-label-content"]')!.getBoundingClientRect()
+      const badge = row.querySelector('[data-left-badge]')?.getBoundingClientRect()
+      return { height: row.getBoundingClientRect().height, labelRight: label.right, trailLeft: badge?.left ?? row.getBoundingClientRect().right }
+    }))
     expect(new Set(geometry.map(row => row.height)).size).toBe(1)
     expect(geometry.every(row => row.labelRight <= row.trailLeft + 0.5)).toBe(true)
     const foot = column.getByRole('button', { name: 'Go to file', exact: true })
@@ -75,6 +79,6 @@ for (const theme of ['light', 'dark'] as const) {
     await column.getByRole('button', { name: 'Editor mode', exact: true }).click()
     await expect(column.getByRole('button', { name: 'unchanged.ts', exact: true })).toBeVisible()
     await expect(column.getByRole('radiogroup', { name: 'Explorer filter', exact: true })).toHaveCount(0)
-    await expect(column.locator('[data-left-tree][data-letter]')).toHaveCount(0)
+    await expect(column.locator('[data-left-tree] [data-left-badge]')).toHaveCount(0)
   })
 }
