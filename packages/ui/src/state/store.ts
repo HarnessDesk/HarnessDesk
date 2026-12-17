@@ -418,6 +418,7 @@ import {
   type RouteInfo,
   type SeatRefusal,
   type StoredCredential,
+  type FirstSend,
 } from './snapshot'
 
 /** The app-state key the desktop shell also reads (`packages/desktop/electron/keep-running.mjs`). */
@@ -5829,7 +5830,8 @@ export class AppStore {
     const pane = this.#snapshot.layout.focused
     const id = draftIdOf(this.#snapshot, pane)
     if (this.#snapshot.draftsStarting.has(id)) return null
-    const mine = { text: messageText(input) }
+    const attached = input.filter((part) => part.type !== 'text')
+    const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null
     try {
@@ -5843,9 +5845,9 @@ export class AppStore {
       // first send, so the pane never shows the welcome in between.
       const ours = this.#snapshot.draftsStarting.get(id) === mine
       const draftsStarting = ours ? new Map(this.#snapshot.draftsStarting) : this.#snapshot.draftsStarting
-      if (ours) (draftsStarting as Map<number, { readonly text: string }>).delete(id)
+      if (ours) (draftsStarting as Map<number, FirstSend>).delete(id)
       if (ours || key) {
-        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, { text: mine.text }) } : {}) })
+        this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
       }
     }
   }
@@ -6569,10 +6571,14 @@ export class AppStore {
   async openTeamWaiting(room: string): Promise<void> {
     const now = waitingDecisionOf(room, this.#snapshot)
     if (now !== null) return this.openTeamDecision(room, now)
+    const stalled = () => goalRunOf(room, this.#snapshot.goals.get(room), this.#snapshot.flowExecutions)?.state === 'stalled'
+    if (stalled()) return this.requestTeamFrame(room, 'run')
     this.openTeamRoom(room)
     await this.loadTeamRuns(room).catch(() => {})
     const card = waitingDecisionOf(room, this.#snapshot)
-    if (card !== null && this.workSubject() === `team:${room}`) this.openTeamDecision(room, card)
+    if (this.workSubject() !== `team:${room}`) return
+    if (card !== null) this.openTeamDecision(room, card)
+    else if (stalled()) this.requestTeamFrame(room, 'run')
   }
   /** Synchronous compare-and-consume: an old component cannot acknowledge a newer opener. */
   consumeTeamFrame(room: string, serial: number): boolean {
@@ -11755,8 +11761,24 @@ export class AppStore {
    * widening one gives back the column as it was left.
    */
   setWindowWidth(width: number): void { this.setWindowSize(width, this.#snapshot.windowHeight) }
+  #windowTextSize = this.#snapshot.textSize
   setWindowSize(width: number, height: number): void {
-    if (width === this.#snapshot.windowWidth && height === this.#snapshot.windowHeight) return
+    const { windowWidth, windowHeight, textSize, workbench } = this.#snapshot
+    const previousSize = this.#windowTextSize
+    this.#windowTextSize = textSize
+    if (width === windowWidth && height === windowHeight) return
+    const destination = workbench.navigation.current
+    // Native zoom changes the reported CSS dimensions without resizing the window.
+    const zoomedInSettings = destination.kind === 'settings' && previousSize !== textSize &&
+      Math.abs(width * textSize - windowWidth * previousSize) <= 2 &&
+      Math.abs(height * textSize - windowHeight * previousSize) <= 2
+    const narrowWindow = sidebarCannotHaveColumn(workbench, width)
+    if (zoomedInSettings && narrowWindow !== this.#snapshot.narrowWindow) {
+      const visible = sidebarPlacement(this.#snapshot) !== 'away'
+      this.#patch({ windowWidth: width, windowHeight: height, narrowWindow,
+        ...(narrowWindow ? { sidebarFloating: visible } : { sidebarCollapsed: !visible, sidebarFloating: false }) })
+      return
+    }
     this.#patch({ windowWidth: width, windowHeight: height })
   }
   /**

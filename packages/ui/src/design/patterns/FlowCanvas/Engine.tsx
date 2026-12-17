@@ -93,7 +93,7 @@ const Rule = (props: EdgeProps<EngineEdge>) => {
 const nodeTypes = { step: Step }
 const edgeTypes = { rule: Rule }
 
-const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configuredReadOnly = false, minZoom: configuredMinZoom = MIN_ZOOM, inert = false, tabStops = true, positionOnly = false, showControls = true, title, actions, label = 'Flow plan', className, NodeComponent, onNodesChange, onEdgesChange, onConnect, onSelectionChange }: FlowCanvasProps<Data>) => {
+const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configuredReadOnly = false, minZoom: configuredMinZoom = MIN_ZOOM, inert = false, tabStops = true, attributionBelow = false, positionOnly = false, showControls = true, title, actions, label = 'Flow plan', className, NodeComponent, onNodesChange, onEdgesChange, onConnect, onSelectionChange }: FlowCanvasProps<Data>) => {
   const minimumZoom = Number.isFinite(configuredMinZoom) ? Math.max(MIN_ZOOM, Math.min(1, configuredMinZoom)) : MIN_ZOOM
   const readOnly = configuredReadOnly || inert
   const focusable = !inert && tabStops
@@ -585,7 +585,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
   }, [nodes, measurements, transform, width, height, toolbarOnTop, titlePanel, titleSize])
   const render = (props: FlowCanvasNodeProps) => NodeComponent
     ? <NodeComponent {...props as FlowCanvasNodeProps<Data>} /> : <StepCard {...props} />
-  return <div ref={canvasRef} className={`${styles.canvas} ${className ?? ''}`} data-slot="flow-canvas" data-readonly={readOnly} data-inert={inert || undefined} data-position-only={positionOnly || undefined} data-tool={readOnly ? 'hand' : tool} tabIndex={focusable ? 0 : -1} role="region" aria-label={label} onKeyDownCapture={keyboard}>
+  return <div ref={canvasRef} className={`${styles.canvas} ${className ?? ''}`} data-slot="flow-canvas" data-attribution-below={attributionBelow || undefined} data-readonly={readOnly} data-inert={inert || undefined} data-position-only={positionOnly || undefined} data-tool={readOnly ? 'hand' : tool} tabIndex={focusable ? 0 : -1} role="region" aria-label={label} onKeyDownCapture={keyboard}>
     <BatonContext.Provider value={setBatonPath}><RenderContext.Provider value={render}>
       <ReactFlow<EngineNode, EngineEdge> id={instanceId} nodes={engineNodes} edges={engineEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onNodesChange={changeNodes} onEdgesChange={changeEdges} onConnect={connection => { if (!readOnly && !positionOnly) onConnect?.({ source: connection.source, target: connection.target }) }}

@@ -3005,6 +3005,12 @@ whether the text overflows its box right then. Pass `truncate` for the
 one-line ellipsis; the caller's class supplies width and minimum-size
 constraints.
 
+### `RowAction`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+A secondary verb at the end of a settings row, sized to match its choice controls.
+
 ### `RowValue`
 
 `packages/ui/src/design/patterns/Settings.tsx`
@@ -3012,6 +3018,7 @@ constraints.
 A row's answer in words. A wrapped text answer takes its line under the
 title; a `numeric` one — money, a count — is compact: it keeps the row's
 end on tabular figures, where a column of them lines up by place.
+A value standing in for a loading control can reserve its height.
 
 ### `RowInput`
 

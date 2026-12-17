@@ -108,6 +108,19 @@ describe('the store', () => {
     expect(state().sidebarFloating).toBe(false)
   })
 
+  it('keeps visible Settings navigation when text size crosses the sidebar breakpoint', () => {
+    store.setTextSize(0.8)
+    store.setWindowSize(1050, 900)
+    store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'appearance', focus: null } })
+    store.setTextSize(0.9)
+    store.setWindowSize(933, 800)
+    expect(sidebarPlacement(store.getSnapshot())).toBe('floating')
+    store.setTextSize(0.8)
+    store.setWindowSize(1050, 900)
+    expect(sidebarPlacement(store.getSnapshot())).toBe('column')
+    store.setTextSize(1)
+  })
+
   it('crossing the line either way puts a floating sidebar away, and the column is as it was left', () => {
     store.toggleSidebar()
     store.setWindowWidth(700)

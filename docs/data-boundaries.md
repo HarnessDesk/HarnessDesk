@@ -101,6 +101,17 @@ build exists, what a model costs, which agents the registry lists. None of
 them carries your work; each one is listed
 [below](#what-the-app-itself-asks-the-network-for).
 
+### Walkthroughs in Review
+
+Choosing **Write a walkthrough** sends one ordinary message through the
+original conversation’s configured runtime. It carries the checkout path and
+a bounded excerpt of the compared patch. A conversation with folder limits
+can receive the excerpt only when its read access covers the checkout. The
+desktop may request the current comparison and saved walkthrough over the
+local socket. The validated explanation, comparison digest and location
+fingerprints are kept in the desk’s local `walkthroughs` directory. Deleting
+the conversation removes these records.
+
 ### Switching agents in a chat
 
 The desk stores the ordered native session references and a pending hand-off
@@ -191,6 +202,21 @@ they were while the app was open. Nothing keeps the Mac awake: a sleeping Mac
 runs nothing, and the work goes on when it wakes. A shutdown, logout, update
 install, **Quit Now** or a termination signal stops the agents as Quit always
 did.
+
+### Optional Machines access over SSH
+
+Machines connects to a computer you name, through your system SSH client and
+SSH configuration. A status command reads the remote host's version, protocol
+version, loopback port and launch token. **Start** sends a start command only
+after you ask. Once open, the window's HTTP and WebSocket traffic follows the
+SSH forward. HarnessDesk services receive no Machines traffic.
+
+This Mac saves the names and SSH destinations you add. Launch tokens stay
+in the connection and the remote host's owner-only state file. The other
+computer runs the host, holds its files and conversations, and makes requests
+its agents and tools normally make from that computer. The window has no
+desktop bridge and uses an isolated browser session. Closing the window,
+removing a saved machine or quitting closes the connection.
 
 ### Optional local phone access
 
@@ -854,7 +880,7 @@ never become the desktop's desk token.
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
 | `POST /v1/invites` | Desk bearer token and an empty JSON object | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
 | `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
-| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id) | When something newly appears in the Inbox as needing you, while signed in with Reachable from your phone on and the phone link running: one request per phone the account linked to this desk that is also paired here with Read. An item is pushed once, and not again if it returns within ten minutes; what already waited when pushing began is not pushed. The desk sends at most 30 a minute, 12 a minute per phone, holds off for a minute after the service says too many, and leaves a phone alone for ten minutes after the service has no push token for it. A failure is logged and dropped |
+| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id) | When something newly needs you in the Inbox or a Team's Run finishes with completion alerts enabled. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes. The desk sends at most 30 a minute and 12 a minute per phone, holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A failure is logged and dropped |
 
 New room user actors may record the host-known account id and the nickname or provider display name at the initiating action. Email addresses, credentials and pictures never enter an actor. Historical user actors without recorded identity remain anonymous; later sign-ins never relabel them. This stamp reads current host metadata synchronously and makes no account request.
 
@@ -862,9 +888,10 @@ The desk name is one local preference (`accountDeskName`) shared by account disc
 
 The sealed push is AES-GCM under that phone's own push key, bound to its device id and key number, and at most
 2,048 bytes before sealing. Inside it is the contract's `PushPlaintext` (`packages/contract/src/api.ts`):
-`{"v":1,"id","ts","kind":"needs-you","title","body","deep","waiting","card","risk"}`, where `id` names the push and `ts` is when it was made in
+`{"v":1,"id","ts","kind","title","body","deep","waiting","card","risk"}`, where `id` names the push and `ts` is when it was made in
 seconds. `waiting` is a count and nothing else: how many Inbox items wait on the person as the push is sent, for the
-number on the app's icon (optional, 0 to 9999; a phone older than the field ignores it). The title is the
+number on the app's icon (optional, 0 to 9999; a phone older than the field ignores it). Completion alerts leave this
+count unchanged. For `needs-you`, the title is the
 conversation's or Team's name, or the Lead's name for the Lead and its questions (at most 80 characters); the body is
 one line (at most 120 characters) saying what it waits on: the Lead's question, how many things the Lead waits on, or
 for a conversation the request of its newest open approval (the command, scrubbed as the phone's transcript is; a
@@ -878,7 +905,15 @@ once with no warning mark (the same reading, `assessApproval` in `packages/serve
 that runs the project's own checks, such as `pnpm test`, included), `high` otherwise; with `low` the notification may offer Allow once and Deny, which answer over the phone link like a tap on
 the card, naming the push's `id` as `notice` in `workspace/approval/decide`. The desk keeps, in memory only, which
 request each such push was about until that request is answered or its session ends, and takes a notification's answer
-only for that request; an allow only once, and only while the request still reads `low`. Any other push carries neither. Both are inside the sealed body only. The account
+only for that request; an allow only once, and only while the request still reads `low`. Both fields are inside the sealed body only.
+
+For `done`, the title is the Team's name and `deep` is `team:<id>`. The body is one fixed sentence about the ending,
+including whether known seats, helpers or background tasks are still running after 20 minutes of silence. It carries
+no transcript, diff, path, command, approval card or risk. The run journal holds one pending flag, cleared before the
+send so a restart cannot repeat it. An ending that became eligible with no reachable phone is skipped. These alerts
+follow **Goals ready to wrap** in Settings › Notifications.
+
+The account
 service checks that the phone is linked to this desk, passes the sealed push to the phone's push service with a fixed
 visible alert ("HarnessDesk", "New activity"), and sees which phone, when and how large, never the content. Source:
 `packages/server/src/phone-push.ts`.

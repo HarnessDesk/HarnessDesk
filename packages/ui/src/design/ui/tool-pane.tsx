@@ -215,7 +215,7 @@ const ToolPaneBar = ({
     className: cn(
       'flex shrink-0 items-center',
       height,
-      variant === 'annotate' && '[&>[data-annotation-hint]]:hidden @[36rem]/browser:[&>[data-annotation-hint]]:block',
+      variant === 'annotate' && 'absolute inset-x-0 bottom-0 z-(--hd-z-sticky) border-t border-(--hd-border) bg-(--hd-card) [&>[data-annotation-hint]]:hidden @[36rem]/browser:[&>[data-annotation-hint]]:block',
       variant === 'terminal'
         ? 'gap-2 pr-2 pl-[max(var(--hd-space-2-5),var(--titlebar-inset,0px))] text-sm text-(--hd-secondary-foreground) select-none'
         : 'gap-1 border-b border-(--hd-border) bg-(--hd-card) px-2',
@@ -365,7 +365,9 @@ const ToolPaneDocumentTab = ({ className, ...props }: React.ComponentProps<'span
     className={cn(
       'flex h-(--hd-control-h) min-w-24 shrink cursor-pointer items-center gap-1.5 rounded-(--hd-radius-sm) py-0 pr-2 pl-2 text-base leading-(--hd-line) whitespace-nowrap text-(--hd-secondary-foreground)',
       'hover:bg-(--hd-hover) hover:text-(--hd-foreground)',
-      'data-[clipped]:pointer-events-none data-[clipped]:opacity-0 [&>svg]:shrink-0 [&>[data-slot=chip]]:min-w-0 [&>[data-slot=chip]]:shrink',
+      'data-[clipped]:pointer-events-none data-[clipped]:opacity-0 [&>svg]:shrink-0',
+      // Reserve room for the page name. The cap overrides the shared chip's max-width.
+      'has-[[data-slot=chip]]:min-w-44 [&>[data-slot=chip]]:max-w-2/5! [&>[data-slot=chip]]:shrink-0',
       'data-[active]:bg-(--hd-muted) data-[active]:text-(--hd-foreground) data-[active]:shadow-[inset_0_0_0_1px_var(--hd-border)]',
       // A tab in a strip the person orders draws its move the way every sortable item does.
       sortableItemClass('horizontal'),

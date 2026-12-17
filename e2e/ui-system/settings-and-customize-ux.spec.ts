@@ -1,5 +1,47 @@
 import { expect, test } from '@playwright/test'
 
+test('General gives secondary row actions and choices the same control box', async ({ page }) => {
+  await page.goto('/preview.html?frame-wall=settings&frame-section=general')
+  const settings = page.locator('[data-page-destination="settings"]:visible')
+  const actions = [
+    settings.locator('button[title="Default runtime"]'),
+    ...['Rename', 'Change…', 'Reset'].map(name => settings.getByRole('button', { name, exact: true })),
+  ]
+  const styles = await Promise.all(actions.map(action => action.evaluate(button => {
+    const { backgroundColor, borderTopColor, borderTopWidth, borderRadius } = getComputedStyle(button)
+    return { height: button.getBoundingClientRect().height, backgroundColor, borderTopColor, borderTopWidth, borderRadius }
+  })))
+  for (const style of styles.slice(1)) expect(style).toEqual(styles[0])
+})
+
+test('General reserves its default rows while the runtime reads them', async ({ page }) => {
+  await page.goto('/preview.html?frame-wall=settings&frame-section=general&frame-delayed-defaults')
+  const settings = page.locator('[data-page-destination="settings"]:visible')
+  const folders = settings.getByRole('heading', { name: 'Conversation folders' })
+  await expect(settings.getByRole('status').filter({ hasText: 'Loading…' })).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  const before = (await folders.boundingBox())!
+  await page.evaluate(() => window.dispatchEvent(new Event('preview:defaults-ready')))
+  await expect(settings.locator('button[title="Default reasoning effort"]')).toBeVisible()
+  expect(Math.abs((await folders.boundingBox())!.y - before.y)).toBeLessThanOrEqual(1)
+})
+
+test('Settings navigation stays open when text size crosses the column breakpoint', async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 900 })
+  await page.goto('/preview.html?frame-wall=settings&frame-section=appearance')
+  const nav = page.getByRole('navigation', { name: 'Settings navigation' })
+  await expect(nav.getByRole('searchbox')).toBeVisible()
+  const textSize = page.locator('button[title="Text size"]')
+  await textSize.click()
+  await page.getByRole('menuitemradio', { name: '110%', exact: true }).click()
+  await expect(textSize).toHaveText('110%')
+  // Native zoom reports a smaller CSS viewport. The preview uses document zoom.
+  await page.setViewportSize({ width: 955, height: 818 })
+  await expect(page.locator('[data-slot="workbench-main"]')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Sidebar', exact: true })).toBeVisible()
+  await expect(nav.getByRole('searchbox')).toBeVisible()
+})
+
 test('the keyboard opens Text size on the current value', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=settings&frame-section=appearance')
   const row = page.locator('[data-slot="row"]').filter({ hasText: 'Text size' })

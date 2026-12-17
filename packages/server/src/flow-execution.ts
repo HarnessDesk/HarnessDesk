@@ -53,7 +53,7 @@ import { pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
-  evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
+  AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
@@ -83,6 +83,8 @@ import { canonicalDestination } from './git-worktree.js'
  */
 
 export type StoredFlowExecution = FlowExecution & {
+  /** A settled ending still eligible for a phone alert. Cleared durably before sending. */
+  phoneDonePending?: true
   /** Durable one-shot ownership fence; stored as version 3, never projected to clients. */
   mentionStopOnce?: string
   compiled: CompiledFlow
@@ -231,6 +233,8 @@ export interface FlowLeadGuard {
 }
 /** A compiled, authorized start. Lead provenance is supplied by token redemption. */
 export interface FlowStartRequest {
+  /** A new Team is ready to open as soon as its Run and Goal are durably linked. */
+  readonly returnAfterCreate?: boolean
   readonly expectedFolder?: WorkspaceFolderBinding
   readonly lead?: FlowLeadBinding
   readonly root: string
@@ -899,6 +903,7 @@ const questionStall = (card: number, reason: string): string => `Card #${card}: 
 const now = (): number => Date.now()
 
 export interface FlowExecutionsOptions {
+  readonly phoneDoneEnabled?: () => boolean
   readonly lead?: FlowLeadGuard
   readonly now?: () => number
   /** How long a pending release waits, past `RELEASE_STALL_MS`, before it stops being silent about it (#1027). Tests inject a small value; production leaves it at the default. */
@@ -1018,6 +1023,7 @@ export class FlowExecutions {
   readonly #closeListeners = new Set<(run: string, round: number) => void | Promise<void>>()
   /** Close processing a listener started, so `idle()` waits for it as it waits for the run queues. */
   readonly #closing = new Map<Promise<void>, string>()
+  readonly #phoneDoneEnabled: () => boolean
   /** The closes being processed now, by run and round: never two of one close at once. */
   readonly #processingCloses = new Set<string>()
   /** What a ready rule also needs besides its guards: no open admitted blocker and no pending exception. */
@@ -1030,6 +1036,7 @@ export class FlowExecutions {
     this.#team = team
     this.#port = port
     this.#now = options.now ?? now
+    this.#phoneDoneEnabled = options.phoneDoneEnabled ?? (() => false)
     this.#facts = options.facts ?? null
     this.#lead = options.lead ?? null
     this.#triggered = options.triggered ?? null
@@ -1768,6 +1775,22 @@ export class FlowExecutions {
 
   stored(id: string): StoredFlowExecution | null {
     return this.#runs.get(id) ?? null
+  }
+
+  phoneDoneRuns(): FlowExecution[] {
+    return [...this.#runs.values()].filter(run => run.phoneDonePending).map(projectExecution)
+  }
+
+  /** Clear this ending once, in the same queue that writes the run. */
+  takePhoneDone(id: string, at: number): Promise<boolean> {
+    return this.#queue.within(id, async () => {
+      const run = this.#runs.get(id)
+      if (this.#disposed || !run?.phoneDonePending || run.currentEndedAt !== at) return false
+      const { phoneDonePending: _pending, ...kept } = run
+      await this.#files.save(kept)
+      this.#runs.set(id, kept)
+      return true
+    })
   }
 
   owns(goal: string): boolean {
@@ -2706,7 +2729,7 @@ export class FlowExecutions {
        written. Otherwise a later, unrelated stop would offer an answer given
        for another moment. `continueAnswer` puts it back itself when its
        hand-back fails. */
-    const { keptAnswer, ...unkept } = run
+    const { keptAnswer, phoneDonePending: _pending, ...unkept } = run
     const previous = this.#runs.get(run.id)
     const at = this.#now()
     const departing = run.state !== 'running' && previous?.state !== run.state
@@ -2720,7 +2743,11 @@ export class FlowExecutions {
     } : run.state === 'running' && previous && previous.state !== 'running' ? { end: null, currentEndedAt: null } : {}
     const { mentionStopOnce: _mentionStopOnce, ...base } = run.state === 'stalled' && keptAnswer ? run : unkept
     const marker = !clearMentionStop && run.state === 'stopped' ? run.mentionStopOnce ?? previous?.mentionStopOnce : undefined
-    const next = { ...base, ...(marker ? { mentionStopOnce: marker } : {}), ...ending, updatedAt: at }
+    const phoneDonePending = run.state === 'settled' && (departing
+      ? run.end?.kind === 'complete' && this.#phoneDoneEnabled()
+      : previous?.phoneDonePending === true)
+    const next: StoredFlowExecution = { ...base, ...(marker ? { mentionStopOnce: marker } : {}),
+      ...(phoneDonePending ? { phoneDonePending: true } : {}), ...ending, updatedAt: at }
     try {
       await this.#files.save(next)
     } catch (error) {
@@ -3165,7 +3192,17 @@ export class FlowExecutions {
       }
     }
     run = await this.#put(this.#operation({ ...this.#get(id), goal: goal.id }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
-    await this.#queue.within(id, () => this.#afterStart(id))
+    const opening = this.#queue.within(id, () => this.#afterStart(id))
+    if (request.returnAfterCreate) {
+      void opening.catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error)
+        return this.#queue.within(id, () => this.#stall(id, reason))
+      }).catch((error: unknown) => {
+        this.#port.log('a new flow could not record its start failure', { run: id, error: error instanceof Error ? error.message : String(error) })
+      })
+      return this.#projectExecution(run)
+    }
+    await opening
     return this.#projectExecution(this.#get(id))
   }
 
@@ -4631,6 +4668,10 @@ export class FlowExecutions {
     const found = await this.#decision(run, last)
     if (!found) return
     if (found.decision.kind === 'wait') {
+      if (found.decision.reason === AMBIGUOUS_REVIEWS) {
+        await this.#stall(id, 'The reviews selected different revisions. Review the stopped run to see the attempts and start again with one revision to review.')
+        return
+      }
       // Waiting is said, never silent: the run's status names what its rule waits for.
       const reason = `Rule ${found.decision.rule.id}: ${found.decision.reason ?? 'Waiting for its evidence.'}`
       if (last.state !== 'waiting-evidence' || run.reason !== reason) {
@@ -5329,17 +5370,13 @@ export class FlowExecutions {
     const budget = policyOf(run).rearm ?? 3
     const spent = this.#spentOf(String(seat.id))
     if (spent.length >= budget) {
-      /* A Seat refused its finish for uncommitted work on the very turns that
-         tripped the breaker is not a Seat that stopped early: it tried to
-         finish and could not commit — almost always its own environment
-         refusing writes to the repository, which no retry will change. Said
-         as that, so the person is not left with a count (#1074). */
+      // Report the condition that refused the finish on these turns.
       const uncommitted = this.#uncommitted.get(`${run.goal}#${card.id}`)
       const couldNotCommit = uncommitted !== undefined && uncommitted.turn === spent.length && uncommitted.turns >= 2
       await this.#stall(
         id,
         couldNotCommit
-          ? `Card #${card.id}'s seat could not commit its work: its finish was refused for uncommitted files on ${uncommitted.turns} turns in a row, most likely because its environment refused writes to the repository and it did not commit with commit_work. It is not being handed its card again.`
+          ? `Card #${card.id} requires a local Git commit for its changes. The attempt still had uncommitted changes after ${uncommitted.turns} tries. Open its conversation to review the work left in its checkout.`
           : `Card #${card.id}'s seat stopped ${spent.length} times in an hour without finishing, so the Team stopped handing it the card. Open its conversation to see why.`,
       )
       return

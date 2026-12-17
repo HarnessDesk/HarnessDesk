@@ -2129,9 +2129,9 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                   <MenuItem
                     key={entry.path}
                     icon={<BranchIcon size={14} />}
-                    label={worktreeLabel(entry)}
+                    label={laneOf(entry) ? <Text role="row" truncate>{worktreeLabel(entry)}</Text> : worktreeLabel(entry)}
                     {...(apart.get(entry.path) ? { badge: apart.get(entry.path) } : {})}
-                    title={`${entry.branch ?? '(detached)'} — ${entry.path}`}
+                    title={`${laneOf(entry) ? `${worktreeLabel(entry)} · ` : ''}${entry.branch ?? '(detached)'} — ${entry.path}`}
                     selected={chosen?.path === entry.path}
                     disabled={gone(entry.path)}
                     onSelect={() =>

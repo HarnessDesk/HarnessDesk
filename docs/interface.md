@@ -124,6 +124,26 @@ agent** sends all of them as one message — each with its file, line numbers,
 quoted lines and note — through the message box's own queue, and empties the
 list only when the agent took the message.
 
+When Review opened from a conversation and shows its checkout, **Walkthrough**
+sits beside **Files**. **Write a walkthrough** adds one message to the original
+conversation. If the agent is working, the request waits in that conversation's
+queue and can be cancelled from Review. The conversation shows the request and
+the agent's short reply.
+
+The stops follow the agent's reading order. Select one to read its explanation
+and highlight its lines in the diff. Select a location when a stop has several.
+**Previous** and **Next**, or **J** and **K**, step through the stops. Line notes
+work in the highlighted diff. Review reports how many locations it could not
+match and lists the files and changed lines it did not cover under **Not in the
+walkthrough**. A replaced line counts as covered with the lines that replaced it. **Files** still has the whole change, and its keys still step
+through files.
+
+The walkthrough is saved for the conversation's working-tree or staged
+comparison. If the comparison changes, **Out of date** appears and the old
+explanation stays readable. Locations that can no longer be matched lose
+their links. **Write it again** asks for the new comparison. If the answer
+could not be read, **Try again** sends a new request.
+
 The review page keeps its file list — the filter, the totals and the files by
 folder — in a column beside the diffs, and the column stays in view while the
 diffs scroll (taller than the page's scrolling box, it scrolls on its own). Where the page is
@@ -963,6 +983,14 @@ in the tooltip. Unlink confirms before removing account access. These controls
 remain available while local Mobile is off or feature settings need repair,
 so access can still be reduced. Account sign-in and sign-out retain their
 independent lifetime.
+
+An account-linked phone can receive one alert when a Team's Run finishes.
+It names the Team and says whether it is ready to wrap or has work left.
+The desk waits for known helpers and background tasks. After 20 minutes
+without new activity it sends the alert with what is still running. A Run
+you stop sends no completion alert. A Run that needs your attention keeps
+its existing alert. **Settings › Notifications › Goals ready to wrap**
+also controls Team completion alerts on your phone.
 
 A paired phone can page through active and archived sessions, open their
 redacted conversations, and, with Run granted, start a session, reply or stop
@@ -2487,6 +2515,27 @@ the settings and window Codex reports back, not the values the draft expected.
 
 Which pages actually carry anything varies by runtime, and the audit of that —
 along with what Settings still does not do — is recorded with the audit.
+
+### Machines
+
+Settings › Machines lists **This Mac** first. **Add machine** takes a name and
+the SSH alias or destination, with an optional port. **Check connection**
+reports whether the host can be reached before **Save machine** becomes
+available. A host that answers reads **Ready**. A saved row shows
+**Connected** while its window is open, otherwise **Not connected**, **Host
+not running**, **Host not installed**, or **Different version**. A connection
+that drops shows **Reconnecting…** while the window tries again.
+
+**Open** uses an existing connection or opens the machine's desk in its own
+window. An installed host that is stopped offers **Start** instead. A missing
+host shows an install command to copy after you extract the archive yourself.
+If SSH cannot verify the host or sign in, connect once in Terminal using the
+command shown, then try again. Use a matching release if versions differ.
+**Remove** asks first and closes the connection. It leaves work and data on
+the other machine. See [Machines setup](machines.md).
+
+The settings specimens are at `preview.html?machines&theme=light` and
+`preview.html?machines&theme=dark`.
 
 ## What the desk observed
 

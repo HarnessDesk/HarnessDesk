@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { runtimeId, NO_CAPABILITIES } from '@harnessdesk/protocol'
+import { runtimeId, NO_CAPABILITIES, type ConfigOption } from '@harnessdesk/protocol'
 import { AppStore, emptySnapshot } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { SettingsTestPage } from '../test-support/settings-page'
@@ -12,6 +12,24 @@ const host = document.createElement('div')
 document.body.append(host)
 const root = createRoot(host)
 afterEach(() => { act(() => root.render(null)); vi.restoreAllMocks() })
+
+it('holds the default rows while choices load and lets unsupported choices go when the read finishes', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const runtime = runtimeId('demo')
+  Object.assign(store.getSnapshot(), emptySnapshot(), { activeRuntime: runtime, runtimes: [{ id: runtime, presentation: { name: 'Demo runtime' }, capabilities: NO_CAPABILITIES }] })
+  vi.spyOn(store.transport, 'request').mockResolvedValue([] as never)
+  let resolve!: (options: readonly ConfigOption[]) => void
+  vi.spyOn(store, 'newSessionDefaultsFor').mockReturnValue(new Promise(done => { resolve = done }))
+  await act(async () => root.render(<StoreProvider store={store}><SettingsTestPage section="general" onSignIn={() => {}} /></StoreProvider>))
+  expect(host.textContent).toContain('Default permission level')
+  expect(host.textContent).toContain('Default reasoning effort')
+  expect(host.textContent).toContain('Loading…')
+  await act(async () => resolve([{ id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'small',
+    choices: [{ value: 'small', label: 'Small' }] }]))
+  expect(host.textContent).not.toContain('Default reasoning effort')
+  expect(host.textContent).not.toContain('Loading…')
+  expect(host.querySelector('button[title="Default model"]')).toBeTruthy()
+})
 
 it('General exposes persisted runtime, permission and recommended model choices', async () => {
   const store = new AppStore('ws://localhost:0/')

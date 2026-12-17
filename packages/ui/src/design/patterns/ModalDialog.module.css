@@ -140,3 +140,5 @@
   gap: var(--hd-space-2);
   margin-left: auto;
 }
+
+.footerActions[data-reading-order] { flex-direction: row; }

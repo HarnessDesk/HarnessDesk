@@ -144,7 +144,7 @@ it('says committed work is not in main yet, merges it on the button, then offers
   const { store } = await rig()
   expect(text()).toContain('1 commit is not in main yet.')
   // What merging changes for the next session, which neither the count nor the button says.
-  expect(text()).toContain('New sessions start from main, so they will not have this work until it is merged')
+  expect(text()).toContain('To use this worktree in a new conversation, choose it under Continue earlier work in the Work in menu.')
   expect(button('Merge into main')!.title).toMatch(/^Brings .+ into main, so new sessions in this project start with this work$/)
 
   await act(async () => button('Merge into main')!.click())
@@ -207,6 +207,7 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
   expect(text()).toContain('This work is not in main yet.')
   expect(text()).toContain('1 file not committed')
+  expect(text()).toContain('To use this worktree in a new conversation, choose it under Continue earlier work in the Work in menu.')
   // Review first says where it leads, so it is not taken for the edit card's Review.
   expect(button('Review first')!.title).toContain('Open the Changes panel')
 

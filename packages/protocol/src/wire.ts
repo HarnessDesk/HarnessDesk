@@ -1,3 +1,4 @@
+import type { WalkthroughAddress, WalkthroughView } from './walkthrough.js'
 import type { ComputerState, ComputerSettings, ComputerPermission } from './computer.js'
 import type { IosFrame, SimulatorState } from './ios.js'
 import type { DeskFeatureState } from './features.js'
@@ -2730,7 +2731,7 @@ export interface HostMethods {
     result: FlowPreview
   }
   /** Starts a new Goal from a frozen, previewed flow. The only v2 call that spends anything. */
-  'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding }; result: FlowExecution }
+  'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding; readonly returnAfterCreate?: boolean }; result: FlowExecution }
   /** One run's current execution state. */
   'flow/execution': { params: { readonly run: string }; result: FlowExecution }
   /** Stops one run as the person. An already ended run is returned unchanged. */
@@ -3183,6 +3184,13 @@ export interface HostMethods {
     params: { readonly root: string; readonly branch: string; readonly create?: boolean }
     result: { readonly branch: string }
   }
+  /** The host's current comparison and the originating conversation's saved explanation. */
+  'walkthrough/read': { params: WalkthroughAddress; result: WalkthroughView }
+  /** Sends an ordinary turn only if the comparison the person saw still matches. */
+  'walkthrough/write': { params: WalkthroughAddress & { readonly change: string }; result: WalkthroughView }
+  /** Cancels just this request while it still waits in the ordinary queue. */
+  'walkthrough/cancel': { params: WalkthroughAddress & { readonly id: string }; result: WalkthroughView }
+
   'git/diff': {
     params: { readonly root: string; readonly path?: string; readonly staged?: boolean }
     result: { readonly diff: string }

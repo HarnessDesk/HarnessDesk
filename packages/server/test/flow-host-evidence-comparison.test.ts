@@ -41,6 +41,45 @@ for (const count of [1, 2]) {
   })
 }
 
+test('comparison advances when the judge picks between prose attempts at the same commit', E2E, async t => {
+  const d = await desk(t)
+  const run = await start(d, await comparison(d, 2, false), TASK)
+  const competitors = await claimed(d, run.goal, 'competitor', 2)
+  for (const [index, card] of competitors.entries()) {
+    const result = await d.host.teamPlane.complete(card.id, { handoff: `Recommendation ${index + 1}` }, scopeOf(card))
+    assert.doesNotMatch(result, /^Refused/)
+  }
+  const [judge] = await claimed(d, run.goal, 'judge', 1)
+  const scope = scopeOf(judge!)
+  const candidates = await d.host.teamPlane.reviewCandidates(judge!.id, scope)
+  assert.equal(candidates.length, 2)
+  assert.equal(new Set(candidates.map(candidate => candidate.at)).size, 1)
+  const picked = candidates.find(candidate => candidate.card === competitors[1]!.id)!
+  await d.host.teamPlane.recordReview({ intent: judge!.id, candidate: picked.id, verdict: 'picked' }, scope)
+  assert.doesNotMatch(await d.host.teamPlane.complete(judge!.id, { outcome: 'picked' }, scope), /^Refused/)
+  await person(d, run.goal, 'referee', 'merged')
+  assert.equal((await settled(d, run.id)).state, 'settled')
+})
+
+test('comparison with picks at different revisions stops for the person', E2E, async t => {
+  const d = await desk(t)
+  const run = await start(d, await comparison(d, 2, false), TASK)
+  const competitors = await claimed(d, run.goal, 'competitor', 2)
+  for (const [index, card] of competitors.entries()) await write(d, card, `Attempt ${index + 1}`)
+  const [judge] = await claimed(d, run.goal, 'judge', 1)
+  const scope = scopeOf(judge!)
+  const candidates = await d.host.teamPlane.reviewCandidates(judge!.id, scope)
+  assert.equal(new Set(candidates.map(candidate => candidate.at)).size, 2)
+  for (const candidate of candidates) await d.host.teamPlane.recordReview({ intent: judge!.id, candidate: candidate.id, verdict: 'picked' }, scope)
+  assert.doesNotMatch(await d.host.teamPlane.complete(judge!.id, { outcome: 'picked' }, scope), /^Refused/)
+  const stopped = await whenChanged(d, async () => {
+    const current = await execution(d, run.id)
+    return current.state !== 'running' || current.rounds.at(-1)?.state === 'waiting-evidence' ? current : null
+  }, 'the judge to open its next step or stop')
+  assert.equal(stopped.state, 'stalled')
+  assert.match(stopped.reason ?? '', /selected different revisions/)
+})
+
 test('an empty project check skips the check round and hands both attempts directly to the judge', E2E, async (t) => {
   const d = await desk(t)
   const run = await start(d, await comparison(d, 2, false), TASK)

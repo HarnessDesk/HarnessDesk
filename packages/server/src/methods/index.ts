@@ -39,6 +39,7 @@ import { terminalMethods } from './terminals.js'
 import { turnMethods } from './turns.js'
 import { usageMethods } from './usage.js'
 import { workspaceMethods } from './workspace.js'
+import { walkthroughMethods } from './walkthrough.js'
 import { worktreeMethods } from './worktrees.js'
 
 export type { HostContext, HostMethodTable, MethodHandler } from './context.js'
@@ -91,6 +92,7 @@ export const hostMethods: HostMethodTable = {
   ...workspaceMethods,
   ...terminalMethods,
   ...worktreeMethods,
+  ...walkthroughMethods,
   ...teamMethods,
   ...flowMethods,
   ...authoringMethods,
@@ -138,6 +140,7 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   workspaceMethods,
   terminalMethods,
   worktreeMethods,
+  walkthroughMethods,
   teamMethods,
   flowMethods,
   authoringMethods,

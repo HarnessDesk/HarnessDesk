@@ -1044,6 +1044,18 @@
   font: inherit;
 }
 
+/* The card clips its outer corners. Give the first and last full-width
+   targets the card's own radius, a step on the scale, so their inset keyboard
+   outline follows the card; the card's border covers the 1px between them. */
+.rows > .rowButton:first-child {
+  border-start-start-radius: var(--hd-card-radius, var(--hd-radius-lg));
+  border-start-end-radius: var(--hd-card-radius, var(--hd-radius-lg));
+}
+.rows > .rowButton:last-child {
+  border-end-start-radius: var(--hd-card-radius, var(--hd-radius-lg));
+  border-end-end-radius: var(--hd-card-radius, var(--hd-radius-lg));
+}
+
 /* A row that opens and also folds (`RowButton fold`): the button and the fold
    share the row's line, its inset and its one rule. The rule is the pair's,
    so it runs under the fold too, and a card's last row draws none. */
@@ -1537,6 +1549,13 @@ pre.mono:not([data-block])[data-wrap] {
   width: calc(100% * 1024 / 824);
   height: calc(100% * 1024 / 824);
   max-width: none;
+}
+
+/* Adjacent rows share a rule. Keep the radio focus ring inside its own target. */
+.rows[role='radiogroup'] > .rowChoice:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline-offset: calc(-1 * var(--hd-ring-width));
 }
 
 /* A row that is one answer among several. */

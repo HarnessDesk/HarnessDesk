@@ -1,3 +1,4 @@
+import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
 import { carryOnMarker, splitSessionKey } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
@@ -561,8 +562,10 @@ const UserMessage = ({ item, sentAt }: { item: UserMessageItem; sentAt?: number 
     isLeadMessageSource(block.label) && leadKeys.has(leadMessageKey(id ?? '', wrapContext(block.label, block.text)))
   // An adapter that peels the desk's envelope off a runtime's history leaves the block in `context`.
   const leadBlocks = [...injections, ...(item.context ?? [])].filter(isLead)
-  const folded = injections.filter(block => !isLead(block))
-  const agentContext = (item.context ?? []).filter(block => !isLead(block))
+  const shown = (block: { label: string; text: string }) => !isLead(block) &&
+    !(text.trim() === WALKTHROUGH_REQUEST && block.label === WALKTHROUGH_CONTEXT)
+  const folded = injections.filter(shown)
+  const agentContext = (item.context ?? []).filter(shown)
   const attachments = item.content.filter((part) => part.type !== 'text')
   const images = imagesOf(item)
   const singleImage = images.length === 1

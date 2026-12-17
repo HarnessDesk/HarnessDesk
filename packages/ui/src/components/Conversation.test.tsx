@@ -415,6 +415,16 @@ it('a new conversation whose agent has not taken the first message shows it as s
   expect(container.textContent).not.toContain('What should we build?')
 })
 
+it('a first message that is only a picture shows the picture while its session starts', () => {
+  const { store } = rig(session(), new Map(), {
+    firstSends: new Map([[KEY, { text: '', attached: [{ type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Pasted image' }] }]]),
+  })
+  render(store)
+
+  expect(container.querySelector('img[src^="data:image/png"]')).not.toBeNull()
+  expect(container.textContent).toContain('Starting the session…')
+})
+
 it('an empty conversation with nothing on its way still opens on the welcome', () => {
   render(rig(session(), new Map(), { firstSends: new Map() }).store)
   expect(container.textContent).not.toContain('Starting the session…')

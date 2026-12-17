@@ -95,6 +95,15 @@ test('automatic development checkouts start from the default branch and keep oth
   assert.equal((await git(repo, 'branch', '--show-current')).trim(), 'another-session')
 })
 
+test('checkouts asked for at once under one name each take their own', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  const made = await Promise.all([1, 2, 3].map(() => worktrees.create(repo, { name: 'fix-the-build' })))
+  assert.deepEqual(made.map(tree => tree.branch).sort(), ['harnessdesk/fix-the-build', 'harnessdesk/fix-the-build-2', 'harnessdesk/fix-the-build-3'])
+  // A refusal does not keep the next one waiting.
+  await assert.rejects(worktrees.create(repo, { name: 'lost', base: 'no-such-branch' }))
+  assert.equal((await worktrees.create(repo, { name: 'lost' })).branch, 'harnessdesk/lost')
+})
+
 test('automatic checkouts prefer the remote default over a local main branch', async (t) => {
   const { repo, worktrees } = await fixture(t)
   await writeFile(join(repo, 'shared.txt'), 'remote default\n')

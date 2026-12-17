@@ -1,3 +1,4 @@
+import type { WalkthroughRange } from '@harnessdesk/protocol'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 
 import { Button, Textarea } from '../design'
@@ -88,6 +89,10 @@ export const COLLAPSE_AFTER = 400
 
 export interface DiffViewProps {
   readonly diff: string
+  /** A location selected outside the diff. It shares the line-pick highlight without starting a note. */
+  readonly highlight?: WalkthroughRange
+  /** Changes when the reader asks to bring the first selected line into view. */
+  readonly reveal?: number
   /**
    * Set where the payload may be a whole file rather than a diff: `'added'`
    * (or `true`) for an added file, drawn as its additions; `'removed'` for a
@@ -166,7 +171,7 @@ const withoutIntroductions = (lines: readonly PresentedDiffLine[]): PresentedDif
   return shown
 }
 
-const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, hunkHeader = true, preferences, actions, quote }: DiffViewProps) => {
+const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = true, unfolded = false, hunkHeader = true, preferences, actions, quote, highlight, reveal }: DiffViewProps) => {
   const { prefs: saved, set } = useDiffPreferences()
   const prefs = preferences ?? saved
   const shouldWrap = wrap ?? prefs.wrap
@@ -195,14 +200,14 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
   const displayLines = useMemo(() => {
     // The post-hunk "no newline" marker is a fact about the change, not part
     // of git's file introduction, so it keeps the quiet metadata treatment.
-    const withoutHeaders = withoutIntroductions(presentDiffLines(lines, prefs.hideWhitespace, prefs.highlightWords))
+    const withoutHeaders = withoutIntroductions(presentDiffLines(lines, prefs.hideWhitespace && !highlight, prefs.highlightWords))
     const hunks = withoutHeaders.filter((line) => line.kind === 'hunk')
     if (!hunkHeader) return withoutHeaders.filter((line) => line.kind !== 'hunk')
     if (hunks.length === 1 && startsAtFirstNewLine(hunks[0]!.text)) {
       return withoutHeaders.filter((line) => line !== hunks[0])
     }
     return withoutHeaders
-  }, [lines, prefs.hideWhitespace, prefs.highlightWords, hunkHeader])
+  }, [lines, prefs.hideWhitespace, prefs.highlightWords, hunkHeader, Boolean(highlight)])
   const hunkRows = useMemo(
     () => displayLines.flatMap((line, index) => (line.kind === 'hunk' ? [index] : [])),
     [displayLines],
@@ -339,6 +344,21 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
 
   const visible = expanded ? displayLines : displayLines.slice(0, COLLAPSE_AFTER)
   const hidden = displayLines.length - visible.length
+  const firstHighlighted = highlight && visible.findIndex(line =>
+    (highlight.side === 'before' ? line.oldNumber : line.newNumber) === highlight.start)
+  useEffect(() => {
+    if (!reveal || firstHighlighted === undefined || firstHighlighted < 0) return
+    const frame = requestAnimationFrame(() => {
+      rows.current.get(firstHighlighted)?.scrollIntoView?.({ block: 'center', behavior: scriptedScrollBehavior() })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [firstHighlighted, reveal])
+  const highlighted = (line: PresentedDiffLine): boolean => {
+    if (!highlight) return false
+    const number = highlight.side === 'before' ? line.oldNumber : line.newNumber
+    return number !== null && number >= highlight.start && number <= highlight.end
+  }
+
 
   const go = useCallback(
     (next: number) => {
@@ -470,7 +490,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                 }`}
                 {...(line.kind === 'hunk' && hunkRows[hunk] === index ? { 'data-current': '' } : {})}
                 {...(index === hintAt ? { 'data-note-hint': '' } : {})}
-                {...(picked && quotable(line) && index >= Math.min(picked.anchor, picked.head) && index <= Math.max(picked.anchor, picked.head) ? { 'data-picked': '' } : {})}
+                {...(highlighted(line) || (picked && quotable(line) && index >= Math.min(picked.anchor, picked.head) && index <= Math.max(picked.anchor, picked.head)) ? { 'data-picked': '' } : {})}
               >
                 {inline ? (
                   <td className={styles.gutter}>{line.newNumber ?? line.oldNumber ?? ''}</td>

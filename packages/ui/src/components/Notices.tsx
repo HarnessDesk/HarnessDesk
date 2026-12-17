@@ -796,7 +796,7 @@ export const NoticeStripOutlet = ({
 }) => {
   const layout = useRegisterStripHost(host, area, hostId)
   const heldRef = useRef<readonly NoticeMessage[] | null>(null)
-  const place = useKeepPlaceBelow(layout.ref)
+  const place = useKeepPlaceBelow(layout.ref, placement === 'page')
   const snapshot = useSnapshot()
   const registry = useContext(ComposerMountsContext)
   const standing = useStanding()
@@ -850,12 +850,17 @@ export const NoticeStripOutlet = ({
   const shown = placement === 'page' || layout.visible ? messages : []
   const held = heldStrip(heldRef, shown, currentDestination.kind === 'dashboard')
   return (
-    <div className="contents" ref={placement === 'page' ? undefined : place.ref}>
+    <div className="contents" ref={place.ref}>
       {shown.length > 0 ? <NoticeStrip
         messages={shown}
         placement={placement}
-        onDismiss={(id) => { if (placement !== 'page') place.hold(); heldRef.current = null; dismissals.get(id)?.() }}
-        onMute={(id) => (standing && id === standing.message.id ? standing.mute : undefined)}
+        onDismiss={(id) => { place.hold(); heldRef.current = null; dismissals.get(id)?.() }}
+        onMute={(id) => {
+          const mute = standing && id === standing.message.id ? standing.mute : undefined
+          return mute && placement === 'page'
+            ? () => { place.hold(); heldRef.current = null; mute() }
+            : mute
+        }}
       /> : held ? <NoticeStrip messages={held} placement={placement} held onDismiss={() => {}} /> : null}
     </div>
   )
@@ -870,22 +875,34 @@ export const NoticeStripOutlet = ({
  * screen stays where it was. A view at its top has nothing above to bring in
  * and moves as before; a view whose start did not move is left alone.
  */
-const useKeepPlaceBelow = (probe: (element: HTMLElement | null) => void) => {
+const useKeepPlaceBelow = (probe: (element: HTMLElement | null) => void, insidePage: boolean) => {
   const box = useRef<HTMLElement | null>(null)
-  const pending = useRef<{ readonly view: HTMLElement; readonly top: number; readonly until: number } | null>(null)
-  const ref = useCallback((element: HTMLElement | null) => { box.current = element; probe(element) }, [probe])
+  const pending = useRef<{ view: HTMLElement; anchor: Element; top: number; until: number } | null>(null)
+  const ref = useCallback((element: HTMLElement | null) => {
+    box.current = element
+    if (!insidePage) probe(element)
+  }, [insidePage, probe])
   useLayoutEffect(() => {
     const held = pending.current
     if (!held) return
-    const moved = held.view.getBoundingClientRect().top - held.top
-    if (moved === 0 && Date.now() < held.until) return
+    const moved = held.anchor.getBoundingClientRect().top - held.top
+    if (!insidePage && moved === 0 && Date.now() < held.until) return
     pending.current = null
-    if (moved !== 0 && held.view.isConnected) held.view.scrollTop += moved
+    if (moved !== 0 && held.anchor.isConnected) {
+      const scale = insidePage && held.view.offsetHeight ? held.view.getBoundingClientRect().height / held.view.offsetHeight : 1
+      held.view.scrollTop += moved / scale
+    }
   })
   const hold = useCallback(() => {
-    const view = box.current ? scrolledAfter(box.current) : null
-    pending.current = view ? { view, top: view.getBoundingClientRect().top, until: Date.now() + 1000 } : null
-  }, [])
+    const strip = box.current
+    if (!strip) return
+    // A page scrolls the strip and its content together, so measure the
+    // first block after the strip within that scrollport.
+    const view = insidePage ? strip.closest<HTMLElement>('[data-slot="destination-scroll"]') : scrolledAfter(strip)
+    const anchor = insidePage ? strip.nextElementSibling : view
+    pending.current = view && view.scrollTop > 0 && anchor
+      ? { view, anchor, top: anchor.getBoundingClientRect().top, until: Date.now() + 1000 } : null
+  }, [insidePage])
   return { ref, hold }
 }
 

@@ -109,7 +109,11 @@ export const teamStartStore = (): AppStore => {
       // a person's dry run asks once, then notes the answer (#2316), in the
       // host's own words.
       if (new URLSearchParams(location.search).get('ask') === 'independent' && policy.roles.some(role => role.id === 'reviewer')) {
-        problems.push((input.independent ?? target.getSnapshot().frontDoor?.independent ?? []).includes('reviewer')
+        const answered = (input.independent ?? target.getSnapshot().frontDoor?.independent ?? []).includes('reviewer')
+        if (answered && new URLSearchParams(location.search).has('hold-validation')) {
+          await new Promise<void>(resolve => window.addEventListener('show-fixture-validation', () => resolve(), { once: true }))
+        }
+        problems.push(answered
           ? { level: 'warning', at: 'roles.reviewer', text: 'You said Runtime 3’s model is made by a different company than Runtime 2’s. They count as independent on your word, because which company runs each model can’t be told here.' }
           : { level: 'error', at: 'roles.reviewer', confirm: { kind: 'independent', role: 'reviewer' },
             text: 'Should the agent that reviews be a different kind from the agent that writes? A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 3 uses. If Runtime 3 and Runtime 2 use different companies’ models, say so; if not, choose another agent to review.' })

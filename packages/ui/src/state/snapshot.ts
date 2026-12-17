@@ -1,6 +1,7 @@
 import { DEFAULT_DIFF_PREFS, type DiffPrefs } from '../editor'
 import { DEFAULT_TEXT_SIZE, type TextSize } from '../lib/text-size'
 import type { BrowserTileMount } from '../lib/browser-tiles'
+import type { UserContent } from '@harnessdesk/protocol'
 import type {
   DeskFeatureState,
   HarnessDeskAccountStatus,
@@ -284,6 +285,12 @@ export interface BrowserRunFailure {
   readonly exitCode: number
   /** The last line of output, colour codes removed; empty when it printed nothing. */
   readonly line: string
+}
+
+/** A first message as it was sent: the words, and what rode along that is not words. */
+export interface FirstSend {
+  readonly text: string
+  readonly attached?: readonly UserContent[]
 }
 
 export interface AppSnapshot {
@@ -612,14 +619,14 @@ export interface AppSnapshot {
    * reads as taken, and a second send from the same draft waits. Another
    * draft, in another pane or opened by "New session", takes its own.
    */
-  readonly draftsStarting: ReadonlyMap<number, { readonly text: string }>
+  readonly draftsStarting: ReadonlyMap<number, FirstSend>
   /**
    * A draft's first message after its conversation exists and before that
    * message is on its transcript, by conversation. The agent can take
    * seconds to take its first prompt; the empty conversation shows the
    * message as sent meanwhile, never the welcome that reads as if it was lost.
    */
-  readonly firstSends: ReadonlyMap<SessionKey, { readonly text: string }>
+  readonly firstSends: ReadonlyMap<SessionKey, FirstSend>
   /**
    * Which draft each pane holds, by pane id. A pane gets a new id whenever a
    * fresh draft is shown in it — "New session", closing its conversation, a

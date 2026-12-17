@@ -44,7 +44,8 @@ export class DeskFeatures {
   constructor(private readonly file: string, defaults: Choices,
     private readonly transition: (feature: DeskFeature, enabled: boolean) => Promise<void>,
     private readonly changed: (state: DeskFeatureState) => void,
-    private readonly io: { write: typeof atomicJson } = { write: atomicJson }) {
+    private readonly io: { write: typeof atomicJson } = { write: atomicJson },
+    private readonly unavailable: Partial<Record<DeskFeature, string>> = {}) {
     this.#pending = `${file}.pending`
     this.#repairMarker = `${file}.repair`
     try {
@@ -62,7 +63,10 @@ export class DeskFeatures {
       }
     } catch { this.#state = OFF; this.#problem = preferenceProblem }
   }
-  read(): DeskFeatureState { return { ...this.#state, ...(this.#problem ? { problem: this.#problem } : {}) } }
+  read(): DeskFeatureState {
+    return { lead: !this.unavailable.lead && this.#state.lead, mobile: !this.unavailable.mobile && this.#state.mobile,
+      ...(this.#problem ? { problem: this.#problem } : {}) }
+  }
   /** Portable explicit choices only. Unknown or transitional preferences never enter a backup. */
   choices(): Partial<Choices> | null { return this.#problem || this.#changing ? null : { ...this.#choices } }
   #queue<T>(operation: () => Promise<T>): Promise<T> {
@@ -82,7 +86,7 @@ export class DeskFeatures {
     return this.#queue(async () => {
       if (this.#problem) return
       for (const feature of ['lead', 'mobile'] as const) {
-        if (!this.#state[feature]) continue
+        if (!this.read()[feature]) continue
         try { await this.transition(feature, true) }
         catch {
           this.#latch({ kind: 'transition', feature, message: `${feature === 'lead' ? 'Lead' : 'Mobile'} could not start. Repair feature settings to turn both features off. Retained service files, history and pairings are left unchanged. Check the service configuration or seek diagnostic support before enabling it again.` })
@@ -96,6 +100,7 @@ export class DeskFeatures {
   }
   set(feature: DeskFeature, enabled: boolean): Promise<DeskFeatureState> {
     return this.#queue(async () => {
+      if (enabled && this.unavailable[feature]) throw Error(this.unavailable[feature])
       if (this.#problem) throw Error('Repair feature settings before changing features.')
       const choices = { ...this.#choices, [feature]: enabled }, before = this.#state
       let transitioned = false, saved = false

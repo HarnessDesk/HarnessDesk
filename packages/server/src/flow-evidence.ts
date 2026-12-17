@@ -148,6 +148,7 @@ export interface FactChoice {
   /** Null when it is not a verdict yet: CI still running, a pull request still open when another state is wanted. */
   readonly passed: boolean | null
   readonly reviewTarget?: ReviewTargetBinding
+  readonly checkout?: EvidenceRecord['checkout']
 }
 
 /**
@@ -271,7 +272,7 @@ const choicesFor = (guard: FlowEvidenceGuard, context: FlowEvidenceContext): Fac
     // A Seat's own `run_check` informs its review and is never a rule's evidence, for or against (#1082).
     if (fact.kind === 'check' && fact.advisory) continue
     const fresh = view.freshness.state === 'fresh'
-    const one = (question: string, at: string, passed: boolean | null, reviewTarget?: ReviewTargetBinding): void => { out.push({ id: record.id, question, at, fresh, passed, reviewTarget }) }
+    const one = (question: string, at: string, passed: boolean | null, reviewTarget?: ReviewTargetBinding): void => { out.push({ id: record.id, question, at, fresh, passed, reviewTarget, checkout: record.checkout }) }
     if ('check' in guard && fact.kind === 'check' && fact.run === guard.check) {
       one('check', fact.at, checkPassed(fact) && fact.counted !== false)
     } else if ('ci' in guard && fact.kind === 'ci') {
@@ -333,7 +334,13 @@ const reviewChoice = (answer: string, context: FlowEvidenceContext, subjects: re
     ? context.reviewers.map((seat) => `review:${seat}`)
     : [...new Set(choices.map((one) => one.question))]
   if (required.length === 0) return { state: 'waiting', reason: WAITING_REVIEW }
-  const verdictsAt = (subject: FlowSubject) => required.map((question) => chooseFact(choices, { question, at: subject.at, reviewTarget: subject.reviewTarget }))
+  const verdictsAt = (subject: FlowSubject) => {
+    // Several independent attempts may answer without changing their common base commit.
+    // Their recorded checkout distinguishes which answer the reviewer chose.
+    const shared = subjects.some(one => one.card !== subject.card && one.at === subject.at)
+    const scoped = shared ? choices.filter(one => one.checkout?.cwd === subject.checkout.cwd && one.checkout?.branch === subject.checkout.branch) : choices
+    return required.map(question => chooseFact(scoped, { question, at: subject.at, reviewTarget: subject.reviewTarget }))
+  }
   const chosen = subjects.filter((subject) => verdictsAt(subject).some((one) => one.state === 'pass'))
   if (chosen.length > 1) return { state: 'waiting', reason: AMBIGUOUS_REVIEWS }
   if (chosen.length === 0) {

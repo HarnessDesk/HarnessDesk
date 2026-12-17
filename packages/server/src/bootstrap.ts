@@ -25,7 +25,7 @@ import { isUnifiedGrokVersion, type KnownAgent } from './installs/known-agents.j
 import { commandName, InstallService } from './installs/service.js'
 import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } from './agent-registry.js'
 import { agentBaseEnvironment, agentEnvSettings, agentSettingsEnv } from './agent-env.js'
-import { CredentialBroker } from './credentials.js'
+import { CredentialBroker, unavailableCipher } from './credentials.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
 import { corpusRoot, type CorpusKind, type RemoteEventsSource } from './ledger/index.js'
@@ -212,6 +212,7 @@ export interface BootstrapOptions {
   /** Launch defaults from the shell; saved feature choices override these. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
+  readonly headlessMachine?: boolean
   readonly phoneLink?: HostOptions['phoneLink']
   /** Test seam: a scripted provider for the Lead's model requests. */
   readonly leadMessagesTransport?: HostOptions['leadMessagesTransport']
@@ -263,6 +264,7 @@ export const createDefaultHost = (
   pathReady: Promise<unknown>
 } => {
   const stateDir = options.stateDir ?? defaultStateDir()
+  const native = !options.headlessMachine
   setBrowserEngine(options.browserEngine ?? null)
   const logger = new Logger('harnessdesk', {
     level: options.logLevel ?? 'info',
@@ -334,11 +336,10 @@ export const createDefaultHost = (
     logger: logger.child('phone-screen'),
   })
   const extensions = new SupervisedExtensionHost(
-    new ExtensionKernel({ logger: logger.child('extensions'), iosEngine, computerEngine }),
+    new ExtensionKernel({ logger: logger.child('extensions'), ...(native ? { iosEngine, computerEngine } : {}) }),
     {
       logger: logger.child('plugin-host'),
-      iosEngine,
-      computerEngine,
+      ...(native ? { iosEngine, computerEngine } : {}),
       // Installed plugins' browser tools reach the same page the built-ins do.
       ...(options.browserEngine ? { browserEngine: options.browserEngine } : {}),
       // Each installed plugin's process runs under the Node permission model
@@ -799,9 +800,7 @@ export const createDefaultHost = (
   })
 
   const host: Host = new Host({
-    computer,
-    phoneScreen,
-    simulator: {
+    ...(native ? { computer, phoneScreen, simulator: {
       diagnose: () => iosEngine.diagnose(),
       devices: () => iosEngine.devices(),
       boot: udid => iosEngine.boot(udid),
@@ -809,7 +808,7 @@ export const createDefaultHost = (
       defaultDevice,
       showFrame: udid => iosEngine.frame(udid),
       tapFrame: (udid, x, y, frameId) => iosEngine.tapFrame(udid, x, y, frameId),
-    },
+    } } : { mobileUnavailable: true }),
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
@@ -830,7 +829,8 @@ export const createDefaultHost = (
     ...(process.env['HARNESSDESK_CATALOG_REFRESH_MINUTES'] !== undefined
       ? { catalogRefreshMs: Math.max(0, Number(process.env['HARNESSDESK_CATALOG_REFRESH_MINUTES']) || 0) * 60_000 }
       : {}),
-    ...(options.credentialCipher ? { credentialCipher: options.credentialCipher } : {}),
+    ...(native ? (options.credentialCipher ? { credentialCipher: options.credentialCipher } : {})
+      : { credentialCipher: unavailableCipher }),
     ...(options.accountOpenExternal ? { accountOpenExternal: options.accountOpenExternal } : {}),
     ...(options.accountCloudUrl ? { accountCloudUrl: options.accountCloudUrl } : {}),
     ...(options.deskName ? { deskName: options.deskName } : {}),
@@ -954,7 +954,7 @@ export const createDefaultHost = (
 
   // Windows a phone session left fitted when the host or its helper stopped
   // without putting them back go back now. Nothing waits on it.
-  void phoneScreen.restoreLeftovers()
+  if (native) void phoneScreen.restoreLeftovers()
 
   // Nothing waits on this; it is returned so a test can, and so the shape of
   // the promise is visible to whoever reads the wiring. See `shell-path.ts`.

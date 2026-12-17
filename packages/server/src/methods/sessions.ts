@@ -576,6 +576,7 @@ export const sessionMethods = {
     // id, and an archive mark left behind is a row hidden forever.
     await ctx.pictures.forget({ runtime: runtime.info.id, sessionId: id })
     await ctx.transcripts.forget(runtime.info.id, id, { deleteIndex: true })
+    await ctx.walkthroughs.forget({ runtime: runtime.info.id, sessionId: id })
     ctx.sessions.discardConflictOwners(conflictOwners)
     await ctx.loadouts.forget(runtime.info.id, id)
     ctx.sessionIndex.deleted(runtime.info.id, id)

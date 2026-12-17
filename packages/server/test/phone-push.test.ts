@@ -2,16 +2,19 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { PushPlaintext, SendPushRequest } from '@harnessdesk/contract'
 import { b64u, fromB64u, generatePushKey, openPushJson, randomBytes } from '@harnessdesk/crypto'
 import type { Device } from '@harnessdesk/phone-link'
-import { PHONE_ALERTS_SAID, phoneAlertsOf, type AgentEvent, type Approval, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_SAID, phoneAlertsOf, runtimeId, sessionId, turnId, type AgentEvent, type Approval, type FlowExecution, type GoalActivity, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
 import type { PhonePushStatus, SealedPhonePush } from '../src/harnessdesk-account.js'
 import { Logger } from '../src/log.js'
 import { phoneApprovalId } from '../src/phone-thread.js'
 import { startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount } from '../src/phone-link.js'
 import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
+import { PhoneDone, type PhoneDoneSession } from '../src/phone-done.js'
+import { sourceDigest } from '../src/flow-execution.js'
+import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
 const device = (name: string, extra: Partial<Device> = {}): Device => ({
   id: b64u(randomBytes(16)), pub: b64u(randomBytes(32)), name, tiers: ['read', 'run', 'answer'], pushKey: b64u(generatePushKey()), kid: 1,
@@ -74,6 +77,241 @@ const open = async (target: Device, push: SealedPhonePush) => {
 }
 const waitingOf = async (target: Device, push: SealedPhonePush) =>
   PushPlaintext.parse(await openPushJson(fromB64u(target.pushKey), push.deviceId, { kid: push.kid, nonce: push.nonce, ciphertext: push.ciphertext })).waiting
+
+const DONE_FLOW = `
+version: 2
+name: Finish work
+roles:
+  writer: { kind: agent, uses: writer }
+seed: { role: writer, title: Finish work }
+complete: { writer: [done] }
+rules: []
+`
+const DONE_AGENTS = [agent('writer', ['done', 'failed'], 'fake')]
+const MINUTE = 60_000
+
+const doneRig = async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  let enabled = true
+  const flow = await goalRig(t, { executionOptions: { phoneDoneEnabled: () => enabled, now: Date.now } })
+  const linked = device('Linked phone')
+  const account = new FakeAccount(signedIn([linked]))
+  const helpers = new Map<string, string[]>()
+  const sessions = new Map<string, PhoneDoneSession>()
+  let activity: GoalActivity = 'ready-to-wrap'
+  let inbox = inboxOf()
+  const build = () => new PhonePushSender({
+    account, devices: () => [linked], inbox: async () => inbox, leadName: async () => null, delayMs: 1,
+    log: () => {},
+    done: new PhoneDone({
+      enabled: () => enabled,
+      runs: () => flow.executions.phoneDoneRuns(), take: (id, at) => flow.executions.takePhoneDone(id, at),
+      goal: async id => ({ title: flow.sentences.get(id)!, activity, uncheckedDone: 0, cards: flow.board(id).intents }),
+      seat: id => flow.seats.get(id)?.session,
+      helpers: ({ runtime, sessionId }) => (helpers.get(sessionId) ?? []).map(id => ({ runtime, sessionId: id })),
+      session: ({ sessionId }) => sessions.get(sessionId),
+    }),
+  })
+  let sender = build()
+  t.after(() => sender.dispose())
+  const round = async (next = inbox) => {
+    inbox = next
+    sender.poke()
+    t.mock.timers.tick(1)
+    await sender.settled()
+  }
+  const start = async (continues?: string) => {
+    const run = await flow.flows.startGoal({ root: '/repo', sentence: 'Finish the change', source: DONE_FLOW, sourcePath: null,
+      compiled: flow.compile(DONE_FLOW, DONE_AGENTS), ...(continues ? { continues } : {}),
+      authorization: { sourceDigest: sourceDigest(DONE_FLOW), commandDigest: sourceDigest(''), approvedAt: 1 } })
+    await flow.flows.flush()
+    return flow.flows.executionsFor(run.goal).find(one => one.id === run.id)!
+  }
+  const finish = async (run: FlowExecution, outcome = 'done') => {
+    const round = run.rounds.at(-1)!
+    await flow.team.complete(round.cards[0]!, { outcome }, flow.sessionOf(round.seats[0]!))
+    await flow.flows.flush()
+    assert.equal(flow.flows.executionsFor(run.goal).find(one => one.id === run.id)?.state, 'settled')
+  }
+  const read = async () => Promise.all(account.sent.map(one => open(linked, one.push)))
+  await round()
+  return { flow, linked, account, sessions, helpers, round, start, finish, read,
+    enable: (next: boolean) => { enabled = next }, activity: (next: GoalActivity) => { activity = next },
+    advance: async (ms: number) => { t.mock.timers.tick(ms); await sender.settled() },
+    restart: async () => { sender.dispose(); await flow.restart(); sender = build(); await round() },
+  }
+}
+
+const quiet = (patch: Partial<PhoneDoneSession> = {}): PhoneDoneSession => ({
+  working: false, helpersWorking: false, waiting: false, tasks: [], ...patch,
+})
+const runningTask = { id: 'task', kind: 'command', state: 'running', label: 'private command', command: 'private command', cwd: '/private/work', stoppable: true } as const
+
+test('a Team completion waits for a nested helper and its reported background task', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  const main = rig.flow.sessionOf(run.rounds[0]!.seats[0]!).sessionId
+  rig.helpers.set(main, ['helper'])
+  rig.helpers.set('helper', ['nested'])
+  rig.sessions.set('nested', quiet({ working: true, tasks: [runningTask] }))
+  const inbox = inboxOf(waiting('chat:fake:other', 'chat', 'Another conversation'))
+  await rig.round(inbox)
+  const before = rig.account.sent.length
+  await rig.finish(run)
+  await rig.round()
+  assert.equal(rig.account.sent.length, before, 'a helper is still working')
+  rig.sessions.set('nested', quiet({ tasks: [runningTask] }))
+  await rig.round()
+  assert.equal(rig.account.sent.length, before, 'the helper ended but its task did not')
+  rig.sessions.set('nested', quiet({ tasks: [{ ...runningTask, state: 'completed' }] }))
+  await rig.round()
+  assert.deepEqual((await rig.read()).slice(before), [{ v: 1, kind: 'done', title: 'Finish the change', body: 'The run finished and is ready to wrap.', deep: `team:${run.goal}` }])
+  assert.equal(await waitingOf(rig.linked, rig.account.sent.at(-1)!.push), 1)
+  assert.equal(rig.account.sent.at(-1)!.push.collapse, pushCollapse(`team:${run.goal}`))
+})
+
+test('a settled ending is consumed durably and a later run on the same Team alerts once more', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  await rig.finish(run)
+  await rig.round()
+  assert.equal((await rig.read()).filter(one => one.kind === 'done').length, 1)
+  await rig.restart()
+  await rig.round()
+  assert.equal(rig.account.sent.length, 1)
+  const again = await rig.start(run.id)
+  assert.equal(again.goal, run.goal)
+  rig.activity('working')
+  await rig.finish(again)
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(one => one.body), ['The run finished and is ready to wrap.', 'The run finished with work left.'])
+})
+
+test('a person stopping a run sends nothing and a stalled or unrouted run only needs you', async t => {
+  const rig = await doneRig(t)
+  const stopped = await rig.start()
+  await rig.flow.executions.stop(stopped.id)
+  await rig.round()
+  assert.deepEqual(await rig.read(), [])
+  const unrouted = await rig.start()
+  await rig.finish(unrouted, 'failed')
+  const blocked = waiting(`team:${unrouted.goal}`, 'team', 'Finish the change')
+  await rig.round(inboxOf(blocked))
+  rig.flow.beforeOpen = () => { throw new Error('Cannot open the seat') }
+  const stalled = await rig.start()
+  assert.equal(stalled.state, 'stalled')
+  await rig.round(inboxOf(blocked, waiting(`team:${stalled.goal}`, 'team', 'Finish the change')))
+  assert.deepEqual((await rig.read()).map(one => one.kind), ['needs-you', 'needs-you'])
+})
+
+test('a completed run that still needs the person only sends needs-you', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  await rig.finish(run)
+  rig.activity('needs-you')
+  await rig.round(inboxOf(waiting(`team:${run.goal}`, 'team', 'Finish the change')))
+  rig.activity('ready-to-wrap')
+  await rig.round(inboxOf())
+  assert.deepEqual((await rig.read()).map(one => one.kind), ['needs-you'])
+})
+
+test('a helper that asks the person after the run ended still reports the finish once it is done', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  const main = rig.flow.sessionOf(run.rounds[0]!.seats[0]!).sessionId
+  rig.helpers.set(main, ['helper'])
+  rig.sessions.set('helper', quiet({ working: true, waiting: true }))
+  await rig.finish(run)
+  await rig.round(inboxOf(waiting('chat:fake:helper', 'chat', 'Helper')))
+  await rig.advance(30 * MINUTE)
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(one => one.kind), ['needs-you'])
+  rig.sessions.set('helper', quiet({ working: true }))
+  await rig.round(inboxOf())
+  assert.equal(rig.account.sent.length, 1)
+  rig.sessions.set('helper', quiet())
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(one => one.kind), ['needs-you', 'done'])
+})
+
+test('twenty minutes of quiet triggers one alert that names the remaining work', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  const main = rig.flow.sessionOf(run.rounds[0]!.seats[0]!).sessionId
+  rig.helpers.set(main, ['helper'])
+  rig.sessions.set('helper', quiet({ working: true, tasks: [runningTask] }))
+  await rig.finish(run)
+  await rig.round()
+  await rig.advance(15 * MINUTE)
+  rig.sessions.set('helper', quiet({ working: true, turn: { id: turnId('helper-turn') }, tasks: [runningTask] }))
+  await rig.round()
+  await rig.advance(19 * MINUTE)
+  assert.deepEqual(await rig.read(), [])
+  await rig.advance(MINUTE)
+  assert.deepEqual((await rig.read()).map(one => one.body), ['The run ended, but helpers and background tasks are still running.'])
+  await rig.advance(20 * MINUTE)
+  assert.equal(rig.account.sent.length, 1)
+})
+
+test('new task output extends the quiet deadline and identical task polls leave it alone', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  const main = rig.flow.sessionOf(run.rounds[0]!.seats[0]!).sessionId
+  const task = (output: string) => quiet({ tasks: [{ ...runningTask, output }] })
+  rig.sessions.set(main, task('First'))
+  await rig.finish(run)
+  await rig.round()
+  await rig.advance(15 * MINUTE)
+  rig.sessions.set(main, task('Later'))
+  await rig.round()
+  await rig.advance(10 * MINUTE)
+  assert.deepEqual(await rig.read(), [])
+  rig.sessions.set(main, task('Later'))
+  await rig.round()
+  await rig.advance(10 * MINUTE)
+  assert.deepEqual((await rig.read()).map(one => one.body), ['The run ended, but background tasks are still running.'])
+})
+
+test('a host restart preserves an alert waiting on known work and reports a failed task when it ends', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  const main = rig.flow.sessionOf(run.rounds[0]!.seats[0]!).sessionId
+  rig.sessions.set(main, quiet({ tasks: [runningTask] }))
+  await rig.finish(run)
+  await rig.round()
+  await rig.restart()
+  assert.deepEqual(await rig.read(), [])
+  rig.sessions.set(main, quiet({ tasks: [{ ...runningTask, state: 'failed', endedAt: Date.now() }] }))
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(one => one.body), ['The run finished, but a background task failed.'])
+})
+
+test('silencing wrap alerts while a helper is finishing drops that ending', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  const main = rig.flow.sessionOf(run.rounds[0]!.seats[0]!).sessionId
+  rig.helpers.set(main, ['helper'])
+  rig.sessions.set('helper', quiet({ working: true }))
+  await rig.finish(run)
+  await rig.round()
+  rig.enable(false)
+  rig.sessions.set('helper', quiet())
+  await rig.round()
+  rig.enable(true)
+  await rig.round()
+  assert.deepEqual(await rig.read(), [])
+})
+
+test('reconnecting a phone does not backfill a run that finished while it was unreachable', async t => {
+  const rig = await doneRig(t)
+  const run = await rig.start()
+  rig.account.snapshot = signedIn([rig.linked], false)
+  await rig.finish(run)
+  await rig.round()
+  rig.account.snapshot = signedIn([rig.linked])
+  await rig.round()
+  assert.deepEqual(await rig.read(), [])
+})
 
 // Blind review, round 28: an approval waiting did not badge the phone's icon. A closed app cannot count for itself,
 // so the push carries how many things wait on the person as it is sent.
@@ -273,7 +511,7 @@ test('nothing is pushed while signed out or with Reachable from your phone off',
   assert.equal(out.account.sent.length, 1)
 })
 
-test('the phone link pushes through the account when the Inbox changes', async () => {
+test('the phone link pushes through the account when the Inbox changes', async t => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-push-'))
   const linked = device('Linked phone')
   const nearby = device('Nearby only')
@@ -290,6 +528,14 @@ test('the phone link pushes through the account when the Inbox changes', async (
     sendPush: async push => { pushes.push(push); return 'sent' },
   }
   let inbox = inboxOf()
+  const flow = await goalRig(t, { executionOptions: { phoneDoneEnabled: () => true } })
+  const run = await flow.start(DONE_FLOW, DONE_AGENTS)
+  await flow.flows.flush()
+  const settledRun = () => flow.flows.executionsFor(run.goal).find(one => one.id === run.id)!
+  const round = settledRun().rounds[0]!
+  const seat = flow.sessionOf(round.seats[0]!)
+  // A task update is the only notification after the run has settled.
+  let session = quiet({ tasks: [runningTask] })
   let broadcast: (notification: WireNotification) => void = () => {}
   const host = {
     call: async (method: string) => {
@@ -300,7 +546,13 @@ test('the phone link pushes through the account when the Inbox changes', async (
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
     attachPhoneLink: (_control: PhoneLinkControl) => {},
   }
-  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account, pushDelayMs: 5 })
+  const done = new PhoneDone({
+    enabled: () => true,
+    runs: () => flow.executions.phoneDoneRuns(), take: (id, at) => flow.executions.takePhoneDone(id, at),
+    goal: async id => ({ title: flow.sentences.get(id)!, activity: 'ready-to-wrap', cards: flow.board(id).intents }),
+    seat: id => flow.seats.get(id)?.session, helpers: () => [], session: () => session,
+  })
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account, done, pushDelayMs: 5 })
   try {
     const settle = () => new Promise(resolve => setTimeout(resolve, 60))
     broadcast({ method: 'lead/changed', params: {} } as never)
@@ -311,6 +563,17 @@ test('the phone link pushes through the account when the Inbox changes', async (
     assert.equal(pushes.length, 1)
     assert.equal(pushes[0]!.deviceId, linked.id)
     assert.deepEqual(await open(linked, pushes[0]!), { v: 1, title: 'Dex', body: 'Merge it now?', kind: 'needs-you', deep: 'ask:m9' })
+    await flow.team.complete(round.cards[0]!, { outcome: 'done' }, seat)
+    await flow.flows.flush()
+    assert.equal(settledRun().state, 'settled')
+    broadcast({ method: 'flow/execution-changed', params: { execution: settledRun() } })
+    await settle()
+    assert.equal(pushes.length, 1)
+    session = quiet()
+    broadcast({ method: 'event', params: { runtime: runtimeId(seat.runtime), event: { type: 'session/tasks', sessionId: sessionId(seat.sessionId), tasks: [] } } })
+    await settle()
+    assert.equal(pushes.length, 2)
+    assert.deepEqual(await open(linked, pushes[1]!), { v: 1, kind: 'done', title: 'Finish the change', body: 'The run finished and is ready to wrap.', deep: `team:${run.goal}` })
   } finally {
     await running.close()
     await rm(home, { recursive: true, force: true })

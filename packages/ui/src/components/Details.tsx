@@ -690,10 +690,10 @@ const Changes = ({
   const footCount = distinctFiles(staged ? files : [...files, ...stagedFiles])
   useEffect(() => {
     onFoot(
-      footCount > 0 ? `${footCount} file${footCount === 1 ? '' : 's'}` : '',
+      footCount > 0 ? `${footCount} ${staged ? 'staged' : 'working tree'} file${footCount === 1 ? '' : 's'}` : '',
       footCount > 0 && git?.branch ? `against ${git.branch}` : '',
     )
-  }, [footCount, git?.branch, onFoot])
+  }, [footCount, git?.branch, onFoot, staged])
 
   /** Puts text into the focused composer — a review comment the agent will act on. */
   const toComposer = (text: string): void => {
@@ -1030,8 +1030,8 @@ const RepositoryChanges = ({
   const allRead = members.every((member) => held[member.path] !== undefined)
   useEffect(() => { if (focusAsk && allRead) takeChangesFocus(focusAsk) }, [focusAsk, allRead])
   useEffect(() => {
-    onFoot(total > 0 ? `${total} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
-  }, [total, members.length, onFoot])
+    onFoot(total > 0 ? `${total} ${staged ? 'staged' : 'working tree'} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
+  }, [total, members.length, onFoot, staged])
   return (
     <>
       <CommitAll members={members} changed={changed} onRan={() => setCommitted((count) => count + 1)} />

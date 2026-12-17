@@ -53,6 +53,7 @@ import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
 import { folderName } from './phone-redact.js'
+import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
 import { answerLeadPersonGate, answerLeadResult, validateLeadResult } from './lead/person-decision.js'
@@ -60,6 +61,7 @@ import { LoadoutStore, LoadoutRecorder } from './loadouts.js'
 import { readKeptTranscriptFile } from './kept-transcript.js'
 import { Storage } from './storage.js'
 import { SessionWorktrees } from './session-worktrees.js'
+import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
@@ -122,8 +124,10 @@ import {
   type ApprovalDecision,
   type NoticeItem,
   type SeatCeiling,
+  currentTurn,
   flowStepOf,
   isBusy,
+  subagentsOutlastTurn,
   isDueQueued,
   isStoppable,
   isNoticeTurn,
@@ -651,6 +655,7 @@ export interface HostOptions {
   /** Launch default only; an explicit saved feature choice takes precedence. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
+  readonly mobileUnavailable?: boolean
   readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
@@ -1119,6 +1124,7 @@ export class Host {
   readonly #quietRuns: QuietRuns
   readonly #sessionIndex: SessionIndex
   readonly #reviewBase: ReviewBase
+  readonly #walkthroughs: Walkthroughs
   readonly #sessionIndexRepos: SessionIndexRepos
   #sessionIndexSeed: Promise<void> = Promise.resolve()
   readonly #sessionIndexAbort = new AbortController()
@@ -1437,6 +1443,7 @@ export class Host {
     this.registry.onDetached((record, previous) => this.#recordRegistryMutation(record, previous))
     this.#logger = options.logger.child('host')
     this.#state = options.state ?? new StateStore()
+    this.#walkthroughs = new Walkthroughs(join(this.#state.directory, 'walkthroughs'))
     this.#mentionBudget = new MentionObserverBudget({ file: join(this.#state.directory, 'lead', 'mention-observer-budget.json') })
     try { this.#consultAuthority = new ConsultAuthorityStore(join(this.#state.directory, 'consult-authority'), { afterCommit: options.consultAuthorityAfterCommit }) }
     catch (error) { this.#consultAuthorityFailed = true; this.#logger.warn('consult authority unavailable', { error: String(error) }) }
@@ -1447,7 +1454,7 @@ export class Host {
         if (state.problem) { this.#leadReady = false; this.#leadLifetime?.seal() }
         this.#push({ method: 'app/features/changed', params: state })
         void this.#intake.followingChanged().catch(() => {})
-      })
+      }, undefined, options.mobileUnavailable ? { mobile: 'Mobile is not available on this machine.' } : {})
     this.#leadEnabled = !this.#features.read().problem && this.#features.read().lead
     this.#unsubscribeChatRoots = this.#state.onChatRootsChanged(snapshot => {
       this.#push({ method: 'chats/rootsChanged', params: snapshot })
@@ -2244,6 +2251,7 @@ export class Host {
        * projection. The engine builds the subjects and judges them itself.
        */
       lead: this.#leadBudgets,
+      phoneDoneEnabled: () => this.#phoneDoneEnabled(),
       facts: async (goal) => {
         const state = this.#goalState(goal)
         return this.#evidence.factsForGoal(goal, await projectOf(state.cwd ?? state.root, state.root))
@@ -4724,6 +4732,7 @@ export class Host {
     await this.#sessionIndexRepos.close()
     await this.#storage.close()
     await this.#sessionWorktrees.settled()
+    await this.#walkthroughs.settled()
     this.#sessionIndex.close()
     await this.#gateways.dispose()
     this.#usage?.dispose()
@@ -4826,7 +4835,8 @@ export class Host {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtimeId(runtime), makeSessionId(id)),
-            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval) })
+            approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval),
+            done: this.#phoneDone() })
         this.#harnessDeskAccount.watchPhones(true)
       // The phone is told why it is dropped, so it can say Mobile was turned off here instead of that the computer sleeps.
       } else { this.#harnessDeskAccount.watchPhones(false); await this.#mobileService?.close('mobile-off'); this.#mobileService = null }
@@ -7147,14 +7157,15 @@ export class Host {
       ...document.board,
       intents: document.board.intents.map((intent) => {
         const resolution = resolutions.get(intent.id) ?? unreviewed
+        const state = resolution.resolution === 'finished' ? 'done' as const : 'abandoned' as const
         return {
           ...intent,
-          state: resolution.resolution === 'finished' ? 'done' as const : 'abandoned' as const,
+          state,
           claim: null,
           blockedBy: null,
           blockedReason: null,
           ...(resolution.reason?.trim() ? { note: resolution.reason.trim() } : {}),
-          updatedAt: at,
+          updatedAt: intent.state === state ? intent.updatedAt : at,
         }
       }),
     }
@@ -7938,6 +7949,7 @@ export class Host {
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,
+      walkthroughs: this.#walkthroughs,
       storage: this.#storage,
       team: this.#team,
       flows: this.#flows,
@@ -10745,10 +10757,10 @@ export class Host {
       const caller = this.#browserCaller(identity)
       return caller ? this.#browserSites.actionSignal(caller) : undefined
     },
-    admit: async ({ kind, url, method }, identity, signal) => {
+    admit: async ({ kind, url, method, expression }, identity, signal) => {
       const caller = this.#browserCaller(identity)
       if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
-      await this.#browserSites.admit(caller, kind, url, signal, method)
+      await this.#browserSites.admit(caller, kind, url, signal, method, expression)
     },
     handoff: async (reason, identity, signal) => {
       const caller = this.#browserCaller(identity)
@@ -13314,6 +13326,7 @@ export class Host {
         // Before the agent can commit: the review of this conversation's work diffs from here.
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+        admitLive?.assertDispatch?.()
         const handoff = this.#beginSegmentSend(record, live, scope)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
@@ -13397,6 +13410,7 @@ export class Host {
     const waiting = record.queue.messages.find((message) => message.id === id)
     // Gone or already going: either way it is on its way or out of reach.
     if (!waiting || waiting.state === 'sending') return
+    if (waiting.fixed) throw new Error('This message waits until the agent is done.')
     // Now means now: a message timed for later loses its time.
     this.registry.untimeQueued(record, id)
     this.registry.moveQueued(record, id, 0)
@@ -15534,6 +15548,16 @@ export class Host {
       }
     }
 
+    let completedWalkthrough = false
+    if (event.type === 'turn/completed') {
+      const completed = record?.session.turns.find(turn => turn.id === event.turn.id) ?? event.turn
+      const address = { runtime, sessionId: event.sessionId }
+      completedWalkthrough = this.#walkthroughs.owns(address, completed)
+      void this.#walkthroughs.complete(address, completed).catch(() => this.#logger.warn('Could not save the walkthrough.'))
+    }
+    if (event.type === 'session/detached' || event.type === 'session/closed') {
+      this.#walkthroughs.detached({ runtime, sessionId: event.sessionId })
+    }
     if (record && event.type === 'session/detached') this.#pushQueue(record)
     if (record && (event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'approval/requested' ||
       (event.type === 'session/tasks' && event.tasks.some((task) => task.state === 'running')))) {
@@ -15717,7 +15741,7 @@ export class Host {
     }
     // A turn that ended on a usage limit opens a carry-on incident; one that continued a move settles it.
     // A replacement account would reopen the checkout without this conversation's read controls.
-    if (event.type === 'turn/completed' && !this.#disposed && !this.#sessionIndex.readOnly(runtime, event.sessionId)) {
+    if (event.type === 'turn/completed' && !this.#disposed && !completedWalkthrough && !this.#sessionIndex.readOnly(runtime, event.sessionId)) {
       const at = { runtime: String(runtime), sessionId: String(event.sessionId) }
       const mayTake = carryOnMayTake(event.turn)
       const deciding = carryOnKey(at.runtime, at.sessionId)
@@ -16981,6 +17005,54 @@ export class Host {
       this.#turnTimes.set(key, { revision, intervals })
     }
     return intervals
+  }
+
+  #phoneDoneEnabled(): boolean {
+    const mobile = this.#features.read()
+    if (this.#disposed || !mobile.mobile || mobile.problem) return false
+    const prefs = this.#state.state.preferences['systemNotifications']
+    if (!prefs || typeof prefs !== 'object') return true
+    const switches = prefs as Readonly<Record<string, unknown>>
+    return switches['enabled'] !== false && switches['goalReadyToWrap'] !== false
+  }
+
+  #phoneDone(): PhoneDone {
+    return new PhoneDone({
+      enabled: () => this.#phoneDoneEnabled(),
+      runs: () => this.#flows.phoneDoneRuns(),
+      take: (id, at) => this.#flows.takePhoneDone(id, at),
+      goal: async id => {
+        const standing = this.#goalStore.standing(id)
+        if (!standing || standing.restored) return null
+        const view = await this.#goals.view(id)
+        if (view.goal.state !== 'open') return null
+        return { title: view.goal.sentence, activity: view.activity, uncheckedDone: view.uncheckedDone, cards: view.board.intents }
+      },
+      seat: id => this.#evidence.seats.byId(id as SeatId)?.session,
+      helpers: at => {
+        const known = this.#sessionIndex.conversations.helpersOf(runtimeId(at.runtime), makeSessionId(at.sessionId))
+        // The host also knows live helper links that did not need a durable grant edge.
+        for (const [child, root] of this.#delegatedBy) {
+          if (root.runtime !== at.runtime || root.sessionId !== at.sessionId) continue
+          const { runtime, id } = splitSessionKey(child)
+          known.push({ runtime, sessionId: id })
+        }
+        return known
+      },
+      session: at => {
+        const runtime = runtimeId(at.runtime), id = makeSessionId(at.sessionId)
+        const record = this.registry.get(runtime, id)
+        if (!record) return undefined
+        const key = sessionKey(runtime, id)
+        return {
+          working: record.running.size > 0 || this.#queueBusy(record) || this.#dispatching.has(key) || this.#draining.has(key),
+          helpersWorking: subagentsOutlastTurn(record.session),
+          waiting: record.approvals.size > 0 || (this.#carryOn?.asked(at.runtime, at.sessionId) ?? false),
+          turn: currentTurn(record.session),
+          tasks: record.tasks,
+        }
+      },
+    })
   }
 
   #phoneSummary(row: SessionSummary): SessionSummary {

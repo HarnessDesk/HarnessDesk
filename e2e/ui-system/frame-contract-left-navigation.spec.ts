@@ -46,8 +46,8 @@ for (const theme of WALL_THEMES) {
     const nav = page.getByRole('navigation', { name: 'Settings navigation' })
     const group = nav.locator('[data-left-group]').first()
     const rows = group.locator('[data-left-row]')
-    // Account, General, Appearance, Notifications, Mobile and Keyboard shortcuts: Mobile joined the first group.
-    await expect(rows).toHaveCount(6)
+    // Account, General, Appearance, Notifications, Mobile, Machines and Keyboard shortcuts.
+    await expect(rows).toHaveCount(7)
     const anatomy = await rows.evaluateAll(nodes => nodes.map(node => {
       const button = node.querySelector('[data-slot="sidebar-menu-button"]')!
       const icon = button.querySelector('[data-slot="sidebar-menu-icon"]')!

@@ -2253,6 +2253,7 @@ it('empty skills and filtered regions render only a short title and their own ac
   expect([...container.querySelectorAll('button')].map(b => b.textContent)).toContain('From GitHub…')
   await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'From GitHub…')!.click())
   expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Add from GitHub')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('looks for skill instructions and supporting files in the folder you choose. It uses that version until you update the skill.')
 })
 it('Needs you with no findings has no empty action', async () => {
   await mount(library([entry('ready', ['reaches', 'reaches'])]), undefined, { initialView: { chip: 'needs-you' } })

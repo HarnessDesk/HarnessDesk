@@ -121,7 +121,10 @@ it('keeps usage pricing and preview warnings visible while technical Details are
     expect(warnings).toHaveLength(1)
     for (const notice of [...cost, ...warnings]) expect(notice.closest('[hidden]')).toBeNull()
     const plan = container.querySelector('[aria-label="Who does what"]')!
-    for (const notice of [...cost, ...warnings]) expect(notice.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const graph = plan.querySelector('[data-slot="flow-graph"]')!
+    for (const notice of [...cost, ...warnings]) expect(notice.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const trigger = plan.querySelector('[aria-label="Configure Writes"]')!
+    expect(trigger.compareDocumentPosition(warnings[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(warnings[0]?.textContent).toContain('Worth reading first')
     // Never the role's key in the sentence; it stays on hover.
     expect(warnings[0]?.textContent).not.toContain('roles.reviewer')
@@ -389,7 +392,8 @@ it('explains the same read-only refusal before and after a Judge is configured',
   const template = TEAM_START_POLICIES.comparison
   const allowed = { id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: { settings: [], how: 'Native guard' } } }
   const refused = { id: 'delta', presentation: { name: 'Delta' }, ceilings: {} }
-  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [allowed, refused] as never })
+  const unknown = { id: 'epsilon', presentation: { name: 'Epsilon' } }
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [allowed, refused, unknown] as never })
   let flow = withComparisonJudge(template, template, null)
   const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
     flow, template, preview: { ...emptyPreview(), seats: flow.roles.some(role => role.id === 'judge') ? [seat('judge', true)] : [] },
@@ -404,6 +408,9 @@ it('explains the same read-only refusal before and after a Judge is configured',
     const unavailable = choices.find(row => row.textContent?.includes('Delta'))!
     expect(unavailable.getAttribute('aria-disabled')).toBe('true')
     expect(unavailable.textContent).toContain('Cannot enforce read-only access')
+    const unverified = choices.find(row => row.textContent?.includes('Epsilon'))!
+    expect(unverified.getAttribute('aria-disabled')).toBe('true')
+    expect(unverified.textContent).toContain('Read-only access could not be verified.')
     return choices.find(row => row.textContent === 'Gamma')!
   }
   const eligible = await choose()
@@ -454,7 +461,7 @@ it.each([false, true])('keeps the attempt check editable when empty, including a
   ] }
   const template = checked ? withAttemptCheck(baseline, baseline, 'npm test') : baseline
   let current: FlowPolicy = template
-  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: { settings: [], how: 'Native guard' } } } as never] })
   const onPolicy = (policy: FlowPolicy) => { current = policy; paint() }
   const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: current, template, preview: emptyPreview(), roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy }} /></StoreProvider>)
   act(paint)
@@ -515,7 +522,7 @@ it('keeps a saved custom check’s success and incoming guards through clearing,
     ...base.rules.filter(rule => rule.on === 'judge'),
   ] }
   let current: FlowPolicy = template
-  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' }, ceilings: { read: { settings: [], how: 'Native guard' } } } as never] })
   const onPolicy = (flow: FlowPolicy) => { current = flow; paint() }
   const paint = () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{ flow: current, template, preview: emptyPreview(), roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy }} /></StoreProvider>)
   act(paint)

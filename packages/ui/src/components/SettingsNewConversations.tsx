@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { runtimeId, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { runtimeId, type ConfigOption, type OptionValue, type RuntimeId } from '@harnessdesk/protocol'
 import { Banner, PageOptions, Row, Rows, RowValue, Section } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { defaultRuntimeOf } from '../state/snapshot'
@@ -15,19 +15,21 @@ export default function SettingsNewConversations() {
   // draft's own pick (#2421) nor a hand-off, which moves one conversation to
   // another agent, changes what this row says.
   const runtime = defaultRuntimeOf(snapshot)
-  const [options, setOptions] = useState<readonly ConfigOption[]>([])
+  const [read, setRead] = useState<{ runtime: RuntimeId; options: readonly ConfigOption[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const options = read?.runtime === runtime ? read?.options ?? [] : []
+  const loading = runtime !== null && read?.runtime !== runtime
   useEffect(() => {
     let current = true
-    setOptions([])
     setError(null)
     if (runtime) void Promise.resolve(store.newSessionDefaultsFor(runtime)).then(answer => {
-      if (current) setOptions(answer ?? [])
+      if (current) setRead({ runtime, options: answer ?? [] })
     }).catch(async error => {
       if (!current) return
-      setError(error instanceof Error ? error.message : 'The runtime could not read its new-conversation defaults. Try again.')
       const choices = await store.newSessionDefaultChoicesFor(runtime).catch(() => [])
-      if (current) setOptions(choices)
+      if (!current) return
+      setRead({ runtime, options: choices })
+      setError(error instanceof Error ? error.message : 'The runtime could not read its new-conversation defaults. Try again.')
     })
     return () => { current = false }
   }, [store, runtime])
@@ -53,7 +55,7 @@ export default function SettingsNewConversations() {
         : store.setNewSessionDefault(runtime, option.id, option.type === 'boolean' ? value === 'true' : value as OptionValue)
       void next.then(async answer => {
         if (defaultRuntimeOf(store.getSnapshot()) !== runtime) return
-        setOptions(answer)
+        setRead({ runtime, options: answer })
         // A refused recommendation stays visible until an explicit pick
         // makes the complete set of start values acceptable.
         if (error) await store.newSessionDefaultsFor(runtime)
@@ -66,6 +68,11 @@ export default function SettingsNewConversations() {
   }]} />
   // A signed-out default's refusal is what its banner already says (#1775).
   const shown = error !== null && runtime && explainedBySignIn(error, snapshot.accountsByRuntime[runtime]) ? null : error
+  const defaults = [
+    { label: 'Default permission level', option: permission },
+    { label: 'Default model', option: model },
+    { label: 'Default reasoning effort', option: effort },
+  ]
   return <Section title="New conversations">
     {shown && <Banner tone="warning">{shown}</Banner>}
     <Rows>
@@ -74,9 +81,13 @@ export default function SettingsNewConversations() {
         items: snapshot.runtimes.map(info => ({ value: info.id, label: info.presentation.name })),
         change: value => { void store.chooseDefaultRuntime(runtimeId(value)) },
       }]} />} />
-      {permission && <Row title="Default permission level" control={control(permission, 'Default permission level')} />}
-      {model && <Row title="Default model" control={control(model, 'Default model')} />}
-      {effort && <Row title="Default reasoning effort" control={control(effort, 'Default reasoning effort')} />}
+      {defaults.map(({ label, option }, index) => option || loading ? (
+        <Row key={label} title={label} control={option ? control(option, label) : (
+          <RowValue reserveControl>
+            {index === 0 && <span role="status">Loading…</span>}
+          </RowValue>
+        )} />
+      ) : null)}
     </Rows>
   </Section>
 }

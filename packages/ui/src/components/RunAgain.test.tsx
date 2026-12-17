@@ -134,7 +134,15 @@ it('shows the task the Run is titled from in a field tall enough to read it whol
     await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Retry" onStarted={() => {}} onClose={() => {}} /></StoreProvider>))
     const field = (label: string) => [...document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')].find(one => one.textContent === label)?.control
     expect(field('Task')?.tagName).toBe('TEXTAREA')
-    expect((field('Task') as HTMLTextAreaElement).value).toBe(task)
+    const taskField = field('Task') as HTMLTextAreaElement
+    expect(taskField.value).toBe(task)
+    expect(document.body.textContent).toContain('You can edit its inputs and agent choices below')
+    const changedTask = 'Commit the completed changes locally before handing them over.'
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(taskField, changedTask)
+      taskField.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(store.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved-source', { task: changedTask, branch: 'main' }, expect.anything())
     // A short value that is not the task keeps its one line.
     expect(field('Branch')?.tagName).toBe('INPUT')
   } finally { act(() => root.unmount()); container.remove() }

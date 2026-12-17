@@ -56,7 +56,11 @@ export class TeamInbox {
       if (!goal || (goal.goal.state !== 'wrapped' && ((named && !next.flowExecutions.has(named)) || savedRunMissing))) continue
       known.add(team.id)
       if (goal?.goal.state === 'wrapped' || (execution && execution.state !== 'running' && execution.state !== 'stalled')) continue
-      for (const wait of overview.needsYou) {
+      const waits = overview.needsYou.length || execution?.state !== 'stalled' || !execution.reason
+        ? overview.needsYou
+        : [{ kind: 'run' as const, sessionKey: null, approval: null, card: null, summary: execution.reason,
+          since: execution.currentEndedAt ?? execution.endedAt ?? team.updatedAt }]
+      for (const wait of waits) {
         const id = JSON.stringify([KIND, team.id, execution?.id, wait.kind, wait.sessionKey ?? null, wait.approval ?? wait.card])
         waiting.add(id)
         const old = next.inbox.find(entry => entry.id === id)
@@ -86,12 +90,12 @@ export class TeamInbox {
   }
 }
 
-/** The card a kept Needs-you alert waits on, read from its id; null for an approval, a question or any other entry. */
-const waitingCardOf = (entry: InboxEntry): number | null => {
+/** A kept wait can open a decision card or the Run that needs recovery. */
+const waitingTargetOf = (entry: InboxEntry): number | 'run' | null => {
   if (entry.kind !== KIND) return null
   try {
     const [, , , kind, , card] = JSON.parse(entry.id) as unknown[]
-    return kind === 'card' && typeof card === 'number' ? card : null
+    return kind === 'run' ? kind : kind === 'card' && typeof card === 'number' ? card : null
   } catch { return null }
 }
 
@@ -99,11 +103,12 @@ const waitingCardOf = (entry: InboxEntry): number | null => {
  * A kept destination is data; resolve it to the Team's ordinary door on use. An alert about a decision opens that
  * decision, not only the Team: Chat was where it left the person, to find the card themselves (UX round 12-15).
  */
-export const teamInboxAction = (entry: InboxEntry, store: Pick<AppStore, 'openTeamRoom' | 'openTeamDecision'>) => {
+export const teamInboxAction = (entry: InboxEntry, store: Pick<AppStore, 'openTeamRoom' | 'openTeamDecision' | 'requestTeamFrame'>) => {
   if (!entry.open?.startsWith('team:')) return {}
-  const team = entry.open.slice('team:'.length), card = waitingCardOf(entry)
-  return card !== null
-    ? { go: () => store.openTeamDecision(team, card), goLabel: `Open #${card}` }
+  const team = entry.open.slice('team:'.length), target = waitingTargetOf(entry)
+  if (target === 'run') return { go: () => store.requestTeamFrame(team, 'run'), goLabel: 'Review stopped Run' }
+  return target !== null
+    ? { go: () => store.openTeamDecision(team, target), goLabel: `Open #${target}` }
     : { go: () => store.openTeamRoom(team), goLabel: 'Open the Team' }
 }
 

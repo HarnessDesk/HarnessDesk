@@ -31,7 +31,13 @@ const mountRace = async () => {
   const store = new AppStore('ws://localhost:0/')
   const open = vi.spyOn(store, 'openGoal').mockImplementation(() => {})
   const close = vi.fn()
-  Object.assign(store.getSnapshot(), { runtimes: [{ id: 'alpha', presentation: { name: 'Runtime 1' }, capabilities: {} }], accountsByRuntime: { alpha: { accounts: [{ kind: 'opaque', label: 'Signed in' }], signInMethods: [] } } })
+  Object.assign(store.getSnapshot(), {
+    runtimes: [{ id: 'alpha', presentation: { name: 'Runtime 1' }, capabilities: {}, ceilings: {
+      read: { settings: [], how: 'Native guard' },
+      edit: { settings: [], how: 'Native guard' },
+    } }],
+    accountsByRuntime: { alpha: { accounts: [{ kind: 'opaque', label: 'Signed in' }], signInMethods: [] } },
+  })
   const source = JSON.stringify(TEAM_START_POLICIES.comparison)
   const execution = { id: 'race-run', goal: 'race-team' }
   const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: unknown) => {
@@ -66,8 +72,10 @@ const mountRace = async () => {
     expect(judge).not.toBeNull()
     await act(async () => judge.click())
     const name = value === 'alpha' ? 'Runtime 1' : 'You'
-    const choice = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === name)!
-    await act(async () => choice.click())
+    const choice = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === name)
+    expect(choice, `${name} is offered for Judge`).toBeDefined()
+    expect(choice!.getAttribute('aria-disabled')).not.toBe('true')
+    await act(async () => choice!.click())
   }
   const startTeam = async () => {
     const source = previewSource()

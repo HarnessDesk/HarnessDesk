@@ -51,8 +51,8 @@ export const MAIN_PAGE_ENTRIES: Partial<Record<PageDestination['kind'], (input: 
   lead: ({page}) => <LeadPage focus={page.kind === 'lead' ? page.focus : null} nonce={page.kind === 'lead' ? page.nonce : undefined} />,
   flows: ({page,visit,onChooseFolder}) => page.kind === 'flows'
     ? page.root === null
-      ? <FlowsWindow onChooseFolder={onChooseFolder} onNew={root => visit({kind:'flows',root,id:null,origin:null})} onOpen={(root,id,origin) => visit({kind:'flows',root,id,origin})} />
-      : <FlowPage key={JSON.stringify(page)} root={page.root} id={page.id} origin={page.origin ?? undefined} start={page.start} onBack={() => visit({kind:'flows',root:null,id:null,origin:null})} /> : null,
+      ? <FlowsWindow onChooseFolder={onChooseFolder} onNew={root => visit({kind:'flows',root,id:null,origin:null})} onOpen={(root,id,origin,name) => visit({kind:'flows',root,id,origin,name})} />
+      : <FlowPage key={JSON.stringify(page)} root={page.root} id={page.id} origin={page.origin ?? undefined} start={page.start} name={page.name} onBack={() => visit({kind:'flows',root:null,id:null,origin:null})} /> : null,
   dashboard: input => <DashboardEntry {...input} />,
   agents: ({ page, visit }) => page.kind === 'agents'
     ? <AgentsWindow focus={page.id} onFocus={id => visit({ kind: 'agents', id })} /> : null,

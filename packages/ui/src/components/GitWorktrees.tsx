@@ -413,6 +413,7 @@ const RemoveAsk = ({
       tone="destructive"
       confirmLabel={discards ? discardLabel : 'Remove'}
       reserveConfirmLabel={discardLabel}
+      reserveHeight
       busyLabel="Removing…"
       busy={busy}
       pending={held === null && !gone}

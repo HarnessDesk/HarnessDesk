@@ -256,6 +256,20 @@ for (const editable of ['input', 'textarea', 'contenteditable'] as const) it(`Es
   expect(store.getSnapshot().workbench.navigation).toBe(before)
   expect(escape.defaultPrevented).toBe(false)
 })
+it('a middle click on a select opens nothing, so the next Escape leaves Settings', async () => {
+  const store = routedStore('/synthetic/project')
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const select = document.createElement('select')
+  select.append(new Option('Default', 'default'), new Option('System', 'system'))
+  container.append(select)
+  select.focus()
+  act(() => { select.dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true })) })
+  act(() => select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); await settle()
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  select.remove()
+})
+
 it('Escape that closes an open native select’s popup stays in Settings; the next one leaves', async () => {
   const store = routedStore('/synthetic/project')
   await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))

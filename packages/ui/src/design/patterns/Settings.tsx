@@ -1385,13 +1385,22 @@ export const Clipped = ({ className, title, truncate = false, children, ...props
   </span>
 )
 
+/** A secondary verb at the end of a settings row, sized to match its choice controls. */
+export const RowAction = (props: Omit<ComponentProps<typeof Button>, 'variant' | 'size'>) => (
+  <Button {...props} variant="outline" size="wrap" />
+)
+
 /**
  * A row's answer in words. A wrapped text answer takes its line under the
  * title; a `numeric` one — money, a count — is compact: it keeps the row's
  * end on tabular figures, where a column of them lines up by place.
+ * A value standing in for a loading control can reserve its height.
  */
-export const RowValue = ({ children, className, numeric = false }: { children: ReactNode; className?: string; numeric?: boolean }) => (
-  <span className={cx(styles.rowFixed, numeric && 'tabular-nums', className)} {...(numeric ? { 'data-numeric': '' } : {})}>{children}</span>
+export const RowValue = ({ children, className, numeric = false, reserveControl = false }: {
+  children: ReactNode; className?: string; numeric?: boolean; reserveControl?: boolean
+}) => (
+  <span className={cx(styles.rowFixed, numeric && 'tabular-nums', reserveControl && 'inline-flex min-h-(--hd-btn-h) items-center', className)}
+    {...(numeric ? { 'data-numeric': '' } : {})}>{children}</span>
 )
 
 /**

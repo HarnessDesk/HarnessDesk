@@ -145,7 +145,9 @@ const onDragStart = (event: Event): void => {
 const DRAG_ON = ['dragstart'] as const
 const DRAG_OFF = ['dragend', 'drop', 'pointerup'] as const
 const onPointerMove = (event: Event): void => {
-  if ((event as PointerEvent).buttons === 0) dragging = false
+  const { buttons, movementX, movementY } = event as PointerEvent
+  if (buttons === 0) dragging = false
+  if (movementX || movementY) pointerActive = true
 }
 
 /**
@@ -200,11 +202,14 @@ const onPointerMove = (event: Event): void => {
  * Module-level for the reason `dragging` is.
  */
 let keyboard = true
+let pointerActive = false
 const onKey = (): void => {
   keyboard = true
+  pointerActive = false
 }
 const onPress = (): void => {
   keyboard = false
+  pointerActive = true
 }
 
 const WATCHED = [
@@ -229,6 +234,7 @@ const useWindowWatch = (): void => {
         // Nothing is watching, so nothing can keep these current either.
         dragging = false
         keyboard = true
+        pointerActive = false
       }
     }
   }, [])
@@ -411,6 +417,7 @@ export const AgentHoverCard = ({
   as: Trigger = 'span',
   inset,
   openOnFocus = true,
+  pointerMotionOnly = false,
   disabled = false,
   source,
 }: {
@@ -445,6 +452,8 @@ export const AgentHoverCard = ({
    * focus then neither opens the card nor closes it. See the note above.
    */
   readonly openOnFocus?: boolean
+  /** Ignore pointer entry caused by a keyboard scroll under a stationary pointer. */
+  readonly pointerMotionOnly?: boolean
   /** The surface has nothing worth a card; the mark renders bare. */
   readonly disabled?: boolean
   readonly source?: 'member' | 'session'
@@ -505,7 +514,7 @@ export const AgentHoverCard = ({
     window.clearTimeout(again.current)
     if (pressed.current || quiet.current || dragging) return
     const trigger = triggerRef.current
-    if (!trigger || !(resting.current || focused.current)) return
+    if (!trigger || !(resting.current && (!pointerMotionOnly || pointerActive) || focused.current)) return
     setAbrupt(false)
     rem.current = rootRem()
     /* `forced` is the one open that does not measure: the retry after a trade,
@@ -1110,6 +1119,7 @@ export const SessionHoverCard = ({
   className,
   side,
   inset,
+  pointerMotionOnly,
 }: {
   /** Null where the surface knows of a conversation it has not loaded. */
   readonly session: SessionSummary | null
@@ -1119,6 +1129,7 @@ export const SessionHoverCard = ({
   readonly side?: 'top' | 'right' | 'bottom' | 'left'
   /** Forwarded to `AgentHoverCard` — the rail's own row asks for `"rail"`. */
   readonly inset?: PaneColumnInset
+  readonly pointerMotionOnly?: boolean
 }) => (
   /* No card at all rather than one built out of guesses: a claim held by a
      conversation this renderer has never loaded has nothing to report, and an
@@ -1126,6 +1137,8 @@ export const SessionHoverCard = ({
      body, because it needs no store and must be known before the card opens. */
   <AgentHoverCard
     source="session"
+    openOnFocus={!pointerMotionOnly}
+    pointerMotionOnly={pointerMotionOnly}
     disabled={session === null}
     body={() =>
       session ? <SessionCardBody session={session} {...(actions ? { actions } : {})} /> : null

@@ -583,10 +583,12 @@ export const DockPanelActions = ({ className, ...props }: React.ComponentProps<'
  * than unmounted — a diff's scroll position, a shell's screen and a page's
  * history all survive a change of tab that way.
  */
-export const DockPanelBody = ({ className, ...props }: React.ComponentProps<'div'>) => (
+export const DockPanelBody = ({ className, decision = false, ...props }: React.ComponentProps<'div'> & { decision?: boolean }) => (
   <div
     data-slot="dock-panel-body"
-    className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', className)}
+    className={cn('flex min-h-0 min-w-0 flex-col', decision
+      ? 'max-h-(--hd-composer-notices-max-height) shrink-0 overflow-y-auto'
+      : 'flex-1 overflow-hidden', className)}
     {...props}
   />
 )

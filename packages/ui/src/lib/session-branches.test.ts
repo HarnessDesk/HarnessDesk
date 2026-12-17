@@ -72,8 +72,8 @@ it('names a Team’s lane worktrees for the Team and the attempt or seat working
     document: { format: 'agents', flow: { roles: [{ id: 'build', kind: 'agent', isolate: true }, { id: 'review', kind: 'agent' }] } },
   } as unknown as FlowExecution
   const named = laneNames(lanes, new Map([['team-1', team]]), new Map([['run-1', execution]]))
-  expect(named.get('/lanes/x')).toEqual({ label: 'Compare two fixes · Attempt A', agent: AGENT, model: null })
-  expect(named.get('/lanes/y')?.label).toBe('Compare two fixes · Attempt B')
+  expect(named.get('/lanes/x')).toEqual({ label: 'Attempt A · Compare two fixes', agent: AGENT, model: null })
+  expect(named.get('/lanes/y')?.label).toBe('Attempt B · Compare two fixes')
   // A card outside a round of competitors is called by its seat.
   expect(named.get('/lanes/z')?.label).toBe('Compare two fixes · Reviewer')
   expect(named.size).toBe(3)
@@ -93,8 +93,8 @@ it('still names the lanes of a finished race, whose cards hold no claim and whos
   } as unknown as FlowExecution
   const teams = new Map([['team-1', team]])
   const named = laneNames([], teams, new Map([['run-1', execution]]), goals)
-  expect(named.get('/lanes/x')).toEqual({ label: 'Compare two fixes · Attempt A', agent: AGENT, model: 'model-x' })
-  expect(named.get('harnessdesk/lane-y')?.label).toBe('Compare two fixes · Attempt B')
+  expect(named.get('/lanes/x')).toEqual({ label: 'Attempt A · Compare two fixes', agent: AGENT, model: 'model-x' })
+  expect(named.get('harnessdesk/lane-y')?.label).toBe('Attempt B · Compare two fixes')
   // A seat in the project's own folder has no lane to name.
   expect(named.has('/lanes/here')).toBe(false)
   // Before the finished run is read, the Team and the seat's agent are known already; the list asks for the rest.

@@ -11,7 +11,7 @@ const entry = (kind: string, target: unknown): InboxEntry => ({
 })
 
 it('opens the decision an alert names, and the Team for anything else it waits on', () => {
-  const store = { openTeamRoom: vi.fn(), openTeamDecision: vi.fn() }
+  const store = { openTeamRoom: vi.fn(), openTeamDecision: vi.fn(), requestTeamFrame: vi.fn() }
   const card = teamInboxAction(entry('card', 3), store)
   expect(card.goLabel).toBe('Open #3')
   card.go!()
@@ -20,6 +20,10 @@ it('opens the decision an alert names, and the Team for anything else it waits o
   expect(approval.goLabel).toBe('Open the Team')
   approval.go!()
   expect(store.openTeamRoom).toHaveBeenCalledWith('goal-1')
+  const stopped = teamInboxAction({ ...entry('run', null), id: JSON.stringify(['team:waiting', 'goal-1', 'run-1', 'run', null, null]) }, store)
+  expect(stopped.goLabel).toBe('Review stopped Run')
+  stopped.go!()
+  expect(store.requestTeamFrame).toHaveBeenCalledWith('goal-1', 'run')
   expect(teamInboxAction({ ...entry('card', 3), open: 'session:codex:thread-1' }, store)).toEqual({})
 })
 

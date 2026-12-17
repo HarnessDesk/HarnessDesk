@@ -40,10 +40,12 @@ test('Tab from the last seat passes over the plan drawing', async ({ page }) => 
       return `${active.closest('[data-slot="flow-canvas"]') ? 'canvas:' : ''}${active.getAttribute('aria-label') ?? active.textContent?.trim().slice(0, 30)}`
     })
     stops.push(stop)
-    if (stop === 'Start Team' || stop === 'Cancel') break
+    if (stop === 'Start Team') break
   }
   expect(stops.filter(stop => stop.startsWith('canvas:'))).toEqual([])
   expect(stops).toContain('Start Team')
+  expect(stops).toContain('Cancel')
+  expect(stops.indexOf('Cancel')).toBeLessThan(stops.indexOf('Start Team'))
   // Both attempts' lines fit their step: the second one's agent was cut off, behind a scroll.
   const clipped = await dialog.locator('[data-slot="team-role-configuration"]').evaluateAll(steps =>
     steps.filter(step => step.scrollHeight > step.clientHeight).map(step => step.getAttribute('aria-label')))
@@ -77,4 +79,34 @@ test('Tab into the task brings its label into view with it', async ({ page }) =>
   await expect(page.getByLabel('What should both try?')).toBeFocused()
   const [labelBox, bodyBox] = [await label.boundingBox(), await body.boundingBox()]
   expect(labelBox!.y).toBeGreaterThanOrEqual(bodyBox!.y)
+})
+
+test('New Team tab order follows its footer from left to right', async ({ page }) => {
+  await page.goto('/preview.html?race-entry=form&theme=light')
+  const dialog = page.getByRole('dialog', { name: 'New Team' })
+  const session = dialog.getByRole('button', { name: /^New session/ })
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
+  const start = dialog.getByRole('button', { name: 'Start Team', exact: true })
+  await expect(start).toBeEnabled()
+  await session.focus()
+  await page.keyboard.press('Tab')
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(start).toBeFocused()
+  expect((await cancel.boundingBox())!.x).toBeLessThan((await start.boundingBox())!.x)
+})
+
+test('the planned race reserves attribution below its cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 672 })
+  await page.goto('/preview.html?race-entry=form&theme=dark')
+  const canvas = page.locator('[data-slot="flow-canvas"]')
+  const referee = canvas.locator('[data-step="referee"]')
+  const credit = canvas.locator('.react-flow__attribution')
+  await expect(referee).toContainText('Planned decision')
+  await expect(credit).toBeVisible()
+  await expect.poll(() => canvas.evaluate(node => {
+    const attribution = node.querySelector('.react-flow__attribution')!.getBoundingClientRect()
+    const drawing = node.querySelector('.react-flow__renderer')!.getBoundingClientRect()
+    return attribution.top >= drawing.bottom - 1 && attribution.bottom <= node.getBoundingClientRect().bottom + 1
+  })).toBe(true)
 })

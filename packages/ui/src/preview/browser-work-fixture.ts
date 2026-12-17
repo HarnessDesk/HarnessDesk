@@ -139,7 +139,11 @@ export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' 
           type: 'permission',
           summary: `Allow ${agent} full developer access to this conversation's browser?`,
           reason: 'It can read and change every site open in it, including sign-ins.',
-          facts: [{ label: 'Page', value: 'http://127.0.0.1:5173/' }, { label: 'Call', value: 'Target.createTarget' }],
+          facts: [
+            { label: 'Page', value: 'http://127.0.0.1:5173/' },
+            { label: 'Requested action', value: 'Run JavaScript in the page' },
+            { label: 'Expression', value: 'document.title' },
+          ],
           browser: { kind: 'browser' },
           options: [
             { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },

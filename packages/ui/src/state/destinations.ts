@@ -1,7 +1,7 @@
 import type { FlowOrigin, RuntimeId, StartContext } from '@harnessdesk/protocol'
 import { readView, type PaneView } from './layout'
 
-export const SETTINGS_SECTIONS = ['profile', 'general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'archive', 'history', 'storage', 'runtimes', 'models', 'skills', 'hooks', 'extensions', 'permissions', 'browser', 'computer', 'simulator', 'lead', 'phone'] as const
+export const SETTINGS_SECTIONS = ['profile', 'general', 'appearance', 'notifications', 'shortcuts', 'workspaces', 'archive', 'history', 'storage', 'runtimes', 'models', 'skills', 'hooks', 'extensions', 'permissions', 'browser', 'computer', 'simulator', 'lead', 'phone', 'machines'] as const
 export type SettingsSection = typeof SETTINGS_SECTIONS[number]
 export type WorkView = Extract<PaneView, { kind: 'conversation' | 'room' }>
 export interface FlowPageStart {
@@ -25,7 +25,7 @@ export type PageDestination =
   | { readonly kind: 'dashboard'; readonly view: 'overview' | 'plans' | 'spend' | 'activity' | 'projects'; readonly scope: RuntimeId | null }
   | { readonly kind: 'agents'; readonly id: string | null }
   | { readonly kind: 'teams'; readonly filter: 'active' | 'needs-you' | 'settled' }
-  | { readonly kind: 'flows'; readonly root: string | null; readonly id: string | null; readonly origin: FlowOrigin | null; readonly start?: FlowPageStart }
+  | { readonly kind: 'flows'; readonly root: string | null; readonly id: string | null; readonly origin: FlowOrigin | null; readonly name?: string; readonly start?: FlowPageStart }
   | { readonly kind: 'library'; readonly section: 'skill'; readonly id?: string }
   | { readonly kind: 'library'; readonly section: 'mcp' | 'changes'; readonly id?: never }
   | { readonly kind: 'plugins'; readonly section: 'installed' | 'capabilities'; readonly id: string | null }
@@ -175,7 +175,7 @@ export const readDestination = (raw: unknown, leadAvailable = false): Destinatio
       && (data.id === null ? data.origin === null : data.root !== null && data.origin !== null))) return null
       const start = data.start === undefined ? undefined : flowPageStart(data.start, data.root)
       if (start === null) return null
-      return { kind: 'flows', root: data.root, id: data.id, origin: data.origin, ...(start ? { start } : {}) }
+      return { kind: 'flows', root: data.root, id: data.id, origin: data.origin, ...(string(data.name) ? { name: data.name } : {}), ...(start ? { start } : {}) }
     }
     case 'library': {
       if (data.section === 'skill') return data.id === undefined ? { kind: 'library', section: 'skill' }

@@ -74,7 +74,16 @@ export interface BrowserWholeQuestion {
   readonly kind: 'browser'
   readonly address?: string
   readonly method?: string
+  readonly expression?: string
 }
+
+/**
+ * The most of a page script the card shows. The question is recorded in the audit log and sent to paired phones, so
+ * an agent's whole script never travels with it: a person reads the start, and a longer one says it was cut.
+ */
+export const EXPRESSION_SHOWN = 4000
+export const shownExpression = (expression: string): string =>
+  expression.length <= EXPRESSION_SHOWN ? expression : `${expression.slice(0, EXPRESSION_SHOWN)}… (${expression.length - EXPRESSION_SHOWN} more characters not shown)`
 
 /** What the person is asked. */
 export type BrowserQuestion =
@@ -272,7 +281,10 @@ export const browserQuestionWords = (
       reason: 'It can read and change every site open in it, including sign-ins.',
       facts: [
         ...addressFacts(question.address, cwd, 'Page'),
-        ...(question.method ? [{ label: 'Call', value: question.method }] : []),
+        ...(question.method === 'Runtime.evaluate'
+          ? [{ label: 'Requested action', value: 'Run JavaScript in the page' },
+              ...(question.expression !== undefined ? [{ label: 'Expression', value: question.expression }] : [])]
+          : question.method ? [{ label: 'Call', value: question.method }] : []),
       ],
       options: CONVERSATION_OPTIONS,
     }
@@ -363,12 +375,12 @@ export class BrowserAccessGate {
    * the whole browser: its address, and the `method` the call sends, only
    * name on the card what the person is letting in, and decide nothing.
    */
-  async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal, method?: string): Promise<void> {
+  async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal, method?: string, expression?: string): Promise<void> {
     const conversation = this.#conversation(caller)
     if (conversation.handoff) throw new BrowserRefusal(HANDED_OVER)
     let question: AccessQuestion
     if (kind === 'browser') {
-      question = { kind, ...(url ? { address: url } : {}), ...(method ? { method } : {}) }
+      question = { kind, ...(url ? { address: url } : {}), ...(method ? { method } : {}), ...(expression !== undefined ? { expression: shownExpression(expression) } : {}) }
     } else {
       const refused = browserAddressRefusal(url)
       if (refused) throw new BrowserRefusal(refused)

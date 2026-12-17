@@ -1,3 +1,4 @@
+import type { MachinesBridge } from './machines'
 import { browserProfileStorageName, isBrowserProfile, type BrowserPageSize } from '@harnessdesk/protocol'
 
 interface BrowserViewportRequest extends Partial<BrowserPageSize> {
@@ -68,6 +69,7 @@ export interface PromptLink {
 export interface AppUpdateFact { readonly label: string; readonly enabled: boolean }
 
 export interface DesktopBridge {
+  readonly machines?: MachinesBridge
   readAppUpdate?(): Promise<AppUpdateFact | null>
   onAppUpdate?(handler: (fact: AppUpdateFact | null) => void): () => void
   appUpdateAction?(): void

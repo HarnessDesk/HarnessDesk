@@ -181,6 +181,21 @@ test('a custom page size frames its guest and is shown in Device sizes', () => {
   expect(container.querySelector('[title="Size: 916 × 576"]')).toBeTruthy()
 })
 
+test('choosing the chosen preset again leaves a custom page size', async () => {
+  const harness = storeOf()
+  const base = addBrowserTab(browserView('https://a.test/'), 'https://b.test/')
+  const view = patchBrowserTab(base, base.active, { device: 'tablet', pageSize: { width: 916, height: 576 } })
+  mount(view, harness)
+  click(container.querySelector('[title="Size: 916 × 576"]'))
+  const tablet = [...document.querySelectorAll('[role^="menuitem"]')].find(entry => (entry.textContent ?? '').includes('Tablet'))
+  expect(tablet?.getAttribute('aria-checked')).not.toBe('true')
+  await act(async () => {
+    tablet!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(harness.calls.setBrowserDevice).toHaveBeenCalledWith('p1', base.active, 'tablet')
+})
+
 test('the shell sizes the named driven guest and leaves the selected tab alone', async () => {
   const store = new AppStore('ws://localhost:0/')
   store.openBrowser('https://a.test/')
