@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { PhoneRelayState } from '@harnessdesk/protocol'
-import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, Dialog, PersonFace, Input, Note, NoticeHost, Row, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
+import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, Dialog, PersonFace, Input, Note, NoticeHost, Row, RowAction, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { shownDeskName } from '../lib/accounts'
 import { formatAge } from '../lib/usage'
@@ -142,7 +142,7 @@ export const HarnessDeskNameSection = () => {
   const store = useStore()
   const { harnessDeskAccount: status } = useSnapshot()
   const [renaming, setRenaming] = useState(false)
-  return <Section title="This desk"><Rows><Row title="Name" desc="How your phone lists this desk" control={<><RowValue>{status?.desk.name ?? 'HarnessDesk'}</RowValue><Button variant="outline" onClick={() => setRenaming(true)}>Rename</Button></>} /></Rows>
+  return <Section title="This desk"><Rows><Row title="Name" desc="How your phone lists this desk" control={<><RowValue>{status?.desk.name ?? 'HarnessDesk'}</RowValue><RowAction onClick={() => setRenaming(true)}>Rename</RowAction></>} /></Rows>
     {renaming && <DeskNameEditor name={status?.desk.name ?? 'HarnessDesk'} save={name => store.renameHarnessDesk(name)} onClose={() => setRenaming(false)} />}
   </Section>
 }

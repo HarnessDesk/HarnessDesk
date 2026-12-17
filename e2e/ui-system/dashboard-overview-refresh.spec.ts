@@ -74,3 +74,35 @@ test('a late warning arrives inside the page without moving the title or tabs', 
   await dashboard.evaluate(node => { node.scrollTop = node.scrollHeight })
   await expect.poll(async () => (await notice.boundingBox())!.y).toBeLessThan(box.y)
 })
+
+test('dismissing the quota warning keeps the scrolled Spend chart in place', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 580 })
+  await page.goto('/preview.html')
+  await page.evaluate(async () => {
+    const { mountDashboardD10 } = await import('/src/preview/dashboard-d10-fixture.tsx' as string)
+    const container = document.createElement('div')
+    container.id = 'root'
+    document.body.replaceChildren(container)
+    mountDashboardD10(container, { lateWarning: true })
+  })
+  const dashboard = page.locator('[data-page-destination="dashboard"]:visible')
+  await dashboard.getByRole('button', { name: 'Refresh', exact: true }).click()
+  const notice = dashboard.locator('[data-slot="notice-strip"]').filter({ hasText: /will run out before it refills/ })
+  await expect(notice).toBeVisible()
+  await dashboard.getByRole('tab', { name: 'Spend', exact: true }).click()
+  const chart = dashboard.getByRole('heading', { name: 'Usage by day', exact: true })
+  await expect(chart).toBeVisible()
+  await notice.evaluate(node => {
+    const view = node.closest<HTMLElement>('[data-page-destination="dashboard"]')!
+    view.scrollTop = node.getBoundingClientRect().top - view.getBoundingClientRect().top - 40
+  })
+  const dismiss = notice.getByRole('button', { name: 'Dismiss', exact: true })
+  await expect(dismiss).toBeInViewport()
+  await expect.poll(() => dashboard.evaluate(node => node.scrollTop)).toBeGreaterThan(60)
+  const top = (await chart.boundingBox())!.y
+  const hasMenu = await dismiss.getAttribute('aria-haspopup') === 'menu'
+  await dismiss.click()
+  if (hasMenu) await page.getByRole('menuitem', { name: 'Dismiss', exact: true }).click()
+  await expect(notice).toHaveCount(0)
+  expect(Math.abs((await chart.boundingBox())!.y - top)).toBeLessThanOrEqual(1)
+})

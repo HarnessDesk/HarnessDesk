@@ -11741,8 +11741,24 @@ export class AppStore {
    * widening one gives back the column as it was left.
    */
   setWindowWidth(width: number): void { this.setWindowSize(width, this.#snapshot.windowHeight) }
+  #windowTextSize = this.#snapshot.textSize
   setWindowSize(width: number, height: number): void {
-    if (width === this.#snapshot.windowWidth && height === this.#snapshot.windowHeight) return
+    const { windowWidth, windowHeight, textSize, workbench } = this.#snapshot
+    const previousSize = this.#windowTextSize
+    this.#windowTextSize = textSize
+    if (width === windowWidth && height === windowHeight) return
+    const destination = workbench.navigation.current
+    // Native zoom changes the reported CSS dimensions without resizing the window.
+    const zoomedInSettings = destination.kind === 'settings' && previousSize !== textSize &&
+      Math.abs(width * textSize - windowWidth * previousSize) <= 2 &&
+      Math.abs(height * textSize - windowHeight * previousSize) <= 2
+    const narrowWindow = sidebarCannotHaveColumn(workbench, width)
+    if (zoomedInSettings && narrowWindow !== this.#snapshot.narrowWindow) {
+      const visible = sidebarPlacement(this.#snapshot) !== 'away'
+      this.#patch({ windowWidth: width, windowHeight: height, narrowWindow,
+        ...(narrowWindow ? { sidebarFloating: visible } : { sidebarCollapsed: !visible, sidebarFloating: false }) })
+      return
+    }
     this.#patch({ windowWidth: width, windowHeight: height })
   }
   /**

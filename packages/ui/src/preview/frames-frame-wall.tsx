@@ -313,6 +313,17 @@ export const FrameWall = () => {
       }
     }
     if (initial && !['dashboard','agents','agent','plugins'].includes(destination)) next.openDestination(initial)
+    if (destination === 'settings' && query.has('frame-delayed-defaults')) {
+      const ready = new Promise<void>(resolve => {
+        window.addEventListener('preview:defaults-ready', () => resolve(), { once: true })
+      })
+      const options: readonly ConfigOption[] = [
+        { id: 'access', category: '_permissions', label: 'Access', type: 'select', currentValue: 'workspace', choices: [{ value: 'workspace', label: 'Workspace' }] },
+        { id: 'model', category: 'model', label: 'Model', type: 'select', currentValue: 'standard', choices: [{ value: 'standard', label: 'Standard' }] },
+        { id: 'effort', category: 'thought_level', label: 'Effort', type: 'select', currentValue: 'normal', choices: [{ value: 'normal', label: 'Normal' }] },
+      ]
+      next.newSessionDefaultsFor = async () => { await ready; return options }
+    }
     if (destination==='changes-review') next.openReview()
     if (query.get('layout-registry') === '1') {
       next.acpRegistry = async () => ({

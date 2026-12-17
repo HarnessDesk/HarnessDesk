@@ -939,7 +939,7 @@ export const formatMoney = (amount: number | null, currency = 'USD'): string | n
   // The tail of a model list is all fractions of a dollar, so a third digit
   // keeps those rows from reading "$0.00" — without forcing a trailing zero
   // onto the ones that do not need it.
-  const most = amount === 0 ? 0 : amount < 1 ? 3 : amount < 100 ? 2 : 0
+  const most = amount === 0 ? 0 : Math.abs(amount) < 1 ? 3 : 2
   try {
     return new Intl.NumberFormat(undefined, {
       style: 'currency',

@@ -894,7 +894,9 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     { label: 'Pull', icon: <PullIcon size={15} />, badge: currentRef?.behind ?? 0, disabled: pullRefusal(currentRef), title: currentRef?.upstream ? `Pull ${currentRef.upstream}` : 'Pull', onClick: doPull },
     {
       label: 'Push', icon: <PushIcon size={15} />, badge: currentRef?.ahead ?? 0,
-      disabled: branchName ? false : 'HEAD is detached; there is no branch to push.',
+      disabled: !refsSummary ? 'Repository details are unavailable.'
+        : !branchName ? 'HEAD is detached; there is no branch to push.'
+        : refsSummary.remotes.length === 0 ? 'This repository has no remote to push to.' : false,
       title: currentRef?.upstream ? `Push to ${currentRef.upstream}` : 'Push — a first push sets the upstream',
       onClick: doPush,
     },
