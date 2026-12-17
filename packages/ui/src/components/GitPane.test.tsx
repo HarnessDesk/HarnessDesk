@@ -228,12 +228,11 @@ const worktreeAction = async (path: string, label: string): Promise<HTMLButtonEl
 
 /** What the pane's header says, and every hint it says on hover. */
 const headerStrip = (): { readonly text: string; readonly tooltips: readonly string[] } => {
-  const header = document.body.querySelector('[data-slot="tool-section"][aria-label="Repository history"]')
-  if (!header) throw new Error('no header')
+  const path = document.body.querySelector('[data-tool-controls-name]')
+  if (!path) throw new Error('no folder path')
   return {
-    // `ltr` wraps the subtitle in bidi marks; the path itself is what matters.
-    text: (header.textContent ?? '').replace(/\u200e/g, ''),
-    tooltips: [header, ...header.querySelectorAll('[title]')].map((node) => node.getAttribute('title') ?? ''),
+    text: path.textContent ?? '',
+    tooltips: [path.getAttribute('title') ?? ''],
   }
 }
 
@@ -471,8 +470,7 @@ it('writes the repository path with a tilde', async () => {
   // name the strip itself no longer shows.
   expect(tooltips).toContain('~/work/storefront')
   expect(tooltips.some((hint) => hint.includes('/home/u'))).toBe(false)
-  // The folder is still the folder — only the prefix was rewritten.
-  expect(text).toContain('Repository history')
+  expect(text).toBe('~/work/storefront')
 })
 
 it('leaves a repository outside home written in full', async () => {
@@ -550,7 +548,7 @@ it('the toolbar carries the client verbs, counting work to commit and push', asy
   const bar = document.body.querySelector('[role="toolbar"]')!
   expect(bar.getAttribute('aria-label')).toBe('Repository actions')
   expect([...bar.querySelectorAll('button')].map(one => one.getAttribute('aria-label')))
-    .toEqual(['Commit', 'Pull', 'Push', 'Fetch', 'Branch', 'Merge', 'Stash', 'Worktrees'])
+    .toEqual(['Commit', 'Pull', 'Push', 'Fetch', 'Branch', 'Merge', 'Stash', 'Worktrees', 'Switch the refs rail', 'Refresh history'])
   // Two dirty files on Commit, two commits ahead on Push — SourceTree's counts.
   const commitBtn = [...bar.querySelectorAll('button')].find((node) => node.textContent?.includes('Commit'))!
   expect(commitBtn.textContent).toContain('2')
@@ -1843,13 +1841,14 @@ const narrow = async (run: () => Promise<void>): Promise<void> => {
   try { await run() } finally { vi.stubGlobal('ResizeObserver', observer) }
 }
 
-it('a narrow pane keeps its chrome to one row: the folder by name, three verbs, the rest under More (H1)', async () => {
+it('a narrow pane keeps its chrome to one row: the full folder path, three verbs, the rest under More (H1)', async () => {
   await narrow(async () => {
     await mount({ root: '/srv/checkouts/build-the-landing-page', log: [commit('aaaa1111111', 'tip')] })
     // No card of its own above the verbs.
     expect(document.body.querySelector('[data-slot="tool-section"][aria-label="Repository history"]')).toBeNull()
     const bar = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Repository actions"]')!
-    const name = [...bar.querySelectorAll<HTMLElement>('[title]')].find((node) => node.textContent === 'build-the-landing-page')
+    const name = bar.querySelector('[data-tool-controls-name]')
+    expect(name?.textContent).toBe('/srv/checkouts/build-the-landing-page')
     expect(name?.getAttribute('title')).toBe('/srv/checkouts/build-the-landing-page')
     const labels = [...bar.querySelectorAll('button[aria-label]')].map((node) => node.getAttribute('aria-label'))
     expect(labels).toEqual(expect.arrayContaining(['Commit', 'Pull', 'Push', 'More repository actions', 'Switch the refs rail', 'Refresh history']))
@@ -1861,23 +1860,12 @@ it('a narrow pane keeps its chrome to one row: the folder by name, three verbs, 
   })
 })
 
-it('a branch pill in a row shows the part that tells it apart, the full name on hover (K21)', async () => {
+it('leads with the commit subject and shows the branch after it, with the full ref on hover', async () => {
   await mount({ log: [{ ...commit('aaaa1111111', 'Build the landing page'), refs: ['HEAD -> harnessdesk/build-the-landing-page'] }] })
   const pill = container.querySelector<HTMLElement>('[role="grid"] [data-slot="chip"][title="harnessdesk/build-the-landing-page"]')!
-  const name = pill.querySelector<HTMLElement>('[data-slot="middle-truncate"]')!
-  // Read once, whole, by a screen reader and a copy.
-  expect(name.querySelector('.sr-only')?.textContent).toBe('…/build-the-landing-page')
-  // Squeezed, it gives up its middle: the head wraps away to one clamped
-  // line, and the last word — what tells the worktrees apart — stays whole
-  // (kenji-21 round 2: pills read "…/sky-…" before the agent's name).
-  const head = name.querySelector<HTMLElement>('[data-part="head"]')!
-  const tail = name.querySelector<HTMLElement>('[data-part="tail"]')!
-  expect(head.textContent).toBe('…/build-the-landing')
-  expect(head.className).toContain('line-clamp-1')
-  expect(head.className).not.toContain('truncate')
-  expect(tail.textContent).toBe('-page')
-  expect(tail.className).toContain('shrink-0')
-  expect(name.getAttribute('title')).toBe('harnessdesk/build-the-landing-page')
+  expect(pill.textContent).toBe('build-the-landing-page')
+  const description = pill.closest('[role="gridcell"]')!
+  expect(description.firstElementChild?.textContent).toBe('Build the landing page')
 })
 
 it('shows the first ref and counts all remaining refs in the log row', async () => {

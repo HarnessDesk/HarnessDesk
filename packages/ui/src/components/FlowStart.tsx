@@ -937,8 +937,8 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
         {assignments.map(one => <Row key={one.key} mark={one.mark} title={one.title} desc={one.problem ?? undefined} control={one.picker}
           titleChip={sameRace && one.key === sameRaceKey ? <Chip tone="neutral" size="sm" title={SAME_RACE}>Same setup</Chip> : undefined} />)}
       </Rows></Fieldset>}
-      <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls tabStops={false} title="How it runs" />
       {validation}
+      <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls tabStops={false} title="How it runs" />
       <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
       {/* Below the drawing, so it comes and goes without moving it; the row's chip says it where the seats are chosen. */}
       {sameRaceNote}
@@ -1106,26 +1106,26 @@ const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automati
   // The independence question's No finds this step's agent by its role (IndependentAnswers).
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
   if (display) return <Text role="meta" truncate title={summary}>{summary}</Text>
-  return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" panelWidth="fixed" triggerRef={tagRole}
+  return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" drop="up" panelWidth="fixed" triggerRef={tagRole}
     triggerVariant={{ variant: 'outline', size: 'sm' }}
     label={<><Text role="row" truncate>{chip}</Text><CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>
       <Rows>
-        <Row layout="stacked-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices}
+        <Row layout="aligned-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices}
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
-          <Row layout="stacked-control" title="Model" desc={!effectiveSeat.model && started?.note ? started.note : undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
+          <Row layout="aligned-control" title="Model" desc={!effectiveSeat.model && started?.note ? started.note : undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
             choices={[{ value: '', label: 'Default model' },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
               ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
             onChange={changeModel} />} />
-          {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="stacked-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={effectiveSeat.effort ?? ''}
+          {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="aligned-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={effectiveSeat.effort ?? ''}
             choices={[{ value: '', label: 'Default effort' },
               ...(effectiveSeat.effort && !model?.reasoningLevels.some(one => one.id === effectiveSeat.effort) ? [{ value: effectiveSeat.effort, label: effectiveSeat.effort }] : []),
               ...(model?.reasoningLevels.map(one => ({ value: one.id, label: one.label })) ?? [])]}
             onChange={value => { setEffortDropped(null); onChange({ ...effectiveSeat, effort: value || undefined }) }} />} />}
         </>}
-        {instructions && <Row layout="stacked-control" title="Instructions" control={instructions} />}
+        {instructions && <Row layout="aligned-control" title="Instructions" control={instructions} />}
       </Rows>
     </div>}
   </Popover>

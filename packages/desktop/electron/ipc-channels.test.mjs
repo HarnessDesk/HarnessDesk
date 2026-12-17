@@ -126,6 +126,6 @@ test('the browser pane puts its tab strip in a no-drag box', () => {
   // Its native controls now live below the shell's one bar, in the canonical controls role.
   const browser = readFileSync(join(ui, 'components/BrowserPane.tsx'), 'utf8')
   const controls = readFileSync(join(ui, 'design/patterns/ToolBody.tsx'), 'utf8')
-  assert.match(browser, /<ToolBodyControls>[\s\S]*?<ToolPaneTabViewport/)
+  assert.match(browser, /<ToolBodyControls>(?:(?!<\/ToolBodyControls>)[\s\S])*?<DocumentTabStrip\b/)
   assert.match(controls, /data-slot="tool-controls"[\s\S]{0,100}hd-no-drag/, 'the native control box must be no-drag')
 })

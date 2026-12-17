@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { COLLECT, textReasons, USER } from '../../script/shots/audit.mjs'
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`shared dock is bare while Conversation keeps its floating gradient in ${theme}`, async ({ page }) => {
+  test(`the shared dock is transparent and an empty Conversation dock takes no space in ${theme}`, async ({ page }) => {
     await page.setViewportSize({width:1440, height:900})
     await page.goto('/preview.html?comparison-verdict=combined')
     await page.getByRole('combobox', {name:'theme', exact:true}).selectOption(theme)
@@ -11,8 +11,9 @@ for (const theme of ['light', 'dark'] as const) {
     const dock = frame.locator('[data-shared-composer]')
     expect(await dock.evaluate(node => getComputedStyle(node).backgroundImage)).toBe('none')
     expect(await dock.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
-    const conversationDock = frame.locator('[data-mode="conversation"] [data-slot="conversation-dock"]').first()
-    expect(await conversationDock.evaluate(node => getComputedStyle(node).backgroundImage)).toContain('linear-gradient')
+    const conversationDock = frame.locator('[data-mode="conversation"] [data-slot="conversation-dock"]')
+    await expect(conversationDock).toHaveCount(1)
+    await expect(conversationDock).toBeHidden()
   })
 
   test(`tile transcripts open at latest and follow dock resizing in ${theme}`, async ({ page }) => {
@@ -55,7 +56,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(atLatest).toEqual([true, true])
   })
 
-  test(`text stays reachable beside the floating cards while the other tile stays at latest in ${theme}`, async ({ page }) => {
+  test(`text stays reachable above the dock while the other tile stays at latest in ${theme}`, async ({ page }) => {
     await page.setViewportSize({width:1440, height:900})
     await page.goto('/preview.html?comparison-verdict')
     await page.getByRole('combobox', {name:'theme', exact:true}).selectOption(theme)
@@ -65,27 +66,39 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(() => scrollers.evaluateAll(nodes => nodes.every(node => Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) <= 1))).toBe(true)
     await frame.locator('[data-side-by-side-container]').scrollIntoViewIfNeeded()
     const dock = frame.locator('[data-shared-composer]')
-    const top = (await dock.boundingBox())!.y
     const left = scrollers.nth(0)
     const line = left.locator('[data-part="answer"] p').nth(2)
+    const tileDock = frame.locator('[data-slot="side-by-side-tile"]').first().locator('[data-slot="conversation-dock"]')
     // A reader scrolls with the wheel; follow releases only on that gesture.
     // Wheel deltas need not land exactly, so measure and correct until within a pixel.
-    // Hover the transcript's upper edge: its centre sits under the floating cards and dock.
+    // Read just above the transcript's lower edge, where the dock used to overlap it.
     const leftBox = (await left.boundingBox())!
+    const textBottom = async () => {
+      const box = (await line.boundingBox())!
+      return box.y + box.height
+    }
+    const transcriptBottom = async () => {
+      const box = (await left.boundingBox())!
+      return box.y + box.height
+    }
     await page.mouse.move(leftBox.x + 24, leftBox.y + 24)
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const delta = (await line.boundingBox())!.y - top - 70
+      const delta = await textBottom() - await transcriptBottom() + 12
       if (Math.abs(delta) <= 1) break
       await page.mouse.wheel(0, delta)
       await page.waitForTimeout(200)
     }
     await expect(frame.getByRole('button', {name:'Jump to latest'})).toHaveCount(1)
+    await expect(tileDock).toBeVisible()
+    const bottom = await transcriptBottom()
+    expect((await tileDock.boundingBox())!.y).toBeCloseTo(bottom, 0)
+    expect(await tileDock.evaluate(node => getComputedStyle(node).backgroundImage)).toBe('none')
     const lineBox = (await line.boundingBox())!
     const dockBox = (await dock.boundingBox())!
-    expect(lineBox.y).toBeLessThan(dockBox.y + dockBox.height)
-    expect(lineBox.y + lineBox.height).toBeGreaterThan(dockBox.y)
+    expect(Math.abs(lineBox.y + lineBox.height - bottom + 12)).toBeLessThanOrEqual(1)
+    expect(lineBox.y + lineBox.height).toBeLessThan(dockBox.y)
     expect(await page.evaluate(({x,y}) => Boolean(document.elementFromPoint(x,y)?.closest('[data-live-transcript]')), {
-      x:Math.max(lineBox.x,dockBox.x)+20, y:lineBox.y+lineBox.height/2,
+      x:lineBox.x + 20, y:lineBox.y + lineBox.height / 2,
     })).toBe(true)
     const last = (await scrollers.nth(1).locator('[data-part="answer"]').last().boundingBox())!
     expect(last.y + last.height).toBeLessThan(dockBox.y)

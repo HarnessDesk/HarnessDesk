@@ -520,15 +520,13 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : !flow ? source ? 'Checking which agents can take each step…' : 'Reading the Flow…'
     : conversationReview && compiled?.format === 'agents' && !inputs.some(input => input.id === 'focus') ? 'The Review Flow does not accept a shared brief.'
     : conversationReview && !sharedBriefChecked && !errors.length ? 'Checking the shared brief…'
+    : asksShown && onlyAsks ? ANSWER_FIRST
     : !sentenceValid ? task.trim() ? 'Keep Done when to 2,000 characters.' : 'Add a task first.'
     : briefReading ? 'Reading the attached brief…'
     : policyPending || !preview || awaitingAnswer ? 'Checking the agents and inputs…'
     // The refusal itself, not a pointer to it: the list can sit out of view
     // under a tall plan, and a footer that says "above" sent people looking.
     // Several refusals: the first, and a count of the rest the list holds.
-    // A question is the exception: it sits right under the Flow, and
-    // repeating its paragraph here took the dialog's height from the plan.
-    : onlyAsks ? ANSWER_FIRST
     // A refusal its seat's row already says is named by that seat, in a line that fits beside Start. The question,
     // beside a refusal, is named after it, never repeated here (UX round 12-15).
     : refusals.length ? `${refusals[0]!.text.split('\n').join(' ')}${refusals.length > 1 ? ` (and ${refusals.length - 1} more above)` : ''}`

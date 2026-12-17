@@ -26,7 +26,7 @@ export interface FixedShellProps extends Omit<HTMLAttributes<HTMLDivElement>, 'c
 /** Stable regions: folding and closing affect geometry, never body identity. */
 export const FixedShell = forwardRef<HTMLDivElement, FixedShellProps>(({ viewportWidth, left, top, main, rail, right, bottom,
   leftFloating, panelFloating, leftOpen, rightOpen, bottomOpen, railOpen = false, railFloating = false, railStacked = false, paneExpanded = false, mainHidden = false, children, className, style, ...props }, ref) => <WorkbenchCanvas {...props} ref={ref}
-    style={{ '--frame-window-width': `${viewportWidth}px`, '--frame-reading-min': `${FRAME.main.min}px`, '--frame-rail-width': `${FRAME.infoCard.width}px`, '--frame-right-min': `${FRAME.rightPanel.min}px`, '--frame-canvas-gutter': `${FRAME.page.canvasGutter}px`, '--frame-right-max': `${FRAME.rightPanel.max}px`, ...style } as CSSProperties}
+    style={{ '--frame-window-width': `${viewportWidth}px`, '--frame-reading-min': `${FRAME.main.min}px`, '--frame-rail-width': `${FRAME.infoCard.width}px`, '--frame-right-min': `${FRAME.rightPanel.min}px`, '--frame-canvas-gutter': `${FRAME.page.canvasGutter}px`, ...style } as CSSProperties}
     data-slot="fixed-shell" data-left-floats={leftFloating} data-panel-floats={panelFloating}
     data-left-open={leftOpen} data-right-open={rightOpen} data-bottom-open={bottomOpen}
     data-rail-open={railOpen} data-rail-floats={railFloating} data-rail-stacked={railStacked} data-pane-expanded={paneExpanded} data-main-hidden={mainHidden} className={`${styles.shell} ${className ?? ''}`}>

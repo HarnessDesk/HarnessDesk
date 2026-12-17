@@ -128,12 +128,11 @@
 [data-info-meter], [data-info-composition] { margin-top: var(--hd-space-2); }
 [data-info-composition] [data-slot='progress-stack'] > div { margin-inline: 0; padding-inline: 0; }
 
-/* A refused row shares one label ink; its earned reason remains secondary. */
-[data-menu-row]:is([data-disabled], [aria-disabled='true'], :disabled) :is([data-menu-icon], [data-menu-label], [data-menu-trailing]) {
+/* A refused row keeps the same ink across its label and explanation. */
+[data-menu-row]:is([data-disabled], [aria-disabled='true'], :disabled) :is([data-menu-icon], [data-menu-label], [data-menu-trailing], [data-menu-hint]) {
   color: inherit;
 }
 [data-menu-row]:is([data-disabled], [aria-disabled='true'], :disabled) [data-menu-hint] {
-  color: var(--hd-secondary-foreground);
   font-style: italic;
 }
 [data-menu-row]:is([data-disabled], [aria-disabled='true'], :disabled):is(:hover, :focus-visible, [data-highlighted], [data-selected], [data-current], [aria-expanded='true']) {

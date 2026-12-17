@@ -144,9 +144,7 @@ const RefChip = ({ chip, short = false }: { chip: RefChipData; short?: boolean }
   return (
     <Chip size="sm" {...appearance} className={styles.chip} title={chip.name}>
       {chip.kind === 'tag' ? <TagIcon size={10} /> : <BranchIcon size={10} />}
-      {/* In a row, the name gives up its middle, never its end: the end is
-          what tells one worktree's branch from the next (`…/sky-night`). */}
-      {short ? <MiddleTruncate at="word" title={chip.name}>{chipWords(chip)}</MiddleTruncate> : <span className={styles.chipName}>{chip.name}</span>}
+      <span className={styles.chipName}>{short ? chipWords(chip).replace(/^…\//, '') : chip.name}</span>
     </Chip>
   )
 }
@@ -159,7 +157,7 @@ const fits = (width: number) => ({
   author: width >= 700,
   sideBySide: width >= 880,
   /** The toolbar's words; below this the verbs stand as glyphs alone. */
-  labels: width >= 560,
+  labels: width >= 900,
 })
 
 interface HistoryPage {
@@ -708,7 +706,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   useLayoutEffect(() => {
     const element = frame.current
     if (!element) return
-    const initial = element.getBoundingClientRect().width
+    const initial = element.clientWidth
     if (initial > 0) setWidth(initial)
     const observer = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect
@@ -883,7 +881,6 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
   const verbBusy = working !== null
   const compact = !fit.labels
-  const folderName = shown.split('/').filter(Boolean).at(-1) ?? shown
   const verbs: readonly GitVerb[] = [
     { label: 'Commit', icon: <CommitIcon size={15} />, badge: dirtyCount, disabled: dirtyCount === 0 ? 'The working tree is clean.' : false, title: 'Commit the working tree…', onClick: () => setDialog({ kind: 'commit' }) },
     { label: 'Pull', icon: <PullIcon size={15} />, badge: currentRef?.behind ?? 0, disabled: pullRefusal(currentRef), title: currentRef?.upstream ? `Pull ${currentRef.upstream}` : 'Pull', onClick: doPull },
@@ -942,51 +939,27 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
   return (
     <div className={styles.frame} ref={frame}>
-      {compact ? (
-        /* A narrow pane — the side panel beside a conversation — had five
-           rows of chrome above the first commit: the card's title, the folder,
-           the rail and refresh buttons, the verbs wrapping onto a second row,
-           and the search. Narrow, they are one row: the folder by its name
-           (the path on hover), the three verbs that carry counts, the rest
-           behind More, then the rail and refresh. */
-        <ToolBodyControls role="toolbar" aria-label="Repository actions">
-          <ToolBodyControlsName title={sanitizeText(shown)}>{sanitizeText(folderName)}</ToolBodyControlsName>
-          {verbs.slice(0, 3).map(verbButton)}
-          <Popover label={<MoreIcon size={14} />} title="More repository actions" aria-label="More repository actions" align="right">
-            {close => <Menu close={close}>
-              {verbs.slice(3).map((verb) => (
-                <MenuItem
-                  key={verb.label}
-                  icon={verb.icon}
-                  label={verb.label}
-                  title={verb.title}
-                  {...(verb.badge ? { badge: <Badge>{verb.badge > 99 ? '99+' : verb.badge}</Badge> } : {})}
-                  disabled={verbBusy || verb.disabled || false}
-                  onSelect={() => { close(); verb.onClick() }}
-                />
-              ))}
-            </Menu>}
-          </Popover>
-          {railControl}
-          {refreshButton}
-          {working && <Text role="meta">{working}</Text>}
-        </ToolBodyControls>
-      ) : (
-        <>
-          <ToolSection label="Repository history"><SummaryList surface="panel"><SummaryItem label="Folder" kind="path" title={sanitizeText(shown)}>{sanitizeText(shown)}</SummaryItem></SummaryList><ToolBodyControls>
-            {railControl}
-            {refreshButton}
-          </ToolBodyControls></ToolSection>
-
-          <ToolBodyControls role="toolbar" aria-label="Repository actions">
-            {verbs.slice(0, 4).map(verbButton)}
-            <Separator orientation="vertical" length="bar" className={styles.actionSep} />
-            {verbs.slice(4).map(verbButton)}
-            <ToolbarGap />
-            {working && <Text role="meta">{working}</Text>}
-          </ToolBodyControls>
-        </>
-      )}
+      <ToolBodyControls role="toolbar" aria-label="Repository actions" wrap={false}>
+        <ToolBodyControlsName title={sanitizeText(shown)}>{working ?? sanitizeText(shown)}</ToolBodyControlsName>
+        {(compact ? verbs.slice(0, 3) : verbs).map(verbButton)}
+        {compact && <Popover label={<MoreIcon size={14} />} title="More repository actions" aria-label="More repository actions" align="right">
+          {close => <Menu close={close}>
+            {verbs.slice(3).map((verb) => (
+              <MenuItem
+                key={verb.label}
+                icon={verb.icon}
+                label={verb.label}
+                title={verb.title}
+                {...(verb.badge ? { badge: <Badge>{verb.badge > 99 ? '99+' : verb.badge}</Badge> } : {})}
+                disabled={verbBusy || verb.disabled || false}
+                onSelect={() => { close(); verb.onClick() }}
+              />
+            ))}
+          </Menu>}
+        </Popover>}
+        {railControl}
+        {refreshButton}
+      </ToolBodyControls>
 
       {conflicted && (
         <Alert tone="warning" className={styles.troubleBar} role="status">

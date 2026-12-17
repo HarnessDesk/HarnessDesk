@@ -62,7 +62,7 @@ it('puts the keyboard on New shell, not on the cursor, when the terminal asked f
   attach = () => Promise.reject(new Error('This terminal ended when HarnessDesk restarted, or was closed.'))
   asked = true
   await render()
-  expect(container.textContent).toContain('This terminal ended')
+  expect(container.textContent).toContain('This terminal has ended.')
   expect(document.activeElement).toBe(newShell())
 })
 

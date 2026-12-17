@@ -327,7 +327,8 @@ it('says a provider every model shares once, and leaves a default level off the 
 
   const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
   expect(trigger.textContent?.trim()).toBe('Kimi K3.1 Pro')
-  expect(trigger.querySelector('[data-truncate-from="start"] bdi')?.textContent).toBe('Kimi K3.1 Pro')
+  expect(trigger.querySelector('.truncate bdi')?.textContent).toBe('Kimi K3.1 Pro')
+  expect(trigger.querySelector('[data-truncate-from]')).toBeNull()
   click(trigger)
   const rows = [...document.querySelectorAll('[role="menuitemradio"]')].map((row) => (row.textContent ?? '').trim())
   expect(rows).toEqual(['Kimi K3.1 Pro', 'GLM-5.3'])

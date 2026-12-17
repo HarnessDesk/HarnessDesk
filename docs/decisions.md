@@ -2094,7 +2094,7 @@ conversation keeps 619px beside the panel; from 680px down the panel covers it.
 
 **Today's numbers.** The arithmetic above is the measurement this entry was
 written against. `packages/ui/src/design/frame.ts` now holds the figures: the
-sidebar is 256px, the right panel 400px (320–640), and the reading column's
+sidebar is 256px, the right panel starts at 400px with a 320px minimum, and the reading column's
 floor is 480px (`FRAME.main.min`, still exported as `MIN_READING`). Both lines
 are one fixed width, 1000px (`FRAME.fold.sidebarFloats` and
 `FRAME.fold.panelFloats`), rather than a sum of the drawn widths: below it the

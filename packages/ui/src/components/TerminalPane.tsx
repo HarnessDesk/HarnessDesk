@@ -157,7 +157,10 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
           .catch(() => {})
       })
       .catch((thrown: unknown) => {
-        if (!disposed) setError(thrown instanceof Error ? thrown.message : String(thrown))
+        if (disposed) return
+        const message = thrown instanceof Error ? thrown.message : String(thrown)
+        // Older hosts use the longer message for a restored terminal that no longer exists.
+        setError(message === 'This terminal ended when HarnessDesk restarted, or was closed.' ? 'This terminal has ended.' : message)
       })
 
     const offLive = store.onTerminal(terminalId, (notification) => {

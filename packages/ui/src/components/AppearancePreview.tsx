@@ -117,7 +117,7 @@ export const ThemeCards = () => {
           value={entry.value}
           variant="choice"
           nativeButton
-          render={<Button type="button" variant="choice" size="row" className={styles.card} data-swatch data-on={theme === entry.value ? '' : undefined} />}
+          render={<Button type="button" variant="choice" size="row" className={styles.card} data-swatch="accent" data-on={theme === entry.value ? '' : undefined} />}
         >
           <Mini dark={entry.dark} both={entry.both} />
           <Text role="row">{entry.label}</Text>

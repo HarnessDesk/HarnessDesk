@@ -85,5 +85,12 @@ test('empty stacked Teams lanes take only their heading height', async ({ page }
   expect((await ready.boundingBox())!.height).toBeGreaterThan(headingHeight)
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  expect((await working.boundingBox())!.height).toBeGreaterThan(headingHeight)
+  await expect.poll(async () => {
+    const [empty, occupied] = await Promise.all([working.boundingBox(), ready.boundingBox()])
+    return {
+      sameRow: Math.abs(empty!.y - occupied!.y) <= 1,
+      narrower: empty!.width < occupied!.width,
+      headingOnly: Math.abs(empty!.height - headingHeight) <= 1,
+    }
+  }).toEqual({ sameRow: true, narrower: true, headingOnly: true })
 })

@@ -266,6 +266,7 @@ const ChartTipRow = ({
   value,
   tint,
   divider,
+  stacked,
   className,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'children'> & {
@@ -274,14 +275,16 @@ const ChartTipRow = ({
   tint?: Tint
   /** Set off from the rows above it — a tip's own "Total" line. */
   divider?: boolean
+  /** Give a longer summary the full reading width of the tip. */
+  stacked?: boolean
 }) => (
   <div
-    className={cn('flex items-center gap-1.5', divider && 'border-(--hd-border) mt-1 border-t pt-1', className)}
+    className={cn(stacked ? 'flex flex-col items-start gap-0.5' : 'flex items-center gap-1.5', divider && 'border-(--hd-border) mt-1 border-t pt-1', className)}
     {...props}
   >
     {tint && <SeriesDot tint={tint} className="size-1.5" />}
     <span className="min-w-0 flex-1 truncate">{label}</span>
-    <span className="min-w-0 max-w-3/4 text-end whitespace-normal font-medium tabular-nums">{value}</span>
+    <span className={cn("min-w-0 whitespace-normal font-medium tabular-nums", stacked ? "text-start" : "max-w-3/4 text-end")}>{value}</span>
   </div>
 )
 

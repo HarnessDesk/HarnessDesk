@@ -96,7 +96,7 @@ const Board = ({ className, wrap = false, derived = false, ...props }: BoardProp
       {...(wrap ? { 'data-wrap': '' } : {})}
       {...(derived ? { 'data-derived': '' } : {})}
       className={cn(
-        '@container/board items-start gap-3 pb-2',
+        'items-start gap-3 pb-2',
         wrap
           ? /* The parent decides the column is fluid; the column keeps its own
                fixed width for every other board, and knows nothing about this. */
@@ -200,14 +200,13 @@ const BoardColumn = ({
       'border border-(--hd-border-strong) bg-(--hd-muted) p-(--hd-inset-dense)',
       width === 'fluid' ? 'w-full' : 'w-(--hd-board-column-width)',
       collapsed && 'w-(--board-rail-width) self-stretch items-center',
-      collapsed && derived && '@min-[56rem]/board:min-h-0 @min-[56rem]/board:w-32 @min-[56rem]/board:self-start',
       className,
     )}
     {...props}
     style={collapsed ? { ...style, '--board-rail-width': `${BOARD_RAIL_WIDTH}px` } as React.CSSProperties : style}
   >
-    {collapsed && <Button ref={railRef} variant="ghost" size="content-min" className={cn('flex h-full w-full flex-col justify-start gap-2 py-2', derived && '@min-[56rem]/board:flex-row @min-[56rem]/board:px-2')} aria-label={`${title}${count != null ? ` ${count}` : ''} — Open column`} aria-expanded={false} aria-controls={contentId} onClick={() => toggle(false)}>
-      <span className={cn('whitespace-nowrap [writing-mode:vertical-rl] rotate-180', derived && '@min-[56rem]/board:[writing-mode:horizontal-tb] @min-[56rem]/board:rotate-0')}>{title}</span>
+    {collapsed && <Button ref={railRef} variant="ghost" size="content-min" className="flex h-full w-full flex-col justify-start gap-2 py-2" aria-label={`${title}${count != null ? ` ${count}` : ''} — Open column`} aria-expanded={false} aria-controls={contentId} onClick={() => toggle(false)}>
+      <span className="whitespace-nowrap [writing-mode:vertical-rl] rotate-180">{title}</span>
       <span className="text-xs tabular-nums text-(--hd-muted-foreground)">{count}</span>
     </Button>}
     {/* The state dot hangs before the card's text column. Its size and gap

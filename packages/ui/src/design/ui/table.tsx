@@ -261,11 +261,11 @@ export const LogDescription = ({ subject, secondary, reference, extraReferences,
   extraReferences: readonly string[]
   trailing?: React.ReactNode
 }) => <span role="gridcell" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-  {reference && <span className="flex max-w-2/5 min-w-min items-center gap-1 [&>[data-slot=chip]:first-child]:min-w-0 [&>[data-slot=chip]:first-child]:overflow-hidden">
+  <Text role="row" ink={secondary ? 'secondary' : undefined} weight={secondary ? 'normal' : undefined} truncate className="min-w-0 flex-1" title={subject}>{subject}</Text>
+  {reference && <span className="flex max-w-1/4 min-w-0 items-center gap-1 [&>[data-slot=chip]:first-child]:min-w-0 [&>[data-slot=chip]:first-child]:overflow-hidden">
     {reference}
     {extraReferences.length > 0 && <Chip size="sm" tone="neutral" className="shrink-0" title={extraReferences.join('\n')}>+{extraReferences.length}</Chip>}
   </span>}
-  <Text role="row" ink={secondary ? 'secondary' : undefined} weight={secondary ? 'normal' : undefined} truncate className="min-w-0 flex-1" title={subject}>{subject}</Text>
   {trailing}
 </span>
 

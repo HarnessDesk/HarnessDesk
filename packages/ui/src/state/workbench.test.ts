@@ -514,6 +514,13 @@ describe('protecting the reading column', () => {
     expect(effectiveRightWidth(work, width, 0)).toBe(width)
     expect(work.right.size).toBe(640)
   })
+  test('a wide tool can use all space up to the conversation minimum', () => {
+    const work = right(1400)
+    expect(work.right.size).toBe(1400)
+    expect(effectiveRightWidth(work, 1440, 256)).toBe(702)
+    expect(effectiveRightWidth(work, 1440, 0)).toBe(958)
+    expect(effectiveRightWidth(work, 2200, 256)).toBe(1400)
+  })
   test('hidden caches consume no room and widening restores preferences', () => {
     const work = right(640), subject = fixedSubject(work.main)!
     const hidden = { ...work, frameTools: { [subject]: { tool: 'changes' as const, mode: 'changes' as const, open: false } } }
@@ -1221,7 +1228,7 @@ describe('FRAME fixed boundaries and height limits', () => {
     expect(dockLimits('bottom', 900)).toEqual({ min: 120, max: 450 })
     expect(dockLimits('bottom', 240)).toEqual({ min: 120, max: 120 })
     expect(dockLimits('sidebar')).toEqual({ min: 200, max: 360 })
-    expect(dockLimits('right')).toEqual({ min: 320, max: 640 })
+    expect(dockLimits('right')).toEqual({ min: 320, max: Infinity })
   })
 })
 

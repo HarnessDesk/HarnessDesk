@@ -199,13 +199,16 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(main.locator('.cm-content')).toHaveCount(0)
       await page.screenshot({ path: testInfo.outputPath(`editor-reload-deletion-${width}-${theme}.png`) })
     })
-    test(`an admitted alias retains Changed letters and editable HEAD comparison at ${width} in ${theme}`, async ({ page }, testInfo) => {
+    test(`an admitted alias retains its change status and editable HEAD comparison at ${width} in ${theme}`, async ({ page }, testInfo) => {
       await openFrame(page, 'frame-wall=conversation&frame-editor-mode=alias', theme, width)
       const main = page.locator('[data-slot="editor-main"]')
       await showEditorMain(page)
       if (width < 1000) await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
       await expect(page.getByRole('radio', { name: 'Changed 4', exact: true })).toBeChecked()
-      await expect(page.locator('[aria-label="auth.ts: modified"]')).toBeVisible()
+      const file = page.getByRole('button', { name: /^auth\.ts\b/ })
+      const change = file.locator('[data-slot="chip"]')
+      await expect(change).toBeVisible()
+      await expect(change).toHaveText('modified')
       await showEditorMain(page)
       await main.getByRole('radio', { name: /^Changes/ }).click()
       await expect(main.locator('.cm-deletedChunk')).toContainText('token.length > 8')

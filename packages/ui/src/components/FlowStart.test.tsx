@@ -1562,7 +1562,7 @@ it('loads the automatic runtime models and offers menu choices before an agent i
     validation: <p data-testid="seat-validation">Confirm the review seat.</p>,
   }} /></StoreProvider>))
   expect(theStore.modelsFor).toHaveBeenCalledWith('gamma')
-  expect(container.querySelector('[data-slot="flow-graph"]')?.nextElementSibling?.getAttribute('data-testid')).toBe('seat-validation')
+  expect(container.querySelector('[data-slot="flow-graph"]')?.previousElementSibling?.getAttribute('data-testid')).toBe('seat-validation')
   await openConfiguration('Writes')
   for (const label of ['Runtime', 'Model', 'Effort']) {
     const trigger = document.querySelector<HTMLButtonElement>(`button[aria-label="${label} for Writes"]`)!

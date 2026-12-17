@@ -49,6 +49,16 @@ for (const theme of ['light', 'dark'] as const) {
   })
   test(`final app icon selection uses a neutral selection ring in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?frame-wall=settings&frame-section=appearance&theme=${theme}`)
+    const themeChoice = page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { checked: true })
+    await expect(themeChoice).toBeVisible()
+    expect(await themeChoice.evaluate(element => {
+      const probe = document.createElement('div')
+      probe.style.color = 'var(--hd-accent)'
+      element.append(probe)
+      const ink = getComputedStyle(probe).color
+      probe.remove()
+      return getComputedStyle(element).boxShadow.includes(ink)
+    })).toBe(true)
     await page.getByRole('button', { name: 'Change…', exact: true }).click()
     const picture = page.getByRole('dialog', { name: 'App icon', exact: true }).locator('[data-slot="picture-choices"] [aria-checked="true"]')
     await expect(picture).toBeVisible()

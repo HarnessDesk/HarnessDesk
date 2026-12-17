@@ -13,6 +13,8 @@
 .row .button { box-sizing: border-box; border: 0; padding-block: 0; height: var(--hd-sidebar-highlight-h); min-height: var(--hd-sidebar-highlight-h); padding-inline: var(--hd-space-2); gap: var(--hd-left-menu-gap); border-radius: var(--hd-nav-radius); font-size: var(--hd-text-sm); line-height: var(--hd-line-sm); font-weight: var(--hd-weight-normal); }
 :global([data-left-settings]) .row .button { font-size: var(--hd-settings-nav-size); line-height: var(--hd-settings-nav-line); }
 .row + .row { margin-block-start: var(--hd-left-row-gap); }
+/* The keyboard ring identifies focus independently of the selected page. */
+:global([data-left-settings]) .row .button:not([data-active='true']):focus-visible:not(:hover) { background: transparent; }
 .row .button[data-active='true'] { background: var(--hd-left-selected); color: var(--hd-foreground); }
 .button [data-slot='sidebar-menu-label'] { padding-inline-end: var(--hd-icon-target); }
 /* Crop the shared beginning of a long conversation title. The name itself

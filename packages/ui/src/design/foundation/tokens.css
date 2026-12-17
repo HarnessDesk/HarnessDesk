@@ -631,7 +631,7 @@ body {
   --hd-composer-track-context: 32px;
   --hd-composer-track-model: 176px; /* desk: 160 → 176, the model keeps one place for its usual names */
   --hd-composer-track-model-folded: 48px;
-  --hd-composer-track-model-tight: var(--hd-target-min);
+  --hd-composer-track-model-tight: calc(var(--hd-target-min) + var(--hd-space-3)); /* desk: keep the model menu chevron beside the mark when the words fold */
   --hd-composer-track-send: 32px;
   --hd-composer-send-size: 30px;
   --hd-composer-slots-preview-narrow: 560px;

@@ -187,7 +187,7 @@ export const HeatGrid = ({
               ))}
               {!!shown.tooltip.more && <ChartHint>{`+${shown.tooltip.more} more`}</ChartHint>}
               {shown.tooltip.footer && (
-                <ChartTipRow divider label={shown.tooltip.footer.label} value={shown.tooltip.footer.value} />
+                <ChartTipRow divider stacked label={shown.tooltip.footer.label} value={shown.tooltip.footer.value} />
               )}
             </>
           )}

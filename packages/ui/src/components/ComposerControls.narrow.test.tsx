@@ -425,7 +425,7 @@ it('puts boolean auto-approval in the permission control', () => {
   expect(testStore.setOption).toHaveBeenCalledWith('auto_approve', true, sessionKey(agent.id, sessionId('narrow-test')))
 })
 
-it('keeps the chevrons while there is room for them, and folds them at a phone’s width', () => {
+it('keeps the model chevron at a phone’s width', () => {
   // The first chevron to go is the permission level's, before the model's words.
   draw(foldThreshold('permissions', 'tight'))
   expect(triggers()).toHaveLength(2)
@@ -434,13 +434,13 @@ it('keeps the chevrons while there is room for them, and folds them at a phone�
   expect(glyphs()).toEqual([2, 2])
 
   resize(300)
-  expect(glyphs()).toEqual([1, 1])
+  expect(glyphs()).toEqual([1, 2])
   expect(model().title).toBe('Small · medium · Model and reasoning')
 
   // A 360px box leaves 342px inside the toolbar after its padding. All folded
-  // tracks still need the tight token there, so chevrons disappear as well.
+  // tracks still need the tight token there, but the model keeps its caret.
   resize(342)
-  expect(glyphs()).toEqual([1, 1])
+  expect(glyphs()).toEqual([1, 2])
 
   // And back, as the window widens again.
   resize(700)

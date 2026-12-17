@@ -259,6 +259,8 @@
  * element is itself a `<pre class="shiki github-light">`.
  */
 .codeBlock {
+  min-inline-size: 0;
+  max-inline-size: 100%;
   margin: 0 0 var(--prose-gap, 16px); /* desk: 12 → 16, the block gap; see the rhythm note at the head of this file */
   border-radius: var(--hd-code-radius);
   overflow: hidden;
@@ -356,12 +358,6 @@
   line-height: var(--hd-code-line);
   overflow-x: auto;
   scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.codeBlock:hover pre code,
-.codeBlock:focus-within pre code,
-.codeBlock pre code[data-scrolling] {
   scrollbar-color: var(--hd-scrollbar-fill) transparent;
 }
 
@@ -371,13 +367,7 @@
 
 .markdown pre code::-webkit-scrollbar-thumb {
   border-radius: var(--hd-radius-full);
-  background: transparent;
-}
-
-.codeBlock:hover pre code::-webkit-scrollbar-thumb,
-.codeBlock:focus-within pre code::-webkit-scrollbar-thumb,
-.codeBlock pre code[data-scrolling]::-webkit-scrollbar-thumb {
-  background: var(--hd-scrollbar-fill);
+  background: var(--hd-scrollbar-fill); /* desk: keep the horizontal scrollbar visible when a code line exceeds the column */
 }
 
 /* A table's plate is a header row for the copy control at its right edge, as

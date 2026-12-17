@@ -213,9 +213,11 @@ for (const theme of ['light', 'dark'] as const) {
       const bar = (await header.locator('..').boundingBox())!
       // The Team's name heads the body; the tabs sit one step below it.
       const head = (await team.locator('[data-page-head]:visible').boundingBox())!
-      const tab = team.locator('[data-team-page="overview"]:visible')
-      const box = (await tab.boundingBox())!
-      const step = await tab.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--hd-space-2')))
+      const tabs = team.getByRole('tablist', { name: 'Team views' })
+      await expect(tabs).toBeVisible()
+      const controlsRow = team.locator('[data-pane-tabs-row] > :has([role="tablist"])')
+      const box = (await controlsRow.boundingBox())!
+      const step = await tabs.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--hd-space-2')))
       expect(head.y - bar.y - bar.height, name).toBe(step)
       expect(box.y - head.y - head.height, name).toBe(step)
       await expect(header.getByRole('tab')).toHaveCount(0)

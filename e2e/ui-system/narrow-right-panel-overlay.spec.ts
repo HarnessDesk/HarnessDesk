@@ -12,7 +12,7 @@ test('a narrow pane replaces main and its return control restores Chat and the b
   await expect(main).toBeHidden()
   const box = (await panel.boundingBox())!
   expect(box).toMatchObject({ x: 0, y: 0, width: 720, height: 900 })
-  await page.getByRole('button', { name: 'Return to main', exact: true }).click()
+  await page.getByRole('button', { name: /^Back to (conversation|work)$/ }).click()
   await expect(panel).toBeHidden()
   await expect(main).not.toHaveAttribute('inert', '')
   await composer.click()

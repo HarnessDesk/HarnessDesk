@@ -440,7 +440,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       /*
        * The two worktree steps the conversation in front already offers —
        * its git menu's "Remove this worktree…" and the merge-back notice's
-       * primary button, "Ask the agent to commit, then merge into main" — reachable by name. Each
+       * primary button, "Commit and merge to main" — reachable by name. Each
        * is the same act as its button: the same confirm, the same prompt.
        */
       ...(here ? [{

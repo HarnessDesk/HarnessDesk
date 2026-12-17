@@ -123,17 +123,22 @@ for (const theme of WALL_THEMES) {
 
   {
 
-    for (const [item0, width] of ([1280, 720]).entries()) test(`Composer fit: Usage ring carries its name without repeating the word in ${theme} [item ${[item0].join('-')}]`, async ({ page }) => {
+    for (const [item0, width] of ([1280, 720]).entries()) test(`Composer fit: Usage carries its name without repeating the word in ${theme} [item ${[item0].join('-')}]`, async ({ page }) => {
 
       await openFrame(page, 'frame-wall=draft&frame-composer-values=1', theme, width)
       const tools = page.locator('[data-slot="composer-tools"]:visible').last()
       const usage = tools.locator('[data-composer-track="context"] button')
       await expect(usage).toHaveAccessibleName('Usage')
       await expect(usage).toHaveAttribute('title', 'Usage')
-      await expect(usage.locator('[data-slot="progress-ring"]')).toBeVisible()
+      const folded = await tools.locator('[data-composer-track="context"]').getAttribute('data-folded')
+      if (folded === null) await expect(usage.locator('[data-slot="progress-ring"]')).toBeVisible()
+      else {
+        await expect(usage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
+        await expect(usage.locator('svg')).toBeVisible()
+      }
       await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
       const overflow = await usage.evaluate(button => button.getBoundingClientRect().right - button.closest('[data-composer-track]')!.getBoundingClientRect().right)
-      expect(overflow, `the ring should fit its track at ${width}px`).toBeLessThanOrEqual(1)
+      expect(overflow, `the usage button should fit its track at ${width}px`).toBeLessThanOrEqual(1)
 
 
     })

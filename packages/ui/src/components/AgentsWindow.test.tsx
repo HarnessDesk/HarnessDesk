@@ -197,7 +197,7 @@ for (const refused of [false, true]) it(`a ${refused ? 'refused' : 'successful'}
     <DestinationPageScope owner="destination:agents" active><AgentsWindow focus="code-reviewer" onFocus={() => {}} /></DestinationPageScope>
     <TopBarOutlet owner="destination:agents" fallback={{ place: 'Agents', more: () => null }} />
   </TopBarProvider></StoreProvider>))
-  const start = container.querySelector<HTMLButtonElement>('[data-slot="toolbar"] button')!
+  const start = container.querySelector<HTMLButtonElement>('[data-slot="page-options"] button')!
   expect(start).toBeTruthy()
   expect(start.textContent).toContain('Start a conversation')
   expect(container.querySelector('[data-slot="top-bar"] [data-topbar="verb"] button')).toBeNull()

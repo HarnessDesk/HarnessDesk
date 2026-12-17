@@ -1042,7 +1042,7 @@ export const Spend = ({
           </ChartCard>
         )}
 
-        {detailFacts ? <ToolFold label="Usage details">
+        {detailFacts ? <ToolFold label="Usage details" inset="frame">
           <PageStack spacing="compact">
             <ChartCard>{detailFacts}</ChartCard>
             <ChartCard>{periodFigures}</ChartCard>

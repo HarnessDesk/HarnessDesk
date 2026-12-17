@@ -947,8 +947,8 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
             label={
               <>
                 {(!folded || tight) && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                {!tight && <Text role="row" truncateFrom="start"><bdi>{known?.name ?? 'Model'}</bdi></Text>}
-                {!folded && <Chevron />}
+                {!tight && <Text role="row" truncate><bdi>{known?.name ?? 'Model'}</bdi></Text>}
+                <Chevron />
               </>
             }
             panelWidth="wide" icons="none"
@@ -1047,12 +1047,12 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
               ))}
               {stale.length > 0 && <DefaultWarning />}
               {/* The model reads as the subject, its effort as the qualifier. */}
-              {!tight && <Text role="row" truncateFrom="start"><bdi>{name}</bdi></Text>}
+              {!tight && <Text role="row" truncate><bdi>{name}</bdi></Text>}
               {unavailable && !folded && <Chip tone="warning" size="sm" variant="quiet">Unavailable</Chip>}
               {(levelWorthNaming(effort) || lanes.length > 0) && !folded && !unavailable && (
                 <Text ink="muted">{[levelWorthNaming(effort) && effort, ...lanes].filter(Boolean).join(' · ')}</Text>
               )}
-              {!folded && <Chevron />}
+              <Chevron />
             </>
           }
          panelWidth="wide" icons="none">

@@ -26,6 +26,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(refused).toHaveAttribute('title', 'Alpha doesn’t support deletion.')
     await expect(refused.locator('[data-menu-label]')).toHaveText('Delete everywhere…')
     await expect(refused.locator('[data-menu-hint]')).toHaveText('Alpha doesn’t support deletion.')
+    const colors = await refused.evaluate(row => ['[data-menu-label]', '[data-menu-hint]']
+      .map(selector => getComputedStyle(row.querySelector(selector)!).color))
+    expect(colors[0]).toBe(colors[1])
     await page.keyboard.press('Escape')
     await expect(page.getByRole('menuitem', { name: /^Delete everywhere…/ })).toHaveCount(0)
   })
@@ -109,12 +112,23 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test('the preview and Tables catalogue mount the same family, including a narrow pane', async ({ page }) => {
+  const family = page.locator('[data-slot="tables-family"]')
+  const checkFamily = async () => {
+    await expect(family).toHaveCount(1)
+    await expect(family.getByRole('table', { name: 'Projects, their state, and recorded cost' })).toHaveCount(2)
+    await expect(family.getByRole('table', { name: 'Which projects load each skill' })).toHaveCount(2)
+    const resources = family.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Resident memory' }) })
+    await expect(resources).toHaveCount(1)
+    await expect(resources.getByRole('rowheader')).toHaveCount(2)
+    await expect(resources.getByRole('rowheader', { name: 'Review agent', exact: true })).toBeVisible()
+    await expect(resources.getByRole('rowheader', { name: /^Build agent\b/ })).toContainText('Finish its work and close its conversations.')
+    await expect(family.getByRole('table')).toHaveCount(5)
+  }
   await page.goto('/design.html?view=tables')
-  await expect(page.locator('[data-slot="tables-family"]')).toHaveCount(1)
-  await expect(page.locator('[data-slot="table"]')).toHaveCount(4)
+  await checkFamily()
   await page.setViewportSize({ width: 600, height: 900 })
   await page.goto('/preview.html?tables')
-  await expect(page.locator('[data-slot="tables-family"]')).toHaveCount(1)
+  await checkFamily()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(600)
 })
 
