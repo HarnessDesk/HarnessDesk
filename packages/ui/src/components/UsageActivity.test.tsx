@@ -413,14 +413,14 @@ it('lets a person inspect missing, unpriced and measured days with a native pick
 })
 
 // UX round 12-15: a selected day read "154,863,905 tokens · 43.237812 USD", six decimals and no basis.
-it('says a day’s cost in cents and names what it is', async () => {
+it.each([[43.237812, '$43.24'], [304.237812, '$304.24']])('says a daily cost of %d in cents and names its basis', async (cost, money) => {
   const day = new Date(NOW).setHours(0, 0, 0, 0)
-  const report = { ...ledgerReport(), daily: [{ day, runtime: CODEX, tokens: 154_863_905, cost: 43.237812 }] }
+  const report = { ...ledgerReport(), daily: [{ day, runtime: CODEX, tokens: 154_863_905, cost }] }
   await renderSuppliedReport(report)
   await act(async () => choose('Cost'))
-  expect(container.querySelector('output')?.textContent).toBe('154,863,905 tokens · $43.24 list-price equivalent')
+  expect(container.querySelector('output')?.textContent).toBe(`154,863,905 tokens · ${money} list-price equivalent`)
   await renderSuppliedReport({ ...report, provenance: 'vendorMetered' })
-  expect(container.querySelector('output')?.textContent).toBe('154,863,905 tokens · $43.24 as the agents recorded')
+  expect(container.querySelector('output')?.textContent).toBe(`154,863,905 tokens · ${money} as the agents recorded`)
 })
 
 it('shows a priced zero and keeps the same zero ambiguous when the report has mixed pricing', async () => {

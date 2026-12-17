@@ -3,6 +3,7 @@ import type { LedgerReport, UsageReport } from '@harnessdesk/protocol'
 import { App } from '../app/App'
 import { StoreProvider } from '../state/context'
 import { dashboardDestinationStore } from './dashboard-destination-fixture'
+import { noticesD3Preferences } from './notices-d3-preferences'
 
 /** Two signed-in plans: one below the sustainable line, one above it. */
 export const dashboardD10Store = ({ staleAfterMs = 4 * 3_600_000, changeOnRefresh = false, lateWarning = false }: {
@@ -11,6 +12,7 @@ export const dashboardD10Store = ({ staleAfterMs = 4 * 3_600_000, changeOnRefres
   lateWarning?: boolean
 } = {}) => {
   const store = dashboardDestinationStore()
+  if (lateWarning) noticesD3Preferences(store)
   const snapshot = store.getSnapshot()
   const now = Date.now()
   const runtimes = snapshot.runtimes.slice(0, 2).map((info, index) => ({ ...info,

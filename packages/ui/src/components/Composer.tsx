@@ -38,6 +38,9 @@ import {
   MenuItem,
   MenuLabel,
   Text,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '../design'
 import { LeadChatNotice } from './LeadChatNotice'
 import { CarryOnNotice } from './CarryOnNotice'
@@ -1442,23 +1445,29 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
             <span data-composer-later><SendLater onSchedule={(sendAt) => void submit('auto', sendAt)} /></span>
           )}
           {offerSteer && (
-            <Button type="button" variant="ghost" size="icon-sm" data-composer-steer aria-label="Add to this turn"
-              title="Add to this turn (⌘↵)" onClick={() => void submit('now')}>
-              <AddToTurnIcon size={15} />
-              <span data-slot="composer-steer-label">Add to this turn</span>
-            </Button>
+            <Tooltip>
+              <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" data-composer-steer aria-label="Add to this turn"
+                title="Add to this turn (⌘↵)" onClick={() => void submit('now')}>
+                <AddToTurnIcon size={15} />
+                <span data-slot="composer-steer-label">Add to this turn</span>
+              </Button>} />
+              <TooltipContent>Add to this turn · ⌘↵</TooltipContent>
+            </Tooltip>
           )}
           {(!stoppable || canSend) && (
-            <ComposerSend
-              type="button"
-              data-when={!canSend ? 'nothing' : steering ? 'steer' : deferred ? 'later' : 'now'}
-              disabled={!canSend}
-              onClick={(event) => void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')}
-              aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? 'Queue' : 'Send'}
-              {...(record ? { title: RECORD_REASON } : steering ? { title: 'Add to this turn' } : sendTitle ? { title: sendTitle } : {})}
-            >
-              {steering ? <AddToTurnIcon size={15} /> : <SendIcon size={15} />}
-            </ComposerSend>
+            <Tooltip disabled={!busy || !canSend}>
+              <TooltipTrigger data-slot="composer-send" render={<ComposerSend
+                type="button"
+                data-when={!canSend ? 'nothing' : steering ? 'steer' : deferred ? 'later' : 'now'}
+                disabled={!canSend}
+                onClick={(event) => void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')}
+                aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? 'Queue' : 'Send'}
+                {...(record ? { title: RECORD_REASON } : steering ? { title: 'Add to this turn' } : sendTitle ? { title: sendTitle } : {})}
+              >
+                {steering ? <AddToTurnIcon size={15} /> : <SendIcon size={15} />}
+              </ComposerSend>} />
+              <TooltipContent>{steering ? 'Add to this turn' : 'Queue for after this turn · ↵'}</TooltipContent>
+            </Tooltip>
           )}
           {/* Stopping is not new work. A turn can still be running in a
               wrapped Team's conversation, and the host leaves

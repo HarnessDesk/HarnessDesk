@@ -152,7 +152,7 @@ const PanelRow = ({
         </span>
       ) : null}
       <span className="flex min-w-0 flex-1 flex-col">
-        <Text role="row" truncate={!wrapTitle} className={cn('flex min-w-0 gap-2', wrapTitle ? 'items-start' : 'items-center')}>
+        <Text role="row" truncate={!wrapTitle} className={cn('flex min-w-0 gap-2', wrapTitle ? 'items-start [overflow-wrap:anywhere]' : 'items-center')}>
           {prefix ? (
             <span data-slot="inspector-row-name" className="flex min-w-0">
               <Text role="row" ink="secondary" truncate className="min-w-0 shrink">{prefix}</Text>

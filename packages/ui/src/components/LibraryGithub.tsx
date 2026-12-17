@@ -45,7 +45,7 @@ export const LibraryGithub = ({ library, columns, onClose, onPlan }: {
       origin: { url: result.url, ref: result.ref, commit: result.commit, path: skill.dir, bundle: skill.bundle },
     }))))
   }
-  return <Dialog title="Add from GitHub" description="Fetches the files and pins the commit. Nothing reaches an agent until you install it." size="xl" onClose={onClose}
+  return <Dialog title="Add from GitHub" description="HarnessDesk looks for skill instructions and supporting files in the folder you choose. It uses that version until you update the skill. Nothing reaches an agent until you install it." size="xl" onClose={onClose}
     footer={<><Button disabled={!!disabledReason} title={disabledReason} onClick={review}>Review {picked.length} skills…</Button><Button variant="secondary" onClick={onClose}>Cancel</Button></>}>
     <Field label="Repository or folder">{control => <Input {...control} value={url} placeholder="https://github.com/acme-dev/skills" onChange={e => { setUrl(e.target.value); edit() }} />}</Field>
     <Field label="Branch, tag or commit" hint="Pinned to the commit it names now. Leave empty for the default branch.">{control => <Input {...control} value={ref} onChange={e => { setRef(e.target.value); edit() }} />}</Field>

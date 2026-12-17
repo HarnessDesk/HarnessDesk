@@ -235,6 +235,17 @@ it('lists role sections and disclosed source folders in precedence order', () =>
   expect(sectionText('Sources: Built in')).toContain('Ships with HarnessDesk')
 })
 
+it('shows built-in roles before a single note for the empty origins', async () => {
+  await act(async () => mount({ agents: ROSTER.filter(entry => entry.origin === 'builtin') }))
+  const headings = [...container.querySelectorAll('section[aria-label]')].map(section => section.getAttribute('aria-label'))
+  expect(headings).toEqual(['Built in'])
+  const content = sectionText('Built in')
+  expect(content).not.toContain('No Agents in this project')
+  const note = [...container.querySelectorAll('[data-slot="note"]')].find(node => node.textContent === 'No Agents in this project · None of your own yet')
+  expect(note).toBeTruthy()
+  expect(container.querySelector('section[aria-label="Built in"]')!.compareDocumentPosition(note!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
 it('keeps a retained definition readable without its actions until the same ID is read in the new checkout', async () => {
   const before = agent('reviewer', 'First reviewer', 'project')
   const after = agent('reviewer', 'Second reviewer', 'project')

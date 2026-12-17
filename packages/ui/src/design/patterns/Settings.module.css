@@ -1031,6 +1031,17 @@
   font: inherit;
 }
 
+/* The card clips its outer corners. Match the first and last full-width
+   targets to that edge so their inset keyboard outline follows the card. */
+.rows > .rowButton:first-child {
+  border-start-start-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
+  border-start-end-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
+}
+.rows > .rowButton:last-child {
+  border-end-start-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
+  border-end-end-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
+}
+
 /* A row that opens and also folds (`RowButton fold`): the button and the fold
    share the row's line, its inset and its one rule. The rule is the pair's,
    so it runs under the fold too, and a card's last row draws none. */

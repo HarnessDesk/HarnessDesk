@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, MiddleTruncate, Note, Row, Rows } from '../design'
+import { MiddleTruncate, Note, Row, RowAction, Rows } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { FolderPicker } from './FolderPicker'
 
@@ -16,8 +16,8 @@ export default function SettingsChatsFolder() {
   }
   return <>
     <Rows><Row title="Chats folder" desc={<MiddleTruncate>{chatsFolder}</MiddleTruncate>} control={<>
-      <Button variant="secondary" size="sm" disabled={saving} onClick={() => { store.clearChatsFolderProblem(); setChoosing(true) }}>Change…</Button>
-      <Button variant="secondary" size="sm" disabled={saving} onClick={() => { void save(null) }}>Reset</Button>
+      <RowAction disabled={saving} onClick={() => { store.clearChatsFolderProblem(); setChoosing(true) }}>Change…</RowAction>
+      <RowAction disabled={saving} onClick={() => { void save(null) }}>Reset</RowAction>
     </>} /></Rows>
     {!choosing && chatsFolderProblem && <Note tone="bad">{chatsFolderProblem}</Note>}
     {choosing && <FolderPicker title="Chats folder" problem={chatsFolderProblem} onChoose={save} onClose={() => { store.clearChatsFolderProblem(); setChoosing(false) }} />}

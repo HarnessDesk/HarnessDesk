@@ -82,7 +82,7 @@ it('keeps long labels and summaries named while the disclosure and independent a
   expect(summary.className).toContain('min-w-0')
   expect(summary.className).toContain('truncate')
   // The label is the card's name: the value gives way first ("Background ta…" beside "1 finished" was backwards).
-  expect(summary.className).toContain('shrink-[999]')
+  expect(summary.className).toContain('flex-1')
   expect(summary.className).not.toMatch(/\bshrink-0\b/)
   expect(section.querySelector('[data-slot="tool-section-actions"]')?.className).toContain('shrink-0')
   toggle.focus()

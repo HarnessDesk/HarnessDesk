@@ -81,6 +81,10 @@ export const AgentsRosterSection = ({
     (!needle || [entry.id, agentName(entry), entry.definition?.description, seatTaken(snapshot.agentPlans.get(entry.id))?.label,
       snapshot.agentPlans.has(entry.id) ? firstReason(snapshot.agentPlans.get(entry.id)!, snapshot.runtimes) : null].filter(Boolean).join(' ').toLocaleLowerCase().includes(needle)))
   const sections = bySection(visible)
+  const origins = ORDER.filter(origin => origin !== 'project' || snapshot.workspace !== null)
+  const emptyOrigins = showEmpty && !needle && scopedOrigin === 'all'
+    ? origins.filter(origin => sections[origin].length === 0)
+    : []
   const opened = open ? agents.find((one) => one.id === open) : undefined
   const retained = opened ? ' Showing the last loaded definition.' : visible.length === 0 ? ''
     : previousFolder && snapshot.agentsProject !== null ? ' Showing Agents from the previous folder.' : ' Showing the last loaded Agents.'
@@ -130,18 +134,16 @@ export const AgentsRosterSection = ({
       {status}
       {hasCatalogue && (visible.length === 0 && (needle || scopedOrigin !== 'all')
         ? <EmptyState title={showEmpty ? 'No matching Agents' : 'No matches in the last loaded Agents'} description="Try another search or origin." />
-        : ORDER.filter(origin => (origin !== 'project' || snapshot.workspace !== null) && (scopedOrigin === 'all' || scopedOrigin === origin))
-          .filter(origin => (!needle && showEmpty) || sections[origin].length > 0).map(origin => (
+        : origins.filter(origin => sections[origin].length > 0).map(origin => (
             <Section level="heading" key={origin} title={SOURCE_LABEL[origin]}>
-              {sections[origin].length === 0
-                ? <EmptyState variant="row" title={EMPTY[origin]} />
-                : <AgentCatalogue>{sections[origin].map(entry => <RosterCard key={entry.id} entry={entry} onOpen={() => setOpen(entry.id)} />)}</AgentCatalogue>}
+              <AgentCatalogue>{sections[origin].map(entry => <RosterCard key={entry.id} entry={entry} onOpen={() => setOpen(entry.id)} />)}</AgentCatalogue>
             </Section>
           )))}
+      {emptyOrigins.length > 0 && <Note>{emptyOrigins.map(origin => EMPTY[origin]).join(' · ')}</Note>}
       {!retainedCatalogue && snapshot.agentPlansFailed && <Note tone="warn">Seats could not be checked. <Button variant="ghost" size="sm" onClick={() => void store.loadAgents()}>Retry</Button></Note>}
       {hasCatalogue && <AgentCatalogueSources>
         <Note>{snapshot.workspace ? 'Project Agents come first, then yours, then built in. Copies with the same ID use that order.' : 'Your Agents come before built-in copies with the same ID.'}</Note>
-        {ORDER.filter(origin => origin !== 'project' || snapshot.workspace !== null).map(origin => {
+        {origins.map(origin => {
           const shadowed = retainedCatalogue ? [] : agents.flatMap(winner => winner.shadows.filter(one => one.origin === origin).map(one => ({ winner, path: one.path })))
           return <Section level="heading" key={origin} title={`Sources: ${SOURCE_LABEL[origin]}`}>
             <Note ink="muted" inset="row" {...((origin === 'project' && projectFolder) || (origin === 'user' && snapshot.stateDir) ? { layout: 'inline' as const } : {})}>

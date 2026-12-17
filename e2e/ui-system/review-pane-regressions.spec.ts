@@ -42,10 +42,17 @@ test('Review shows an inset keyboard ring and a recognizable note glyph', async 
   await review.getByRole('searchbox', { name: 'Filter files' }).focus()
   await page.keyboard.press('Tab')
   await expect(first).toBeFocused()
-  expect(await first.evaluate(node => {
+  const ring = await first.evaluate(node => {
     const style = getComputedStyle(node)
-    return style.outlineStyle === 'solid' && parseFloat(style.outlineOffset) <= -parseFloat(style.outlineWidth)
-  })).toBe(true)
+    return {
+      topLeft: parseFloat(style.borderTopLeftRadius),
+      topRight: parseFloat(style.borderTopRightRadius),
+      inset: style.outlineStyle === 'solid' && parseFloat(style.outlineOffset) <= -parseFloat(style.outlineWidth),
+    }
+  })
+  expect(ring.topLeft).toBeGreaterThan(0)
+  expect(ring.topRight).toBeGreaterThan(0)
+  expect(ring.inset).toBe(true)
   const hint = review.locator('[data-note-hint]').first().getByRole('button', { name: /^Add a note on/ })
   await expect(hint.locator('svg.lucide-sticky-note')).toHaveCount(1)
 })

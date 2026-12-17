@@ -65,12 +65,12 @@ const calls = {
 
 const PaintProbe = ({ inspect }: { inspect: () => void }) => { useLayoutEffect(inspect); return null }
 
-const mount = (tasks: readonly BackgroundTask[], { capable = true, open = true, card = false, key = KEY, inspect = () => {} } = {}): void => {
+const mount = (tasks: readonly BackgroundTask[], { capable = true, open = true, card = false, key = KEY, transcript = session(), inspect = () => {} } = {}): void => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     runtimes: [runtime(capable)],
     activeRuntime: 'alpha' as RuntimeId,
-    sessions: open ? new Map([[key, session()]]) : new Map(),
+    sessions: open ? new Map([[key, transcript]]) : new Map(),
     activeSessionKey: open ? key : null,
     tasks: tasks.length > 0 ? new Map([[key, tasks]]) : new Map(),
   }
@@ -185,10 +185,19 @@ describe('BackgroundTasksView', () => {
     expect(container.querySelector('[data-slot="task-card"] [data-slot="code-block-body"]')?.textContent).toContain('ℹ pass 1')
   })
 
+  it('shows startup output from the transcript for a registered process after reopening', () => {
+    const transcript = { ...session(), turns: [{ id: 'turn', status: 'completed', items: [
+      { id: 'other', type: 'command', processId: 'other-process', command: 'pnpm dev', output: 'unrelated output' },
+      { id: 'startup', type: 'command', processId: 'serve-process', command: 'pnpm dev', output: 'Preview ready' },
+    ] }] } as unknown as Session
+    mount([running('serve-process', 'Serve the preview', { command: 'pnpm dev' })], { transcript })
+    expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe('Preview ready')
+  })
+
   it('updates the running card with log snapshots while keeping Stop available', () => {
     const task = running('live', 'Serve the app', { command: 'pnpm dev' })
     mount([task])
-    expect(container.textContent).toContain('Nothing printed yet.')
+    expect(container.textContent).toContain('No output received from the task yet.')
     mount([{ ...task, output: 'ready\n' }])
     expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe('ready\n')
     mount([{ ...task, output: 'ready\n<img src=x onerror=alert(1)>\n' }])
@@ -218,10 +227,10 @@ describe('BackgroundTasksView', () => {
 
   it('does not pretend a running task printed nothing yet is silence', () => {
     mount([running('t1', 'Watch the tests', { command: 'pnpm test --watch' })])
-    expect(container.textContent).toContain('Nothing printed yet')
+    expect(container.textContent).toContain('No output received from the task yet')
     // The plate says so a step quieter than output, and prints nothing that
     // could be read as what the task wrote.
-    expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe('Nothing printed yet.')
+    expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe('No output received from the task yet.')
   })
 
   it('tells "still fetching" from "never found" on a finished task with no output', () => {
@@ -285,14 +294,13 @@ it('keeps a finished task name at the compact name weight', () => {
 })
 
 
-it('ends a long task name in an ellipsis and keeps it whole on hover, running or finished', () => {
+it('keeps a long task name available on hover, running or finished', () => {
   const name = 'install React and the router, then start the dev server on its own port'
   mount([running('t1', name), done('t2', name)])
   const names = [...container.querySelectorAll<HTMLElement>('[data-slot="task-card"] [data-slot="inspector-row"] [title]')].filter(node => node.textContent === name)
   expect(names).toHaveLength(2)
   for (const node of names) {
     expect(node.getAttribute('title')).toBe(name)
-    expect(node.className).toContain('truncate')
   }
 })
 

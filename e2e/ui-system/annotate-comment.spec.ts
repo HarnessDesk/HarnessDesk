@@ -21,6 +21,11 @@ for (const width of [300, 800]) {
       await page.keyboard.type(line)
     }
     await expect(field).toHaveValue(lines.join('\n'))
+    await expect(field).toHaveCSS('color-scheme', 'light')
+    await expect(field).toHaveCSS('overflow-y', 'hidden')
+    await field.fill([...lines, 'Sixth line', 'Seventh line'].join('\n'))
+    await expect(field).toHaveCSS('overflow-y', 'auto')
+    await field.fill(lines.join('\n'))
     const add = page.getByRole('button', { name: 'Add comment', exact: true })
     const bubble = field.locator('..')
     for (const element of [bubble, add]) {
@@ -61,6 +66,10 @@ test('the annotation bar keeps its actions inside a 320px pane', async ({ page }
   const address = pane.getByRole('textbox', { name: 'Address', exact: true })
   await address.fill(new URL('/design.html', page.url()).href)
   await address.press('Enter')
+  await pane.getByRole('button', { name: 'Size: Responsive' }).click()
+  await page.getByRole('menuitemradio', { name: /^Mobile\b/ }).click()
+  const preview = pane.locator('webview:visible')
+  const before = await preview.boundingBox()
   await pane.getByRole('button', { name: 'Annotate the page' }).click()
   const bar = pane.locator('[data-slot="tool-pane-bar"][data-variant="annotate"]')
   await expect(bar.getByRole('button', { name: 'Add to message' })).toBeVisible()
@@ -73,12 +82,71 @@ test('the annotation bar keeps its actions inside a 320px pane', async ({ page }
     })
   })
   expect(fits).toBe(true)
+  expect(await preview.boundingBox()).toEqual(before)
   await bar.getByRole('button', { name: 'Stop annotating' }).press('Escape')
   await expect(bar).toBeHidden()
+  expect(await preview.boundingBox()).toEqual(before)
   await expect(pane).toBeVisible()
   const annotate = pane.getByRole('button', { name: 'Annotate the page' })
   await expect(annotate).toHaveAttribute('aria-pressed', 'false')
   await expect(annotate).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(pane.locator('[data-slot="work-tools"]')).toHaveAttribute('data-open', 'false')
+})
+
+test('attaching a page comment keeps the guest steady and both remove targets inside the composer', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.harnessdesk = {
+      platform: 'fixture', openExternal: () => {}, setTitle: () => {}, onShortcut: () => () => {},
+      browserReady: () => {},
+      annotateInPage: async (_id, code) => code.includes('.list(') ? [{
+        n: 1, kind: 'element',
+        comment: 'Leave enough vertical space before the first checkout retry card so the heading and the explanation can both be read.',
+        rect: { x: 10, y: 50, width: 100, height: 30 }, viewport: { width: 375, height: 812 },
+      }] : true,
+    }
+  })
+  await openFrame(page, 'frame-wall=conversation&frame-browser-attachments=1', 'dark', 1024)
+  await page.locator('[data-work-tool="browser"]:visible').click()
+  const panel = page.locator('[data-frame-region="right"]')
+  const address = panel.getByRole('textbox', { name: 'Address', exact: true })
+  await address.fill(new URL('/design.html', page.url()).href)
+  await address.press('Enter')
+  await panel.getByRole('button', { name: 'Size: Responsive' }).click()
+  await page.getByRole('menuitemradio', { name: /^Mobile\b/ }).click()
+  const guest = panel.locator('webview:visible')
+  await guest.evaluate(node => {
+    const image = document.createElement('canvas').toDataURL()
+    Object.assign(node, {
+      getWebContentsId: () => 1,
+      getTitle: () => 'Checkout preview',
+      getURL: () => node.getAttribute('src'),
+      capturePage: async () => ({ toDataURL: () => image }),
+    })
+    node.dispatchEvent(new Event('dom-ready'))
+  })
+  const before = await guest.boundingBox()
+  await panel.getByRole('button', { name: 'Annotate the page' }).click()
+  const attach = panel.getByRole('button', { name: 'Add to message' })
+  await expect(attach).toBeEnabled()
+  expect(await guest.boundingBox()).toEqual(before)
+  await attach.click()
+  await expect(attach).toHaveCount(0)
+  expect(await guest.boundingBox()).toEqual(before)
+
+  const composer = page.locator('[data-slot="composer"]:visible')
+  const comment = composer.getByRole('button', { name: /^Remove Page comment:/ })
+  const image = composer.getByRole('button', { name: 'Remove Checkout preview — annotated', exact: true })
+  await expect(comment).toBeVisible()
+  await expect(image).toBeVisible()
+  for (const [button, parent] of [[comment, '[data-slot="composer"]'], [image, '[data-slot="attachment"]']] as const) {
+    expect(await button.evaluate((node, selector) => {
+      const edge = node.closest(selector)!.getBoundingClientRect()
+      const box = node.getBoundingClientRect()
+      return box.left >= edge.left && box.right <= edge.right && box.top >= edge.top && box.bottom <= edge.bottom
+    }, parent)).toBe(true)
+    await button.click()
+  }
+  await expect(comment).toHaveCount(0)
+  await expect(image).toHaveCount(0)
 })

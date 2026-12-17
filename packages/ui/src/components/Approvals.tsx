@@ -200,9 +200,11 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
         the workspace" is the part that answers allow or reject. */}
     {approval.facts?.map(fact => {
       const value = sanitizeText(fact.value)
-      return fact.label === 'Command'
-        ? <ApprovalCode key={fact.label}>{value}</ApprovalCode>
-        : <ApprovalMeta key={fact.label} label={fact.label} title={value} wrap>{value}</ApprovalMeta>
+      if (fact.label === 'Command') return <ApprovalCode key={fact.label}>{value}</ApprovalCode>
+      if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
+        return <div key={fact.label}><ApprovalReason>{fact.label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
+      }
+      return <ApprovalMeta key={fact.label} label={fact.label} title={value} wrap>{value}</ApprovalMeta>
     })}
     {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
     {(approval.filesystem?.length ?? 0) > 0 && (

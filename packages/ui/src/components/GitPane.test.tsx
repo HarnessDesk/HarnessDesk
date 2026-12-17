@@ -550,6 +550,15 @@ it('the toolbar carries the client verbs, counting work to commit and push', asy
   expect(pushBtn.textContent).toContain('2')
 })
 
+it('refuses toolbar Push with a reason when the repository has no remotes', async () => {
+  const { request } = await mount({ log: [commit('aaaa1111111', 'tip')], refs: { ...REFS, remotes: [] } })
+  const push = button('Push')
+  expect(push.getAttribute('aria-disabled')).toBe('true')
+  expect(document.getElementById(push.getAttribute('aria-describedby')!)?.textContent).toBe('This repository has no remote to push to.')
+  await act(async () => push.click())
+  expect(request).not.toHaveBeenCalledWith('git/push', expect.anything())
+})
+
 it('pull reports its summary, and a conflicted pull opens the Changes surface', async () => {
   const { notice, setDetailsTab, openChangesFor, request } = await mount({
     log: [commit('aaaa1111111', 'tip')],

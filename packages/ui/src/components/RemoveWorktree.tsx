@@ -87,6 +87,7 @@ export const RemoveWorktree = ({
       icon={<BranchIcon size={15} />}
       confirmLabel={dirty ? discardLabel : 'Remove worktree'}
       reserveConfirmLabel={discardLabel}
+      reserveHeight
       tone="destructive"
       busyLabel={dirty ? 'Discarding…' : 'Removing…'}
       busy={busy}
