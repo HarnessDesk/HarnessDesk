@@ -160,6 +160,16 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('group', { name: 'Installed on this Mac' })).toContainText('Beta')
   })
 
+  test(`adding an installed runtime from the draft selects it and keeps the typed text in ${theme}`, async ({ page }) => {
+    await open(page, theme, '&worked', 'What should we build?', 1024)
+    const chooser = page.getByRole('button').and(page.getByTitle(/Which runtime starts this conversation$/))
+    await expect(chooser).toHaveAccessibleName(/^Alpha/)
+    await page.locator('[data-slot="composer-text"]').fill('Review the checkout flow.')
+    await page.getByRole('group', { name: 'Installed on this Mac' }).getByRole('button', { name: 'Add Beta', exact: true }).click()
+    await expect(chooser).toHaveAccessibleName(/^Beta/)
+    await expect(page.locator('[data-slot="composer-text"]')).toHaveValue('Review the checkout flow.')
+  })
+
   test(`nothing installed leaves no offer in ${theme}`, async ({ page }) => {
     await open(page, theme, '&none')
     await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma)$/ })).toHaveCount(0)

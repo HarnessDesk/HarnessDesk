@@ -117,7 +117,7 @@ import {
   type InstallationCheck,
   type RuntimeId,
   type Session,
-  type TurnStatus,
+  type Turn,
   type SessionQueue,
   type PersonNotice,
   type SessionId,
@@ -12892,8 +12892,8 @@ export class AppStore {
    * agent's own.
    */
   #completedModels: Record<string, readonly string[]> = {}
-  #noteModelOutcome(runtime: RuntimeId, session: Session, turn: { readonly status: TurnStatus; readonly error?: { readonly code?: string } | null }): void {
-    const model = sessionModel(session)
+  #noteModelOutcome(runtime: RuntimeId, session: Session, turn: Pick<Turn, 'status' | 'error' | 'model'>): void {
+    const model = turn.model ?? sessionModel(session)
     if (!model) return
     const done = this.#completedModels[runtime] ?? []
     if (turn.status === 'completed') {

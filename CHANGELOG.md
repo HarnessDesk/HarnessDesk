@@ -7,6 +7,11 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A model your account may not use says so.** A provider's account or data-policy refusal arrived as an unknown error with raw provider text. The turn now says the model is not available to your account, keeps the provider's reason behind **Provider details**, and offers **Choose another model**, which opens the conversation's model menu with the refused model marked.
+- **Spend counts sessions from newer agent databases.** An agent that moved its sessions to a new table read as having no recorded usage; both tables are read now, and a session copied between them is counted once.
+- **Reads stay folded while a turn runs.** File reads and searches opened their output as they ran and pushed the turn down; they now stay a compact count until opened.
+- **Adding an installed agent from a new conversation starts that conversation on it.** The typed prompt stays as it was.
+- **A shared tab shows its agent's full name when there is room.** The badge was cut short even beside an empty strip.
 - **A race whose attempts agree on a commit finishes.** When both attempts left the same commit, the judge's pick could not be matched and the Team stayed Working with nothing under **Needs you**. Each attempt is now told apart by its own checkout, and reviews that truly disagree stop the run under **Needs you**.
 - **A merge decision names one destination.** It named one branch while the attempts loaded and another after; it now names the destination once it is known, and its choices hold still while loading.
 - **A wrapped Team keeps its record.** Wrap changed a finished step's time and saved its seats without names or models; both now stay as they were measured.

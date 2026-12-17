@@ -12,6 +12,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from 'react'
 
 import { currentTurn, isBusy, isDueQueued, isStoppable, sessionKey, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
@@ -294,7 +295,7 @@ const STOP_SETTLE_MS = 400
 /** A turn still running this long after its Stop gets the button back, for a second try. */
 const STOP_RETRY_MS = 10_000
 
-export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderChoice }) => {
+export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: ProjectFolderChoice; openModelRef?: Ref<() => void> }) => {
   const store = useStore()
   const messagesHeld = useContext(RoomMessagesHeld)
   const snapshot = useSnapshot()
@@ -1418,7 +1419,7 @@ export const Composer = ({ onChooseProject }: { onChooseProject: ProjectFolderCh
           <ComposerGap />
           <MoreControl />
           <ContextUsage />
-          <ModelControl />
+          <ModelControl openRef={openModelRef} />
           {/* The corner acts on the turn: it starts one, or it stops the one
               running. Stop therefore takes the exact place the send button
               just occupied, so the pointer that started a turn is already on

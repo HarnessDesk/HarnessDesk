@@ -1789,7 +1789,7 @@ const BrowserPaneContent = () => {
                     ) : (
                       <GlobeIcon size={13} />
                     )}
-                    <span className="max-w-40 truncate">{name}</span>
+                    <span data-slot="tool-pane-tab-label" className="max-w-40 truncate">{name}</span>
                     {/* The mark is *offered* on capability — `drivingRuntime`,
                         which falls back to the selected backend, because "can
                         anything here drive a page" is a question the window can

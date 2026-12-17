@@ -517,6 +517,8 @@ export type TurnStatus = 'inProgress' | 'completed' | 'interrupted' | 'failed'
 
 export interface TurnError {
   readonly message: string
+  /** Provider reason for an unavailable model, shown on request. */
+  readonly providerReason?: string
   readonly code?: string
   readonly retrying?: boolean
   /**
@@ -543,6 +545,8 @@ export interface PlanStep {
 
 export interface Turn {
   readonly id: TurnId
+  /** The model selected when the turn began, when known. */
+  readonly model?: string
   readonly items: readonly AgentItem[]
   readonly status: TurnStatus
   readonly error?: TurnError | null

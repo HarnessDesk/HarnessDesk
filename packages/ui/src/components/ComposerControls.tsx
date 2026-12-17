@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/protocol'
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
@@ -564,11 +564,13 @@ const ChoiceRows = ({
   option,
   choices = option.choices,
   marked,
+  refused,
 }: {
   option: SelectOption
   choices?: readonly OptionChoice[]
   /** The values the agent marks as its default row, chipped "Default". */
   marked?: ReadonlySet<string>
+  refused?: ReadonlySet<string>
 }) => {
   const store = useStore()
   const key = useSessionKey()
@@ -590,7 +592,7 @@ const ChoiceRows = ({
               icon={choiceIcon(option, choice, agent)}
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
-              {...(marked?.has(choice.value) ? { badge: 'Default' } : {})}
+              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default' : undefined}
               /* What a choice means is the hover's to say: a menu is a list of names. A
                  permission level is the exception (blind test round 18): "Auto" or "Accept
                  edits" cannot say what the agent then does without asking, a consequence the
@@ -826,12 +828,21 @@ const FOLD_FROM = FEATURED_MODELS + 2
  * Every row is declared by the runtime: a model list with no effort makes a
  * menu with no effort row, not a greyed one. Nothing here names a vendor.
  */
-export const ModelControl = () => {
+export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> } = {}) => {
   const store = useStore()
   const key = useSessionKey()
   const snapshot = useSnapshot()
   const { ref, folded, tight, fitted } = useNarrowToolbar('model')
   const session = useActiveSession()
+  const refused = useMemo(() => {
+    const refused = new Set<string>()
+    for (const turn of session?.turns ?? []) {
+      if (!turn.model) continue
+      if (turn.status === 'failed' && turn.error?.code === 'modelUnavailable') refused.add(turn.model)
+      if (turn.status === 'completed') refused.delete(turn.model)
+    }
+    return refused
+  }, [session?.turns])
   const agent = brandForRuntime(useRuntime())
   const all = useComposerOptions()
   const { ask, dialog } = useOptionConfirm()
@@ -1013,6 +1024,7 @@ export const ModelControl = () => {
             stay where they were when that place widens or narrows: when a
             new conversation starts, or the agent names its model. */}
         <OptionPopover
+          openRef={openRef}
           fullWidth={folded || tight}
           tightTrigger={tight}
           aria-label={[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...lanes, ...statuses].filter(Boolean).join(' ')}
@@ -1052,7 +1064,7 @@ export const ModelControl = () => {
                   <UnavailableChoice option={model} />
                   {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
                   {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={featured} marked={defaults} />
+                  <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
                 </>
               ) : (
                 <OptionRows option={model} />
@@ -1136,7 +1148,7 @@ export const ModelControl = () => {
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
-                  <ChoiceRows option={model} choices={rest} marked={defaults} />
+                  <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
                 </Submenu>
               )}
 

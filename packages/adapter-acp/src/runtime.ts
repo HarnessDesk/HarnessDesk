@@ -11,6 +11,7 @@ import {
   itemId,
   runtimeId,
   sessionId as makeSessionId,
+  sessionModel,
   turnId,
   MAX_IMAGE_BYTES,
   type Account,
@@ -140,7 +141,7 @@ import {
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -6628,7 +6629,7 @@ class AcpSession implements AgentSession {
               startedAt: Date.now(),
             }
           })()
-    const turn: MutableTurn = { id, items: [userItem], startedAt: Date.now() }
+    const turn: MutableTurn = { id, model: sessionModel({ settings: this.settings() }), items: [userItem], startedAt: Date.now() }
     this.#currentTurn = turn
     this.#host.emit({
       type: 'turn/started',
@@ -6675,8 +6676,15 @@ class AcpSession implements AgentSession {
         this.#host.refusedForSignIn(error)
         const code = classifyAcpError(error)
         // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
-        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error) : describeAcp(error)
-        this.#failTurn(turn, message, code, statedLimitReset(error, code), isBillingRefusal(code, error))
+        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error)
+          : code === 'modelUnavailable' ? 'This model is not available to your account.' : describeAcp(error)
+        const resetsAt = statedLimitReset(error, code)
+        const billing = isBillingRefusal(code, error)
+        this.#failTurn(turn, message, code, {
+          ...(resetsAt !== undefined && !billing ? { resetsAt } : {}),
+          ...(billing ? { billing: true } : {}),
+          ...(code === 'modelUnavailable' ? { providerReason: modelRefusalDetails(error) } : {}),
+        })
         if (control) throw error
       })
     // A control's result is internal turn bookkeeping, not setter acceptance.
@@ -7882,6 +7890,7 @@ class AcpSession implements AgentSession {
       id: turn.id,
       items: [...turn.items],
       status,
+      ...(turn.model ? { model: turn.model } : {}),
       ...(endedOnDecline
         ? { error: { message: `${this.#host.agentName} ended its turn when a request was declined. Send a message to continue.`, code: 'interrupted' as const } }
         : status === 'failed'
@@ -7928,7 +7937,7 @@ class AcpSession implements AgentSession {
     this.#emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
   }
 
-  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number, billing = false): void {
+  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], context?: Pick<NonNullable<Turn['error']>, 'providerReason' | 'resetsAt' | 'billing'>): void {
     if (this.#currentTurn?.id !== turn.id) return
     this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
     const completedAt = Date.now()
@@ -7938,9 +7947,10 @@ class AcpSession implements AgentSession {
       id: turn.id,
       items: [...turn.items],
       status: 'failed',
+      ...(turn.model ? { model: turn.model } : {}),
       // The code goes on the turn as well as the event: the turn is what the
       // transcript keeps, and what it reads to offer the one fix that helps.
-      error: { message, code, ...(resetsAt !== undefined && !billing ? { resetsAt } : {}), ...(billing ? { billing: true as const } : {}) },
+      error: { message, code, ...context },
       startedAt: turn.startedAt,
       completedAt,
       durationMs: turn.startedAt === null ? null : completedAt - turn.startedAt,
@@ -7967,6 +7977,7 @@ const REOPEN_SETTINGS_UPDATES = new Set(['current_mode_update', 'current_model_u
 
 interface MutableTurn {
   readonly id: TurnId
+  readonly model?: string | null
   /** What each permission request said about its call (`rememberPermissionInput`); never a transcript row. */
   permissionInputs?: Map<string, PermissionInput>
   interruptRequested?: boolean

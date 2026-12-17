@@ -86,6 +86,7 @@ import { formatTokensWithFloor } from '../lib/context-usage'
 import { countFileChange, wholeFileOf, DiffView } from '../editor'
 import {
   describedTitle,
+  isInspectionVerb,
   isSilentReasoning,
   PATH_KEYS,
   reasoningBody,
@@ -1385,8 +1386,8 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       }
       status={waiting ? undefined : effectiveItemStatus(item)}
       stopped={useStopped(item.id)}
-      // A written (new) file folds as `FileChange` folds one; an edit opens on its diff.
-      defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress'}
+      // Edits open on their diff. File inspection keeps its output behind the row, including during a turn.
+      defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && !isInspectionVerb(verb)}
       bareBody={Boolean(change) || Boolean(command) || recordsCommand}
     >
       {bodyEmpty ? null : (<>
