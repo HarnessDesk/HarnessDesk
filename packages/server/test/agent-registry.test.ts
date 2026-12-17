@@ -464,6 +464,25 @@ test('a missing custom executable is refused before a registration is written', 
   assert.equal(pushed.some(event => event.method === 'runtime/added'), false)
 })
 
+test('a custom command is looked up on the PATH the agent itself starts with', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const directory = new AgentDirectory({
+    store,
+    build: (config) => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
+    usageFor: () => null,
+    which: async (command, env) => env?.['PATH'] === '/opt/agent/bin' ? `/opt/agent/bin/${command}` : null,
+  })
+  const added = await directory.register({
+    custom: { name: 'Env Agent', command: 'env-agent', env: { PATH: '/opt/agent/bin' } },
+  }, new Set())
+  assert.ok('runtime' in added)
+  assert.ok(store.has('env-agent'))
+  await assert.rejects(directory.register({ custom: { name: 'Plain Agent', command: 'env-agent' } }, new Set()),
+    { message: 'The command “env-agent” was not found on your PATH.' })
+})
+
 test('a custom agent registers under a slug of its name', async (t) => {
   const { host, store } = await hostWith(t)
   const result = await host.call('acp/register', {

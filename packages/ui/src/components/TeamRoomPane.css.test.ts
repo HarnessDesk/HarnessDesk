@@ -67,7 +67,7 @@ describe('Seats and responsive tools', () => {
     expect(seats).toContain('title={`Actions for ${one.name}`}')
   })
   it('wraps only refusal sentences while compact Seat facts keep their line', () => {
-    expect(seats).toContain('wrapSubtitle={Boolean(one.refusal)}')
+    expect(seats).toContain('wrapSubtitle={Boolean(one.refusal || one.wrapDetail)}')
     expect(seats).toContain('{one.detail}')
     expect(seats).not.toContain('truncate')
   })
