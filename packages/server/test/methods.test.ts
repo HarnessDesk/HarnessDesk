@@ -60,7 +60,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
     loadouts: { observe: () => {} },
     sessionIndex: { refreshMissingFolder: async () => {}, reopen: () => {}, record: (session: unknown) => indexed.push(session) },
     sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
-    runtimes: { resolve: () => runtime, ensureStarted: async () => {} },
+    runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined, forSession: async () => undefined },
     sessions: {
       attach: async () => session,
@@ -1156,7 +1156,7 @@ for (const heldAt of ['availability', 'problem'] as const) test(`a revoked reope
     pluginToolsProblemAt: async () => { if (first && heldAt === 'problem') { entered(); await gate }; return 'Tools are unavailable.' },
   } as unknown as AgentRuntime
   const ctx = contextWith({
-    runtimes: { resolve: () => runtime },
+    runtimes: { resolve: () => runtime, get: () => runtime },
     registry: { get: () => ({ session }) },
     sessionIndex: { refreshMissingFolder: async () => {} },
     loadouts: { observe: () => {} },

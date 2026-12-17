@@ -89,18 +89,20 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const [checking, setChecking] = useState<RuntimeId | null>(null)
   const pending = useRef(false)
   const mounted = useRef(false)
+  // Rescan when the roster changes, not whenever a new array carries the same agents.
+  const runtimeIds = runtimes.map(runtime => runtime.id).join('\n')
   useEffect(() => {
     mounted.current = true
     let cancelled = false
     const entry = scan(store)
     void entry.templates.then(loaded => {
-      if (!cancelled) setTemplates((loaded ?? []).filter(template => !entry.added.has(template.key)))
+      if (!cancelled) setTemplates((Array.isArray(loaded) ? loaded : []).filter(template => !entry.added.has(template.key)))
     })
     void entry.registry.then(loaded => {
-      if (!cancelled) setRegistry((loaded ?? []).filter(agent => !entry.added.has(agent.id)))
+      if (!cancelled) setRegistry((Array.isArray(loaded) ? loaded : []).filter(agent => !entry.added.has(agent.id)))
     })
     return () => { cancelled = true; mounted.current = false }
-  }, [store, runtimes])
+  }, [store, runtimeIds])
 
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key))
