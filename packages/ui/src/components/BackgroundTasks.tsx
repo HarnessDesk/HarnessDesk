@@ -3,9 +3,12 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { isFinishedTask, type BackgroundTask } from '@harnessdesk/protocol'
 
+import { namedServerUrl } from '../lib/conversation-servers'
+import { sanitizeText } from '../lib/sanitize'
 import { ActionError, Button, Chip, CodeBlock, EmptyState, SectionBody, Spinner, Text, ToolSection } from '../design'
 import { attentionTitle, splitTasks, taskElapsed, taskKindWord, tasksCount, taskStateWord, taskTooltip } from '../lib/tasks'
 import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { ServerAddress } from './ConversationServers'
 import { AlertIcon, BackgroundIcon, CheckIcon, StopIcon } from './Icons'
 import { PanelBody, PanelFrame, PanelRow } from './Panel'
 
@@ -53,7 +56,7 @@ export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
   const split = useMemo(() => splitTasks(tasks), [tasks])
   const { running, finished } = split
   const failed = finished.filter(task => task.state === 'failed').length
-  const stopped = finished.filter(task => task.state === 'stopped').length
+  const stopped = finished.filter(task => task.state === 'stopped' && !task.server).length
   const attention = failed > 0 || stopped > 0
   const summary = attention ? [failed ? `${failed} failed` : null, stopped ? `${stopped} stopped` : null, running.length ? `${running.length} running` : null].filter(Boolean).join(' · ') : tasksCount(split)
 
@@ -149,6 +152,7 @@ const StateMark = ({ task }: { task: BackgroundTask }) => {
   if (!isFinishedTask(task)) return <Spinner size="sm" tone="success" aria-hidden />
   // Done is the row's own quiet ink; the inspector row's mark slot owns it.
   if (task.state === 'completed') return <CheckIcon size={13} />
+  if (task.server && task.state === 'stopped') return <StopIcon size={13} />
   // Amber, not red: a task that failed or was stopped is news, not an error
   // in the app.
   return (
@@ -182,6 +186,9 @@ const TaskCard = ({
   /** In a Details card, the plate takes the card's row edge, as its rows do. */
   card?: boolean
 }) => {
+  const key = useSessionKey()
+  const url = namedServerUrl(task)
+  if (task.server) task = { ...task, label: sanitizeText(task.server.name), command: sanitizeText(task.command ?? ''), output: sanitizeText(task.output ?? '') }
   const elapsed = taskElapsed(task, now)
   const done = isFinishedTask(task)
   const meta = [taskKindWord(task), taskStateWord(task), elapsed].filter(Boolean).join(' · ')
@@ -219,9 +226,11 @@ const TaskCard = ({
         /* A label too long for the card ends in an ellipsis, whole on hover:
            as bare words in the row's flex line it was clipped mid-word. Its
            own overflow lets it shrink inside that line. */
-        title={<Text role="row" truncate title={task.label} {...(done ? { ink: 'secondary' as const } : {})}>{task.label}</Text>}
-        meta={meta}
-        tooltip={taskTooltip(task)}
+        title={<Text role="row" truncate title={task.server ? task.command : task.label} {...(done ? { ink: 'secondary' as const } : {})}>{task.label}</Text>}
+        chip={task.server ? <Text role="meta" numeric>{meta}</Text> : undefined}
+        sub={url && key ? <ServerAddress owner={key} url={url} /> : undefined}
+        meta={task.server ? undefined : meta}
+        tooltip={task.server ? task.command : taskTooltip(task)}
         trail={
           onStop && task.stoppable ? (
             <Button

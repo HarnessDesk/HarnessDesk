@@ -33,6 +33,7 @@ import { WorkTools } from '../panels/WorkTools'
 import { ConversationDetails } from '../panels/work-details'
 import { handOverToComposer } from '../lib/compose'
 import { dismissOverlays } from '../lib/overlays'
+import { ConversationFindings } from './PlayFindings'
 import { Composer } from './Composer'
 import { chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { Approvals } from './Approvals'
@@ -517,7 +518,8 @@ export const Conversation = ({
     const listed = sessionKey(row.runtime, row.id)
     return listed === key || activeSegmentKey(snapshot.conversationLineages, listed) === key
   }
-  const indexed = awaitingSession ? snapshot.history.find(matchesSelection) ?? snapshot.historyIdentity.find(matchesSelection) : undefined
+  const indexed = key ? snapshot.history.find(matchesSelection) ?? snapshot.historyIdentity.find(matchesSelection) : undefined
+  const held = indexed?.simulator
   const pendingTitle = awaitingSession ? sanitizeText(sessionLabel(indexed?.title, indexed?.preview, 'Conversation')) : undefined
   const lineage = activeLineage(key ? snapshot.conversationLineages?.get(key) : undefined, session)
   const pane = usePane()
@@ -810,11 +812,19 @@ export const Conversation = ({
   useConversationTopBar(pane?.paneId ?? '', {
     compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} />{!awaitingSession && <WorkTools menu close={close} draft={!key} />}</> },
     place: filePlace ? sanitizeText(filePlace) : pendingTitle ?? <HeaderTitle session={session} />,
+    titleAside: (held || session?.testCommit) && <>
+      {session?.testCommit && <Chip tone="neutral" title={`${session.testCommit.hash} · ${sanitizeText(session.testCommit.subject)}`}>
+        Testing {session.testCommit.hash.slice(0, 8)}
+      </Chip>}
+      {held && <Chip tone="neutral" title={`Reserved simulator · ${held.managed ? 'Created by HarnessDesk' : 'Requires an explicit device ID'} · ${sanitizeText(held.name)} · ${held.udid}`}>
+        {sanitizeText(held.name)}{held.count > 1 ? ` +${held.count - 1}` : ''}
+      </Chip>}
+    </>,
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>
       <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = session.title?.trim() || session.preview?.trim() || ''; setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
-      <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
+      <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={session.testCommit ? 'Start a new conversation to work outside this read-only test.' : isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
       <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
     tools: awaitingSession ? undefined : <>{session && <PromptOutline turns={session.turns} onJump={jumpToPrompt} />}<WorkTools draft={!key} /></>,
@@ -924,6 +934,7 @@ export const Conversation = ({
                 </div>
               )
             })}
+            <ConversationFindings key={key} session={session} />
             </Page></div>
             {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}
           </ConversationThread>

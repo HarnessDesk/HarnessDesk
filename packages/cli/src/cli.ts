@@ -1,8 +1,8 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
-import { readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowPreview, type FlowSeat, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
+import { terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowPreview, type FlowSeat, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { CARD_ARGUMENT, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
@@ -22,6 +22,14 @@ interface Arguments {
   target?: string
   title?: string
   briefFile?: string
+  brief?: string
+  briefSeat?: FlowSeat
+  cwd?: string
+  mode?: BriefMode
+  commit?: string
+  continue?: string
+  out?: string
+  wait?: boolean
   input?: string[]
   seat?: string[]
   unattended?: boolean
@@ -168,7 +176,7 @@ export const COMMANDS = [
   {
     name: 'flow start', tier: 'run', methods: ['flow/source', 'flow/preview', 'flow/start-goal'], flags: ['target', 'project', 'title', 'briefFile', 'input', 'seat', 'unattended', 'yes'], execute: startFlow,
     usage: 'flow start <flow> [--project PATH] [--title TEXT] [--brief-file PATH] [--input NAME=VALUE] [--seat ROLE=RUNTIME] [--unattended] [--yes]',
-    description: "Starts a Team running a flow, after showing a preview. It previews first, then on a terminal asks `Start this Flow? [y/N]`; `--yes` answers for you, and is needed when there is no terminal. Prints the new run and its Team. Starting spends: the flow's seats run commands, within their ceilings.",
+    description: "Starts a Team running a flow, after showing a preview. It previews first, then on a terminal asks `Start this Flow? [y/N]`; `--yes` answers for you, and is needed when there is no terminal. Prints the new run and its Team. Starting spends: the flow's seats run commands, within their ceilings. For a play test, declare a text input named `plantedFaults` in the flow. Pass `--input plantedFaults=@faults.txt` with one description per line. The trust table uses the first 20 nonempty lines. Leave this input out of tester prompts.",
     arguments: [FLOW_ARGUMENT],
     options: [...FLOW_OPTIONS, YES_OPTION],
     json: '`{ "run": "<run id>", "team": "<Team id>" }` on stdout. The preview and the confirmation prompt go to stderr, so a pipe sees only this.',
@@ -192,19 +200,41 @@ export const COMMANDS = [
     exits: { 0: 'Done; a known conversation without a loadout says not recorded.', 1: 'No conversation with that id is recorded (`notFound`).', 2: 'More than one runtime holds that id; choose --runtime (`ambiguous`).' },
   },
   {
-    name: 'run show', tier: 'read', methods: ['flow/execution', 'client/subscribe', 'evidence/board', 'finding/list', 'finding/run', 'goal/read', 'session/loadout', 'attachment/seat'], flags: ['target'], execute: showRun,
+    name: 'run start', tier: 'run', methods: ['brief/start', 'brief/read'], execute: startBrief,
+    flags: ['brief', 'seat', 'cwd', 'mode', 'commit', 'title', 'out', 'wait', 'timeout', 'yes', 'continue'],
+    usage: 'run start --brief FILE [--continue RUN] [--seat RUNTIME[=MODEL][/EFFORT][+thinking]] [--cwd DIR] [--mode read|write|full] [--commit REF] [--title TEXT] [--out FILE] [--wait] [--timeout SECONDS] [--yes]',
+    description: 'Starts one agent on a brief in an ordinary conversation. The desk can run it with the window closed. On a terminal you confirm before work starts. Save the run id for `run show`, `run wait` or another turn.',
+    arguments: [],
+    options: [
+      { flag: '--brief', value: 'FILE', description: 'Read the message from this local text file.' },
+      { flag: '--continue', value: 'RUN', description: 'Send another turn to an idle conversation started here. It keeps its seat, folder, permission mode and commit. Each turn gets its own run id.' },
+      { flag: '--seat', value: 'RUNTIME[=MODEL][/EFFORT][+thinking]', description: 'One seat in the same format as a seat in `flow start`, without the role. Defaults to your selected agent and model.' },
+      { flag: '--cwd', value: 'DIR', description: 'Open this folder on the desk. Defaults to the current directory.' },
+      { flag: '--mode', value: 'read|write|full', description: 'Use read for a read-only agent with desk writes refused, write for workspace edits with normal approvals (the default), or full for full access without approvals. The desk refuses an unsupported mode.' },
+      { flag: '--commit', value: 'REF', description: 'With `--mode read`, use Test this commit in a separate checkout at a hash, branch or tag.' },
+      { flag: '--title', value: 'TEXT', description: 'Name the conversation. A new one defaults to the first line of the brief.' },
+      { flag: '--out', value: 'FILE', description: 'Write the same JSON that `--json` prints to this local file, replacing its contents.' },
+      { flag: '--wait', description: 'Wait for the turn to end or need your attention. Answer requests in the app.' },
+      { flag: '--timeout', value: 'SECONDS', description: 'Limit the wait as in `run wait`. The turn keeps running if the wait expires. Requires `--wait`.' },
+      YES_OPTION,
+    ],
+    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
+    exits: { 0: 'Started, or finished with `--wait`.', 2: 'Invalid flags or no terminal and no `--yes`.', 4: 'You declined or the desk refused the start.', 5: '`asked` or `blocked`.', 7: '`stopped` or `failed`.', 8: '`timedOut`.' },
+  },
+  {
+    name: 'run show', tier: 'read', methods: ['brief/read', 'flow/execution', 'client/subscribe', 'evidence/board', 'finding/list', 'finding/run', 'goal/read', 'session/loadout', 'attachment/seat'], flags: ['target'], execute: showRun,
     usage: 'run show <run>',
-    description: 'Shows the shared Run timeline: its header, brief, rounds, cards, check results, findings and ending. It keeps attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON keeps the execution unchanged.',
+    description: 'Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON includes the tester trust table for play runs.',
     arguments: [RUN_ARGUMENT],
     options: [],
-    json: "The run exactly as the desk holds it: `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`.",
+    json: "For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the execution includes `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`. A play run adds `play.findings`, `play.faults` and `play.trust`.",
     exits: { 0: 'Done.' },
   },
   {
     name: 'run stop', tier: 'run', methods: ['flow/execution/stop'], flags: ['target', 'reason', 'yes'], execute: stopRun,
     usage: 'run stop <run> --reason TEXT [--yes]',
     description: "Stops a run and interrupts its seats, without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
-    arguments: [RUN_ARGUMENT],
+    arguments: [{ name: 'run', description: 'The flow run id from `harnessdesk runs`.' }],
     options: [{ flag: '--reason', value: 'TEXT', description: 'Why the run is stopped. Required, and recorded with the run.' }, YES_OPTION],
     json: 'The stopped run: the object `run show` prints.',
     exits: {
@@ -214,16 +244,16 @@ export const COMMANDS = [
     },
   },
   {
-    name: 'run wait', tier: 'read', methods: ['client/subscribe', 'flow/execution'], flags: ['target', 'timeout'], execute: waitRun,
+    name: 'run wait', tier: 'read', methods: ['brief/read', 'client/subscribe', 'flow/execution'], flags: ['target', 'timeout'], execute: waitRun,
     usage: 'run wait <run> [--timeout SECONDS]',
-    description: 'Waits for a run to end, without polling, and says how it ended in its exit code. A run that has already ended answers at once. A run that is waiting for you, on a person card or a question from one of its seats, also ends the wait.',
+    description: 'Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A run that is waiting for you, on a person card or a question from one of its seats, also ends the wait.',
     arguments: [RUN_ARGUMENT],
     options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' }],
-    json: '`{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
+    json: 'For a brief, the `run start --wait` result. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
     exits: {
       0: 'The run settled.',
-      5: 'The run is waiting for a person: an open person card, or a question from one of its seats.',
-      7: 'The run ended stopped or stalled.',
+      5: 'The run needs a person to answer a card, question or approval request.',
+      7: 'The run stopped, failed or stalled.',
       8: 'The timeout passed first.',
       130: 'Interrupted with Ctrl-C.',
       143: 'Terminated.',
@@ -311,14 +341,14 @@ export const COMMANDS = [
 
 class UsageError extends Error {}
 /** The second line of every usage message: the command line's own, and the same each time. */
-const USAGE_LINE = 'harnessdesk <desks|status|teams|runs|watch|open|flows|flow preview|flow start|session show|run show|run stop|run wait|library list|library show|card show|card handoff|card answer|card abandon|waiting> [--home DIR] [--json] [--trace-wire]'
+const USAGE_LINE = 'harnessdesk <desks|status|teams|runs|watch|open|flows|flow preview|flow start|session show|run start|run show|run stop|run wait|library list|library show|card show|card handoff|card answer|card abandon|waiting> [--home DIR] [--json] [--trace-wire]'
 // The reason is one line, whatever it was made of: it can carry a name the person typed, or one a flow file declared.
 function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeHuman(reason)}`) }
 /** The flags every command takes, as the keys the parser stores them under. */
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
-const switches = new Set(['json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs'])
+const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--runtime': 'runtime', '--epochs': 'epochs', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch' }
 
 export function parseArgs(argv: readonly string[]): Arguments {
   const result: Record<string, string | boolean | string[]> = {}
@@ -359,18 +389,22 @@ export function parseArgs(argv: readonly string[]): Arguments {
   if ((command.name === 'run stop' || command.name === 'card abandon') && (typeof result['reason'] !== 'string' || !result['reason'].trim())) usage(`${command.name} requires --reason TEXT`)
   if (result['until'] && (result['until'] !== 'settled' || !result['run'])) usage('--until settled requires --run')
   if (result['timeout'] !== undefined && (typeof result['timeout'] !== 'string' || !result['timeout'].trim() || !Number.isFinite(Number(result['timeout'])) || Number(result['timeout']) < 0 || Number(result['timeout']) * 1000 > 2_147_483_647)) usage('--timeout needs finite non-negative seconds within the timer range')
-  return result as unknown as Arguments
+  const args = result as unknown as Arguments
+  if (command.name === 'run start') {
+    if (!args.brief) usage('run start requires --brief FILE')
+    if (args.mode && !['read', 'write', 'full'].includes(args.mode)) usage('--mode must be read, write or full')
+    if (args.commit && args.mode !== 'read') usage('--commit requires --mode read')
+    if (args.continue && (args.cwd || args.seat || args.commit)) usage('--continue keeps the original folder, seat and commit')
+    if (args.timeout !== undefined && !args.wait) usage('--timeout requires --wait')
+    if (args.seat) {
+      if (args.seat.length !== 1 || args.seat[0]!.includes(',')) usage('Give exactly one --seat')
+      args.briefSeat = parsedSeat(args.seat[0]!)
+    }
+  }
+  return args
 }
 
-/** Remove terminal commands before removing their introducers, including C1 forms. */
-export function sanitizeHuman(value: string): string {
-  return value
-    .replace(/(?:\x1b\]|\x9d)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)/g, '')
-    .replace(/(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)/g, '')
-    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[ -/]*[0-~]/g, '')
-    .replace(/[\x00-\x1f\x7f-\x9f]/g, '')
-}
+export function sanitizeHuman(value: string): string { return terminalText(value) }
 
 /** What marks every line of a message but the first, so that no line of it can pass for one the command line wrote. */
 const CONTINUATION = '  | '
@@ -827,11 +861,7 @@ async function flowRequest(args: Arguments, client: Client) {
     if (split <= 0) usage('--seat needs role=runtime[=model][/effort][+thinking]')
     const role = entry.slice(0, split)
     if (Object.hasOwn(seats, role)) usage(`Repeated seat role ${role}; give its seats as a comma-separated list`)
-    seats[role] = entry.slice(split + 1).split(',').map(spec => {
-      const seat = parseSeat(spec)
-      if (typeof seat === 'string') usage(seat)
-      return seat
-    })
+    seats[role] = entry.slice(split + 1).split(',').map(parsedSeat)
   }
   const options = { ...(args.seat ? { seats } : {}), attended: !args.unattended }
   let preview = await client.call('flow/preview', { root, source, vars, ...options })
@@ -979,11 +1009,75 @@ async function showSession(args: Arguments, io: CommandIo): Promise<number> {
   } finally { client.close() }
 }
 
+function parsedSeat(spec: string): FlowSeat {
+  const seat = parseSeat(spec)
+  if (typeof seat === 'string') usage(seat)
+  return seat
+}
+
+const briefExit = { finished: 0, asked: 5, blocked: 5, stopped: 7, failed: 7, timedOut: 8 } as const
+
+async function printBrief(args: Arguments, io: CommandIo, result: HostResult<'brief/start'> | BriefResult) {
+  output(io, args, result, () => {
+    line(io, [result.run, 'outcome' in result ? result.outcome ?? 'running' : undefined, result.commit])
+    if ('outcome' in result) {
+      if (result.lastMessage) io.out(terminalText(result.lastMessage, true) + '\n')
+      if (result.error) line(io, ['Error', result.error])
+      for (const report of result.findings ?? []) line(io, [report.confidence, report.title, report.where, report.commit])
+      for (const file of result.filesChanged) line(io, ['Changed', file])
+      for (const server of result.servers) line(io, [server.name, server.url])
+      if (result.usage) line(io, ['Usage', result.usage])
+    }
+  })
+  if (args.out) await writeResultFile(args.out, encodeJson(result) + '\n')
+}
+
+async function readBrief(args: Arguments, io: CommandIo, run: string, wait: boolean, started?: Client): Promise<number> {
+  let client = started
+  let interrupted: number | undefined
+  const cancel = (code: number) => { interrupted = code; client?.close() }
+  const release = onInterrupt(io, () => cancel(130), () => cancel(143))
+  try {
+    client ??= await open(args, io)
+    if (interrupted) return interrupted
+    const timeoutMs = args.timeout === undefined ? undefined : Number(args.timeout) * 1000
+    const result = await client.call('brief/read', { run, wait, timeoutMs }, { deadlineMs: 2_147_483_647 })
+    await printBrief(args, io, result)
+    return wait && result.outcome ? briefExit[result.outcome] : 0
+  } catch (error) {
+    if (interrupted) return interrupted
+    throw error
+  } finally {
+    release()
+    if (!started) client?.close()
+  }
+}
+
+async function startBrief(args: Arguments, io: CommandIo): Promise<number> {
+  const mode = args.mode ?? (args.continue ? 'existing' : 'write')
+  if (!await confirmAction(args, io, `Start this turn with ${mode === 'full' ? 'full access without approvals' : mode + ' permissions'}? [y/N] `)) return 4
+  const brief = await readTextFile(args.brief!)
+  if (!brief.trim()) usage('The brief is empty')
+  const cwd = args.continue ? undefined : await canonicalProject(args.cwd ?? '.')
+  const client = await open(args, io)
+  try {
+    const result = await client.call('brief/start', { brief, cwd, mode: args.mode, seat: args.briefSeat,
+      title: args.title, commit: args.commit, continue: args.continue })
+    if (args.wait) return await readBrief(args, io, result.run, true, client)
+    await printBrief(args, io, result)
+    return 0
+  } finally { client.close() }
+}
+
 async function showRun(args: Arguments, io: CommandIo): Promise<number> {
+  if (args.target!.startsWith('brief-')) return readBrief(args, io, args.target!, false)
   const client = await open(args, io, undefined, args.json ? undefined : { topics: ['cards', 'teams'], scope: { run: args.target! } })
   try {
     if (args.json) {
-      output(io, args, await client.call('flow/execution', { run: args.target! }), () => {})
+      const execution = await client.call('flow/execution', { run: args.target! })
+      const play = execution.document.format === 'agents'
+        ? (await client.call('finding/run', { goal: execution.goal, run: execution.id })).play : undefined
+      output(io, args, play ? { ...execution, play } : execution, () => {})
       return 0
     }
     await client.synced()
@@ -1004,6 +1098,7 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
     line(io, [header.run, header.flow, header.state, run.attended === false ? 'unattended' : 'attended',
       header.revision ? `revision ${header.revision}` : null, header.continues ? `continues ${header.continues}` : null,
       header.publication?.label, header.needsYou ? 'Needs you' : null])
+    for (const report of findingRun.play?.findings ?? []) line(io, [report.verdict ?? 'open', report.title, report.where, report.commit])
     for (const row of timeline.rows) line(io, [row.title, row.status, row.publication?.label, row.detail,
       row.durationMs === null ? null : `${row.durationMs}ms`])
     for (const [role, seats] of Object.entries(run.overrides ?? {})) line(io, [role, 'override', seats.map(seatSpec).join(', ')])
@@ -1038,6 +1133,7 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
 }
 
 async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
+  if (args.target!.startsWith('brief-')) return readBrief(args, io, args.target!, true)
   let client: Client | undefined, pendingTransport: ClientTransport | undefined
   let code: number | undefined, reason: string | null = null
   let raw: Promise<void> | undefined, rawFailure: unknown

@@ -8,6 +8,7 @@ export type ClientTopic = 'runs' | 'cards' | 'teams' | 'waiting' | 'notices' | '
 /** Classified private methods: available only on a host-policy client door.
  * The typed SDK uses them, while public discovery and the CLI exclude them. */
 export const PRIVATE_CLIENT_METHODS = {
+  'finding/play': 'run',
   'lead/desk/summary': 'read',
   'lead/usage/summary': 'read',
   'lead/chat/list': 'read',
@@ -32,9 +33,15 @@ export const PRIVATE_CLIENT_METHODS = {
   'lead/rules/propose': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
+export const CLI_ONLY_METHODS = {
+  'brief/start': 'run',
+  'brief/read': 'read',
+} as const satisfies Partial<Record<HostMethodName, ClientTier>>
+
 /** The methods the client door answers, each with the tier it needs. */
 export const CLIENT_METHODS = {
   ...PRIVATE_CLIENT_METHODS,
+  ...CLI_ONLY_METHODS,
   'client/hello': 'read',
   'client/subscribe': 'read',
   'session/loadout': 'read',

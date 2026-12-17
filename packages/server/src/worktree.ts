@@ -647,6 +647,16 @@ type CheckoutGitRunner = (
 /** A tree write has its own bound; ordinary Git reads keep their 30 s limit. */
 const CHECKOUT_TIMEOUT_MS = 3 * 60_000
 
+/** Resolve in the selected folder, which may itself be a linked checkout. */
+export const testCommitOf = async (cwd: string, ref = 'HEAD') => {
+  try {
+    const hash = (await git(cwd, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim()
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(hash)) throw new Error()
+    const subject = (await git(cwd, ['show', '-s', '--format=%s', hash, '--'])).trim()
+    return { hash, subject }
+  } catch { throw new Error('Choose a commit, branch or tag available in this folder.') }
+}
+
 /** Wait for Git to exit even when AbortSignal rejects execFile before close,
  * so cleanup cannot race a child still writing the tree. */
 const checkoutGit: CheckoutGitRunner = async (command, args, options) => {
@@ -664,7 +674,7 @@ const checkoutGit: CheckoutGitRunner = async (command, args, options) => {
  */
 export const createDetached = async (
   repoPath: string,
-  options: { readonly name: string; readonly at: string; readonly stateDir: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
+  options: { readonly name: string; readonly at: string; readonly stateDir: string; readonly restorePath?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
   execute: CheckoutGitRunner = checkoutGit,
 ): Promise<string> => {
   if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(options.at)) throw new Error(`${options.at} is not a full commit id.`)
@@ -672,7 +682,8 @@ export const createDetached = async (
   if (!main) throw new Error(`${repoPath} is not inside a git repository.`)
   const home = await worktreeHome(main, options.stateDir)
   await mkdir(home, { recursive: true })
-  const path = join(home, `${slugify(options.name)}-${randomBytes(4).toString('hex')}`)
+  const path = options.restorePath ? await worktreeEntryPath(options.restorePath) : join(home, `${slugify(options.name)}-${randomBytes(4).toString('hex')}`)
+  if (!isManagedWorktree(path, home)) throw new Error('That path is not a managed worktree.')
   const timeout = options.timeoutMs ?? CHECKOUT_TIMEOUT_MS
   let admin: string | null = null
   // A folder that was already there is not ours to remove when `add` refused it.
@@ -681,6 +692,7 @@ export const createDetached = async (
   try {
     const target = await automaticCheckout(main, options.at, { signal: options.signal })
     existed = await stat(path).then(() => true, () => false)
+    if (existed) throw new Error('The worktree path is occupied.')
     await execute('git', ['-C', main, ...target.config, 'worktree', 'add', '--quiet', '--no-checkout', '--detach', path, target.at], {
       timeout, maxBuffer: 8 * 1024 * 1024, ...(options.signal ? { signal: options.signal } : {}),
     })
@@ -891,7 +903,7 @@ export const confineToOpenRepository = async (path: string, roots: readonly stri
  */
 export const remove = async (
   path: string,
-  options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean;
+  options: { readonly force?: boolean; readonly keepIgnored?: boolean; readonly keepDetached?: boolean; readonly testHash?: string;
     readonly expectedInventory?: string; readonly assertUnused?: (target: string) => void; readonly stateDir: string },
 ): Promise<{ readonly branch: string | null }> => {
   const main = await repositoryRoot(path)
@@ -905,7 +917,8 @@ export const remove = async (
   }
   // With no branch retaining HEAD, even a clean checkout may be the only
   // reference to committed work. Cleanup and confirmed Discard both keep it.
-  if (options.keepDetached && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
+  if (options.testHash && (entry.branch !== null || entry.head !== options.testHash)) throw new Error('The tested checkout changed.')
+  if (options.keepDetached && !options.testHash && !entry.branch) throw new Error('The detached worktree has no branch retaining its commits. Create or check out a branch at its current commit before discarding it.')
 
   const pending = await changes(target)
   if (options.expectedInventory !== undefined && await worktreeInventoryKey(target) !== options.expectedInventory) throw new Error('The worktree changed. Review it again before discarding.')

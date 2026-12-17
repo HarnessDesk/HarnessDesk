@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { access, realpath, stat } from 'node:fs/promises'
 import { join, resolve, relative, sep } from 'node:path'
-import { SessionFolderGoneError } from '@harnessdesk/protocol'
+import { findOption, SessionFolderGoneError, type AgentSession, type CeilingControl } from '@harnessdesk/protocol'
 import type { HostParams, HostResult, RuntimeId, SessionBranches, SessionId, SessionReopenFolder, StorageCandidate, StorageKeptWorktree } from '@harnessdesk/protocol'
-import { SessionIndex, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
-import { changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
+import { SessionIndex, type TestCheckout, type IndexedWorktree, type SessionWorktreeRecord } from './session-index.js'
+import { createDetached, testCommitOf, changes, list, remove, restore, repositoryRoot, samePath, shellCheckoutIdentity, worktreeEntryPath, worktreeInventoryKey, branchExists, deleteSessionBranch, sessionBranchFacts } from './worktree.js'
+import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
 import { pathWithin, worktreePathKey } from './path-identity.js'
@@ -27,6 +28,44 @@ export class SessionWorktrees {
   }
 
   async settled(): Promise<void> { await this.#tail }
+
+  test(runtime: string, id: string): TestCheckout | undefined {
+    return this.index.testCheckout(runtime, id)
+  }
+
+  async createTest(source: string, ref?: string): Promise<TestCheckout> {
+    const commit = await testCommitOf(source, ref)
+    const path = await createDetached(source, { name: `test-${commit.hash.slice(0, 12)}`, at: commit.hash, stateDir: this.stateDir })
+    const { identity } = await readWorkspaceFolder(path)
+    if (!identity) throw new Error('The test checkout identity could not be verified.')
+    return { ...commit, source, path, identity }
+  }
+
+  async abandonTest(test: TestCheckout): Promise<void> {
+    await readWorkspaceFolder(test.path, test)
+    await this.removeWorktree(test.path, { stateDir: this.stateDir, keepIgnored: true, testHash: test.hash,
+      assertUnused: () => this.#assertUnused(test.path) })
+  }
+
+  pinTest(runtime: RuntimeId, id: SessionId, test: TestCheckout): void {
+    this.index.pinTest(runtime, id, test)
+  }
+
+  async holdReadOnly(test: TestCheckout | undefined, live: AgentSession, control: CeilingControl | undefined): Promise<void> {
+    if (!control) throw new Error('This agent cannot run a read-only test.')
+    if (test) await this.verifyTest(test, live.settings().cwd)
+    const options = live.options()
+    if (control.settings.every(setting => findOption(options, setting.option)?.currentValue === setting.value)) return
+    const held = await holdCeiling(live, 'read', control)
+    if (held.ceiling.hold !== 'held') throw new Error(held.why ?? 'The agent must stay read-only.')
+  }
+
+  async verifyTest(test: TestCheckout, cwd: string): Promise<void> {
+    await readWorkspaceFolder(cwd, test)
+    const entry = (await list(test.path, this.stateDir)).find(tree => samePath(tree.path, test.path))
+    if (!entry?.managed || entry.isMain || entry.branch !== null || entry.head !== test.hash)
+      throw new Error('The test checkout changed. Start a new test at the intended commit.')
+  }
 
   remember(runtime: RuntimeId, id: SessionId, refresh = false, check: () => void = () => {}): Promise<void> {
     return this.#serial(() => this.#remember(runtime, id, refresh, check))
@@ -92,7 +131,10 @@ export class SessionWorktrees {
         return 'The session’s separate copy of the project was kept, because another session still uses it.'
       }
       try {
+        const test = this.test(runtime, id)
+        if (test) await this.verifyTest(test, record.path)
         const removed = await this.removeWorktree(record.path, { stateDir: this.stateDir, keepIgnored: true, keepDetached: true,
+          ...(test ? { testHash: test.hash } : {}),
           assertUnused: () => this.#assertUnused(record.path) })
         this.index.worktreeState(record.path, 'removed', removed.branch)
         if (dropMerged && removed.branch) await this.#dropMerged(record.root, removed.branch)
@@ -101,6 +143,8 @@ export class SessionWorktrees {
         this.index.worktreeState(record.path, 'kept')
         return 'The session’s separate copy of the project was kept. Check it in Archive on the computer before deleting it.'
       }
+    }).finally(() => {
+      if (this.index.isDeleted(runtime, id)) this.index.forgetTest(runtime, id)
     })
   }
 
@@ -271,6 +315,12 @@ export class SessionWorktrees {
       const record = this.index.worktree(runtime, id)
       if (!record) return {}
       if (record.state === 'removed') return this.#putBack(runtime, id, record, check)
+      const test = this.test(runtime, id)
+      if (test) {
+        await this.verifyTest(test, reopen?.cwd ?? record.path)
+        check()
+        return { cwd: test.path }
+      }
       if (record.state !== 'present' || !reopen) return {}
       // A reopened agent can still list an old subfolder even after Recreate.
       // Only the host's recorded directory on the same managed checkout may
@@ -324,7 +374,7 @@ export class SessionWorktrees {
         throw new Error('The worktree is already there. Reopen the conversation to carry on.')
       }
       check()
-      if (!record.branch || !await branchExists(record.root, record.branch)) {
+      if (!this.test(runtime, id) && (!record.branch || !await branchExists(record.root, record.branch))) {
         throw new Error(record.branch
           ? `The branch ${record.branch} is gone, so the worktree cannot be recreated. Open a copy in another folder instead.`
           : 'The worktree had no branch, so it cannot be recreated. Open a copy in another folder instead.')
@@ -340,10 +390,19 @@ export class SessionWorktrees {
   async #putBack(runtime: RuntimeId, id: SessionId, record: SessionWorktreeRecord, check: () => void): Promise<{ cwd?: string; warning?: string }> {
     const exists = await access(record.path).then(() => true, () => false)
     check()
+    const test = this.test(runtime, id)
     if (exists) {
+      if (test) await this.verifyTest(test, record.path)
       const matches = await this.#hasManagedCheckout(record, record.branch)
       check()
       if (!matches) throw new Error('The managed worktree path is occupied. Review it before reopening.')
+    } else if (test) {
+      if (!samePath(record.path, test.path)) throw new Error('The test checkout path changed.')
+      await createDetached(record.root, { name: 'test', at: test.hash, stateDir: this.stateDir, restorePath: test.path })
+      const { identity } = await readWorkspaceFolder(test.path)
+      if (!identity) throw new Error('The restored test checkout identity could not be verified.')
+      this.index.restoredTest(runtime, id, identity)
+      check()
     } else if (!record.branch || !await branchExists(record.root, record.branch)) {
       check()
       await this.#locate(runtime, id, record.root, check)

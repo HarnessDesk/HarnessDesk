@@ -23,9 +23,10 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
   consult: { ask_agent: 'read' },
   web: { fetch_url: 'read' },
   tests: { run_tests: 'edit' },
+  servers: { server_start: 'edit', server_logs: 'read', server_list: 'read', server_stop: 'edit' },
   browser: {
-    browser_open: 'edit', browser_screenshot: 'read', browser_read_page: 'read', browser_click: 'edit',
-    browser_pointer: 'edit', browser_key: 'edit', browser_type: 'edit', browser_fill: 'edit', browser_page: 'edit',
+    picture_compare: 'read', report_play_finding: 'read', browser_open: 'edit', browser_screenshot: 'read', browser_read_page: 'read', browser_click: 'edit',
+    browser_steps: 'edit', browser_pointer: 'edit', browser_key: 'edit', browser_type: 'edit', browser_fill: 'edit', browser_page: 'edit',
     browser_console: 'read', browser_network: 'read', browser_evaluate: 'edit', browser_cdp: 'edit', browser_close: 'edit',
     // Handing the browser to the person changes nothing; the person acts, not the agent.
     browser_handoff: 'read',
@@ -36,6 +37,7 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
     computer_scroll: 'edit', computer_drag: 'edit',
   },
   simulator: {
+    ios_app_log: 'read', ios_crash_reports: 'read', ios_build: 'edit', ios_screenshots_on: 'edit',
     ios_diagnose: 'read', ios_get_appearance: 'read', ios_set_appearance: 'edit',
     ios_devices: 'read', ios_boot: 'edit', ios_install: 'edit', ios_launch: 'edit', ios_screenshot: 'read',
     ios_long_press: 'edit', ios_swipe: 'edit', ios_drag: 'edit', ios_pinch: 'edit', ios_rotate_gesture: 'edit',
@@ -43,7 +45,15 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
     ios_tap: 'edit', ios_tap_sequence: 'edit', ios_open_url: 'edit', ios_terminate: 'edit',
   },
   android: {
+    android_swipe: 'edit', android_drag: 'edit', android_long_press: 'edit', android_pinch: 'edit', android_rotate: 'edit',
+    android_open_url: 'edit', android_terminate: 'edit', android_get_appearance: 'read', android_set_appearance: 'edit',
+    android_get_font_scale: 'read', android_set_font_scale: 'edit',
     android_devices: 'read', android_install: 'edit', android_launch: 'edit', android_screenshot: 'read',
     android_tap: 'edit', android_key: 'edit', android_text: 'edit', android_logcat: 'read',
   },
 }
+
+/** The built-in tools that exercise the app in a test checkout. */
+export const testRunTool = (plugin: string, tool: string): boolean =>
+  (plugin === 'simulator' && tool === 'ios_build') ||
+  ['servers', 'tests', 'browser'].includes(plugin) && DESK_TOOL_CEILINGS[plugin]?.[tool] === 'edit'

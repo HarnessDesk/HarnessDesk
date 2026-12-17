@@ -34,6 +34,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     }
     if (method === 'simulator/state') return fixture.readSimulator()
     if (method === 'simulator/setDefault') return fixture.setDefaultSimulator((params as HostParams<'simulator/setDefault'>).udid)
+    if (method === 'simulator/remove') return fixture.removeSimulator((params as HostParams<'simulator/remove'>).udid)
     if (method === 'simulator/boot') return fixture.bootSimulator((params as HostParams<'simulator/boot'>).udid)
     if (method === 'simulator/frame') return fixture.readSimulatorFrame((params as HostParams<'simulator/frame'>).udid)
     if (method === 'simulator/tap') {
@@ -193,6 +194,8 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     if (method === 'agent/seat/dry') return (detail.ids ?? [...seed.agentPlans.keys()]).map(id => seed.agentPlans.get(id)).filter(Boolean)
     if (method === 'agent/seating/read') return seed.seating
     if (method === 'insight/goals') return fixture.readGoalInsights(detail.goals)
+    if (method === 'finding/conversation') return []
+    if (method === 'finding/picture') return { name: 'Cart after adding', url: (await import('./browser-work-fixture')).PREVIEW_PAGE_PICTURE }
     if (method === 'finding/run') {
       const {goal,run} = params as {goal:string;run:string}
       const reading = fixture.getSnapshot().findingRuns.get(run)

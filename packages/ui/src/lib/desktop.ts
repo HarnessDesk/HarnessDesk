@@ -1,4 +1,15 @@
-import { browserProfileStorageName, isBrowserProfile } from '@harnessdesk/protocol'
+import { browserProfileStorageName, isBrowserProfile, type BrowserPageSize } from '@harnessdesk/protocol'
+
+interface BrowserViewportRequest extends Partial<BrowserPageSize> {
+  readonly request: number
+  readonly expiresAt: number
+  readonly profile: string | null
+  readonly webContentsId: number
+  readonly reset?: boolean
+}
+
+type BrowserViewportReply = Pick<BrowserViewportRequest, 'request' | 'webContentsId'> &
+  ((BrowserPageSize & { readonly scale: number }) | { readonly error: string })
 /**
  * The Electron bridge, as the renderer sees it.
  *
@@ -102,6 +113,8 @@ export interface DesktopBridge {
   browserReady?(request: { profile: string | null; webContentsId: number }): void
   browserGone?(request: { profile: string | null; webContentsId: number | null }): void
   browserFocused?(request: number): void
+  onBrowserViewport?(handler: (request: BrowserViewportRequest) => void): () => void
+  browserViewportReady?(reply: BrowserViewportReply): void
   onBrowserShow?(handler: (request: { profile: string | null; url: string }) => void): () => void
   onBrowserClose?(handler: (request: { profile: string | null }) => void): () => void
   /**

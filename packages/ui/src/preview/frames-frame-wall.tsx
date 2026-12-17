@@ -154,7 +154,7 @@ const storeFor = (destination: Destination): AppStore => {
         }] }) })
       }
       if (new URLSearchParams(location.search).has('frame-servers')) {
-        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'Serve storefront', kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'storefront', server: { name: 'storefront', url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
         Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
           runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
         store.refreshTasks = async () => 'loaded'
@@ -167,7 +167,7 @@ const storeFor = (destination: Destination): AppStore => {
     case 'team-run-not-reached': return showing(frameRunStore('empty'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-equivalent': return showing(frameEquivalentRunStore(), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-repeated': return showing(frameRunStore('many'), { kind: 'room', room: 'overview-team' }, null)
-    case 'team': return showing(overviewTeamStore((new URLSearchParams(location.search).has('frame-fix8-stop') || new URLSearchParams(location.search).has('frame-fix9-stop') || new URLSearchParams(location.search).has('frame-fix10-stop')) ? 'needs-you' : 'running'), { kind: 'room', room: 'overview-team' }, null)
+    case 'team': return showing(overviewTeamStore(new URLSearchParams(location.search).has('frame-play') ? 'findings-and-posting' : (new URLSearchParams(location.search).has('frame-fix8-stop') || new URLSearchParams(location.search).has('frame-fix9-stop') || new URLSearchParams(location.search).has('frame-fix10-stop')) ? 'needs-you' : 'running'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-trigger': return showing(triggerTeamStore(), { kind: 'room', room: 'overview-team' }, null)
     case 'team-receipt': return showing(teamRecordStore('wrapped'), { kind: 'room', room: 'overview-team' }, null)
     case 'teams': {

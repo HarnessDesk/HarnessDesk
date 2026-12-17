@@ -47,6 +47,7 @@ describe('readBrowserStretch', () => {
     expect(stretch.doing).toBe('Typing')
     expect(stretch.headline).toBe('Used example.com')
     expect(browserDoing(call('3', 'browser_page', { action: 'reload' }) as never)).toBe('Reloading')
+    expect(browserDoing(call('5', 'mcp__harnessdesk__browser_steps') as never)).toBe('Running browser steps')
     expect(browserDoing(call('4', 'browser_handoff', { reason: 'Sign in' }) as never)).toBe('Waiting for you')
   })
 

@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { validateIosAction } from './ios-validation.js'
+import type { IosAction, PixelPoint } from './ios-types.js'
+import { pinch } from './android-pinch.js'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -109,7 +113,8 @@ export const parseAdbDevices = (stdout: string): AndroidDevice[] => {
 }
 
 /** The verbs `ctx.android` has, and the only ones the parent serves a plugin's process. */
-export const ANDROID_METHODS = ['devices', 'install', 'launch', 'screenshot', 'tap', 'key', 'text', 'logcat'] as const
+export type AndroidAction = Extract<IosAction, { kind: 'swipe' | 'longPress' | 'drag' | 'pinch' | 'rotateDevice' }>
+export const ANDROID_METHODS = ['frame', 'interact', 'openUrl', 'terminate', 'getAppearance', 'setAppearance', 'getFontScale', 'setFontScale', 'devices', 'install', 'launch', 'screenshot', 'tap', 'key', 'text', 'logcat'] as const
 export type AndroidMethod = (typeof ANDROID_METHODS)[number]
 
 /**
@@ -209,6 +214,102 @@ export class AndroidDevices {
     }
   }
 
+  async openUrl(url: string, serial?: string) {
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) throw new Error('Give a URL with a scheme.')
+    await this.adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', deviceArg(url)], 'Opening link', 60000, serial)
+  }
+
+  async terminate(bundleId: string, serial?: string) {
+    if (!/^[a-zA-Z][\w.]*$/.test(bundleId)) throw new Error('Give an Android package name.')
+    await this.adb(['shell', 'am', 'force-stop', deviceArg(bundleId)], 'Stopping app', undefined, serial)
+  }
+
+  async getAppearance(serial?: string) {
+    const value = await this.adb(['shell', 'cmd', 'uimode', 'night'], 'Reading appearance', undefined, serial)
+    const mode = /(?:^|:\s*)(yes|no|auto|custom)\b/i.exec(value.trim())?.[1]?.toLowerCase()
+    return mode === 'yes' ? 'dark' : mode === 'no' ? 'light' : mode ?? 'unknown'
+  }
+
+  async setAppearance(value: 'dark' | 'light', serial?: string) {
+    if (value !== 'dark' && value !== 'light') throw new Error('Choose dark or light.')
+    await this.adb(['shell', 'cmd', 'uimode', 'night', value === 'dark' ? 'yes' : 'no'], 'Setting appearance', undefined, serial)
+    return this.getAppearance(serial)
+  }
+
+  async getFontScale(serial?: string) {
+    const value = await this.adb(['shell', 'settings', 'get', 'system', 'font_scale'], 'Reading font scale', undefined, serial)
+    const scale = value.trim() === 'null' ? 1 : Number(value)
+    if (!Number.isFinite(scale) || scale <= 0) throw new Error('Could not read the Android font scale.')
+    return scale
+  }
+
+  async setFontScale(scale: number, serial?: string) {
+    if (!Number.isFinite(scale) || scale < 0.5 || scale > 2) throw new Error('Font scale must be between 0.5 and 2.')
+    await this.adb(['shell', 'settings', 'put', 'system', 'font_scale', String(scale)], 'Setting font scale', undefined, serial)
+    return this.getFontScale(serial)
+  }
+
+  private async target(serial?: string) {
+    const device = named(serial) ?? (await this.adb(['get-serialno'], 'Choosing Android device')).trim()
+    if (!device || device === 'unknown') throw new Error('Choose a connected Android device.')
+    return device
+  }
+
+  async frame(serial?: string) {
+    const device = await this.target(serial)
+    const url = await this.screenshot(device)
+    const png = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')
+    if (png.length < 24 || png.toString('ascii', 12, 16) !== 'IHDR') throw new Error('Cannot measure the Android screenshot.')
+    const width = png.readUInt32BE(16), height = png.readUInt32BE(20)
+    const frameId = createHash('sha256').update(JSON.stringify([device, width, height])).digest('base64url')
+    return { width, height, url, frameId }
+  }
+
+  async interact(action: AndroidAction, serial?: string) {
+    const device = await this.target(serial)
+    const before = await this.frame(device)
+    validateIosAction(action, before)
+    if ('frameId' in action && action.frameId !== undefined && action.frameId !== before.frameId)
+      throw new Error('This Android screenshot is stale. Capture the device again.')
+    const run = (args: string[]) => this.adb(args, 'Sending Android input', 30000, device)
+    const input = (...args: string[]) => run(['shell', 'input', ...args])
+    const xy = (p: PixelPoint) => [String(Math.floor(p.x)), String(Math.floor(p.y))]
+    switch (action.kind) {
+      case 'longPress': await input('swipe', ...xy(action), ...xy(action), String(action.durationMs)); break
+      case 'swipe': await input('swipe', ...xy(action.from), ...xy(action.to), String(action.durationMs)); break
+      case 'rotateDevice': {
+        const rotation = { portrait: '0', portraitUpsideDown: '2', landscapeLeft: '1', landscapeRight: '3' }[action.orientation]
+        if (!rotation) throw new Error('Unsupported orientation.')
+        const answer = await run(['shell', 'wm', 'user-rotation', 'lock', rotation])
+        if (/unknown|error|usage/i.test(answer)) throw new Error('Device rotation requires wm user-rotation support.')
+        break
+      }
+      case 'pinch': await pinch(action, run, this.stopped()); break
+      case 'drag': {
+        const help = await input('--help').catch(error => String(error))
+        const first = action.path[0]!, last = action.path.at(-1)!
+        if (action.path.length === 2 && /\bdraganddrop\b/.test(help)) {
+          await input('draganddrop', ...xy(first), ...xy(last), String(last.tMs))
+          break
+        }
+        if (!/\bmotionevent\b/.test(help)) throw new Error('This drag requires input motionevent or a two-point path with draganddrop.')
+        // Only validated numbers enter this device-side script. One shell keeps the
+        // pointer down during holds. Always try to release after a failed MOVE.
+        const motion = (verb: string, p: PixelPoint) => 'input motionevent ' + verb + ' ' + xy(p).join(' ')
+        const steps = [motion('DOWN', first)]
+        for (const [i, point] of action.path.slice(1).entries()) {
+          steps.push('sleep ' + ((point.tMs - action.path[i]!.tMs) / 1000).toFixed(3), motion('MOVE', point))
+        }
+        const up = motion('UP', last)
+        await run(['shell', steps.join(' && ') + ' && ' + up + ' || { ' + up + '; exit 1; }'])
+        break
+      }
+      default: throw new Error('Unsupported Android gesture.')
+    }
+    await new Promise(resolve => setTimeout(resolve, 350))
+    return this.frame(device)
+  }
+
   async tap(x: number, y: number, serial?: string): Promise<void> {
     await this.adb(
       ['shell', 'input', 'tap', String(Math.round(x)), String(Math.round(y))],
@@ -280,6 +381,15 @@ export class AndroidService extends Service {
   screenshot(serial?: string): Promise<string> {
     return this.call('screenshot', [serial])
   }
+
+  frame(...args: Parameters<AndroidDevices['frame']>) { return this.call('frame', args) }
+  interact(...args: Parameters<AndroidDevices['interact']>) { return this.call('interact', args) }
+  openUrl(...args: Parameters<AndroidDevices['openUrl']>) { return this.call('openUrl', args) }
+  terminate(...args: Parameters<AndroidDevices['terminate']>) { return this.call('terminate', args) }
+  getAppearance(...args: Parameters<AndroidDevices['getAppearance']>) { return this.call('getAppearance', args) }
+  setAppearance(...args: Parameters<AndroidDevices['setAppearance']>) { return this.call('setAppearance', args) }
+  getFontScale(...args: Parameters<AndroidDevices['getFontScale']>) { return this.call('getFontScale', args) }
+  setFontScale(...args: Parameters<AndroidDevices['setFontScale']>) { return this.call('setFontScale', args) }
 
   tap(x: number, y: number, serial?: string): Promise<void> {
     return this.call('tap', [x, y, serial])

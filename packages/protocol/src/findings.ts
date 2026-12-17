@@ -394,8 +394,62 @@ export interface FindingRoundPublication {
   readonly cards: readonly number[]
 }
 
+/** An observation before the host attaches the tester, revision and console log. */
+export interface PlayInput {
+  readonly title: string
+  readonly where: string
+  readonly steps: string
+  readonly confidence: 'sure' | 'unsure'
+  readonly pictures: readonly string[]
+}
+
+export interface PlayReport extends PlayInput {
+  readonly kind: 'play'
+  readonly id: string
+  readonly tester: string
+  readonly turn: string
+  readonly commit: string | null
+  readonly consoleErrors: readonly string[]
+  readonly at: number
+}
+
+export type PlayVerdict = 'real' | 'not real' | 'intended'
+export interface PlayDecision {
+  readonly goal: string
+  readonly run: string
+  readonly finding: string
+  readonly state: PlayVerdict | 'split' | 'card'
+  readonly fault?: number | undefined
+}
+export interface PlayFinding extends PlayReport {
+  readonly alsoSeenBy: readonly PlayReport[]
+  readonly verdict?: PlayVerdict
+  readonly fault?: number
+  readonly card?: number
+}
+
+export interface PlayRun {
+  readonly findings: readonly PlayFinding[]
+  readonly faults: readonly string[]
+  readonly trust: readonly {
+    readonly tester: string
+    readonly found: number
+    readonly falseReports: number
+    readonly sure: number
+    readonly unsure: number
+    readonly firstMs: number | null
+  }[]
+}
+
+export interface SavedPicture {
+  readonly id: string
+  readonly name: string
+  readonly path: string
+}
+
 /** A run's findings as a person reads them. */
 export interface FindingRunView {
+  readonly play?: PlayRun
   readonly run: string
   readonly goal: string
   readonly round: number

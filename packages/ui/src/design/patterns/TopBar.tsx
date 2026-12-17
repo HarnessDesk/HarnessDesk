@@ -39,6 +39,7 @@ export interface TopBarProps {
   readonly placeMenu?: (close: () => void) => ReactNode
   /** The whole name on hover, when `place` is a shortened one. */
   readonly placeTitle?: string
+  readonly titleAside?: ReactNode
   readonly state?: ReactNode
   readonly tabs?: readonly TopBarTab[]
   readonly tab?: string
@@ -153,6 +154,7 @@ export const TopBar = (props: TopBarProps) => {
             label={<span data-topbar-place-menu className={styles.placeMenu}>{props.placeAvatar && <span className="inline-flex shrink-0" aria-hidden="true">{props.placeAvatar}</span>}<Text role={props.placeAvatar ? 'section' : 'subject'} truncate>{props.place}</Text><CaretIcon /></span>}>
             {close => <Menu close={close}>{props.placeMenu?.(close)}</Menu>}
           </Popover> : <Text role="subject" truncate>{props.place}</Text>}
+          {props.titleAside}
         </div>}
         {props.placeAvatar && props.state && <div data-topbar="state" className={styles.fixed}>{props.state}</div>}
       </div>

@@ -60,6 +60,8 @@ export interface BackgroundTask {
   readonly state: BackgroundTaskState
   /** The command line, when the task is one. */
   readonly command?: string
+  /** The host keeps the ready address even after it scrolls out of the log. */
+  readonly server?: { readonly name: string; readonly url: string | null }
   readonly cwd?: string
   /** Unix epoch milliseconds. Absent when the runtime never said. */
   readonly startedAt?: number

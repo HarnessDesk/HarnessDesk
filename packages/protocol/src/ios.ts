@@ -42,7 +42,7 @@ export interface SimDevice { readonly udid: string; readonly name: string; reado
 export const SIMULATOR_UDID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export interface SimulatorState {
   readonly setup: IosSetup
-  readonly devices: readonly SimDevice[]
+  readonly devices: readonly (SimDevice & { readonly managed: boolean; readonly held: boolean })[]
   readonly defaultDevice: string | null
   readonly inventoryError?: string
 }

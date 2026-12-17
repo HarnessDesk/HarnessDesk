@@ -22,6 +22,7 @@ import { captureShellProject, shellProjectUnchanged } from '../src/shell-project
 import { LaneStore } from '../src/goals/lanes.js'
 import { GitPins } from '../src/git-gateway/pins.js'
 import { StateStore } from '../src/state.js'
+import { HoldFake } from './fixtures/hold-runtime.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -85,6 +86,16 @@ async function rig(t: TestContext, runtime?: AgentRuntime, collision = false, he
   }
   return { host, kernel, agent, base, project, other, stateDir, lane, seat, conversation, tool, where, diff, dispose }
 }
+
+test('Test shell commands run inside the detached checkout, never the editing folder', async t => {
+  const d = await rig(t, new HoldFake())
+  const runtime = d.agent.info.id
+  const session = await d.host.call('session/create', { runtime, mode: 'test', options: { cwd: d.project } })
+  const result = await d.kernel.invokeTool(d.tool.id, {}, { runtime, sessionId: session.id })
+  if (!result.ok) assert.fail(result.error)
+  assert.notEqual(session.cwd, d.project)
+  assert.deepEqual(result.content, [{ type: 'text', text: session.cwd }])
+})
 
 test('ordinary worktree conversation Git context and status use its checkout', async (t) => {
   const d = await rig(t)

@@ -1347,14 +1347,20 @@ class PreviewStore {
     setup: { available: true, code: 'ready', message: 'iOS Simulator is ready.', developerDirectory: '/Applications/Xcode.app/Contents/Developer' },
     defaultDevice: '11111111-1111-1111-1111-111111111111',
     devices: [
-      { udid: '11111111-1111-1111-1111-111111111111', name: 'iPhone 18 Pro Max', runtime: 'iOS-27-0', state: 'Booted' },
-      { udid: '22222222-2222-2222-2222-222222222222', name: 'iPhone 17 Pro', runtime: 'iOS-26-5', state: 'Shutdown' },
+      { udid: '11111111-1111-1111-1111-111111111111', name: 'iPhone 18 Pro Max', runtime: 'iOS-27-0', state: 'Booted', managed: false, held: false },
+      { udid: '22222222-2222-2222-2222-222222222222', name: 'HarnessDesk iPhone 1', runtime: 'iOS-26-5', state: 'Shutdown', managed: true, held: false },
     ],
   }
   async readSimulator() { return this.simulatorState }
   async setDefaultSimulator(defaultDevice: string | null) {
     this.simulatorState = { ...this.simulatorState, defaultDevice }
     return defaultDevice
+  }
+  async removeSimulator(udid: string) {
+    const { devices, defaultDevice } = this.simulatorState
+    if (!devices.some(d => d.udid === udid && d.managed && !d.held)) throw new Error('This simulator cannot be removed.')
+    this.simulatorState = { ...this.simulatorState, devices: devices.filter(d => d.udid !== udid),
+      defaultDevice: defaultDevice === udid ? null : defaultDevice }
   }
   async bootSimulator(udid: string): Promise<void> {
     this.simulatorState = { ...this.simulatorState, devices: this.simulatorState.devices.map(device => device.udid === udid ? { ...device, state: 'Booted' } : device) }

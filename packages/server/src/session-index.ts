@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
+import { browserProfileStorageName, sessionBrowserProfile, sessionIndexCursorOf, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { dropSessionBody, openSessionDatabase } from './session-database.js'
 
@@ -22,6 +22,7 @@ export interface SessionIndexSeedOptions {
 }
 
 interface Row {
+  simulator?: string | null
   from_phone?: number
   runtime: RuntimeId
   id: SessionId
@@ -55,6 +56,14 @@ interface Row {
   worktree_root?: string | null
 }
 
+export interface TestCheckout {
+  readonly hash: string
+  readonly subject: string
+  readonly source: string
+  readonly path: string
+  readonly identity: string
+}
+
 export interface SessionWorktreeRecord {
   runtime: RuntimeId; id: SessionId; path: string; branch: string | null; root: string
   state: 'present' | 'removed' | 'kept'
@@ -85,7 +94,12 @@ const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
      WHERE i.runtime=t.runtime AND i.id=t.id AND i.turn_id=t.turn_id)=0 THEN 'no-reply'
   ELSE json_extract(t.payload,'$.turn.status') END END`
 
-const SELECT = `SELECT s.*, EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
+const SELECT = `SELECT s.*,
+  (SELECT json_object('udid',c.udid,'name',c.name,'managed',json(CASE WHEN m.udid IS NULL THEN 'false' ELSE 'true' END),
+      'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
+    FROM simulator_claims c LEFT JOIN created_simulators m ON m.udid=c.udid
+    WHERE c.runtime=s.runtime AND c.id=s.id ORDER BY m.udid IS NULL,c.rowid LIMIT 1) AS simulator,
+  EXISTS(SELECT 1 FROM phone_sessions m WHERE m.runtime=s.runtime AND m.id=s.id) AS from_phone, r.repo_root AS cached_root, r.worktree, r.origin_url,
   CASE WHEN f.path IS NULL THEN raw."exists"
     WHEN measured."exists"=0 THEN 0
     WHEN measured.physical_path IS NOT NULL THEN r.cwd IS NOT NULL END AS "exists",
@@ -109,6 +123,7 @@ const storedDollars = (usage: string | null): number | null => {
 }
 const eligible = (row: Row): boolean => row.origin === 'desk' && row.removed_at === null && row.team_id === null
 const summaryOf = (row: Row): SessionSummary => ({
+  ...(row.simulator ? { simulator: JSON.parse(row.simulator) as SessionSummary['simulator'] } : {}),
   ...(row.from_phone ? { fromPhone: true as const } : {}),
   runtime: row.runtime, id: row.id, title: row.title, preview: row.preview, cwd: row.cwd,
   createdAt: row.created_at, updatedAt: row.updated_at, status: JSON.parse(row.status) as SessionSummary['status'],
@@ -149,6 +164,15 @@ export class SessionIndex {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS created_simulators (udid TEXT PRIMARY KEY COLLATE NOCASE);
+      CREATE TABLE IF NOT EXISTS simulator_claims (
+      udid TEXT PRIMARY KEY COLLATE NOCASE, runtime TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
+      FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE);
+      CREATE INDEX IF NOT EXISTS simulator_owner ON simulator_claims(runtime,id);
+      CREATE TRIGGER IF NOT EXISTS release_simulators AFTER UPDATE OF archived, removed_at ON sessions
+        WHEN NEW.archived=1 OR NEW.removed_at IS NOT NULL BEGIN
+          DELETE FROM simulator_claims WHERE runtime=NEW.runtime AND id=NEW.id;
+        END;`)
     this.conversations = new ConversationSegments(this.#db, (runtime, id) => this.#notify(runtime, id, false))
     if (windowsPaths) this.#db.function('worktree_path_key', { deterministic: true }, path => worktreePathKey(String(path)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
@@ -181,6 +205,74 @@ export class SessionIndex {
 
   #clearFacts(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(pendingKey(runtime, id))
+  }
+
+  // Creation survives the end of a conversation. A reservation alone never proves creation.
+  readonly #removingSimulators = new Set<string>()
+
+  #createdSimulator(udid: string): boolean {
+    return !!this.#db.prepare('SELECT 1 FROM created_simulators WHERE udid=?').get(udid)
+  }
+
+  simulatorStatus(udid: string) {
+    return {
+      managed: this.#createdSimulator(udid),
+      held: !!this.#db.prepare('SELECT 1 FROM simulator_claims WHERE udid=?').get(udid),
+    }
+  }
+
+  async removeSimulator(udid: string, remove: () => Promise<void>): Promise<void> {
+    const key = udid.toUpperCase()
+    const { managed, held } = this.simulatorStatus(key)
+    if (!managed) throw new Error('Only simulators created by HarnessDesk can be removed here.')
+    if (held) throw new Error('This simulator is reserved by a conversation.')
+    if (this.#removingSimulators.has(key)) throw new Error('This simulator is already being removed.')
+    this.#removingSimulators.add(key)
+    try {
+      await remove()
+      this.#db.prepare('DELETE FROM created_simulators WHERE udid=?').run(key)
+    } finally { this.#removingSimulators.delete(key) }
+  }
+
+  /** The unique device key arbitrates simultaneous requests, including across a restart. */
+  simulators(runtime: RuntimeId, id: SessionId, approve?: (name: string, udid: string, signal?: AbortSignal) => Promise<boolean>) {
+    const owner = (udid: string) => this.#db.prepare('SELECT runtime,id FROM simulator_claims WHERE udid=?').get(udid) as
+      { runtime: RuntimeId; id: SessionId } | undefined
+    const taken = (udid: string) => {
+      const other = owner(udid)
+      return !!other && (other.runtime !== runtime || other.id !== id)
+    }
+    const hold = (device: { udid: string; name: string }, prior?: ReturnType<typeof owner>) => {
+      this.#transaction(() => {
+        const row = this.#row(runtime, id)
+        if (!row || row.archived || row.removed_at !== null) throw new Error('This conversation has closed.')
+        if (this.#removingSimulators.has(device.udid.toUpperCase())) throw new Error('This simulator is being removed.')
+        if (prior && !this.#db.prepare('DELETE FROM simulator_claims WHERE udid=? AND runtime=? AND id=?')
+          .run(device.udid, prior.runtime, prior.id).changes) throw new Error('The simulator reservation changed. Try again.')
+        if (taken(device.udid)) throw new Error('This simulator is held by another conversation.')
+        this.#db.prepare('INSERT OR IGNORE INTO simulator_claims VALUES (?,?,?,?)').run(device.udid, runtime, id, device.name)
+      })
+      if (prior) this.#notify(prior.runtime, prior.id, false)
+      this.#notify(runtime, id, false)
+    }
+    return {
+      created: (udid: string) => this.#createdSimulator(udid),
+      recordCreated: (udid: string) => {
+        this.#db.prepare('INSERT OR IGNORE INTO created_simulators VALUES (?)').run(udid)
+      },
+      held: () => this.#db.prepare('SELECT udid FROM simulator_claims WHERE runtime=? AND id=? ORDER BY rowid').all(runtime, id).map(r => String(r.udid)),
+      taken, hold,
+      release: (udid: string) => {
+        this.#db.prepare('DELETE FROM simulator_claims WHERE runtime=? AND id=? AND udid=?').run(runtime, id, udid)
+        this.#notify(runtime, id, false)
+      },
+      request: async (device: { udid: string; name: string }, signal?: AbortSignal) => {
+        const prior = owner(device.udid)
+        if (!prior || !await approve?.(device.name, device.udid, signal)) throw new Error('This simulator is held by another conversation. Choose a different device.')
+        signal?.throwIfAborted()
+        hold(device, prior)
+      },
+    }
   }
 
   markPhone(runtime: RuntimeId, id: SessionId): void {
@@ -656,8 +748,10 @@ export class SessionIndex {
    * conversation held (`ConversationSegments.forget`).
    */
   deleted(runtime: RuntimeId, id: SessionId, carry: readonly CarriedGrant[] = []): CarriedGrant['at'][] {
+    this.#db.prepare('DELETE FROM simulator_claims WHERE runtime=? AND id=?').run(runtime, id)
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
+    this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)
     // What limited the conversation, and the helpers it started, are gone with it: a removal keeps them, as it can be undone.
     return this.conversations.forget(runtime, id, carry)
   }
@@ -790,6 +884,46 @@ export class SessionIndex {
   /** The conversation is gone for good (or its Undo window ended): so is the commit kept for it. */
   forgetStartCommit(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+  }
+
+  /** A run identifies one accepted turn. The brief and answer stay in the conversation transcript. */
+  beginBrief({ run, runtime, sessionId, mode }: HostResult<'brief/start'>, turn: string | null = null): void {
+    this.#db.prepare('INSERT INTO brief_runs(run,runtime,id,mode,turn) VALUES(?,?,?,?,?)').run(run, runtime, sessionId, mode, turn)
+  }
+
+  acceptBrief(run: string, turn: string): void {
+    this.#db.prepare('UPDATE brief_runs SET turn=? WHERE run=?').run(turn, run)
+  }
+
+  brief(run: string): (HostResult<'brief/start'> & { turn: string }) | undefined {
+    const row = this.#db.prepare(`SELECT run,runtime,id AS sessionId,mode,turn FROM brief_runs WHERE run=? AND turn IS NOT NULL`).get(run)
+    return row as unknown as (HostResult<'brief/start'> & { turn: string }) | undefined
+  }
+
+  readOnly(runtime: string, id: string): boolean {
+    return !!this.testCheckout(runtime, id) || this.readOnlyBrief(runtime, id)
+  }
+
+  readOnlyBrief(runtime: string, id: string): boolean {
+    return !!this.#db.prepare("SELECT 1 FROM brief_runs WHERE runtime=? AND id=? AND mode='read' LIMIT 1").get(runtime, id)
+  }
+
+  testCheckout(runtime: string, id: string): TestCheckout | undefined {
+    return this.#db.prepare('SELECT hash,subject,source,path,identity FROM session_tests WHERE runtime=? AND id=?')
+      .get(runtime, id) as unknown as TestCheckout | undefined
+  }
+
+  pinTest(runtime: RuntimeId, id: SessionId, test: TestCheckout): void {
+    this.#db.prepare('INSERT INTO session_tests(runtime,id,hash,subject,source,path,identity) VALUES(?,?,?,?,?,?,?)')
+      .run(runtime, id, test.hash, test.subject, test.source, test.path, test.identity)
+  }
+
+  forgetTest(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare('DELETE FROM session_tests WHERE runtime=? AND id=?').run(runtime, id)
+  }
+
+  restoredTest(runtime: RuntimeId, id: SessionId, identity: string): void {
+    this.#db.prepare('UPDATE session_tests SET identity=? WHERE runtime=? AND id=?').run(identity, runtime, id)
   }
 
   worktree(runtime: RuntimeId, id: SessionId): SessionWorktreeRecord | null {

@@ -10,6 +10,23 @@ move is real work and is not news to a person weighing an upgrade.
 - **See when a running conversation has gone quiet.** Its sidebar row shows a clock, and the conversation says how long it has had no activity. Quiet updates across windows, including Team seats and sidebar search. Choose **Stop** or **Keep waiting** beside the live step.
 - **Start a conversation from an issue or pull request.** Open the picker from the command palette or the composer’s **+** menu. Search the verified checkout’s open items by title or number, even before the project’s first push. Confirming a number waits for its match and attaches the row’s title and reference when found. The palette opens the draft directly, keeps your words, and fills an empty draft with an editable message that opens with the item’s title, so the conversation is named after it. The conversation starts when you press Send.
 - **See diagrams in finished replies and Markdown previews.** Switch to **Code** to read the source, copy it from either view, or select the drawing to open it larger. Find in conversation goes to the matching source line. A long fence stays in **Code** while you are reading it, and diagrams with author colors use a light surface in both themes.
+- **Keep your simulators separate.** Automatic device selection and screen comparisons use only simulators HarnessDesk created. You can still name another device explicitly. Remove unused HarnessDesk devices in Settings › Simulator.
+- **Test on more phone sizes.** A conversation can reserve its own simulator, compare the same app across screen sizes, build a scheme and inspect app logs and crashes. Android tools can swipe, drag, long press, pinch on supported devices, rotate, open links, stop apps and change appearance or text size.
+
+- **Keep pictures from a play test.** Agents can save browser and phone screenshots with the conversation and make labelled comparison sheets. For a pair of matching sizes, they can outline what changed.
+
+- **Compare play reports in Findings.** See the tested commit, steps, pictures and console errors together. Split reports that were grouped by mistake, mark a verdict and add a real issue to the board. Declare planted faults to compare testers. Individual briefs also return findings.
+
+- **Run a brief from the command line.** Give one agent a file with `harnessdesk run start --brief FILE`. Wait for its answer, save the result as JSON, or continue the conversation later. The desk can run it with the window closed. Older builds cannot open the updated local session index.
+
+- **Test this commit** starts a read-only conversation in a separate checkout. Choose a hash, branch or tag, or leave it at HEAD. The title and handoff keep the tested commit while you continue editing. Older builds cannot open the updated local session index.
+
+- **Agents can run named development servers.** An agent can reuse a server in the same checkout, wait for its address and read recent errors. You can open the address or stop the server from the conversation.
+
+- **Agents can try a moving page.** They can hold keys together, press, drag or pinch by touch, and take timed pictures during a sequence of browser actions.
+
+- **Agent page sizes fit the Browser pane.** Screenshots and clicks use the full page size, and you can see the custom size or choose a preset in Device sizes.
+
 - **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.
 - **A permission dialog's answers line up.** The answers sat in rows of different shapes, some with an edge and some as bare centred words. Every answer in the dialog but the primary one now has the same outlined button, and Reject is no longer red: it is the safe choice. The card over the composer keeps its quieter answers.
 - **A browser step you turned down says declined.** It read “failed” in the conversation, as if something had broken. The steps beside it are still counted, and a page you refused is no longer named as opened.

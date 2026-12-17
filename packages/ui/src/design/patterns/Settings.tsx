@@ -1017,6 +1017,7 @@ const RowTitle = ({ kind, title: given, chip }: { kind: 'setting' | 'record'; ti
 /**
  * A named row with optional text below it. Keep the title scannable and put
  * its full sentence in `desc`, where it wraps as an earned second line.
+ * Use `body` for blocks below the divider that share the row's text inset.
  * `density="compact"` is a card row at panel-row height with a 16px face, no
  * divider, one trailing value and one action.
  */
@@ -1032,6 +1033,7 @@ export const Row = ({
   title,
   titleChip,
   desc,
+  body,
   truncateDesc = false,
   balanceDesc,
   reading,
@@ -1060,12 +1062,14 @@ export const Row = ({
   desc?: ReactNode
   /** The description is a name or a path, which gives way at its end on one line. A sentence never does: by default it wraps and arrives whole. */
   truncateDesc?: boolean
+  body?: ReactNode
   balanceDesc?: boolean
   /** Numeric reading in a trailing column shared with the row's optional action. */
   reading?: ReactNode
   control?: ReactNode
   className?: string
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) => (
+  <>
   <div className={cx(styles.row, layout === 'record' && styles.rowRecord, layout === 'aligned-control' && styles.rowAlignedControl, className)} data-slot="row" data-density={density === 'compact' ? density : undefined} title={tooltip} data-kind={kind} data-unavailable={unavailable || undefined} {...props}>
     {face ? <span className={styles.rowFace} data-slot="row-face">{face}</span> : mark ? <span className={styles.rowMark} data-slot="row-mark">{mark}</span> : null}
     <span className={styles.rowText}>
@@ -1081,6 +1085,8 @@ export const Row = ({
       </span>
     ) : <span className={styles.rowCtl} data-slot="row-ctl"><ChipLook.Provider value="quiet">{control}</ChipLook.Provider></span> : null}
   </div>
+  {body != null && <div className={styles.rowBody} data-slot="row-body">{body}</div>}
+  </>
 )
 
 /**

@@ -1028,7 +1028,32 @@ export interface ProjectRepositories {
   readonly decided: boolean
 }
 
+export type BriefMode = 'read' | 'write' | 'full'
+export interface BriefRun {
+  readonly run: string
+  readonly runtime: RuntimeId
+  readonly sessionId: SessionId
+  readonly mode: BriefMode
+  readonly commit?: string
+}
+export interface BriefResult extends BriefRun {
+  readonly findings: readonly import('./findings.js').PlayFinding[]
+  /** Null only for an observation of a turn still in progress. */
+  readonly outcome: 'finished' | 'blocked' | 'asked' | 'failed' | 'timedOut' | 'stopped' | null
+  readonly lastMessage: string | null
+  readonly filesChanged: readonly string[]
+  readonly servers: readonly NonNullable<BackgroundTask['server']>[]
+  readonly usage?: NonNullable<Session['usage']>
+  readonly error?: string
+}
+
 export interface HostMethods {
+  'brief/start': {
+    params: { readonly brief: string; readonly cwd?: string; readonly seat?: FlowSeat; readonly mode?: BriefMode
+      readonly commit?: string; readonly title?: string; readonly continue?: string }
+    result: BriefRun
+  }
+  'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/openSignIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -1134,7 +1159,7 @@ export interface HostMethods {
     result: { readonly items: readonly { readonly id: string; readonly handle?: string; readonly title: string; readonly state: 'running' | 'waiting' | 'idle'; readonly stage?: LeadStage; readonly updatedAt: number }[]; readonly nextCursor: string | null }
   }
   'lead/chat/read': { params: { readonly id: string }; result: PhoneWorkThread & { readonly handle?: string; readonly omittedSourceTurns: number; readonly omittedPhoneEntries: number; readonly truncated: boolean } }
-  'lead/chat/start': { params: { readonly text: string; readonly quote?: readonly string[]; readonly effectId?: string; readonly cause?: 'person' | 'automatic'; readonly agent?: string; readonly moveFrom?: string; readonly ledgerItem?: string }; result: { readonly id: string; readonly handle?: string; readonly problem?: string; readonly ledgerItem?: string; readonly account?: string } }
+  'lead/chat/start': { params: { readonly text: string; readonly commit?: string; readonly quote?: readonly string[]; readonly effectId?: string; readonly cause?: 'person' | 'automatic'; readonly agent?: string; readonly moveFrom?: string; readonly ledgerItem?: string }; result: { readonly id: string; readonly handle?: string; readonly problem?: string; readonly ledgerItem?: string; readonly account?: string } }
   'lead/chat/send': { params: { readonly id: string; readonly text: string; readonly effectId?: string; readonly cause?: 'person' | 'automatic'; readonly retryAt?: 'reset' }; result: { readonly queued?: boolean } }
   /** Window only. Which Lead-touched chats the person holds, and the keys of what the Lead sent. */
   'lead/chats/resetControl': { params: Record<string, never>; result: LeadChatControlList }
@@ -1253,6 +1278,9 @@ export interface HostMethods {
    * never expose a Seat's own read (`readForSeat` in the findings plane),
    * which is scoped through the extension protocol instead.
    */
+  'finding/picture': { params: { id: string; reveal?: boolean }; result: { name: string; url: string } }
+  'finding/conversation': { params: { runtime: RuntimeId; sessionId: SessionId }; result: readonly import('./findings.js').PlayFinding[] }
+  'finding/play': { params: import('./findings.js').PlayDecision; result: import('./findings.js').PlayRun }
   'finding/list': {
     params: { readonly goal: GoalId; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking' }
     result: FindingPage
@@ -1914,7 +1942,7 @@ export interface HostMethods {
   }
   /** With no cwd, the host creates a fresh directory inside its configured chats folder. */
   'session/create': {
-    params: { readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
+    params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Session
   }
   'session/resume': {
@@ -3519,6 +3547,7 @@ export interface HostMethods {
   'simulator/state': { params: Record<string, never>; result: SimulatorState }
   'simulator/setDefault': { params: { udid: string | null }; result: string | null }
   'simulator/boot': { params: { udid: string }; result: void }
+  'simulator/remove': { params: { udid: string }; result: void }
   'simulator/frame': { params: { udid: string }; result: IosFrame }
   'simulator/tap': { params: { udid: string; x: number; y: number; frameId: string }; result: { readonly outcome: 'tapped' | 'stale'; readonly frame: IosFrame } }
   'app/features/repair': { params: Record<string, never>; result: DeskFeatureState }

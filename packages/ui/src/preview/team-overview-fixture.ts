@@ -48,12 +48,22 @@ export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'nee
  const goal:GoalView={...PREVIEW_GOAL,...(scene==='unchecked'?{uncheckedDone:141,readyAt:at}:{}),goal:{...PREVIEW_GOAL.goal,id:board.id,sentence:board.name,root:board.root,cwd:board.root,origin:{kind:'person'}},board,members:seats,activity:scene==='done'||scene==='unchecked'?'ready-to-wrap':null}
  const baseRun=overviewRun(scene==='done'||scene==='unrouted'?'settled':scene==='stopped-unknown'?'stopped':scene==='stalled'?'stalled':'running')
  const run:FlowExecution=evidenceWait
-  ? {...baseRun,reason:OVERVIEW_RUN_REASONS[scene],pendingReleaseNote:'Waiting for a Seat to finish before releasing its checkout.',rounds:baseRun.rounds.map(round=>round.n===2?{...round,state:'waiting-evidence'}:round)}
+  ? {...baseRun,...(scene==='findings-and-posting' ? {findings:{version:1 as const,budget:{rounds:3,withoutProgress:2},closedRounds:[],idleRounds:0,progress:[],series:[],stopped:null,extraRound:null,overrides:[],lastDecision:null}} : {}),reason:OVERVIEW_RUN_REASONS[scene],pendingReleaseNote:'Waiting for a Seat to finish before releasing its checkout.',rounds:baseRun.rounds.map(round=>round.n===2?{...round,state:'waiting-evidence'}:round)}
   : scene==='stopped-unknown'?{...baseRun,reason:OVERVIEW_RUN_REASONS[scene],currentEndedAt:null}
     : scene==='unrouted'?{...baseRun,reason:OVERVIEW_RUN_REASONS[scene],end:{kind:'unrouted',card:2,outcome:'revise'}}:baseRun
  const sessions=new Map(input.seats.slice(0,2).map(one=>[sessionKey(one.record.session.runtime,one.record.session.sessionId),one.session!]))
  const approvals=scene==='needs-you'?input.seats.flatMap(one=>one.approvals.map(approval=>({key:sessionKey(one.record.session.runtime,one.record.session.sessionId),approval}))):[]
- const findingRun:import('@harnessdesk/protocol').FindingRunView={run:run.id,goal:board.id,round:2,finished:1,total:1,embargoed:false,open:3,blocking:3,reason:'This review is waiting to be posted.',ceilingStop:false,stamp:'preview-posting',publication:'local',rounds:[{round:2,state:'local',reason:'This review is waiting to be posted.',pr:7,cards:[2]}],reviewersFinished:1,reviewersTotal:1,pendingExceptions:[],repair:null,boundPr:{repo:'acme/storefront',pr:7},unbound:null,undecidable:null}
+ const play: import('@harnessdesk/protocol').PlayRun = {
+   faults: ['Adding an item leaves the cart empty'],
+   trust: [
+     { tester: 'Scout', found: 1, falseReports: 0, sure: 1, unsure: 0, firstMs: 18000 },
+     { tester: 'Explorer', found: 0, falseReports: 0, sure: 0, unsure: 0, firstMs: null },
+   ],
+   findings: [{ kind: 'play', id: 'finding-1a', title: 'Cart stays empty', where: '/cart', steps: '1. Open the shop\n2. Press Add to cart',
+     pictures: ['preview-cart'], consoleErrors: ['Could not refresh cart'], tester: 'Scout', at, turn: 'preview', confidence: 'sure',
+     commit: '9a76b21f'.repeat(5), verdict: 'real', fault: 0, alsoSeenBy: [] }],
+ }
+ const findingRun:import('@harnessdesk/protocol').FindingRunView={...(scene === 'findings-and-posting' ? { play } : {}),run:run.id,goal:board.id,round:2,finished:1,total:1,embargoed:false,open:3,blocking:3,reason:'This review is waiting to be posted.',ceilingStop:false,stamp:'preview-posting',publication:'local',rounds:[{round:2,state:'local',reason:'This review is waiting to be posted.',pr:7,cards:[2]}],reviewersFinished:1,reviewersTotal:1,pendingExceptions:[],repair:null,boundPr:{repo:'acme/storefront',pr:7},unbound:null,undecidable:null}
  const ledger = PREVIEW_FINDINGS.filter(one => ['finding-open-1', 'finding-security-1', 'finding-carried-1'].includes(one.id)).map(one => ({ ...one, ownerGoal: board.id, origin: { ...one.origin, goal: board.id, run: run.id, round: 2, card: 2, seat: 'seat-1' } }))
  const seededFindings = scene==='running'||scene==='findings-and-posting'
  const findings = { filter: 'all' as const, rows: ledger, totals: { all: 3, open: 3, blocking: 3 }, next: null, problem: null, loading: false, loadingMore: false, error: null, stale: false }

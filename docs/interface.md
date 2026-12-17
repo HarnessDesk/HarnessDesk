@@ -1033,9 +1033,13 @@ will stop first. The result toast says Moved to the Trash.
 **Worktrees follow the conversation.** Archive removes its clean managed
 worktree; Remove waits until Undo ends, and Delete everywhere removes it after
 the runtime accepts. A branch always stays. Uncommitted work, ignored content,
-a detached checkout or another active conversation keeps the checkout. Archive shows **Worktree kept**
+a detached checkout or another active conversation keeps the checkout.
+A test checkout is the exception when it is still at the exact commit you
+chose. Archive stops its servers and removes a clean copy unless you chose
+to keep worktrees. Returning restores that commit. Output such as screenshots
+and logs stays in the kept checkout. Archive shows **Worktree kept**
 on the row's label, with counts on hover. **Discard worktree…** names what will
-be lost and asks again if that inventory changes. A detached checkout is kept
+be lost and asks again if that inventory changes. A kept detached checkout stays
 even after confirmation: create or check out a branch at its current commit
 before discarding its folder. Returning to the conversation
 puts the worktree back from its branch; if the branch is gone, it opens in the
@@ -1321,6 +1325,19 @@ door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab,
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).
 
+An agent’s named development server appears under **Servers** with its name,
+loopback address, **Copy URL** and **Stop**. The address opens in the Browser
+pane. **Background tasks** and the row below a finished turn show the server
+name with its ready address underneath. Select the address to open it in that
+conversation’s Browser pane. Hover over the name to see the command. The card
+keeps recent output even after a reload.
+
+**Stop** ends the server and its child processes. The card says **Stopped**
+and the sidebar shows no failure mark for that server. A server that fails on
+its own still gets a failure mark. Finished servers stay on the list until you
+clear finished work or start that name again. Archiving or deleting the
+conversation stops its servers.
+
 **One conversation on screen.** The middle of the window holds one primary
 destination at a time: a conversation, or a room. It is not split into loose
 secondary panes; secondary tools (files, diffs, previews, browser, terminal)
@@ -1370,6 +1387,29 @@ the card; a message, a command or any other step ends the stretch, and the
 next browser call starts a new card. The picture is only ever the image the
 tool returned with its result, so drawing the card fetches nothing, and the
 page's title and text are agent output that go through the sanitizer.
+
+**Running browser steps** names one call in that card. Open the call to
+see each action in order, where it stopped and any pictures requested
+during a hold or drag. A small picture gives the factor for aiming in
+full screenshot pixels. Stop and handing the browser to you end held input.
+
+A saved picture appears with its name on the tool row. **Show in Finder**
+reveals the PNG on the desktop. An individual conversation shows play
+reports with the steps, location, confidence, tested commit, pictures
+and captured console errors.
+
+In a Team, open **Findings** and select the run. **Also seen by** keeps
+each tester’s evidence together. Use **Split into separate finding** when
+two problems were grouped together. Choose **Real**, **Not real** or
+**Intended**. A real finding offers **Add to board** and, when the run
+declares faults, a **Planted fault** selector.
+
+The trust table includes testers who filed reports, seats in the same
+role and seats with “test” or “play” in the role name, even if they filed
+nothing. It counts distinct planted faults found, reports judged
+not real, and all sure and unsure reports per tester. Attached reports
+share the row’s verdict until split. First finding measures elapsed time
+from the start of the run. A dash means no report yet.
 
 A seated Agent’s brief starts as one closed **Agent brief** row in its
 conversation and in Split. Opening it shows the headings, lists and
@@ -1686,6 +1726,12 @@ in [extending.md](extending.md). A choice made in any of the composer's pickers
 sending, so the keyboard goes back to the message when a row is chosen;
 Escape, Tab or a click outside leave it on the picker.
 
+- In a committed project, choose **Work in → Test this commit…**. Enter a
+  hash, branch or tag, or leave the field empty for the current folder's HEAD.
+  Choose **Test**, then send the first message. The agent needs a read-only
+  mode. It can run commands and start its own server in a separate checkout.
+  The title shows **Testing** and the short hash. Hover for the full hash and
+  subject. Handing off the conversation includes the original commit.
 - **Work in** says where a new conversation will run, while that is still a
   choice: **New worktree** by default in a committed repository, **Local** (the folder as it is), a worktree the project already has,
   or **New worktree** — named and based in a dialog, and made when the first
@@ -2801,6 +2847,12 @@ conversation and back finds its pages where they were.
 
 An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. A bare address on a bracketed IPv6 host (`http://[::1]:5173/`), which GFM's autolink leaves as text, is read as a link too. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
 
+**Device sizes** shows a tab's preset or the custom viewport its agent set. The
+pane fits a large page into the available space while the agent's screenshots
+and clicks use the full size. The custom size is saved with the tab. Choosing
+any preset takes over that tab's size. An agent reset restores the previous
+preset if the custom size is still in use.
+
 An empty Browser pane is never the resting state. An agent closing its browser
 closes a pane the agent opened, panel included, and leaves a pane the person
 opened or used (the globe, adding, selecting, moving or closing a tab, an address; a page's own links cannot be told from the agent's, so they do not count) as they left it. Closing the last
@@ -2840,8 +2892,21 @@ cannot be tapped. While the agent's turn is working the pane does not read the d
 does not ask the plugin permission an agent's `ios_tap` needs.
 The panel's gear opens **Settings › Simulator**. The page checks Xcode and iOS
 runtimes, shows installed devices and their boot state, and can boot a shut
-down device. The default applies when an agent omits the device. With no
-default, an unnamed operation requires exactly one booted simulator.
+down device. **Default simulator** supplies the model and iOS version
+for new devices. Without a device ID, an agent uses only simulators
+HarnessDesk created. It reuses this conversation’s reservation, then
+an unreserved device, or creates one. Other simulators require an explicit ID.
+
+**Reserved** marks devices held by a conversation. **Remove** appears only
+for unreserved devices created by HarnessDesk. Confirming permanently
+deletes the simulator and its app data, including any installed apps.
+
+A chip beside the conversation title names the first reserved HarnessDesk
+simulator, or a separately named device if that is all it holds.
+Hover for the device identifier and whether HarnessDesk created it. A count such as **+2** means the conversation
+holds two more devices. Another conversation must ask you before taking one.
+Archiving or deleting the conversation releases its reservations. Restarting
+the host keeps them.
 
 While an agent has handed the browser to the person, the pane shows the
 hand-off bar described under [The browser's questions](#the-browsers-questions)
