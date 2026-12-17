@@ -556,6 +556,12 @@ export const App = () => {
   // file editor outdents; without that check it would outdent *and* navigate
   // away from the file being edited.
   useEffect(() => {
+    // Reset the window before a focused editor or terminal claims the key.
+    const onResetSize = (event: KeyboardEvent): void => {
+      if (shortcutFor(event)?.action !== 'zoom-reset') return
+      event.preventDefault()
+      run('zoom-reset')
+    }
     const onKeyDown = (event: KeyboardEvent): void => {
       const shortcut = shortcutFor(event)
       if (!shortcut) return
@@ -574,8 +580,12 @@ export const App = () => {
       event.preventDefault()
       run(shortcut.action)
     }
+    window.addEventListener('keydown', onResetSize, true)
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onResetSize, true)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [run])
 
   const [leftFilter, setLeftFilter] = useState('')

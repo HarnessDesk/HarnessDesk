@@ -72,7 +72,7 @@ it('sends agent and project filters, then pages when scrolled near the end', asy
 
 it('leads an empty history page with import choices and keeps search for imported rows', async () => {
   await mount(null, false, [])
-  expect(box.querySelector('[data-slot="empty-state"]')?.textContent).toContain('Nothing imported yet')
+  expect(box.querySelector('[data-slot="rows"] > [data-slot="empty-state"][data-variant="row"]')?.textContent).toContain('Nothing imported yet')
   expect(box.textContent).toContain('Import history from a runtime’s settings page.')
   expect(box.querySelector('input[aria-label="Search history titles"]')).toBeNull()
   expect(box.querySelector('select[aria-label="Runtime"]')).toBeNull()
@@ -87,7 +87,7 @@ it('leads an empty history page with import choices and keeps search for importe
 })
 
 it.each([
-  [null, 'Import history', 'history/import'],
+  [null, 'Import', 'history/import'],
   [{ ...done, state: 'running' }, 'Cancel', 'history/cancel'],
   [done, 'Rescan', 'history/import'],
   [{ ...done, state: 'failed', error: 'Listing refused' }, 'Retry', 'history/import'],

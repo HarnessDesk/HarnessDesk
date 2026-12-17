@@ -2,7 +2,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
-import { KeyValue, KeyValueRow, MiddleTruncate, splitPath } from './key-value'
+import { fitPath, KeyValue, KeyValueRow, MiddleTruncate, splitPath } from './key-value'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -188,6 +188,14 @@ it('splits on graphemes and on either separator', () => {
   expect(tail).toBe(`ease-${family}-final`)
   expect(head + tail).toBe(`notes-for-the-release-${family}-final`)
   expect(Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(tail)).length).toBe(12)
+})
+
+it('fits one unbroken path with the filename and a single ellipsis', () => {
+  const path = '/workspace/project/final.txt'
+  const measure = (value: string) => value.length
+  expect(fitPath(path, 30, measure)).toBe(path)
+  expect(fitPath(path, 17, measure)).toBe('/works…/final.txt')
+  expect(fitPath(path, 8, measure)).toBe('…nal.txt')
 })
 
 

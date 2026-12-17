@@ -1,6 +1,6 @@
-.track.track { display: inline-flex; width: max-content; height: auto; padding: var(--hd-switcher-pad); gap: var(--hd-border-width); border-radius: var(--hd-radius-md); background: var(--hd-muted); }
+.track.track { display: inline-flex; width: max-content; max-width: 100%; flex-wrap: wrap; height: auto; padding: var(--hd-switcher-pad); gap: var(--hd-border-width); border-radius: var(--hd-radius-md); background: var(--hd-muted); }
 .track .item.item { height: var(--hd-switcher-item-h); padding: 0 var(--hd-switcher-item-inset); gap: calc(var(--hd-space-1) + var(--hd-border-width)); border: 0; border-radius: var(--hd-radius-sm); font-size: var(--hd-text-sm); font-weight: var(--hd-weight-medium); color: var(--hd-secondary-foreground); background: transparent; white-space: nowrap; }
-.track .item:is([data-active], [data-pressed]) { background: var(--hd-background); color: var(--hd-foreground); box-shadow: 0 0 0 var(--hd-border-width) var(--hd-border-strong); }
+.track .item.item:is([data-active], [data-pressed]) { background: light-dark(var(--hd-background), color-mix(in srgb, var(--hd-muted) 85%, var(--hd-foreground))); color: var(--hd-foreground); box-shadow: 0 0 0 var(--hd-border-width) var(--hd-border-strong), var(--hd-shadow-sm); }
 .track .item::after { display: none; }
 .track .item [data-slot="switcher-count"] { font-size: var(--hd-text-xs); color: var(--hd-tertiary-foreground); font-weight: var(--hd-weight-normal); font-variant-numeric: tabular-nums; }
 
@@ -20,7 +20,7 @@
 .track.track[data-look='quiet'] { padding: 0; gap: var(--hd-space-0-5); background: transparent; }
 .track[data-look='quiet'] .item.item { height: var(--hd-control-h); padding: 0 var(--hd-space-2); font-weight: var(--hd-weight-normal); }
 .track[data-look='quiet'] .item.item:hover { color: var(--hd-foreground); }
-.track[data-look='quiet'] .item:is([data-active], [data-pressed]) { background: var(--hd-muted); color: var(--hd-foreground); box-shadow: none; }
+.track[data-look='quiet'] .item.item:is([data-active], [data-pressed]) { background: var(--hd-muted); color: var(--hd-foreground); box-shadow: none; }
 
 .track.track[data-look='flat'],
 .track[data-look='flat'] .item.item {
@@ -47,7 +47,7 @@
   min-height: var(--hd-icon-target);
   line-height: var(--hd-line-sm);
 }
-.track[data-look='underline'] .item[data-pressed] {
+.track[data-look='underline'] .item.item[data-pressed] {
   color: var(--hd-foreground);
   background: transparent;
   box-shadow: inset 0 calc(-1 * var(--hd-space-0-5)) var(--hd-foreground);

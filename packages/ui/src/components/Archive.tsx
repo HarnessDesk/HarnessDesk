@@ -8,7 +8,7 @@ import { groupByProject, projectNamer, seatProjectsOf } from '../lib/projects'
 import { sessionLabel } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import { DeleteSession } from './DeleteSession'
-import { ArchiveIcon, FolderIcon, SearchIcon, UndoIcon } from './Icons'
+import { FolderIcon, SearchIcon, UndoIcon } from './Icons'
 import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip } from '../design'
 import { DiscardWorktree } from './DiscardWorktree'
 import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
@@ -242,7 +242,6 @@ const Empty = ({ query }: { query: string }) => {
     <Rows>
       <EmptyState
         variant="row"
-        icon={<ArchiveIcon size={15} />}
         title="Nothing is archived"
         description="Archive one from its ⋯ menu in the sidebar; Restore puts it back."
       />

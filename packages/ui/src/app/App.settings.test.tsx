@@ -491,6 +491,21 @@ it('the menu bar’s zoom keys step the window’s Text size and put it back', a
   localStorage.clear()
 })
 
+it('resets window text size even when the focused surface consumes the key', async () => {
+  const store = routedStore()
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  const focused = document.createElement('textarea')
+  focused.addEventListener('keydown', event => { event.preventDefault(); event.stopPropagation() })
+  document.body.append(focused)
+  try {
+    focused.focus()
+    act(() => store.setTextSize(1.5))
+    act(() => focused.dispatchEvent(new KeyboardEvent('keydown', { key: '0', code: 'Digit0', metaKey: true, bubbles: true, cancelable: true })))
+    expect(store.getSnapshot().textSize).toBe(1)
+  } finally { focused.remove(); localStorage.clear() }
+})
+
 it('Escape from a skill goes back to the Skills catalogue and keeps it in forward history', async () => {
   const previous = MAIN_PAGE_ENTRIES.library
   MAIN_PAGE_ENTRIES.library = () => <output>Skill</output>

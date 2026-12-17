@@ -1820,54 +1820,33 @@ const OptionRows = ({
   return (
     <Rows>
       {dialog}
-      {options.map((option) => {
-        const nativeSelect =
-          option.type === 'select' &&
-          (Boolean(option.disabled) || option.choices.length > 3 || option.choices.some((choice) => Boolean(choice.disabled)))
-        return (
-          <Row
-            key={option.id}
-            title={option.label}
-            desc={optionDesc([...new Set([option.description, option.disabled].filter(Boolean))].join(' '), showNotes ? option.notes : undefined)}
-            control={
-              option.type === 'boolean' ? (
-                <Switch
-                  aria-label={option.label}
-                  checked={option.currentValue}
-                  disabled={Boolean(option.disabled)}
-                  onCheckedChange={(next) => ask(option, next, () => onSet(option.id, next))}
-                />
-              ) : nativeSelect ? (
-                <NativeSelect
-                  aria-label={option.label}
-                  value={String(option.currentValue)}
-                  disabled={Boolean(option.disabled)}
-                  onChange={(event) => {
-                    const value = event.target.value
-                    ask(option, value, () => onSet(option.id, value))
-                  }}
-                >
-                  {option.choices.map((choice) => (
-                    <option
-                      key={choice.value}
-                      value={choice.value}
-                      disabled={Boolean(choice.disabled)}
-                    >
-                      {choice.label}
-                      {choice.disabled ? ` — ${choice.disabled}` : ''}
-                    </option>
-                  ))}
-                </NativeSelect>
-              ) : (
-                <PageOptions choices={[{id:option.label,label:option.label,value:String(option.currentValue),items:option.choices.map((choice) => ({
-                    value: String(choice.value),
-                    label: choice.label,
-                  })),change:next => ask(option, next, () => onSet(option.id, next))}]}/>
-              )
-            }
-          />
-        )
-      })}
+      {options.map((option) => (
+        <Row
+          key={option.id}
+          title={option.label}
+          desc={optionDesc([...new Set([option.description, option.disabled].filter(Boolean))].join(' '), showNotes ? option.notes : undefined)}
+          control={
+            option.type === 'boolean' ? (
+              <Switch
+                aria-label={option.label}
+                checked={option.currentValue}
+                disabled={Boolean(option.disabled)}
+                onCheckedChange={(next) => ask(option, next, () => onSet(option.id, next))}
+              />
+            ) : (
+              <PageOptions choices={[{
+                id: option.id, label: option.label, mode: 'select', width: 'settings',
+                value: String(option.currentValue), disabled: Boolean(option.disabled),
+                items: option.choices.map(choice => ({
+                  value: String(choice.value), label: choice.disabled ? `${choice.label} — ${choice.disabled}` : choice.label,
+                  disabled: choice.disabled,
+                })),
+                change: next => ask(option, next, () => onSet(option.id, next)),
+              }]} />
+            )
+          }
+        />
+      ))}
     </Rows>
   )
 }
@@ -2242,10 +2221,9 @@ const AgentDetail = ({
 
   return (
     <>
-<DestinationBar place={info.presentation.name} />
-      <Toolbar>
-        <SettingsBack onClick={onBack}>Back to Runtimes</SettingsBack>
-      </Toolbar>
+      <DestinationBar place={info.presentation.name} />
+      <Toolbar><SettingsBack label="Back to Runtimes" onClick={onBack}>Runtimes</SettingsBack></Toolbar>
+      <PageOptions title={info.presentation.name} />
       {/* What it is and which build, on one line: the version used to float
           under the card on its own, and an update was a section further down
           that most visits never reached. */}

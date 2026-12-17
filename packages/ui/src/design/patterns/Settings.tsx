@@ -8,12 +8,11 @@ import { type Tint as AccountTint } from '../../lib/accounts'
 import { ArrowLeftIcon, CheckIcon, ChevronIcon, CrossIcon, FilterIcon, SearchIcon, StaleIcon } from '../../components/Icons'
 import { HarnessMark } from '../../components/BrandIcons'
 import { appIconSrc, avatarSrc, hasAppIconPlate, hasAvatarPlate } from '../../lib/avatars'
-import { toggleVariants } from '../ui/toggle-group'
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group'
 import { titleWords } from '../../lib/whole-tokens'
 import { cn } from '../../lib/utils'
 import { DisclosureChevron } from '../ui/disclosure-chevron'
-import { buttonVariants } from '../ui/button'
+import { buttonVariants, rowActionLook } from '../ui/button'
 import { Input } from '../ui/input'
 import { ChipLook, dotTone as dotToneClass, inkTint, inkTone, softTint, softTone, type Tint, type Tone } from '../ui/tone'
 import { GroupLabel } from '../ui/group-label'
@@ -634,7 +633,7 @@ export const Segmented = <T extends string>({
         title={typeof option.disabled === 'string' ? option.disabled : undefined}
         /* Tabs and filters share the switcher’s track, size and raised press.
            Keep the primitive's hover from dimming a segment's label. */
-        className={cn(toggleVariants(), 'flex-none rounded-none shadow-none first:rounded-l-md last:rounded-r-md', `${switcherItem} hover:text-(--hd-foreground) data-pressed:bg-(--hd-background) data-pressed:text-(--hd-foreground)`)}
+        className={cn(switcherItem, 'flex-none hover:text-(--hd-foreground)')}
       >
         {option.label}
       </RadioGroupItem>
@@ -1077,7 +1076,7 @@ export const Row = ({
       {desc ? <RowDesc truncate={truncateDesc} balance={balanceDesc}>{desc}</RowDesc> : null}
     </span>
     {reading != null ? <span className={cx(styles.rowCtl, styles.rowReading)} data-slot="row-ctl">
-      <RowValue numeric>{reading}</RowValue>{control}
+      {control}<RowValue numeric>{reading}</RowValue>
     </span> : control ? reserveChevronSlot ? (
       <span className={styles.rowEnd} data-slot="row-end">
         <span className={styles.rowCtl} data-slot="row-ctl"><ChipLook.Provider value="quiet">{control}</ChipLook.Provider></span>
@@ -1387,7 +1386,7 @@ export const Clipped = ({ className, title, truncate = false, children, ...props
 
 /** A secondary verb at the end of a settings row, sized to match its choice controls. */
 export const RowAction = (props: Omit<ComponentProps<typeof Button>, 'variant' | 'size'>) => (
-  <Button {...props} variant="outline" size="wrap" />
+  <Button {...props} {...rowActionLook} />
 )
 
 /**
@@ -1610,7 +1609,7 @@ export const FileButton = ({
   onFile: (file: File) => void
 }) => (
   <label
-    className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+    className={buttonVariants(rowActionLook)}
     aria-disabled={disabled || undefined}
   >
     {label}
@@ -1629,5 +1628,5 @@ export const FileButton = ({
 )
 
 /** Back navigation whose label sits on the page content edge. */
-export const SettingsBack = ({ children, onClick }: { readonly children: ReactNode; readonly onClick: () => void }) =>
-  <Button variant="ghost" size="sm" textEdge="start" onClick={onClick}>{children}</Button>
+export const SettingsBack = ({ children, onClick, label }: { readonly children: ReactNode; readonly onClick: () => void; readonly label?: string }) =>
+  <Button variant="ghost" size="sm" textEdge="start" onClick={onClick} aria-label={label}><ArrowLeftIcon size={14} />{children}</Button>

@@ -15,6 +15,7 @@ import { useRuntime, useSnapshot, useStore } from '../state/context'
 import { Slot } from '../slots/registry'
 import {
   AgentIcon,
+  AskAgentIcon,
   BranchIcon,
   CheckAllIcon,
   FolderIcon,
@@ -30,6 +31,7 @@ import {
   ResponsiveIcon,
   RetryIcon,
   SearchIcon,
+  ServerIcon,
   ShieldIcon,
   SlashIcon,
   ToolIcon,
@@ -185,6 +187,9 @@ export const stateLabel = (state: PluginState): string => {
  * goes back to meaning what it should: something that came from outside.
  */
 const PLUGIN_GLYPH: Record<string, (props: { size?: number }) => ReactNode> = {
+  consult: (props) => <AskAgentIcon {...props} />,
+  computer: (props) => <PanelIcon {...props} />,
+  servers: (props) => <ServerIcon {...props} />,
   android: (props) => <MobileIcon {...props} />,
   browser: (props) => <GlobeIcon {...props} />,
   checkpoint: (props) => <HistoryIcon {...props} />,
@@ -514,11 +519,11 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
       kind="record"
       title={plugin.identity.name}
       {...(plugin.identity.description ? { desc: plugin.identity.description } : {})}
+      action={<PluginToggle plugin={plugin} />}
       control={
         <>
           {plugin.state.type === 'failed' && <Chip state="broken" label="Failed" />}
           {plugin.identity.source.kind !== 'builtin' && <RowValue>{originLabel(plugin)}</RowValue>}
-          <PluginToggle plugin={plugin} />
         </>
       }
     />
@@ -631,8 +636,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
       {tab === 'list' ? (
         <>
           {builtins.length > 0 && <>
-            <Note ink="muted" data-plugin-origin-group="builtin">Built in</Note>
-            <Rows>{builtins.map(pluginRow)}</Rows>
+            <Section title="Built in" level="heading" data-plugin-origin-group="builtin"><Rows>{builtins.map(pluginRow)}</Rows></Section>
           </>}
           {sourcedPlugins.length > 0 && <Rows>{sourcedPlugins.map(pluginRow)}</Rows>}
           {plugins.length === 0 && superseded.length === 0 && (

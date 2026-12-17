@@ -10,3 +10,4 @@
 /* The menu anchor and its closed value share the body's maximum measure. */
 .options [data-slot='popover-trigger'] { max-width: 100%; }
 .current { min-width: 0; overflow-wrap: anywhere; text-align: start; }
+.options .settingsChoice { width: calc(var(--hd-space-16) * 3); justify-content: space-between; }

@@ -153,7 +153,7 @@ export const McpConnectionTest = ({ name, path, cwd, readBy, home, compact = fal
 
   const content = <>
     <InlineParts data-mcp-test="" onClick={event => event.stopPropagation()}>
-      <Button variant={compact ? 'ghost' : 'outline'} size="xs" disabled={running} onClick={() => void run()}
+      <Button variant="outline" size="xs" disabled={running} onClick={() => void run()}
         title={`${compact ? `${sanitizeText(shortPath(path, home))}: ` : ''}Start this server from its declaration, ask it for its tools, then stop it`}>
         {running ? 'Testing…' : compact ? 'Test' : 'Test connection'}
       </Button>
