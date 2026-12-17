@@ -519,13 +519,18 @@ test('brief results include recorded usage, changed paths, and live elicitation 
   agent.emit({ type: 'usage/updated', sessionId, usage })
   agent.emit({ type: 'item/completed', sessionId, turnId, item: { id: itemId('edit'), type: 'fileChange', status: 'completed',
     changes: [{ path: 'notes.md', kind: { type: 'add' }, diff: 'New' }] } })
+  // A write that reported failure still changed the checkout; one still running has not.
+  agent.emit({ type: 'item/completed', sessionId, turnId, item: { id: itemId('failed-edit'), type: 'fileChange', status: 'failed',
+    changes: [{ path: 'half.md', kind: { type: 'update' }, diff: '+x' }] } })
+  agent.emit({ type: 'item/started', sessionId, turnId, item: { id: itemId('pending-edit'), type: 'fileChange', status: 'inProgress',
+    changes: [{ path: 'pending.md', kind: { type: 'add' }, diff: 'y' }] } })
   const wait = host.call('brief/read', { run: receipt.run, wait: true, timeoutMs: 2000 })
   agent.emit({ type: 'approval/requested', approval: { sessionId, turnId, id: approvalId('fields'),
     requestedAt: Date.now(), type: 'elicitation', server: 'demo', message: 'Choose a name', schema: {} } })
   const result = await wait
   assert.equal(result.outcome, 'asked')
   assert.deepEqual(result.usage, usage)
-  assert.deepEqual(result.filesChanged, ['notes.md'])
+  assert.deepEqual(result.filesChanged, ['notes.md', 'half.md'])
 })
 
 test('an unpinned read brief cannot move to a new account without its controls', async t => {

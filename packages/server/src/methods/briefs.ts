@@ -116,7 +116,9 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
       : requests.length ? 'blocked' : !record?.live ? 'stopped' : expired ? 'timedOut' : null
     const message = turn?.items.findLast(item => item.type === 'assistantMessage')
     const paths = turn?.items.flatMap(item => {
-      if (effectiveItemStatus(item) !== 'completed') return []
+      // A write that reported failure still left its files (#2525); a pending or declined one did not.
+      const status = effectiveItemStatus(item)
+      if (status !== 'completed' && status !== 'failed') return []
       if (item.type === 'fileChange') return item.changes.map(change => change.path)
       const path = item.type === 'toolCall' && toolCallVerb(item) === 'fileChange' ? editedPathOf(item) : null
       return path ? [path] : []
