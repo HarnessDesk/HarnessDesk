@@ -359,7 +359,14 @@ try {
       await expect(page.getByText('The path this Run took', { exact: true })).toBeVisible()
       await photograph('06-writing-flow')
       await tab('Board')
-      await expect(boardTitle(task)).toHaveCount(template === 'comparison' ? 2 : 1)
+      if (template === 'comparison') {
+        // Race lanes lead with their attempt; the task they share follows each, cut to its own line.
+        for (const attempt of ['Attempt A', 'Attempt B']) {
+          const card = page.locator('[data-slot="board-card"]').filter({ has: boardTitle(attempt) })
+          await expect(card).toHaveCount(1)
+          await expect(card.getByText(task, { exact: true })).toBeVisible()
+        }
+      } else await expect(boardTitle(task)).toHaveCount(1)
       await expect(boardColumn('Working').getByRole('heading', { level: 4 })).toHaveCount(template === 'comparison' ? 2 : 1)
       await photograph('07-writing-board')
       if (template === 'comparison') {
@@ -422,11 +429,17 @@ try {
         // remains reachable through the Seats actions in Details.
         const details = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })
         const judgeActions = page.getByRole('button', { name: 'Actions for Judge', exact: true })
-        const openedDetails = !(await judgeActions.isVisible())
+        // Ask the rail whether it is open, rather than whether the Judge is visible: an open rail with Seats folded
+        // hides the Judge too, and toggling it then closed the rail.
+        const openedDetails = await details.getAttribute('aria-pressed') !== 'true'
         if (openedDetails) await details.click()
+        const seatsFold = page.locator('[data-frame-region="rail"] section[aria-label="Seats"]').getByRole('button', { name: 'Seats', exact: true })
+        const unfolded = await seatsFold.getAttribute('aria-expanded') !== 'true'
+        if (unfolded) await seatsFold.click()
         await judgeActions.click()
         await page.getByRole('menuitem', { name: 'Open conversation', exact: true }).click()
         await expect(page.getByText('Verdict: picked', { exact: true })).toBeVisible()
+        if (unfolded) await seatsFold.click()
         if (openedDetails) await details.click()
         await chatView('Side by side')
         await expect(page.locator('[data-slot="side-by-side-tile"][aria-label="Judge"]')).toHaveCount(0)
@@ -471,7 +484,8 @@ try {
         await returnToBoard()
         await page.getByRole('button', { name: `What to do with #${referee.id}`, exact: true }).click()
         await page.getByRole('menuitem', { name: 'Pick an attempt…', exact: true }).click()
-        const reviewDialog = page.getByRole('dialog', { name: referee.title, exact: true })
+        // The decision names where it merges only once the destination is read, so its title drops "into main".
+        const reviewDialog = page.getByRole('dialog', { name: referee.title.replace(/ into .+$/, ''), exact: true })
         await expect(reviewDialog).toBeVisible()
         const attempt = reviewDialog.getByRole('radiogroup', { name: 'Attempts', exact: true }).getByRole('radio')
         await expect(attempt).toHaveCount(1)
