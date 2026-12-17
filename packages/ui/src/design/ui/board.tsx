@@ -88,7 +88,7 @@ type BoardProps = React.ComponentProps<'div'> & {
 
 const BoardContext = createContext(false)
 
-const Board = ({ className, wrap = false, derived = false, ...props }: BoardProps) => (
+const Board = ({ className, wrap = false, derived = false, onFocus, ...props }: BoardProps) => (
   <BoardContext.Provider value={derived}>
     <div
       data-slot="board"
@@ -105,6 +105,22 @@ const Board = ({ className, wrap = false, derived = false, ...props }: BoardProp
           : 'flex overflow-x-auto',
         className,
       )}
+      onFocus={event => {
+        onFocus?.(event)
+        const { currentTarget: board, target } = event
+        if (wrap || target === board || !board.contains(target) || !target.matches(':focus-visible') || !board.clientWidth || board.scrollWidth <= board.clientWidth) return
+        // Tab can leave a control partially visible. Reveal its full focus ring without scrolling the outer pane.
+        const bounds = target.getBoundingClientRect()
+        const clip = board.getBoundingClientRect()
+        // Bounds include document zoom, while client width and scroll offsets use the board's own units.
+        const scale = clip.width / board.offsetWidth
+        const reach = (Number.parseFloat(getComputedStyle(target).getPropertyValue('--hd-ring-reach')) || 0) * scale
+        const left = clip.left + board.clientLeft * scale
+        const before = bounds.left - reach - left
+        const after = bounds.right + reach - (left + board.clientWidth * scale)
+        if (before < 0) board.scrollLeft += Math.floor(before / scale)
+        else if (after > 0) board.scrollLeft += Math.ceil(after / scale)
+      }}
       {...props}
     />
   </BoardContext.Provider>

@@ -139,6 +139,7 @@ test('shared heading and page or panel stacks: registry search gap', async ({ pa
   await openFrame(page, 'frame-wall=settings-runtimes&layout-registry=1', 'light', 1440)
   const stackGap = await resolvedPx(page, '--hd-card-gap')
   await page.getByRole('button', { name: 'Add a runtime', exact: true }).click()
+  await expect(page.getByText(/Each role uses its first ready runtime in seat order/)).toBeInViewport()
   await page.getByRole('button', { name: 'Browse more…', exact: true }).click()
   const search = page.locator('[data-slot="search"]').filter({ has: page.getByRole('searchbox', { name: 'Search runtimes' }) })
   await expect(search).toBeVisible()

@@ -1,4 +1,5 @@
-import { sessionKey, splitSessionKey, type FlowExecution, type GoalView, type SeatRecord, type SessionKey, type TeamState } from '@harnessdesk/protocol'
+import { optionsIn, sessionKey, splitSessionKey, type FlowExecution, type GoalView, type SeatRecord, type Session, type SessionKey, type TeamState } from '@harnessdesk/protocol'
+import { selectedChoice } from './options'
 
 /** A retained Seat and its conversation, shared by the rail, Overview, tree and Run inspector. */
 export interface LinkedTeamSeat {
@@ -15,6 +16,14 @@ export type TeamSeat = LinkedTeamSeat | {
   name: string
 }
 export const hasConversation = (seat: TeamSeat): seat is LinkedTeamSeat => seat.key !== null
+
+/** The current model choice is reported with the composer's options, including between turns. */
+export const teamSeatModelChoice = (session: Session | undefined): { id: string; name?: string } | null => {
+  const option = optionsIn(session?.options, 'model')[0]
+  if (option?.type === 'select') return { id: option.currentValue, name: selectedChoice(option)?.label ?? option.currentValue }
+  const model = session?.settings?.model
+  return model ? { id: model } : null
+}
 
 /** Keep open Team membership in sync with teamNewsSessions in packages/server/src/goals/members.ts. */
 export const teamSeats = (

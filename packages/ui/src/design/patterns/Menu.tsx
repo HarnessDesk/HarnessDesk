@@ -271,6 +271,8 @@ export interface MenuItemProps {
   readonly label: ReactNode
   /** A choice name that stays on one line and stays readable on hover. */
   readonly name?: string
+  /** Which end of a long choice name gives way. The start gives way by default. */
+  readonly truncateNameFrom?: 'start' | 'end'
   readonly hint?: ReactNode
   readonly shortcut?: string
   readonly value?: ReactNode
@@ -298,6 +300,7 @@ export const MenuItem = ({
   icon,
   label,
   name,
+  truncateNameFrom,
   hint,
   shortcut,
   value,
@@ -331,7 +334,7 @@ export const MenuItem = ({
       {...(current ? { 'data-current': '', 'aria-current': true } : {})}
       {...(expanded === undefined ? {} : { 'aria-expanded': expanded })}
       {...(reason ? { 'aria-describedby': reasonId } : {})}
-      label={name ? <span data-menu-name=""><bdi>{label}</bdi></span> : label}
+      label={name ? <span data-menu-name="" data-truncate-from={truncateNameFrom}><bdi>{label}</bdi></span> : label}
       icon={icon}
       hint={reason ?? hint}
       hintId={reason ? reasonId : hintId}

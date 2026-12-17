@@ -7,7 +7,7 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import { encodeComparisonMerge } from '../lib/comparison-merge'
 import { gitRefs } from './git-fixture'
 
-export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
+export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-choice' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
 /** Recorded synthetic Run facts drive the real Team pane, chips, Run door and shared attempt dialog. */
 export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppStore => {
   const base = sideBySideStore({ noGoal: true, waiting: scene === 'approval', browsers: scene === 'combined' })
@@ -18,7 +18,7 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const picked = ['picked', 'approval', 'long-reason', 'merged', 'chosen', 'stopped', 'combined', 'person-merged'].includes(scene)
   // `chosen`: attempts that answered in words and changed no file, so the pick merged nothing (sam-54).
   const settledMerge = scene === 'merged' || scene === 'chosen'
-  const person = scene === 'person' || scene === 'person-merged' || scene === 'review-again'
+  const person = scene === 'person' || scene === 'person-choice' || scene === 'person-merged' || scene === 'review-again'
   const seatIds = ['seat-1', 'seat-2', 'seat-5']
   const members = SIDE_BY_SIDE_MEMBERS.slice(0, 3).map((member, i): SeatRecord => ({
     id: seatIds[i]! as SeatRecord['id'], session: { runtime: member.runtime, sessionId: member.id }, role: i === 2 ? 'judge' : 'competitor', openedAt: 0, closed: null, agent: null, seatLabel: member.nickname,
@@ -39,7 +39,7 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   if (scene === 'stopped') { run.state = 'stopped'; run.endedAt = Date.now(); run.end = { kind: 'stopped', by: 'person' } }
   if (settledMerge) { run.state = 'settled'; run.endedAt = Date.now(); run.end = { kind: 'complete' }; run.rounds = run.rounds.map(round => ({ ...round, state: 'closed' })) }
   if (person && run.document.format === 'agents') run.document = { ...run.document, flow: { ...run.document.flow,
-    roles: run.document.flow.roles.map(role => role.id === 'judge' ? { id: 'judge', kind: 'person', outcomes: scene === 'person-merged' ? ['merged'] : scene === 'review-again' ? ['merged', 'dropped'] : ['picked'], review: true } : role),
+    roles: run.document.flow.roles.map(role => role.id === 'judge' ? { id: 'judge', kind: 'person', outcomes: scene === 'person-merged' || scene === 'person-choice' ? ['merged'] : scene === 'review-again' ? ['merged', 'dropped'] : ['picked'], review: true } : role),
     rules: scene === 'person-merged' ? [] : [{ id: 'after-judge', on: 'judge', when: { every: ['picked'], evidence: [{ review: 'picked' }] }, then: { role: 'merge', title: 'Merge the picked change' } }],
   } }
   if (scene === 'person-merged') {
@@ -50,7 +50,7 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const cards = input.cards.filter(card => dispatches.has(card.id)).map(card => ({ ...card,
     dispatch: dispatches.get(card.id)!,
     ...(longAttempt && card.id <= 2 ? { handoff: longAttempt, note: null } : {}),
-    title: card.id <= 2 ? longAttempt ?? 'Make the client retry a 502 before giving up' : card.id === 5 ? 'Pick the better attempt' : card.id === 6 ? 'Merge the picked change' : card.title,
+    title: card.id <= 2 ? longAttempt ?? 'Make the client retry a 502 before giving up' : card.id === 5 ? scene === 'person-choice' ? 'Choose and merge an attempt' : 'Pick the better attempt' : card.id === 6 ? 'Merge the picked change' : card.title,
     ...(card.id === 5 ? { state: picked ? 'done' as const : 'open' as const, outcome: picked ? 'picked' : null, note: picked ? 'Attempt A keeps retries inside the client and passes the checks.' : null } : {}),
     ...(card.id === 5 && scene === 'person-merged' ? { outcome: 'merged', note: null } : {}),
     ...(card.id === 5 && scene === 'long-reason' ? { note: `Attempt A keeps ${'the retries and ordering inside the client, '.repeat(24)}preserves the original request and passes the checks.` } : {}),

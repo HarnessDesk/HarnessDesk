@@ -1,4 +1,5 @@
 import { slotForCategory } from '../lib/composer-slots'
+import { rolesThatCouldUseRuntime } from '../lib/agents'
 import { useNewSessionDefaults } from '../lib/use-new-session-defaults'
 import { CheckIcon } from './Icons'
 import { DestinationBar, useDestinationActive } from '../panels/destination-page'
@@ -1367,6 +1368,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
   const capture=useActiveLifetime(destinationActive)
 
   const store = useStore()
+  const snapshot = useSnapshot()
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[] | null>(null)
   const [registry, setRegistry] = useState<AcpRegistryCatalogInfo | null>(null)
   const [registryQuery, setRegistryQuery] = useState('')
@@ -1429,12 +1431,18 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
   )
   const searchVisible = aliases.size > 0 || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
   useEffect(() => { if (!destinationActive) { setCustomOpen(false) } }, [destinationActive])
+  const seatEffect = (runtime: string, addable: boolean): string | null => {
+    if (!addable || !snapshot.agents || snapshot.agentsStale || snapshot.agentsProblem ||
+        snapshot.agentsProject !== (snapshot.workspace?.path ?? null)) return null
+    const names = rolesThatCouldUseRuntime(runtime, snapshot.agents, snapshot.agentPlans)
+    return names.length ? `If ready, this runtime may seat ${names.join(', ')}.` : null
+  }
 
   return (
     <>
       <DestinationBar place="Add a runtime" />
       <Toolbar><SettingsBack onClick={onBack}>Back to Runtimes</SettingsBack></Toolbar>
-      <PageExplanation>A runtime keeps its own account, configuration and history; adding it here only tells HarnessDesk how to start it.</PageExplanation>
+      <PageExplanation>Runtimes keep their own accounts, configuration and history. Each role uses its first ready runtime in seat order, so adding one can change future Team seats.</PageExplanation>
       {searchVisible && <PageControls search={{label:"Search runtimes",placeholder:"Search runtimes",value:registryQuery,change:setRegistryQuery}}/>}
       <Rows>
         {matchingTemplates.map((template) => (
@@ -1460,8 +1468,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
             }
             title={template.name}
             titleChip={template.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${template.alias}`}>{template.alias}</Chip> : undefined}
-            /* Adding changes the control, never the sentence: the row once dropped its "Found …" line
-               on Add, went from two lines to one, and every row below it moved (2026-12-15). */
+            /* Keep the detection text after registering the template so the version remains visible. */
             desc={
               template.registered && !template.available ? (
                 template.tagline
@@ -1482,6 +1489,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
                       copy.
                     </>
                   )}
+                  {' '}{seatEffect(template.key, !template.registered)}
                 </>
               ) : (
                 <>
@@ -1532,7 +1540,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
         <Rows>
           {registryListed.map(agent => <Row key={agent.id} kind="record"
             mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
-            title={agent.name} desc={registrySentence(agent)}
+            title={agent.name} desc={[registrySentence(agent), seatEffect(agent.id, agent.available && !agent.registered)].filter(Boolean).join(' ')}
             titleChip={agent.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${agent.alias}`}>{agent.alias}</Chip> : agent.run==='binary' && agent.integrity==='none' && !agent.installed
               ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}
             control={agent.registered?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}

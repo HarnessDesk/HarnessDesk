@@ -141,4 +141,7 @@
   margin-left: auto;
 }
 
-.footerActions[data-reading-order] { flex-direction: row; }
+.footerActions[data-reading-order] {
+  flex-direction: row;
+  justify-content: flex-end;
+}

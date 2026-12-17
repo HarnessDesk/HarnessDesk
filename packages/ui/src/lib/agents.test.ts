@@ -23,6 +23,7 @@ import {
   projectOfAgent,
   reasonWords,
   refusalOf,
+  rolesThatCouldUseRuntime,
   sameSeat,
   seatOf,
   seatWordsOf,
@@ -112,6 +113,24 @@ const plan = (over: Partial<SeatPlan> = {}): SeatPlan => ({
 })
 
 describe('agents in words', () => {
+  it('previews only the roles whose earlier candidate could become ready after adding a runtime', () => {
+    const missing: SeatCandidate = {
+      seat: { runtime: 'new-agent' }, runtimeName: 'New agent', label: 'New agent', state: 'passed',
+      reason: { kind: 'notInstalled', added: false }, fix: { kind: 'add', runtime: 'new-agent' },
+    }
+    const current: SeatCandidate = {
+      seat: { runtime: 'current' }, runtimeName: 'Current agent', label: 'Current agent', state: 'taken',
+      reason: null, fix: null,
+    }
+    const roles = [entry('Early'), entry('Late'), entry('No seat'), entry('No plan')]
+    const plans = new Map([
+      ['Early', plan({ id: 'Early', winner: 1, candidates: [missing, current] })],
+      ['Late', plan({ id: 'Late', winner: 0, candidates: [current, missing] })],
+      ['No seat', plan({ id: 'No seat', winner: null, candidates: [missing] })],
+    ])
+    expect(rolesThatCouldUseRuntime('new-agent', roles, plans)).toEqual(['Early', 'No seat'])
+  })
+
   it('keeps candidates carrying provider independence reasons in refusal data', () => {
     const candidates = refusalOf({
       code: 'seatRefused',
@@ -145,8 +164,8 @@ describe('agents in words', () => {
     expect(reasonWords({ kind: 'unheld', level: 'read', detail: null }, 'Claude')).toBe(
       'Claude cannot enforce read-only access. Choose another runtime that supports this access.',
     )
-    expect(reasonWords({ kind: 'unheld', level: 'edit', detail: 'Sandbox reads back as Full access' }, 'Codex')).toBe(
-      'Codex cannot enforce editing and local commits without publishing: Sandbox reads back as Full access. Choose another runtime that supports this access.',
+    expect(reasonWords({ kind: 'unheld', level: 'edit', detail: 'Sandbox reads back as Full access' }, 'Alpha')).toBe(
+      'Alpha cannot enforce local-only editing and commits: Sandbox reads back as Full access. Choose another runtime that supports this access.',
     )
     expect(fixWords({ kind: 'ceilings' }, 'Claude')).toBe('Change what happens when a ceiling cannot be held')
   })
@@ -155,11 +174,11 @@ describe('agents in words', () => {
     // A required hold means the runtime is running but does not hold the
     // level, or reads back holding a different one — never "not running",
     // and never this Mac's own setting, which is not what refused it here.
-    expect(reasonWords({ kind: 'unheld', level: 'edit', detail: null, required: true }, 'Codex')).toBe(
-      'Codex cannot enforce editing and local commits without publishing. Choose another runtime that supports this access.',
+    expect(reasonWords({ kind: 'unheld', level: 'edit', detail: null, required: true }, 'Alpha')).toBe(
+      'Alpha cannot enforce local-only editing and commits. Choose another runtime that supports this access.',
     )
-    expect(reasonWords({ kind: 'unheld', level: 'edit', detail: 'reads back holding read, not edit', required: true }, 'Codex')).toBe(
-      'Codex cannot enforce editing and local commits without publishing: reads back holding read, not edit. Choose another runtime that supports this access.',
+    expect(reasonWords({ kind: 'unheld', level: 'edit', detail: 'reads back holding read, not edit', required: true }, 'Alpha')).toBe(
+      'Alpha cannot enforce local-only editing and commits: reads back holding read, not edit. Choose another runtime that supports this access.',
     )
     expect(fixWords({ kind: 'seats' }, 'Codex')).toBe('Edit seats for this Mac')
   })

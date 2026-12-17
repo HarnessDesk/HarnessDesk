@@ -98,7 +98,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
     return () => window.clearInterval(timer)
   }, [])
   const done = model.seats.filter(row => row.done)
-  const rows = model.seats.filter(row => !row.done).concat(expanded ? done : [])
+  const rows = expanded ? model.seats : model.seats.filter(row => !row.done)
   const face = (row: SeatRow) => <IconTile shape="face" tint={faceTints?.get(row.seat) ?? 'blue'}>{faces?.get(row.seat) ?? <AgentIcon />}</IconTile>
   const doing = (row: SeatRow, wrap = false) => {
     if (unavailable?.has(row.seat) || cardState(row) || model.needsYou.some(item => item.seat === row.seat)) return null
@@ -112,6 +112,13 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   const openName = (row: SeatRow) => opens(row) ? <Button stretched hoverFill={false} variant="row" size="content-min" bordered={false} aria-label={`Open ${words(row.name)}`} onClick={() => onOpen?.(row.seat)} className="block max-w-full">{name(row)}</Button> : name(row)
   const unavailableReason = (row: SeatRow) => unavailable?.has(row.seat) && row.reason ? words(row.reason) : null
   const role = (row: SeatRow) => unavailableReason(row) ?? [row.role ? stepName(words(row.role)) : null, runtimeNames?.get(row.seat)].filter(Boolean).join(' · ')
+  const narrowDetails = (row: SeatRow) => {
+    const identity = role(row)
+    const activity = row.done ? null : doing(row, true)
+    return activity && runtimeNames?.has(row.seat) && identity
+      ? <>{identity}{activity}</>
+      : activity ?? identity
+  }
   const opens = (row: SeatRow) => Boolean(onOpen && !unavailable?.has(row.seat))
   const showNow = model.seats.some(row => (row.state === 'working' || row.reason !== null)
     && !cardState(row) && !unavailable?.has(row.seat) && !model.needsYou.some(item => item.seat === row.seat))
@@ -214,7 +221,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
                 <ListRow key={row.seat} data-seat={row.seat} interactive={opens(row)} className="relative isolate" onClick={opens(row) ? event => { if (event.currentTarget.contains(event.target as Node) && !(event.target as Element).closest('button')) onOpen?.(row.seat) } : undefined} lead={face(row)}
                   title={openName(row)}
                   headingFacts={<>{seatState(row)}{showCost && <Cost row={row} metered={metered?.get(row.seat)} />}</>}
-                  subtitle={unavailableReason(row) ?? (row.done ? role(row) : doing(row, true) ?? role(row))} wrapSubtitle subtitleLayout="below" trail={opens(row) ? <ChevronIcon /> : undefined} />
+                  subtitle={narrowDetails(row)} wrapSubtitle subtitleLayout="below" trail={opens(row) ? <ChevronIcon /> : undefined} />
               ))}
             </ListRows>
           ) : (

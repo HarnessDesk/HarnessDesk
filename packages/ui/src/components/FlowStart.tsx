@@ -2,7 +2,7 @@ import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNo
 
 import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
-import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
+import { ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
@@ -995,14 +995,24 @@ const useStartModels = (root: string | undefined, runtimes: readonly string[]): 
 
 const SAME_RACE = 'Both attempts run the same agent with the same model, so this compares two samples of one setup.'
 
-const TeamSeatPicker = ({ label, title, value, choices, disabled, onChange, onOpenChange }: {
-  readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly { value: string; label: string; title?: string; hint?: string; disabled?: string }[]
+type TeamSeatChoice = { readonly value: string; readonly label: string; readonly title?: string; readonly hint?: string; readonly disabled?: string }
+
+const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, onChange, onOpenChange }: {
+  readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly TeamSeatChoice[]
+  readonly addChoices?: { readonly note: string; readonly items: readonly TeamSeatChoice[] }
   readonly disabled?: boolean; readonly onChange: (value: string) => void; readonly onOpenChange?: (open: boolean) => void
 }) => <Popover fullWidth aria-label={label} title={title ?? label} disabled={disabled} focusableWhenDisabled align="left" onOpenChange={onOpenChange}
   triggerVariant={{ variant: 'outline', size: 'sm' }}
   label={<><Text role="row" truncate>{choices.find(one => one.value === value)?.label ?? value}</Text><CaretIcon size={13} /></>}>
-  {close => <Menu close={close}>{choices.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
-    label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
+  {close => <Menu close={close}>
+    {choices.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
+      label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}
+    {!!addChoices?.items.length && <>
+      <MenuNote>{addChoices.note}</MenuNote>
+      {addChoices.items.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
+        label={choice.label} onSelect={() => onChange(choice.value)} />)}
+    </>}
+  </Menu>}
 </Popover>
 
 export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, manual, onChange }: {
@@ -1082,13 +1092,16 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
         ?? (needs && ceilingUnknown(one) ? checking.has(one.id) ? 'Checking…' : unverified : null)
       return { value: one.id, label: one.presentation.name, ...(refused ? { disabled: refused } : {}) }
     }),
-    ...installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
+  ]
+  const addChoices = {
+    note: needs ? 'Seat access is checked after adding.' : 'Add a runtime to make it available for this seat.',
+    items: installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
       // Adding one here registers it and leaves the seat as it was: its own row then says whether it can hold
       // this seat, rather than the seat taking it and then refusing it (UX round 12-16).
       title: addInstalledTitle(offer.name), ...(installed.busy !== null ? { disabled: 'An agent is being added.' } : {}) })),
-  ]
+  }
   const chooseRuntime = (value: string) => {
-    const choice = agentChoices.find(one => one.value === value)
+    const choice = [...agentChoices, ...addChoices.items].find(one => one.value === value)
     if (!choice || ('disabled' in choice && choice.disabled)) return
     setEffortDropped(null)
     if (!value.startsWith(ADD)) { onChange(value ? { runtime: value } : undefined); return }
@@ -1126,7 +1139,7 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     label={<><Text role="row" truncate>{chip}</Text><CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>
       <Rows>
-        <Row layout="aligned-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices}
+        <Row layout="aligned-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices} addChoices={addChoices}
           onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
         {effectiveSeat && <>
           <Row layout="aligned-control" title="Model" desc={!effectiveSeat.model && started?.note ? started.note : undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
