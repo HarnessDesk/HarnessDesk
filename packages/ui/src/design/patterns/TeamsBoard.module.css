@@ -5,12 +5,18 @@
 }
 .board {
  container: teams-board / inline-size;
- display: grid;
- grid-template-columns: repeat(3, minmax(0, 1fr));
- align-items: start;
+ display: flex;
+ flex-wrap: wrap;
+ align-items: flex-start;
  gap: var(--hd-space-4);
  margin-top: var(--hd-space-1);
 }
+.column { flex: 1 1 0; }
+.column:has(> [data-slot='board-column-content']:empty) {
+ flex: 0 0 9em;
+ min-height: 0;
+}
+.column > [data-slot='board-column-content']:empty { display: none; }
 .cards { display: flex; flex-direction: column; gap: var(--hd-space-2); }
 .cards[hidden] { display: none; }
 
@@ -32,7 +38,5 @@
 .wrapped svg[data-open] { transform: none; }
 /* A fixed set of states must stay in reading order, never become two plus one. */
 @container teams-board (max-width: 760px) {
- .column { grid-column: 1 / -1; }
- .column:has(> [data-slot='board-column-content']:empty) { min-height: 0; }
- .column > [data-slot='board-column-content']:empty { display: none; }
+ .column, .column:has(> [data-slot='board-column-content']:empty) { flex: 0 0 100%; }
 }

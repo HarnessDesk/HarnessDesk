@@ -858,7 +858,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           {problem && failure(problem)}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
           {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
-            validation: listed.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" tone={onlyAsks ? 'warning' : 'danger'}
+            validation: listed.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" layout="stack" tone={onlyAsks ? 'warning' : 'danger'}
               title={onlyAsks ? 'One question before it starts' : 'This will not run yet'}
               actions={recovery(listed.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}>
               <ul>{listed.map(one => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{said(one.text)}</li>)}</ul>

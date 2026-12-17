@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
+import { Chip, Text } from '../patterns/Settings'
 
 /* Vendored from shadcn/ui (table), with the app's shared row anatomy. */
 
@@ -30,7 +31,7 @@ const Table = ({
     className={cn(
       'relative w-full overflow-x-auto',
       viewport && 'max-h-(--hd-table-page-max-height) overflow-auto',
-      variant === 'framed' && 'rounded-(--hd-radius) shadow-(--hd-hairline)',
+      variant === 'framed' && 'rounded-(--hd-radius) border border-(--hd-border-strong)',
       variant === 'panel' && 'rounded-(--hd-radius-sm) border border-(--hd-border)',
       containerClassName,
       viewport?.className,
@@ -243,5 +244,22 @@ const TableCaption = ({
     {...props}
   />
 )
+
+/** A log reserves most of the description for its subject. One reference can
+ * identify the row, and the count carries the full list of remaining names. */
+export const LogDescription = ({ subject, secondary, reference, extraReferences, trailing }: {
+  subject: string
+  secondary?: boolean
+  reference?: React.ReactNode
+  extraReferences: readonly string[]
+  trailing?: React.ReactNode
+}) => <span role="gridcell" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+  {reference && <span className="flex max-w-2/5 min-w-min items-center gap-1 [&>[data-slot=chip]:first-child]:min-w-0 [&>[data-slot=chip]:first-child]:overflow-hidden">
+    {reference}
+    {extraReferences.length > 0 && <Chip size="sm" tone="neutral" className="shrink-0" title={extraReferences.join('\n')}>+{extraReferences.length}</Chip>}
+  </span>}
+  <Text role="row" ink={secondary ? 'secondary' : undefined} weight={secondary ? 'normal' : undefined} truncate className="min-w-0 flex-1" title={subject}>{subject}</Text>
+  {trailing}
+</span>
 
 export { Table, TableHeader, TableBody, TableFooter, TableHead, TableRow, TableCell, TableCaption }

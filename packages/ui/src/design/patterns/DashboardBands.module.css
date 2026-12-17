@@ -3,11 +3,13 @@
 .columns > div { min-width: 0; }
 .accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--hd-card-gap); }
 .accounts[data-summary] { grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(4 * var(--hd-space-16))), 1fr)); }
-.accounts[data-summary] .accountHead { flex-wrap: wrap; }
-.accounts[data-summary] .states { flex-wrap: wrap; flex: 1 1 auto; justify-content: flex-end; }
+.accounts[data-summary] .accountHead { align-items: stretch; flex-direction: column; }
+.accounts[data-summary] .states { flex-wrap: wrap; margin-inline-start: 0; }
 .accounts[data-summary] article > :last-child { margin-top: auto; }
 .accountHead { display: flex; align-items: center; gap: var(--hd-space-1-5); min-width: 0; }
-.accountHead > [data-slot='text'] { min-width: 0; }
+.accountIdentity { display: flex; align-items: center; gap: var(--hd-space-1-5); min-width: 0; }
+.accountIdentity > [data-slot='text'] { min-width: 0; }
+.accountIdentity > [data-role='subject']:not(:last-child) { flex-shrink: 0; max-width: 65%; }
 .mark { display: inline-grid; flex: none; place-items: center; }
 .states { display: flex; gap: var(--hd-space-1-5); margin-left: auto; flex: none; }
 .accountFoot { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
@@ -35,8 +37,8 @@
 .table[data-dashboard-table='ranked']:not([data-compact]) [data-slot='table'] { table-layout: auto; }
 .table[data-dashboard-table='ranked']:not([data-compact]) td:first-child { max-width: 0; }
 .table[data-dashboard-table='ranked'][data-compact] th:first-child { width: 66.666667%; }
-.table[data-dashboard-table='insight'] { width: 100%; max-width: var(--hd-column); }
-.table[data-dashboard-table='insight'] th:first-child { width: 50%; }
+.table[data-dashboard-table='insight'] [data-slot='table'] { table-layout: auto; }
+.table[data-dashboard-table='insight'] tbody td:first-child { width: 100%; max-width: 0; }
 .table[data-dashboard-table='insight'] th:last-child:has(:global(.sr-only)) { width: var(--hd-space-12); }
 .table [data-plan-description] { display: none; }
 .planName { display: flex; flex-direction: column; min-width: 0; }
@@ -81,9 +83,7 @@
 /* On a narrow pane the figures set their own widths. Only the project or
    Team name yields. A large real value stays readable in the table viewport. */
 @container (max-width: 560px) {
-  .table[data-dashboard-table='insight'] [data-slot='table'] { table-layout: auto; }
   .table tr > :is(th, td):not(:first-child, :last-child, [colspan]) { padding-inline: var(--hd-space-1-5); }
-  .table[data-dashboard-table='insight'] tbody td:first-child { max-width: 0; }
   .table[data-dashboard-table='insight'] th:last-child:has(:global(.sr-only)) { width: var(--hd-space-8); }
   .table[data-dashboard-table='insight'] tfoot td:first-child { white-space: normal; }
 }

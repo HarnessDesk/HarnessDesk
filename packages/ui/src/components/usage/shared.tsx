@@ -380,7 +380,7 @@ export const Card = ({
     <SurfaceCard
       as="article"
       contentInset={contentInset}
-      variant={hero || balance || money ? 'default' : 'muted'}
+      variant={onDetails || hero || balance || money ? 'default' : 'muted'}
     >
       {/* The canonical card inset holds the recorded heading and its state. */}
       <DashboardAccountHead mark={info ? <RuntimeMark runtime={info} size={15} /> : undefined}

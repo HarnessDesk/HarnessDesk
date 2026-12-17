@@ -122,7 +122,7 @@ it('keeps usage pricing and preview warnings visible while technical Details are
     for (const notice of [...cost, ...warnings]) expect(notice.closest('[hidden]')).toBeNull()
     const plan = container.querySelector('[aria-label="Who does what"]')!
     const graph = plan.querySelector('[data-slot="flow-graph"]')!
-    for (const notice of [...cost, ...warnings]) expect(notice.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    for (const notice of [...cost, ...warnings]) expect(graph.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const trigger = plan.querySelector('[aria-label="Configure Writes"]')!
     expect(trigger.compareDocumentPosition(warnings[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(warnings[0]?.textContent).toContain('Worth reading first')
@@ -1549,15 +1549,20 @@ it('loads the automatic runtime models and offers menu choices before an agent i
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   const models = [{ id: 'large', displayName: 'Large model', isDefault: true, hidden: false,
-    reasoningLevels: [{ id: 'high', label: 'High' }], supportsImages: false }]
+    reasoningLevels: [{ id: 'high', label: 'High' }], supportsImages: false },
+    { id: 'large-default', aliasOf: 'large', displayName: 'Large model', reasoningLevels: [], supportsImages: false },
+    { id: 'small-latest', displayName: 'Small model', reasoningLevels: [], supportsImages: false },
+    { id: 'small-versioned', displayName: 'Small model', reasoningLevels: [], supportsImages: false }]
   Object.assign(theStore, { modelsFor: vi.fn().mockResolvedValue(models) })
   const automatic = seat('writer', false)
   const policy = TEAM_START_POLICIES['fix-and-review']
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={() => {}} team={{
     flow: policy, template: policy, preview: { ...emptyPreview(), seats: [{ ...automatic, role: 'writer' }] },
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
+    validation: <p data-testid="seat-validation">Confirm the review seat.</p>,
   }} /></StoreProvider>))
   expect(theStore.modelsFor).toHaveBeenCalledWith('gamma')
+  expect(container.querySelector('[data-slot="flow-graph"]')?.nextElementSibling?.getAttribute('data-testid')).toBe('seat-validation')
   await openConfiguration('Writes')
   for (const label of ['Runtime', 'Model', 'Effort']) {
     const trigger = document.querySelector<HTMLButtonElement>(`button[aria-label="${label} for Writes"]`)!
@@ -1566,7 +1571,11 @@ it('loads the automatic runtime models and offers menu choices before an agent i
     await act(async () => trigger.click())
     const menu = document.body.querySelector('[role="menu"]')!
     expect(menu).not.toBeNull()
-    if (label === 'Model') expect(menu.textContent).toContain('Large model')
+    if (label === 'Model') {
+      expect([...menu.querySelectorAll('[data-menu-label]')].filter(label => label.textContent === 'Large model')).toHaveLength(1)
+      const matching = [...menu.querySelectorAll('[role="menuitemradio"]')].filter(row => row.querySelector('[data-menu-label]')?.textContent === 'Small model')
+      expect(matching.map(row => row.querySelector('[data-menu-hint]')?.textContent)).toEqual(['small-latest', 'small-versioned'])
+    }
     if (label === 'Effort') expect(menu.textContent).toContain('High')
     await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(document.body.querySelector('[role="menu"]')).toBeNull()

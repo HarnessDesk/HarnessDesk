@@ -165,16 +165,16 @@ it('keeps several contextual controls in the same aligned row beside the pane ta
   expect([...controls.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Findings', 'New task'])
 })
 
-it('heads a titled pane with its h1 and controls, and puts the tabs below them', () => {
+it('gives a titled pane a full heading above its tabs and controls', () => {
   act(() => root.render(<PaneTabsRow title="Login flow" controls={<button>Stop run…</button>}>Tabs</PaneTabsRow>))
   const row = container.querySelector('[data-pane-tabs-row]') as HTMLElement
   expect(row.hasAttribute('data-pane-head')).toBe(true)
   // The h1 stands on the pane's gutter, not on its cards' inner text column.
   expect(row.getAttribute('data-content-inset')).toBe('page')
-  const [head, tabs] = [...row.children] as HTMLElement[]
-  // The name and what the page can do come first, on one line, in that order.
+  const [head, tools] = [...row.children] as HTMLElement[]
   expect(head!.querySelector('h1')?.textContent).toBe('Login flow')
   expect(head!.querySelector('h1')?.getAttribute('data-role')).toBe('page')
-  expect(head!.lastElementChild?.textContent).toBe('Stop run…')
-  expect(tabs!.textContent).toBe('Tabs')
+  expect(head!.querySelector('button')).toBeNull()
+  expect(tools!.firstElementChild?.textContent).toBe('Tabs')
+  expect(tools!.querySelector('button')?.textContent).toBe('Stop run…')
 })

@@ -1048,7 +1048,7 @@ export const Row = ({
   /** Unavailable record identity is quiet; its reason, state and editing controls remain readable. */
   unavailable?: boolean
   /** Record titles stay whole; narrow rows put metadata and state below. */
-  layout?: 'default' | 'record' | 'aligned-control'
+  layout?: 'default' | 'record' | 'aligned-control' | 'stacked-control'
   /** Keep the trailing control in the same column as row buttons without showing a drill-in mark. */
   reserveChevronSlot?: boolean
   mark?: ReactNode
@@ -1070,7 +1070,7 @@ export const Row = ({
   className?: string
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) => (
   <>
-  <div className={cx(styles.row, layout === 'record' && styles.rowRecord, layout === 'aligned-control' && styles.rowAlignedControl, className)} data-slot="row" data-density={density === 'compact' ? density : undefined} title={tooltip} data-kind={kind} data-unavailable={unavailable || undefined} {...props}>
+  <div className={cx(styles.row, layout === 'record' && styles.rowRecord, layout === 'aligned-control' && styles.rowAlignedControl, layout === 'stacked-control' && styles.rowStackedControl, className)} data-slot="row" data-density={density === 'compact' ? density : undefined} title={tooltip} data-kind={kind} data-unavailable={unavailable || undefined} {...props}>
     {face ? <span className={styles.rowFace} data-slot="row-face">{face}</span> : mark ? <span className={styles.rowMark} data-slot="row-mark">{mark}</span> : null}
     <span className={styles.rowText}>
       <RowTitle kind={kind} title={title} chip={titleChip} />

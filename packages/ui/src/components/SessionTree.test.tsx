@@ -2711,7 +2711,7 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   // Only a deletion that will happen says where it goes; a refused one keeps its reason alone.
   expect(item('Delete everywhere…').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'trash' ? 'Moves it to the Trash' : item('Delete everywhere…').title)
   // Remove says its consequence under its label, which is what tells it from Archive and Delete (blind test round 23).
-  expect(item('Remove from HarnessDesk').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'unavailable' ? undefined : 'Leaves the sidebar; Agent keeps its own copy')
+  expect(item('Remove from HarnessDesk').querySelector('[data-menu-hint]')?.textContent).toBe(disposition === 'unavailable' ? undefined : 'Agent keeps its copy.')
   expect(item('Remove from HarnessDesk').title).toBe('')
   // The red deletion is last, behind a divider of its own.
   expect(item('Delete everywhere…').previousElementSibling?.getAttribute('role')).toBe('separator')
@@ -2719,7 +2719,7 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   const deletion = item('Delete everywhere…')
   expect(deletion).toBeDefined()
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
-  expect(deletion.title).toBe(disposition === 'erase' ? 'Agent erases it for good, so delete it there'
+  expect(deletion.title).toBe(disposition === 'erase' ? 'Delete permanently in Agent.'
     : disposition === false ? 'Agent doesn’t support deletion.' : disposition === 'unavailable' ? 'This conversation’s runtime is unavailable.' : '')
   if (disposition !== 'trash' && disposition !== 'erase') {
     expect(deletion.querySelector('[data-menu-hint]')?.textContent).toBe(deletion.title)
@@ -2767,7 +2767,7 @@ it('says the agent keeps its copy for an unlisted agent with readable history', 
   act(() => root.render(<StoreProvider store={store}><SessionTree now={3} /></StoreProvider>))
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Actions for Unlisted copy"]')!.click())
   const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.querySelector('[data-menu-label]')?.textContent === 'Remove from HarnessDesk')!
-  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('Leaves the sidebar; Agent keeps its own copy')
+  expect(remove.querySelector('[data-menu-hint]')?.textContent).toBe('Agent keeps its copy.')
 })
 
 it('the project keeps one-click New session and its keyboard context menu', async () => {
