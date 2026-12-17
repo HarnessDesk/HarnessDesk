@@ -8,7 +8,9 @@ export const IOS_NATIVE_ROTATION_PROBE_MS = 5_200
 export const IOS_COMMAND_TIMEOUTS = {
   device: DEVICE_RUN_TIMEOUT_MS,
   probe: 15_000,
+  create: 60_000,
   boot: 60_000,
+  bootStatus: 120_000,
   install: 120_000,
   launch: 60_000,
   input: DEVICE_RUN_TIMEOUT_MS,

@@ -1,12 +1,14 @@
-import { Alert, Button, ChangeStats, Chip, CodeText, FileState, InlineParts, PaneColumn, Popover, MenuNote, Spinner, Text, type Tone } from '../design'
+import { Alert, Button, ChangeStats, Chip, CodeText, FileState, InlineParts, PaneColumn, PanelRow, Popover, MenuNote, Spinner, Text, type Tone } from '../design'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 
 import { allItems, currentTurn, unwrapGitCommand, type FileChangeItem, type Session } from '@harnessdesk/protocol'
 
 import { elapsedSince } from '../lib/clock'
+import { namedServerUrl } from '../lib/conversation-servers'
 import { sanitizeText } from '../lib/sanitize'
 import { stripsCommand, totalsByFile, type FileTotal } from '../lib/turn-view'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
+import { ServerAddress } from './ConversationServers'
 import { CrossIcon, DiffIcon, GoalIcon, TerminalIcon } from './Icons'
 import styles from './SessionBars.module.css'
 
@@ -149,13 +151,27 @@ export const JobsBar = () => {
       <PaneColumn inset="jobs" className={styles.jobs}>
         <Text as="div" role="meta">Turn finished · {lingering.length === 1 ? 'this is' : 'these are'} still running</Text>
         {lingering.map((task) => {
-          const label = sanitizeText(task.command ?? task.label)
+          const label = sanitizeText(task.server?.name ?? task.command ?? task.label)
+          const stop = task.stoppable && <Button variant="ghost" size="xs" aria-label={`Stop ${label}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>
+          const duration = <Text role="meta" numeric className={styles.jobElapsed}>{elapsed(task.startedAt, now)}</Text>
+          if (task.server) {
+            const url = namedServerUrl(task)
+            return <PanelRow
+              key={task.id}
+              mark={<TerminalIcon size={12} />}
+              title={<Text role="row" truncate>{label}</Text>}
+              tooltip={sanitizeText(task.command ?? label)}
+              sub={url && <ServerAddress owner={key} url={url} />}
+              chip={duration}
+              trail={stop}
+            />
+          }
           return (
             <div key={task.id} className={styles.job}>
               <Text role="meta" className={styles.jobIcon}><TerminalIcon size={12} /></Text>
               <Text role="meta" className={styles.jobCommand} title={label}><CodeText>{label}</CodeText></Text>
-              <Text role="meta" numeric className={styles.jobElapsed}>{elapsed(task.startedAt, now)}</Text>
-              {task.stoppable && <Button variant="ghost" size="xs" aria-label={`Stop ${label}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>}
+              {duration}
+              {stop}
             </div>
           )
         })}

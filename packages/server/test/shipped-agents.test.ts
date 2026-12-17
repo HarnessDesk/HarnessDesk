@@ -38,7 +38,7 @@ const SHIPPED: Readonly<Record<string, Shipped>> = {
 }
 
 /** No shipped Agent's description or brief may name a vendor, a product or a model — only `prefer` names runtimes. */
-const NAMES_A_VENDOR = /\b(claude|codex|cursor|gemini|gpt|opus|sonnet)\b/i
+const NAMES_A_VENDOR = /\b(claude|codex|cursor|opencode|gemini|gpt|opus|sonnet)\b/i
 
 test('the ten ship, and nothing else does', async () => {
   const folders = (await readdir(builtinAgentRoot(), { withFileTypes: true }))
@@ -61,7 +61,7 @@ test('each parses with nothing wrong, names runtimes and not models, and says ho
     assert.equal(definition.ceilingFrom, 'ceiling', `${id} is written with the key this build writes`)
     assert.deepEqual(
       definition.prefer,
-      [{ runtime: 'claude-code' }, { runtime: 'codex' }, { runtime: 'cursor' }],
+      [{ runtime: 'claude-code' }, { runtime: 'codex' }, { runtime: 'cursor' }, { runtime: 'opencode' }],
       `${id} names runtimes, in the one order every shipped Agent uses`,
     )
     assert.ok(definition.description && definition.description.length <= 120, `${id} says what it is for in one line`)
@@ -122,8 +122,8 @@ test('every finding-raising Agent is directed to the shared finding tools and ow
   }
 })
 
-/** A desk with the three runtimes the shipped Agents name, each a fake registered under its real id. */
-const desk = async (t: TestContext, ids: readonly string[] = ['claude-code', 'codex', 'cursor']) => {
+/** A desk with the four runtimes the shipped Agents name, each a fake registered under its real id. */
+const desk = async (t: TestContext, ids: readonly string[] = ['claude-code', 'codex', 'cursor', 'opencode']) => {
   const harness = await start()
   t.after(() => stop(harness))
   const fakes = ids.map((id) => new FakeRuntime({ id: runtimeId(id), name: id }))
@@ -172,4 +172,23 @@ test('with the first runtime not on this desk, each of the ten moves down its ow
       `${id} says why it passed over the first runtime it names`,
     )
   }
+})
+
+test('a shipped Agent accepts the only available runtime’s default model and effort', async (t) => {
+  const { client, work } = await desk(t, ['opencode'])
+  const [plan] = (await client.call('agent/seat/dry', { ids: ['implementer'] })) as SeatPlan[]
+  assert.equal(plan?.winner, 3)
+  assert.deepEqual(plan.candidates[3]?.seat, { runtime: 'opencode' })
+  const session = (await client.call('agent/seat', { id: 'implementer', cwd: work })) as Session
+  assert.equal(session.runtime, 'opencode')
+  assert.equal(session.settings?.model, 'fake-1')
+  assert.equal(session.settings?.passedOver?.length, 3)
+})
+
+test('with nothing added, the first candidate still explains why a shipped Agent cannot sit', async (t) => {
+  const { client } = await desk(t, [])
+  const [plan] = (await client.call('agent/seat/dry', { ids: ['implementer'] })) as SeatPlan[]
+  assert.equal(plan?.winner, null)
+  assert.equal(plan.candidates[0]?.runtimeName, 'Claude')
+  assert.deepEqual(plan.candidates[0]?.reason, { kind: 'notInstalled', added: false })
 })

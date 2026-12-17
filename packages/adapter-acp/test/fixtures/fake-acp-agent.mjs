@@ -123,7 +123,7 @@ const recordOpen = (method, sessionId, cwd, meta, mcpServers, additionalDirector
     // With the attachment extension on, each line also says whether the open
     // carried a Seat's filter — the one fact a test of "never unfiltered" needs.
     const filtered = process.env.FAKE_ACP_ATTACHMENTS === '1' ? { filtered: Boolean(meta?.harnessdesk?.attachments) } : {}
-    const ceiling = process.env.FAKE_ACP_READ_CEILING === '1' ? { ceiling: meta?.harnessdesk?.ceiling ?? null } : {}
+    const ceiling = process.env.FAKE_ACP_READ_CEILING === '1' ? { ceiling: meta?.harnessdesk?.ceiling ?? null, testCheckout: meta?.harnessdesk?.testCheckout } : {}
     const servers = process.env.FAKE_ACP_OPENS_CAPTURE_MCP === '1' ? { mcpServers: mcpServers ?? [] } : {}
     const options = process.env.FAKE_ACP_OPENS_CAPTURE_OPTIONS === '1' ? { options: meta?.harnessdesk?.options ?? null } : {}
     const writeRoots = process.env.FAKE_ACP_WRITE_ROOTS ? { writeRoots: meta?.harnessdesk?.writeRoots ?? null } : {}
@@ -448,6 +448,18 @@ const runPrompt = async (id, params) => {
   if (text === 'use the rejected key') {
     const refusal = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } }
     send({ jsonrpc: '2.0', id, error: { code: -32603, message: JSON.stringify({ error: { message: JSON.stringify(refusal) } }) } })
+    return
+  }
+
+  if (text.includes('use a model blocked by data policy')) {
+    send({ jsonrpc: '2.0', id, error: {
+      code: -32603,
+      message: 'Internal error',
+      data: {
+        message: 'All providers for this model train on request data. Change the policy at https://example.com/privacy to proceed.',
+        status: 400,
+      },
+    } })
     return
   }
 

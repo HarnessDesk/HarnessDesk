@@ -2936,6 +2936,7 @@ of their own drew a box inside a box.
 
 A named row with optional text below it. Keep the title scannable and put
 its full sentence in `desc`, where it wraps as an earned second line.
+Use `body` for blocks below the divider that share the row's text inset.
 `density="compact"` is a card row at panel-row height with a 16px face, no
 divider, one trailing value and one action.
 

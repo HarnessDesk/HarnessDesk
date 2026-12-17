@@ -13,6 +13,7 @@ test('the Simulator pane reads a frame and taps through the host engine, naming 
   const root = tempDir('hd-sim-pane-')
   const taps: unknown[] = []
   const rig = await start({ state: new StateStore(join(root, 'state.json')), simulator: {
+    remove: async () => assert.fail('unexpected removal'),
     diagnose: async () => ({ available: true, code: 'ready', message: 'Ready.' }),
     devices: async () => [{ udid, name: 'iPhone Fixture', state: 'Booted', runtime: 'iOS-27-0' }],
     boot: async () => {},

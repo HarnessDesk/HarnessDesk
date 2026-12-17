@@ -638,6 +638,9 @@ export const startingFindings = (policy: FlowPolicy): FindingRunState => ({
 
 /** A run as the findings plane reads it at a round's close: its rounds, which of them review, and each review Seat's stable slot. */
 export interface FindingRunSnapshot {
+  readonly faults?: readonly string[]
+  readonly startedAt?: number | undefined
+  readonly testers?: readonly string[]
   readonly id: string
   readonly goal: string
   readonly state: FlowExecution['state']
@@ -1123,11 +1126,13 @@ export class FlowExecutions {
     if (!run || run.document.format !== 'agents') return null
     const policy = run.document.flow
     const slots: Record<string, string> = {}
+    const testers = new Set<string>()
     const rounds = run.rounds.map((round) => {
       const role = policy.roles.find((one) => one.id === round.role)
       const bindings = role?.kind === 'agent' ? bindingsFor(run, role.id) : []
       for (const [index, card] of round.cards.entries()) {
         const seat = this.#seatForCard(run, card).seat
+        if (seat && /test|play/i.test(round.role)) testers.add(String(seat.id))
         if (seat) slots[String(seat.id)] = `${round.role}:${index}:${bindings[index]?.agent.id ?? seat.seat.runtime}`
       }
       return { ...round, reviews: bindings.some(reviewsIn), decided: role?.kind === 'person' }
@@ -1136,7 +1141,8 @@ export class FlowExecutions {
     const pinned = Object.fromEntries(Object.entries(run.reviewPackets ?? {}).map(([round, pin]) => [round, pin.pinned]))
     // `?? []`: absent on a packet pinned before repair leads existed; that packet has no lead to show, not a crash reading it back.
     const leads = Object.fromEntries(Object.entries(run.reviewPackets ?? {}).map(([round, pin]) => [round, pin.leads ?? []]))
-    return { id: run.id, goal: run.goal, state: run.state, reason: run.reason, findings: run.findings ?? null, rounds, slots, pendingFindings, pinned, leads }
+    const faults = [...new Set((run.vars['plantedFaults'] ?? '').split(/\r?\n/).map(one => one.trim()).filter(Boolean).slice(0, 20))]
+    return { faults, testers: [...testers], startedAt: run.startedAt, id: run.id, goal: run.goal, state: run.state, reason: run.reason, findings: run.findings ?? null, rounds, slots, pendingFindings, pinned, leads }
   }
 
   /**

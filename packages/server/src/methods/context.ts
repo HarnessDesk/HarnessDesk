@@ -129,6 +129,7 @@ export interface HostContext {
   readonly screen?: Pick<import('../phone-screen.js').PhoneScreen, 'state' | 'windows' | 'apps' | 'icons' | 'start' | 'viewport' | 'input' | 'keyframe' | 'stats' | 'stop' | 'setEnabled'>
   readonly simulator?: Pick<import('@harnessdesk/protocol').IosCapability, 'diagnose' | 'devices' | 'boot'> & {
     defaultDevice(): string | null
+    remove(device: import('@harnessdesk/protocol').SimDevice): Promise<void>
     /** A frame for the person's Simulator pane, from the same engine the agent's screenshots use. */
     showFrame(udid: string): Promise<import('@harnessdesk/protocol').IosFrame>
     /**
@@ -175,7 +176,10 @@ export interface HostContext {
   readonly quietRuns: {
     keepWaiting(runtime: RuntimeId, id: SessionId, since: number): void
   }
-  readonly sessionIndex: {
+  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'readOnly' | 'isOwn'>
+  readonly clientSignal?: AbortSignal
+  observe(listener: (event: WireNotification) => void): () => void
+  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
     worked(): boolean
@@ -204,6 +208,8 @@ export interface HostContext {
   /** The model and effort each conversation last ran a turn on, read back after a restart. */
   readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
+  readonly servers: import('../servers.js').DevelopmentServers
+  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<boolean>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
   readonly worktrees: Worktrees
@@ -375,7 +381,9 @@ export interface HostContext {
    * verdict tools stay behind the Team capability (`Team.attachFindings`),
    * never reachable through a wire method.
    */
+  readonly pictures: import('../pictures.js').Pictures
   readonly findings: {
+    play(input: HostParams<'finding/play'>): Promise<HostResult<'finding/play'>>
     list(input: { readonly goal: GoalId; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking' }): Promise<FindingPage>
     read(input: { readonly goal: GoalId; readonly finding: FindingId; readonly cursor?: string }): Promise<FindingDetailPage>
     carry(input: CarryFindingsInput): Promise<readonly FindingView[]>
@@ -531,6 +539,7 @@ export interface HostContext {
    * a flow and an Agent are seated on cannot drift apart.
    */
   readonly seats: {
+    applyPicks(live: AgentSession, seat: FlowSeat): Promise<void>
     /**
      * Opens a conversation on the seat, in `cwd`, named `title`, puts it on
      * the seat's picks, and answers with what it is actually running, read

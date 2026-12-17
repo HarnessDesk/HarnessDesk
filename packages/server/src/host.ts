@@ -300,6 +300,7 @@ import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } fr
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
 import { GhFindingForge, type GhApiRunner } from './findings/forge.js'
+import { Pictures } from './pictures.js'
 import { FindingsPlane } from './findings/plane.js'
 import { gapOf, Publications, type FindingForgePort } from './findings/publication.js'
 import { QuestionDeadline, type QuestionPort } from './findings/rounds.js'
@@ -311,6 +312,7 @@ import { ghInCheckout, type GhInCheckout } from './evidence/forge.js'
 import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './evidence/revision.js'
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
+import { DevelopmentServers } from './servers.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -424,6 +426,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
   setBrowserSettings(settings: BrowserSettings): void
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
+  setPictureEngine?(engine: import('@harnessdesk/cordis-host').PictureEngine): void
+  setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Reads a manifest for the consent dialog; imports nothing. */
   inspectPlugin(specifier: string): Promise<{
@@ -1234,6 +1238,7 @@ export class Host {
   readonly #goalStore: GoalStore
   readonly #goalSerial = new Serial()
   readonly #goals: GoalPlane
+  readonly #pictures: Pictures
   /** The findings ledger's one writer: every finding event is appended through it, one project at a time. */
   readonly #findings: FindingsPlane
   /** Host enforcement outlives the child; a missing journal refuses recovered dispatch. */
@@ -1328,6 +1333,7 @@ export class Host {
    * Cleared where the board roots are, when a folder is forgotten.
    */
   readonly #topLevels = new Map<string, Promise<string | null>>()
+  readonly #servers = new DevelopmentServers(() => this.#context)
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -2351,6 +2357,10 @@ export class Host {
        Seat calls a finding tool or a person carries findings, well after the
        constructor has made every plane it names. */
     this.#findings = new FindingsPlane({
+      addPlayCard: (goal, title, detail, id) => {
+        const existing = this.#team.stateFor(goal).intents.find(card => card.detail?.endsWith('\n' + id))
+        return existing?.id ?? this.#team.addIntentAsUser(goal, { title, detail }).id
+      },
       store: this.#evidence.store,
       seats: this.#evidence.seats,
       flows: {
@@ -2392,6 +2402,26 @@ export class Host {
         this.#push({ method: 'finding/changed', params: { goal, revision: Date.now() } })
       },
       log: (message, details) => this.#logger.warn(message, details ?? {}),
+    })
+    this.#pictures = new Pictures(this.#evidence.store, this.#findings, scope => {
+      const { runtime, sessionId } = scope
+      if (!runtime || !sessionId) throw new Error('Choose a conversation.')
+      const record = this.registry.get(runtime, sessionId)
+      if (!record) throw new Error('This conversation has closed.')
+      const seat = this.#evidence.seats.latestKeptOf(runtime, sessionId)
+      const goal = seat?.board
+      const cards = goal ? this.#team.stateFor(goal).intents.filter(card => card.state === 'claimed' &&
+        card.claim?.runtime === runtime && card.claim.sessionId === sessionId) : []
+      const binding = () => {
+        const card = cards.length === 1 ? cards[0]?.id : undefined
+        const held = goal && card ? this.#flows.findingBinding(goal, card, { runtime, sessionId }) : null
+        if (!goal || !held?.held || seat?.closed || seat?.id !== held.seat || findingDecisionRefusal(this.#goalStore, goal))
+          throw new Error('Hold one active card on this Team to report play findings.')
+        return { ...held, goal, project: seat.checkout.project }
+      }
+      return { goal, binding, cwd: record.live?.settings().cwd || record.session.cwd,
+        pin: this.#sessionIndex.testCheckout(runtime, sessionId)?.hash ?? record.session.testCommit?.hash,
+        turn: scope.turnId ?? record.session.turns.at(-1)?.id ?? '' }
     })
     this.#team.attachFindings(this.#findings)
     this.#publications = new Publications({
@@ -2859,6 +2889,8 @@ export class Host {
       },
     })
     this.#extensions = options.extensions ?? null
+    this.#extensions?.setPictureEngine?.(this.#pictures)
+    this.#extensions?.setServerEngine?.(this.#servers.manage)
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -4567,6 +4599,7 @@ export class Host {
     // A phone's session starts ending first, so its windows go back while the helper can still be asked; it is
     // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
+    const serversGone = this.#servers.dispose()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -4672,6 +4705,7 @@ export class Host {
     this.#subscriptions.length = 0
     for (const list of this.#runtimeSubscriptions.values()) for (const off of list) off()
     this.#runtimeSubscriptions.clear()
+    await serversGone
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -5022,6 +5056,12 @@ export class Host {
       })),
       noteDispatchNotStarted: id => journal.noteDispatchNotStarted(id),
       member: () => this.#leadBudgets.port.member(project),
+      testFolder: async (runtime, id, root, cwd) => {
+        const test = this.#sessionIndex.testCheckout(runtime, id)
+        if (!test || !samePath(test.source, root) || !samePath(test.path, cwd)) return false
+        await this.#sessionWorktrees.verifyTest(test, cwd)
+        return true
+      },
       context: async call => {
         const desk = journal.state.policy
         if (!desk) throw new Error('lead-policy-unavailable')
@@ -5927,7 +5967,7 @@ export class Host {
         // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
         sessions: this.registry.snapshot()
           .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
-          .map((session) => this.#withQuietFact(grantedSession(session, (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId))))),
+          .map((session) => this.#withQuietFact(grantedSession(this.#withTestCommit(session), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId))))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -6030,7 +6070,8 @@ export class Host {
 
   // ------------------------------------------------------------------ methods
 
-  async call<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>> {
+  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal): Promise<HostResult<M>> {
+    if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
@@ -6576,6 +6617,8 @@ export class Host {
 
   async #shellWorkspace(scope: ScopeQuery): Promise<WorkspaceAdmission | undefined> {
     const record = scope.runtime && scope.sessionId ? this.registry.get(scope.runtime, scope.sessionId) : undefined
+    const test = record && this.#sessionIndex.testCheckout(record.runtime, record.session.id)
+    if (test) await this.#sessionWorktrees.verifyTest(test, record.session.cwd)
     // Durable records are candidates, re-admitted against person-opened projects on every invocation.
     const retained = record ? this.#evidence.seats.latestKeptOf(record.runtime, record.session.id) : null
     const kept = record && !record.shellCheckout ? retained : null
@@ -6609,12 +6652,13 @@ export class Host {
     admitted ??= await this.#admitShellProject(checkout?.project, checkout?.cwd)
     const identity = admitted ?? await this.#admitShellProject(this.#shellProject)
     if (!identity) {
-      if (this.#shellProject) throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
+      if (test || this.#shellProject) throw new Error('The project checkout changed or is no longer open. Open it again before running shell commands.')
       return undefined
     }
     // A foreign or stale project loses its cwd as well; it cannot authorize a lane of the fallback project.
     const project = identity.project
     const cwd = ordinaryRoot ?? await this.#worktrees.shellRoot(project, admitted ? checkout?.cwd : undefined, identity.gitCommonDir, identity.checkoutRoot)
+    if (test && !samePath(cwd, test.path)) throw new Error('The test checkout is no longer available.')
     // A Seat owns its placement only while shellRoot can still return that admitted checkout.
     const placement = checkout && (kept ? await realpath(checkout.cwd).catch(() => undefined) : checkout.cwd)
     const source = admitted && checkout && placement && samePath(cwd, placement)
@@ -7729,6 +7773,10 @@ export class Host {
         },
         assertOptionChange: (params, options) => {
           const option = options.find(one => one.id === params.optionId)
+          if (this.#sessionIndex.readOnly(params.runtime, params.sessionId) &&
+              (this.#infoOf(this.#runtime(params)).ceilings?.read?.settings.some(setting => setting.option === params.optionId) ||
+                option && (isSwitchPermission(option) || option.category === '_profile')))
+            throw new Error('This conversation must stay read-only.')
           if (this.#sessionIndex.conversations.scope(params) && option &&
               (option.category === '_profile' || isSwitchPermission(option)))
             throw new Error('Send the first message after switching before changing permissions, mode, or profile. The handoff still uses the settings you confirmed.')
@@ -7756,7 +7804,11 @@ export class Host {
       quietRuns: {
         keepWaiting: (runtime, id, since) => this.#quietRuns.keepWaiting(sessionKey(runtime, id), since),
       },
+      briefs: this.#sessionIndex,
+      observe: listener => this.addBroadcaster(listener),
       sessionIndex: {
+        simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
+        removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
         worked: () => this.#sessionIndex.worked(),
         list: (params) => {
           const page = this.#listSessionIndex(params)
@@ -7879,6 +7931,25 @@ export class Host {
       names: this.#names,
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
+      servers: this.#servers,
+      allowServersOutsideSandbox: async (runtime, id, command, signal) => {
+        const record = this.registry.get(runtime, id)
+        if (!record?.live || this.#disposed || signal.aborted) return false
+        if (this.#sessionIndex.serversAllowed(runtime, id)) return true
+        const answer = await this.#askHeld(runtime, id, {
+          gateway: true,
+          summary: 'Run this conversation’s servers outside its sandbox?',
+          reason: 'Server commands can change files, listen on a port and reach the network. This applies to all servers in this conversation.',
+          facts: [{ label: 'Command', value: command }],
+          options: [
+            { id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
+            { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
+          ],
+        }, this.options.heldWaitMs ?? 10 * 60_000, signal)
+        if (answer !== 'allowed' || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        this.#flushSessionIndex(runtime, id)
+        return this.#sessionIndex.allowServers(runtime, id)
+      },
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,
@@ -8049,7 +8120,9 @@ export class Host {
         },
         forkRefusal: (runtime, id) => this.#forkRefusal(runtime, id),
       },
+      pictures: this.#pictures,
       findings: {
+        play: input => this.#findings.decidePlay(input),
         list: (input) => this.#findings.list(input),
         read: (input) => this.#findings.read(input),
         carry: (input) => this.#findings.carry(input),
@@ -8213,6 +8286,7 @@ export class Host {
         },
       },
       seats: {
+        applyPicks: (live, seat) => this.#applySeatPicks(live, seat),
         open: (seat, where) => this.#openSeat(seat, where),
         order: (runtime, sessionId, text) => this.#orderSeat(runtime, sessionId, text, 'agentBrief'),
         hold: (runtime, sessionId, level) => this.#holdSeat(runtime, sessionId, level),
@@ -10151,6 +10225,7 @@ export class Host {
   readonly #ceilingGate = new CeilingGate({
     refused: (call, reason) => this.#forge.refuseTool(call.tool, call.args, { runtime: String(call.scope.runtime), sessionId: String(call.scope.sessionId) }, reason, call.startedAt),
     rootOf: (runtime, sessionId) => this.#rootOf(runtime, sessionId),
+    testing: (runtime, sessionId) => this.#sessionIndex.readOnly(runtime, sessionId),
     ceilingOf: (runtime, sessionId) => this.#ceilingOf(runtime, sessionId),
     closedOf: (runtime, sessionId) => this.#unfinalizedFor(runtime, sessionId)
       ? 'This conversation is still completing its reopen.'
@@ -10402,6 +10477,20 @@ export class Host {
     return { conversationId: JSON.stringify([String(scope.runtime), String(scope.sessionId)]), agentName,
       isActive: () => !this.#disposed && record.live === live && record.running.has(epoch.turnId) && this.#computerTurns.get(turnLifetime) === epoch,
     }
+  }
+
+  simulatorClaims(scope: ScopeQuery) {
+    const { runtime, sessionId } = scope
+    if (!runtime || !sessionId || !this.registry.get(runtime, sessionId)) throw new Error('Simulator control needs a live conversation.')
+    this.#flushSessionIndex(runtime, sessionId)
+    return this.#sessionIndex.simulators(runtime, sessionId, async (name, udid, signal) =>
+      !!this.registry.get(runtime, sessionId)?.live && await this.#askHeld(runtime, sessionId, {
+        gateway: true,
+        summary: `Move ${name} to this conversation?`,
+        reason: 'Another conversation holds this simulator. Moving it can interrupt that test and expose its app state.',
+        facts: [{ label: 'Simulator', value: udid }],
+        options: [{ id: HELD_ALLOW, label: 'Move simulator', intent: 'approve' }, { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' }],
+      }, undefined, signal) === 'allowed')
   }
 
   async approveComputer(input: { conversationId: string; app: ComputerApp; tier: ComputerTier; signal?: AbortSignal }): Promise<'allowed' | 'denied' | 'unanswered'> {
@@ -10668,6 +10757,10 @@ export class Host {
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
   readonly browserAccess: BrowserAccess = {
+    actionSignal: identity => {
+      const caller = this.#browserCaller(identity)
+      return caller ? this.#browserSites.actionSignal(caller) : undefined
+    },
     admit: async ({ kind, url, method, expression }, identity, signal) => {
       const caller = this.#browserCaller(identity)
       if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
@@ -12594,12 +12687,19 @@ export class Host {
         if (key === 'resumeSession') return (_id: SessionId, selected: Partial<import('@harnessdesk/protocol').SessionOptions>) => start(selected)
         return Reflect.get(target, key, target)
       } }) : runtime
+      const test = this.#sessionIndex.testCheckout(runtime.info.id, id)
+      const readOnly = test || this.#sessionIndex.readOnlyBrief(runtime.info.id, id)
+      const control = this.#infoOf(runtime).ceilings?.read
+      if (readOnly && !control) throw new Error('This agent cannot run a read-only test.')
       live = await resumeSeatSession(adapter, id, {
         ...options,
         ...(restored.cwd ? { cwd: restored.cwd, knownCwd: restored.cwd } : {}),
         ...(route ? { route } : {}),
         ...(frozen?.runtimeServers !== undefined ? { runtimeServers: frozen.runtimeServers } : {}),
         ...(standing?.kind === 'ceiling' ? { requestedCeiling: standing.level } : {}),
+        ...(readOnly && control ? { requestedCeiling: 'read', testCheckout: !!test, workspaceRoots: [], options: {
+          ...options.options, ...Object.fromEntries(control.settings.map(setting => [setting.option, setting.value])),
+        } } : {}),
         // Whether limits a person stored narrow it is said to the agent as it is opened, by the host's runtime (`register`): it answers
         // nothing on its own in a conversation they narrow.
         ...(environment ? { environment } : {}),
@@ -12610,6 +12710,8 @@ export class Host {
         ...Object.keys(options.options ?? {}),
         ...(options.model || options.route?.model ? ['model'] : []),
       ]))
+      check()
+      if (readOnly) await this.#sessionWorktrees.holdReadOnly(test, live, control)
       check()
     } catch (error) {
       // The adapter hands a handle it still holds to the next resume, picks and
@@ -13220,6 +13322,9 @@ export class Host {
       const send = async (live: AgentSession) => {
         const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
         if (scope) await readWorkspaceFolder(live.settings().cwd, scope.folder)
+        const test = this.#sessionIndex.testCheckout(record.runtime, record.session.id)
+        if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
+          await this.#sessionWorktrees.holdReadOnly(test, live, this.#infoOf(this.#runtime(record)).ceilings?.read)
         if (admitLive) await admitLive(live)
         admitLive?.assertDispatch?.()
         // Before the agent can commit: the review of this conversation's work diffs from here.
@@ -13283,7 +13388,10 @@ export class Host {
     const seen = retiredId ? this.#seenTurnIds.get(record) : null
     const priorTurns = retiredId && seen !== null ? new Set([...(seen ?? []), ...record.session.turns.map(turn => String(turn.id))]) : null
     const at = { runtime: record.runtime, sessionId: record.session.id }
-    const turn = await live.send(packet ? [deskContextContent(packet), ...input] : input)
+    const test = this.#sessionIndex.testCheckout(at.runtime, at.sessionId)
+    const message = packet ? [deskContextContent(packet), ...input] : input
+    const turn = await live.send(test ? [deskContextContent(wrapContext('Test this commit',
+      `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message)
     if (packet) this.#sessionIndex.conversations.acceptSend(at)
     const active = [...record.running].some(id => String(id) === String(turn))
     const completed = record.session.turns.some(one => String(one.id) === String(turn) && one.status !== 'inProgress')
@@ -13412,6 +13520,9 @@ export class Host {
           sendingAdmission = admit
           const scope = this.#sessionIndex.conversations.scope({ runtime: record.runtime, sessionId: record.session.id })
           if (scope) await readWorkspaceFolder(current.settings().cwd, scope.folder)
+          const test = this.#sessionIndex.testCheckout(record.runtime, record.session.id)
+          if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
+            await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
           if (!record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
           admit?.assertDispatch?.()
@@ -13964,6 +14075,7 @@ export class Host {
     if (owner.info.capabilities.deleteHistory !== 'trash') return 'cannot'
     try {
       await owner.deleteSession(id)
+      await this.#servers.close({ runtime: owner.info.id, sessionId: id })
       return 'deleted'
     } catch (error) {
       this.#logger.warn('a seat passed over could not be deleted where its runtime keeps it, so it is archived instead', {
@@ -13999,9 +14111,11 @@ export class Host {
     try {
       if (owner.info.capabilities.archiveHistory) {
         await owner.archiveSession(id, true)
+        await this.#servers.close({ runtime: owner.info.id, sessionId: id })
         return 'runtime'
       }
       await this.#archive.set(owner.info.id, id, true)
+      await this.#servers.close({ runtime: owner.info.id, sessionId: id })
       return 'here'
     } catch (error) {
       this.#logger.warn('a seat passed over could not be archived', {
@@ -14023,6 +14137,7 @@ export class Host {
   async #forgetSeat(runtime: RuntimeId, id: SessionId, left: SeatLeft | null): Promise<void> {
     const forgets: [string, () => Promise<void>][] = [['transcript', () => this.#transcripts.forget(runtime, id)]]
     if (left === null) {
+      forgets.push(['pictures', () => this.#pictures.forget({ runtime, sessionId: id })])
       forgets.push(['archive mark', () => this.#archive.forget(runtime, id)], ['name', () => this.#names.forget(runtime, id)], ['last picks', () => this.#lastPicks.forget(runtime, id)])
     }
     for (const [what, forget] of forgets) {
@@ -14330,8 +14445,16 @@ export class Host {
     return (quietSince === undefined ? rest : { ...rest, quietSince }) as T
   }
 
+  #withTestCommit<T extends Session | SessionSummary>(native: T): T {
+    const test = this.#sessionIndex.testCheckout(native.runtime, native.id)
+    if (test) return { ...native, testCommit: { hash: test.hash, subject: test.subject } }
+    if (!('testCommit' in native)) return native
+    const { testCommit: _untrusted, ...clean } = native
+    return clean as T
+  }
+
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
-    native = this.#withQuietFact(native)
+    native = this.#withQuietFact(this.#withTestCommit(native))
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
       if (native.conversation === undefined) return native
@@ -14669,6 +14792,8 @@ export class Host {
   }
 
   async #terminalFolder(runtime: RuntimeId, id: SessionId, requested: string, expected?: WorkspaceFolderBinding): Promise<WorkspaceFolderBinding> {
+    const test = this.#sessionIndex.testCheckout(runtime, id)
+    if (test) await this.#sessionWorktrees.verifyTest(test, requested)
     const saved = this.#sessionIndex.folder(runtime, id)
     const record = this.registry.get(runtime, id)
     const raw = record?.live?.settings().cwd || record?.session.cwd || this.#sessionIndex.get(runtime, id)?.cwd
@@ -15483,7 +15608,7 @@ export class Host {
       // window connected. The adapter's summary has never seen those rows.
       // The grant on its settings is the host's to say here as well: the fold above is the registry's, which keeps
       // what the agent echoed, and an agent that announces a conversation could name any grant for it.
-      const session = grantedSession(record?.session ?? seatedSession(event.session, null), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
+      const session = grantedSession(this.#withTestCommit(record?.session ?? seatedSession(event.session, null)), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))
       if (session !== event.session) outgoing = { ...event, session }
     }
     if (record && event.type === 'turn/completed' && published.length > 0) {
@@ -15495,10 +15620,11 @@ export class Host {
       }
       outgoing = { ...event, turn: { ...event.turn, items } }
     }
-    // The runtime's own list, held so a reloading client gets it back. Kept
-    // here and not folded into the session: the runtime owns it, and a second
-    // registry would only give the two a way to disagree.
-    if (record && event.type === 'session/tasks') record.tasks = event.tasks
+    // A native task snapshot replaces only the native part of the list.
+    if (record && event.type === 'session/tasks') {
+      record.tasks = this.#servers.merge({ runtime: record.runtime, sessionId: event.sessionId }, event.tasks)
+      outgoing = { ...event, tasks: record.tasks }
+    }
     // What the host just folded in is what a read tomorrow will be missing.
     if (record && event.type !== 'approval/requested' && event.type !== 'approval/resolved') {
       if (event.type === 'turn/completed') this.#turnInsight.complete(runtime, record.session.id, String(event.turn.id), Date.now(), record.session.usage ?? null)
@@ -15618,7 +15744,8 @@ export class Host {
       }
     }
     // A turn that ended on a usage limit opens a carry-on incident; one that continued a move settles it.
-    if (event.type === 'turn/completed' && !this.#disposed && !completedWalkthrough) {
+    // A replacement account would reopen the checkout without this conversation's read controls.
+    if (event.type === 'turn/completed' && !this.#disposed && !completedWalkthrough && !this.#sessionIndex.readOnly(runtime, event.sessionId)) {
       const at = { runtime: String(runtime), sessionId: String(event.sessionId) }
       const mayTake = carryOnMayTake(event.turn)
       const deciding = carryOnKey(at.runtime, at.sessionId)

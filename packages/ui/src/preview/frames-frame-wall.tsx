@@ -44,7 +44,7 @@ import type { PaneView } from '../state/layout'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { useTheme } from '../state/theme'
 import { emptyWorkbench } from '../state/workbench'
-import { PREVIEW_SESSION_KEY, previewStore } from './harness'
+import { PREVIEW_SESSION_KEY, previewStore, runtime as previewRuntime } from './harness'
 import { teamRecordStore } from './frames-team-record'
 import { teamStartStore } from './frames-team-start'
 import { TEAM_START_SOURCES } from './team-start-fixture'
@@ -154,7 +154,7 @@ const storeFor = (destination: Destination): AppStore => {
         }] }) })
       }
       if (new URLSearchParams(location.search).has('frame-servers')) {
-        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'Serve storefront', kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'storefront', server: { name: 'storefront', url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
         Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
           runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
         store.refreshTasks = async () => 'loaded'
@@ -167,7 +167,7 @@ const storeFor = (destination: Destination): AppStore => {
     case 'team-run-not-reached': return showing(frameRunStore('empty'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-equivalent': return showing(frameEquivalentRunStore(), { kind: 'room', room: 'overview-team' }, null)
     case 'team-run-repeated': return showing(frameRunStore('many'), { kind: 'room', room: 'overview-team' }, null)
-    case 'team': return showing(overviewTeamStore((new URLSearchParams(location.search).has('frame-fix8-stop') || new URLSearchParams(location.search).has('frame-fix9-stop') || new URLSearchParams(location.search).has('frame-fix10-stop')) ? 'needs-you' : 'running'), { kind: 'room', room: 'overview-team' }, null)
+    case 'team': return showing(overviewTeamStore(new URLSearchParams(location.search).has('frame-play') ? 'findings-and-posting' : (new URLSearchParams(location.search).has('frame-fix8-stop') || new URLSearchParams(location.search).has('frame-fix9-stop') || new URLSearchParams(location.search).has('frame-fix10-stop')) ? 'needs-you' : 'running'), { kind: 'room', room: 'overview-team' }, null)
     case 'team-trigger': return showing(triggerTeamStore(), { kind: 'room', room: 'overview-team' }, null)
     case 'team-receipt': return showing(teamRecordStore('wrapped'), { kind: 'room', room: 'overview-team' }, null)
     case 'teams': {
@@ -271,7 +271,10 @@ export const FrameWall = () => {
       : destination === 'library' && (query.get('frame-library-state') === 'autopilot' || query.get('frame-library-state') === 'import')
         ? frameDestinationStore(showing(libraryAuditFixtureStore(query.get('frame-library-state') as 'autopilot' | 'import'), { kind: 'conversation', session: PREVIEW_SESSION_KEY }, PREVIEW_SESSION_KEY))
       : destination === 'settings' && query.has('frame-features') ? createLeadFixtureStore('settings-configured')
-      : frameDestinationStore(storeFor(destination), { workspaceOutsideGit: true })
+      : frameDestinationStore(storeFor(destination), {
+        workspaceOutsideGit: true,
+        playConversation: destination === 'conversation' && query.get('frame-findings') === '1',
+      })
     if (destination === 'left-work' && query.has('collaboration')) {
       Object.assign(next.getSnapshot(), { leadAvailable: true })
       next.lead.changed({ method: 'lead/changed', params: leadSceneProjection('empty') })
@@ -958,16 +961,34 @@ export const FrameWall = () => {
     if (destination === 'conversation' && session && query.get('frame-fix5-missing-runtime') === '1') {
       const runtime = runtimeId('synthetic-missing-runtime')
       const key = sessionKey(runtime, session.id)
+      const installed = query.get('frame-installed') === '1'
+      const info = previewRuntime(runtime, 'Demo Agent')
+      next.agentCatalog = async () => [{ key: runtime, name: info.presentation.name, available: installed,
+        registered: next.getSnapshot().runtimes.some(entry => entry.id === runtime),
+        requires: { command: 'demo', found: installed } }]
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = (async (method, params) => {
+        if (method === 'acp/register' && installed) {
+          const events = next.transport as unknown as { handlers: import('../lib/transport').TransportEvents }
+          events.handlers.onNotification({ method: 'runtime/added', params: { info } })
+          return { runtime, info }
+        }
+        if (method === 'session/opened') return null
+        return request(method, params as never)
+      }) as typeof next.transport.request
       const saved = {
         ...session,
         runtime,
         title: 'Judge the storefront layout',
+        goal: null,
         cwd: '/work/storefront',
         status: { type: 'idle' as const },
         createdAt: 1,
         updatedAt: 2,
-        turns: [],
-        itemsLoaded: false,
+        turns: installed ? [{ id: turnId('review'), status: 'completed' as const, items: [
+          { id: itemId('reply'), type: 'assistantMessage' as const, text: 'The storefront fits on a small screen.' },
+        ] }] : [],
+        itemsLoaded: installed,
       }
       const summary = { ...saved, status: { type: 'notLoaded' as const } }
       Object.assign(snapshot, {
@@ -1091,8 +1112,10 @@ export const FrameWall = () => {
         : runtime) })
     }
     if (destination === 'conversation' && session && query.get('frame-browser-driving') === '1') {
+      const driverName = query.get('frame-browser-driver')
       Object.assign(snapshot, { runtimes: snapshot.runtimes.map(runtime => runtime.id === session.runtime
-        ? { ...runtime, capabilities: { ...runtime.capabilities, pluginTools: true } }
+        ? { ...runtime, capabilities: { ...runtime.capabilities, pluginTools: true },
+          presentation: { ...runtime.presentation, name: driverName ?? runtime.presentation.name } }
         : runtime),
         sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
         ...session, status: { type: 'active' as const }, turns: [...session.turns, {

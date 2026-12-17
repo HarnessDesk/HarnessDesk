@@ -142,7 +142,39 @@ function overlay(): void {
   }
 
   const MARK = 'data-hd-annotate'
-  const BLUE = '#2563eb'
+  /*
+    The overlay draws in the app's own colours, which the pane hands it
+    (`setTheme`, read from the app's tokens by `annotateTheme`): the comment
+    card is the app's popover, its button the app's filled action, and the
+    marks the person's accent. They are private properties on the overlay's
+    three layers, so they reach everything drawn inside them, and each has the
+    value it had before as its fallback for a pane that has not said yet.
+  */
+  const THEME: Record<string, string> = {
+    accent: '#2563eb',
+    'accent-ink': '#ffffff',
+    'accent-dim': 'rgba(37, 99, 235, 0.08)',
+    surface: '#ffffff',
+    ink: '#111827',
+    quiet: '#6b7280',
+    secondary: '#374151',
+    line: 'rgba(17, 24, 39, 0.08)',
+    edge: 'rgba(17, 24, 39, 0.14)',
+    hover: 'rgba(17, 24, 39, 0.06)',
+    action: '#111827',
+    'action-ink': '#ffffff',
+    'action-hover': '#374151',
+    'button-radius': '6px',
+    'button-height': '28px',
+    'button-padding': '0 10px',
+    'button-text': '12px',
+    'button-weight': '500',
+    text: '13px',
+    meta: '12px',
+    scheme: 'light',
+  }
+  const tone = (name: string): string => 'var(--hda-' + name + ', ' + THEME[name] + ')'
+  const BLUE = tone('accent')
   const RED = '#e11d48'
   const TOP = 2147483600
 
@@ -232,7 +264,7 @@ function overlay(): void {
   const hover = make('div', {
     position: 'absolute',
     border: '1px solid ' + BLUE,
-    background: 'rgba(37, 99, 235, 0.08)',
+    background: tone('accent-dim'),
     borderRadius: '2px',
     display: 'none',
   })
@@ -243,7 +275,7 @@ function overlay(): void {
       position: 'absolute',
       border: (kind === 'region' ? '2px dashed ' : '2px solid ') + BLUE,
       borderRadius: '3px',
-      background: 'rgba(37, 99, 235, 0.06)',
+      background: tone('accent-dim'),
     }) as HTMLDivElement
 
   const badge = (n: number): HTMLDivElement => {
@@ -254,7 +286,7 @@ function overlay(): void {
       padding: '0 4px',
       borderRadius: '9px',
       background: BLUE,
-      color: '#fff',
+      color: tone('accent-ink'),
       font: '600 11px/18px ui-sans-serif, system-ui, sans-serif',
       textAlign: 'center',
       boxSizing: 'border-box',
@@ -383,13 +415,19 @@ function overlay(): void {
   }
 
   /*
-    The comment is a few lines that grow as they are typed, up to five, and
-    the button says what it does. A one-line box showed only the tail of a
-    two-sentence comment, and a bare ↵ could as well have meant "send to the
-    agent" as "keep this comment" (UX round 12-15). Enter keeps it; Shift+Enter
-    starts a new line.
+    The comment is a small card, not a bare field: a line that says what it is
+    about (the mark's number and the element's own words), a field that grows
+    as it is typed up to six lines, and a footer with the keys and both ways
+    out. The first box was a field and a pill button that wrapped onto its own
+    line, with nothing to say what was being commented on and no visible way
+    to back out (UX round 12-16). Enter keeps it; Shift+Enter starts a new
+    line; Escape or Cancel drops it.
   */
-  const FIELD_MAX = 'calc(7em + 6px)'
+  const INK = tone('ink')
+  const QUIET = tone('quiet')
+  const LINE = tone('line')
+  const FONT = 'ui-sans-serif, system-ui, -apple-system, sans-serif'
+  const FIELD_MAX = 'calc(6 * 1.45em + 10px)'
   type Spot = { left: number; top: number; width: number; height: number }
   /** What the open comment is about, so the box can be placed again as it grows. */
   let about: Spot | null = null
@@ -397,27 +435,66 @@ function overlay(): void {
   const bubble = make('div', {
     position: 'absolute',
     display: 'none',
-    flexWrap: 'wrap',
-    alignItems: 'flex-end',
-    justifyContent: 'flex-end',
-    gap: '6px',
+    flexDirection: 'column',
     boxSizing: 'border-box',
+    width: BUBBLE_MAX + 'px',
     maxWidth: BUBBLE_MAX + 'px',
-    padding: '6px 6px 6px 10px',
     borderRadius: '10px',
-    background: '#ffffff',
+    background: tone('surface'),
     colorScheme: 'light',
-    boxShadow: '0 6px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06)',
-    font: '13px/1.4 ui-sans-serif, system-ui, sans-serif',
-    color: '#111111',
+    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.10), 0 0 0 1px ' + tone('edge'),
+    fontFamily: FONT,
+    fontSize: tone('text'),
+    lineHeight: '1.45',
+    color: INK,
+    textAlign: 'left',
     pointerEvents: 'auto',
+    overflow: 'hidden',
   })
-  const field = make('textarea', {
-    flex: '1 1 220px',
+  bubble.setAttribute('data-hd-annotate-comment', '')
+
+  const head = make('div', {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
     minWidth: '0',
+    padding: '10px 12px 0',
+  })
+  const numeral = make('span', {
+    flex: 'none',
+    minWidth: '18px',
+    height: '18px',
+    padding: '0 5px',
+    boxSizing: 'border-box',
+    borderRadius: '9px',
+    background: BLUE,
+    color: tone('accent-ink'),
+    font: '600 11px/18px ' + FONT,
+    textAlign: 'center',
+  })
+  const subject = make('span', {
+    flex: '1 1 auto',
+    minWidth: '0',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    fontFamily: FONT,
+    fontSize: tone('meta'),
+    fontWeight: '500',
+    lineHeight: '18px',
+    color: QUIET,
+  })
+  head.appendChild(numeral)
+  head.appendChild(subject)
+
+  const field = make('textarea', {
+    display: 'block',
+    width: '100%',
+    minHeight: 'calc(2 * 1.45em + 10px)',
     maxHeight: FIELD_MAX,
     boxSizing: 'border-box',
-    padding: '3px 0',
+    margin: '0',
+    padding: '6px 12px 4px',
     border: 'none',
     outline: 'none',
     resize: 'none',
@@ -426,7 +503,7 @@ function overlay(): void {
     font: 'inherit',
     color: 'inherit',
   }) as HTMLTextAreaElement
-  field.rows = 1
+  field.rows = 2
   field.placeholder = 'Add a comment…'
   const grow = (): void => {
     field.style.height = 'auto'
@@ -438,24 +515,80 @@ function overlay(): void {
     if (about) placeBubble(about)
   }
   field.addEventListener('input', grow)
-  const accept = make('button', {
-    flex: 'none',
-    height: '26px',
-    padding: '0 10px',
-    border: 'none',
-    borderRadius: '13px',
-    background: BLUE,
-    color: '#fff',
-    font: '600 12px/1 ui-sans-serif, system-ui, sans-serif',
-    whiteSpace: 'nowrap',
-    cursor: 'pointer',
-  }) as HTMLButtonElement
-  accept.textContent = 'Add comment'
+
+  const foot = make('div', {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: '6px 8px',
+    padding: '8px 8px 8px 12px',
+    borderTop: '1px solid ' + LINE,
+  })
+  const keys = make('span', {
+    flex: '1 1 auto',
+    minWidth: '0',
+    fontFamily: FONT,
+    fontSize: tone('meta'),
+    lineHeight: '16px',
+    color: QUIET,
+  })
+  keys.textContent = 'Shift+Enter for a new line'
+  const actions = make('div', { display: 'flex', gap: '6px', flex: 'none', marginLeft: 'auto' })
+  /* A dialog footer's pair, as the app draws it: the act is the one filled
+     button, in the app's action colour, and Cancel beside it is quiet — no
+     fill, the secondary ink, the hover fill. */
+  const button = (label: string, primary: boolean): HTMLButtonElement => {
+    const rest = primary ? tone('action') : 'transparent'
+    const node = make('button', {
+      height: tone('button-height'),
+      padding: tone('button-padding'),
+      border: 'none',
+      borderRadius: tone('button-radius'),
+      background: rest,
+      color: primary ? tone('action-ink') : tone('secondary'),
+      fontFamily: FONT,
+      fontSize: tone('button-text'),
+      fontWeight: tone('button-weight'),
+      lineHeight: '1',
+      whiteSpace: 'nowrap',
+      cursor: 'pointer',
+    }) as HTMLButtonElement
+    node.addEventListener('mouseenter', () => {
+      node.style.background = primary ? tone('action-hover') : tone('hover')
+      if (!primary) node.style.color = INK
+    })
+    node.addEventListener('mouseleave', () => {
+      node.style.background = rest
+      if (!primary) node.style.color = tone('secondary')
+    })
+    node.type = 'button'
+    node.textContent = label
+    return node
+  }
+  const cancel = button('Cancel', false)
+  cancel.title = 'Drop this comment (Escape)'
+  const accept = button('Add comment', true)
   accept.title = 'Add comment (Enter). Shift+Enter starts a new line.'
-  accept.type = 'button'
+  actions.appendChild(cancel)
+  actions.appendChild(accept)
+  foot.appendChild(keys)
+  foot.appendChild(actions)
+
+  bubble.appendChild(head)
   bubble.appendChild(field)
-  bubble.appendChild(accept)
+  bubble.appendChild(foot)
   ui.appendChild(bubble)
+
+  /** The line at the top of the card: what this comment will be about. */
+  const subjectOf = (kind: 'element' | 'region' | 'drawing', element: Element | null): string => {
+    if (kind === 'region') return 'Comment on this area'
+    if (kind === 'drawing') return 'Comment on this drawing'
+    const words = element ? wordsOf(element) : ''
+    if (words) return 'Comment on \u201c' + (words.length > 48 ? words.slice(0, 48).trimEnd() + '…' : words) + '\u201d'
+    const tag = element ? element.tagName.toLowerCase() : ''
+    return tag === 'img' || tag === 'svg' || tag === 'canvas' || tag === 'video' ? 'Comment on this ' + (tag === 'img' || tag === 'svg' ? 'image' : tag) : 'Comment on this element'
+  }
 
   let pending: { kind: 'element' | 'region' | 'drawing'; element: Element | null; rect: DOMRect | { left: number; top: number; width: number; height: number } } | null = null
 
@@ -497,10 +630,13 @@ function overlay(): void {
       height: Math.min(window.innerHeight || Infinity, root.clientHeight || Infinity),
     }
     const gap = 8
-    /* In a pane narrower than the box, the button goes under the field and
-       both stay whole (a 320px pane used to cut "Add comment" in half). An
-       absolute box shrinks to what is right of it, so it is measured from 0. */
-    bubble.style.maxWidth = Math.min(BUBBLE_MAX, Math.max(0, (seen.width - 2 * gap) / ink)) + 'px'
+    /* In a pane narrower than the card, the card takes the width there is and
+       the keys line wraps above the buttons, so both stay whole (a 320px pane
+       used to cut "Add comment" in half). An absolute box shrinks to what is
+       right of it, so it is measured from 0. */
+    const room = Math.min(BUBBLE_MAX, Math.max(0, (seen.width - 2 * gap) / ink)) + 'px'
+    bubble.style.width = room
+    bubble.style.maxWidth = room
     bubble.style.left = '0'
     const width = (bubble.offsetWidth || 300) * ink
     const height = (bubble.offsetHeight || 40) * ink
@@ -513,6 +649,8 @@ function overlay(): void {
 
   const openBubble = (at: Spot): void => {
     about = at
+    if (pending) subject.textContent = subjectOf(pending.kind, pending.element)
+    numeral.textContent = String(count + 1)
     bubble.style.display = 'flex'
     placeBubble(at)
     field.focus()
@@ -600,6 +738,10 @@ function overlay(): void {
   accept.addEventListener('click', (event: MouseEvent) => {
     event.preventDefault()
     commit()
+  })
+  cancel.addEventListener('click', (event: MouseEvent) => {
+    event.preventDefault()
+    closeBubble()
   })
 
   const onMove = (event: MouseEvent): void => {
@@ -733,6 +875,22 @@ function overlay(): void {
       inked(bubble)
       for (const entry of placed) inked(entry.badge)
     },
+    /** The app's colours, as `annotateTheme` reads them; anything else is ignored. */
+    setTheme: (value: string): void => {
+      let given: unknown
+      try { given = JSON.parse(value) } catch { return }
+      if (!given || typeof given !== 'object') return
+      for (const name of Object.keys(THEME)) {
+        const next = (given as Record<string, unknown>)[name]
+        const ok = typeof next === 'string' && next.length > 0 && next.length <= 160 && /^[\w#(),.%\s\/-]+$/.test(next)
+        for (const node of [layer, marks, ui]) {
+          if (ok) node.style.setProperty('--hda-' + name, next as string)
+          else node.style.removeProperty('--hda-' + name)
+        }
+      }
+      const scheme = (given as Record<string, unknown>)['scheme']
+      bubble.style.colorScheme = scheme === 'dark' ? 'dark' : 'light'
+    },
     setMode: (next: string): void => {
       mode = next === 'draw' ? 'draw' : 'comment'
       hover.style.display = 'none'
@@ -752,6 +910,40 @@ function overlay(): void {
 
 /** The overlay's source, ready for `executeJavaScript`. */
 export const ANNOTATE_SOURCE = `(${overlay.toString()})(); true`
+
+/**
+ * The app's colours for the overlay, read from its live tokens so a theme,
+ * a palette or an accent the person picked reaches the page's comment card
+ * too. A string, so the pane can tell when it changed.
+ */
+export const annotateTheme = (from: Element = document.body): string => {
+  const style = getComputedStyle(from)
+  const read = (token: string): string => style.getPropertyValue(token).trim()
+  const theme: Record<string, string> = {
+    accent: read('--hd-accent'),
+    'accent-ink': read('--hd-primary-foreground'),
+    'accent-dim': read('--hd-accent-dim'),
+    surface: read('--hd-popover'),
+    ink: read('--hd-popover-foreground'),
+    quiet: read('--hd-muted-foreground'),
+    secondary: read('--hd-secondary-foreground'),
+    line: read('--hd-border'),
+    edge: read('--hd-border-strong'),
+    hover: read('--hd-hover'),
+    action: read('--hd-btn-primary-fill'),
+    'action-ink': read('--hd-btn-primary-foreground'),
+    'action-hover': read('--hd-btn-primary-hover'),
+    'button-radius': read('--hd-btn-radius'),
+    'button-height': read('--hd-btn-h-sm'),
+    'button-padding': read('--hd-btn-padding-sm'),
+    'button-text': read('--hd-btn-text-sm'),
+    'button-weight': read('--hd-btn-weight'),
+    text: read('--hd-text-sm'),
+    meta: read('--hd-text-xs'),
+    scheme: /dark/.test(style.colorScheme) ? 'dark' : 'light',
+  }
+  return JSON.stringify(Object.fromEntries(Object.entries(theme).filter(([, value]) => value !== '')))
+}
 
 /** One call into the installed overlay, or a no-op where it is not. */
 export const annotateCall = (method: string, argument?: string): string =>

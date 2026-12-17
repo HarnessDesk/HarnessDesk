@@ -1,4 +1,5 @@
 import type { ScanProgress } from '@harnessdesk/protocol'
+import type { BrowserPageSize } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
 import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
 import type { ConversationLineage } from '@harnessdesk/protocol'
@@ -118,7 +119,7 @@ import {
   type InstallationCheck,
   type RuntimeId,
   type Session,
-  type TurnStatus,
+  type Turn,
   type SessionQueue,
   type PersonNotice,
   type SessionId,
@@ -213,6 +214,7 @@ import {
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
 import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
+import { invalidateInstalledAgents } from '../lib/first-run'
 import { readyInsteadOf } from '../lib/readiness'
 import { carryOnInboxTitle, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
@@ -2039,6 +2041,7 @@ export class AppStore {
           const runtimes = Array.isArray(notification.params.runtimes)
             ? notification.params.runtimes
             : []
+          if (this.#snapshot.runtimes.some(old => !runtimes.some(current => current.id === old.id))) invalidateInstalledAgents(this)
           for (const id of new Set([...this.#snapshot.runtimes.map(runtime => runtime.id), ...runtimes.map(runtime => runtime.id)])) {
             this.#accountOwners.set(id, (this.#accountOwners.get(id) ?? 0) + 1)
           }
@@ -2136,6 +2139,7 @@ export class AppStore {
           if (this.#agentsRequested) void this.loadAgentPlans()
         }
         if (notification.method === 'runtime/removed') {
+          invalidateInstalledAgents(this)
           const { runtime } = notification.params
           const adjacent = this.#snapshot.adjacentSession
           if (adjacent && splitSessionKey(adjacent.key).runtime === runtime) {
@@ -2573,6 +2577,10 @@ export class AppStore {
 
   setDefaultSimulator(udid: string | null): Promise<string | null> {
     return this.transport.request('simulator/setDefault', { udid })
+  }
+
+  removeSimulator(udid: string): Promise<void> {
+    return this.transport.request('simulator/remove', { udid })
   }
 
   bootSimulator(udid: string): Promise<void> {
@@ -4806,6 +4814,12 @@ export class AppStore {
 
   // ----------------------------------------------------------------- sessions
 
+  /** Before connection the empty roster is provisional. Removal is definitive. */
+  #runtimeAbsent(runtime: RuntimeId): boolean {
+    return this.#historyRemovedRuntimes.has(runtime) ||
+      (this.#snapshot.status === 'open' && !this.#snapshot.runtimes.some(entry => entry.id === runtime))
+  }
+
   /** A secondary reader owns a visibility lease, never a shared session handle. */
   closeAdjacentSession(): void {
     this.#adjacentReadChanges = null
@@ -5119,7 +5133,9 @@ export class AppStore {
       await followFolder(session)
       if (stillSelected()) options.onTranscriptReady?.(key)
       if (!stillHeld()) return false
-      if (!this.#snapshot.runtimes.some(entry => entry.id === runtime)) return true
+      // A removed agent has no live handle to resume. Keep the desk's read
+      // in this pane until the person adds the agent back.
+      if (this.#runtimeAbsent(runtime)) return true
       const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
         ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}) })
       if (!stillHeld()) return false
@@ -5190,6 +5206,7 @@ export class AppStore {
       const firstForFolder = !goneFolder || !missingSessionFolder(goneFolder, this.#snapshot)
       this.#retainMovedFolderSession(key, false)
       if (goneFolder) this.#recordSessionFolder(goneFolder, true, describe(error))
+      if (painted && this.#runtimeAbsent(runtime)) return readSucceeded
       if (!keptIdentity && !options.preserveLayoutOnReadFailure && (!painted || (options.restoring && !readSucceeded && !isHeldElsewhere(error) && !isFolderGone(error)))) {
         // The composer stays editable while reading. Save its live draft
         // before clearing the key, where the fresh composer can restore it.
@@ -5282,6 +5299,7 @@ export class AppStore {
     options: {
       /** Null asks the host for a fresh chat folder instead of the open workspace. */
       readonly cwd?: string | null
+      readonly testCommit?: string
       readonly worktree?: string
       /** The branch the worktree starts from. HEAD when absent. */
       readonly base?: string
@@ -5392,6 +5410,7 @@ export class AppStore {
         options.carried?.runtime === runtime ? options.carried.values : null)
       const session = await this.transport.request('session/create', {
         runtime,
+        ...(options.testCommit ? { mode: 'test', commit: options.testCommit } : {}),
         ...(expectedFolder && cwd === expectedFolder.path ? { expectedFolder } : {}),
         options: {
           ...(cwd ? { cwd } : {}),
@@ -5797,13 +5816,14 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(text?: string): Promise<{ readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
+  async #draftStart(text?: string): Promise<{ readonly testCommit?: string; readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
     // (`draftStartFolder`), so the conversation starts in the project it shows.
     const place = this.#snapshot.draftPlace
     const folder = draftStartFolder(this.#snapshot)
+    if (place?.kind === 'test') return { cwd: place.root, testCommit: place.commit }
     if (place?.kind === 'worktree') {
       // An armed place keeps its name: the default one was named for the
       // first message when that send armed it, and renaming it on a retry
@@ -7057,7 +7077,13 @@ export class AppStore {
   }
 
   setBrowserDevice(paneId: PaneId, tabId: string, device: BrowserDevice): void {
-    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { device })))
+    this.#patchBrowser(paneId, (view) => claimBrowser(patchBrowserTab(view, tabId, { device, pageSize: undefined })))
+  }
+
+  setBrowserPageSize(paneId: PaneId, tabId: string, size: BrowserPageSize | null): void {
+    this.#patchBrowser(paneId, (view) => view.driven === tabId
+      ? patchBrowserTab(view, tabId, { pageSize: size ?? undefined })
+      : view)
   }
 
   /**
@@ -10915,8 +10941,9 @@ export class AppStore {
    */
   async refreshTasks(key = this.#snapshot.activeSessionKey): Promise<'loaded' | 'unsupported' | 'failed'> {
     if (!key) return 'unsupported'
-    const runtime = this.#snapshot.runtimes.find((entry) => entry.id === address(key).runtime)
-    if (!runtime?.capabilities.backgroundTasks) return 'unsupported'
+    const owner = address(key).runtime
+    const runtime = this.#snapshot.runtimes.find(entry => entry.id === owner)
+    if (runtime ? !runtime.capabilities.backgroundTasks : this.#runtimeAbsent(owner)) return 'unsupported'
     try {
       // As with seat metadata, do not interrupt an already-running restore or
       // start one just to read the task list.
@@ -12919,8 +12946,8 @@ export class AppStore {
    * agent's own.
    */
   #completedModels: Record<string, readonly string[]> = {}
-  #noteModelOutcome(runtime: RuntimeId, session: Session, turn: { readonly status: TurnStatus; readonly error?: { readonly code?: string } | null }): void {
-    const model = sessionModel(session)
+  #noteModelOutcome(runtime: RuntimeId, session: Session, turn: Pick<Turn, 'status' | 'error' | 'model'>): void {
+    const model = turn.model ?? sessionModel(session)
     if (!model) return
     const done = this.#completedModels[runtime] ?? []
     if (turn.status === 'completed') {

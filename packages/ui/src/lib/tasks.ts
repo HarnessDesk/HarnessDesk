@@ -67,6 +67,7 @@ export const taskStateWord = (task: BackgroundTask): string => {
  * rule is written against it, so a shell is a shell.
  */
 export const taskKindWord = (task: BackgroundTask): string => {
+  if (task.server) return 'Server'
   switch (task.kind) {
     case 'command':
       return 'Shell'
@@ -135,7 +136,7 @@ export const taskTooltip = (task: BackgroundTask): string =>
  */
 export const attentionTitle = (tasks: readonly BackgroundTask[]): string =>
   tasks
-    .filter((task) => task.state === 'failed' || task.state === 'stopped')
+    .filter((task) => task.state === 'failed' || (task.state === 'stopped' && !task.server))
     .map((task) => {
       const how = task.state === 'stopped' ? 'stopped'
         : typeof task.exitCode === 'number' ? `failed, exit ${task.exitCode}` : 'failed'

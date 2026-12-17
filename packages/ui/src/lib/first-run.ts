@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
-import type { AppSnapshot } from '../state/snapshot'
+import { draftIdOf, type AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { isBlocking, readinessOfRuntime } from './readiness'
 
@@ -14,10 +14,9 @@ export interface InstalledOffer {
 }
 
 interface Scan {
-  registrations: readonly string[]
-  readonly added: Set<string>
   templates?: Promise<readonly AgentTemplateInfo[] | null>
   registry?: Promise<readonly AcpRegistryAgentInfo[] | null>
+  readonly added: Set<string>
 }
 
 /** The answer, or null when the host errs or misses the deadline. */
@@ -31,20 +30,22 @@ const within = <T,>(ask: () => Promise<T>): Promise<T | null> =>
   })
 
 /**
- * One background scan per window store, including StrictMode and pane
- * remounts. Removal invalidates it so the host can detect the install again.
- * A timeout or an unreadable registry
+ * One background scan per window store until an agent is removed, shared
+ * across StrictMode and pane remounts. Only a real answer is kept: a timeout or an unreadable registry
  * leaves the slot empty, so the next draft asks again instead of staying
  * blind until the window reloads.
  */
 const scans = new WeakMap<AppStore, Scan>()
-const scan = (store: AppStore, ids: readonly string[]) => {
+
+/** A removal invalidates both the catalogue's registered flags and earlier Add results. */
+export const invalidateInstalledAgents = (store: AppStore): void => { scans.delete(store) }
+
+const scan = (store: AppStore) => {
   let entry = scans.get(store)
-  if (!entry || entry.registrations.some(id => !ids.includes(id))) {
-    entry = { registrations: ids, added: new Set() }
+  if (!entry) {
+    entry = { added: new Set() }
     scans.set(store, entry)
   }
-  entry.registrations = ids
   const held = entry
   if (!held.templates) {
     const asked = within(() => store.agentCatalog())
@@ -88,18 +89,20 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const [checking, setChecking] = useState<RuntimeId | null>(null)
   const pending = useRef(false)
   const mounted = useRef(false)
+  // Rescan when the roster changes, not whenever a new array carries the same agents.
+  const runtimeIds = runtimes.map(runtime => runtime.id).join('\n')
   useEffect(() => {
     mounted.current = true
     let cancelled = false
-    const entry = scan(store, runtimes.map(runtime => runtime.id))
+    const entry = scan(store)
     void entry.templates.then(loaded => {
-      if (!cancelled && loaded) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+      if (!cancelled) setTemplates((Array.isArray(loaded) ? loaded : []).filter(template => !entry.added.has(template.key)))
     })
     void entry.registry.then(loaded => {
-      if (!cancelled && loaded) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
+      if (!cancelled) setRegistry((Array.isArray(loaded) ? loaded : []).filter(agent => !entry.added.has(agent.id)))
     })
     return () => { cancelled = true; mounted.current = false }
-  }, [store, runtimes])
+  }, [store, runtimeIds])
 
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key || template.catalogAliases?.includes(runtime.id)))
@@ -114,13 +117,17 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   ]
 
   /** Adds the offer and answers the runtime it became, or null when nothing was added. */
-  const add = async (key: string): Promise<RuntimeId | null> => {
+  const add = async (key: string, { selectForDraft = false } = {}): Promise<RuntimeId | null> => {
     if (pending.current) return null
+    const subject = selectForDraft ? store.workSubject() : null
+    const draft = subject ? draftIdOf(store.getSnapshot()) : null
+    const stillHere = (): boolean => draft !== null && mounted.current &&
+      store.workSubject() === subject && draftIdOf(store.getSnapshot()) === draft
     pending.current = true
     setBusy(key)
     try {
-      const source = offers.find(offer => offer.key === key)?.source
-      const added = await store.addAgent(source === 'registry' ? { registry: { id: key } } : { template: key })
+      const offer = offers.find(offer => offer.key === key)
+      const added = await store.addAgent(offer?.source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
         // The draft's runtime cannot run (out of its window, signed out, broken), or the desk had none at all:
         // the one just added is why the person pressed Add, so new drafts run on it (#2333). Not saved, like any
@@ -128,18 +135,29 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         const snapshot = store.getSnapshot()
         const current = snapshot.runtimes.find(runtime => runtime.id === snapshot.activeRuntime)
         const hadNone = !snapshot.runtimes.some(runtime => runtime.id !== added)
-        if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) void store.selectRuntime(added, { remember: false })
+        if (selectForDraft) {
+          if (stillHere()) {
+            void store.selectRuntime(added, { thisChat: true }).then(() => {
+              const now = store.getSnapshot()
+              if (stillHere() && now.activeRuntime === added && now.health?.state === 'idle') void store.loadDraftOptions()
+            })
+          }
+          if (offer) store.notice('info', `${offer.name} was added to HarnessDesk.`)
+        } else if (hadNone || (current && isBlocking(readinessOfRuntime(current, snapshot)))) {
+          void store.selectRuntime(added, { remember: false })
+        }
         // Asked now, not on the first send: a row that said "Not checked yet"
         // for as long as nobody sent anything read as an agent that was stuck.
         if (mounted.current) setChecking(added)
         void store.checkRuntime(added).finally(() => {
           if (mounted.current) setChecking(current => current === added ? null : current)
         })
-        const ids = [key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])]
-        for (const id of ids) scans.get(store)?.added.add(id)
+        const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
+        const scan = scans.get(store)
+        for (const id of ids) scan?.added.add(id)
         if (mounted.current) {
-          setTemplates(current => current.filter(template => !ids.includes(template.key)))
-          setRegistry(current => current.filter(agent => !ids.includes(agent.id)))
+          setTemplates(current => current.filter(template => !ids.has(template.key)))
+          setRegistry(current => current.filter(agent => !ids.has(agent.id)))
         }
       }
       return added
@@ -148,7 +166,10 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       if (mounted.current) setBusy(null)
     }
   }
-  return { offers, busy, checking, add }
+  // An agent can still be named when its program is no longer on this Mac.
+  const nameOf = (key: string) => templates.find(template => template.key === key)?.name
+    ?? registry.find(agent => agent.id === key)?.name
+  return { offers, busy, checking, add, nameOf }
 }
 
 /**

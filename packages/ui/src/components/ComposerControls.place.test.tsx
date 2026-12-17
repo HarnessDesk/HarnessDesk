@@ -22,9 +22,6 @@ import { destinationOf, visitDestination } from '../state/destinations'
  * made, not claim to exist.
  */
 
-// ComposerControls imports Dialog through the full design barrel.
-vi.mock('../design', async (importOriginal) => ({ ...(await importOriginal<typeof import('../design')>()), Dialog: () => null }))
-
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
@@ -98,6 +95,20 @@ it('defaults a project draft to its own worktree and makes Local an explicit cho
   expect(popup.querySelector('[data-menu-icon]')).toBeNull()
   expect(row('Local')?.getAttribute('aria-checked')).toBe('false')
   expect(row('New worktree')?.getAttribute('aria-checked')).toBe('true')
+})
+
+it.each(['', ' candidate '])('arms a read-only test from the checkout menu for "%s"', value => {
+  const store = rig()
+  open()
+  click(row('Test this commit…')!)
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  expect(input.placeholder).toBe('HEAD')
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  click([...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent === 'Test')!)
+  expect(store.startDraftIn).toHaveBeenCalledWith({ kind: 'test', root: MAIN.path, commit: value.trim() || 'HEAD' })
 })
 
 it('shows the selected project folder beside the folder icon', () => {

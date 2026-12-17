@@ -54,7 +54,8 @@ const laneContext = (supported: boolean) => {
     conversations: { project: (session: Session) => session },
     grants: { view: () => ({ grant: null, source: 'none', editable: true, pending: false, dims: {} }), carry: () => {}, hold: async () => {} },
     loadouts: { observe: () => {} },
-    runtimes: { resolve: () => runtime, ensureStarted },
+    briefs: { readOnly: () => false },
+    runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted },
     laneEnvironment: {
       forCheckout: (cwd: string) => environmentForCheckout(cwd, [lane]),
       forSession: async (owner: string, conversation: string) => laneEnvironmentFor(runtime, environmentForSession(owner, conversation, [lane], [seat])),
@@ -62,7 +63,7 @@ const laneContext = (supported: boolean) => {
     evidence: { seats: { latestKeptOf: () => null, latestOf: () => seat } },
     registry: { forReopen: () => undefined, get: () => ({ session: transcript }), opening: () => () => {}, upsert: (session: Session, live: AgentSession) => ({ session, live }) },
     sessionIndex: { refreshMissingFolder: async () => {}, reopen: () => {}, record: () => {} },
-    sessionWorktrees: { prepare: async () => ({}) },
+    sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
     sessions: {
       coordinatedResume: async (agent: AgentRuntime, session: typeof id, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>, complete: (live: AgentSession, authority: { current(): boolean }) => Promise<Session>) => {
         await ensureStarted()

@@ -1,29 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SimulatorState } from '@harnessdesk/protocol'
-import { ActionError, Banner, Button, Chip, FormStack, NativeSelect, Row, Rows, SectionHead } from '../design'
+import { ActionError, Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, NativeSelect, Row, Rows, SectionHead, Text } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 import { useStore } from '../state/context'
 
 const runtimeLabel = (runtime: string) => runtime.replace(/^iOS-([\d-]+)$/, (_, version: string) => `iOS ${version.replaceAll('-', '.')}`)
 
-/**
- * What happens to a request that names no device, as the host decides it
- * (`IosEngine.booted`): the default when one is chosen; without one, the
- * booted simulator if exactly one is, and otherwise the request is refused
- * until it names a device. The count varies, so the line says it.
- */
-export const defaultSimulatorWords = (chosen: boolean, booted: number): string => {
-  const lead = 'Used when an agent leaves the device unspecified.'
-  if (chosen) return lead
-  if (booted > 1) return `${lead} With no default and ${booted} simulators booted, such a request is refused until it names one.`
-  return `${lead} With no default, the one booted simulator is used; with none or several booted, the request is refused until it names one.`
-}
+export const defaultSimulatorWords = (chosen: boolean) => chosen
+  ? 'HarnessDesk uses this model and iOS version when creating a simulator. Automatic selection uses only simulators it created.'
+  : 'HarnessDesk automatically reserves only simulators it created.'
 
 export const SimulatorSettingsSection = () => {
   const store = useStore()
   const [state, setState] = useState<SimulatorState | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<SimulatorState['devices'][number] | null>(null)
   const running = useRef(false)
   const run = useCallback(async (label: string, action: () => Promise<void>) => {
     if (running.current) return
@@ -40,7 +32,6 @@ export const SimulatorSettingsSection = () => {
   const devices = state?.devices ?? []
   const defaultDevice = state?.defaultDevice ?? null
   const defaultMissing = defaultDevice !== null && !devices.some(device => device.udid === defaultDevice)
-  const booted = devices.filter(device => device.state === 'Booted').length
   const busy = pending !== null
   const chooseDefault = (udid: string | null) => void run('default', async () => {
     const saved = await store.setDefaultSimulator(udid)
@@ -65,7 +56,7 @@ export const SimulatorSettingsSection = () => {
     {state && (state.setup.available || defaultDevice) && <div>
       <SectionHead name="Devices" level="label" />
       <Rows>
-        <Row title="Default simulator" desc={defaultSimulatorWords(defaultDevice !== null, booted)} control={
+        <Row title="Default simulator" desc={defaultSimulatorWords(defaultDevice !== null && !defaultMissing)} control={
           <NativeSelect aria-label="Default simulator" value={defaultDevice ?? ''} disabled={busy || (!devices.length && !defaultDevice)}
             onChange={event => chooseDefault(event.target.value || null)}>
             <option value="">No default</option>
@@ -75,17 +66,33 @@ export const SimulatorSettingsSection = () => {
         />
       </Rows>
       {state.inventoryError && <ActionError>{sanitizeText(state.inventoryError)}</ActionError>}
-      {!devices.length && state.setup.available && !state.inventoryError && <Banner>Create an iOS simulator in Xcode › Window › Devices and Simulators, then refresh.</Banner>}
+      {!devices.length && state.setup.available && !state.inventoryError && <Banner>HarnessDesk creates a simulator when a conversation needs one.</Banner>}
     </div>}
     {devices.length > 0 && <Rows>
       {[...devices].sort((a, b) => Number(b.udid === defaultDevice) - Number(a.udid === defaultDevice)
         || Number(b.state === 'Booted') - Number(a.state === 'Booted')).map(device => (
         <Row key={device.udid} title={sanitizeText(device.name)} desc={sanitizeText(runtimeLabel(device.runtime))}
-          titleChip={<Chip tone={device.state === 'Booted' ? 'success' : 'neutral'}>{sanitizeText(device.state)}</Chip>}
-          control={device.state === 'Shutdown' ? <Button variant="outline" size="sm" disabled={busy}
-            aria-label={`Boot ${sanitizeText(device.name)}`} onClick={() => boot(device.udid)}>{pending === device.udid ? 'Booting…' : 'Boot'}</Button> : undefined} />
+          titleChip={<InlineParts>
+            <Chip tone={device.state === 'Booted' ? 'success' : 'neutral'}>{sanitizeText(device.state)}</Chip>
+            {device.held && <Chip tone="neutral">Reserved</Chip>}
+          </InlineParts>}
+          control={<InlineParts>
+            {device.state === 'Shutdown' && <Button variant="outline" size="sm" disabled={busy}
+              aria-label={`Boot ${sanitizeText(device.name)}`} onClick={() => boot(device.udid)}>{pending === device.udid ? 'Booting…' : 'Boot'}</Button>}
+            {device.managed && !device.held && <Button variant="outline" size="sm" disabled={busy}
+              aria-label={`Remove ${sanitizeText(device.name)}`} onClick={() => setRemoving(device)}>Remove</Button>}
+          </InlineParts>} />
       ))}
     </Rows>}
+    {removing && <ConfirmDialog title={`Remove ${sanitizeText(removing.name)}?`} confirmLabel="Remove simulator"
+      cancelLabel="Cancel" tone="destructive" focusCancel busy={busy} onCancel={() => setRemoving(null)}
+      onConfirm={() => void run('remove', async () => {
+        setRemoving(null)
+        await store.removeSimulator(removing.udid)
+        setState(await store.readSimulator())
+      })}>
+      <Text role="prose">This permanently deletes the simulator and all its app data.</Text>
+    </ConfirmDialog>}
     {error && <ActionError>{error}</ActionError>}
   </FormStack>
 }

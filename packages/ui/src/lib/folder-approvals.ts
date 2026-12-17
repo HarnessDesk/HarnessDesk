@@ -73,7 +73,7 @@ export const withDraftApprovals = (options: readonly ConfigOption[], value: Host
 export interface DraftStartState {
   readonly draftPlace:
     | { readonly kind: 'chats' }
-    | { readonly kind: 'worktree'; readonly root: string }
+    | { readonly kind: 'worktree' | 'test'; readonly root: string }
     | { readonly kind: 'existing'; readonly path: string }
     | null
   readonly draftHandoff: { readonly runtime: string; readonly sessionId: string; readonly cwd?: string | null } | null
@@ -91,7 +91,7 @@ export const draftStartFolder = (state: DraftStartState): string | null => {
   const place = state.draftPlace
   if (place?.kind === 'chats') return null
   if (place?.kind === 'existing') return place.path
-  if (place?.kind === 'worktree') return place.root
+  if (place?.kind === 'worktree' || place?.kind === 'test') return place.root
   return state.draftHandoff?.cwd || (state.workspace?.path ?? null)
 }
 

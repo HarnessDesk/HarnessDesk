@@ -12,8 +12,8 @@ the row that started it has scrolled off the top of the conversation.
 Background tasks appear in the **Background tasks** section of the
 conversation's details rail (**Toggle rail** in its toolbar), or beside the
 conversation when you type `/tasks`. The section's header carries the count —
-*1 running · 2 finished* — and turns it into a warning chip naming what failed
-or was stopped; it starts open while anything runs or needs a look. There is one card per
+*1 running · 2 finished* — and highlights failures and unexpected stops.
+It starts open while anything runs or needs a look. There is one card per
 task: the sentence the agent named it with, the kind and state in words, a
 clock, a stop button while it runs, and then the
 command under a prompt mark (`$`) and **what it printed**, scrollable, staying
@@ -25,6 +25,15 @@ the goal. A strip has room for a label, a clock and a stop button, and none for
 the one thing a person opens the registry for: the output. A panel has room for
 the command and its output, and keeps them available after the turn — see
 "Why a panel" below.
+
+Named development servers also appear here, including when the agent keeps
+no task list of its own. The host combines its server cards with each update
+from the runtime. While a server runs, its ready address appears below its
+name even after the ready line has scrolled out of the log. Select the
+address to open that conversation’s Browser pane. Hover over the name for
+the command. **Stop** targets the conversation that started the server.
+A requested stop counts as finished and shows a quiet stop icon. It never
+adds a warning or a sidebar failure mark.
 
 A runtime declares this concept with `capabilities.backgroundTasks`. Codex and
 Claude Code have it and implement it completely differently; most of the rest
@@ -47,7 +56,7 @@ outcomes here.
 | Press Stop on a task that already ended | An info notice says *"That task had already finished."* and the list refreshes — no error ✓ |
 | Press **Clear** | Finished cards are removed. **Running work keeps running** ✓ |
 | Reload the window | Running work is restored from the host's sync state ✓ |
-| Use an agent without the concept | The rail draws no Background tasks section at all — never an empty list or "0 running" |
+| Use an agent without the concept and no named servers | The rail draws no Background tasks section at all — never an empty list or "0 running" |
 
 ✓ marks what has been driven end to end against the real binaries, or against
 the repository's fake Claude Code playing the observed wire shapes.
@@ -58,10 +67,9 @@ The panel holds one card per task, ordered with running tasks first and finished
 tasks newest first.
 
 Each card carries:
-- **A status mark**: an animated turning spinner while the task runs, a muted
-  check mark when completed, and an amber alert mark if it was stopped or
-  failed. Amber, not red: a task that failed or was stopped is news, not an
-  error in the application.
+- **A status mark** shows a spinner while the task runs and a muted check
+  when it completes. A named server stopped on request has a muted stop
+  icon. Failures and other stopped tasks have an amber alert mark.
 - **A label and metadata**: the description the agent gave the task, followed
   by the kind as a noun (*Shell*, *Agent*, or *Task*), the state (*Running*,
   *Completed*, *Failed*, or *Stopped*), and elapsed run time.
@@ -81,7 +89,7 @@ Each card carries:
 
 The section's header displays the summary count (such as
 *1 running · 2 finished*, or a warning chip such as *1 failed · 1 running*
-when something failed or was stopped) and a **Clear** button. **Clear** appears only when
+when a task needs attention) and a **Clear** button. **Clear** appears only when
 finished work exists. Clicking it removes completed, failed, and stopped cards;
 running work is never cleared or stopped by it.
 

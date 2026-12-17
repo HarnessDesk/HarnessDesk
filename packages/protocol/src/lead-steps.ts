@@ -27,6 +27,8 @@ const LEAD_STEP_WORDS: Readonly<Record<string, string>> = {
   'lead/chat/stop': 'Stopping a chat',
   'lead/context/use': 'Checking its context',
   'goal/list': 'Finding Teams',
+  'finding/run': 'Reading findings',
+  'finding/play': 'Judging a play report',
   'goal/read': 'Reading a Team',
   'flow/catalog': 'Finding workflows',
   'flow/source': 'Reading a workflow',

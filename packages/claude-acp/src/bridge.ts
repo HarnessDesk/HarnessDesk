@@ -29,7 +29,7 @@ import {
 import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
 import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions } from '@anthropic-ai/claude-agent-sdk'
 import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable, v1AgentApp } from '@agentclientprotocol/claude-agent-acp'
-import { parseGitCommand, gitCommandDirectories, gitAliasResolver, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
+import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
 
 import { sessionFiles, sourceOf, trash } from './store.js'
 import { DELEGATION_CAPABILITY, DELEGATION_LIST, DELEGATION_NOTIFICATION } from './delegation-wire.js'
@@ -359,6 +359,7 @@ export const optionsIn = (meta: Meta): Record<string, string> => {
     if ((options as Record<string, unknown>)['ceiling'] === 'read') result['ceiling'] = 'read'
   }
   if (typeof harnessdesk === 'object' && harnessdesk !== null && (harnessdesk as Record<string, unknown>)['ceiling'] === 'read') result['ceiling'] = 'read'
+  if (result['ceiling'] === 'read' && (harnessdesk as Record<string, unknown>)['testCheckout'] === true) result['testCheckout'] = 'yes'
   return result
 }
 export const readCeilingAllowsMode = (ceiling: string | undefined, mode: string): boolean =>
@@ -631,7 +632,7 @@ export const withOptions = (meta: Meta, values: Record<string, string>, abort: A
     const preToolUse = (hooks['PreToolUse'] as unknown[] | undefined) ?? []
     options['hooks'] = {
       ...hooks,
-      PreToolUse: [...preToolUse, { hooks: [readCeilingHook] }],
+      PreToolUse: [...preToolUse, { hooks: [values['testCheckout'] === 'yes' ? testCheckoutHook : readCeilingHook] }],
     }
   }
   const writeRoots = writeRootsApplied(meta, cwd)
@@ -795,6 +796,14 @@ export const readCeilingHook = async (input: { readonly tool_name: string; reado
   }
   return {}
 }
+// Leave app runs to ordinary approval. In particular, never mark an arbitrary
+// shell command as a read that the adapter can approve automatically.
+const testCheckoutHook = async (input: Parameters<typeof readCeilingHook>[0]) => {
+  const name = /^mcp__harnessdesk__(.+)$/.exec(input.tool_name)?.[1]
+  if (input.tool_name === 'Bash' || (name && Object.keys(DESK_TOOL_CEILINGS).some(id => testRunTool(id, name)))) return {}
+  return readCeilingHook(input)
+}
+
 export const commandsFor = (values: Record<string, string>, spawned: Record<string, string>): readonly string[] => {
   const commands: string[] = []
   for (const id of [EFFORT_OPTION_ID, AUTOCOMPACT_OPTION_ID]) {

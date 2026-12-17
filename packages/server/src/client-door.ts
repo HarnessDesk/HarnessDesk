@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { connect as connectSocket } from 'node:net'
 import { join } from 'node:path'
 import {
-  CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
+  CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLI_ONLY_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
   wireCodeOf, wireDataOf, wireError,
   type ClientTier, type ClientTopic, type ClientMethodName, type FlowExecutionSummary, type GoalView, type HostParams,
   type HostToClient, type WireNotification,
@@ -327,6 +327,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               inScope(notification, await scopeViews(options.host, subscription.scope), subscription.scope)) send(notification)
         })
       })
+      const lifetime = new AbortController()
       ws.on('message', raw => enqueue(async () => {
         let value: unknown
         let envelope: ReturnType<typeof parseClientEnvelope>
@@ -346,6 +347,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         tier = clientTierFor(method, params)
         const refused = clientRefusal(method, hello, effectiveTiers(), params, policy !== undefined)
         if (refused) { refuse(id, method, refused, `Client request refused: ${refused}.`); return }
+        if (Object.hasOwn(CLI_ONLY_METHODS, method) && (surface === 'mcp' || policy)) {
+          refuse(id, method, 'notOnClientSurface', 'Single-agent briefs are available from the command line only.'); return
+        }
         let parsed
         try { parsed = parseClientMessage(value) }
         catch (error) { refuse(id, method, 'badRequest', String(error)); return }
@@ -377,7 +381,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             greeted.add(ws)
             send({ id, ok: true, result: { protocolVersion: CLIENT_PROTOCOL, hostVersion: options.hostVersion,
               desk: { home, pid: process.pid, startedAt }, tiers: effectiveTiers(),
-              methods: Object.keys(CLIENT_METHODS).filter(method => policy || !Object.hasOwn(PRIVATE_CLIENT_METHODS, method)), runtimes } })
+              methods: Object.keys(CLIENT_METHODS).filter(method =>
+                (policy || !Object.hasOwn(PRIVATE_CLIENT_METHODS, method)) &&
+                (!(policy || surface === 'mcp') || !Object.hasOwn(CLI_ONLY_METHODS, method))), runtimes } })
             audit({ kind: 'client/connected', client: identity, statedPid, method, tier: 'read', outcome: 'ok' })
           } catch (error) {
             const code = wireCodeOf(error) ?? 'methodFailed'
@@ -478,7 +484,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               ? await options.host.clientIntent(parsed.params as HostParams<'team/intent'>, identity, surface)
               : parsed.method === 'flow/preview' && policy?.preview
               ? await policy.preview(parsed.params as HostParams<'flow/preview'>)
-              : await options.host.call(parsed.method, parsed.params as never)
+              : await options.host.call(parsed.method, parsed.params as never, lifetime.signal)
             send({ id, ok: true, result })
           }
           audit({ kind: 'client/call', client: identity, statedPid, method, tier: tier!, outcome: 'ok' })
@@ -492,7 +498,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         }
       }))
       ws.on('close', () => {
-        detach(); greeted.delete(ws)
+        lifetime.abort(); detach(); greeted.delete(ws)
         audit({ kind: 'client/closed', client: identity, statedPid })
       })
       ws.on('error', error => logger.warn('client socket error', { error: String(error) }))

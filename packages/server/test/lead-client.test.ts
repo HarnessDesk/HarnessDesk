@@ -135,6 +135,15 @@ test('spoofed hello identity, pid, tiers and project never widen Lead authority 
   assert.ok(audit.some(entry => entry.kind === 'client/connected' && entry.client === 'lead' && entry.statedPid === null))
 })
 
+test('Lead play decisions are limited to an owned run and its exact Team', async t => {
+  const { peer, owned, unrelated } = await rig(t)
+  await peer.hello()
+  const decide = (run: string, goal: string) => peer.call('finding/play', { run, goal, finding: 'finding-1', state: 'real' })
+  assert.equal((await decide(unrelated.id, unrelated.goal)).error.code, 'leadScope')
+  assert.equal((await decide(owned.id, unrelated.goal)).error.code, 'leadScope')
+  assert.match((await decide(owned.id, owned.goal)).error.message, /current play report/)
+})
+
 test('a Lead run grant cannot stop an unrelated execution', async t => {
   const { h, peer, unrelated } = await rig(t)
   await peer.hello()

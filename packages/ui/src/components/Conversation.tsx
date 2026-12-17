@@ -6,7 +6,7 @@ import { editorConversation, QuoteReply } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
-import { RUNTIME_NOT_ADDED, sessionUnavailable } from '../lib/session-unavailable'
+import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
 import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session, type SessionKey, type UserMessageItem } from '@harnessdesk/protocol'
@@ -26,13 +26,14 @@ import {
 import { findPane } from '../state/layout'
 import { draftIdOf, type FirstSend } from '../state/snapshot'
 import { shownView, sidebarPlacement } from '../state/workbench'
-import { summonable, useShell } from '../panels/views'
+import { summonable } from '../panels/views'
 import { toolOf } from '../state/frame-tools'
 import { useTopBarMore, useWorkDetails } from '../panels/top-bar'
 import { WorkTools } from '../panels/WorkTools'
 import { ConversationDetails } from '../panels/work-details'
 import { handOverToComposer } from '../lib/compose'
 import { dismissOverlays } from '../lib/overlays'
+import { ConversationFindings } from './PlayFindings'
 import { Composer } from './Composer'
 import { chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { Approvals } from './Approvals'
@@ -170,6 +171,33 @@ const FirstMessageStarting = ({ text, attached = [] }: FirstSend) => (
   </Page>
 )
 
+const RemovedAgentNotice = ({ session, linked, onOpenRuntimes }: {
+  session: Session
+  linked: boolean
+  onOpenRuntimes: () => void
+}) => {
+  const store = useStore()
+  const { runtimes } = useSnapshot()
+  const installed = useInstalledAgents(store, runtimes)
+  const offer = installed.offers.find(entry => entry.key === session.runtime)
+  const subject = offer?.name ?? installed.nameOf(session.runtime) ?? (linked ? 'The current agent' : 'This agent')
+  const addBack = async () => {
+    if (!offer) return
+    const runtime = await installed.add(offer.key)
+    // Registration may finish after the person has moved to a different pane.
+    if (runtime === session.runtime) await store.openSession(session.id, { runtime, reveal: false })
+  }
+  return (
+    <Banner actions={offer ? (
+      <Button size="sm" disabled={installed.busy !== null} onClick={() => void addBack()}>
+        {installed.busy ? 'Adding…' : `Add ${offer.name} back`}
+      </Button>
+    ) : <Button size="sm" onClick={onOpenRuntimes}>Settings › Runtimes</Button>}>
+      {subject} was removed from HarnessDesk. Add it back to continue this conversation.
+    </Banner>
+  )
+}
+
 const ConversationEmpty = ({
   height,
   onSignIn,
@@ -218,7 +246,7 @@ const ConversationEmpty = ({
           <Button key={template.key} type="button" variant="secondary" size="sm"
             aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
             title={addInstalledTitle(template.name)}
-            onClick={() => void installed.add(template.key)}>
+            onClick={() => void installed.add(template.key, { selectForDraft: !session })}>
             <PlusIcon size={13} />{installed.busy === template.key ? `Adding ${template.name}…` : template.name}
           </Button>
         ))}
@@ -229,7 +257,7 @@ const ConversationEmpty = ({
   if (session && unavailableSessionMessage) {
     return (
       <ConversationEmptyState height={height}>
-        <EmptyBody><UnavailableRuntime message={unavailableSessionMessage} /></EmptyBody>
+        <EmptyBody>{unavailableSessionMessage}</EmptyBody>
       </ConversationEmptyState>
     )
   }
@@ -360,11 +388,6 @@ const ConversationEmpty = ({
       )}
     </ConversationEmptyState>
   )
-}
-
-const UnavailableRuntime = ({ message }: { message: string }) => {
-  const { openAddRuntime, openRuntimes } = useShell()
-  return <>{message}{message === RUNTIME_NOT_ADDED && <> <Button variant="link" size="inline-link" onClick={openAddRuntime ?? openRuntimes}>Add a runtime</Button></>}</>
 }
 
 /**
@@ -512,11 +535,14 @@ export const Conversation = ({
     const listed = sessionKey(row.runtime, row.id)
     return listed === key || activeSegmentKey(snapshot.conversationLineages, listed) === key
   }
-  const indexed = awaitingSession ? snapshot.history.find(matchesSelection) ?? snapshot.historyIdentity.find(matchesSelection) : undefined
+  const indexed = key ? snapshot.history.find(matchesSelection) ?? snapshot.historyIdentity.find(matchesSelection) : undefined
+  const held = indexed?.simulator
   const pendingTitle = awaitingSession ? sanitizeText(sessionLabel(indexed?.title, indexed?.preview, 'Conversation')) : undefined
   const lineage = activeLineage(key ? snapshot.conversationLineages?.get(key) : undefined, session)
   const pane = usePane()
   const scroll = useRef<HTMLDivElement>(null)
+  const openModel = useRef<(() => void) | null>(null)
+  const chooseModel = useCallback(() => openModel.current?.(), [])
   const readingBeforeFile = useRef<{
     key: SessionKey
     top: number
@@ -569,7 +595,12 @@ export const Conversation = ({
   const [creatingBranchRoot, setCreatingBranchRoot] = useState<string | null>(null)
   const loading = key ? loadingSessions.has(key) : false
   const sessionRuntime = session ? runtimes.find((entry) => entry.id === session.runtime) : undefined
-  const unavailableSessionMessage = sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session)
+  const unavailableSessionMessage = sessionUnavailable(snapshot, session)
+  // Removed, or present but unable to run: either way the composer cannot send.
+  const sessionCannotRun = Boolean(unavailableSessionMessage)
+  const removed = session && !sessionRuntime
+    ? <RemovedAgentNotice session={session} linked={Boolean(lineage)} onOpenRuntimes={onOpenRuntimes} />
+    : null
   // A directory recreated at the same path has its own availability.
   const folderRow = session && sessionFolderRecord(snapshot, session)
   const folderGone = folderRow && missingSessionFolder(folderRow, snapshot)
@@ -579,7 +610,7 @@ export const Conversation = ({
   const emptyHeight = !hasRealTurn && items.length > 0 ? 'content' : 'pane'
   const emptyState = session && unavailableSessionMessage && items.length === 0 ? (
     <ConversationEmptyState height={emptyHeight}>
-      <EmptyBody><UnavailableRuntime message={unavailableSessionMessage} /></EmptyBody>
+      {removed ?? <EmptyBody>{unavailableSessionMessage}</EmptyBody>}
     </ConversationEmptyState>
   ) : session && session.itemsLoaded && session.updatedAt > session.createdAt ? (
     <ConversationEmptyState height={emptyHeight}>
@@ -751,6 +782,9 @@ export const Conversation = ({
   const jumpShown = !pinned && (items.length > 0 || !!lineage)
   const jump = <Button type="button" variant="floating" size="sm" onClick={jumpToBottom}>Jump to latest</Button>
   const docked = workbench.navigation.current.kind === 'work'
+  const model = session?.options?.find(option => option.category === 'model')
+  const canChooseModel = composer && docked && !folderGone && !session?.continueFromCopy && !sessionCannotRun &&
+    model?.type === 'select' && !model.disabled
 
   // ⌘F: the find bar for the conversation the keyboard is in. `release` stops
   // the transcript following its end, which would otherwise carry the reader
@@ -795,11 +829,19 @@ export const Conversation = ({
   useConversationTopBar(pane?.paneId ?? '', {
     compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} />{!awaitingSession && <WorkTools menu close={close} draft={!key} />}</> },
     place: filePlace ? sanitizeText(filePlace) : pendingTitle ?? <HeaderTitle session={session} />,
+    titleAside: (held || session?.testCommit) && <>
+      {session?.testCommit && <Chip tone="neutral" title={`${session.testCommit.hash} · ${sanitizeText(session.testCommit.subject)}`}>
+        Testing {session.testCommit.hash.slice(0, 8)}
+      </Chip>}
+      {held && <Chip tone="neutral" title={`Reserved simulator · ${held.managed ? 'Created by HarnessDesk' : 'Requires an explicit device ID'} · ${sanitizeText(held.name)} · ${held.udid}`}>
+        {sanitizeText(held.name)}{held.count > 1 ? ` +${held.count - 1}` : ''}
+      </Chip>}
+    </>,
     parent: filePlace ? { label: titleOf(session), run: () => store.setWindowMode('conversation') } : undefined,
     state: session ? <Dot tone={STATUS_PILL_TONE[status]} pulse={status === 'running'} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} /> : undefined,
     placeMenu: session ? close => <>
       <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { renameOffered.current = session.title?.trim() || session.preview?.trim() || ''; setRename(renameOffered.current); setRenameError(null); setRenaming(true); close() }} />
-      <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
+      <MenuItem icon={<ForkIcon />} label="Fork" title={sessionRuntime && !sessionRuntime.capabilities.fork ? 'This agent cannot branch a conversation, so Fork starts a new one that carries the full transcript.' : undefined} disabled={session.testCommit ? 'Start a new conversation to work outside this read-only test.' : isRecordConversation(goals.values(), key) ? RECORD_REASON : sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session) ?? false} onSelect={() => { void store.forkSession(key); close() }} />
       <MenuItem icon={<ArchiveIcon />} label="Archive" title="Hide it from the sidebar; restore it from Archive" disabled={lineage ? 'Linked sessions are kept together.' : false} onSelect={() => { void store.archiveSession(session.id, session.runtime, titleOf(session)); close() }} />
     </> : undefined,
     tools: awaitingSession ? undefined : <>{session && <PromptOutline turns={session.turns} onJump={jumpToPrompt} />}<WorkTools draft={!key} /></>,
@@ -855,10 +897,10 @@ export const Conversation = ({
             data-following-end={pinned ? '' : undefined}
           >
             {session.worktreeWarning && <ReadingMeasure><Banner tone="neutral" compact>{session.worktreeWarning}</Banner></ReadingMeasure>}
-            {!hasRealTurn && !lineage && emptyState}
+            {!hasRealTurn && !lineage && !removed && emptyState}
             <div ref={transcriptContent} data-transcript-content><Page key={key} width="reading" gutter="none">
             {lineage && <ConversationHistory lineage={lineage} destination={find.destination} onRevealEarlier={() => setPinned(false)} />}
-            {session.deskCopy && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
+            {session.deskCopy && !removed && <ReadingMeasure><Text as="div" role="prose" ink="secondary">HarnessDesk’s copy — {runtimes.find(entry => entry.id === session.runtime)?.presentation.name ?? 'The runtime'}’s own record is unavailable.</Text></ReadingMeasure>}
             {session.historyPending && <ReadingMeasure><Text as="div" role="prose" ink="secondary">Recent activity is still being saved.</Text></ReadingMeasure>}
             {session.turns.map((turn, turnIndex) => {
               // The prompt, the work folded under how long it took, the
@@ -898,6 +940,7 @@ export const Conversation = ({
                     <TurnTail
                       turn={turn}
                       session={session}
+                      onChooseModel={canChooseModel ? chooseModel : undefined}
                       answer={view.answer
                         .map((item) => (item.type === 'assistantMessage' ? item.text : ''))
                         .join('\n\n')}
@@ -909,6 +952,7 @@ export const Conversation = ({
                 </div>
               )
             })}
+            <ConversationFindings key={key} session={session} />
             </Page></div>
             {pane && key && keyboardHere !== false && <QuoteReply transcript={scroll} paneId={pane.paneId} sessionKey={key} />}
           </ConversationThread>
@@ -959,10 +1003,12 @@ export const Conversation = ({
             left sitting there to be typed into and refused. */}
         {!composer ? null : folderGone && folderRow ? (
           <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />} />
+        ) : removed ? (
+          (items.length > 0 || lineage) && <ConversationComposerFrame replacement={removed} />
         ) : session?.continueFromCopy && key ? (
           <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
-        ) : unavailableSessionMessage ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary"><UnavailableRuntime message={unavailableSessionMessage} /></Text>} />) : (
-          <Composer onChooseProject={onChooseProject} />
+        ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
+          <Composer onChooseProject={onChooseProject} openModelRef={openModel} />
         )}
       </ConversationDock>}
       </>}

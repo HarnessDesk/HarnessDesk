@@ -1,9 +1,9 @@
-import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/protocol'
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
-import { Button, Chip, ComposerTrack, Dialog, IssueMark, Row, RowChoice, Text, TextMark } from '../design'
+import { Button, Chip, ComposerTrack, Dialog, Field, Input, IssueMark, Row, RowChoice, Text, TextMark } from '../design'
 import { Badge } from '../design'
 import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
@@ -564,11 +564,13 @@ const ChoiceRows = ({
   option,
   choices = option.choices,
   marked,
+  refused,
 }: {
   option: SelectOption
   choices?: readonly OptionChoice[]
   /** The values the agent marks as its default row, chipped "Default". */
   marked?: ReadonlySet<string>
+  refused?: ReadonlySet<string>
 }) => {
   const store = useStore()
   const key = useSessionKey()
@@ -590,7 +592,7 @@ const ChoiceRows = ({
               icon={choiceIcon(option, choice, agent)}
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
-              {...(marked?.has(choice.value) ? { badge: 'Default' } : {})}
+              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default' : undefined}
               /* What a choice means is the hover's to say: a menu is a list of names. A
                  permission level is the exception (blind test round 18): "Auto" or "Accept
                  edits" cannot say what the agent then does without asking, a consequence the
@@ -826,12 +828,21 @@ const FOLD_FROM = FEATURED_MODELS + 2
  * Every row is declared by the runtime: a model list with no effort makes a
  * menu with no effort row, not a greyed one. Nothing here names a vendor.
  */
-export const ModelControl = () => {
+export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> } = {}) => {
   const store = useStore()
   const key = useSessionKey()
   const snapshot = useSnapshot()
   const { ref, folded, tight, fitted } = useNarrowToolbar('model')
   const session = useActiveSession()
+  const refused = useMemo(() => {
+    const refused = new Set<string>()
+    for (const turn of session?.turns ?? []) {
+      if (!turn.model) continue
+      if (turn.status === 'failed' && turn.error?.code === 'modelUnavailable') refused.add(turn.model)
+      if (turn.status === 'completed') refused.delete(turn.model)
+    }
+    return refused
+  }, [session?.turns])
   const agent = brandForRuntime(useRuntime())
   const all = useComposerOptions()
   const { ask, dialog } = useOptionConfirm()
@@ -1013,6 +1024,7 @@ export const ModelControl = () => {
             stay where they were when that place widens or narrows: when a
             new conversation starts, or the agent names its model. */}
         <OptionPopover
+          openRef={openRef}
           fullWidth={folded || tight}
           tightTrigger={tight}
           aria-label={[name, unavailable && 'Unavailable', levelWorthNaming(effort) && effort, ...lanes, ...statuses].filter(Boolean).join(' ')}
@@ -1052,7 +1064,7 @@ export const ModelControl = () => {
                   <UnavailableChoice option={model} />
                   {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
                   {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={featured} marked={defaults} />
+                  <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
                 </>
               ) : (
                 <OptionRows option={model} />
@@ -1136,7 +1148,7 @@ export const ModelControl = () => {
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
-                  <ChoiceRows option={model} choices={rest} marked={defaults} />
+                  <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
                 </Submenu>
               )}
 
@@ -1856,6 +1868,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
      worktree… do through their own dialogs, so Enter sends rather than
      reopening this menu from its trigger. Escape and a click outside still
      leave focus on the trigger. */
+  const [testRef, setTestRef] = useState<string | null>(null)
   const placeTrigger = useRef<HTMLButtonElement | null>(null)
   const placePicked = useRef(false)
   const pickPlace = (next: Parameters<typeof store.startDraftIn>[0]): void => {
@@ -1910,6 +1923,11 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const folder = workspace.path.split('/').filter(Boolean).at(-1) ?? workspace.path
   const branch = workspace.git?.branch ?? null
   const linked = workspace.repo?.worktree === true
+  const testing = place?.kind === 'test' ? place : null
+  const chooseTest = () => {
+    store.startDraftIn({ kind: 'test', root: workspace.path, commit: testRef?.trim() || 'HEAD' })
+    setTestRef(null)
+  }
   const armed = place?.kind === 'worktree' ? place : null
   const chosen = place?.kind === 'existing' ? place : null
   const armedBranch = armed ? worktreeBranch(armed.name) : null
@@ -1986,7 +2004,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const chosenMain = chosen !== null && main !== null && chosen.path === main.path
   const chosenHere = chosen?.path === workspace.path
 
-  const title = carried
+  const title = testing ? `Starts in a read-only checkout of ${testing.commit}, resolved when you send` : carried
     ? `Starts in ${carried}`
     : checking
     ? 'Starts in a new worktree if Git confirms a committed repository; checking Git'
@@ -2018,7 +2036,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // never be caught disagreeing (#301).
   const leaf = (name: string | null, fallback: string): string =>
     name?.split('/').filter(Boolean).at(-1) ?? fallback
-  const word = carried
+  const word = testing ? `Test ${testing.commit}` : carried
     ? carried.split('/').filter(Boolean).at(-1) ?? carried
     : checking
     ? 'Checking Git…'
@@ -2039,7 +2057,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   // of it (blind test round 21, G2). Said on hover, chip and row alike, so
   // the composer gains no line (AGENTS.md rule 9).
   const hover = word === 'Local' ? `${title} — ${LOCAL_MEANS}` : title
-  const tagged = !automatic && !armed && !chosenMain && (!carried || carried === workspace.path) && (chosenHere ? linked : chosen !== null || linked)
+  const tagged = !testing && !automatic && !armed && !chosenMain && (!carried || carried === workspace.path) && (chosenHere ? linked : chosen !== null || linked)
 
   return (
     <ComposerTrack name="work-in" contentSized shrinkable>
@@ -2048,7 +2066,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
         {/* Outside managed chats, missing repository facts are unread; explicit null with no Git facts hides this control. */}
         {!isChatFolder(workspace.path, snapshot.chatsFolderRoots) && (workspace.repo !== null || workspace.git) && <Popover
           fullWidth={!onChooseProject}
-          triggerVariant={onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? { variant: 'ghost', size: 'xs' } : undefined}
+          triggerVariant={onChooseProject && !testing && !carried && !checking && !automatic && !armed && !chosen ? { variant: 'ghost', size: 'xs' } : undefined}
           title={hover}
           drop="up"
           align="left"
@@ -2057,18 +2075,18 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
           returnFocusTo={composerText}
           label={
             <>
-            {armed || automatic ? (
+            {testing || armed || automatic ? (
               <TextMark role="row" tone="brand"><NewWorktreeIcon size={12} /></TextMark>
             ) : tagged ? (
               <BranchIcon size={13} />
             ) : (
               <LocalIcon size={13} />
             )}
-            {onChooseProject && !carried && !checking && !automatic && !armed && !chosen ? null : armed || automatic
+            {onChooseProject && !testing && !carried && !checking && !automatic && !armed && !chosen ? null : testing || armed || automatic
               ? <Text role="row" tone="brand" truncate data-composer-yields={onChooseProject ? true : undefined} className={sheet.word}>{word}</Text>
               : <Text role="row" truncate data-composer-yields title={word === 'Local' ? hover : workspace.path} className={sheet.word}>{word}</Text>}
             {tagged && <Badge variant="secondary">worktree</Badge>}
-            {(!onChooseProject || carried || checking || automatic || armed || chosen) && <Chevron size={12} />}
+            {(!onChooseProject || testing || carried || checking || automatic || armed || chosen) && <Chevron size={12} />}
           </>
         }
          panelWidth="wide" icons="none">
@@ -2113,6 +2131,9 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
                 store.askNewWorktree(workspace.realPath ?? workspace.path)
               }}
             />}
+            {workspace.git?.sha && <MenuItem icon={<BranchIcon size={14} />} label="Test this commit…"
+              title="Run the app in a separate read-only checkout" selected={!!testing}
+              onSelect={() => { close(); setTestRef(testing?.commit ?? '') }} />}
             {others.length > 0 && (
               <>
                 <MenuLabel>Continue earlier work</MenuLabel>
@@ -2135,6 +2156,16 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
           </Menu>
         )}
         </Popover>}
+        {testRef !== null && <Dialog title="Test this commit" onClose={() => setTestRef(null)}
+          description="When you send, the agent gets a separate read-only checkout. It can run the app and tests."
+          footer={<>
+            <Button onClick={chooseTest}>Test</Button>
+            <Button variant="secondary" onClick={() => setTestRef(null)}>Cancel</Button>
+          </>}>
+          <Field label="Commit, branch or tag">{control => <Input {...control} autoFocus placeholder="HEAD" value={testRef}
+            maxLength={512} onChange={event => setTestRef(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); chooseTest() } }} />}</Field>
+        </Dialog>}
       </InToolbar>
     </ComposerTrack>
   )

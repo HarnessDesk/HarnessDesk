@@ -790,3 +790,13 @@ describe('ask_agent', () => {
     expect(titles).not.toContain('Sub-agent of this conversation')
   })
 })
+
+it('names a saved screenshot and offers to reveal the host picture', () => {
+  open(call({ tool: 'browser_screenshot', result: [
+    { type: 'text', text: 'Saved picture ' + 'a'.repeat(64) + '-12345678-1234-1234-1234-123456789abc menu /tmp/menu.png' },
+    { type: 'image', url: 'data:image/png;base64,AAAA', mimeType: 'image/png' },
+  ] }))
+  expect(container.querySelector('img')).toBeTruthy()
+  expect(container.textContent).toContain('menu')
+  expect(container.textContent).toContain('Show in Finder')
+})

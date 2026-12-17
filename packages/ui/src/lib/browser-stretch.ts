@@ -58,6 +58,7 @@ const DOING: Readonly<Record<string, string>> = {
   browser_screenshot: 'Taking a screenshot',
   browser_read_page: 'Reading the page',
   browser_click: 'Clicking',
+  browser_steps: 'Running browser steps',
   browser_pointer: 'Using the pointer',
   browser_key: 'Pressing keys',
   browser_type: 'Typing',

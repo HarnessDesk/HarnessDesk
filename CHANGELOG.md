@@ -7,6 +7,13 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Keep reading after you remove an agent.** Add it back from the conversation to pick up where you left off. Built-in Team roles can now use a fourth agent even when it’s the only one you’ve added.
+- **A model your account may not use says so.** A provider's account or data-policy refusal arrived as an unknown error with raw provider text. The turn now says the model is not available to your account, keeps the provider's reason behind **Provider details**, and offers **Choose another model**, which opens the conversation's model menu with the refused model marked.
+- **Spend counts sessions from newer agent databases.** An agent that moved its sessions to a new table read as having no recorded usage; both tables are read now, and a session copied between them is counted once.
+- **Reads stay folded while a turn runs.** File reads and searches opened their output as they ran and pushed the turn down; they now stay a compact count until opened.
+- **Adding an installed agent from a new conversation starts that conversation on it.** The typed prompt stays as it was.
+- **A shared tab shows its agent's full name when there is room.** The badge was cut short even beside an empty strip.
+- **A page comment opens as a proper card.** Commenting on a page in the browser opened a bare field whose button wrapped onto its own line, with nothing to say what the comment was about and no visible way back out. The card now names the mark's number and what it is about, grows with the comment, and ends in a footer with the key for a new line, **Cancel** and **Add comment**. The card, its buttons and the marks are drawn in the app's own theme and accent, light or dark.
 - **A race whose attempts agree on a commit finishes.** When both attempts left the same commit, the judge's pick could not be matched and the Team stayed Working with nothing under **Needs you**. Each attempt is now told apart by its own checkout, and reviews that truly disagree stop the run under **Needs you**.
 - **A merge decision names one destination.** It named one branch while the attempts loaded and another after; it now names the destination once it is known, and its choices hold still while loading.
 - **A wrapped Team keeps its record.** Wrap changed a finished step's time and saved its seats without names or models; both now stay as they were measured.
@@ -27,6 +34,24 @@ move is real work and is not news to a person weighing an upgrade.
 - **See when a running conversation has gone quiet.** Its sidebar row shows a clock, and the conversation says how long it has had no activity. Quiet updates across windows, including Team seats and sidebar search. Choose **Stop** or **Keep waiting** beside the live step.
 - **Start a conversation from an issue or pull request.** Open the picker from the command palette or the composer’s **+** menu. Search the verified checkout’s open items by title or number, even before the project’s first push. Confirming a number waits for its match and attaches the row’s title and reference when found. The palette opens the draft directly, keeps your words, and fills an empty draft with an editable message that opens with the item’s title, so the conversation is named after it. The conversation starts when you press Send.
 - **See diagrams in finished replies and Markdown previews.** Switch to **Code** to read the source, copy it from either view, or select the drawing to open it larger. Find in conversation goes to the matching source line. A long fence stays in **Code** while you are reading it, and diagrams with author colors use a light surface in both themes.
+- **Keep your simulators separate.** Automatic device selection and screen comparisons use only simulators HarnessDesk created. You can still name another device explicitly. Remove unused HarnessDesk devices in Settings › Simulator.
+- **Test on more phone sizes.** A conversation can reserve its own simulator, compare the same app across screen sizes, build a scheme and inspect app logs and crashes. Android tools can swipe, drag, long press, pinch on supported devices, rotate, open links, stop apps and change appearance or text size.
+
+- **Keep pictures from a play test.** Agents can save browser and phone screenshots with the conversation and make labelled comparison sheets. For a pair of matching sizes, they can outline what changed.
+
+- **Compare play reports in Findings.** See the tested commit, steps, pictures and console errors together. Split reports that were grouped by mistake, mark a verdict and add a real issue to the board. Declare planted faults to compare testers. Individual briefs also return findings.
+
+- **Run a brief from the command line.** Give one agent a file with `harnessdesk run start --brief FILE`. Wait for its answer, save the result as JSON, or continue the conversation later. The desk can run it with the window closed. Older builds cannot open the updated local session index.
+
+- **Test this commit** starts a read-only conversation in a separate checkout. Choose a hash, branch or tag, or leave it at HEAD. The title and handoff keep the tested commit while you continue editing. Older builds cannot open the updated local session index.
+
+- **Agents can run named development servers.** An agent can reuse a server in the same checkout, wait for its address and read recent errors. You can open the address or stop the server from the conversation.
+  If the sandbox blocks listening on a port, you can allow servers to run outside it for that conversation, including in **Test this commit** and read-only briefs.
+
+- **Agents can try a moving page.** They can hold keys together, press, drag or pinch by touch, and take timed pictures during a sequence of browser actions.
+
+- **Agent page sizes fit the Browser pane.** Screenshots and clicks use the full page size, and you can see the custom size or choose a preset in Device sizes.
+
 - **A first message that is only a picture stays in view.** While the session started, the pane showed a spinner and no sign of what you had sent. Pictures and files now show with the message.
 - **Two new conversations that begin with the same words both start.** Sent at the same moment, they could reach for one branch name and one of them failed. Each now takes its own.
 - **“No, and tell the agent what to do differently” asks what.** Choosing it ended the turn with nothing told; it now opens a field first, and your words follow the refusal.

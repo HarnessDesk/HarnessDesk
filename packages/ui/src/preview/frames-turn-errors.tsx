@@ -25,6 +25,11 @@ const user = (id: string, text: string): AgentItem => ({ id: id as never, type: 
 const answer = (id: string, text: string): AgentItem => ({ id: id as never, type: 'assistantMessage', phase: 'final', text })
 
 const ASK = 'Make the checkout client retry a 502 before giving up.'
+const modelRefusal = {
+  code: 'modelUnavailable',
+  message: 'This model is not available to your account.',
+  providerReason: 'The available providers for this model require a data policy your account does not allow.',
+}
 
 /** `null` is a turn the person stopped: recorded `interrupted`, with no error of its own. */
 const CASES: readonly (readonly [string, TurnError | null])[] = [
@@ -48,33 +53,37 @@ const failed = (id: string, error: TurnError | null): Turn => error
   ? { id: id as never, status: 'failed', error, items: [user(`${id}-u`, ASK)], startedAt: Date.now() - 4_000, completedAt: Date.now(), durationMs: 4_000 }
   : { id: id as never, status: 'interrupted', items: [user(`${id}-u`, ASK), answer(`${id}-a`, 'The client now retries a 502 up to th')], startedAt: Date.now() - 4_000, completedAt: Date.now(), durationMs: 4_000 }
 
-const turnErrorsStore = (theme: 'light' | 'dark') => {
+const turnErrorsStore = (theme: 'light' | 'dark', modelBlocked: boolean) => {
   const base = previewSession as unknown as Session
   const sessions = new Map(previewStore().getSnapshot().sessions)
   sessions.set(KEY, {
     ...base, id: 'turn-errors' as SessionId, runtime: ALPHA, title: 'Retry the checkout call', cwd: '/workspace/storefront', goal: null,
     status: { type: 'idle' }, itemsLoaded: true,
+    ...(modelBlocked ? { options: [{
+      id: 'model', type: 'select' as const, category: 'model', label: 'Model', currentValue: 'free',
+      choices: [{ label: 'Draft Free', value: 'free' }, { label: 'Draft Plus', value: 'plus' }],
+    }] } : {}),
     turns: [
       { id: 'te-1' as never, status: 'completed', items: [user('te-1u', ASK), answer('te-1a', 'The client now retries a 502 up to three times with a growing pause.')] },
-      failed('te-2', CASES[1]![1]),
+      modelBlocked ? { ...failed('te-2', modelRefusal), model: 'free' } : failed('te-2', CASES[1]![1]),
     ],
   })
   const alpha = { ...previewPrimaryRuntime(), capabilities: { account: true, metered: true } } as unknown as RuntimeInfo
   return previewStore({ sessions: sessions as never, runtimes: [alpha], theme })
 }
 
-const TurnErrorPanes = () => {
+const TurnErrorPanes = ({ modelBlocked }: { modelBlocked: boolean }) => {
   useTheme()
   const session = useMemo(() => ({ id: 'tail' as SessionId, runtime: ALPHA, cwd: '/workspace/storefront', usage: null }), [])
   return <main className="grid gap-4 p-4">
-    <Frame id="turn-error-conversation" title="A failed turn — refused for a sign-in, in the conversation">
+    <Frame id="turn-error-conversation" title={modelBlocked ? 'A model refused by the provider' : 'A failed turn — refused for a sign-in, in the conversation'}>
       <div className="h-[520px]">
         <PaneProvider scope={{ paneId: 'turn-errors-pane' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
           <ConversationFrame><Conversation onChooseProject={() => {}} onSignIn={() => {}} onOpenUsage={() => {}} onOpenRuntimes={() => {}} /></ConversationFrame>
         </PaneProvider>
       </div>
     </Frame>
-    <Frame id="turn-error-kinds" title="A failed turn — every kind, and the remedy each gets">
+    {!modelBlocked && <Frame id="turn-error-kinds" title="A failed turn — every kind, and the remedy each gets">
       <div className="mx-auto grid max-w-[720px] gap-4 p-6">
         {CASES.map(([name, error]) => {
           const turn = failed(`kind-${name}`, error)
@@ -83,11 +92,14 @@ const TurnErrorPanes = () => {
           </div>
         })}
       </div>
-    </Frame>
+    </Frame>}
   </main>
 }
 
 export const TurnErrorFrames = () => {
-  const store = useMemo(() => turnErrorsStore(new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'), [])
-  return <StoreProvider store={store}><TurnErrorPanes /></StoreProvider>
+  const query = new URLSearchParams(window.location.search)
+  const modelBlocked = query.has('model-refusal')
+  const theme = query.get('theme') === 'dark' ? 'dark' : 'light'
+  const store = useMemo(() => turnErrorsStore(theme, modelBlocked), [theme, modelBlocked])
+  return <StoreProvider store={store}><TurnErrorPanes modelBlocked={modelBlocked} /></StoreProvider>
 }

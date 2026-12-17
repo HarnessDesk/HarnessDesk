@@ -167,8 +167,7 @@ export const turnMethods = {
    */
   'tasks/list': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
-    if (!runtime.tasks) return []
-    const tasks = await runtime.tasks.list(makeSessionId(params.sessionId))
+    const tasks = ctx.servers.merge(params, await runtime.tasks?.list(makeSessionId(params.sessionId)) ?? [])
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
     if (record) record.tasks = tasks
     return tasks
@@ -176,6 +175,7 @@ export const turnMethods = {
 
   'tasks/stop': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
+    if (ctx.servers.hasTask(params.taskId)) return { stopped: await ctx.servers.stopTask(params, params.taskId) }
     if (!runtime.tasks) return { stopped: false }
     const stopped = await runtime.tasks.stop(makeSessionId(params.sessionId), params.taskId)
     // Killing something the agent started is worth a line: the agent will
@@ -197,6 +197,7 @@ export const turnMethods = {
    */
   'tasks/clear': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
+    ctx.servers.clear(params)
     await runtime.tasks?.clear?.(makeSessionId(params.sessionId)).catch(() => undefined)
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
     if (record) {

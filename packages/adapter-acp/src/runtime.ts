@@ -11,6 +11,7 @@ import {
   itemId,
   runtimeId,
   sessionId as makeSessionId,
+  sessionModel,
   turnId,
   MAX_IMAGE_BYTES,
   type Account,
@@ -140,7 +141,7 @@ import {
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -1265,6 +1266,7 @@ export class AcpRuntime implements AgentRuntime {
    */
   readonly #grantWrites = new Map<SessionId, readonly string[]>()
   readonly #sessionCeilings = new Map<SessionId, CeilingLevel>()
+  readonly #testCheckouts = new Set<SessionId>()
   /**
    * Every conversation opened under a seat's ceiling, at any level. Only a
    * read ceiling is enforced in here (`#sessionCeilings`); an edit, publish
@@ -3275,7 +3277,7 @@ export class AcpRuntime implements AgentRuntime {
       const ceiling = this.#readCeiling && this.#readGuardedSessions.has(session) ? 'read' : undefined
       // And the folders it may change: the same conversation is told the list this handle was, which an agent that was not told
       // them again would not hold, its guard being the session that was just ended.
-      const meta = openMeta(ceiling, this.#writeRootsGuard ? session.writeRootsTold : null)
+      const meta = openMeta(ceiling, this.#writeRootsGuard ? session.writeRootsTold : null, this.#testCheckouts.has(id))
       const folder = this.#reopenFolder?.(id)
       const held = session.settings()
       const cwd = folder?.path ?? held.cwd
@@ -4491,7 +4493,7 @@ export class AcpRuntime implements AgentRuntime {
     // The host's own approvals control is answered here, never by the agent.
     const forAgent = forTheAgent(initial)
     const sessionMeta = Object.keys(forAgent).length > 0 || heldCeiling || writeRoots
-      ? { harnessdesk: { ...(Object.keys(forAgent).length > 0 ? { options: forAgent } : {}), ...(heldCeiling ? { ceiling: heldCeiling } : {}), ...(writeRoots ? { writeRoots: [...writeRoots] } : {}) } }
+      ? { harnessdesk: { ...(Object.keys(forAgent).length > 0 ? { options: forAgent } : {}), ...(heldCeiling ? { ceiling: heldCeiling, ...(options.testCheckout ? { testCheckout: true } : {}) } : {}), ...(writeRoots ? { writeRoots: [...writeRoots] } : {}) } }
       : {}
     const extra = this.#additionalDirectories(options.cwd, options.workspaceRoots)
     const result = await this.#openWithTools<AcpNewSessionResult>('session/new', {
@@ -4524,6 +4526,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#sessions.set(session.id, session)
     this.#invalidateSearchListing()
     if (options.requestedCeiling === 'read') this.#sessionCeilings.set(session.id, 'read')
+    if (heldCeiling && options.testCheckout) this.#testCheckouts.add(session.id)
+    else this.#testCheckouts.delete(session.id)
     if (options.requestedCeiling) this.#standingCeilings.add(session.id)
     if (options.narrowed !== undefined) this.narrowSession(session.id, options.narrowed)
     if (heldCeiling) this.#readGuardedSessions.add(session)
@@ -4611,6 +4615,7 @@ export class AcpRuntime implements AgentRuntime {
     const environment = options.environment ? laneEnvironmentOf(options.environment) : saved
     const requestedCeiling = options.requestedCeiling ?? this.#sessionCeilings.get(id)
     if (requestedCeiling === 'read') this.#sessionCeilings.set(id, 'read')
+    if (requestedCeiling === 'read' && options.testCheckout) this.#testCheckouts.add(id)
     if (requestedCeiling) this.#standingCeilings.add(id)
     // Told at an open that starts from nothing, as the host holds the conversation then, and whatever an earlier open said is not
     // what this one stands on: an open that says it is narrowed marks it, one that says it is not takes the mark away, and one
@@ -4742,7 +4747,7 @@ export class AcpRuntime implements AgentRuntime {
       const verb = capabilities.loadSession ? 'session/load' : 'session/resume'
       const opening = track ?? {}
       try {
-        const meta = openMeta(heldCeiling && this.#readCeiling ? heldCeiling : undefined, writeRoots)
+        const meta = openMeta(heldCeiling && this.#readCeiling ? heldCeiling : undefined, writeRoots, this.#testCheckouts.has(id))
         const loaded = await this.#openWithTools<AcpNewSessionResult>(verb, {
           sessionId: id,
           cwd,
@@ -5980,9 +5985,9 @@ const ACP_GRANT_CONTROLS = {
 const WRITE_ROOTS_UNCONFIRMED = 'The agent did not confirm the folders it was given; they apply when the conversation is next opened.'
 
 /** What an open carries in `_meta.harnessdesk` besides its environment: the ceiling its agent holds and the folders it may change. */
-const openMeta = (ceiling: CeilingLevel | undefined, writeRoots: readonly string[] | null): Record<string, unknown> =>
+const openMeta = (ceiling: CeilingLevel | undefined, writeRoots: readonly string[] | null, testCheckout?: boolean): Record<string, unknown> =>
   ceiling || writeRoots
-    ? { harnessdesk: { ...(ceiling ? { ceiling } : {}), ...(writeRoots ? { writeRoots: [...writeRoots] } : {}) } }
+    ? { harnessdesk: { ...(ceiling ? { ceiling, ...(testCheckout ? { testCheckout: true } : {}) } : {}), ...(writeRoots ? { writeRoots: [...writeRoots] } : {}) } }
     : {}
 
 /** What an open's reply says its agent holds of the folders it was told it may change, whatever that is. */
@@ -6637,7 +6642,7 @@ class AcpSession implements AgentSession {
               startedAt: Date.now(),
             }
           })()
-    const turn: MutableTurn = { id, items: [userItem], startedAt: Date.now() }
+    const turn: MutableTurn = { id, model: sessionModel({ settings: this.settings() }), items: [userItem], startedAt: Date.now() }
     this.#currentTurn = turn
     this.#host.emit({
       type: 'turn/started',
@@ -6684,8 +6689,15 @@ class AcpSession implements AgentSession {
         this.#host.refusedForSignIn(error)
         const code = classifyAcpError(error)
         // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
-        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error) : describeAcp(error)
-        this.#failTurn(turn, message, code, statedLimitReset(error, code), isBillingRefusal(code, error))
+        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error)
+          : code === 'modelUnavailable' ? 'This model is not available to your account.' : describeAcp(error)
+        const resetsAt = statedLimitReset(error, code)
+        const billing = isBillingRefusal(code, error)
+        this.#failTurn(turn, message, code, {
+          ...(resetsAt !== undefined && !billing ? { resetsAt } : {}),
+          ...(billing ? { billing: true } : {}),
+          ...(code === 'modelUnavailable' ? { providerReason: modelRefusalDetails(error) } : {}),
+        })
         if (control) throw error
       })
     // A control's result is internal turn bookkeeping, not setter acceptance.
@@ -7891,6 +7903,7 @@ class AcpSession implements AgentSession {
       id: turn.id,
       items: [...turn.items],
       status,
+      ...(turn.model ? { model: turn.model } : {}),
       ...(endedOnDecline
         ? { error: { message: `${this.#host.agentName} ended its turn when a request was declined. Send a message to continue.`, code: 'interrupted' as const } }
         : status === 'failed'
@@ -7937,7 +7950,7 @@ class AcpSession implements AgentSession {
     this.#emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
   }
 
-  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], resetsAt?: number, billing = false): void {
+  #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], context?: Pick<NonNullable<Turn['error']>, 'providerReason' | 'resetsAt' | 'billing'>): void {
     if (this.#currentTurn?.id !== turn.id) return
     this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
     const completedAt = Date.now()
@@ -7947,9 +7960,10 @@ class AcpSession implements AgentSession {
       id: turn.id,
       items: [...turn.items],
       status: 'failed',
+      ...(turn.model ? { model: turn.model } : {}),
       // The code goes on the turn as well as the event: the turn is what the
       // transcript keeps, and what it reads to offer the one fix that helps.
-      error: { message, code, ...(resetsAt !== undefined && !billing ? { resetsAt } : {}), ...(billing ? { billing: true as const } : {}) },
+      error: { message, code, ...context },
       startedAt: turn.startedAt,
       completedAt,
       durationMs: turn.startedAt === null ? null : completedAt - turn.startedAt,
@@ -7976,6 +7990,7 @@ const REOPEN_SETTINGS_UPDATES = new Set(['current_mode_update', 'current_model_u
 
 interface MutableTurn {
   readonly id: TurnId
+  readonly model?: string | null
   /** What each permission request said about its call (`rememberPermissionInput`); never a transcript row. */
   permissionInputs?: Map<string, PermissionInput>
   interruptRequested?: boolean

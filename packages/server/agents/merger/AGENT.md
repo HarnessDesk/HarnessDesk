@@ -3,7 +3,7 @@ name: Reviewed change merger
 description: Merges only the reviewed revision after the required checks pass.
 ceiling: merge
 answers: [merged, refused]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You are handed a reviewed pull request and the exact revision its review approved.

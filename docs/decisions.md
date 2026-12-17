@@ -30,6 +30,112 @@ pending periods. The host checks for that delay before sampling a snapshot,
 and an ordinary due transition is published by the timer.
 
 ---
+## Conversations reserve simulators and keep phone evidence — 2026-12-16
+
+The host binds each device operation to the invoking conversation. The
+session index keeps a unique device identifier per reservation. Queries
+read these rows directly after restart. Archiving, removal or deletion
+releases every device held by that conversation. An explicit request for
+another conversation’s device requires the person to transfer it.
+
+Only a successful host creation puts a UDID in the session index’s separate
+creation record. That record survives restart and release. Each automatic
+selection checks it against the current inventory. A booted device could
+be in use elsewhere. A matching name, an old reservation or explicitly
+naming a device gives no evidence of who created it.
+
+Unnamed calls and each size in a comparison reuse a matching HarnessDesk
+device held by this conversation, then an unreserved HarnessDesk device,
+booting it if necessary. Otherwise the host creates and boots a clean
+simulator with a numbered name such as **HarnessDesk iPhone 1**. The
+configured default supplies only the model and runtime for creation.
+It has no priority during reuse. Size requests choose their own type.
+
+Settings can remove an unreserved simulator created by HarnessDesk.
+The host checks inventory and reservations again, blocks claims during
+removal and forgets the creation record only after simctl deletes the device.
+Plugins have no removal operation.
+
+Size captures use installed device types and compatible runtimes. Small
+phones prefer mini or SE when creating, large phones use Max, Plus or Air,
+and foldables use Duo or Fold. Each successful size gets its own saved PNG.
+The simulator grant can use the existing comparison renderer. A shared
+deep link can restore a screen without copying device storage.
+
+Android uses original screenshot pixels. A swipe with identical endpoints
+is a long press. Two-point drags use `input draganddrop` with its system
+hold. For timed holds or longer paths, and when that verb is unavailable,
+the host uses one device shell with validated coordinates, delays and
+`input motionevent` down, move and up. Command overhead can extend delays.
+Without either suitable verb it refuses. Device orientation locks through
+`wm user-rotation`. Single-pointer commands cannot encode a pinch. On API
+26 or later the host compiles a fixed two-pointer Instrumentation helper
+with local SDK tools and runs it through the device shell. It removes the
+temporary dex afterwards. Missing tools or injection support cause refusal.
+Appearance and font scale writes read back the observed value.
+
+The simulator build uses the host-admitted checkout. Like other app runs,
+it is allowed in **Test this commit** while ordinary seat and folder gates
+still apply. A fresh host directory contains DerivedData, home and temporary
+files. Build phases can run project code, so the host requires a write
+sandbox and refuses to retry outside it. Package updates and automatic
+resolution are disabled. The build has ten minutes and only the diagnostics,
+outcome and product path reach the agent. Diagnostic reports stay under
+the host user’s Library. The host checks app and device identity before
+returning a summary or resolving a report id.
+
+## Play evidence belongs to the conversation and the run — 2026-12-16
+
+A read-only tester needs somewhere to keep a frame even after its checkout
+goes away. The host uses its evidence store under
+`evidence/pictures/<digest>/`. The digest is SHA-256 of the JSON pair of
+runtime and conversation ids. Each PNG has a fresh UUID and a cleaned name.
+The digest and UUID form its stable id. Only the host chooses a directory.
+A repeated name needs an id to disambiguate it. Archiving keeps the folder.
+Deleting the conversation removes it alongside the transcript.
+
+The desktop image API is unavailable to a windowless host. The capture
+tools already supply PNG, so the host uses the built-in compression and
+checksum routines with a bounded 8-bit PNG reader and a fixed bitmap
+alphabet. Sheets work without a display, installed fonts or a new dependency.
+The tradeoffs are short uppercase labels and a 24-million-pixel sheet limit.
+
+A review finding requires a candidate and a review card. A play report
+can come from an ordinary read-only turn, so `report_play_finding` takes
+observations while the host supplies identity, time, revision and captured
+errors. The same findings plane serializes reports and decisions through
+the evidence store's `play.ndjson` journal. For a brief it lives with
+the pictures. A Team keeps it under the project's evidence key, grouped
+by run, so losing a picture leaves the verdict and tester counts intact.
+The run view reads both kinds. Play reports stay out of review publication,
+repair rounds and merge requirements. A Lead uses its run-scoped client
+to judge reports. A testing seat cannot grant itself that power.
+
+Two testers reporting the same normalized location share an open row
+when the sets of words in both titles and both sets of steps each score
+at least 0.75 by the Sørensen–Dice coefficient. Attachments keep their
+original ids and times. A split restores an independent open report, so
+every tester's totals can be recomputed from the journal.
+
+## A named development server belongs to the conversation that starts it — 2026-12-16
+
+A web test can span several turns. A shell line left running gives the next
+turn no reliable way to find the right process, tell when it is ready or
+collect its errors. A fixed port also puts independent checkouts in conflict.
+
+The host keeps one live server per checkout and name. It picks a free loopback
+port, passes it as `PORT` and waits for a printed loopback address or a matching
+ready message. The address survives log rotation. Other conversations in the
+same checkout can reuse the server. Only its owner can stop it through a tool.
+The person sees the same process in Servers and Background tasks. Closing the
+window leaves it running. Archiving or deleting the owner, or quitting the
+host, ends the group. A crash leaves an exit code for diagnosis.
+
+The blank Browser page still offers Run only to a person. A press there can
+also install dependencies and navigate that tab. An agent uses a separate
+shell-gated tool, which does neither. Scanning ports would pick up unrelated
+processes and could never prove ownership. A second process list in the
+renderer would lose the link to the owner on reload.
 
 ## A worktree merges back into the branch it started from — 2026-12-15
 
@@ -925,6 +1031,34 @@ no unmanaged checkout is removed, and no branch or conversation is deleted.
 
 **The rule:** confirm the shown inventory; recheck it and every owner before
 removing a checkout through the existing conversation worktree path.
+
+## A test conversation keeps its original commit
+
+A branch can move while a test runs. At first send the host resolves the
+chosen name in the selected folder, including a linked checkout, and gives
+the detached checkout helper the full commit ID. No branch is created. The
+session index stores that ID, the subject, the selected folder and the new
+directory's physical identity. The title and handoff use the saved ID.
+A Lead start with a commit follows the same path. Its scope includes only
+the verified test checkout belonging to that chat and project.
+
+Test requires the agent's declared read control. The host checks the control
+and independently refuses plugin edits and publication, including calls made
+through helpers. Shell stays available because starting an app, building it
+and exercising it often require commands. Named servers, checks and browser
+interaction still go through their ordinary permission checks. An approved
+command can write files. This mode protects against accidental edits and
+hot reloads from the original folder, and does not sandbox arbitrary code.
+The named server uses the conversation directory and its own port.
+An account limit leaves the test with its original agent. An automatic
+move could reopen the checkout without the original read controls.
+
+A clean test checkout can go on archive or deletion only while the directory
+is still the one created for this conversation and its detached tip is the
+recorded commit. Normal ownership and inventory checks still apply. Keep
+untracked and ignored output in place. Reopen from the recorded hash, never
+from a moved branch or a fallback to the main checkout. Other detached
+checkouts keep the existing protection below.
 
 ## Worktrees follow their conversations; wrapping a Team archives its members
 
@@ -9032,3 +9166,38 @@ stops running work, so a quit this switch will finish in the menu bar skips it
 Now and a shutdown or logout skip it as forced quits, and reopening the window
 re-arms it. With the switch off, the question and the recorded cut work as that
 entry says.
+
+## One brief starts an ordinary conversation — 2026-12-16
+
+`run start` uses the ordinary chat path behind the Lead’s `chat_start`.
+It shares the desk’s agent and saved model choices, `createConversation`
+and `sendTurn`. A Team with one card would still need a board, a role
+and a rule for closing the card. A brief ends when its turn does. The
+command uses the host’s turn receipt directly so even a turn that finishes
+before the start responds can be read by id. It needs neither the Lead
+feature nor a window. The existing scripted-start badge belongs to Flow
+runs, so the conversation uses the ordinary title.
+
+The local client door grants starting and continuing at the run tier.
+The command reads the file locally. Only a run the desk issued for a
+brief can address a follow-up. A new id names each turn in that conversation.
+The session index keeps the turn binding and the permission mode in schema
+18. Older builds refuse the index so reopening a read-only brief cannot
+lose its host write refusal. The transcript remains the source of the
+answer. An approval waiting for a person blocks the turn. Only a structured
+question or elicitation counts as asking. A wait expiring leaves the turn
+alone, and disconnecting releases the wait.
+
+Read uses the same native ceiling and host gate as Test this commit.
+A commit also uses its detached checkout and identity checks. Write and
+full require explicit adapter controls and live readback before dispatch.
+The command adds no tool to the MCP surface, whose start consent covers
+attended flows from the catalogue.
+
+## Server access belongs to one conversation — 2026-12-16
+
+When the conversation’s own process profile blocks listening on a port,
+the host asks before starting a server without that profile. An allow in
+the session index covers subsequent server commands until archive or
+deletion. Other commands keep their permissions. A read-only brief reports
+`blocked` while the person decides, just as it does for a held push.

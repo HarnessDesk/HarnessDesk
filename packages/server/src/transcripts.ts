@@ -1169,7 +1169,7 @@ export class TranscriptStore {
         const requests = (source: Turn) => source.items.flatMap(item => item.type === 'userMessage' ? [item.content] : [])
         if (!isDeepStrictEqual(requests(kept), requests(turn))) return turn
         if (kept.id !== turn.id && session.turns.length > 1) return turn
-        return { ...turn, status: kept.status, ...(kept.error ? { error: kept.error } : {}) }
+        return { ...turn, status: kept.status, ...(kept.error ? { error: kept.error } : {}), ...(kept.model ? { model: kept.model } : {}) }
       })
       if (turns.some((turn, i) => turn !== session.turns[i])) session = { ...session, turns }
     }
@@ -1267,6 +1267,7 @@ export class TranscriptStore {
       // unchanged read writes nothing. A turn the read split differently is
       // not the one that was timed.
       const recorded = moved ? {} : {
+        ...(turn.model === undefined && kept.model !== undefined ? { model: kept.model } : {}),
         ...(kept.startedAt != null ? { startedAt: kept.startedAt } : {}),
         ...(turn.completedAt == null && turn.status !== 'inProgress' && kept.completedAt != null ? { completedAt: kept.completedAt } : {}),
         ...(turn.durationMs == null && kept.durationMs != null ? { durationMs: kept.durationMs } : {}),

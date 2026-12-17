@@ -3658,6 +3658,18 @@ it('says a row waits for an approval, in words a screen reader hears', () => {
   expect(row.querySelector('button')!.title).toContain('Waiting for your approval. Open it to allow or decline.')
 })
 
+it('marks a server failure only when it was not a requested stop', () => {
+  const one = summary({ id: 'server', status: { type: 'idle' } })
+  const key = sessionKey(one.runtime, one.id)
+  const { update } = treeWith([], [one])
+  const task = { id: 'web', label: 'web', server: { name: 'web', url: null }, kind: 'command' as const, stoppable: false, exitCode: 143 }
+  const mark = () => container.querySelector('[data-region="session-row"] [data-left-mark]')?.getAttribute('aria-label')
+  update({ tasks: new Map([[key, [{ ...task, state: 'failed' }]]]) })
+  expect(mark()).toBe('Background task failed')
+  update({ tasks: new Map([[key, [{ ...task, state: 'stopped' }]]]) })
+  expect(mark()).not.toBe('Background task failed')
+})
+
 it('distinguishes a failed background task from a pending approval', () => {
   const one = summary({ id: 'build', status: { type: 'idle' } })
   const key = sessionKey(one.runtime, one.id)

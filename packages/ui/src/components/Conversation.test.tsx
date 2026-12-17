@@ -153,6 +153,8 @@ const rig = (
     acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: null })),
     addAgent: vi.fn(async () => null),
     checkRuntime: vi.fn(async () => {}),
+    selectRuntime: vi.fn(async () => {}),
+    loadDraftOptions: vi.fn(async () => {}),
     // The front door the ready empty pane opens, once its own project (this
     // session's folder) is known — an empty catalogue is enough to mount it.
     openFrontDoor: vi.fn(),
@@ -183,7 +185,7 @@ const render = (store: AppStore, key: string | null = KEY, props: Partial<React.
             onChooseProject={() => undefined}
             onSignIn={() => undefined}
             onOpenUsage={() => undefined}
-            onOpenRuntimes={() => undefined}
+            onOpenRuntimes={props.onOpenRuntimes ?? (() => undefined)}
           /></KeyboardHereContext.Provider>
         </PaneProvider></TopBarProvider>
       </StoreProvider>,
@@ -202,6 +204,24 @@ const expectNoticeBelowEmptyState = () => {
   expect(notice).not.toBeNull()
   expect(empty!.compareDocumentPosition(notice!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 }
+
+it('shows play findings in an individual conversation without a Team', async () => {
+  const { store } = rig(session({ turns: [{ id: turnId('play'), status: 'completed', items: [
+    { id: itemId('play'), type: 'userMessage', content: [{ type: 'text', text: 'Test the start button' }] },
+  ] }] }))
+  Object.assign(store.transport, { request: async (method: string) => method === 'finding/conversation' ? [{
+    id: 'finding-a', title: 'Start does nothing', where: '/home', confidence: 'sure', tester: 'Tester',
+    steps: 'Tap Start twice', commit: null, pictures: ['after'], consoleErrors: ['Start failed'], alsoSeenBy: [],
+  }] : method === 'finding/picture' ? { name: 'After', url: 'data:image/png;base64,AAAA' } : { run: null } })
+  await act(async () => render(store))
+  const body = container.querySelector('[aria-label="Play findings"] [data-slot="row-body"]')
+  expect(body?.textContent).toContain('Tap Start twice')
+  expect(body?.querySelector('[data-slot="alert-description"]')?.textContent).toContain('Start failed')
+  const preview = body?.querySelector('[data-slot="attachment-viewport"]')
+  expect(preview?.querySelector('img[alt="After"]')).toBeTruthy()
+  expect(preview?.nextElementSibling?.textContent).toContain('After')
+  expect(preview?.nextElementSibling?.textContent).toContain('Show in Finder')
+})
 
 it('a session that has never been used is not reported as a broken one', () => {
   // `updatedAt === createdAt`: the host made it and nothing has happened since.
@@ -279,7 +299,8 @@ it('keeps a saved conversation identity visible when its runtime is absent', () 
   render(store, key)
 
   expect(container.textContent).toContain('Judge the storefront layout')
-  expect(container.textContent).toContain('Runtime is not added to HarnessDesk.')
+  expect(container.textContent).toContain('This agent was removed from HarnessDesk')
+  expect(container.textContent).toContain('Settings › Runtimes')
   expect(container.textContent).not.toContain('What should we build?')
   expect(container.textContent).not.toContain('Waiting for the runtime')
   expect(container.querySelector('textarea')).toBeNull()
@@ -1336,7 +1357,7 @@ it('offers two installed runtimes and registers each through the Add page path',
   expect(offer()).toBeNull()
 })
 
-it('Add, while the draft\u2019s runtime is out of its window, makes the added runtime the draft\u2019s (#2333)', async () => {
+it('Add selects the added runtime for this draft even when its current runtime is out of its window', async () => {
   const spent = {
     runtime: 'codex', account: null, plan: null, credits: null, spend: null, reached: 'session', error: null,
     lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
@@ -1350,10 +1371,10 @@ it('Add, while the draft\u2019s runtime is out of its window, makes the added ru
   render(store, null)
   await act(async () => {})
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
-  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { remember: false })
+  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { thisChat: true })
 })
 
-it('Add leaves a draft whose runtime can run where it is', async () => {
+it('Add selects the added runtime for this draft and confirms the addition', async () => {
   const ready = { id: 'codex', name: 'OpenAI Codex', presentation: { name: 'Codex' }, capabilities: { account: false } }
   const { store } = rig(null, new Map(), { runtimes: [ready] as never, activeRuntime: runtimeId('codex') })
   store.selectRuntime = vi.fn(async () => {})
@@ -1363,13 +1384,123 @@ it('Add leaves a draft whose runtime can run where it is', async () => {
   await act(async () => {})
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
   expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
-  expect(store.selectRuntime).not.toHaveBeenCalled()
+  expect(store.selectRuntime).toHaveBeenCalledWith('beta', { thisChat: true })
+  expect(store.notice).toHaveBeenCalledWith('info', 'Beta was added to HarnessDesk.')
+})
+
+it('a model refusal opens the scoped composer menu and marks the refused model', async () => {
+  const one = session({
+    options: [{ id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: 'standard',
+      choices: [{ value: 'standard', label: 'Standard' }, { value: 'alternate', label: 'Alternate' }] }],
+    turns: [{
+      id: turnId('refused'), model: 'standard', status: 'failed',
+      items: [{ id: itemId('ask'), type: 'userMessage', content: [{ type: 'text', text: 'Review the changes.' }] }],
+      error: { code: 'modelUnavailable', message: 'This model is not available to your account.' },
+    }],
+  })
+  const { store } = rig(one)
+  render(store)
+  const choose = [...container.querySelectorAll('button')].find(button => button.textContent === 'Choose another model')!
+  await act(async () => choose.click())
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+  expect(rows.find(row => row.textContent?.includes('Standard'))?.textContent).toContain('Refused')
+  const alternate = rows.find(row => row.textContent === 'Alternate')!
+  await act(async () => alternate.click())
+  expect(store.setOption).toHaveBeenCalledWith('model', 'alternate', KEY)
 })
 
 const registryAgent = (id: string, name: string, over: Record<string, unknown> = {}) => ({
   id, name, version: '1.0.0', run: 'npx' as const, available: true, registered: false,
   installed: { path: `/usr/local/bin/${id}`, version: '1.0.0', channelLabel: 'your PATH' },
   ...over,
+})
+
+it('can add the same agent back after Add and use and removal in one window', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const info = harness.runtime('beta', 'Beta')
+  const saved = session({ runtime: info.id, turns: [{ id: turnId('kept'), status: 'completed', items: [
+    { id: itemId('reply'), type: 'assistantMessage', text: 'The layout fits.' },
+  ] }] })
+  const key = sessionKey(info.id, saved.id)
+  Object.assign(store.getSnapshot(), rig(null, new Map(), {
+    status: 'open', historyLoaded: true, deskWorked: false, runtimes: [], activeRuntime: null,
+  }).store.getSnapshot())
+  const events = store.transport as unknown as { handlers: import('../lib/transport').TransportEvents }
+  vi.spyOn(store, 'loadAccounts').mockResolvedValue()
+  vi.spyOn(store, 'loadUsage').mockResolvedValue()
+  vi.spyOn(store, 'checkRuntime').mockResolvedValue()
+  vi.spyOn(store, 'refreshRuntime').mockResolvedValue()
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => {
+    if (method === 'acp/catalog') return [installedTemplate('beta', 'Beta')]
+    if (method === 'acp/registry') return { agents: [], fetchedAt: null }
+    if (method === 'acp/register') {
+      events.handlers.onNotification({ method: 'runtime/added', params: { info } })
+      return { runtime: info.id, info }
+    }
+    if (method === 'acp/remove') events.handlers.onNotification({ method: 'runtime/removed', params: { runtime: info.id } })
+    if (method === 'session/read' || method === 'session/resume') return saved
+    if (method === 'runtime/sessionDefaults') return []
+    return null
+  }) as never)
+  render(store, null)
+  await act(async () => {})
+  const add = container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!
+  expect(add.textContent).toBe('Add and use')
+  await act(async () => add.click())
+  await act(async () => { await store.openSession(saved.id, { runtime: info.id }) })
+  render(store, key)
+  await act(async () => { await store.removeAgent(info.id) })
+  request.mockClear()
+  await act(async () => { await store.openSession(saved.id, { runtime: info.id }) })
+  expect(request).not.toHaveBeenCalledWith('session/resume', expect.anything())
+  const back = [...container.querySelectorAll('button')].find(one => one.textContent === 'Add Beta back')
+  expect(back).toBeDefined()
+  await act(async () => back!.click())
+  expect(request).toHaveBeenCalledWith('acp/register', { template: 'beta' })
+  expect(request).toHaveBeenCalledWith('session/resume', { runtime: info.id, sessionId: saved.id })
+  expect(container.querySelector('textarea')).not.toBeNull()
+  expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('The layout fits.')
+  expect(store.getSnapshot().notices).toEqual([])
+})
+
+it.each([true, false])('keeps the transcript and offers the right recovery when installed is %s', async installed => {
+  const runtime = runtimeId('synthetic-missing')
+  const saved = session({ runtime, turns: [{ id: turnId('kept'), status: 'completed', items: [
+    { id: itemId('answer'), type: 'assistantMessage', text: 'The layout fits.' },
+  ] }] })
+  const key = sessionKey(runtime, saved.id)
+  const { store } = rig(null, new Map(), { runtimes: [], sessions: new Map([[key, saved]]), activeSessionKey: key })
+  vi.mocked(store.acpRegistry).mockResolvedValue({ fetchedAt: 1,
+    agents: [registryAgent(runtime, 'Demo Agent', installed ? {} : { installed: undefined })] })
+  store.selectRuntime = vi.fn()
+  store.openSession = vi.fn(async () => true)
+  vi.mocked(store.addAgent).mockImplementation(async () => {
+    Object.assign(store.getSnapshot(), { runtimes: [harness.runtime(runtime, 'Demo Agent')] })
+    return runtime
+  })
+  const onOpenRuntimes = vi.fn()
+  render(store, key, { onOpenRuntimes })
+  await act(async () => {})
+  expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('The layout fits.')
+  expect(container.textContent).toContain('Demo Agent was removed from HarnessDesk. Add it back to continue this conversation.')
+  expect(container.textContent).not.toContain(runtime)
+  expect(container.querySelector('textarea')).toBeNull()
+  const label = installed ? 'Add Demo Agent back' : 'Settings › Runtimes'
+  const button = [...container.querySelectorAll('button')].find(one => one.textContent === label)
+  expect(button).toBeDefined()
+  await act(async () => button!.click())
+  if (installed) {
+    expect(store.addAgent).toHaveBeenCalledWith({ registry: { id: runtime } })
+    expect(store.openSession).toHaveBeenCalledWith(saved.id, { runtime, reveal: false })
+    render(store, key)
+    expect(container.textContent).not.toContain('removed from HarnessDesk')
+    expect(container.querySelector('textarea')).not.toBeNull()
+    expect(container.textContent).toContain('The layout fits.')
+  } else {
+    expect(onOpenRuntimes).toHaveBeenCalledOnce()
+    expect(store.addAgent).not.toHaveBeenCalled()
+  }
+  expect(store.notice).not.toHaveBeenCalled()
 })
 
 it('offers an installed registry agent beside the template agents and adds it by registry id', async () => {
@@ -2277,8 +2408,7 @@ describe('agent switch history', () => {
     render(store)
     await act(async () => {})
     expect(container.textContent).toContain('Earlier reply')
-    expect(container.textContent).toContain('Runtime is not added to HarnessDesk.')
-    expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Add a runtime')).toBe(true)
+    expect(container.textContent).toContain('The current agent was removed from HarnessDesk')
     expect(container.textContent).toContain('Switched from First agent to an unavailable agent')
   })
 
@@ -2295,4 +2425,28 @@ describe('agent switch history', () => {
     expect(container.textContent).toContain('Unrelated question')
     expect(container.textContent).not.toContain('Leaked question')
   })
+})
+
+it('keeps the tested hash and subject on the title line when the folder HEAD moves', () => {
+  const testCommit = { hash: 'a1234567' + 'b'.repeat(32), subject: 'First version' }
+  for (const sha of [testCommit.hash, 'f'.repeat(40)]) {
+    render(rig(session({ testCommit, git: { branch: 'main', sha } as Session['git'] })).store)
+    const chip = container.querySelector('[data-topbar-title] [title*="First version"]')
+    expect(chip?.textContent).toBe('Testing a1234567')
+    expect(chip?.getAttribute('title')).toContain(testCommit.hash)
+  }
+})
+
+it('shows the held simulator only on its conversation, alongside the tested revision', () => {
+  const one = session({ testCommit: { hash: 'a'.repeat(40), subject: 'First version' } })
+  const held = { ...one, simulator: { managed: true, name: 'HarnessDesk iPhone 1', udid: '00000000-0000-0000-0000-000000000001', count: 2 } }
+  render(rig(one, new Map(), { history: [held] }).store)
+  const chip = container.querySelector('[data-topbar-title] [title*="000000000001"]')
+  expect(chip?.textContent).toBe('HarnessDesk iPhone 1 +1')
+  expect(chip?.getAttribute('title')).toContain('Created by HarnessDesk')
+  render(rig(one, new Map(), { history: [{ ...held, simulator: { ...held.simulator, managed: false } }] }).store)
+  expect(container.querySelector('[data-topbar-title] [title*="000000000001"]')?.getAttribute('title')).toContain('Requires an explicit device ID')
+  expect(container.textContent).toContain('Testing aaaaaaaa')
+  render(rig(one, new Map(), { history: [{ ...held, id: sessionId('other') }] }).store)
+  expect(container.textContent).not.toContain('HarnessDesk iPhone 1')
 })

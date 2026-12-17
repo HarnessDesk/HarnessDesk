@@ -4752,8 +4752,8 @@ it('shows an unavailable runtime on Work and in the Seats inspector', async () =
  const members = [{ id: 'missing', session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Reviewer' }, openedAt: 1, closed: null }]
  const { store } = rig([CODEX], [], {}, { ...GOAL, members: members as unknown as GoalView['members'] })
  await render(store)
- expect(container.querySelector('[data-seat="missing"]')?.textContent).toContain('Runtime is not added to HarnessDesk.')
- expect(row('Runtime is not added to HarnessDesk.').textContent).toContain('Unavailable')
+ expect(container.querySelector('[data-seat="missing"]')?.textContent).toContain('This agent is not added to HarnessDesk.')
+ expect(row('This agent is not added to HarnessDesk.').textContent).toContain('Unavailable')
  expect(memberList().textContent).toContain('Add a runtime')
 })
 

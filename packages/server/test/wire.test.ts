@@ -2368,6 +2368,7 @@ type FolderMethod = {
  * and without a line here fails the build rather than going untested.
  */
 const RELATIVE_FOLDER_ASKS: { readonly [M in FolderMethod]: (cwd: string) => HostParams<M> } = {
+  'brief/start': cwd => ({ cwd, brief: 'Check' }),
   'goal/create': (cwd) => ({ root: cwd, sentence: 'Finish the probe' }),
   'session/list': (cwd) => ({ runtime: FAKE_RUNTIME_ID, cwd }),
   'runtime/sessionDefaults': (cwd) => ({ runtime: FAKE_RUNTIME_ID, cwd }),
@@ -2390,6 +2391,7 @@ const RELATIVE_FOLDER_ASKS: { readonly [M in FolderMethod]: (cwd: string) => Hos
  * before its handler runs, in the shape's own words, and handed to nothing.
  */
 const EMPTY_CWD_SHAPE_REFUSALS: { readonly [M in FolderMethod]?: string } = {
+  'brief/start': 'message.params.cwd: expected a non-empty string',
   'goal/create': 'message.params.root: expected a non-empty string',
   'agent/seat': 'message.params.cwd: expected a non-empty string',
 }

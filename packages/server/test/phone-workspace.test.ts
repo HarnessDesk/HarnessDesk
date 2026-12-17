@@ -1097,7 +1097,8 @@ for (const [verb, params] of [
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
   } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'],
-    archive: { set: async () => {} } as unknown as HostContext['archive'], sessionWorktrees: {
+    archive: { set: async () => {} } as unknown as HostContext['archive'],
+    servers: { close: async () => {} } as unknown as HostContext['servers'], sessionWorktrees: {
       remember: async () => {}, prepare: async () => ({}), cleanup: async () => undefined,
     } as unknown as HostContext['sessionWorktrees'],
     // Archive reads the worktree setting; none stored is the default.

@@ -5,7 +5,7 @@ const frames = process.env.PLUGIN_TOOL_FRAMES
 for (const theme of ['light', 'dark'] as const) {
   test(`plugin tool titles and group reach note in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=plugins&frame-plugin-page=capabilities&frame-plugin-reach=1', theme)
-    const tools = page.getByRole('region', { name: '14 tools', exact: true })
+    const tools = page.getByRole('region', { name: '15 tools', exact: true })
     await expect(tools).toBeVisible()
     if (frames) await page.screenshot({ path: `${frames}/capabilities-${theme}.png` })
     await expect(tools.locator('[data-slot="row-title"]').first()).toHaveText('Open a page')
@@ -15,10 +15,10 @@ for (const theme of ['light', 'dark'] as const) {
   })
   test(`plugin tool exceptions stay beside their titles in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=plugins&frame-plugin-page=capabilities', theme)
-    const tools = page.getByRole('region', { name: '14 tools', exact: true })
+    const tools = page.getByRole('region', { name: '15 tools', exact: true })
     if (frames) await page.screenshot({ path: `${frames}/own-config-${theme}.png` })
     await expect(tools.locator('[data-slot="row-title-name"]').first()).toHaveText('Open a page')
-    await expect(tools.locator('[data-slot="row-title-chip"]')).toHaveCount(14)
+    await expect(tools.locator('[data-slot="row-title-chip"]')).toHaveCount(15)
     await expect(tools.locator('[data-slot="row-title-chip"]').first()).toHaveText('Own config only')
   })
   test(`plugin detail keeps titles and whole descriptions in ${theme}`, async ({ page }) => {

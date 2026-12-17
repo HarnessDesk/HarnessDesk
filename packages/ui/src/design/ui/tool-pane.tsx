@@ -366,8 +366,10 @@ const ToolPaneDocumentTab = ({ className, ...props }: React.ComponentProps<'span
       'flex h-(--hd-control-h) min-w-24 shrink cursor-pointer items-center gap-1.5 rounded-(--hd-radius-sm) py-0 pr-2 pl-2 text-base leading-(--hd-line) whitespace-nowrap text-(--hd-secondary-foreground)',
       'hover:bg-(--hd-hover) hover:text-(--hd-foreground)',
       'data-[clipped]:pointer-events-none data-[clipped]:opacity-0 [&>svg]:shrink-0',
-      // Reserve room for the page name. The cap overrides the shared chip's max-width.
-      'has-[[data-slot=chip]]:min-w-44 [&>[data-slot=chip]]:max-w-2/5! [&>[data-slot=chip]]:shrink-0',
+      // Let the badge use its natural width until the strip gets crowded.
+      // Leave room for the page title when a long badge has to shrink.
+      'has-[[data-slot=chip]]:min-w-44 has-[[data-slot=chip]]:[&>[data-slot=tool-pane-tab-label]]:min-w-8',
+      '[&>[data-slot=chip]]:min-w-0 [&>[data-slot=chip]]:shrink!',
       'data-[active]:bg-(--hd-muted) data-[active]:text-(--hd-foreground) data-[active]:shadow-[inset_0_0_0_1px_var(--hd-border)]',
       // A tab in a strip the person orders draws its move the way every sortable item does.
       sortableItemClass('horizontal'),

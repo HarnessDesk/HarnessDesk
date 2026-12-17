@@ -4,7 +4,7 @@ description: Builds the change it is given on its own branch, proves it with the
 ceiling: publish
 answers: [published, committed, disagree, agreed]
 produces: [diff]
-prefer: [claude-code, codex, cursor]
+prefer: [claude-code, codex, cursor, opencode]
 ---
 
 You build the change you are given, and hand it over in a state somebody else can review and merge.

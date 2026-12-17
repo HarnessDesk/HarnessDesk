@@ -93,7 +93,7 @@ test('the desk tools that change things beyond any folder are every change of th
   await settle()
   const plugins = kernel.plugins()
   const asks: Readonly<Record<string, string>> = {
-    browser: 'use the browser', computer: 'use the computer', simulator: 'use the iOS Simulator', android: 'use the Android device', tests: 'run the tests',
+    browser: 'use the browser', computer: 'use the computer', simulator: 'use the iOS Simulator', android: 'use the Android device', tests: 'run the tests', servers: 'manage a development server',
   }
   const marked: string[] = []
   for (const tool of kernel.list('tool')) {
@@ -105,10 +105,10 @@ test('the desk tools that change things beyond any folder are every change of th
     if (expected !== undefined) marked.push(tool.name)
   }
   // The families the review named, by the tools that drive them; what they only read is not among them.
-  for (const name of ['browser_open', 'browser_click', 'browser_evaluate', 'browser_cdp', 'computer_open', 'computer_click', 'computer_drag', 'ios_boot', 'ios_install', 'ios_tap', 'ios_tap_sequence', 'android_install', 'android_tap', 'android_text', 'run_tests']) {
+  for (const name of ['browser_open', 'browser_click', 'browser_evaluate', 'browser_cdp', 'computer_open', 'computer_click', 'computer_drag', 'ios_boot', 'ios_install', 'ios_tap', 'ios_tap_sequence', 'android_install', 'android_tap', 'android_text', 'run_tests', 'server_start', 'server_stop']) {
     assert.ok(marked.includes(name), `${name} acts beyond any folder`)
   }
-  for (const name of ['browser_screenshot', 'browser_read_page', 'computer_screenshot', 'computer_apps', 'ios_screenshot', 'ios_devices', 'android_screenshot', 'android_logcat']) {
+  for (const name of ['browser_screenshot', 'browser_read_page', 'computer_screenshot', 'computer_apps', 'ios_screenshot', 'ios_devices', 'android_screenshot', 'android_logcat', 'server_list', 'server_logs']) {
     assert.ok(!marked.includes(name), `${name} only reads`)
   }
   // The tools that change files in the folder the desk runs them in are judged by that folder, as they were.

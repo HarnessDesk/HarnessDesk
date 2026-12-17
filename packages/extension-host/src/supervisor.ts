@@ -21,7 +21,7 @@ import {
   mergePermissions,
   pluginsRoot,
   readInstalledManifest,
-  withIosInputSignal, iosCallTimeoutMs,
+  withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
   canonicalScopeQuery,
   canonicalRoot,
@@ -245,7 +245,7 @@ const BROWSER_HOLD_AFTER_MS = 250
 
 export class PluginHostProcess {
   readonly #computerInvocations = new Map<string,{owner:string;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void;abort:()=>void}>()
-  readonly #iosInvocations = new Map<string, { owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
+  readonly #iosInvocations = new Map<string, { scope: ScopeQuery; owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
   #child: ChildProcess | null = null
   /**
    * The name the plugin's kernel gave it inside this process (`<id>#<n>`).
@@ -921,7 +921,7 @@ export class PluginHostProcess {
             }, timeoutMs)
             timer.unref?.()
           })
-          const result = await Promise.race([withIosInputSignal(lease.signal, () => answerIosCall(this.#options.iosEngine!, params.call)), expired])
+          const result = await Promise.race([withIosInputSignal(lease.signal, () => withIosScope(lease.scope, () => answerIosCall(this.#options.iosEngine!, params.call))), expired])
           reply({ response: request.request, result: result === undefined ? null : result }); return
         } finally { clearTimeout(timer); release() }
       }
@@ -1748,7 +1748,10 @@ export class PluginHostProcess {
         }
         const token = randomUUID()
         iosInvocations[this.#reportedInstanceId ?? String(owner.instanceId)] = token
-        this.#iosInvocations.set(token, { owner: String(owner.instanceId), signal: iosController.signal, hold: () => lifetime.hold(), abort: () => iosController.abort() })
+        const input = params as { scope?: ScopeQuery; query?: ScopeQuery; invocation?: HookInvocation }
+        const scope = input.scope ?? input.query ?? input.invocation?.scope ?? {}
+        this.#iosInvocations.set(token, { scope, owner: String(owner.instanceId), signal: iosController.signal,
+          hold: () => lifetime.hold(), abort: () => iosController.abort() })
       }
       if(computerGranted && computerInvocation)for(const owner of computerOwners){
         const token=randomUUID()
@@ -2418,6 +2421,14 @@ export class SupervisedExtensionHost {
 
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
+
+  setPictureEngine(engine: import('@harnessdesk/cordis-host').PictureEngine): void {
+    this.#kernel.setPictureEngine(engine)
+  }
+
+  setServerEngine(engine: import('@harnessdesk/cordis-host').ServerEngine): void {
+    this.#kernel.setServerEngine(engine)
+  }
 
   /** Resolve in the parent: installed plugins never get a shell-root setter. */
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void {

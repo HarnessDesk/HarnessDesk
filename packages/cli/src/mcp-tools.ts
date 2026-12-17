@@ -59,6 +59,7 @@ export class ToolInputError extends Error {}
 /** Commands with no tool, and why. A command added to `COMMANDS` needs a tool or a line here. */
 export const MCP_EXCLUDED: Readonly<Record<string, string>> = {
   watch: 'streams forever; use run_wait or status',
+  'run start': 'starts an ordinary conversation with local permission choices',
 }
 
 /** `run_wait` without a timeout waits this many seconds, and never more than the cap: most clients cut off a tool call that never ends. */
