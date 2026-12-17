@@ -100,10 +100,10 @@ it('Settings › Workspaces marks the row whose folder is gone, and only that on
   expect(old!.textContent).toContain('Folder not found')
   expect(old!.textContent).not.toContain('Current')
   expect(moved!.textContent).not.toContain('Folder not found')
-  // Paths that share a long start are told apart by their ends: the middle gives way, the whole path is on hover.
+  // The path reads as one line before it is measured, and hover gives the absolute path.
   const path = moved!.querySelector<HTMLElement>('[data-slot="middle-truncate"]')!
   expect(path.title).toBe(NEW)
-  expect(path.querySelector('[data-part="tail"]')!.textContent).toBe('/storefront')
+  expect(path.querySelector('[data-part="tail"]')!.textContent).toBe('~/work/storefront')
 })
 
 it('the project page of a folder that is gone says so, asks Git nothing, and offers the folder found', async () => {

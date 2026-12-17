@@ -143,14 +143,15 @@ const ComposerText = ({ className, rows = 1, ...props }: React.ComponentProps<'t
  * on the left and commits on the right, and a send button that drifts left of a
  * model picker gets pressed before the model is chosen.
  */
-const ComposerTools = ({ className, ...props }: React.ComponentProps<'div'>) => (
-  <div
+const ComposerTools = ({ className, ...props }: React.ComponentProps<'div'> & { 'data-composer-layout'?: 'draft' | 'live' }) => {
+  const tools = <div
     data-slot="composer-tools"
     data-surface=""
     className={cn(styles.tools, 'flex min-w-0 items-center gap-1 pt-1 pr-2 pb-2 pl-2.5', className)}
     {...props}
   />
-)
+  return props['data-composer-layout'] ? <div className={styles.toolbarWidth}>{tools}</div> : tools
+}
 
 /**
  * Send.

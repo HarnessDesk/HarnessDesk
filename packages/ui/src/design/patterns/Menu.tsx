@@ -269,6 +269,8 @@ export interface MenuItemProps {
   readonly ref?: Ref<HTMLButtonElement>
   readonly icon?: ReactNode
   readonly label: ReactNode
+  /** A choice name that stays on one line and stays readable on hover. */
+  readonly name?: string
   readonly hint?: ReactNode
   readonly shortcut?: string
   readonly value?: ReactNode
@@ -295,6 +297,7 @@ export const MenuItem = ({
   ref,
   icon,
   label,
+  name,
   hint,
   shortcut,
   value,
@@ -328,7 +331,7 @@ export const MenuItem = ({
       {...(current ? { 'data-current': '', 'aria-current': true } : {})}
       {...(expanded === undefined ? {} : { 'aria-expanded': expanded })}
       {...(reason ? { 'aria-describedby': reasonId } : {})}
-      label={label}
+      label={name ? <span data-menu-name=""><bdi>{label}</bdi></span> : label}
       icon={icon}
       hint={reason ?? hint}
       hintId={reason ? reasonId : hintId}
@@ -336,11 +339,11 @@ export const MenuItem = ({
       meter={meter}
       trailing={trailing ?? (value != null || shortcut || selected !== undefined ? <>
         {typeof value === 'string' ? <span data-menu-value="">{value}</span> : value}
+        {selected !== undefined && (!shortcut || selected) && <span data-menu-check="" aria-hidden="true">{selected && <CheckIcon size={16} />}</span>}
         {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
-        {selected !== undefined && <span data-menu-check="" aria-hidden="true">{selected && <CheckIcon size={16} />}</span>}
       </> : undefined)}
       disabled={Boolean(disabled)}
-      title={reason ?? title}
+      title={name && (reason ?? title) ? `${name} · ${reason ?? title}` : name ?? reason ?? title}
       closeOnClick={!keepOpen}
       onFocus={onHighlight}
       onPointerEnter={onHighlight}
@@ -443,6 +446,7 @@ export const Submenu = ({
   width: _width,
   icons: childIcons = 'none',
   wide = true,
+  compactList = false,
   children,
   onOpenChange,
 }: {
@@ -457,6 +461,7 @@ export const Submenu = ({
   width?: number
   icons?: MenuIcons
   wide?: boolean
+  compactList?: boolean
   children: ReactNode
   onOpenChange?: (open: boolean) => void
 }) => {
@@ -601,6 +606,7 @@ export const Submenu = ({
         ref={placeFlyout}
         icons={childIcons}
         wide={wide}
+        data-compact-list={compactList ? '' : undefined}
         collisionAvoidance={{ fallbackAxisSide: 'none' }}
         sticky
       >

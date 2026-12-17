@@ -99,6 +99,7 @@ export const InstallPlugin = ({ onClose, source }: {
   return (
     <Dialog
       title={source ? 'Update from source' : 'Install a plugin'}
+      description={inspected ? undefined : 'Enter a plugin folder or package to review it before installing.'}
       size="md"
       onClose={onClose}
       footer={
@@ -127,10 +128,6 @@ export const InstallPlugin = ({ onClose, source }: {
     >
       {!inspected ? (
         <>
-          <Text as="p" role="muted">
-            Get a plugin folder or package name from the plugin’s author.
-            You can review what it can do before installing it.
-          </Text>
           <Field label="Plugin folder or package">{control =>
             <Input {...control}
               placeholder="/path/to/plugin  or  @scope/plugin-name"

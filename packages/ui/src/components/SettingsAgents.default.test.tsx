@@ -178,7 +178,7 @@ const click = async (node: Element | null | undefined, what: string): Promise<vo
 
 const back = async (): Promise<void> => {
   await click(
-    [...container.querySelectorAll('button')].find((node) => node.textContent?.trim() === 'Back to Runtimes'),
+    container.querySelector('button[aria-label="Back to Runtimes"]'),
     'the back link',
   )
 }

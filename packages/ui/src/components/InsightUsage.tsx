@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { InsightBreakdown, InsightDimension, InsightMetric, InsightReport, RuntimeId } from '@harnessdesk/protocol'
+import { INSIGHT_ROW_NOTES, type InsightBreakdown, type InsightDimension, type InsightMetric, type InsightReport, type RuntimeId } from '@harnessdesk/protocol'
 
 import { formatTokens } from '../lib/context-usage'
 import { folderName } from '../lib/projects'
@@ -170,7 +170,7 @@ export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedRepo
   const emptyDescription = breakdown?.reason ?? 'Unknown historical usage remains unassigned.'
   return <>
     {summary}
-    {rangeWarning ? <Banner tone="warning" title={hasAmounts ? 'Amounts are incomplete for this range' : 'Amounts are unknown for this range'} actions={incomplete && (owned ? days !== 1 : rangeDays !== 1) && (owned || onShorterRange) && <Button variant="outline" size="sm" onClick={shorter}>Last 24 hours</Button>}>{reason}{emptyAttribution && <> {emptyTitle} {emptyDescription}</>}</Banner> : null}
+    {rangeWarning ? <Banner tone="warning" measure="container" title={hasAmounts ? 'Amounts are incomplete for this range' : 'Amounts are unknown for this range'} actions={incomplete && (owned ? days !== 1 : rangeDays !== 1) && (owned || onShorterRange) && <Button variant="outline" size="sm" onClick={shorter}>Last 24 hours</Button>}>{reason}{emptyAttribution && <> {emptyTitle} {emptyDescription}</>}</Banner> : null}
     {emptyAttribution && !rangeWarning ? <Rows><EmptyState variant="row" title={emptyTitle} description={emptyDescription} /></Rows> : null}
     {breakdown && !emptyAttribution && <DashboardTable kind="insight">
       <TableHeader><TableRow>
@@ -189,12 +189,12 @@ export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedRepo
         const latest = executions.sort((a,b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0]
         const name = view === 'goal' ? goal?.board.name ?? row.label : row.label
         const branch = row.goal ? snapshot.lanes.find(lane => lane.goal === row.goal)?.branch ?? latest?.base?.branch : null
-        const facts = view === 'goal' && goal ? [`Team ${goal.board.name}`, latest ? `${latest.document.flow.name} flow` : null, branch ? `branch ${branch}` : null].filter(Boolean).join(' · ') : null
+        const facts = view === 'goal' && goal ? [latest ? `${latest.document.flow.name} flow` : null, branch ? `branch ${branch}` : null].filter(Boolean).join(' · ') : null
         const runs = teams.size > 0 && [...teams].every(team => readTeams.has(team) && !unavailableTeams.has(team)) && executions.every(run => run.startedAt !== undefined) ? executions.filter(run => run.startedAt! >= report.query.from && run.startedAt! <= report.query.to && ((view === 'goal' && runtime === null) || run.rounds.some(round => round.seats.some(id => seats.some(seat => seat.id === id))))).length : null
         const open = view === 'goal' && row.goal ? () => onGoal(row.goal!) : null
         return <TableRow key={row.key} interactive={open !== null} onClick={open ?? undefined}>
           <TableCell lead={view === 'goal' ? <IconTile shape="face" tone="neutral"><GoalIcon /></IconTile> : undefined}>
-            <div><Text as="div" role="subject" truncate>{name}</Text>
+            <div><Text as="div" role="subject" truncate title={name}>{name}</Text>
             {row.note && row.note !== groupNote && <Text as="div" role="meta" className="whitespace-normal">{row.note}</Text>}
             {facts && <Text as="div" role="meta" truncate title={facts}>{facts}</Text>}</div>
           </TableCell>
@@ -210,7 +210,8 @@ export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedRepo
         {view === 'goal' && <TableCell />}
       </TableRow></TableFooter>
     </DashboardTable>}
-    {groupNote && <Note>{groupNote}</Note>}
+    {groupNote && <Note>{groupNote === INSIGHT_ROW_NOTES.goal || groupNote === INSIGHT_ROW_NOTES.agent
+      ? 'Usage is attributed using historical Seat records.' : groupNote}</Note>}
     {(retrying || teamIds.some(team => unavailableTeams.has(team))) && <Note tone="warn" action={<Button variant="outline" size="sm" disabled={retrying} focusableWhenDisabled onClick={() => {
       if (retrying) return
       for (const team of teamIds) if (unavailableTeams.has(team)) history.retrying.add(team)

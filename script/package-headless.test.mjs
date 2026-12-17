@@ -7,7 +7,7 @@ import { test } from 'node:test'
 
 test('the headless staging tree contains UI and resolved production dependencies, excluding native and test artifacts', async t => {
   const { stageHeadless } = await import('./package-headless.mjs')
-  const fixture = await mkdtemp(join(tmpdir(), 'hd-package-test-'))
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'hd-package-test-')))
   t.after(() => rm(fixture, { recursive: true, force: true }))
   const host = join(fixture, 'packages/server')
   const dependency = join(fixture, 'packages/dep')

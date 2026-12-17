@@ -2,7 +2,7 @@ import { useDestinationActive } from '../panels/destination-page'
 import { useEffect, useRef, useState } from 'react'
 import type { RuntimeId, RuntimeResources as Cost } from '@harnessdesk/protocol'
 import { accountKey, accountName, agentKey } from '../lib/accounts'
-import { Button, Chip, Note, SectionHead, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
+import { Button, Chip, Note, ProcessResourcesTable, SectionHead } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 
 export const RuntimeResources = ({ runtime }: { readonly runtime?: RuntimeId }) => {
@@ -58,22 +58,22 @@ export const RuntimeResources = ({ runtime }: { readonly runtime?: RuntimeId }) 
   }
   const shown = costs.filter((cost) => runtime === undefined ? cost.processes !== 0 : cost.runtime === runtime)
   const rows = shown.filter(cost => cost.processes !== 0)
-  const reasons = [...new Set(rows.map(cost => cost.reason).filter((reason): reason is string => reason !== null))]
   if (shown.length === 0 && !problem) return null
   return <>
     <SectionHead level="label" name="Process resources" />
     {shown.some(cost => cost.processes === 0) && <Chip tone="neutral">Not running</Chip>}
-    {rows.length > 0 && <Table density="compact" inset="row">
-      <TableHeader><TableRow><TableHead>Runtime</TableHead><TableHead numeric>Processes</TableHead><TableHead numeric>Resident memory</TableHead><TableHead align="end"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
-      <TableBody>{rows.map((cost) => <TableRow key={cost.runtime}>
-        <TableHead variant="row"><Text role="prose">{nameFor(cost.runtime)}</Text></TableHead>
-        <TableCell numeric>{cost.processes === null ? 'Unavailable' : `${cost.processes} ${cost.processes === 1 ? 'process' : 'processes'}`}</TableCell>
-        <TableCell numeric>{cost.residentBytes === null ? 'Unavailable' : `${Math.round(cost.residentBytes / 1024 / 1024)} MiB`}</TableCell>
-        <TableCell align="end"><Button size="sm" variant="outline" title={busy !== null ? (busy === cost.runtime ? 'Recycling this runtime…' : 'Wait for the current recycle to finish.') : !cost.canRecycle ? cost.reason ?? 'Let its work finish and close its conversations before recycling.' : 'Recycle this idle runtime'} aria-label={`Recycle idle ${nameFor(cost.runtime)}`} disabled={!cost.canRecycle || busy !== null} onClick={() => { void recycle(cost.runtime) }}>Recycle</Button></TableCell>
-      </TableRow>)}</TableBody>
-    </Table>}
-    {reasons.map(reason => <Note key={reason}>{reason}</Note>)}
-    {rows.length > 0 && <Note>Includes child processes. Resident memory can count shared pages more than once. Updates every five seconds.</Note>}
+    {rows.length > 0 && <ProcessResourcesTable rows={rows.map(cost => {
+      const name = nameFor(cost.runtime)
+      return {
+        id: cost.runtime,
+        name,
+        reason: cost.canRecycle ? undefined : cost.reason ?? 'Finish its work and close its conversations.',
+        processes: cost.processes === null ? 'Unavailable' : `${cost.processes} ${cost.processes === 1 ? 'process' : 'processes'}`,
+        memory: cost.residentBytes === null ? 'Unavailable' : `${Math.round(cost.residentBytes / 1024 / 1024)} MiB`,
+        action: <Button size="sm" variant="outline" title={busy !== null ? (busy === cost.runtime ? 'Recycling this runtime…' : 'Wait for the current recycle to finish.') : !cost.canRecycle ? cost.reason ?? 'Let its work finish and close its conversations before recycling.' : 'Recycle this idle runtime'} aria-label={`Recycle idle ${name}`} disabled={!cost.canRecycle || busy !== null} onClick={() => { void recycle(cost.runtime) }}>Recycle</Button>,
+      }
+    })} />}
+    {rows.length > 0 && <Note ink="secondary">Includes child processes. Resident memory can count shared pages more than once. Updates every five seconds.</Note>}
     {problem && <Note tone="bad">{problem}</Note>}
   </>
 }

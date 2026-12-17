@@ -9,6 +9,7 @@ import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
 import { identicalAttempts, roleCeiling, seatLabel, startRefusal, startingModel, supportsAttemptCheck, supportsComparisonJudge, teamPlanCardHeight, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords, raceRoleId } from '../lib/flows'
 import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
+import { withoutRepeatedNames } from '../lib/options'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
 import { AgentIcon, AlertIcon, CaretIcon, CheckIcon } from './Icons'
@@ -937,8 +938,8 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
           titleChip={sameRace && one.key === sameRaceKey ? <Chip tone="neutral" size="sm" title={SAME_RACE}>Same setup</Chip> : undefined} />)}
       </Rows></Fieldset>}
       {validation}
-      <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
       <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls tabStops={false} title="How it runs" />
+      <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
       {/* Below the drawing, so it comes and goes without moving it; the row's chip says it where the seats are chosen. */}
       {sameRaceNote}
     </section>
@@ -995,13 +996,13 @@ const useStartModels = (root: string | undefined, runtimes: readonly string[]): 
 const SAME_RACE = 'Both attempts run the same agent with the same model, so this compares two samples of one setup.'
 
 const TeamSeatPicker = ({ label, title, value, choices, disabled, onChange, onOpenChange }: {
-  readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly { value: string; label: string; title?: string; disabled?: string }[]
+  readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly { value: string; label: string; title?: string; hint?: string; disabled?: string }[]
   readonly disabled?: boolean; readonly onChange: (value: string) => void; readonly onOpenChange?: (open: boolean) => void
 }) => <Popover fullWidth aria-label={label} title={title ?? label} disabled={disabled} focusableWhenDisabled align="left" onOpenChange={onOpenChange}
   triggerVariant={{ variant: 'outline', size: 'sm' }}
   label={<><Text role="row" truncate>{choices.find(one => one.value === value)?.label ?? value}</Text><CaretIcon size={13} /></>}>
   {close => <Menu close={close}>{choices.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
-    label={choice.label} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
+    label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}</Menu>}
 </Popover>
 
 export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, manual, onChange }: {
@@ -1046,6 +1047,12 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   }, [runtime, root, startKey, store])
   const started = start?.key === startKey ? start : null
   const models = catalog.runtime === runtime ? catalog.models : runtime === snapshot.activeRuntime ? snapshot.models : []
+  const listedModels = withoutRepeatedNames({
+    type: 'select', id: 'model', label: 'Model', currentValue: effectiveSeat?.model ?? '',
+    choices: models.filter(one => !one.hidden).map(one => ({ value: one.id, label: one.displayName, aliasOf: one.aliasOf })),
+  }).choices
+  const modelNames = new Map<string, number>()
+  for (const one of listedModels) modelNames.set(one.label, (modelNames.get(one.label) ?? 0) + 1)
   const startModel = started?.model ?? null
   // Only an agent that cannot say what it starts with is taken at its catalogue's word.
   const model = effectiveSeat?.model || startModel ? models.find(one => one.id === (effectiveSeat?.model ?? startModel))
@@ -1114,7 +1121,7 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
   // The independence question's No finds this step's agent by its role (IndependentAnswers).
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
   if (display) return <Text role="meta" truncate title={summary}>{summary}</Text>
-  return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" panelWidth="trigger" triggerRef={tagRole}
+  return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" drop="up" panelWidth="fixed" triggerRef={tagRole}
     triggerVariant={{ variant: 'outline', size: 'sm' }}
     label={<><Text role="row" truncate>{chip}</Text><CaretIcon size={13} /></>}>
     {() => <div role="group" aria-label={`${label} configuration`}>
@@ -1125,7 +1132,7 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
           <Row layout="aligned-control" title="Model" desc={!effectiveSeat.model && started?.note ? started.note : undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
             choices={[{ value: '', label: 'Default model' },
               ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
-              ...models.filter(one => !one.hidden).map(one => ({ value: one.id, label: one.displayName }))]}
+              ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
             onChange={changeModel} />} />
           {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="aligned-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={effectiveSeat.effort ?? ''}
             choices={[{ value: '', label: 'Default effort' },

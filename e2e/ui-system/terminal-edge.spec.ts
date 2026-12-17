@@ -1,4 +1,25 @@
 import { expect, test } from '@playwright/test'
+import { openFrame } from './frame-contract-helpers'
+
+test('an ended shell hides the cursor and a new shell draws it again', async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation&frame-terminal-ended=1', 'light', 1280)
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await page.locator('[data-work-tool="terminal"]:visible').click()
+  const pane = page.locator('[data-frame-region="right"]')
+  await expect(pane.getByText('This terminal has ended.')).toBeVisible()
+  const terminal = pane.locator('.xterm:visible')
+  const cursor = terminal.locator('.xterm-cursor')
+  await terminal.locator('.xterm-helper-textarea').focus()
+  await expect(cursor).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  const restart = pane.locator('[data-terminal-restart]')
+  await expect(restart).toHaveAccessibleName('New shell')
+  await expect(restart).toBeFocused()
+  await restart.click()
+  await expect(pane.getByText('This terminal has ended.')).toBeHidden()
+  await terminal.locator('.xterm-helper-textarea').focus()
+  await expect(cursor).toHaveCount(1)
+})
 
 /**
  * The terminal's bottom edge carries nothing off the theme's background

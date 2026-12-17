@@ -150,9 +150,12 @@ test('FIX3 Plans status chips fit their words in the Status column', async ({ pa
 test('FIX3 Projects warning spans the usage table', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=projects&amounts=unknown', 'light', 1440)
   const warning = page.locator('[data-slot="alert"]').filter({ hasText: 'Amounts are unknown for this range' })
+  const table = page.locator('[data-dashboard-table="insight"]')
   await expect(warning).toBeVisible()
-  const widths = await warning.evaluate(node => ({ warning: node.getBoundingClientRect().width, table: document.querySelector('[data-dashboard-table="insight"]')?.getBoundingClientRect().width ?? 0 }))
-  expect(Math.abs(widths.warning - widths.table), 'the range warning and attribution table share a section width').toBeLessThanOrEqual(1)
+  await expect(table).toBeVisible()
+  const [banner, attribution] = await Promise.all([warning.boundingBox(), table.boundingBox()])
+  expect(Math.abs(banner!.x - attribution!.x), 'the range warning and attribution table share a left edge').toBeLessThanOrEqual(1)
+  expect(Math.abs(banner!.x + banner!.width - attribution!.x - attribution!.width), 'the range warning and attribution table share a right edge').toBeLessThanOrEqual(1)
 })
 
 test('FIX3 year heatmap cells follow weekday labels and keep a partial first week', async ({ page }) => {
@@ -375,12 +378,15 @@ test('E3 Dashboard keeps scope through Back/Forward and local chart state throug
   const account = page.getByRole('menuitemradio').filter({ hasNotText: 'All runtimes' }).first()
   const name = await account.innerText()
   await account.click()
+  const settings = page.locator('[data-page-destination="settings"]:visible')
+  await expect(scope).toContainText(name)
   await page.keyboard.press('Meta+,')
+  await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   await page.keyboard.press('Meta+[')
   await expect(pageChoice(page, 'Group spend by')).toContainText('By project')
   await expect(scope).toContainText(name)
   await page.keyboard.press('Meta+]')
-  await expect(page.locator('[data-page-destination="settings"]:visible')).toHaveCount(1)
+  await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
 })
 
 for (const width of [1440, 720]) test(`E3 Dashboard New session and conversation rows select work ${width}`, async ({ page }) => {

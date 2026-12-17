@@ -4,7 +4,7 @@ import { PaneColumn } from './PaneColumn'
 import styles from './Page.module.css'
 
 /** What a page holds decides its measure: words, a table, or a surface of its own. */
-export type PageWidth = 'reading' | 'wide' | 'canvas'
+export type PageWidth = 'reading' | 'settings' | 'wide' | 'canvas'
 
 /**
  * A page's column — the one way a page sets its width and its margins.
@@ -13,8 +13,9 @@ export type PageWidth = 'reading' | 'wide' | 'canvas'
  *
  * A screen says what kind of page it is and passes its blocks; it does not
  * write a max-width, a padding or an outer margin of its own. `reading` is the
- * app's reading measure (`--hd-column`), centred: a conversation, a setting, a
- * round's findings. `wide` is for tables and card grids (`--hd-page-wide`),
+ * app's reading measure (`--hd-column`), centred: a conversation or a round's
+ * findings. `settings` gives descriptions and their controls a wider column.
+ * `wide` is for tables and card grids (`--hd-page-wide`),
  * centred. `canvas` fills the width and keeps `PaneColumn`'s dense canvas
  * inset (`--hd-space-2`) on all four edges. A canvas may name a `measure` for
  * its page blocks: the canvas keeps its frame inset while those blocks use the

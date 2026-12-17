@@ -886,7 +886,9 @@ it("a line opens its agent's page, where the accounts under it are", async () =>
   // Its ways to add another stand in the section's head.
   expect(button('Add account')).toBeTruthy()
 
-  await act(async () => button('Runtimes')?.click())
+  const back = container.querySelector<HTMLButtonElement>('button[aria-label="Back to Runtimes"]')
+  expect(back?.closest('[data-slot="toolbar"]')?.nextElementSibling?.querySelector('h1')?.textContent).toBe('Alpha')
+  await act(async () => back?.click())
   expect(listed()).toEqual(['Gamma', 'Alpha', 'Beta'])
 })
 

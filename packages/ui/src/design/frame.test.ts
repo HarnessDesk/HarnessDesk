@@ -6,7 +6,6 @@ describe('the frame contract', () => {
     expect(FRAME.sidebar.width).toBeGreaterThanOrEqual(FRAME.sidebar.min)
     expect(FRAME.sidebar.width).toBeLessThanOrEqual(FRAME.sidebar.max)
     expect(FRAME.rightPanel.width).toBeGreaterThanOrEqual(FRAME.rightPanel.min)
-    expect(FRAME.rightPanel.width).toBeLessThanOrEqual(FRAME.rightPanel.max)
   })
 
   test('a menu row is the surface radius less its padding', () => {

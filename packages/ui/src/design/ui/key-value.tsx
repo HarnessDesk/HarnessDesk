@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { createContext, useContext, type CSSProperties } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { FRAME } from '../frame'
 import { ChipLook } from './tone'
 
@@ -57,27 +57,75 @@ export const splitPath = (text: string, at: keyof typeof BREAKS = 'path'): reado
   return [parts.slice(0, cut).join(''), parts.slice(cut).join('')]
 }
 
+/** Keep a whole last segment when possible, with one ellipsis inside the text. */
+export const fitPath = (path: string, width: number, measure: (text: string) => number): string => {
+  if (measure(path) <= width) return path
+  const [head, tail] = splitPath(path)
+  const preserveTail = measure(`…${tail}`) <= width
+  const parts = graphemes(preserveTail ? head : tail)
+  const candidate = (length: number) => preserveTail
+    ? `${parts.slice(0, length).join('')}…${tail}`
+    : `…${parts.slice(parts.length - length).join('')}`
+  let low = 0
+  let high = parts.length
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (measure(candidate(middle)) <= width) low = middle
+    else high = middle - 1
+  }
+  return candidate(low)
+}
+
 type MiddleTruncateProps = Omit<React.ComponentProps<'span'>, 'children'> & {
   children: string
   /** A short visible label that shares the available line width with the path. */
   prefix?: React.ReactNode
   /** Where the kept end starts: the last folder (a path), or the last word (a name). */
   at?: 'path' | 'word'
+  /** Use the entire line to fit a single visible path run with a continuous ellipsis. */
+  fit?: 'line'
   renderPart?: (text: string, offset: number) => React.ReactNode
 }
 
-const MiddleTruncate = ({ children, className, prefix, at = 'path', title: suppliedTitle, renderPart, ...props }: MiddleTruncateProps) => {
+const MiddleTruncate = ({ children, className, prefix, at = 'path', fit, title: suppliedTitle, renderPart, ...props }: MiddleTruncateProps) => {
   const [head, tail] = splitPath(children, at)
   const long = graphemes(head).length > 3
+  const continuous = fit === 'line' && at === 'path' && !renderPart
+  const line = useRef<HTMLSpanElement>(null)
+  const ruler = useRef<HTMLSpanElement>(null)
+  const [fitted, setFitted] = useState<{ path: string; visible: string }>()
+  const visible = fitted?.path === children ? fitted.visible : children
+  useLayoutEffect(() => {
+    const node = line.current, probe = ruler.current
+    if (!continuous || !node || !probe) return
+    let live = true
+    const measure = () => {
+      if (!live) return
+      const width = node.getBoundingClientRect().width - (node.querySelector('[data-part="prefix"]')?.getBoundingClientRect().width ?? 0)
+      if (width <= 0) return
+      const next = fitPath(children, width, text => {
+        probe.textContent = text
+        return probe.getBoundingClientRect().width
+      })
+      probe.textContent = ''
+      setFitted(current => current?.path === children && current.visible === next ? current : { path: children, visible: next })
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    observer?.observe(node)
+    void document.fonts?.ready.then(measure)
+    return () => { live = false; observer?.disconnect() }
+  }, [children, continuous, prefix])
   return (
     <span
+      ref={line}
       data-slot="middle-truncate"
-      className={cn('inline-flex min-w-0 max-w-full gap-0 overflow-hidden whitespace-nowrap align-bottom', className)}
+      className={cn('inline-flex min-w-0 max-w-full gap-0 overflow-hidden whitespace-nowrap align-bottom', continuous && 'relative w-full', className)}
       onMouseEnter={(event) => {
         const node = event.currentTarget
         const cut = [...node.querySelectorAll('[data-part]')].some((part) => part.scrollWidth > part.clientWidth)
         if (suppliedTitle !== undefined) node.title = suppliedTitle
-        else if (cut) node.title = children
+        else if (cut || (continuous && visible !== children)) node.title = children
         else node.removeAttribute('title')
       }}
       onCopy={(event) => {
@@ -99,6 +147,10 @@ const MiddleTruncate = ({ children, className, prefix, at = 'path', title: suppl
           take it twice. */}
       <span className="sr-only select-none">{children}</span>
       {prefix != null && <span aria-hidden="true" data-part="prefix" className="shrink-0">{prefix}</span>}
+      {continuous ? <>
+        <span ref={ruler} aria-hidden="true" className="pointer-events-none invisible absolute w-max select-none whitespace-pre" />
+        <span aria-hidden="true" data-part="tail" className="min-w-0 truncate whitespace-pre">{visible}</span>
+      </> : <>
       {/* Only the head gives way, so the name stays whole while there is any
           head left to give — and the head keeps enough of itself (`~/…`) to
           show that something was cut. A name wider than all of that is the
@@ -113,6 +165,7 @@ const MiddleTruncate = ({ children, className, prefix, at = 'path', title: suppl
         <span aria-hidden="true" data-part="head" className={cn(at === 'word' ? 'line-clamp-1 whitespace-normal wrap-anywhere' : 'truncate', long ? 'min-w-6' : 'min-w-0')}>{renderPart ? renderPart(head, 0) : head.replace(/ +$/, spaces => '\u00a0'.repeat(spaces.length))}</span>
       )}
       <span aria-hidden="true" data-part="tail" className={cn('shrink-0 truncate', long ? 'max-w-[calc(100%-1.5rem)]' : 'max-w-full')}>{renderPart ? renderPart(tail, head.length) : tail.replace(/^ +/, spaces => '\u00a0'.repeat(spaces.length))}</span>
+      </>}
     </span>
   )
 }

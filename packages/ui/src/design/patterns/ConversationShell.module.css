@@ -23,4 +23,25 @@
 }
 .dock > * { pointer-events: auto; }
 
+.shell[data-dock-in-flow] {
+  --composer-h: 0px;
+}
+
+.shell[data-dock-in-flow] > .dock {
+  position: relative;
+  inset: auto;
+  margin-block-end: var(--shared-composer-h, 0px);
+  padding-block-start: 0;
+  background: var(--hd-background);
+}
+
+.shell[data-dock-in-flow]:has(> .dock) .thread {
+  /* The dock's margin already clears a shared composer. */
+  --shared-composer-h: 0px;
+}
+
+.shell[data-dock-in-flow] > .dock > [data-inset='docked']:not(:has(> [data-slot='reading-measure'] > *)) {
+  display: none;
+}
+
 .dockLead { display: flex; justify-content: center; padding-block-end: var(--hd-space-2); }

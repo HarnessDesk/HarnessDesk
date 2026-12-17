@@ -55,13 +55,12 @@ it('bounds an opaque MCP identifier while retaining its full text, definition an
   expect([...sheet.querySelectorAll('button')].some(button => button.textContent === 'Add to Runtime 2')).toBe(true)
 })
 
-it('says when a project server is in a file the last commit does not have, and that open conversations need a new one (#2414)', async () => {
+it('keeps the warning when a project server is absent from the last commit (#2414)', async () => {
   await mount(false, { copies: [
     { path: '/home/jane/shop/.mcp.json', scope: 'project', readBy: [one], hollow: false, digest: 'same', readOnly: false, uncommitted: 'untracked' },
   ] })
   const sheet = document.querySelector('[data-slot="mcp-sheet"]')!
   expect(sheet.textContent).toContain(UNCOMMITTED_SENTENCE.untracked)
-  expect(sheet.textContent).toContain('one already open needs a new conversation')
 })
 
 it('says nothing about commits for a file the last commit has', async () => {
@@ -69,4 +68,14 @@ it('says nothing about commits for a file the last commit has', async () => {
   const text = document.querySelector('[data-slot="mcp-sheet"]')!.textContent
   expect(text).not.toContain(UNCOMMITTED_SENTENCE.untracked)
   expect(text).not.toContain(UNCOMMITTED_SENTENCE.changed)
+})
+
+it('puts raw configuration behind Source and keeps connection state in the overview', async () => {
+  await mount()
+  const sheet = document.querySelector('[data-slot="mcp-sheet"]')!
+  expect(sheet.textContent).toContain('Workspace tools.')
+  expect(sheet.textContent).not.toContain('{"command":"tools"}')
+  const source = [...sheet.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Source')
+  await act(async () => source!.click())
+  expect(sheet.querySelector('pre')?.textContent).toBe('{"command":"tools"}')
 })

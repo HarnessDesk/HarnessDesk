@@ -8,63 +8,10 @@
 .body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--hd-space-3);
 }
 
-/* --- the list ------------------------------------------------------------ */
-
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow-y: auto;
-  max-height: min(380px, 60vh);
-}
-
-.row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.rowContent {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.rowHead {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.rowIcon {
-  flex: none;
-  display: inline-flex;
-}
-
-/* The path is the row's earned second line: two checkouts of one branch are
-   told apart by nothing else. */
-.rowPath {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-  text-align: left;
-}
-
-/* --- what a row can do --------------------------------------------------- */
-
-.verbs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-/* The question a row asks, in place of its buttons: one dialog, never two. */
+/* Inline fields for the action selected from a worktree row. */
 .ask {
   display: flex;
   align-items: center;

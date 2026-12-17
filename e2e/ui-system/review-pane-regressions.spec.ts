@@ -107,12 +107,21 @@ test('Worktrees keeps both removal controls in place when the inventory changes 
   await page.getByRole('button', { name: 'More repository actions' }).click()
   await page.getByRole('menuitem', { name: /Worktrees/ }).click()
   const worktrees = page.getByRole('dialog', { name: 'Worktrees' })
-  const linked = worktrees.locator('article').filter({ hasText: 'feature/inventory.reconciliation.retry' })
+  const linked = worktrees.getByRole('listitem').filter({ hasText: 'feature/inventory.reconciliation.retry' })
   const branch = linked.getByTitle('feature/inventory.reconciliation.retry')
   const icon = linked.locator('svg.lucide-git-branch').first()
-  const [branchBox, iconBox] = await Promise.all([branch.boundingBox(), icon.boundingBox()])
-  expect(Math.abs((branchBox!.y + branchBox!.height / 2) - (iconBox!.y + iconBox!.height / 2))).toBeLessThanOrEqual(1)
-  await linked.getByRole('button', { name: 'Remove…' }).click()
+  const [rowBox, branchBox, pathBox, iconBox] = await Promise.all([
+    linked.locator('[data-slot="row"]').boundingBox(),
+    branch.boundingBox(),
+    linked.locator('[data-slot="row-desc"]').boundingBox(),
+    icon.boundingBox(),
+  ])
+  // Record rows center the mark against both lines of copy.
+  expect(Math.abs((rowBox!.y + rowBox!.height / 2) - (iconBox!.y + iconBox!.height / 2))).toBeLessThanOrEqual(1)
+  expect(iconBox!.x + iconBox!.width).toBeLessThan(branchBox!.x)
+  expect(branchBox!.y + branchBox!.height).toBeLessThanOrEqual(pathBox!.y)
+  await linked.getByRole('button', { name: 'Actions for feature/inventory.reconciliation.retry' }).click()
+  await page.getByRole('menuitem', { name: 'Remove…', exact: true }).click()
   const confirm = page.getByRole('alertdialog', { name: 'Remove worktree' })
   const keep = confirm.getByRole('button', { name: 'Keep' })
   const remove = confirm.getByRole('button', { name: 'Remove', exact: true })

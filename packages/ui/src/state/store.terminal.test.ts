@@ -57,6 +57,33 @@ it('opens a conversation terminal in that conversation’s worktree', async () =
   expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(false)
 })
 
+it('tucks away a docked terminal when narrowing and reopens its retained tab on request', async () => {
+  await store.selectRuntime(RUNTIME)
+  await store.openWorkspace(PROJECT)
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.setWindowSize(1280, 840)
+  await store.openTerminal()
+  const subject = store.workSubject()!
+  const work = store.getSnapshot().layout
+
+  store.setWindowSize(900, 640)
+  expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(false)
+  expect(store.getSnapshot().layout).toBe(work)
+  expect(terminalsIn(store.getSnapshot().workbench).map(terminal => terminal.terminalId)).toEqual(['fixture-pty'])
+  expect(store.transport.request).not.toHaveBeenCalledWith('terminal/close', expect.anything())
+
+  store.toggleWorkPanel()
+  expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(true)
+  store.setWindowSize(880, 640)
+  expect(store.getSnapshot().workbench.frameTools[subject]?.open).toBe(true)
+  expect(vi.mocked(store.transport.request).mock.calls.filter(([method]) => method === 'terminal/open')).toHaveLength(1)
+
+  store.setWindowSize(1280, 840)
+  store.swapWorkPane()
+  store.setWindowSize(900, 640)
+  expect(store.getSnapshot().workbench.frameTools[subject]).toMatchObject({ open: true, expanded: true })
+})
+
 it('admits the current project’s verified physical folder and retains it as the host scope', async () => {
   const alias = '/shortcuts/current', physical = '/projects/alpha'
   await store.selectRuntime(RUNTIME)

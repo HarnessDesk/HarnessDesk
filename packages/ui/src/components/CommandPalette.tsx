@@ -440,7 +440,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
       /*
        * The two worktree steps the conversation in front already offers —
        * its git menu's "Remove this worktree…" and the merge-back notice's
-       * primary button, "Ask the agent to commit, then merge into main" — reachable by name. Each
+       * primary button, "Commit and merge to main" — reachable by name. Each
        * is the same act as its button: the same confirm, the same prompt.
        */
       ...(here ? [{
@@ -1000,7 +1000,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         />
         <CommandPaletteControls>
           <Tabs value={filter} onValueChange={selectFilter}>
-            <TabsList aria-label="Search type" variant="line">
+            <TabsList aria-label="Search type" variant="line" wrap>
               {PALETTE_FILTERS.map((value) => (
                 <TabsTrigger key={value} value={value} data-palette-tab={value}>{value}</TabsTrigger>
               ))}
@@ -1051,6 +1051,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
                   label={entry.group === 'Messages' ? <MiddleTruncate at="word" renderPart={(part, offset) => highlightLabel(part, entry.labelMatches ?? [], offset)}>{entry.label}</MiddleTruncate>
                     : highlightLabel(entry.label, entry.labelMatches ?? [])}
                   meta={entry.hint}
+                  wrapMeta={entry.filter === 'Commands'}
                   shortcut={entry.shortcut}
                   metaInk={session ? 'secondary' : 'muted'}
                   match={entry.matchLine && (

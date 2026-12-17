@@ -43,6 +43,15 @@ test('the column top stays clear and the quiet seat has a separator hairline', (
   expect(bars.map(bar => bar.getAttribute('data-rule'))).toEqual([null, 'top'])
 })
 
+test('a conversation name can yield its beginning while keeping the whole name on hover', () => {
+  const name = 'Review checkout recovery · attempt 3'
+  const title = `${name} · Draft`
+  mount(<LeftColumnRow label={name} title={title} keepLabelEnd onClick={() => {}} />)
+  const row = button(name)
+  expect(row.getAttribute('title')).toBe(title)
+  expect(row.querySelector('bdi')?.textContent).toBe(name)
+})
+
 test('Settings keeps only the sidebar toggle in the column top row', () => {
   mount(<LeftColumnTop shown settings back goBack={() => {}} forward goForward={() => {}}
     toggle={() => {}} search={<button aria-label="Search everything" />}

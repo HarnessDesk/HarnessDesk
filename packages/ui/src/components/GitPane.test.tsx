@@ -17,6 +17,7 @@ import { GitPane } from './GitPane'
 import gitPaneSource from './GitPane.tsx?raw'
 import tokensCss from '../design/foundation/tokens.css?raw'
 import { TREE_POLL_MS } from '../lib/tree-refresh'
+import { switcherItem } from '../design/ui/switcher'
 
 /**
  * The history pane against a scripted host. What is held: the pane asks for
@@ -218,14 +219,20 @@ const button = (label: string): HTMLButtonElement => {
   return found as HTMLButtonElement
 }
 
+const worktreeAction = async (path: string, label: string): Promise<HTMLButtonElement | undefined> => {
+  const row = document.querySelector(`[data-slot="row"][title="${path}"]`)!
+  const trigger = row.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!
+  await act(async () => trigger.click())
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.querySelector('[data-menu-label]')?.textContent?.trim() === label)
+}
+
 /** What the pane's header says, and every hint it says on hover. */
 const headerStrip = (): { readonly text: string; readonly tooltips: readonly string[] } => {
-  const header = document.body.querySelector('[data-slot="tool-section"][aria-label="Repository history"]')
-  if (!header) throw new Error('no header')
+  const path = document.body.querySelector('[data-tool-controls-name]')
+  if (!path) throw new Error('no folder path')
   return {
-    // `ltr` wraps the subtitle in bidi marks; the path itself is what matters.
-    text: (header.textContent ?? '').replace(/\u200e/g, ''),
-    tooltips: [header, ...header.querySelectorAll('[title]')].map((node) => node.getAttribute('title') ?? ''),
+    text: path.textContent ?? '',
+    tooltips: [path.getAttribute('title') ?? ''],
   }
 }
 
@@ -419,9 +426,9 @@ it('uses padded canonical segments for the branch scope', async () => {
   expect(options.map((option) => option.textContent)).toEqual(['All branches', 'Current'])
   for (const option of options) {
     expect(option.getAttribute('data-slot')).toBe('toggle-group-item')
-    // The canonical default size owns horizontal padding; a content-sized
+    // The shared switcher segment owns horizontal padding; a content-sized
     // Button has none and made these two labels read as one phrase.
-    expect(option.classList.contains('px-2')).toBe(true)
+    expect(switcherItem && option.classList.contains(switcherItem)).toBe(true)
   }
   expect(options[0]!.getAttribute('aria-checked')).toBe('true')
   expect(options[1]!.getAttribute('aria-checked')).toBe('false')
@@ -463,8 +470,7 @@ it('writes the repository path with a tilde', async () => {
   // name the strip itself no longer shows.
   expect(tooltips).toContain('~/work/storefront')
   expect(tooltips.some((hint) => hint.includes('/home/u'))).toBe(false)
-  // The folder is still the folder — only the prefix was rewritten.
-  expect(text).toContain('Repository history')
+  expect(text).toBe('~/work/storefront')
 })
 
 it('leaves a repository outside home written in full', async () => {
@@ -542,7 +548,7 @@ it('the toolbar carries the client verbs, counting work to commit and push', asy
   const bar = document.body.querySelector('[role="toolbar"]')!
   expect(bar.getAttribute('aria-label')).toBe('Repository actions')
   expect([...bar.querySelectorAll('button')].map(one => one.getAttribute('aria-label')))
-    .toEqual(['Commit', 'Pull', 'Push', 'Fetch', 'Branch', 'Merge', 'Stash', 'Worktrees'])
+    .toEqual(['Commit', 'Pull', 'Push', 'Fetch', 'Branch', 'Merge', 'Stash', 'Worktrees', 'Switch the refs rail', 'Refresh history'])
   // Two dirty files on Commit, two commits ahead on Push — SourceTree's counts.
   const commitBtn = [...bar.querySelectorAll('button')].find((node) => node.textContent?.includes('Commit'))!
   expect(commitBtn.textContent).toContain('2')
@@ -818,6 +824,26 @@ it('the rail lists the other checkouts, and one repository with one checkout get
   expect(document.body.textContent).not.toContain('Worktrees ·')
 })
 
+it('uses a checkbox for the one-time checkout option when creating a branch at a commit', async () => {
+  const { request } = await mount({ log: [commit('aaaa1111111', 'tip')], on: { 'git/createBranch': {} } })
+  const branch = [...document.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')]
+    .find(node => node.textContent?.trim() === 'Branch')!
+  await act(async () => branch.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  const checkbox = dialog.querySelector<HTMLElement>('[role="checkbox"]')!
+  expect(checkbox.getAttribute('aria-checked')).toBe('true')
+
+  const input = dialog.querySelector('input[aria-label="Branch name"]')!
+  await act(async () => {
+    checkbox.click()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'feature/notes')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(checkbox.getAttribute('aria-checked')).toBe('false')
+  await act(async () => button('Create').click())
+  expect(request).toHaveBeenCalledWith('git/createBranch', { root: '/repo/app', name: 'feature/notes', at: 'aaaa111' })
+})
+
 it('the toolbar counts the checkouts beside the main one', async () => {
   await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
   const bar = document.body.querySelector('[role="toolbar"]')!
@@ -837,11 +863,8 @@ it('the manager names what each checkout holds, and never offers to remove the m
   expect(dialog.textContent).toContain('Folder is gone')
 
   // The main row's verbs: no Remove, no Lock — git refuses both, so does this.
-  const rows = [...dialog.querySelectorAll('[title="/repo/app"]')]
-  expect(rows.length).toBe(1)
-  const mainRow = rows[0]!.parentElement!
-  expect(mainRow.textContent).not.toContain('Remove…')
-  expect(mainRow.textContent).not.toContain('Lock…')
+  expect(await worktreeAction('/repo/app', 'Remove…')).toBeUndefined()
+  expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Lock…')
 })
 
 it('removing names what would be discarded first, and only then sends force', async () => {
@@ -861,8 +884,7 @@ it('removing names what would be discarded first, and only then sends force', as
   })
   await act(async () => button('Worktrees').click())
 
-  const dirtyRow = document.querySelector('[title="/repo/app-feature"]')!.parentElement!
-  const remove = [...dirtyRow.querySelectorAll('button')].find((node) => node.textContent?.includes('Remove…'))!
+  const remove = (await worktreeAction('/repo/app-feature', 'Remove…'))!
   await act(async () => remove.click())
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -908,8 +930,8 @@ it('a clean checkout is removed without force', async () => {
     },
   })
   await act(async () => button('Worktrees').click())
-  const row = document.querySelector('[title="/repo/app-clean"]')!.parentElement!
-  await act(async () => [...row.querySelectorAll('button')].find((n) => n.textContent?.includes('Remove…'))!.click())
+  const remove = (await worktreeAction('/repo/app-clean', 'Remove…'))!
+  await act(async () => remove.click())
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
@@ -944,8 +966,8 @@ it('a checkout holding only ignored files still says what would be deleted', asy
     },
   })
   await act(async () => button('Worktrees').click())
-  const row = document.querySelector('[title="/repo/app-env"]')!.parentElement!
-  await act(async () => [...row.querySelectorAll('button')].find((n) => n.textContent?.includes('Remove…'))!.click())
+  const remove = (await worktreeAction('/repo/app-env', 'Remove…'))!
+  await act(async () => remove.click())
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
@@ -967,12 +989,11 @@ it('opening a checkout switches workspace, and the one you are in cannot be open
   const { openCheckout } = await mount({ log: [commit('aaaa1111111', 'tip')], worktrees: CHECKOUTS })
   await act(async () => button('Worktrees').click())
 
-  const dialog = document.querySelector('[role="dialog"]')!
-  const here = dialog.querySelector('[title="/repo/app"]')!.parentElement!
-  expect([...here.querySelectorAll('button')].find((n) => n.textContent?.includes('Open'))!.disabled).toBe(true)
-
-  const other = dialog.querySelector('[title="/repo/app-feature"]')!.parentElement!
-  await act(async () => [...other.querySelectorAll('button')].find((n) => n.textContent?.includes('Open'))!.click())
+  const here = (await worktreeAction('/repo/app', 'Open'))!
+  expect(here.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => here.closest('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  const other = (await worktreeAction('/repo/app-feature', 'Open'))!
+  await act(async () => other.click())
   expect(openCheckout).toHaveBeenCalledWith('/repo/app-feature')
 })
 
@@ -1039,8 +1060,7 @@ it('adds through the surviving admitted checkout after removing the manager root
   })
   await act(async () => updateSnapshot({ workspaces: [{ path: main, name: 'Demo', lastOpenedAt: 1 }] }))
   await act(async () => button('Worktrees').click())
-  const own = document.querySelector(`[role="dialog"] [title="${removedRoot}"]`)!.parentElement!
-  const remove = [...own.querySelectorAll('button')].find(node => node.textContent?.includes('Remove…'))!
+  const remove = (await worktreeAction(removedRoot, 'Remove…'))!
   await act(async () => remove.click())
   const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === 'Remove')!
   await act(async () => confirm.click())
@@ -1821,13 +1841,14 @@ const narrow = async (run: () => Promise<void>): Promise<void> => {
   try { await run() } finally { vi.stubGlobal('ResizeObserver', observer) }
 }
 
-it('a narrow pane keeps its chrome to one row: the folder by name, three verbs, the rest under More (H1)', async () => {
+it('a narrow pane keeps its chrome to one row: the full folder path, three verbs, the rest under More (H1)', async () => {
   await narrow(async () => {
     await mount({ root: '/srv/checkouts/build-the-landing-page', log: [commit('aaaa1111111', 'tip')] })
     // No card of its own above the verbs.
     expect(document.body.querySelector('[data-slot="tool-section"][aria-label="Repository history"]')).toBeNull()
     const bar = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Repository actions"]')!
-    const name = [...bar.querySelectorAll<HTMLElement>('[title]')].find((node) => node.textContent === 'build-the-landing-page')
+    const name = bar.querySelector('[data-tool-controls-name]')
+    expect(name?.textContent).toBe('/srv/checkouts/build-the-landing-page')
     expect(name?.getAttribute('title')).toBe('/srv/checkouts/build-the-landing-page')
     const labels = [...bar.querySelectorAll('button[aria-label]')].map((node) => node.getAttribute('aria-label'))
     expect(labels).toEqual(expect.arrayContaining(['Commit', 'Pull', 'Push', 'More repository actions', 'Switch the refs rail', 'Refresh history']))
@@ -1839,31 +1860,20 @@ it('a narrow pane keeps its chrome to one row: the folder by name, three verbs, 
   })
 })
 
-it('a branch pill in a row shows the part that tells it apart, the full name on hover (K21)', async () => {
+it('leads with the commit subject and shows the branch after it, with the full ref on hover', async () => {
   await mount({ log: [{ ...commit('aaaa1111111', 'Build the landing page'), refs: ['HEAD -> harnessdesk/build-the-landing-page'] }] })
   const pill = container.querySelector<HTMLElement>('[role="grid"] [data-slot="chip"][title="harnessdesk/build-the-landing-page"]')!
-  const name = pill.querySelector<HTMLElement>('[data-slot="middle-truncate"]')!
-  // Read once, whole, by a screen reader and a copy.
-  expect(name.querySelector('.sr-only')?.textContent).toBe('…/build-the-landing-page')
-  // Squeezed, it gives up its middle: the head wraps away to one clamped
-  // line, and the last word — what tells the worktrees apart — stays whole
-  // (kenji-21 round 2: pills read "…/sky-…" before the agent's name).
-  const head = name.querySelector<HTMLElement>('[data-part="head"]')!
-  const tail = name.querySelector<HTMLElement>('[data-part="tail"]')!
-  expect(head.textContent).toBe('…/build-the-landing')
-  expect(head.className).toContain('line-clamp-1')
-  expect(head.className).not.toContain('truncate')
-  expect(tail.textContent).toBe('-page')
-  expect(tail.className).toContain('shrink-0')
-  expect(name.getAttribute('title')).toBe('harnessdesk/build-the-landing-page')
+  expect(pill.textContent).toBe('build-the-landing-page')
+  const description = pill.closest('[role="gridcell"]')!
+  expect(description.firstElementChild?.textContent).toBe('Build the landing page')
 })
 
-it('caps a row at two pills and counts the rest, so the subject keeps its line (mara-49)', async () => {
+it('shows the first ref and counts all remaining refs in the log row', async () => {
   await mount({ log: [{ ...commit('aaaa1111111', 'Add an inclusive date filter'), refs: ['HEAD -> harnessdesk/round-check', 'main', 'line-tally-since', 'harnessdesk/round-an'] }] })
   const row = container.querySelector<HTMLElement>('[role="grid"] [role="row"][id="git-commit-aaaa1111111"]')!
   const pills = [...row.querySelectorAll<HTMLElement>('[data-slot="chip"]')]
-  expect(pills.map(pill => pill.getAttribute('title'))).toEqual(['harnessdesk/round-check', 'main', 'line-tally-since\nharnessdesk/round-an'])
-  expect(pills[2]!.textContent).toBe('+2')
+  expect(pills.map(pill => pill.getAttribute('title'))).toEqual(['harnessdesk/round-check', 'main\nline-tally-since\nharnessdesk/round-an'])
+  expect(pills[1]!.textContent).toBe('+3')
   expect(row.textContent).toContain('Add an inclusive date filter')
 })
 

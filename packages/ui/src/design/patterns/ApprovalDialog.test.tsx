@@ -171,7 +171,7 @@ it('keeps an inline chat request in its stream and wraps all choices before they
   const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
   const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
   expect(block('docked')).not.toContain('max-height:')
-  expect((await import('./DecisionCard.tsx?raw')).default).toContain('flex flex-wrap items-center')
+  expect((await import('./DecisionCard.tsx?raw')).default).toMatch(/flex (min-w-0 )?flex-wrap items-center/)
   expect(sheet).toContain(".meta[data-kind='person'] .metaValue")
   expect(sheet).toContain('font-family: inherit')
 })

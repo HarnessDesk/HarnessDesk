@@ -368,7 +368,7 @@ const SessionRow = memo(({
       onKeyDown={event => {
         if (event.key === 'Enter') commitRename()
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
-      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} selected={active && !suppressSelection} multiSelected={multiSelected}
+      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd selected={active && !suppressSelection} multiSelected={multiSelected}
       onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime }) }}
       {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={tell} /> } : {})}
       icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
@@ -435,7 +435,7 @@ const SessionRow = memo(({
           // Its consequence is what tells it apart from Archive and Delete
           // everywhere, so it is said under the label, not on hover (blind
           // test round 23; AGENTS.md rule 9).
-          hint={summary.conversation ? undefined : onlyCopy ? 'This is the only copy.' : runtime ? `Leaves the sidebar; ${agentName} keeps its own copy` : undefined}
+          hint={summary.conversation ? undefined : onlyCopy ? 'This is the only copy.' : runtime ? `${agentName} keeps its copy.` : undefined}
           title={summary.conversation ? 'Linked sessions are kept together.' : undefined}
           onSelect={() => void store.removeSession(summary.id, summary.runtime)}
         />
@@ -447,7 +447,7 @@ const SessionRow = memo(({
           disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
           hint={!summary.conversation && runtime?.capabilities.deleteHistory === 'trash' ? 'Moves it to the Trash' : undefined}
           title={summary.conversation ? 'Linked sessions are kept together.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
-            ? `${agentName} erases it for good, so delete it there` : runtime.capabilities.deleteHistory !== 'trash'
+            ? `Delete permanently in ${agentName}.` : runtime.capabilities.deleteHistory !== 'trash'
               ? `${agentName} doesn’t support deletion.` : undefined}
           onSelect={() => onDelete(summary)}
         />

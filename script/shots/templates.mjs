@@ -276,7 +276,8 @@ try {
         await expect.poll(() => repositoryPanel.evaluate(node => node.getBoundingClientRect().width)).toBe(FRAME.rightPanel.width)
         await expect(repositoryPanel.getByRole('button', { name: 'Give this panel the whole area', exact: true })).toHaveCount(0)
         // Fixed tools retire whole-area zoom. Resize through the real seam
-        // to FRAME's maximum width; Git's refs stay in the compact picker.
+        // to a width where Git's refs still use the compact picker.
+        const repositoryWidth = 640
         const repositorySeam = page.getByRole('separator', { name: 'Resize the right panel', exact: true })
         const seamBox = await repositorySeam.boundingBox()
         assert.ok(seamBox, 'the Repository panel has a visible resize seam')
@@ -285,9 +286,9 @@ try {
         const seamY = seamBox.y + seamBox.height / 2
         await page.mouse.move(seamX, seamY)
         await page.mouse.down()
-        await page.mouse.move(seamX - (FRAME.rightPanel.max - panelWidth), seamY, { steps: 6 })
+        await page.mouse.move(seamX - (repositoryWidth - panelWidth), seamY, { steps: 6 })
         await page.mouse.up()
-        await expect.poll(() => repositoryPanel.evaluate(node => node.getBoundingClientRect().width)).toBe(FRAME.rightPanel.max)
+        await expect.poll(() => repositoryPanel.evaluate(node => node.getBoundingClientRect().width)).toBe(repositoryWidth)
         const refs = repositoryPanel.getByRole('button', { name: 'Switch the refs rail', exact: true })
         await refs.click()
         const main = page.locator('[data-git-ref="main"]')
@@ -300,7 +301,8 @@ try {
         await expect(main).toHaveAttribute('data-current', '')
         await page.keyboard.press('Escape')
         if (!contest) await photograph('10-person-repository')
-        await page.getByTitle('Merge into the current branch…', { exact: true }).click()
+        await repositoryPanel.getByRole('button', { name: 'More repository actions', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'Merge', exact: true }).click()
         const merge = page.getByRole('dialog', { name: 'Merge into main', exact: true })
         await merge.getByRole('combobox', { name: 'What to merge', exact: true }).selectOption(revision)
         if (!contest) await photograph('11-person-merge')

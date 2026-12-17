@@ -12,17 +12,21 @@ import {
   ActionError,
   Alert,
   Button,
-  Card,
-  CardContent,
   Chip,
   CodeText,
   ConfirmDialog,
   Dialog,
   Field,
-  InlineParts,
+  Menu,
+  MenuItem,
+  MenuSeparator,
   Input,
   MiddleTruncate,
   NativeSelect,
+  Popover,
+  Row,
+  Rows,
+  Separator,
   Note,
   Switch,
   Text,
@@ -32,6 +36,7 @@ import {
   CommitIcon,
   FolderOpenIcon,
   LockIcon,
+  MoreIcon,
   MoveFolderIcon,
   PruneIcon,
   TrashIcon,
@@ -266,6 +271,8 @@ export const WorktreeDialog = ({
       title="Worktrees"
       icon={<WorktreeIcon size={16} />}
       size="lg"
+      description="Checkouts of this repository, each with its own working files."
+      tall="window"
       onClose={() => onDone(changed)}
       footer={
         <>
@@ -301,11 +308,6 @@ export const WorktreeDialog = ({
       }
     >
       <div className={styles.body}>
-        <Note>
-          Every folder this repository is checked out in. Each worktree has its own branch and its own working
-          tree, so an agent can work in one without touching what another has open.
-        </Note>
-
         {stranded && (
           <Note>
             The folder this list was read from is gone, so nothing else can be changed from here. Open one of these
@@ -316,9 +318,10 @@ export const WorktreeDialog = ({
         {worktrees === null ? (
           <Note>Reading the repository…</Note>
         ) : (
-          <div className={styles.list}>
-            {worktrees.map((entry) => (
+          <Rows role="list" aria-label="Worktrees">
+            {worktrees.map((entry, index) => (
               <WorktreeRow
+                first={index === 0}
                 key={entry.path}
                 // Read through another checkout, git calls that one current; the
                 // workspace is still the folder that was removed, so no row is Here.
@@ -368,7 +371,7 @@ export const WorktreeDialog = ({
                 }
               />
             ))}
-          </div>
+          </Rows>
         )}
 
         {error && (
@@ -448,6 +451,7 @@ const RemoveAsk = ({
 }
 
 const WorktreeRow = ({
+  first,
   entry,
   readOnly,
   busy,
@@ -462,6 +466,7 @@ const WorktreeRow = ({
   onMove,
   onLock,
 }: {
+  first: boolean
   entry: GitWorktree
   /** Only Open and Reveal: the dialog has no folder left to act on git through. */
   readOnly: boolean
@@ -484,108 +489,49 @@ const WorktreeRow = ({
   const sessions = useSessionBranches()
   const name = entry.branch ? sessions.label(entry.branch) : entry.head ? `detached at ${shortSha(entry.head)}` : 'no commits yet'
 
+  const canManage = !entry.isMain && !readOnly
   return (
-    <Card
-      as="article"
-      variant={gone ? 'muted' : undefined}
-      className={styles.row}
-      {...(entry.isCurrent ? { 'data-here': '' } : {})}
-      {...(gone ? { 'data-gone': '' } : {})}
-    >
-      <CardContent className={styles.rowContent}>
-      <div className={styles.rowHead}>
-        <InlineParts wrap={false}>
-          <Text role="meta" className={styles.rowIcon}>
-            {entry.branch ? <BranchIcon size={14} /> : <CommitIcon size={14} />}
-          </Text>
-          <Text role="row" truncate title={entry.branch ?? undefined}>{gone ? <s>{name}</s> : name}</Text>
-        </InlineParts>
-        {entry.isCurrent && (
-          <Chip tone="brand" emphasis>Here</Chip>
-        )}
-        {entry.isMain && (
-          <Chip tint="blue">Main checkout</Chip>
-        )}
-        {entry.managed && (
-          <Chip tint="violet" title="HarnessDesk cut this one for a session.">
-            Session
-          </Chip>
-        )}
-        {entry.locked && (
-          <Chip tint="amber" title={entry.locked.reason || 'Locked against pruning.'}>
-            <LockIcon size={10} />
-            Locked
-          </Chip>
-        )}
-        {gone && (
-          <Chip tone="danger" title={entry.prunable?.reason}>
-            Folder is gone
-          </Chip>
-        )}
-        {dirty > 0 && (
-          <Chip tone="neutral">
-            {dirty} uncommitted
-          </Chip>
-        )}
-      </div>
-      <Text role="meta" className={styles.rowPath} title={entry.path}>
-        <CodeText>{gone ? <s>{ltr(entry.path)}</s> : ltr(entry.path)}</CodeText>
-      </Text>
-
+    <div role="listitem">
+      {!first && <Separator />}
+      <Row kind="record" tooltip={entry.path}
+        face={entry.branch ? <BranchIcon size={16} /> : <CommitIcon size={16} />}
+        title={<Text role="row" truncate title={entry.branch ?? undefined}>{gone ? <s>{name}</s> : name}</Text>}
+        titleChip={<>
+          {entry.isCurrent && <Chip tone="neutral" emphasis>Here</Chip>}
+          {entry.isMain && <Chip tone="neutral">Main checkout</Chip>}
+          {entry.managed && <Chip tone="neutral">Session</Chip>}
+          {entry.locked && <Chip tone="neutral" title={entry.locked.reason || 'Locked against pruning.'}>Locked</Chip>}
+          {gone && <Chip tone="danger" title={entry.prunable?.reason}>Folder is gone</Chip>}
+          {busy && <Chip tone="neutral">Working…</Chip>}
+        </>}
+        desc={<CodeText>{gone ? <s>{ltr(entry.path)}</s> : ltr(entry.path)}</CodeText>}
+        truncateDesc
+        reading={dirty > 0 ? `${dirty} uncommitted` : undefined}
+        control={(!gone || canManage) && (
+          <Popover label={<MoreIcon size={16} />} title="Worktree actions" aria-label={`Actions for ${name}`}
+            disabled={anyBusy} focusableWhenDisabled triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} icons="all">
+            {close => <Menu close={close}>
+              {!gone && <>
+                <MenuItem icon={<FolderOpenIcon size={14} />} label="Open" disabled={entry.isCurrent}
+                  title={entry.isCurrent ? 'This is the current workspace.' : 'Open this checkout as the workspace'} onSelect={onOpen} />
+                <MenuItem icon={<FolderOpenIcon size={14} />} label="Reveal" title="Show the folder in Finder" onSelect={onReveal} />
+              </>}
+              {canManage && <>
+                {!gone && <MenuSeparator />}
+                {entry.locked
+                  ? <MenuItem icon={<UnlockIcon size={14} />} label="Unlock" onSelect={() => onLock(false)} />
+                  : <MenuItem icon={<LockIcon size={14} />} label="Lock…" onSelect={() => onAsk({ kind: 'lock', reason: '' })} />}
+                {!gone && <MenuItem icon={<MoveFolderIcon size={14} />} label="Move…" onSelect={() => onAsk({ kind: 'move', to: '' })} />}
+                <MenuItem icon={<TrashIcon size={14} />} label="Remove…" danger onSelect={onLook} />
+              </>}
+            </Menu>}
+          </Popover>
+        )} />
       {ask?.kind === 'remove' && (
         <RemoveAsk entry={entry} held={ask.held} failed={ask.failed ?? problem} busy={busy}
           onRemove={onRemove} onKeep={() => onAsk(null)} />
       )}
-      {ask === null || ask.kind === 'remove' ? (
-        <div className={styles.verbs}>
-          {!gone && (
-            <>
-              <Button variant="secondary"
-                size="sm"
-                disabled={anyBusy || entry.isCurrent}
-                title={
-                  entry.isCurrent
-                    ? 'This is the workspace you are in.'
-                    : 'Open this checkout as the workspace'
-                }
-                onClick={onOpen}
-              >
-                <FolderOpenIcon size={13} />
-                Open
-              </Button>
-              <Button variant="secondary" size="sm" disabled={anyBusy} title="Show the folder in Finder" onClick={onReveal}>
-                Reveal
-              </Button>
-            </>
-          )}
-          {!entry.isMain && !readOnly && (
-            <>
-              {entry.locked ? (
-                <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => onLock(false)}>
-                  <UnlockIcon size={13} />
-                  Unlock
-                </Button>
-              ) : (
-                <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => onAsk({ kind: 'lock', reason: '' })}>
-                  <LockIcon size={13} />
-                  Lock…
-                </Button>
-              )}
-              {!gone && (
-                <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => onAsk({ kind: 'move', to: '' })}>
-                  <MoveFolderIcon size={13} />
-                  Move…
-                </Button>
-              )}
-              <Button variant="secondary" size="sm" disabled={anyBusy} onClick={onLook}>
-                <TrashIcon size={13} />
-                Remove…
-              </Button>
-            </>
-          )}
-          {busy && <Text role="meta">Working…</Text>}
-        </div>
-      ) : ask.kind === 'move' ? (
+      {ask === null || ask.kind === 'remove' ? null : ask.kind === 'move' ? (
         <Alert className={styles.ask}>
           <Input
             value={ask.to}
@@ -633,8 +579,7 @@ const WorktreeRow = ({
           </span>
         </Alert>
       )}
-      </CardContent>
-    </Card>
+    </div>
   )
 }
 

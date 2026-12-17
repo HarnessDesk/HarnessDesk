@@ -79,7 +79,7 @@ it.each(['conversation', 'room'] as const)('Changes opens git history in the mou
   await act(async () => history.click())
   const folder = kind === 'room' ? seed.goals.get('overview-team')!.goal.root : seed.sessions.get(PREVIEW_SESSION_KEY)!.cwd
   expect(request).toHaveBeenCalledWith('git/log', expect.objectContaining({ root: folder }))
-  expect(container.querySelector('[aria-label="Repository history"]')).not.toBeNull()
+  expect(container.querySelector('[role="toolbar"][aria-label="Repository actions"]')).not.toBeNull()
   expect(container.querySelector('[aria-label="Search history"]')).not.toBeNull()
 })
 

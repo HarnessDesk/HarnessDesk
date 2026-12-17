@@ -629,7 +629,7 @@ it('arriving from the banner opens the import flow over the same page', async ()
     initialFlow: 'import',
   })
   expect(document.body.textContent).toContain('Import between runtimes')
-  expect(document.body.textContent).toContain('Nothing changes until a preview is confirmed')
+  expect(document.body.textContent).toContain('Choose a source and destination runtime. Nothing changes until you confirm the preview.')
 })
 
 it('a row whose copies disagree offers Resolve, never Install', async () => {
@@ -1859,7 +1859,7 @@ it('cards sort by name, clamp descriptions and visit the skill page', async () =
 it('the server List uses the same labelled columns, without a skill invocation', async () => {
   await mount(library([entry('workspace-tools', ['reaches', 'absent'], { kind: 'mcp' })]))
   await chooseKind('mcp')
-  expect([...container.querySelectorAll('thead th')].map(head => head.textContent)).toEqual(['Server', 'State', 'Loaded by'])
+  expect([...container.querySelectorAll('thead th')].map(head => head.getAttribute('aria-label') ?? head.textContent)).toEqual(['Server', 'State', 'Loaded by', 'Actions'])
   const row = container.querySelector('tbody tr')!
   expect(row.textContent).not.toContain('/workspace-tools')
   expect(row.textContent).toContain('Ready')
@@ -1993,11 +1993,12 @@ it('omits reserved folders and skills without any nonempty definition from both 
   await mount(library([entry('_hd', ['reaches', 'reaches']), entry('empty', ['hollow', 'absent']), real]))
   expect(cards()).toHaveLength(1)
   expect(container.querySelector('[aria-label="Skills"] [role="radio"]')?.textContent).toBe('All1')
-  expect(document.body.querySelector('[data-skill-description] code')?.textContent).toBe('src/')
+  expect(document.body.querySelector('[data-skill-description]')?.textContent).toContain('Read src/ first.')
+  expect(document.body.querySelector('[data-skill-description] code')).toBeNull()
   expect(document.body.querySelector('script')).toBeNull()
   await showMatrix()
-  expect([...document.body.querySelectorAll('tbody th[scope="row"]')].map(node => node.textContent)).toEqual(['reviewRead src/ first. '])
-  expect(document.body.querySelector('tbody code')?.textContent).toBe('src/')
+  expect([...document.body.querySelectorAll('tbody th[scope="row"]')].map(node => node.textContent)).toEqual(['review'])
+  expect(document.body.querySelector('tbody code')).toBeNull()
   expect(document.body.querySelector('script')).toBeNull()
 })
 
@@ -2569,6 +2570,12 @@ it.each([1000, 390])('MCP list tests the first usable copy at %ipx without openi
   const empty = rows.find(row => row.textContent?.includes('empty-tools'))!
   expect([...empty.querySelectorAll('button')].find(button => button.textContent === 'Test')).toBeUndefined()
   expect(row.querySelector('button button')).toBeNull()
+  if (width === 1000) {
+    const test = [...row.querySelectorAll('button')].find(button => button.textContent === 'Test')!
+    expect(test.closest('td')).toBe(row.querySelector('td:last-child'))
+    expect(row.querySelector('td:nth-child(2)')?.textContent).toBe('Empty on disk')
+    expect(row.querySelector('code')).toBeNull()
+  }
   request.mockResolvedValueOnce({ ok: true, tools: 2, ms: 5 })
   await act(async () => [...row.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Test')!.click())
   expect(request).toHaveBeenLastCalledWith('library/mcp/test', { name: 'tools', path: usablePath })
@@ -2582,7 +2589,8 @@ it('opens the writable copy’s reviewed removal from a filtered list row with S
   const skill = entry('review', ['reaches', 'absent'])
   const request = await mount(library([skill]), undefined, { initialView: { skillView: 'list', query: 'review' } })
   const row = container.querySelector<HTMLButtonElement>('[data-skill-open="review"]')!
-  expect(container.querySelector('button[aria-label="Actions for review"]')).toBeTruthy()
+  expect(container.querySelector('button[aria-label="Actions for review"]')).toBeNull()
+  expect(row.textContent).toContain('1 agent')
   row.focus()
   await act(async () => {
     row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }))

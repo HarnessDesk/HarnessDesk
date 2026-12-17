@@ -160,7 +160,7 @@ for (const theme of WALL_THEMES) {
         const probe = document.createElement('span'); probe.style.color = `var(${name})`; node.append(probe)
         const color = getComputedStyle(probe).color; probe.remove(); return color
       }
-      return { disabled: token('--hd-disabled-foreground'), secondary: token('--hd-secondary-foreground'), background: getComputedStyle(node).backgroundColor }
+      return { disabled: token('--hd-disabled-foreground'), background: getComputedStyle(node).backgroundColor }
     })
     const rows = await disabledRows.evaluateAll(nodes => nodes.map(node => {
       const color = (selector: string) => getComputedStyle(node.querySelector(selector)!).color
@@ -175,13 +175,11 @@ for (const theme of WALL_THEMES) {
       expect(row.icon).toBe(row.label)
       if (row.trailing !== null) expect(row.trailing).toBe(row.label)
       expect(row.reasonExists).toBe(true)
-      expect(row.reason).toBe(menuTokens.secondary)
+      expect(row.reason).toBe(row.label)
       const disabledContrast = contrastRatio(row.label, menuTokens.background)
-      const reasonContrast = contrastRatio(row.reason, menuTokens.background)
-      expect(disabledContrast).toBeGreaterThanOrEqual(3)
+      expect(disabledContrast).toBeGreaterThanOrEqual(4.5)
       expect(enabledContrast / disabledContrast).toBeGreaterThanOrEqual(1.8)
-      expect(reasonContrast).toBeGreaterThanOrEqual(4.5)
-      if (index === 0) console.log(`S22 ${theme}: enabled ${enabledContrast.toFixed(2)}:1, disabled ${disabledContrast.toFixed(2)}:1, reason ${reasonContrast.toFixed(2)}:1`)
+      if (index === 0) console.log(`S22 ${theme}: enabled ${enabledContrast.toFixed(2)}:1, disabled label and reason ${disabledContrast.toFixed(2)}:1`)
     }
 
     const refusedMenuItem = disabledRows.first()
@@ -199,14 +197,14 @@ for (const theme of WALL_THEMES) {
     const archivedOption = suggestions.getByRole('option', { name: /Archived conversation/ })
     await expect(archivedOption).toHaveAttribute('aria-disabled', 'true')
     expect(await archivedOption.locator('[data-menu-label]').evaluate(node => getComputedStyle(node).color)).toBe(menuTokens.disabled)
-    expect(await archivedOption.locator('[data-menu-hint]').evaluate(node => getComputedStyle(node).color)).toBe(menuTokens.secondary)
+    expect(await archivedOption.locator('[data-menu-hint]').evaluate(node => getComputedStyle(node).color)).toBe(menuTokens.disabled)
 
     await openFrame(page, 'frame-wall=conversation&popup=select-disabled', theme)
     await page.getByRole('combobox', { name: 'Frame Select with disabled option' }).click()
     const archivedSelect = page.getByRole('option', { name: 'Archived Agent' })
     await expect(archivedSelect).toHaveAttribute('data-disabled', '')
     expect(await archivedSelect.locator('[data-menu-label]').evaluate(node => getComputedStyle(node).color)).toBe(menuTokens.disabled)
-    expect(await archivedSelect.locator('[data-menu-hint]').evaluate(node => getComputedStyle(node).color)).toBe(menuTokens.secondary)
+    expect(await archivedSelect.locator('[data-menu-hint]').evaluate(node => getComputedStyle(node).color)).toBe(menuTokens.disabled)
 
     await openFrame(page, 'frame-wall=conversation&popup=palette-result', theme)
     const palette = page.locator('[data-popup-kind="menu"]')

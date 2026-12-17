@@ -34,6 +34,8 @@ it('keeps the identity and per-runtime cell names when the caller narrows its ro
       rows={[{id:'review',name:'Review',description:'Read the diff',open:()=>{},cells:[{id:'alpha',state:'reaches',label:'Review — Alpha: Reaches',mark:'●'}]}]} />))
     expect(box.querySelectorAll('tbody tr')).toHaveLength(1)
     expect(box.querySelector('th[scope="row"]')?.textContent).toContain('Review')
+    expect(box.querySelector('th[scope="row"] button')?.textContent).toBe('Review')
+    expect(box.querySelector('th[scope="row"] button')?.getAttribute('title')).toBe('Read the diff')
     expect(box.querySelector('[data-library-state="reaches"]')?.getAttribute('title')).toBe('Review — Alpha: Reaches')
   } finally { act(() => root.unmount()); box.remove() }
 })

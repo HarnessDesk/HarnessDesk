@@ -71,20 +71,24 @@ for (const theme of ['light', 'dark'] as const) {
     await writeFile(testInfo.outputPath(`visible-text-${theme}.txt`), `${await surface.innerText()}\nMenu:\n${await menu.innerText()}`)
     await page.keyboard.press('Escape')
     const toolbar = surface.locator('[data-composer-layout="live"]')
-    // Folding is staged: at 320px the model gives up its name but keeps its chevron,
-    // because the toolbar already fits; only a narrower row takes the chevron too.
+    // Folding trims the name before the track reaches its tight width. The
+    // warning and disclosure still fit on either side of the remaining text.
     await toolbar.evaluate((node) => { node.style.width = '320px' })
     await expect(surface.locator('[data-composer-track="model"]')).toHaveAttribute('data-folded')
     await expect(surface.locator('[data-composer-track="model"]')).not.toHaveAttribute('data-tight')
     await toolbar.evaluate((node) => { node.style.width = '240px' })
     await expect(surface.locator('[data-composer-track="model"]')).toHaveAttribute('data-tight')
-    expect(await model.evaluate((trigger) => {
+    const compact = await model.evaluate((trigger) => {
       const track = trigger.closest('[data-composer-track]')!.getBoundingClientRect()
-      return [...trigger.querySelectorAll('svg')].every((node) => {
-        const glyph = node.getBoundingClientRect()
-        return glyph.width >= 12 && glyph.left >= track.left && glyph.right <= track.right
-      })
-    })).toBe(true)
+      const warning = trigger.querySelector('[data-slot="issue-mark"] svg')!.getBoundingClientRect()
+      const label = trigger.querySelector('[data-slot="text"]')!.getBoundingClientRect()
+      const chevron = trigger.querySelector('.lucide-chevron-right')!.getBoundingClientRect()
+      return { warningWidth: warning.width, chevronWidth: chevron.width, labelWidth: label.width,
+        startsInside: warning.left >= track.left, endsInside: chevron.right <= track.right,
+        clearLabel: warning.right <= label.left && label.right <= chevron.left }
+    })
+    expect(compact).toMatchObject({ warningWidth: 14, chevronWidth: 11, startsInside: true, endsInside: true, clearLabel: true })
+    expect(compact.labelWidth).toBeGreaterThan(0)
     await toolbar.evaluate((node) => { node.style.removeProperty('width') })
     await expect(surface.locator('[data-composer-track="model"]')).not.toHaveAttribute('data-tight')
     await surface.getByRole('button', { name: 'Send', exact: true }).click()

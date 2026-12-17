@@ -23,7 +23,7 @@ export const FeatureSettings = ({ feature, onTurnedOn }: {
     finally { setBusy(false); setTarget(null) }
   }
   return <>
-    <Rows><Row title={`Enable ${label}`} titleChip={<Chip tone={features?.problem ? 'warning' : 'neutral'}><span role="status">{features?.problem ? 'Needs repair' : busy ? target === true ? 'Starting…' : target === false ? 'Stopping…' : 'Repairing…' : features ? features[feature] ? 'On' : 'Off' : 'Loading…'}</span></Chip>} desc={feature === 'lead'
+    <Rows><Row title={`Enable ${label}`} titleChip={features?.problem || busy ? <Chip tone={features?.problem ? 'warning' : 'neutral'}><span role="status">{busy ? target === true ? 'Starting…' : target === false ? 'Stopping…' : 'Repairing…' : 'Needs repair'}</span></Chip> : undefined} desc={feature === 'lead'
       ? 'Let the Lead coordinate work on this desk. Turning it off stops Lead work; its history is kept.'
       : features?.mobile ? 'Connect phones to this desk. Turning it off disconnects phones; their pairings are kept.'
         // Off, the one way on says what it leads to: with no phone paired yet, the pairing code.

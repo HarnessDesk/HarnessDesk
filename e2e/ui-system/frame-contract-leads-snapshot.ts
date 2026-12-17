@@ -71,7 +71,7 @@ export const titleFits = ({ width, intrinsic }: { width: number; intrinsic: numb
 export const readLeadButtons = async (bar: Locator, settings: boolean, away: boolean): Promise<Pick<LeadReading, 'returnToMain' | 'leadButtons'>> => {
   await settleFrameBar(bar)
   let returnToMain: LeadReading['returnToMain'] = null
-  const overlay = bar.page().getByRole('button', { name: 'Return to main', exact: true })
+  const overlay = bar.page().getByRole('button', { name: /^Back to (conversation|work)$/ })
   if (await overlay.count()) {
     await settle(expect(bar.getByRole('button')).toHaveCount(0))
     await settle(expect(overlay).toBeVisible())

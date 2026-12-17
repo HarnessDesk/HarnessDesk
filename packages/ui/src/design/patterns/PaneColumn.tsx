@@ -115,17 +115,19 @@ PaneColumn.displayName = 'PaneColumn'
 /** Tabs under a pane's top bar keep the reading gutter and a small vertical
  * step. Tabs yield and scroll; their current view and action stay beside them.
  *
- * With a `title` the pane has a head: its name as the page's h1, with the
- * controls at its end on one bar-tall line, and the tabs on their own line
- * below. A page says what it is and what it can do before the views it has.
+ * With a `title` the pane gives its h1 the full measure. Tabs and actions
+ * share the next row when they fit and wrap independently when they don't.
  * The head declares the page inset: its h1 stands on the pane's gutter while
  * the cards under it keep their own inner column. */
 export const PaneTabsRow = ({ children, controls, title }: { readonly children: ReactNode; readonly controls?: ReactNode; readonly title?: ReactNode }) => {
-  const actions = controls != null && <div className="ms-auto flex shrink-0 items-center gap-2">{controls}</div>
+  const actions = controls != null && <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">{controls}</div>
   return title != null
     ? <PaneColumn inset="reading" className="flex shrink-0 flex-col gap-2" data-pane-tabs-row="" data-pane-head="" data-content-inset="page">
-      <PageTitle title={title}>{actions}</PageTitle>
-      <div className="min-w-0">{children}</div>
+      <PageTitle title={title} />
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="min-w-0 max-w-full">{children}</div>
+        {actions}
+      </div>
     </PaneColumn>
     : <PaneColumn inset="reading" className="flex shrink-0 items-start gap-2" data-pane-tabs-row="">
       <div className="min-w-0">{children}</div>

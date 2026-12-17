@@ -17,7 +17,7 @@ it('fixed tools contain body controls rather than a second frame header or dock 
     expect(source, kind).not.toContain('<PanelActions')
     if (kind === 'terminal') {
       expect(source).toContain('data-terminal-id={view.terminalId}')
-      expect(source).toContain('Close terminal')
+      expect(source).not.toContain('data-terminal-shell-close')
     } else if (kind === 'room') expect(source).toContain('useTopBar')
     else if (kind === 'file') expect(source).toContain('<FileView')
     else if (kind === 'preview') expect(source).toContain('<FilePane')

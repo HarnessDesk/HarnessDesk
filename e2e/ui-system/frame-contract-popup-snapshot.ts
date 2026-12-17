@@ -53,7 +53,7 @@ export interface PopupFacts {
   readonly allRows: readonly AnyRow[]
   readonly labels: readonly string[]
   readonly checkedChoiceMarks: readonly number[]
-  readonly inks: { readonly danger: string; readonly disabled: string; readonly anatomySecondary: string; readonly secondary: string }
+  readonly inks: { readonly danger: string; readonly disabled: string; readonly anatomySecondary: string }
   readonly groups: readonly { readonly size: string; readonly weight: string; readonly color: string; readonly icon: boolean }[]
   readonly hints: { readonly enabled: readonly string[]; readonly refused: readonly string[] }
   readonly separators: readonly { readonly height: number; readonly margins: readonly string[]; readonly left: number; readonly right: number }[]
@@ -202,7 +202,7 @@ export const readPopupFacts = (popups: Element[]): { tokens: PopupTokens; popups
       allRows,
       labels: [...el.querySelectorAll('[data-menu-row] [data-menu-label]')].map(node => node.textContent?.trim().replace(/\s+/g, ' ')).filter((label): label is string => Boolean(label)),
       checkedChoiceMarks: [...el.querySelectorAll('[role="menuitemradio"][aria-checked="true"]')].map(choice => choice.querySelectorAll('[data-menu-trailing] svg').length),
-      inks: { danger: ink(el, 'var(--hd-danger)'), disabled: ink(el, 'var(--hd-disabled-foreground)'), anatomySecondary: ink(el, css.getPropertyValue('--hd-secondary-foreground').trim()), secondary: ink(el, 'var(--hd-secondary-foreground)') },
+      inks: { danger: ink(el, 'var(--hd-danger)'), disabled: ink(el, 'var(--hd-disabled-foreground)'), anatomySecondary: ink(el, css.getPropertyValue('--hd-secondary-foreground').trim()) },
       groups: [...el.querySelectorAll('[data-menu-group]')].filter(own).map(node => { const style = getComputedStyle(node); return { size: style.fontSize, weight: style.fontWeight, color: style.color, icon: node.querySelector('[data-menu-icon]') !== null } }),
       hints,
       separators: [...el.querySelectorAll('[data-menu-separator]')].filter(own).map(node => { const style = getComputedStyle(node); const rect = node.getBoundingClientRect(); return { height: rect.height, margins: [style.marginTop, style.marginRight, style.marginBottom, style.marginLeft], left: rect.left - box.left, right: box.right - rect.right } }),

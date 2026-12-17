@@ -12,9 +12,9 @@ import SettingsNewConversations from './SettingsNewConversations'
 import { Toolbar } from '../design'
 import type { SettingsRoute, SettingsSection } from '../state/destinations'
 import { DestinationBar, useDestinationPage, useDestinationActive } from '../panels/destination-page'
-import { Page, PageExplanation, PageControls, PageOptions } from '../design'
+import { Page, PageExplanation, PageControls, PageOptions, RowAction } from '../design'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 
 import type {
   ConfigOption,
@@ -867,10 +867,31 @@ const ModelsSection = () => {
   const hidden = snapshot.hiddenModels[runtime.id] ?? []
   const needle = query.trim().toLowerCase()
   const labels = new Map(snapshot.models.map(model => [model.id, model.displayName]))
-  const listed = snapshot.models.map(model => ({
-    model,
-    label: model.aliasOf ? `Agent default (now ${labels.get(model.aliasOf) ?? model.displayName})` : model.displayName,
-  })).filter(({ model, label }) => label.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle))
+  const models = snapshot.models.map(model => {
+    const label = model.aliasOf ? `Agent default (now ${labels.get(model.aliasOf) ?? model.displayName})` : model.displayName
+    const divider = model.aliasOf ? -1 : label.indexOf(' / ')
+    return { model, label, provider: divider > 0 ? label.slice(0, divider) : '', name: divider > 0 ? label.slice(divider + 3) : label,
+      effort: model.reasoningLevels.map(level => level.label.charAt(0).toUpperCase() + level.label.slice(1)).join(', ') }
+  })
+  const providers = new Map<string, number>()
+  for (const { provider } of models) providers.set(provider, (providers.get(provider) ?? 0) + 1)
+  const groups = new Map<string, typeof models>()
+  for (const entry of models) {
+    const { provider } = entry
+    const group = (providers.get(provider) ?? 0) > 1 ? provider : ''
+    const entries = groups.get(group)
+    if (entries) entries.push(entry)
+    else groups.set(group, [entry])
+  }
+  const listed = [...groups].flatMap(([provider, entries]) => {
+    const matches = entries.filter(({ model, label }) => label.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle))
+    if (!matches.length) return []
+    const efforts = new Map<string, number>()
+    for (const { effort } of entries) if (effort) efforts.set(effort, (efforts.get(effort) ?? 0) + 1)
+    const common = [...efforts].find(([, count]) => count > 1 && count > entries.length / 2)
+    const effortNote = common ? common[1] === entries.length ? `Reasoning effort · ${common[0]}` : `Most models offer ${common[0]} reasoning effort.` : undefined
+    return [{ provider, matches, commonEffort: common?.[0], effortNote }]
+  })
   const shown = snapshot.models.filter(model => !hidden.includes(model.id)).length
   const total = snapshot.models.length
 
@@ -884,7 +905,7 @@ const ModelsSection = () => {
           <>
             {total > 0 && (
               <Text role="muted" ink="muted">
-                {shown === total ? 'All in the composer' : `${shown} of ${total} in the composer`}
+                {`${shown} of ${total} shown in the composer`}
               </Text>
             )}
             {total > 4 && shown > 0 && (
@@ -927,12 +948,10 @@ const ModelsSection = () => {
         {total > 0 && listed.length === 0 && (
           <EmptyState variant="row" title="No matches" description={`Nothing ${runtime.presentation.name} offers matches “${query.trim()}”.`} />
         )}
-        {listed.map(({ model, label }) => {
-          const description = [
-            model.description,
-            model.reasoningLevels.map(level => level.label.charAt(0).toUpperCase() + level.label.slice(1)).join(', '),
-          ].filter(Boolean).join(' · ')
-          return <Row
+      </Rows>
+      {listed.map(({ provider, matches, commonEffort, effortNote }) => {
+        const groupLabel = provider || (groups.size > 1 ? 'Other models' : '')
+        const modelRows = <Rows>{matches.map(({ model, label, name, effort }) => <Row
             key={model.id}
             kind="record"
             // A model wears the mark of whoever trained it, not of the agent
@@ -941,7 +960,7 @@ const ModelsSection = () => {
             // thing. The generic glyph is what "we do not know this one"
             // looks like.
             mark={<ModelMark model={`${model.id} ${model.displayName}`} agent={agentBrand} size={15} />}
-            title={label}
+            title={provider ? name : label}
             // No badge, no chip slot: an empty one still takes its gap from the title.
             titleChip={model.isDefault || model.thinking ? (
               <>
@@ -949,7 +968,7 @@ const ModelsSection = () => {
                 {model.thinking && <Chip tone="neutral" size="sm" >{model.thinking === 'always' ? 'Always thinks' : 'Thinking'}</Chip>}
               </>
             ) : undefined}
-            desc={description}
+            desc={[model.description, effort !== commonEffort && (effort || (commonEffort && 'No reasoning levels reported'))].filter(Boolean).join(' · ')}
             balanceDesc
             control={
               <Switch
@@ -958,9 +977,11 @@ const ModelsSection = () => {
                 onCheckedChange={(next) => store.setModelHidden(runtime.id, model.id, !next)}
               />
             }
-          />
-        })}
-      </Rows>
+          />)}</Rows>
+        return groupLabel ? <Section key={provider} title={groupLabel} description={effortNote}>
+          {modelRows}
+        </Section> : <Fragment key={provider}>{effortNote && <Note ink="secondary">{effortNote}</Note>}{modelRows}</Fragment>
+      })}
 
       <PresetsRows />
       <RoutesRows />
@@ -1001,11 +1022,11 @@ const HooksList = () => {
     return () => { live = false }
   }, [destinationActive, store, runtime.id, runtime.capabilities.hooks, cwd, attempt])
 
-  if (!runtime.capabilities.hooks) return <EmptyState title="Hooks are not available" description={`${runtime.presentation.name} does not report hooks.`} />
+  if (!runtime.capabilities.hooks) return <Rows><EmptyState variant="row" title="Hooks are not available" description={`${runtime.presentation.name} does not report hooks.`} /></Rows>
   const hooks = read?.runtime === runtime.id && read.cwd === cwd ? read.hooks : undefined
   if (hooks === undefined) return <EmptyState variant="inline" title="Reading hooks…" />
-  if (hooks === null) return <EmptyState title="Hooks could not be read"><Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Try again</Button></EmptyState>
-  if (hooks.length === 0) return <EmptyState title="No hooks configured" />
+  if (hooks === null) return <Rows><EmptyState variant="row" title="Hooks could not be read"><RowAction onClick={() => setAttempt(value => value + 1)}>Try again</RowAction></EmptyState></Rows>
+  if (hooks.length === 0) return <Rows><EmptyState variant="row" title="No hooks configured" /></Rows>
   return (
     <>
       <SectionHead level="label" name={withCount('Hooks', hooks.length)} />
@@ -1259,7 +1280,7 @@ export const WorkspacesSection = ({focus=null,project,onProject}: {readonly focu
             titleChip={absent ? <Chip tone="warning" size="sm" title={absent.message}>{absentFolderChip(absent)}</Chip>
               : workspace.path === snapshot.workspace?.path ? <Chip tone="neutral" size="sm">Current</Chip> : undefined}
             /* A checkout is told apart by the end of its path, so the middle gives way, and the whole path is on hover. */
-            desc={<MiddleTruncate title={workspace.path}>{shortPath(workspace.path, snapshot.home)}</MiddleTruncate>} truncateDesc
+            desc={<MiddleTruncate fit="line" title={workspace.path}>{shortPath(workspace.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             onClick={() => setOpen(workspace.path)}
           />
         })}
@@ -1379,9 +1400,9 @@ export const BackupRows = () => {
         title="Back up this Mac’s HarnessDesk"
         desc="Runtimes, your Agents and their seats on this Mac, preferences, transcripts and work evidence, in one file — sign in again after restoring."
         control={
-          <Button variant="secondary" size="sm" disabled={busy !== false} onClick={() => void exportBackup()}>
+          <RowAction disabled={busy !== false} onClick={() => void exportBackup()}>
             {busy === 'export' ? 'Exporting…' : 'Export…'}
-          </Button>
+          </RowAction>
         }
       />
       <Row
@@ -1426,9 +1447,9 @@ const DiagnosticsButton = () => {
     }
   }
   return (
-    <Button variant="secondary" size="sm" disabled={busy} onClick={() => void save()}>
+    <RowAction disabled={busy} onClick={() => void save()}>
       {busy ? 'Collecting…' : 'Save bundle…'}
-    </Button>
+    </RowAction>
   )
 }
 
@@ -1466,7 +1487,7 @@ const WorktreeRows = () => {
             kind="record"
             mark={<BranchIcon size={16} />}
             title={worktree.branch ?? '(detached)'}
-            desc={<MiddleTruncate title={worktree.path}>{shortPath(worktree.path, snapshot.home)}</MiddleTruncate>} truncateDesc
+            desc={<MiddleTruncate fit="line" title={worktree.path}>{shortPath(worktree.path, snapshot.home)}</MiddleTruncate>} truncateDesc
             control={
               <SettingsRowMenu name={worktree.branch ?? 'Worktree'} location={shortPath(worktree.path, snapshot.home)} onRemove={() => setRemoving(worktree)} />
             }
@@ -1539,13 +1560,13 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     else if (view.kind === 'agent') onRoute({ kind: 'runtime', runtime: view.runtime })
     else onRoute({ kind: 'account', runtime: view.runtime, key: view.key })
   }
-  return <Page width="reading">
-    <PageOptions title={settingsTitle} action={section === 'runtimes' && runtimeView.kind === 'list'
+  return <Page width="settings">
+    {runtimeView.kind !== 'agent' && <PageOptions title={settingsTitle} action={section === 'runtimes' && runtimeView.kind === 'list'
       ? { label: 'Add a runtime', icon: <PlusIcon size={13} />, run: () => onRoute({ kind: 'add-runtime' }) }
-      : undefined} />
+      : undefined} />}
     {route.kind === 'section' && section !== 'runtimes' && section !== 'skills' && <DestinationBar place={SETTINGS_LABELS[section]}
       more={() => null} />}
-    {section === 'profile' && <HarnessDeskAccountSection />}
+    {section === 'profile' && <><PageExplanation>Manage your HarnessDesk account and access from your phone.</PageExplanation><HarnessDeskAccountSection /></>}
     {section === 'general' && <GeneralSection rows={<GeneralSectionRows />} />}
     {section === 'appearance' && <AppearanceSection />}
     {section === 'notifications' && <NotificationsSection />}
@@ -1568,7 +1589,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'computer' && <ComputerSettingsSection />}
     {section === 'simulator' && <SimulatorSettingsSection />}
     {section === 'lead' && <LeadSettingsSection focus={focus} nonce={nonce} />}
-    {section === 'phone' && <PhoneSettingsSection />}
+    {section === 'phone' && <><PageExplanation>Pair a phone with this desk.</PageExplanation><PhoneSettingsSection /></>}
     {section === 'machines' && <MachinesSettings />}
   </Page>
 }

@@ -12,6 +12,8 @@
 /* --- the readiness vocabulary ------------------------------------------- */
 
 .dot {
+  display: inline-block;
+  vertical-align: middle;
   flex: none;
   width: 6px;
   height: 6px;
@@ -993,6 +995,10 @@
   pointer-events: none;
 }
 
+.row[data-kind='setting']:not([data-density='compact']) {
+  min-height: var(--hd-table-row-min);
+}
+
 /* Face, copy and controls share the whole row's centre, even with a sentence. */
 .row:has(.rowDesc, .rowMark, .rowFace) {
   min-height: var(--hd-table-row-min);
@@ -1207,13 +1213,9 @@
 }
 
 .rowCtl.rowReading {
-  display: grid;
-  grid-template-columns: auto var(--hd-space-16);
   min-block-size: var(--hd-btn-h-sm);
   text-align: end;
 }
-
-.rowReading > :nth-child(2) { justify-self: end; }
 
 .rowCtl:has(> .rowFixed:only-child:not([data-numeric])) {
   flex-grow: 1; /* desk: 0 → 1, a wrapped text answer takes its line */
@@ -1720,6 +1722,18 @@ pre.mono:not([data-block])[data-wrap] {
 }
 
 .rowAlignedControl > .rowCtl {
+  margin-inline-start: 0;
+}
+
+.rowStackedControl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hd-space-1);
+}
+
+.rowStackedControl > .rowCtl,
+.rowStackedControl > .rowCtl > * {
+  width: 100%;
   margin-inline-start: 0;
 }
 

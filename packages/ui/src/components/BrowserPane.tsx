@@ -91,7 +91,7 @@ import {
   BannerAction,
   Bar,
   Button,
-  Chip,
+  DocumentTabStrip,
   ContextMenu,
   Dot,
   Input,
@@ -99,7 +99,6 @@ import {
   MenuItem,
   MenuNote,
   MenuSeparator,
-  MenuToggle,
   NoticeHost,
   Popover,
   SortableAnnouncer,
@@ -116,13 +115,11 @@ import {
   ToolPaneGuest,
   ToolPaneStage,
   ToolPaneTabIcon,
-  ToolPaneTabViewport,
   ToolPaneToolGroup,
   ToolbarGap,
   useContextMenu,
   useSortable,
 } from '../design'
-import { useTabStrip } from './TabStrip'
 import { ToolBodyControls, ToolFooterPublisher } from '../design'
 import styles from './ToolPanes.module.css'
 
@@ -285,6 +282,34 @@ export const tabName = (tab: BrowserTab): string => {
   } catch {
     return tab.url
   }
+}
+
+/** A shared page title gives way to its host, then to a numbered name for duplicates. */
+export const browserTabLabels = (tabs: readonly BrowserTab[]) => {
+  const names = tabs.map(tabName)
+  const repeated = (labels: readonly string[]) => {
+    const counts = new Map<string, number>()
+    for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
+    return counts
+  }
+  const titleCounts = repeated(names)
+  const labels = tabs.map((tab, index) => {
+    const name = names[index]!
+    if (titleCounts.get(name) === 1) return name
+    try { return new URL(tab.url).host || name } catch { return name }
+  })
+  const counts = repeated(labels)
+  const order = new Map<string, number>()
+  return tabs.map((tab, index) => {
+    const label = labels[index]!
+    const number = (order.get(label) ?? 0) + 1
+    order.set(label, number)
+    return {
+      id: tab.id,
+      label: counts.get(label) === 1 ? label : `${number} · ${label}`,
+      title: tab.url === BLANK ? label : `${names[index]}\n${tab.url}`,
+    }
+  })
 }
 
 const DEVICE_ICONS: Record<BrowserDevice, typeof GlobeIcon> = {
@@ -1096,7 +1121,6 @@ const BrowserPaneContent = () => {
   }, [])
   /** A right-click inside a page: where, and on what. */
   const [pageMenu, setPageMenu] = useState<{ at: { x: number; y: number }; target: PageMenuTarget } | null>(null)
-  const strip = useTabStrip(view?.active, view?.tabs.length ?? 0, true)
 
   /** Each tab's element and its readiness, for the controls to act through. */
   const elements = useRef(new Map<string, { element: WebviewElement; ready: () => boolean }>())
@@ -1763,6 +1787,7 @@ const BrowserPaneContent = () => {
   })
 
   if (!mount || !view || !tab || !paneId) return null
+  const documents = browserTabLabels(tabs)
 
   const selectPreset = async (device: BrowserDevice): Promise<void> => {
     const request = ++presetRequest.current
@@ -1800,21 +1825,21 @@ const BrowserPaneContent = () => {
     }}>
       {!mount.embedded && <ToolBodyControls>
           <div className={styles.tabStrip}>
-            <ToolPaneTabViewport
-              edges={strip.edges}
-              role="tablist"
+            <DocumentTabStrip
+              tabs={documents}
+              value={view.active}
+              onValueChange={id => store.selectBrowserTab(paneId, id)}
               aria-label="Browser tabs"
               onDoubleClick={(event) => {
                 // Only the strip's own empty space, not a tab inside it.
                 if (event.target === event.currentTarget) store.newBrowserTab(paneId)
               }}
-              ref={strip.strip}
-              onScroll={strip.measure}
             >
               {tabs.map((entry, index) => {
                 const isActive = entry.id === view.active
-                const name = tabName(entry)
+                const { label: name, title } = documents[index]!
                 const icon = icons[entry.id]
+                const isDriven = entry.id === view.driven && canDrive
                 const order = sortable.row(entry.id, index)
                 return (
                   <ToolPaneDocumentTab
@@ -1824,16 +1849,12 @@ const BrowserPaneContent = () => {
                     id={`browser-tab-${entry.id}`}
                     aria-controls={`browser-page-${entry.id}`}
                     aria-selected={isActive}
-                    tabIndex={0}
+                    aria-label={name}
+                    aria-describedby={isDriven ? `browser-driven-${entry.id}` : undefined}
+                    tabIndex={isActive ? 0 : -1}
                     {...order}
                     aria-keyshortcuts={sortable.keys}
                     {...(isActive ? { 'data-active': '' } : {})}
-                    onFocus={event => {
-                      if (event.currentTarget.hasAttribute('data-clipped')) {
-                        event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-                        strip.measure()
-                      }
-                    }}
                     onClick={() => store.selectBrowserTab(paneId, entry.id)}
                     onKeyDown={(event) => {
                       // A tab is a span, so that the close button can sit
@@ -1851,14 +1872,14 @@ const BrowserPaneContent = () => {
                       event.preventDefault()
                       tabMenu.open(event, entry)
                     }}
-                    title={entry.url === BLANK ? name : `${name}\n${entry.url}`}
+                    title={title}
                   >
                     {icon ? (
                       <ToolPaneTabIcon src={icon} alt="" aria-hidden="true" />
                     ) : (
                       <GlobeIcon size={13} />
                     )}
-                    <span data-slot="tool-pane-tab-label" className="max-w-40 truncate">{name}</span>
+                    <span className="truncate">{name}</span>
                     {/* The mark is *offered* on capability — `drivingRuntime`,
                         which falls back to the selected backend, because "can
                         anything here drive a page" is a question the window can
@@ -1866,10 +1887,11 @@ const BrowserPaneContent = () => {
                         wheel this second: a fallback there puts a real agent's
                         name on a tab it has never touched, and a room of Cursor
                         and Claude Code read "Codex". */}
-                    {entry.id === view.driven && canDrive && (
-                      <Chip tone="brand" emphasis size="sm" dotTone="brand" dotPulse={Boolean(driving)}
-                        label={namedDriver?.presentation.name ?? 'Driven'}
-                        title={`${namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}. When a turn uses the browser, the agent reads this page and clicks, types and navigates here; you can still use it yourself.`} />
+                    {isDriven && (
+                      <span id={`browser-driven-${entry.id}`} data-browser-driven-tab title={`${namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'The browser tools drive this tab'}. When a turn uses the browser, the agent reads this page and clicks, types and navigates here; you can still use it yourself.`}
+                        aria-label={namedDriver ? `${namedDriver.presentation.name} drives this tab` : 'Browser tools drive this tab'}>
+                        <Dot tone="brand" pulse={Boolean(driving)} />
+                      </span>
                     )}
                     <Button
                       type="button"
@@ -1886,7 +1908,7 @@ const BrowserPaneContent = () => {
                   </ToolPaneDocumentTab>
                 )
               })}
-            </ToolPaneTabViewport>
+            </DocumentTabStrip>
             <SortableAnnouncer message={sortable.announcement} />
             <Button
               type="button"
@@ -1927,28 +1949,28 @@ const BrowserPaneContent = () => {
               <MenuItem
                 icon={<SearchIcon size={14} />}
                 label="Find in page"
-                value="⌘F"
+                shortcut="⌘F"
                 disabled={inline ? false : 'Only in the desktop app.'}
                 onSelect={openFind}
               />
               <MenuItem
                 icon={<ZoomInIcon size={14} />}
                 label="Zoom in"
-                value="⌘+"
+                shortcut="⌘+"
                 disabled={inline ? false : 'Only in the desktop app.'}
                 onSelect={() => changeZoom('in')}
               />
               <MenuItem
                 icon={<ZoomOutIcon size={14} />}
                 label="Zoom out"
-                value="⌘−"
+                shortcut="⌘−"
                 disabled={inline ? false : 'Only in the desktop app.'}
                 onSelect={() => changeZoom('out')}
               />
               <MenuItem
                 label="Actual size"
                 value={`${zoomPercent(activeZoom)}%`}
-                disabled={activeZoom === 0 ? 'Page zoom is already 100%.' : false}
+                disabled={activeZoom === 0}
                 onSelect={() => changeZoom('reset')}
               />
               {(customSize || spec.size) && previewFit.tab === tab.id && previewFit.percent < 100 && (
@@ -1964,28 +1986,16 @@ const BrowserPaneContent = () => {
               <MenuSeparator />
               <MenuItem
                 icon={<GlobeIcon size={14} />}
-                label="Browser tools drive this tab"
+                label="Use this tab for browser tools"
                 selected={view.driven === view.active}
                 disabled={canDrive ? false : `${drivingRuntime?.presentation.name ?? 'This runtime'} cannot receive browser tools.`}
                 onSelect={() => store.setBrowserDriven(paneId, view.active)}
               />
               <MenuSeparator />
-              <MenuToggle
-                label="Open links in Browser pane"
-                hint="When off, new windows open in your default browser."
-                checked={prefs.linksInPane}
-                onChange={(next) => store.setBrowserPrefs({ linksInPane: next })}
-              />
-              <MenuToggle
-                label="Persist sessions"
-                hint={prefs.persistSession ? 'Keeps cookies and logins after restart.' : 'Clears session data on restart.'}
-                checked={prefs.persistSession}
-                onChange={(next) => store.setBrowserPrefs({ persistSession: next })}
-              />
               <MenuItem
                 icon={<TrashIcon size={14} />}
                 label="Clear browsing data"
-                hint="Clears cookies, storage and cache for this pane."
+                title="Clears cookies, storage and cache for this pane."
                 danger
                 disabled={inline ? false : 'Only in the desktop app.'}
                 onSelect={() => {
@@ -2220,7 +2230,7 @@ const BrowserPaneContent = () => {
             />
             <MenuItem
               icon={<DesktopIcon size={14} />}
-              label="Browser tools drive this tab"
+              label="Use this tab for browser tools"
               selected={view.driven === tabMenu.tab.id}
               disabled={canDrive ? false : `${drivingRuntime?.presentation.name ?? 'This runtime'} cannot receive browser tools.`}
               onSelect={() => store.setBrowserDriven(paneId, tabMenu.tab!.id)}

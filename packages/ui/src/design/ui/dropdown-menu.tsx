@@ -161,7 +161,7 @@ const DropdownMenuSubContent = ({ wide = true, icons = 'none', align = 'start', 
   DropdownContentProps & Pick<React.ComponentProps<typeof DropdownMenuPrimitive.Positioner>, 'collisionAvoidance' | 'sticky'> & { icons?: MenuIcons; wide?: boolean }) =>
   <DialogFormContext.Provider value={false}><DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Positioner align={align} side={side} sideOffset={sideOffset} collisionAvoidance={collisionAvoidance} sticky={sticky} className="z-(--hd-z-popover)">
-      <DropdownMenuPrimitive.Popup {...props} data-slot="dropdown-menu-sub-content" data-popup-kind={wide ? 'wide-menu' : 'menu'} data-menu-icons={icons} className={cn(floatingMotion, SURFACE_FOCUS)}>
+      <DropdownMenuPrimitive.Popup {...props} data-slot="dropdown-menu-sub-content" data-popup-kind={wide ? 'wide-menu' : 'menu'} data-menu-icons={icons} data-scroll-affordance="" className={cn(floatingMotion, SURFACE_FOCUS)}>
         <MenuPresentation icons={icons} wide={wide}>{children}</MenuPresentation>
       </DropdownMenuPrimitive.Popup>
     </DropdownMenuPrimitive.Positioner>

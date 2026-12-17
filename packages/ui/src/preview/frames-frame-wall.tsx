@@ -771,7 +771,9 @@ export const FrameWall = () => {
       const fullComposerRow = query.get('frame-fix6-folder') !== null
       const solLow = query.get('frame-fix6-model') === 'sol-low'
       const modelValue = solLow ? 'gpt-6.1-sol' : 'gpt-6.2-sol'
-      const modelLabel = solLow ? 'GPT-6.1-Sol' : 'GPT-6.2-Sol'
+      const modelLabel = query.get('frame-fix6-model') === 'long'
+        ? 'GPT-6.2-Sol with extended context for repository review'
+        : solLow ? 'GPT-6.1-Sol' : 'GPT-6.2-Sol'
       const effortValue = solLow ? 'low' : 'medium'
       const effortLabel = solLow ? 'Low' : 'medium'
       const composerValues: ConfigOption[] = [
@@ -844,6 +846,13 @@ export const FrameWall = () => {
       void next.selectRuntime(snapshot.activeRuntime!)
     }
     const session = snapshot.sessions.get(PREVIEW_SESSION_KEY)
+    if (destination === 'conversation' && session && query.get('frame-long-code') === '1') {
+      const code = `\`\`\`python\nresult = assemble(${Array(16).fill('checkout_result').join(', ')})  # END_OF_LINE\n\`\`\``
+      Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
+        ...session, turns: [...session.turns, { id: turnId('long-code-turn'), status: 'completed',
+          items: [{ id: itemId('long-code'), type: 'assistantMessage', text: code, phase: 'final' }] }],
+      }) })
+    }
     if (destination === 'conversation' && session && query.has('frame-chat-review')) {
       const team = teamStartStore()
       const base = 'a83d210f'.repeat(5)

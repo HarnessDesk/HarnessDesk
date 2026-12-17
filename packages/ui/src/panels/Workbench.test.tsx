@@ -394,7 +394,7 @@ it('terminal process documents have no split action at any width', () => {
   expect(container.querySelector('[aria-label="Resize these panels"]')).toBeNull()
 })
 
-it('one terminal has a persistent shell tab with new-shell and close-dock actions', () => {
+it('one terminal has a persistent shell tab and the pane close action', () => {
   const cwd = '/work/one/two/three/four/five/storefront'
   const { store, actions } = rig(
     start => dock(start, 'bottom', { kind: 'terminal', terminalId: 't1', runtime: 'codex' as never, cwd }),
@@ -407,14 +407,11 @@ it('one terminal has a persistent shell tab with new-shell and close-dock action
   expect([...row!.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['storefront'])
   const newShell = container.querySelector<HTMLButtonElement>('[aria-label="New shell"]')
   expect(newShell?.getAttribute('title')).toBe('New shell in ~/…/storefront')
-  const closeDock = container.querySelector<HTMLButtonElement>('[aria-label="Close terminal"]')
-  expect(closeDock).not.toBeNull()
   expect(row!.contains(newShell)).toBe(true)
-  expect(row!.contains(closeDock)).toBe(true)
+  expect(row!.querySelector('[aria-label="Close terminal"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Close selected tab"]')).not.toBeNull()
   act(() => newShell!.click())
-  act(() => closeDock!.click())
   expect(actions.openTerminal).toHaveBeenCalledWith({ cwd })
-  expect(actions.closeTerminalDock).toHaveBeenCalledOnce()
 })
 
 it('terminal tabs name duplicate shells by folder and each has its own close action', () => {
@@ -425,9 +422,9 @@ it('terminal tabs name duplicate shells by folder and each has its own close act
   ))
   render(store)
 
-  expect(tabs()).toEqual(['storefront 1', 'storefront 2'])
-  const closeFirst = container.querySelector<HTMLButtonElement>('[aria-label="Close storefront 1"]')
-  const closeSecond = container.querySelector<HTMLButtonElement>('[aria-label="Close storefront 2"]')
+  expect(tabs()).toEqual(['1 · storefront', '2 · storefront'])
+  const closeFirst = container.querySelector<HTMLButtonElement>('[aria-label="Close 1 · storefront"]')
+  const closeSecond = container.querySelector<HTMLButtonElement>('[aria-label="Close 2 · storefront"]')
   expect(closeFirst).not.toBeNull()
   expect(closeSecond).not.toBeNull()
   act(() => closeSecond!.click())
@@ -441,7 +438,7 @@ it('names shells in a conversation worktree Terminal, or by their command, never
     'bottom', { kind: 'terminal', terminalId: 't2', runtime: 'codex' as never, cwd }),
     'bottom', { kind: 'terminal', terminalId: 't3', runtime: 'codex' as never, cwd, command: ['/usr/bin/npm', 'run', 'dev'] }))
   render(store)
-  expect([...container.querySelectorAll('[data-terminal-shell-tabs] [role="tab"]')].map(tab => tab.textContent)).toEqual(['Terminal 1', 'Terminal 2', 'npm'])
+  expect([...container.querySelectorAll('[data-terminal-shell-tabs] [role="tab"]')].map(tab => tab.textContent)).toEqual(['1 · Terminal', '2 · Terminal', 'npm'])
 })
 
 it('terminal path titles replace home and keep both ends when shortened', () => {

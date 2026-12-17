@@ -1,7 +1,9 @@
 import { CrossIcon, PlusIcon } from '../../components/Icons'
 import { Button } from '../ui/button'
-import { Tabs, TabsList } from '../ui/tabs'
-import { DockPanelBar, DockPanelTab } from './DockPanel'
+import { ToolPaneDocumentTab } from '../ui/tool-pane'
+import { DockPanelBar } from './DockPanel'
+import { DocumentTabStrip } from './DocumentTabStrip'
+import { MenuItem } from './Menu'
 
 export interface TerminalShellTab {
   readonly id: string
@@ -27,25 +29,27 @@ export const TerminalShellTabs = ({
   readonly onCloseTerminal: () => void
 }) => (
   <DockPanelBar data-terminal-shell-tabs="" title="Press Escape, then Tab within 1.5 seconds to focus the panel controls. A single Escape is sent to the shell immediately. ⌘J goes back to the message box.">
-    <Tabs
-      value={value}
-      onValueChange={(next) => onValueChange(String(next))}
-      className="min-w-0 flex-1 gap-0"
-    >
-      <TabsList aria-label="Terminal shells" variant="line" scrollable>
-        {tabs.map((tab) => (
-          <DockPanelTab
-            key={tab.id}
-            value={tab.id}
-            label={tab.label}
-            title={tab.title}
-            aria-label={tab.label}
-            onClose={tab.onClose}
-            closeOnHover
-          />
-        ))}
-      </TabsList>
-    </Tabs>
+    <DocumentTabStrip tabs={tabs} value={value} onValueChange={onValueChange} aria-label="Terminal shells"
+      menuActions={tabs.length > 1 && <MenuItem label="Close all shells" danger onSelect={onCloseTerminal} />}>
+      {tabs.map(tab => {
+        const selected = tab.id === value
+        return <ToolPaneDocumentTab key={tab.id} className="group/tab hd-no-drag"
+          role="tab" aria-selected={selected} aria-label={tab.label} tabIndex={selected ? 0 : -1}
+          data-active={selected ? '' : undefined} title={tab.title}
+          onClick={() => onValueChange(tab.id)}
+          onKeyDown={event => {
+            if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+            event.preventDefault()
+            onValueChange(tab.id)
+          }}>
+          <span className="truncate">{tab.label}</span>
+          <Button type="button" variant="reveal" size="icon-xs" data-terminal-shell-close="" aria-label={`Close ${tab.label}`}
+            title={`Close ${tab.label}`} onClick={event => { event.stopPropagation(); tab.onClose() }}>
+            <CrossIcon size={11} />
+          </Button>
+        </ToolPaneDocumentTab>
+      })}
+    </DocumentTabStrip>
     <span data-terminal-shell-actions="" className="flex shrink-0 items-center gap-1">
       <Button
         type="button"
@@ -55,14 +59,6 @@ export const TerminalShellTabs = ({
         title={newShellTitle}
         onClick={onNewShell}
       ><PlusIcon size={12} /></Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Close terminal"
-        title="Close terminal"
-        onClick={onCloseTerminal}
-      ><CrossIcon size={12} /></Button>
     </span>
   </DockPanelBar>
 )

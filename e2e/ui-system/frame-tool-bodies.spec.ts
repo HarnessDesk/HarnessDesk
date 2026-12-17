@@ -75,7 +75,7 @@ for (const theme of ['light', 'dark'] as const) {
           const grid = panel.getByRole('grid', { name: 'Commits', exact: true })
           await expect(grid).toBeVisible()
           await expect(grid.getByRole('row')).not.toHaveCount(0)
-          // Below 560px the verbs fold into one menu; its button is the row's last.
+          // In a split pane, less common verbs fold into the repository actions menu.
           const lastAction = panel.getByRole('button', { name: /^(Worktrees|More repository actions)/ })
           const worktrees = (await lastAction.boundingBox())!
           const branches = (await panel.getByRole('radiogroup', { name: 'Which branches' }).boundingBox())!

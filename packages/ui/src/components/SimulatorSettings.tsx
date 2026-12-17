@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SimulatorState } from '@harnessdesk/protocol'
-import { ActionError, Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, NativeSelect, Row, Rows, SectionHead, Text } from '../design'
+import { ActionError, Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, NativeSelect, Row, RowAction, Rows, SectionHead, Spinner, Text } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 import { useStore } from '../state/context'
 
@@ -44,14 +44,15 @@ export const SimulatorSettingsSection = () => {
 
   return <FormStack spacing="section">
     <div>
-      <SectionHead name="Setup" level="label" action={<Button variant="outline" size="sm" disabled={busy}
-        onClick={() => void refresh()}>{pending === 'refresh' ? 'Checking…' : 'Refresh'}</Button>} />
-      {!state && !error && <Banner>Checking Xcode and the installed runtimes…</Banner>}
+      <SectionHead name="Setup" level="label" />
+      {!state && !error && <Rows><Row title="Checking Xcode and the installed runtimes…" control={<Spinner />} aria-busy /></Rows>}
+      {!state && error && <Rows><Row title="Setup could not be checked" control={<RowAction onClick={() => void refresh()}>Try again</RowAction>} /></Rows>}
       {state && <Rows><Row title="Xcode and iOS runtimes"
         titleChip={<Chip tone={state.setup.available ? 'success' : 'warning'}>{state.setup.available ? 'Ready' : 'Unavailable'}</Chip>}
         desc={state.setup.available
           ? state.setup.developerDirectory && sanitizeText(state.setup.developerDirectory)
-          : sanitizeText(state.setup.message)} /></Rows>}
+          : sanitizeText(state.setup.message)} control={pending === 'refresh' ? <Spinner /> : <RowAction disabled={busy}
+          onClick={() => void refresh()}>Refresh</RowAction>} /></Rows>}
     </div>
     {state && (state.setup.available || defaultDevice) && <div>
       <SectionHead name="Devices" level="label" />

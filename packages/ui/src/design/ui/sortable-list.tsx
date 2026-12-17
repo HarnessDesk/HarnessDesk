@@ -318,9 +318,9 @@ const useSortable = ({ ids, onMove, name, movable = () => true, busy = false, or
   return { row, handle, move, announcement, keys }
 }
 
-/** Where a reorder is said out loud. Visually nothing. */
+/** Announce reorders without creating overflow at the live region's static position. */
 const SortableAnnouncer = ({ message }: { message: string }) => (
-  <span data-slot="sortable-announcer" role="status" aria-live="polite" className="sr-only">
+  <span data-slot="sortable-announcer" role="status" aria-live="polite" className="sr-only start-0 top-0">
     {message}
   </span>
 )

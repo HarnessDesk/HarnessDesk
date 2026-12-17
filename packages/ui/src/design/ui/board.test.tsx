@@ -371,7 +371,8 @@ it('a rail announces its visible title and count, including zero', () => {
 
 it('a folded column owns its rail width without a caller class', () => {
   draw(<Board><BoardColumn title="Ready" collapsed /></Board>)
-  expect(container.querySelector<HTMLElement>('[data-slot="board-column"]')?.style.width).toBe('44px')
+  const rail = container.querySelector<HTMLElement>('[data-slot="board-column"]')
+  expect(rail?.style.getPropertyValue('--board-rail-width')).toBe('44px')
 })
 
 it('a refused fold clears its focus request before a later external collapse', () => {

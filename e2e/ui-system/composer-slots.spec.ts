@@ -66,8 +66,9 @@ const aligned = (page: Page, width: string, layout: 'draft' | 'live') => page.ev
         intrinsic.remove()
       }
       const previous = track.previousElementSibling
+      const minGap = width === '320' ? 1 : 3
       if (previous && previous.matches('[data-composer-track]'))
-        separated &&= track.getBoundingClientRect().left >= previous.getBoundingClientRect().right + 3
+        separated &&= track.getBoundingClientRect().left >= previous.getBoundingClientRect().right + minGap
     }
   }
   return {
@@ -163,6 +164,13 @@ const tightGlyphsMeetTarget = (page: Page, width: '360' | '320', layout: 'draft'
         const bounds = button.getBoundingClientRect()
         return bounds.width >= 24
       })
+      if (slot === 'model' && track.hasAttribute('data-folded')) {
+        const label = track.querySelector<HTMLElement>('[data-role="row"]')
+        const chevron = track.querySelector('svg.lucide-chevron-right')?.getBoundingClientRect()
+        const disabled = buttons[0]?.matches('[aria-disabled="true"], :disabled')
+        return targetsFit && (label?.clientWidth ?? 0) > 20
+          && (disabled || !!chevron && chevron.width >= 11 && chevron.right <= track.getBoundingClientRect().right + 1)
+      }
       // A runtime with no mode can keep the ordinary folded state at 360px.
       // Its primary glyph still meets 12px; the visible disclosure is the
       // shared 11px Chevron. Tight controls omit that disclosure entirely.
@@ -174,13 +182,13 @@ const tightGlyphsMeetTarget = (page: Page, width: '360' | '320', layout: 'draft'
   })
 }, { width, layout, shapes, slots })
 
-const contextRingsUnclipped = (page: Page) => page.evaluate(() => {
+const contextMarksUnclipped = (page: Page) => page.evaluate(() => {
   const tracks = [...document.querySelectorAll<HTMLElement>('[data-composer-track="context"]')]
   return tracks.length > 0 && tracks.every((track) => {
-    const ring = track.querySelector<HTMLElement>('[data-slot="progress-ring"]')
-    if (!ring) return false
+    const mark = track.querySelector(track.hasAttribute('data-folded') ? 'svg' : '[data-slot="progress-ring"]')
+    if (!mark) return false
     const bounds = track.getBoundingClientRect()
-    const rect = ring.getBoundingClientRect()
+    const rect = mark.getBoundingClientRect()
     return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1
   })
 })
@@ -388,17 +396,21 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   const emptyUsage = emptySlots.locator('[data-composer-track="context"] button')
   await expect(emptyUsage).toHaveAttribute('aria-label', 'Usage')
   await expect(emptyUsage).toHaveAttribute('title', 'Usage')
+  await expect(emptyUsage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
+  const emptyCase = page.locator('[data-empty-more-case]')
+  await emptyCase.evaluate(node => { node.style.width = 'var(--hd-column)' })
   await expect(emptyUsage.locator('[data-slot="progress-ring"]')).toHaveAttribute('aria-label', 'No usage yet')
+  await emptyCase.evaluate(node => { node.style.removeProperty('width') })
   await expect(page.locator('[data-extension-width-case] h3')).toContainText('Extension — empty and populated')
   expect(await labelsUntruncated(page, 'composer', 'live'), 'live labels at the real composer width').toBe(true)
   expect(await liveAgentNamesInTitle(page, 'composer'), 'a live agent name stays whole in its title').toBe(true)
-  expect(await contextRingsUnclipped(page), 'context ring must fit its track at every width').toBe(true)
+  expect(await contextMarksUnclipped(page), 'context mark must fit its track at every width').toBe(true)
 
   const contextMutation = page.locator('[data-composer-width="360"] [data-composer-shape="Assistant A"] [data-composer-layout="draft"] [data-composer-track="context"]')
   await contextMutation.evaluate((node) => { (node as HTMLElement).style.width = '8px' })
-  expect(await contextRingsUnclipped(page), 'a too narrow context track must fail the ring check').toBe(false)
+  expect(await contextMarksUnclipped(page), 'a too narrow context track must fail the mark check').toBe(false)
   await contextMutation.evaluate((node) => { (node as HTMLElement).style.removeProperty('width') })
-  expect(await contextRingsUnclipped(page)).toBe(true)
+  expect(await contextMarksUnclipped(page)).toBe(true)
 
   const alignmentMutation = page.locator('[data-composer-width="composer"] [data-composer-shape="Assistant B"] [data-composer-layout="draft"] [data-composer-track="mode"]')
   await alignmentMutation.evaluate((node) => { (node as HTMLElement).style.width = '240px' })

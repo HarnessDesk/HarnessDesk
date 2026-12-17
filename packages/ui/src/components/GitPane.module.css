@@ -21,12 +21,6 @@
   position: relative;
 }
 
-.actionSep {
-  flex: none;
-  width: 1px;
-  margin: 0 6px;
-}
-
 /* --- the tool row -------------------------------------------------------- */
 
 .tools {
@@ -204,27 +198,10 @@
   display: block;
 }
 
-.subject {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-}
-
-.subjectText {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A row's pill gives way to the subject down to its narrowest, which its
-   name (`MiddleTruncate at="word"`) sets at the end it is told by. */
+/* Let the ref yield inside the description column as its message grows. */
 .chip {
   flex: 0 1 auto;
-  min-width: min-content; /* desk: 56px → min-content, the pill name middle-truncates and keeps its last word whole */
+  min-width: 0; /* desk: refs can shrink after the subject inside the description column */
 }
 
 /* The ellipsis has to live on the text itself: an inline-flex box clips its
@@ -449,12 +426,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.createRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 
 /* The conflicts a verb left behind. A toast fades; a half-made merge does

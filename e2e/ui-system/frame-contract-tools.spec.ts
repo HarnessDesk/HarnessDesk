@@ -57,11 +57,11 @@ for (const theme of WALL_THEMES) {
     await expect(tabs).toHaveCount(1)
 
     const tab = tabs.first()
-    const tabClose = row.locator('[data-slot="dock-panel-tab-close"]')
+    const tabClose = row.locator('[data-terminal-shell-close]')
     const newShell = row.getByRole('button', { name: 'New shell' })
-    const closeTerminal = row.getByRole('button', { name: 'Close terminal' })
-    await expect(tabClose).toHaveCSS('opacity', '0')
-    await tab.hover()
+    await expect(page.getByRole('button', { name: 'Close selected tab', exact: true })).toBeVisible()
+    await expect(tabClose).toBeVisible()
+    await tabClose.hover()
     await expect(tabClose).toHaveCSS('opacity', '1')
     const tooltip = (await newShell.getAttribute('title'))!
     expect(tooltip).toMatch(/^New shell in /)
@@ -73,12 +73,10 @@ for (const theme of WALL_THEMES) {
     const rowBox = (await row.boundingBox())!
     const tabBox = (await tab.boundingBox())!
     const newBox = (await newShell.boundingBox())!
-    const closeBox = (await closeTerminal.boundingBox())!
     const center = (box: { y: number; height: number }) => box.y + box.height / 2
-    for (const box of [tabBox, newBox, closeBox]) expect(Math.abs(center(box) - center(rowBox))).toBeLessThanOrEqual(1)
+    for (const box of [tabBox, newBox]) expect(Math.abs(center(box) - center(rowBox))).toBeLessThanOrEqual(1)
     expect(newBox.x).toBeGreaterThan(tabBox.x + tabBox.width)
-    expect(closeBox.x).toBeGreaterThan(newBox.x)
-    expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width)
+    expect(newBox.x + newBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width)
   })
 
   test(`Owner fix 2 seat usage menu returns focus and has plan actions in ${theme}`, async ({ page }) => {
@@ -257,7 +255,7 @@ for (const theme of WALL_THEMES) {
       if (narrow) {
         await expect(main).toBeHidden()
         expect(panel.width).toBe(width)
-        await expect(page.getByRole('button', { name: 'Return to main', exact: true }).first()).toBeVisible()
+        await expect(page.getByRole('button', { name: /^Back to (conversation|work)$/ }).first()).toBeVisible()
       } else {
         await expect(main).toBeVisible()
         const reading = (await main.boundingBox())!
@@ -277,13 +275,14 @@ for (const theme of WALL_THEMES) {
     const seam = page.getByRole('separator', { name: 'Resize the right panel', exact: true })
     await seam.focus()
     await seam.press('ArrowLeft')
-    const nudge = Math.round((FRAME.rightPanel.max - FRAME.rightPanel.min) * 0.02)
+    const max = 1440 - FRAME.sidebar.width - FRAME.main.min - 2
+    const nudge = Math.round((max - FRAME.rightPanel.min) * 0.02)
     await expect.poll(async () => (await panel.boundingBox())!.width).toBe(FRAME.rightPanel.width + nudge)
     await expect(seam).toBeFocused()
     await seam.press('ArrowRight')
     await expect.poll(async () => (await panel.boundingBox())!.width).toBe(FRAME.rightPanel.width)
     await seam.press('End')
-    await expect.poll(async () => (await panel.boundingBox())!.width).toBe(FRAME.rightPanel.max)
+    await expect.poll(async () => (await panel.boundingBox())!.width).toBe(max)
     await expect(seam).toBeFocused()
     await seam.press('Home')
     await expect.poll(async () => (await panel.boundingBox())!.width).toBe(FRAME.rightPanel.min)
@@ -522,8 +521,8 @@ for (const theme of WALL_THEMES) {
     await expect.poll(async () => (await left.boundingBox())!.width).toBe(FRAME.sidebar.min)
     measurements.leftMin = (await left.boundingBox())!.width
     await page.getByRole('button', { name: 'Browser', exact: true }).click()
-    await drag('Resize the right panel', -800)
-    await expect.poll(async () => (await panel.boundingBox())!.width).toBe(FRAME.rightPanel.max)
+    await drag('Resize the right panel', -1000)
+    await expect.poll(async () => (await panel.boundingBox())!.width).toBe(1800 - FRAME.sidebar.min - FRAME.main.min - 2)
     measurements.rightMax = (await panel.boundingBox())!.width
     await drag('Resize the right panel', 800)
     await expect.poll(async () => (await panel.boundingBox())!.width).toBe(FRAME.rightPanel.min)

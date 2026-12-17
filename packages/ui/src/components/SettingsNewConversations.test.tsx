@@ -24,6 +24,9 @@ it('holds the default rows while choices load and lets unsupported choices go wh
   expect(host.textContent).toContain('Default permission level')
   expect(host.textContent).toContain('Default reasoning effort')
   expect(host.textContent).toContain('Loading…')
+  for (const label of ['Default permission level', 'Default model', 'Default reasoning effort']) {
+    expect(host.querySelector<HTMLButtonElement>(`button[title="${label}"]`)?.disabled).toBe(true)
+  }
   await act(async () => resolve([{ id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'small',
     choices: [{ value: 'small', label: 'Small' }] }]))
   expect(host.textContent).not.toContain('Default reasoning effort')

@@ -18,6 +18,7 @@ for (const theme of ['light', 'dark'] as const) {
     const pane = page.locator('[data-frame-region="right"]')
     const seam = page.getByRole('separator', { name: 'Resize the right panel', exact: true })
     await page.getByRole('button', { name: 'Swap pane into main', exact: true }).click()
+    await expect(page.locator('[data-slot="fixed-shell"]')).toHaveAttribute('data-pane-expanded', 'true')
     const boundary = async () => {
       const box = (await pane.boundingBox())!, handle = (await seam.boundingBox())!
       // Focus expands the seam's hit area symmetrically around its edge.

@@ -44,7 +44,7 @@ import { cn } from '../lib/utils'
 import { KeyboardHereContext, useActiveSession, usePane, useSnapshot, useStore } from '../state/context'
 import { useMount } from '../panels/mount'
 import { ActionError, Alert, Badge, Card, CardContent, ChangeStats, Chip, CodeText, Dialog, DisclosureChevron, Dot, EmptyState, FileState, KeyValue, ListRowDetail, ToolPaneBar, ToolPaneBody, KeyValueRow, Note, PatchHeader, Popover, PopoverGroupLabel, ResizeHandle, Separator, TableHeader, Text, ToolbarGap } from '../design'
-import { Button, buttonVariants, Input, NativeSelect, RefusedAction, Search, Segmented, Switch } from '../design'
+import { Button, buttonVariants, Checkbox, Input, LogDescription, NativeSelect, RefusedAction, Search, Segmented, Switch } from '../design'
 import { DiffView } from '../editor'
 import {
   AgentIcon,
@@ -129,11 +129,6 @@ const LANE_CAP = 10
 
 const OVERSCAN = 12
 
-/** Ref pills a history row shows before it counts the rest. */
-const ROW_CHIPS = 2
-/** Beside an open refs rail, a pane narrower than this has room for one pill and the subject, not two. */
-const TWO_CHIPS_BESIDE_RAIL = 900
-
 /** Padding between the last lane and the description. */
 const GUTTER_PAD = 10
 
@@ -149,9 +144,7 @@ const RefChip = ({ chip, short = false }: { chip: RefChipData; short?: boolean }
   return (
     <Chip size="sm" {...appearance} className={styles.chip} title={chip.name}>
       {chip.kind === 'tag' ? <TagIcon size={10} /> : <BranchIcon size={10} />}
-      {/* In a row, the name gives up its middle, never its end: the end is
-          what tells one worktree's branch from the next (`…/sky-night`). */}
-      {short ? <MiddleTruncate at="word" title={chip.name}>{chipWords(chip)}</MiddleTruncate> : <span className={styles.chipName}>{chip.name}</span>}
+      <span className={styles.chipName}>{short ? chipWords(chip).replace(/^…\//, '') : chip.name}</span>
     </Chip>
   )
 }
@@ -164,7 +157,7 @@ const fits = (width: number) => ({
   author: width >= 700,
   sideBySide: width >= 880,
   /** The toolbar's words; below this the verbs stand as glyphs alone. */
-  labels: width >= 560,
+  labels: width >= 900,
 })
 
 interface HistoryPage {
@@ -713,7 +706,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   useLayoutEffect(() => {
     const element = frame.current
     if (!element) return
-    const initial = element.getBoundingClientRect().width
+    const initial = element.clientWidth
     if (initial > 0) setWidth(initial)
     const observer = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect
@@ -888,7 +881,6 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
   const verbBusy = working !== null
   const compact = !fit.labels
-  const folderName = shown.split('/').filter(Boolean).at(-1) ?? shown
   const verbs: readonly GitVerb[] = [
     { label: 'Commit', icon: <CommitIcon size={15} />, badge: dirtyCount, disabled: dirtyCount === 0 ? 'The working tree is clean.' : false, title: 'Commit the working tree…', onClick: () => setDialog({ kind: 'commit' }) },
     { label: 'Pull', icon: <PullIcon size={15} />, badge: currentRef?.behind ?? 0, disabled: pullRefusal(currentRef), title: currentRef?.upstream ? `Pull ${currentRef.upstream}` : 'Pull', onClick: doPull },
@@ -947,51 +939,27 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
   return (
     <div className={styles.frame} ref={frame}>
-      {compact ? (
-        /* A narrow pane — the side panel beside a conversation — had five
-           rows of chrome above the first commit: the card's title, the folder,
-           the rail and refresh buttons, the verbs wrapping onto a second row,
-           and the search. Narrow, they are one row: the folder by its name
-           (the path on hover), the three verbs that carry counts, the rest
-           behind More, then the rail and refresh. */
-        <ToolBodyControls role="toolbar" aria-label="Repository actions">
-          <ToolBodyControlsName title={sanitizeText(shown)}>{sanitizeText(folderName)}</ToolBodyControlsName>
-          {verbs.slice(0, 3).map(verbButton)}
-          <Popover label={<MoreIcon size={14} />} title="More repository actions" aria-label="More repository actions" align="right">
-            {close => <Menu close={close}>
-              {verbs.slice(3).map((verb) => (
-                <MenuItem
-                  key={verb.label}
-                  icon={verb.icon}
-                  label={verb.label}
-                  title={verb.title}
-                  {...(verb.badge ? { badge: <Badge>{verb.badge > 99 ? '99+' : verb.badge}</Badge> } : {})}
-                  disabled={verbBusy || verb.disabled || false}
-                  onSelect={() => { close(); verb.onClick() }}
-                />
-              ))}
-            </Menu>}
-          </Popover>
-          {railControl}
-          {refreshButton}
-          {working && <Text role="meta">{working}</Text>}
-        </ToolBodyControls>
-      ) : (
-        <>
-          <ToolSection label="Repository history"><SummaryList surface="panel"><SummaryItem label="Folder" kind="path" title={sanitizeText(shown)}>{sanitizeText(shown)}</SummaryItem></SummaryList><ToolBodyControls>
-            {railControl}
-            {refreshButton}
-          </ToolBodyControls></ToolSection>
-
-          <ToolBodyControls role="toolbar" aria-label="Repository actions">
-            {verbs.slice(0, 4).map(verbButton)}
-            <Separator orientation="vertical" length="bar" className={styles.actionSep} />
-            {verbs.slice(4).map(verbButton)}
-            <ToolbarGap />
-            {working && <Text role="meta">{working}</Text>}
-          </ToolBodyControls>
-        </>
-      )}
+      <ToolBodyControls role="toolbar" aria-label="Repository actions" wrap={false}>
+        <ToolBodyControlsName title={sanitizeText(shown)}>{working ?? sanitizeText(shown)}</ToolBodyControlsName>
+        {(compact ? verbs.slice(0, 3) : verbs).map(verbButton)}
+        {compact && <Popover label={<MoreIcon size={14} />} title="More repository actions" aria-label="More repository actions" align="right">
+          {close => <Menu close={close}>
+            {verbs.slice(3).map((verb) => (
+              <MenuItem
+                key={verb.label}
+                icon={verb.icon}
+                label={verb.label}
+                title={verb.title}
+                {...(verb.badge ? { badge: <Badge>{verb.badge > 99 ? '99+' : verb.badge}</Badge> } : {})}
+                disabled={verbBusy || verb.disabled || false}
+                onSelect={() => { close(); verb.onClick() }}
+              />
+            ))}
+          </Menu>}
+        </Popover>}
+        {railControl}
+        {refreshButton}
+      </ToolBodyControls>
 
       {conflicted && (
         <Alert tone="warning" className={styles.troubleBar} role="status">
@@ -1189,7 +1157,6 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                         row={row}
                         top={index * ROW}
                         showGraph={!searching}
-                        pills={fit.rail && railOpen && width < TWO_CHIPS_BESIDE_RAIL ? 1 : ROW_CHIPS}
                         gutter={gutter}
                         lanes={lanesFit}
                         widths={live}
@@ -1923,7 +1890,6 @@ const CommitRow = ({
   row,
   top,
   showGraph,
-  pills,
   gutter,
   lanes,
   widths,
@@ -1940,8 +1906,6 @@ const CommitRow = ({
   row: GraphRow | null
   top: number
   showGraph: boolean
-  /** How many ref pills are drawn before the rest are counted. */
-  pills: number
   gutter: number
   lanes: LaneWindow
   widths: { sha: number; date: number; author: number }
@@ -1953,12 +1917,7 @@ const CommitRow = ({
   onSelect: () => void
   onMenu: (event: ReactMouseEvent) => void
 }) => {
-  const chips = refChips(commit.refs, remotes)
-  // The row's width belongs to its subject. A commit several branches share
-  // filled a narrow row with pills, the last one clipped and no subject left
-  // (mara-49): two pills, one beside the refs rail, and the rest counted, their names on hover.
-  const shown = chips.slice(0, pills)
-  const rest = chips.slice(pills)
+  const [firstRef, ...rest] = refChips(commit.refs, remotes)
   const merge = commit.parents.length > 1
   return (
     <div
@@ -1978,19 +1937,9 @@ const CommitRow = ({
       {showGraph && <span role="gridcell" className={styles.gutter} style={{ width: gutter }}>
         {row && gutter > 0 && <GitGraph row={row} lanes={lanes} rowHeight={ROW} laneWidth={LANE_W} className={styles.graph} />}
       </span>}
-      <span role="gridcell" className={styles.subject}>
-        {shown.map((chip) => <RefChip key={`${chip.kind}-${chip.name}`} chip={chip} short />)}
-        {rest.length > 0 && (
-          <Chip size="sm" tone="neutral" className={styles.chip} title={rest.map((chip) => chip.name).join('\n')}>
-            +{rest.length}
-          </Chip>
-        )}
-        {/* desk: tertiary/medium → secondary/normal, restore merge subjects as sentences */}
-        <Text role="row" ink={merge ? 'secondary' : undefined} weight={merge ? 'normal' : undefined} className={styles.subjectText} title={commit.subject}>
-          {commit.subject}
-        </Text>
-        <CommitSeatLabels value={provenance} />
-      </span>
+      <LogDescription subject={commit.subject} secondary={merge}
+        reference={firstRef && <RefChip chip={firstRef} short />}
+        extraReferences={rest.map(chip => chip.name)} trailing={<CommitSeatLabels value={provenance} />} />
       {fit.sha && (
         <span role="gridcell" className={styles.sha} style={{ width: widths.sha }}>
           <Text role="meta"><CodeText>{shortSha(commit.sha)}</CodeText></Text>
@@ -2528,10 +2477,9 @@ const CreateBranch = ({
             if (event.key === 'Enter') void create()
           }}
         />
-        <div className={styles.createRow}>
-          <Switch checked={checkout} onCheckedChange={setCheckout} aria-label="Check the new branch out" />
-          <Text role="muted">Check it out too — refused if the working tree is dirty.</Text>
-        </div>
+        <Checkbox checked={checkout} onCheckedChange={setCheckout}
+          label={<Text role="row">Check out the new branch</Text>}
+          title="Checkout requires a clean working tree" />
         {error && <ActionError>{error}</ActionError>}
       </div>
     </Dialog>

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type HTMLAttributes } from 'react'
+import { cn } from '../../lib/utils'
 import { REVEAL_FOLDED_EVENT } from '../../lib/focus-when-drawn'
 import { SectionHead, Text } from './Settings'
 import { GroupLabel } from '../ui/group-label'
@@ -36,7 +37,7 @@ export const ToolBody = ({ children }: { children: ReactNode }) => useContext(Se
  * `SectionHead` has no edge of its own and lands on the card's border;
  * `e2e/ui-system/tool-section-inset.spec.ts` measures every card it reaches.
  */
-export const ToolSection = ({ label, children, action, value, valueTitle, fold, defaultOpen = true, pinHead }: {
+export const ToolSection = ({ label, children, action, value, valueTitle, fold, defaultOpen = true, pinHead, hideHeading = false }: {
   label: string
   children?: ReactNode
   action?: ReactNode
@@ -55,6 +56,8 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
    * box with padding names `--tool-pin-top` (its padding, negated) so the header covers that strip too.
    */
   pinHead?: boolean
+  /** A plain section can keep its accessible label under an adjacent tab of the same name. */
+  hideHeading?: boolean
 }) => {
   const [open, setOpen] = useState(defaultOpen)
   const bodyId = useId(), card = useRef<HTMLElement>(null)
@@ -71,9 +74,10 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
   const summary = value !== undefined && value !== null
     ? <span id={`${bodyId}-summary`} data-slot="tool-section-value" title={valueTitle ?? (typeof value === 'string' ? value : undefined)}
       className="ms-auto min-w-0 max-w-1/2 flex-1 truncate text-right tabular-nums"><Text role="muted" ink="secondary" truncate className="block"><ChipLook.Provider value="quiet">{value}</ChipLook.Provider></Text></span> : null
+  const showHeading = !hideHeading || fold || action != null || summary != null
   return <section ref={card} data-slot="tool-section" data-folded={shown ? undefined : ''} aria-label={label}
     className="min-w-0 rounded-(--hd-panel-card-radius) border border-(--hd-panel-card-border) bg-(--hd-panel-card-fill) py-(--hd-panel-card-pad-y) [[data-slot=tool-section]+&]:shadow-[inset_0_1px_0_var(--hd-panel-card-rule)]">
-    <GroupLabel as="div" surface="tool" data-pinned={pinHead ? '' : undefined} className={pinHead ? 'sticky top-[var(--tool-pin-top,0)] z-(--hd-z-sticky) bg-(--hd-panel-card-fill)' : undefined}>
+    {showHeading && <GroupLabel as="div" surface="tool" data-pinned={pinHead ? '' : undefined} className={pinHead ? 'sticky top-[var(--tool-pin-top,0)] z-(--hd-z-sticky) bg-(--hd-panel-card-fill)' : undefined}>
       {fold ? <Button variant="ghost" size="content-min" bordered={false} data-slot="tool-section-fold" aria-label={label} aria-describedby={summary ? `${bodyId}-summary${valueTitle ? '-full' : ''}` : undefined} aria-expanded={open} aria-controls={bodyId}
         className="hd-no-drag min-w-0 flex-1 shrink justify-start gap-(--hd-space-1) -ms-(--hd-space-2) px-(--hd-space-2) last:-me-(--hd-space-2) text-left aria-expanded:bg-transparent aria-expanded:hover:bg-(--hd-hover)" onClick={() => setOpen(value => !value)}>
         {/* The chevron follows the label, and open has no fill: the chevron
@@ -81,19 +85,20 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
         <Text role="row" ink="primary" truncate title={label} className="min-w-0">{label}</Text><DisclosureChevron open={open} size="sm" />{summary}
       </Button> : <><Text role="row" ink="primary" truncate title={label}>{label}</Text>{summary}</>}
       {action && <span data-slot="tool-section-actions" data-edge-pull-slot="" className={`${fold || summary ? '' : 'ms-auto '}flex shrink-0 items-center gap-(--hd-space-1)`}>{action}</span>}
-    </GroupLabel>
+    </GroupLabel>}
     {summary && valueTitle && <span id={`${bodyId}-summary-full`} hidden>{valueTitle}</span>}
-    {children !== undefined && children !== null && <div id={bodyId} data-slot="tool-section-body" hidden={!shown} className="mt-(--hd-space-1) min-w-0">{children}</div>}
+    {children !== undefined && children !== null && <div id={bodyId} data-slot="tool-section-body" hidden={!shown} className={cn('min-w-0', showHeading && 'mt-(--hd-space-1)')}>{children}</div>}
   </section>
 }
 /** The rest of a card behind one quiet line: "All facts", "Show all". */
-export const ToolFold = ({ label, title, icon, value, children }: { label: string; title?: string; icon?: ReactNode; value?: ReactNode; children: ReactNode }) => {
+export const ToolFold = ({ label, title, icon, value, inset = 'row', children }: { label: string; title?: string; icon?: ReactNode; value?: ReactNode; inset?: 'row' | 'frame'; children: ReactNode }) => {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   return <div data-slot="tool-fold">
-    <div className="flex min-h-(--hd-panel-row-h) items-center px-(--hd-inset-row)">
+    <div className={cn("flex min-h-(--hd-panel-row-h) items-center", inset === 'row' && "px-(--hd-inset-row)")}>
       <Button variant="ghost" size="content-min" bordered={false} title={title} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
-        className="hd-no-drag -mx-(--hd-space-2) min-w-0 flex-1 justify-start gap-(--hd-space-1) px-(--hd-space-2) text-left">
+        className={cn("hd-no-drag min-w-0 flex-1 justify-start gap-(--hd-space-1) text-left",
+          inset === 'frame' ? "px-(--hd-inset-row)" : "-mx-(--hd-space-2) px-(--hd-space-2)")}>
         {icon && <span aria-hidden="true" className="me-(--hd-space-1) flex shrink-0 items-center text-(--hd-secondary-foreground) [&_svg]:size-4">{icon}</span>}
         <Text role={icon ? 'prose' : 'muted'} ink={icon ? 'primary' : 'secondary'} className={icon ? 'min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]' : undefined}>{label}</Text>
         {value != null && <Text role="muted" ink="secondary" className="ms-auto shrink-0">{value}</Text>}
@@ -136,7 +141,7 @@ export const ToolProse = ({ children, variant = 'prose' }: { children: ReactNode
  * of its own.
  */
 export const ToolBodyControlsName = ({ children, title }: { children: ReactNode; title?: string }) =>
-  <Text role="meta" ink="secondary" truncate title={title} data-slot="tool-controls-name" className="min-w-0 flex-1">{children}</Text>
+  <Text role="meta" ink="secondary" truncate title={title} data-tool-controls-name="" className="min-w-0 flex-1">{children}</Text>
 
 /**
  * The controls a card is asking for, pinned to the bottom of the scrolling
@@ -155,5 +160,5 @@ export const ToolBodyPinnedFoot = ({ children, ...props }: { children: ReactNode
  * squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
  * Events); on its own line the filter keeps the first line with its button.
  */
-export const ToolBodyControls = ({ children, ...props }: { children: ReactNode } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'>) => <div {...props} data-slot="tool-controls" data-surface=""
-  className="hd-no-drag flex min-w-0 shrink-0 flex-wrap items-center gap-(--hd-space-2) px-(--hd-inset-row) py-(--hd-space-2) [&>[data-slot=tabs]]:order-last [&>[data-slot=tabs]]:basis-full">{children}</div>
+export const ToolBodyControls = ({ children, wrap = true, ...props }: { children: ReactNode; wrap?: boolean } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'>) => <div {...props} data-slot="tool-controls" data-surface=""
+  className={cn("hd-no-drag flex min-w-0 shrink-0 items-center gap-(--hd-space-2) px-(--hd-inset-row) py-(--hd-space-2)", wrap && "flex-wrap [&>[data-slot=tabs]]:order-last [&>[data-slot=tabs]]:basis-full")}>{children}</div>

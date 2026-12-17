@@ -31,6 +31,8 @@ import {
   ChartCard,
   ChartFoot,
   ChartFrame,
+  DashboardBurn,
+  PageStack,
   EmptyState,
   HeatGrid,
   HeatLegend,
@@ -240,56 +242,65 @@ export const UsageActivity = ({
 
   const columns = calendarView ? calendar.weeks.length : AGENT_SPAN_DAYS
 
+  const hasPlot = ledger !== null && (view !== 'hour' || hourGrid.available) && (view !== 'agent' || rows.length > 0)
+  const summary = (
+    <ChartCard>
+      <DashboardStats facts={[
+        view === 'hour'
+          ? { id: 'total', label: hourMetric === 'calls' ? 'Calls, last 12 months' : tokensWithoutHour > 0 ? 'Tokens with a recorded hour' : 'Tokens, last 12 months',
+              value: !hourGrid.available ? '—' : hourMetric === 'calls' ? hourTotal.toLocaleString() : formatTokens(hourTotal) }
+          : { id: 'total', label: dayMetric === 'cost' ? 'Usage cost' : 'Tokens', value: totalLabel,
+              caption: periodCaption },
+        { id: 'coverage', label: 'Days with records', value: ledger ? `${scannedCount} / ${span}` : '—' },
+      ]} />
+    </ChartCard>
+  )
+  const plot = (
+    <ChartCard>
+      {ledger === null ? (
+        <EmptyState tight title="Reading the ledger" />
+      ) : view === 'hour' && !hourGrid.available ? (
+        <EmptyState tight title="No hours recorded yet" />
+      ) : view === 'agent' && rows.length === 0 ? (
+        <EmptyState tight title="No runtime activity recorded in this period" />
+      ) : (
+        <HeatGrid
+          key={view}
+          calendar={calendarView ? view : undefined}
+          inspectLabel={view === 'hour' ? 'Inspect local hour' : 'Inspect day'}
+          label={view === 'recent' ? 'Tokens or cost per day, last 13 weeks' : view === 'year' ? 'Tokens or cost per day, last 12 months' : view === 'agent' ? 'Tokens or cost per day, per runtime, last 13 weeks' : 'Tokens or calls by local weekday and hour, last 12 months'}
+          rows={rows}
+          columns={view === 'hour' ? 24 : columns}
+          columnLabels={
+            calendarView ? calendar.monthLabels.map((entry) => ({ index: entry.week, label: entry.label })) : view === 'hour' ? hourColumnLabels : undefined
+          }
+        />
+      )}
+    </ChartCard>
+  )
+  const legend = (
+    hasPlot && <ChartFoot>
+      {view === 'hour' && hourMetric === 'tokens' && hourGrid.available && tokensWithoutHour > 0 && <Text role="meta">{formatTokens(tokensWithoutHour)} tokens have no recorded hour.</Text>}
+      <HeatLegend
+        levelTitle={(level) => levelTitle(level, view === 'hour' ? hourMetric : dayMetric)}
+        showNotScanned={view !== 'hour' && rows.some(row => row.cells.some(cell => cell?.state === 'not-scanned'))}
+        showUnpriced={view !== 'hour' && rows.some(row => row.cells.some(cell => cell?.state === 'unpriced'))}
+      />
+      {view === 'hour' && hoursCoverage.partial && hoursCoverage.known > 0 && (
+        <Text role="meta">known for {hoursCoverage.known} of {hoursCoverage.total} runtimes</Text>
+      )}
+    </ChartFoot>
+  )
+
   return (
     <Section level="heading" title="When it ran" description={view !== 'hour' && busiestDow !== null ? `Busiest on ${WEEKDAY_NAMES[busiestDow]}s` : undefined} action={<PageOptions choices={[
       {id:'view',label:'Show by',value:view,items:VIEWS,change:next=>setView(next as HeatView)},
       {id:'metric',label:'Measure',value:view === 'hour' ? hourMetric : dayMetric,items:view === 'hour' ? HOUR_METRICS : DAY_METRICS,change:next=>view === 'hour' ? setHourMetric(next) : setDayMetric(next as HeatMetric)},
     ]} />}>
       <ChartFrame surface="plain">
-        <ChartCard>
-          <DashboardStats facts={[
-            view === 'hour'
-              ? { id: 'total', label: hourMetric === 'calls' ? 'Calls, last 12 months' : tokensWithoutHour > 0 ? 'Tokens with a recorded hour' : 'Tokens, last 12 months',
-                  value: !hourGrid.available ? '—' : hourMetric === 'calls' ? hourTotal.toLocaleString() : formatTokens(hourTotal) }
-              : { id: 'total', label: dayMetric === 'cost' ? 'Usage cost' : 'Tokens', value: totalLabel,
-                  caption: periodCaption },
-            { id: 'coverage', label: 'Days with records', value: ledger ? `${scannedCount} / ${span}` : '—' },
-          ]} />
-        </ChartCard>
-
-        <ChartCard>
-          {ledger === null ? (
-            <EmptyState tight title="Reading the ledger" />
-          ) : view === 'hour' && !hourGrid.available ? (
-            <EmptyState tight title="No hours recorded yet" />
-          ) : view === 'agent' && rows.length === 0 ? (
-            <EmptyState tight title="No runtime activity recorded in this period" />
-          ) : (
-            <HeatGrid
-              key={view}
-              calendar={calendarView ? view : undefined}
-              inspectLabel={view === 'hour' ? 'Inspect local hour' : 'Inspect day'}
-              label={view === 'recent' ? 'Tokens or cost per day, last 13 weeks' : view === 'year' ? 'Tokens or cost per day, last 12 months' : view === 'agent' ? 'Tokens or cost per day, per runtime, last 13 weeks' : 'Tokens or calls by local weekday and hour, last 12 months'}
-              rows={rows}
-              columns={view === 'hour' ? 24 : columns}
-              columnLabels={
-                calendarView ? calendar.monthLabels.map((entry) => ({ index: entry.week, label: entry.label })) : view === 'hour' ? hourColumnLabels : undefined
-              }
-            />
-          )}
-        </ChartCard>
-
-        <ChartFoot>
-          {view === 'hour' && hourMetric === 'tokens' && hourGrid.available && tokensWithoutHour > 0 && <Text role="meta">{formatTokens(tokensWithoutHour)} tokens have no recorded hour.</Text>}
-          <HeatLegend
-            levelTitle={(level) => levelTitle(level, view === 'hour' ? hourMetric : dayMetric)}
-            showNotScanned={view !== 'hour' && rows.some(row => row.cells.some(cell => cell?.state === 'not-scanned'))}
-            showUnpriced={view !== 'hour' && rows.some(row => row.cells.some(cell => cell?.state === 'unpriced'))}
-          />
-          {view === 'hour' && hoursCoverage.partial && hoursCoverage.known > 0 && (
-            <Text role="meta">known for {hoursCoverage.known} of {hoursCoverage.total} runtimes</Text>
-          )}
-        </ChartFoot>
+        {view === 'recent' && hasPlot
+          ? <DashboardBurn readings={summary} plot={<PageStack spacing="compact">{plot}{legend}</PageStack>} />
+          : <>{summary}{plot}{legend}</>}
         {showHighlights && (view === 'hour' ? hourGrid.available && <ChartCard>
           <DashboardStats facts={[
             { id: 'hour', label: 'Busiest hour', value: busiestHour ? `${WEEKDAY_NAMES[busiestHour.weekday]?.slice(0, 3)} ${busiestHour.hour % 12 || 12} ${busiestHour.hour < 12 ? 'AM' : 'PM'}` : '—' },

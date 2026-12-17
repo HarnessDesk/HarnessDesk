@@ -4,7 +4,6 @@ import { CEILING_LEVELS, type CeilingLevel, type Session } from '@harnessdesk/pr
 
 import { Button, Dialog, Field, Input, Note, RowChoice, Rows, SectionHead } from '../design'
 import { ceilingMeaning, ceilingWords, projectName, seatOf, seatWordsOf } from '../lib/agents'
-import { shortPath } from '../lib/paths'
 import { useSnapshot, useStore } from '../state/context'
 import { AgentIcon } from './Icons'
 
@@ -27,9 +26,7 @@ export const SaveAsAgentDialog = ({ session, onClose }: { readonly session: Sess
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const words = seatWordsOf(session, snapshot.runtimes)
-  const runtime = snapshot.runtimes.find((one) => one.id === session.runtime)?.presentation.name ?? String(session.runtime)
   const project = projectName(snapshot.workspace)
-  const yours = snapshot.stateDir ? shortPath(`${snapshot.stateDir}/agents`, snapshot.home) : 'your Agents'
 
   const save = async (): Promise<void> => {
     setBusy(true)
@@ -57,7 +54,7 @@ export const SaveAsAgentDialog = ({ session, onClose }: { readonly session: Sess
       title="Save as an Agent"
       icon={<AgentIcon size={15} />}
       size="md"
-      tall
+      tall="window"
       onClose={onClose}
       footerAside={nameNeeded ? 'Name it first.' : undefined}
       footer={
@@ -71,7 +68,7 @@ export const SaveAsAgentDialog = ({ session, onClose }: { readonly session: Sess
         </>
       }
     >
-      <Note>{`Its first seat is the one this conversation is on: ${words}.`}</Note>
+      <Note>{`Starts with ${words}.`}</Note>
       <Field label="Name">
         {(control) => (
           <Input
@@ -83,7 +80,7 @@ export const SaveAsAgentDialog = ({ session, onClose }: { readonly session: Sess
           />
         )}
       </Field>
-      <Field label="What it is for" hint="One line. The roster shows it under the name.">
+      <Field label="What it is for" hint="Shown under the name in the Agent roster.">
         {(control) => (
           <Input {...control} value={description} maxLength={120} onChange={(event) => setDescription(event.target.value)} />
         )}
@@ -108,18 +105,14 @@ export const SaveAsAgentDialog = ({ session, onClose }: { readonly session: Sess
           {snapshot.workspace && (
             <RowChoice
               title={`For ${project ?? 'this project'}`}
-              desc={
-                <span className="whitespace-normal">
-                  {`Committed with the code, naming ${runtime} alone; this Mac keeps ${words} in seating.json.`}
-                </span>
-              }
+              desc="Shares the runtime with the project. Your model and effort stay on this Mac."
               selected={to === 'project'}
               onClick={() => setTo('project')}
             />
           )}
           <RowChoice
             title="For you"
-            desc={<span className="whitespace-normal">{`In ${yours}, on this Mac only.`}</span>}
+            desc="Available to you on this Mac."
             selected={to === 'user'}
             onClick={() => setTo('user')}
           />

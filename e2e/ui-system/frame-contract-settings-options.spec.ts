@@ -77,14 +77,14 @@ for (const theme of ['light', 'dark'] as const) {
 
 for (const theme of ['light', 'dark'] as const) for (const width of [2200, 1440, 1100, 720]) {
   for (const child of ['runtime', 'account', 'project', 'skill']) test(`E2 Settings child ${child} ${width} ${theme}`, async ({ page }) => {
-    await measureDestination(page, `frame-wall=settings&frame-detail=${child}`, 'reading', theme, width, { more: 'absent' })
+    await measureDestination(page, `frame-wall=settings&frame-detail=${child}`, 'settings', theme, width, { more: 'absent' })
     const bar = page.locator('[data-slot="top-bar"]:visible')
     await expect(bar.locator('[data-topbar="place"] button')).toHaveCount(0)
     const heading = child === 'runtime' || child === 'account' ? 'Alpha' : child === 'project' ? 'Workspaces' : 'Skills'
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
   })
   test(`E2 Add runtime ${width} ${theme}`, async ({ page }) => {
-    await measureDestination(page, 'frame-wall=settings&frame-section=runtimes&frame-focus=add', 'reading', theme, width, { more: 'absent' })
+    await measureDestination(page, 'frame-wall=settings&frame-section=runtimes&frame-focus=add', 'settings', theme, width, { more: 'absent' })
     await expect(page.locator('[data-page-destination="settings"]:visible')).toContainText('A runtime keeps its own account, configuration and history; adding it here only tells HarnessDesk how to start it.')
   })
 }
@@ -135,6 +135,6 @@ test('E2 Settings omits empty More with or without a folder', async ({ page }) =
   await expect(page.locator('[data-slot="top-bar"]:visible [data-topbar="more"] button')).toHaveCount(0)
 })
 
-for(const theme of ['light','dark'] as const) for(const width of [2200,1440,1100,720]) test(`E2 Settings Profile is reading at ${width} in ${theme}`,async({page})=>{
-  await measureDestination(page,'frame-wall=settings&frame-section=profile','reading',theme,width,{more:'absent'})
+for(const theme of ['light','dark'] as const) for(const width of [2200,1440,1100,720]) test(`E2 Settings Profile fits its settings column at ${width} in ${theme}`,async({page})=>{
+  await measureDestination(page,'frame-wall=settings&frame-section=profile','settings',theme,width,{more:'absent'})
 })
