@@ -12,6 +12,7 @@
 
 .issueMark {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   color: var(--hd-warning-ink);
 }

@@ -47,7 +47,7 @@ export const expectTitleOnWordmarkLine = async (page: Page, column: Locator): Pr
     expect(titleBox.height).toBeCloseTo(mark.height, 0)
   }
 }
-export const measureDestination = async (page: Page, query: string, widthKind: 'reading' | 'wide' | 'canvas', theme: 'light' | 'dark', width: number, actions: PageFrameActions = {}): Promise<void> => {
+export const measureDestination = async (page: Page, query: string, widthKind: 'reading' | 'settings' | 'wide' | 'canvas', theme: 'light' | 'dark', width: number, actions: PageFrameActions = {}): Promise<void> => {
   await installFramePreviewFixture(page)
   await page.setViewportSize({ width, height: 900 })
   await page.emulateMedia({ colorScheme: theme })

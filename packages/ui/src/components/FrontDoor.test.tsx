@@ -519,7 +519,7 @@ it('says a seat no agent can take once, at that seat: not again above the roles,
   expect([...globalThis.document.querySelectorAll('[data-slot="alert"]')].some(el => el.textContent?.includes('This will not run yet'))).toBe(false)
   expect(globalThis.document.getElementById('team-start-reason')?.textContent).toBe('Choose another agent for Reviews.')
   // The seat's own row says why.
-  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce editing and local commits without publishing.')
+  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce local-only editing and commits.')
   expect(button('Start Team').disabled).toBe(true)
 })
 

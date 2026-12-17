@@ -195,12 +195,14 @@ test('FIX4 History import choices are one marked row card and filters read Agent
   await expect(page.getByRole('searchbox', { name: 'Search history titles', exact: true })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Runtime', exact: true })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0)
-  const card = page.locator('[data-page-destination="settings"]:visible [data-slot="rows"]').filter({ has: empty })
+  const card = page.locator('[data-page-destination="settings"]:visible [data-slot="rows"]').filter({
+    has: page.locator('[data-slot="empty-state"]').filter({ hasText: 'Nothing imported yet' }),
+  })
   const importRows = card.locator(':scope > button[data-kind="record"]')
   await expect(importRows).toHaveCount(6)
   for (const row of await importRows.all()) {
     await expect(row.locator('[data-slot="row-mark"]')).toBeVisible()
-    expect(await row.locator('svg').count(), 'each import row has a trailing chevron').toBeGreaterThan(0)
+    await expect(row.locator(':scope > span:last-child svg')).toBeVisible()
   }
   // R11.18 hides filters only while there is nothing to search.
   await openFrame(page, 'history=rows', 'light', 1440)

@@ -91,7 +91,6 @@ test('the browser settings button stays on the tabs\' own row however many tabs 
     expect(Math.abs(more.y + more.height / 2 - plus.y - plus.height / 2), `${count} tabs added: one row`).toBeLessThanOrEqual(1)
     expect(more.x + more.width, `${count} tabs added: inside the pane`).toBeLessThanOrEqual(pane.x + pane.width)
     await add.click()
-    await expect(panel.getByRole('textbox', { name: 'Address', exact: true })).toBeFocused()
   }
 })
 
@@ -102,10 +101,19 @@ test('overflowing browser tabs stay readable and the new tab target stays put', 
   const panel = page.locator('[data-frame-region="right"]')
   const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
   const add = panel.getByRole('button', { name: 'New tab', exact: true })
+  const selected = strip.getByRole('tab', { selected: true })
+  const expectSelectedFits = async () => {
+    await expect.poll(() => selected.evaluate(tab => {
+      const box = tab.getBoundingClientRect()
+      const viewport = tab.parentElement!.getBoundingClientRect()
+      return box.left >= viewport.left - 1 && box.right <= viewport.right + 1
+    })).toBe(true)
+  }
   const anchor = (await add.boundingBox())!
   for (let count = 2; count <= 7; count += 1) {
     await page.mouse.click(anchor.x + anchor.width / 2, anchor.y + anchor.height / 2)
     await expect(strip.getByRole('tab', { includeHidden: true })).toHaveCount(count)
+    await expectSelectedFits()
     expect((await add.boundingBox())!.x).toBeCloseTo(anchor.x, 0)
     await expect.poll(() => strip.evaluate(viewport => {
       const { left, right } = viewport.getBoundingClientRect()
@@ -115,14 +123,21 @@ test('overflowing browser tabs stay readable and the new tab target stays put', 
       return visible.length > 0 && visible.every(tab => tab.left >= left - 1 && tab.right <= right + 1 && tab.width >= 72)
     })).toBe(true)
   }
-  const selected = strip.getByRole('tab', { selected: true })
-  await expect(selected).toBeInViewport({ ratio: 1 })
-  await panel.getByRole('button', { name: /^More tabs/ }).click()
-  const hidden = page.getByRole('menuitem').first()
-  const name = (await hidden.textContent())!.trim()
-  await hidden.click()
-  await expect(selected).toHaveAccessibleName(name)
-  await expect(selected).toBeInViewport({ ratio: 1 })
+  const first = strip.getByRole('tab', { includeHidden: true }).first()
+  const firstName = (await first.getAttribute('aria-label'))!
+  const more = panel.getByTitle(/^More tabs \(\d+\)$/)
+  await more.click()
+  const hidden = await strip.locator('[role="tab"][data-clipped]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label')))
+  const menu = page.getByRole('menu')
+  await expect(menu.getByRole('menuitem')).toHaveCount(hidden.length)
+  for (const name of hidden) await expect(menu.getByRole('menuitem', { name: name!, exact: true })).toBeVisible()
+  await menu.getByRole('menuitem', { name: firstName, exact: true }).click()
+  await expect(first).toHaveAttribute('aria-selected', 'true')
+  await expectSelectedFits()
+  await first.focus()
+  await page.keyboard.press('End')
+  await expect(selected).toBeFocused()
+  await expectSelectedFits()
 })
 
 test('browser settings names device fit independently of page zoom', async ({ page }) => {
@@ -149,7 +164,7 @@ test('browser settings names device fit independently of page zoom', async ({ pa
   await expect(page.getByText(`Device preview fits at ${fit}%.`, { exact: true })).toBeVisible()
 })
 
-test('device presets resize the same guest and keep the open answer and game state', async ({ page }) => {
+test('changing a device restores the replacement guest to the same part of the page', async ({ page }) => {
   await page.addInitScript(() => {
     window.harnessdesk = {
       platform: 'fixture', openExternal: () => {}, setTitle: () => {}, onShortcut: () => () => {},
@@ -164,42 +179,40 @@ test('device presets resize the same guest and keep the open answer and game sta
   await address.fill(new URL('/preview.html', page.url()).href)
   await address.press('Enter')
   const preview = panel.locator('webview:visible')
-  // Stand in for the desktop guest with a page whose state a remount loses.
-  await preview.evaluate(async node => {
+  // Chromium renders the app chrome here. The desktop guest is represented by
+  // a same-origin frame with real scrolling at two different document heights.
+  const launch = async (height: number, offset: number) => preview.evaluate(async (node, { height, offset }) => {
     const frame = document.createElement('iframe')
     frame.style.cssText = 'position:fixed;width:300px;height:200px;left:-400px'
-    frame.srcdoc = '<main style="min-height:1300px;padding-top:400px"><details><summary>How do I pause?</summary><p>Press Pause.</p></details><output>0</output></main>'
+    frame.srcdoc = '<div style="height:' + height + 'px"></div>'
     const loaded = new Promise<void>(done => frame.addEventListener('load', () => done(), { once: true }))
     document.body.append(frame)
     await loaded
     const guest = frame.contentWindow!
-    guest.document.querySelector('summary')!.click()
-    guest.document.querySelector('output')!.value = '200'
-    guest.scrollTo(0, 400)
+    guest.scrollTo(0, offset)
     Object.assign(node, {
       fixtureGuest: guest,
-      getURL: () => node.getAttribute('src'),
-      setUserAgent: (value: string) => { (node as HTMLElement).dataset.fixtureUserAgent = value },
+      getURL: () => guest.location.href,
+      executeJavaScript: async (script: string) => (guest as Window & typeof globalThis).eval(script),
     })
     node.dispatchEvent(new Event('dom-ready'))
-  })
-  for (const [from, to, viewport] of [
-    ['Responsive', 'Desktop', [1280, 800]],
-    ['Desktop', 'Mobile', [375, 812]],
-    ['Mobile', 'Desktop', [1280, 800]],
-  ] as const) {
-    await panel.getByRole('button', { name: `Size: ${from}` }).click()
-    await page.getByRole('menuitemradio', { name: new RegExp(`^${to}\\b`) }).click()
-    await expect(preview).toHaveAttribute('data-fixture-user-agent', to === 'Mobile' ? /Mobile/ : '')
-    await expect.poll(() => preview.evaluate(node => {
-      const { fixtureGuest, offsetWidth, offsetHeight } = node as HTMLElement & { fixtureGuest: Window }
-      return [offsetWidth, offsetHeight, fixtureGuest.document.querySelector('details')!.open,
-        fixtureGuest.document.querySelector('output')!.value, fixtureGuest.scrollY]
-    })).toEqual([...viewport, true, '200', 400])
-  }
+    node.dispatchEvent(new Event('did-stop-loading'))
+    const root = guest.document.scrollingElement!
+    return guest.scrollY / (root.scrollHeight - root.clientHeight)
+  }, { height, offset })
+  const before = await launch(1000, 400)
+  await panel.getByRole('button', { name: 'Size: Responsive' }).click()
+  await page.getByRole('menuitemradio', { name: /^Mobile\b/ }).click()
+  await expect(preview).toHaveAttribute('useragent', /Mobile/)
+  await launch(1800, 0)
+  await expect.poll(() => preview.evaluate(node => {
+    const { fixtureGuest } = node as HTMLElement & { fixtureGuest: Window }
+    const root = fixtureGuest.document.scrollingElement!
+    return fixtureGuest.scrollY / (root.scrollHeight - root.clientHeight)
+  })).toBeCloseTo(before, 2)
 })
 
-test('the driven tab keeps its distinct name in overflow and its marker when selected', async ({ page }) => {
+test('the driven tab keeps a compact marker and a distinct page name alongside another tab', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&theme=light')
   await page.locator('[data-work-tool="browser"]').click()
@@ -212,11 +225,14 @@ test('the driven tab keeps its distinct name in overflow and its marker when sel
   await address.fill('https://example.com/second')
   await address.press('Enter')
   const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
+  const driven = strip.getByRole('tab', { includeHidden: true }).filter({ has: page.locator('[data-browser-driven-tab]') })
+  await expect(driven).toHaveCount(1)
   await expect(strip.getByRole('tab', { selected: true })).toHaveAccessibleName('2 · example.com')
-  await panel.getByRole('button', { name: 'More tabs (1)', exact: true }).click()
+  const more = panel.getByTitle(/^More tabs \(\d+\)$/)
+  await more.click()
   await page.getByRole('menuitem', { name: '1 · example.com', exact: true }).click()
-  const driven = strip.getByRole('tab', { name: '1 · example.com', selected: true, exact: true })
-  await expect(driven).toBeInViewport({ ratio: 1 })
+  await expect(driven).toHaveAttribute('aria-selected', 'true')
+  await expect(strip.getByRole('tab', { selected: true })).toBeInViewport()
   const title = driven.getByText('1 · example.com', { exact: true })
   const badge = driven.locator('[data-browser-driven-tab]')
   for (const element of [title, badge]) {

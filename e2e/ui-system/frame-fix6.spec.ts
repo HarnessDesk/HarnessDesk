@@ -124,7 +124,13 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     const usage = toolbar.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')
     await expect(usage).toHaveAttribute('title', 'Usage')
-    await expect(usage.locator('[data-slot="progress-ring"]')).toBeVisible()
+    const context = toolbar.locator('[data-composer-track="context"]')
+    if (await context.getAttribute('data-folded') === null) {
+      await expect(usage.locator('[data-slot="progress-ring"]')).toBeVisible()
+    } else {
+      await expect(usage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
+      await expect(usage.locator('svg')).toBeVisible()
+    }
     await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
     if (width === 1280) {
       const folder = toolbar.locator('[data-composer-track="work-in"] [data-slot="text"][data-role="row"]')

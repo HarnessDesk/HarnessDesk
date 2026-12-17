@@ -75,6 +75,7 @@ export default function SettingsNewConversations() {
   ]
   return <Section title="New conversations">
     {shown && <Banner tone="warning">{shown}</Banner>}
+    <span className="sr-only" role="status">{loading ? 'Loading…' : ''}</span>
     <Rows>
       <Row title="Default runtime" control={snapshot.runtimes.length === 0 ? <RowValue>No runtime added</RowValue> : <PageOptions choices={[{
         id: 'runtime', label: 'Default runtime', mode: 'menu', width: 'settings', value: runtime ?? '',

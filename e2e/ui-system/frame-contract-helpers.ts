@@ -99,11 +99,8 @@ export const expectRefusedMenuRow = async (row: Locator) => {
   const colors = await row.evaluate(el => {
     const disabledProbe = document.createElement('span'); disabledProbe.style.color = 'var(--hd-disabled-foreground)'; el.append(disabledProbe)
     const disabled = getComputedStyle(disabledProbe).color; disabledProbe.remove()
-    const secondaryProbe = document.createElement('span'); secondaryProbe.style.color = 'var(--hd-secondary-foreground)'; el.append(secondaryProbe)
-    const secondary = getComputedStyle(secondaryProbe).color; secondaryProbe.remove()
     return {
       disabled,
-      secondary,
       tracks: [el, ...el.querySelectorAll('[data-menu-icon],[data-menu-label],[data-menu-trailing]')].map(node => getComputedStyle(node).color),
       reason: el.querySelector('[data-menu-hint]') ? getComputedStyle(el.querySelector('[data-menu-hint]')!).color : null,
     }
@@ -111,7 +108,7 @@ export const expectRefusedMenuRow = async (row: Locator) => {
   await expect(row.locator('[data-menu-label]')).toHaveCount(1)
   expect(colors.tracks.length).toBe(3 + await row.locator('[data-menu-trailing]').count())
   for (const color of colors.tracks) expect(color).toBe(colors.disabled)
-  if (colors.reason !== null) expect(colors.reason).toBe(colors.secondary)
+  expect(colors.reason).toBe(colors.disabled)
   const icon = row.locator('[data-menu-icon] svg')
   await expect(icon).toHaveCount(1)
   const box = (await icon.boundingBox())!
