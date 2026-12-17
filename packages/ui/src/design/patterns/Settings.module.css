@@ -1031,15 +1031,16 @@
   font: inherit;
 }
 
-/* The card clips its outer corners. Match the first and last full-width
-   targets to that edge so their inset keyboard outline follows the card. */
+/* The card clips its outer corners. Give the first and last full-width
+   targets the card's own radius, a step on the scale, so their inset keyboard
+   outline follows the card; the card's border covers the 1px between them. */
 .rows > .rowButton:first-child {
-  border-start-start-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
-  border-start-end-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
+  border-start-start-radius: var(--hd-card-radius, var(--hd-radius-lg));
+  border-start-end-radius: var(--hd-card-radius, var(--hd-radius-lg));
 }
 .rows > .rowButton:last-child {
-  border-end-start-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
-  border-end-end-radius: max(0px, calc(var(--hd-card-radius, var(--hd-radius-lg)) - var(--hd-card-border-width, var(--hd-border-width))));
+  border-end-start-radius: var(--hd-card-radius, var(--hd-radius-lg));
+  border-end-end-radius: var(--hd-card-radius, var(--hd-radius-lg));
 }
 
 /* A row that opens and also folds (`RowButton fold`): the button and the fold
