@@ -127,9 +127,18 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     await expect(page.locator('[data-topbar-title]')).toContainText('Judge the storefront layout')
     const selected = page.locator('[data-region="session-row"] [aria-current="page"]')
     await expect(selected).toHaveAttribute('aria-label', 'Judge the storefront layout')
-    await expect(page.getByText("This conversation can't be read because its runtime isn't installed. Add it in Settings, then reopen this conversation.", { exact: true })).toBeVisible()
+    await expect(page.getByText('Demo Agent was removed from HarnessDesk. Add it back to continue this conversation.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Settings › Runtimes' })).toBeVisible()
     await expect(page.getByText('What should we build?', { exact: true })).toHaveCount(0)
     await expect(page.locator('textarea')).toHaveCount(0)
+
+    await openFrame(page, 'frame-wall=conversation&frame-fix5-missing-runtime=1&frame-installed=1', theme, width)
+    const transcript = page.locator('[data-live-transcript]')
+    await expect(transcript).toContainText('The storefront fits on a small screen.')
+    await page.getByRole('button', { name: 'Add Demo Agent back' }).click()
+    await expect(page.locator('textarea').first()).toBeVisible()
+    await expect(transcript).toContainText('The storefront fits on a small screen.')
+    await expect(page.getByText(/No runtime is registered|removed from HarnessDesk/)).toHaveCount(0)
 
 
   })

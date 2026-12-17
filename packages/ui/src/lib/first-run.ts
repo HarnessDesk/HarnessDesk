@@ -30,12 +30,16 @@ const within = <T,>(ask: () => Promise<T>): Promise<T | null> =>
   })
 
 /**
- * One background scan per window store, including StrictMode and pane
- * remounts. Only a real answer is kept: a timeout or an unreadable registry
+ * One background scan per window store until an agent is removed, shared
+ * across StrictMode and pane remounts. Only a real answer is kept: a timeout or an unreadable registry
  * leaves the slot empty, so the next draft asks again instead of staying
  * blind until the window reloads.
  */
 const scans = new WeakMap<AppStore, Scan>()
+
+/** A removal invalidates both the catalogue's registered flags and earlier Add results. */
+export const invalidateInstalledAgents = (store: AppStore): void => { scans.delete(store) }
+
 const scan = (store: AppStore) => {
   let entry = scans.get(store)
   if (!entry) {
@@ -85,18 +89,20 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const [checking, setChecking] = useState<RuntimeId | null>(null)
   const pending = useRef(false)
   const mounted = useRef(false)
+  // Rescan when the roster changes, not whenever a new array carries the same agents.
+  const runtimeIds = runtimes.map(runtime => runtime.id).join('\n')
   useEffect(() => {
     mounted.current = true
     let cancelled = false
     const entry = scan(store)
     void entry.templates.then(loaded => {
-      if (!cancelled && loaded && loaded.length > 0) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+      if (!cancelled) setTemplates((Array.isArray(loaded) ? loaded : []).filter(template => !entry.added.has(template.key)))
     })
     void entry.registry.then(loaded => {
-      if (!cancelled && loaded && loaded.length > 0) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
+      if (!cancelled) setRegistry((Array.isArray(loaded) ? loaded : []).filter(agent => !entry.added.has(agent.id)))
     })
     return () => { cancelled = true; mounted.current = false }
-  }, [store])
+  }, [store, runtimeIds])
 
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key))
@@ -160,7 +166,10 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
       if (mounted.current) setBusy(null)
     }
   }
-  return { offers, busy, checking, add }
+  // An agent can still be named when its program is no longer on this Mac.
+  const nameOf = (key: string) => templates.find(template => template.key === key)?.name
+    ?? registry.find(agent => agent.id === key)?.name
+  return { offers, busy, checking, add, nameOf }
 }
 
 /**
