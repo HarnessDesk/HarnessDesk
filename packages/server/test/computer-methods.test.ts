@@ -17,5 +17,5 @@ test('computer settings use only the host capability and preserve failures', asy
   assert.equal(await dispatch(ctx, 'computer/requestPermissions', {}), state)
   await dispatch(ctx, 'computer/openPermissionSettings', { permission: 'accessibility' })
   assert.deepEqual(calls, [settings, 'request', 'accessibility'])
-  await assert.rejects(dispatch({} as HostContext, 'computer/state', {}), /Computer use is unavailable on this host\./)
+  await assert.rejects(dispatch({} as HostContext, 'computer/state', {}), /Computer use is not available on this machine\./)
 })
