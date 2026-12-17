@@ -284,8 +284,8 @@ describe('Changes grouped by repository', () => {
     })
     expect(view.header('web')!.textContent).toContain('2 changed')
     expect(view.header('web')!.textContent).not.toContain('3 changed')
-    expect(view.host.textContent).toContain('3 files')
-    expect(view.host.textContent).not.toContain('4 files')
+    expect(view.host.textContent).toContain('3 working tree files')
+    expect(view.host.textContent).not.toContain('4 working tree files')
   })
 
   it('names one repository in the singular in the footer', async () => {

@@ -146,3 +146,86 @@ test('browser settings names device fit independently of page zoom', async ({ pa
   await expect(page.getByRole('menuitem', { name: /Actual size/ })).toContainText('100%')
   await expect(page.getByText(`Device preview fits at ${fit}%.`, { exact: true })).toBeVisible()
 })
+
+test('changing a device restores the replacement guest to the same part of the page', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.harnessdesk = {
+      platform: 'fixture', openExternal: () => {}, setTitle: () => {}, onShortcut: () => () => {},
+      browserReady: () => {},
+    }
+  })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/preview.html?frame-wall=conversation&theme=light')
+  await page.locator('[data-work-tool="browser"]').click()
+  const panel = page.locator('[data-frame-region="right"]')
+  const address = panel.getByRole('textbox', { name: 'Address', exact: true })
+  await address.fill(new URL('/preview.html', page.url()).href)
+  await address.press('Enter')
+  const preview = panel.locator('webview:visible')
+  // Chromium renders the app chrome here. The desktop guest is represented by
+  // a same-origin frame with real scrolling at two different document heights.
+  const launch = async (height: number, offset: number) => preview.evaluate(async (node, { height, offset }) => {
+    const frame = document.createElement('iframe')
+    frame.style.cssText = 'position:fixed;width:300px;height:200px;left:-400px'
+    frame.srcdoc = '<div style="height:' + height + 'px"></div>'
+    const loaded = new Promise<void>(done => frame.addEventListener('load', () => done(), { once: true }))
+    document.body.append(frame)
+    await loaded
+    const guest = frame.contentWindow!
+    guest.scrollTo(0, offset)
+    Object.assign(node, {
+      fixtureGuest: guest,
+      getURL: () => guest.location.href,
+      executeJavaScript: async (script: string) => (guest as Window & typeof globalThis).eval(script),
+    })
+    node.dispatchEvent(new Event('dom-ready'))
+    node.dispatchEvent(new Event('did-stop-loading'))
+    const root = guest.document.scrollingElement!
+    return guest.scrollY / (root.scrollHeight - root.clientHeight)
+  }, { height, offset })
+  const before = await launch(1000, 400)
+  await panel.getByRole('button', { name: 'Size: Responsive' }).click()
+  await page.getByRole('menuitemradio', { name: /^Mobile\b/ }).click()
+  await expect(preview).toHaveAttribute('useragent', /Mobile/)
+  await launch(1800, 0)
+  await expect.poll(() => preview.evaluate(node => {
+    const { fixtureGuest } = node as HTMLElement & { fixtureGuest: Window }
+    const root = fixtureGuest.document.scrollingElement!
+    return fixtureGuest.scrollY / (root.scrollHeight - root.clientHeight)
+  })).toBeCloseTo(before, 2)
+})
+
+test('the driven tab keeps a readable badge and page name alongside another tab', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html?frame-wall=conversation&frame-browser-driving=1&theme=light')
+  await page.locator('[data-work-tool="browser"]').click()
+  const panel = page.locator('[data-frame-region="right"]')
+  const address = panel.getByRole('textbox', { name: 'Address', exact: true })
+  await page.route('https://example.com/**', route => route.fulfill({ body: 'Preview' }))
+  await address.fill('https://example.com/preview')
+  await address.press('Enter')
+  await panel.getByRole('button', { name: 'New tab', exact: true }).click()
+  await address.fill('https://example.com/second')
+  await address.press('Enter')
+  const strip = panel.getByRole('tablist', { name: 'Browser tabs' })
+  const driven = strip.getByRole('tab').filter({ has: page.locator('[data-slot="chip"]') })
+  await expect(driven).toHaveCount(1)
+  await driven.focus()
+  await expect(strip.getByRole('tab', { selected: true })).toBeInViewport()
+  const title = driven.getByText('example.com', { exact: true })
+  const badge = driven.locator('[data-slot="chip"]')
+  for (const element of [title, badge]) {
+    await expect(element).toBeInViewport({ ratio: 1 })
+    const box = await element.evaluate(node => {
+      const { left, right, width } = node.getBoundingClientRect()
+      const tab = node.closest('[role="tab"]')!.getBoundingClientRect()
+      return { width, insideTab: left >= tab.left && right <= tab.right }
+    })
+    expect(box.width).toBeGreaterThan(32)
+    expect(box.insideTab).toBe(true)
+  }
+  const badgeLabel = badge.locator('[data-slot="chip-words"] > span').last()
+  expect(await badgeLabel.evaluate(node => node.scrollWidth > node.clientWidth &&
+    getComputedStyle(node).textOverflow === 'ellipsis')).toBe(true)
+  await expect(badge).toHaveAttribute('title', /drives this tab/)
+})

@@ -48,6 +48,7 @@ const TooltipContent = ({
     >
       <TooltipPrimitive.Popup
         data-slot="tooltip-content"
+        role="tooltip"
         className={cn(
           floatingMotion,
           'bg-(--hd-tooltip-fill) text-(--hd-tooltip-foreground) w-fit max-w-72 rounded-(--hd-radius-sm) px-2 py-1 text-xs text-balance',

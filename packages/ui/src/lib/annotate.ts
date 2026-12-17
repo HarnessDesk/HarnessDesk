@@ -389,7 +389,7 @@ function overlay(): void {
     agent" as "keep this comment" (UX round 12-15). Enter keeps it; Shift+Enter
     starts a new line.
   */
-  const FIELD_MAX = 96
+  const FIELD_MAX = 'calc(7em + 6px)'
   type Spot = { left: number; top: number; width: number; height: number }
   /** What the open comment is about, so the box can be placed again as it grows. */
   let about: Spot | null = null
@@ -406,6 +406,7 @@ function overlay(): void {
     padding: '6px 6px 6px 10px',
     borderRadius: '10px',
     background: '#ffffff',
+    colorScheme: 'light',
     boxShadow: '0 6px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06)',
     font: '13px/1.4 ui-sans-serif, system-ui, sans-serif',
     color: '#111111',
@@ -414,12 +415,13 @@ function overlay(): void {
   const field = make('textarea', {
     flex: '1 1 220px',
     minWidth: '0',
-    maxHeight: FIELD_MAX + 'px',
+    maxHeight: FIELD_MAX,
+    boxSizing: 'border-box',
     padding: '3px 0',
     border: 'none',
     outline: 'none',
     resize: 'none',
-    overflowY: 'auto',
+    overflowY: 'hidden',
     background: 'transparent',
     font: 'inherit',
     color: 'inherit',
@@ -428,7 +430,10 @@ function overlay(): void {
   field.placeholder = 'Add a comment…'
   const grow = (): void => {
     field.style.height = 'auto'
-    if (field.scrollHeight > 0) field.style.height = Math.min(field.scrollHeight, FIELD_MAX) + 'px'
+    field.style.overflowY = 'hidden'
+    const height = field.scrollHeight
+    if (height > 0) field.style.height = height + 'px'
+    if (height > field.clientHeight) field.style.overflowY = 'auto'
     // A taller field may no longer fit where it opened.
     if (about) placeBubble(about)
   }
@@ -475,6 +480,7 @@ function overlay(): void {
     bubble.style.display = 'none'
     field.value = ''
     field.style.height = ''
+    field.style.overflowY = 'hidden'
   }
 
   /*

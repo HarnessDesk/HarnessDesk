@@ -11,6 +11,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type CSSProperties,
   type ReactNode,
@@ -23,13 +24,14 @@ import { Chip, DockPanel, DockPanelBody, PanelSeam } from '../design'
 import { indexedSessionLabel, markOpeningCut } from '../lib/sessions'
 import { dismissOverlays } from '../design'
 import { ComposerMountsProvider, NoticeStripFallback, NoticeStripOutlet } from '../components/Notices'
+import { Approvals } from '../components/Approvals'
 import { Panes } from '../components/Panes'
 import { AdjacentTranscript } from '../components/AdjacentTranscript'
 import { splitSessionKey } from '@harnessdesk/protocol'
 import { terminalCwdForSnapshot } from '../lib/terminal-scope'
 import { terminalName, terminalPathTitle } from '../lib/terminal-labels'
 import { KeyboardHereContext, PaneProvider, useSnapshot, useStore, type PaneScope } from '../state/context'
-import { findPane, sameView, type PaneView } from '../state/layout'
+import { findPane, panes, sameView, type PaneView } from '../state/layout'
 import type { TerminalView } from '../state/layout'
 import {
   areaVisible,
@@ -169,6 +171,20 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   const rightPanelOverlay = rightPanelOverlays(workbench, snapshot.windowWidth)
   const expanded = workPaneExpanded(workbench) && paneActive
   const pageKind = workbench.navigation.current.kind
+  const [hiddenChat, setHiddenChat] = useState<string | null>(null)
+  const chatHidden = !pageActive && expanded && subject !== null && hiddenChat === subject
+  const showChat = useRef<HTMLButtonElement>(null)
+  const closeChat = useRef<HTMLButtonElement>(null)
+  const restoreChat = () => {
+    setHiddenChat(null)
+    requestAnimationFrame(() => closeChat.current?.focus({ preventScroll: true }))
+  }
+  useLayoutEffect(() => {
+    if ((pageActive || !expanded || hiddenChat !== subject) && hiddenChat !== null) setHiddenChat(null)
+  }, [expanded, hiddenChat, pageActive, subject])
+  useLayoutEffect(() => {
+    if (chatHidden) showChat.current?.focus({ preventScroll: true })
+  }, [chatHidden])
   const mainTitle = pageActive ? pageKind[0]!.toUpperCase() + pageKind.slice(1).replaceAll('-', ' ') : 'Chat'
   /* The work screen's level-one heading names what is in front (#2400): the focused conversation by its title, or
      the view's own name. A page brings its own h1, so this one is drawn only under the work. */
@@ -255,7 +271,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   const focusedView = findPane(snapshot.layout, snapshot.layout.focused)?.view
   const shown = focusedView?.kind === 'conversation' ? focusedView.session : null
   const missing = shown !== null && !snapshot.sessions.has(shown) && !snapshot.loadingSessions.has(shown)
-  const railOpen = !suspended && (pageActive ? pageRail && pageRailOpen(workbench, pageKind) : !missing && workRailOpen(workbench))
+  const railOpen = !suspended && !chatHidden && (pageActive ? pageRail && pageRailOpen(workbench, pageKind) : !missing && workRailOpen(workbench))
   const railColumn = snapshot.windowWidth - (paneActive && rightPanelDrawn(workbench) && !rightPanelOverlay ? rightWidth : 0)
   // Team Work and the draft contain page titles and actions that must stay
   // clear of Details. They can share a row as long as main keeps its measure.
@@ -276,7 +292,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   const frameStyle = {
     '--frame-left-size': `${standingSidebar}px`, '--frame-left': 'var(--frame-left-drag, var(--frame-left-size))',
     '--frame-left-open': `${workbench.sidebar.size}px`,
-    '--frame-right-size': !paneActive || !rightPanelDrawn(workbench) ? '0px' : `${workbench.right.size}px`, '--frame-right': 'var(--frame-right-effective)',
+    '--frame-right-size': !paneActive || !rightPanelDrawn(workbench) ? '0px' : `${workbench.right.size}px`, '--frame-right': chatHidden ? '0px' : 'var(--frame-right-effective)',
     '--frame-right-open': paneActive ? `${rightWidth || retainedRight}px` : '0px', '--frame-right-retained': `${retainedRight}px`,
     '--frame-bottom-size': `${bottomHeight}px`, '--frame-bottom': 'var(--frame-bottom-drag, var(--frame-bottom-size))',
     '--frame-bottom-retained': `${Math.max(FRAME.bottomPanel.min, Math.min(workbench.bottom.size, Math.floor(snapshot.windowHeight / 2)))}px`,
@@ -284,7 +300,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   return <WorkActive.Provider value={!suspended}><KeyboardHereContext.Provider value={suspended ? false : null}><RunDockProvider><ComposerMountsProvider><ShellContext.Provider value={shell}>
     <FixedShell ref={shell} viewportWidth={snapshot.windowWidth} style={frameStyle} className={styles.shell}
       leftFloating={narrow} panelFloating={paneActive && rightPanelOverlay} leftOpen={showSidebar} rightOpen={!suspended && paneActive && rightPanelDrawn(workbench)} bottomOpen={false} inert={suspended}
-      railOpen={railOpen} railFloating={railFloating} railStacked={railStacked} paneExpanded={expanded}
+      railOpen={railOpen} railFloating={railFloating} railStacked={railStacked} paneExpanded={expanded} mainHidden={chatHidden}
       {...(corner ? { 'data-lights': corner } : {})} {...(narrow ? { 'data-narrow': '' } : {})}
       onFocusCapture={event => { rightPanelFocus.current = event.target instanceof HTMLElement && event.target.closest('[data-fixed-tool-frame]') ? event.target : null }}
       left={<><WorkbenchRail ref={sidebarBox} className={styles.sidebar}
@@ -301,10 +317,11 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
           if (pane) mainFocus.current = { target: event.target, paneId: pane.id, view: pane.view }
         }}><FixedPanelBody heading={expanded ? mainTitle : undefined} actions={expanded ? <>
           <Button variant="ghost" size="icon-sm" aria-label="Swap back" title="Swap back" onClick={() => store.swapWorkPane()}><SwapIcon size={16} /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Close pane" title="Close pane" onClick={() => store.toggleWorkPanel()}><CrossIcon size={16} /></Button>
+          <Button ref={closeChat} variant="ghost" size="icon-sm" aria-label={pageActive ? 'Close pane' : 'Close Chat'} title={pageActive ? 'Close pane' : 'Close Chat'}
+            onClick={() => pageActive ? store.toggleWorkPanel() : setHiddenChat(subject)}><CrossIcon size={16} /></Button>
         </> : undefined}><ShellNoticeHost ref={mainRef} />{!(pageActive && workbench.navigation.current.kind === 'dashboard') && <NoticeStripFallback area="main" />}<MainDestination page={pageActive} heading={workHeading} work={<KeyboardHereContext.Provider value={pageActive ? false : null}><Panes /></KeyboardHereContext.Provider>} pages={<PageRailHost value>{pages}</PageRailHost>} /></FixedPanelBody></div>}
       rail={<RailLeaveProvider value={leaveRail}>{pageActive ? <PageRail owner={pageOwner} drawn={railOpen} /> : <WorkRail drawn={railOpen} />}</RailLeaveProvider>}
-      right={<RightWorkActive.Provider value={paneActive}><RightPanel /></RightWorkActive.Provider>} bottom={null}>
+      right={<RightWorkActive.Provider value={paneActive}><RightPanel restoreChat={chatHidden ? restoreChat : undefined} restoreChatRef={showChat} /></RightWorkActive.Provider>} bottom={null}>
       {narrow && <WorkbenchScrim className={styles.scrim} {...(floating ? { 'data-open': '' } : {})} aria-hidden
         onMouseDown={event => event.preventDefault()} onClick={() => store.closeFloatingSidebar()} />}
     </FixedShell>
@@ -414,7 +431,10 @@ const WorkToolBodies = ({ drawn }: { drawn: boolean }) => {
   </ToolFooterProvider>
 }
 
-const RightPanel = () => {
+const RightPanel = ({ restoreChat, restoreChatRef }: {
+  restoreChat?: (() => void) | undefined
+  restoreChatRef: RefObject<HTMLButtonElement | null>
+}) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const workbench = displayWorkbench(snapshot)
@@ -422,7 +442,7 @@ const RightPanel = () => {
   const rightActive = useContext(RightWorkActive)
   const drawn = workActive && rightActive && rightPanelDrawn(workbench)
   const overlay = rightPanelOverlays(workbench, snapshot.windowWidth)
-  const sized = !overlay
+  const sized = !overlay && !restoreChat
   const noticeHost = drawn && noticeArea(workbench, snapshot.windowWidth) === 'right'
   const min = dockLimits('right').min
   const subject = fixedSubject(workbench.main)
@@ -432,6 +452,12 @@ const RightPanel = () => {
   const files = !empty && intent?.tool === 'files'
   const panelId = useId()
   const adjacent = snapshot.adjacentSession
+  const approvalPane = drawn && (overlay || restoreChat)
+    ? panes(workbench.main.root).find(pane => {
+        const view = pane.view
+        return view.kind === 'conversation' && snapshot.approvals.some(entry => entry.key === view.session)
+      })
+    : undefined
   const title = intent?.tool === 'changes' ? workToolLabel(intent.mode, 'Changes') : terminal ? 'Terminal' : files ? 'Files' : intent?.tool === 'browser' ? 'Browser' : intent?.tool === 'simulator' ? 'Simulator' : intent?.tool === 'conversation' ? 'Conversation' : intent?.tool === 'activity' ? 'Trajectory' : 'Details'
   const max = Math.max(min, Math.min(dockLimits('right').max, snapshot.windowWidth -
     (sidebarPlacement(snapshot) === 'column' ? workbench.sidebar.size + SEAM : 0) - SEAM - MIN_READING))
@@ -445,13 +471,20 @@ const RightPanel = () => {
       {!adjacent && subject && drawn && <WorkPaneTabs subject={subject} panelId={panelId} actions={<>
         {intent?.tool === 'simulator' && <Button className="hd-no-drag" variant="ghost" size="icon-sm" aria-label="Simulator settings" title="Simulator settings"
           onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'simulator', focus: null } })}><SettingsIcon size={16} /></Button>}
-        <Button className="hd-no-drag" variant="ghost" size="icon-sm" aria-label={overlay ? 'Return to main' : 'Swap pane into main'} title={overlay ? 'Return to main' : 'Swap pane into main'}
-          onClick={() => overlay ? store.toggleWorkPanel() : store.swapWorkPane()}>{overlay ? <SwapIcon size={16} /> : <ExpandIcon size={16} />}</Button>
+        {restoreChat && !overlay ? <Button ref={restoreChatRef} className="hd-no-drag" variant="ghost" size="icon-sm" aria-label="Show Chat" title="Show Chat"
+          onClick={restoreChat}><PanelRightIcon size={16} /></Button> :
+          <Button className="hd-no-drag" variant="ghost" size="icon-sm" aria-label={overlay ? 'Return to main' : 'Swap pane into main'} title={overlay ? 'Return to main' : 'Swap pane into main'}
+            onClick={() => overlay ? store.toggleWorkPanel() : store.swapWorkPane()}>{overlay ? <SwapIcon size={16} /> : <ExpandIcon size={16} />}</Button>}
         <Button className="hd-no-drag" variant="ghost" size="icon-sm" aria-label="Close pane" title="Close pane"
           onClick={() => store.toggleWorkPanel()}><PanelRightIcon size={16} /></Button>
       </>} />}
       {noticeHost && <NoticeStripOutlet host area="right" hostId="workbench:right" />}
       {noticeHost && <NoticeStripFallback area="right" />}
+      {approvalPane?.view.kind === 'conversation' && (
+        <PaneProvider scope={{ paneId: approvalPane.id, view: approvalPane.view, sessionKey: approvalPane.view.session }}>
+          <DockPanelBody decision><Approvals placement="docked" /></DockPanelBody>
+        </PaneProvider>
+      )}
 
       {adjacent ? <AdjacentPanel /> : <div data-shell-tool-bodies id={panelId} role={empty ? 'region' : 'tabpanel'} aria-label={empty ? 'Tools' : title} aria-labelledby={!empty && intent && drawn ? panelId + '-' + intent.tool : undefined}>
         {empty && drawn && <EmptyState fill title="No open tabs"><Button variant="outline" size="sm" onClick={() => store.chooseWorkTool('terminal')}><TerminalIcon />Open Terminal</Button></EmptyState>}

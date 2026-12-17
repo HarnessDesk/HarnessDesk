@@ -211,6 +211,22 @@ const safely = <T,>(call: () => T): T | undefined => {
   }
 }
 
+interface PresetScroll {
+  readonly from: WebviewElement
+  readonly url: string
+  readonly device: BrowserDevice
+  readonly x: number
+  readonly y: number
+}
+
+const READ_PRESET_SCROLL = `(() => {
+  const root = document.scrollingElement;
+  return root ? [
+    window.scrollX / Math.max(1, root.scrollWidth - root.clientWidth),
+    window.scrollY / Math.max(1, root.scrollHeight - root.clientHeight)
+  ] : [0, 0];
+})()`
+
 /** How far the pane shows a page scaled: its drawn width over its own, 1 when it is not, to two places. */
 export const shownScale = (element: HTMLElement): number => {
   const own = element.offsetWidth
@@ -328,6 +344,7 @@ const BrowserTabPage = ({
   onPageMenu,
   zoom,
   register,
+  presetScroll,
   agentPages = false,
   emptyAction,
   serverSession,
@@ -368,6 +385,7 @@ const BrowserTabPage = ({
   onIcon: (tabId: string, dataUrl: string) => void
   onFound: (result: { active: number; total: number }) => void
   onPageMenu: (target: PageMenuTarget, at: { x: number; y: number }) => void
+  presetScroll: Map<string, PresetScroll>
   register: (tabId: string, element: WebviewElement | null, ready: () => boolean) => void
 }) => {
   const inline = hasInlineBrowser()
@@ -386,6 +404,9 @@ const BrowserTabPage = ({
   const ready = useRef(false)
   const spec = browserDevice(tab.device)
   const { stage, scale } = useStageScale(spec.size)
+  const deviceAt = useRef(spec.id)
+  deviceAt.current = spec.id
+  useEffect(() => () => { presetScroll.delete(tab.id) }, [presetScroll, tab.id])
   useLayoutEffect(() => {
     if (active) onScale(tab.id, scale)
   }, [active, onScale, scale, tab.id])
@@ -475,6 +496,21 @@ const BrowserTabPage = ({
       // no title of its own reads as its address, which the tab already
       // falls back to by itself.
       const url = safely(() => element.getURL()) ?? ''
+      const restore = presetScroll.get(tab.id)
+      if (restore && restore.from !== element && ready.current) {
+        presetScroll.delete(tab.id)
+        if (restore.url === url && restore.device === deviceAt.current) {
+          void element.executeJavaScript(`(() => {
+            if (location.href !== ${JSON.stringify(url)}) return;
+            const root = document.scrollingElement;
+            if (root) window.scrollTo({
+              left: ${restore.x} * (root.scrollWidth - root.clientWidth),
+              top: ${restore.y} * (root.scrollHeight - root.clientHeight),
+              behavior: 'instant'
+            });
+          })()`).catch(() => {})
+        }
+      }
       const title = safely(() => element.getTitle())?.trim()
       if (title && url !== BLANK && title !== url && title !== url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')) onTitle(tab.id, title)
     }
@@ -1040,6 +1076,8 @@ const BrowserPaneContent = () => {
 
   /** Each tab's element and its readiness, for the controls to act through. */
   const elements = useRef(new Map<string, { element: WebviewElement; ready: () => boolean }>())
+  const presetScroll = useRef(new Map<string, PresetScroll>())
+  const presetRequest = useRef(0)
   /**
    * Each tab's `webContents` id, so the driven one can be named to the shell.
    * Entries for closed tabs are left alone: only `view.driven` and
@@ -1658,6 +1696,27 @@ const BrowserPaneContent = () => {
 
   if (!mount || !view || !tab || !paneId) return null
 
+  const selectPreset = async (device: BrowserDevice): Promise<void> => {
+    const request = ++presetRequest.current
+    const current = elements.current.get(tab.id)
+    if (device === spec.id) return
+    presetScroll.current.delete(tab.id)
+    if (current?.ready() && browserDevice(device).userAgent !== spec.userAgent) {
+      const { element } = current
+      const url = safely(() => element.getURL())
+      // A change of user agent replaces the guest. Sample the document
+      // before replacing it, then restore against the new scroll extent.
+      const fractions: unknown = await element.executeJavaScript(READ_PRESET_SCROLL).catch(() => null)
+      if (presetRequest.current !== request || elements.current.get(tab.id) !== current) return
+      if (url && url === safely(() => element.getURL()) &&
+          Array.isArray(fractions) && fractions.length === 2 &&
+          fractions.every(value => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1)) {
+        presetScroll.current.set(tab.id, { from: element, url, device, x: fractions[0], y: fractions[1] })
+      }
+    }
+    store.setBrowserDevice(paneId, tab.id, device)
+  }
+
   return (
     <ToolPane variant="integrated" className="@container/browser" onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -1947,7 +2006,7 @@ const BrowserPaneContent = () => {
                     label={entry.label}
                     value={entry.size ? `${entry.size.width} × ${entry.size.height}` : undefined}
                     selected={entry.id === spec.id}
-                    onSelect={() => store.setBrowserDevice(paneId, view.active, entry.id)}
+                    onSelect={() => void selectPreset(entry.id)}
                   />
                 )
               })}
@@ -1975,76 +2034,6 @@ const BrowserPaneContent = () => {
         </Button>
         </>}
       </ToolPaneBar>
-      {/*
-        The annotating bar, under the address row for the same reason the
-        find bar is: a control drawn over the page covers the very thing it
-        is about. It stays while marks are made and leaves with them.
-      */}
-      {annotate && (
-        <ToolPaneBar variant="annotate">
-          <ToolPaneToolGroup role="group" aria-label="Annotation tool">
-            <Button
-              type="button"
-              variant="quiet" size="content" className={styles.annotateTool}
-              {...(annotate === 'comment' ? { 'data-on': '' } : {})}
-              aria-pressed={annotate === 'comment'}
-              onClick={() => setAnnotate('comment')}
-              title="Click an element or drag a region, then say what you mean."
-            >
-              <AnnotateIcon size={13} />
-              Comment
-            </Button>
-            <Button
-              type="button"
-              variant="quiet" size="content" className={styles.annotateTool}
-              {...(annotate === 'draw' ? { 'data-on': '' } : {})}
-              aria-pressed={annotate === 'draw'}
-              onClick={() => setAnnotate('draw')}
-              title="Draw on the page, then say what you mean."
-            >
-              <PencilIcon size={13} />
-              Draw
-            </Button>
-          </ToolPaneToolGroup>
-          {/* In a narrow pane a clipped sentence only takes the room the actions need; the tools say it on hover. */}
-          <Text role="meta" truncate data-annotation-hint="" className="min-w-0 flex-1">
-            {annotate === 'comment'
-              ? 'Click an element or drag a region, then say what you mean.'
-              : 'Draw on the page, then say what you mean.'}
-          </Text>
-          {/* The actions wrap as one group, so stopping is always in reach. */}
-          <ToolPaneToolGroup role="group" aria-label="Marks" className="ml-auto">
-            <Text role="muted" ink="muted" align="end" numeric className="flex-none" aria-live="polite">
-              {marks === 0 ? '' : `${marks} mark${marks === 1 ? '' : 's'}`}
-            </Text>
-            <Button variant="ghost"
-              type="button"
-              onClick={clearAnnotations}
-              disabled={marks === 0}
-              title="Clear the marks"
-              aria-label="Clear the marks"
-            >
-              <TrashIcon size={14} />
-            </Button>
-            <Button
-              type="button"
-              onClick={() => void addAnnotations()}
-              disabled={marks === 0}
-              title="Add the marks and a picture of them to your message"
-            >
-              Add to message
-            </Button>
-            <Button variant="ghost"
-              type="button"
-              onClick={() => setAnnotate(null)}
-              title="Stop annotating"
-              aria-label="Stop annotating"
-            >
-              <CrossIcon size={14} />
-            </Button>
-          </ToolPaneToolGroup>
-        </ToolPaneBar>
-      )}
       {/*
         The find bar. It sits under the address bar rather than floating over
         the page, because a floating bar covers the very text it just found.
@@ -2221,8 +2210,78 @@ const BrowserPaneContent = () => {
             zoom={zoom[entry.id] ?? 0}
             onScale={onScale}
             register={register}
+            presetScroll={presetScroll.current}
           />
         ))}
+        {/*
+          Keep the tools at the preview's bottom edge so entering or leaving
+          annotation mode never changes the guest's size or position.
+        */}
+        {annotate && (
+          <ToolPaneBar variant="annotate">
+            <ToolPaneToolGroup role="group" aria-label="Annotation tool">
+              <Button
+                type="button"
+                variant="quiet" size="content" className={styles.annotateTool}
+                {...(annotate === 'comment' ? { 'data-on': '' } : {})}
+                aria-pressed={annotate === 'comment'}
+                onClick={() => setAnnotate('comment')}
+                title="Click an element or drag a region, then say what you mean."
+              >
+                <AnnotateIcon size={13} />
+                Comment
+              </Button>
+              <Button
+                type="button"
+                variant="quiet" size="content" className={styles.annotateTool}
+                {...(annotate === 'draw' ? { 'data-on': '' } : {})}
+                aria-pressed={annotate === 'draw'}
+                onClick={() => setAnnotate('draw')}
+                title="Draw on the page, then say what you mean."
+              >
+                <PencilIcon size={13} />
+                Draw
+              </Button>
+            </ToolPaneToolGroup>
+            {/* In a narrow pane a clipped sentence only takes the room the actions need; the tools say it on hover. */}
+            <Text role="meta" truncate data-annotation-hint="" className="min-w-0 flex-1">
+              {annotate === 'comment'
+                ? 'Click an element or drag a region, then say what you mean.'
+                : 'Draw on the page, then say what you mean.'}
+            </Text>
+            {/* The actions wrap as one group, so stopping is always in reach. */}
+            <ToolPaneToolGroup role="group" aria-label="Marks" className="ml-auto">
+              <Text role="muted" ink="muted" align="end" numeric className="flex-none" aria-live="polite">
+                {marks === 0 ? '' : `${marks} mark${marks === 1 ? '' : 's'}`}
+              </Text>
+              <Button variant="ghost"
+                type="button"
+                onClick={clearAnnotations}
+                disabled={marks === 0}
+                title="Clear the marks"
+                aria-label="Clear the marks"
+              >
+                <TrashIcon size={14} />
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void addAnnotations()}
+                disabled={marks === 0}
+                title="Add the marks and a picture of them to your message"
+              >
+                Add to message
+              </Button>
+              <Button variant="ghost"
+                type="button"
+                onClick={() => setAnnotate(null)}
+                title="Stop annotating"
+                aria-label="Stop annotating"
+              >
+                <CrossIcon size={14} />
+              </Button>
+            </ToolPaneToolGroup>
+          </ToolPaneBar>
+        )}
         {driving && (
           /* One line, so a narrow pane keeps its page: who and what, cut to
              the width, and the whole of it — the full tool description and

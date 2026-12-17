@@ -53,6 +53,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
   }
   const base = state.base
   if (!base || !state.branch || base === state.branch) return null
+  const reuse = 'To use this worktree in a new conversation, choose it under Continue earlier work in the Work in menu.'
   if (state.merging && state.conflicts.length > 0) {
     return {
       kind: 'conflicts',
@@ -78,7 +79,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       message: `This work is not in ${base} yet.`,
       detail: state.merging
         ? `Conflicts resolved, ${state.uncommitted.length > 0 ? `${plural(state.uncommitted.length, 'file')} ` : ''}not committed`
-        : `${plural(state.uncommitted.length, 'file')} not committed`,
+        : `${plural(state.uncommitted.length, 'file')} not committed. ${reuse}`,
       choices: [
         // The button says the agent does it: it starts a turn, not a Git command.
         { id: 'commit', label: `Ask the agent to commit, then merge into ${base}`, primary: true, title: `Starts a turn in which the agent writes the commit; the merge into ${base} runs when it ends` },
@@ -93,11 +94,9 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
     tone: 'neutral',
     // A fact with its action, not a question: nobody asked to merge yet.
     message: `${plural(state.ahead, 'commit')} ${state.ahead === 1 ? 'is' : 'are'} not in ${base} yet.`,
-    // The consequence the button cannot carry: a new session starts from the
-    // base, so until this merges it starts without this conversation's work.
     detail: state.behind > 0
-      ? `${base} has ${plural(state.behind, 'new commit')} since this branch started`
-      : `New sessions start from ${base}, so they will not have this work until it is merged`,
+      ? `${base} has ${plural(state.behind, 'new commit')} since this branch started. ${reuse}`
+      : reuse,
     choices: [
       { id: 'merge', label: `Merge into ${base}`, primary: true, title: `Brings ${state.branch} into ${base}, so new sessions in this project start with this work` },
       ...(state.behind > 0 ? [{ id: 'bring' as const, label: `Bring ${base} in first` }] : []),

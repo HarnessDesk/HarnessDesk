@@ -27,10 +27,8 @@ import { PanelBody, PanelFrame, PanelRow } from './Panel'
  * staying there after the turn. The conversation's rail keeps its own tasks;
  * older Background tasks routes retain the standalone panel.
  *
- * Nothing here is derived: the host relays the runtime's own list, every
- * control is a request, and the rows redraw from the event that answers —
- * which is what keeps two windows on one conversation from disagreeing about
- * what is alive.
+ * The host's registry decides which tasks exist and what state they are in.
+ * A linked transcript item can supply startup output the registry did not carry.
  */
 
 const EMPTY: readonly BackgroundTask[] = []
@@ -45,7 +43,24 @@ export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
   // what *this* conversation runs, and the two can differ while a new session
   // is being drafted for another agent.
   const runtime = snapshot.runtimes.find((entry) => entry.id === session?.runtime) ?? active
-  const tasks = key ? (snapshot.tasks.get(key) ?? EMPTY) : EMPTY
+  const registeredTasks = key ? (snapshot.tasks.get(key) ?? EMPTY) : EMPTY
+  const tasks = useMemo(() => {
+    if (!session || !registeredTasks.some(task => task.kind === 'command' && task.output === undefined)) return registeredTasks
+    const byItem = new Map<string, string>()
+    const byProcess = new Map<string, string>()
+    for (const turn of session.turns) for (const item of turn.items) {
+      if (item.type !== 'command' || !item.output) continue
+      byItem.set(item.id, item.output)
+      if (item.processId) byProcess.set(item.processId, item.output)
+    }
+    return registeredTasks.map(task => {
+      if (task.kind !== 'command' || task.output !== undefined) return task
+      // A recovered task may only have its process handle. Never match by
+      // command text: multiple tasks can start the same command.
+      const output = task.itemId ? byItem.get(task.itemId) : byProcess.get(task.id)
+      return output ? { ...task, output } : task
+    })
+  }, [registeredTasks, session])
   const [now, setNow] = useState(() => Date.now())
   const [read, setRead] = useState<{ key: typeof key; state: 'reading' | 'loaded' | 'unsupported' | 'failed' }>({ key, state: 'reading' })
   const [readAgain, setReadAgain] = useState(0)
@@ -194,13 +209,13 @@ const TaskCard = ({
     >
       {task.output === undefined && (
         /* Three things "no output" can mean, and the plate says which:
-           still running, so nothing yet; over, and the runtime is still
+           still running, with no output received; over, and the runtime is still
            fetching what it printed; over, and the runtime looked and the
            file was never there. The middle one used to read like the
            last, which left a person unable to tell a race from a loss. */
         <Text role="meta">
           {!done
-            ? 'Nothing printed yet.'
+            ? 'No output received from the task yet.'
             : task.outputMissing
               ? 'Its output was never found.'
               : 'Fetching what it printed…'}
@@ -216,10 +231,8 @@ const TaskCard = ({
     <article data-slot="task-card" data-state={task.state} className="flex flex-col gap-1">
       <PanelRow
         mark={<StateMark task={task} />}
-        /* A label too long for the card ends in an ellipsis, whole on hover:
-           as bare words in the row's flex line it was clipped mid-word. Its
-           own overflow lets it shrink inside that line. */
-        title={<Text role="row" truncate title={task.label} {...(done ? { ink: 'secondary' as const } : {})}>{task.label}</Text>}
+        wrapTitle
+        title={<Text role="row" title={task.label} {...(done ? { ink: 'secondary' as const } : {})}>{task.label}</Text>}
         meta={meta}
         tooltip={taskTooltip(task)}
         trail={

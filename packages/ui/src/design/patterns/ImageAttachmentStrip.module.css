@@ -4,8 +4,8 @@
 
 .tileRemove {
   position: absolute;
-  top: calc(-1 * var(--hd-space-1-5));
-  right: calc(-1 * var(--hd-space-1-5));
+  top: var(--hd-space-1);
+  right: var(--hd-space-1);
   display: grid;
   place-items: center;
 }

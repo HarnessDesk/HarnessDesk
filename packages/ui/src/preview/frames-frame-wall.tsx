@@ -651,10 +651,14 @@ export const FrameWall = () => {
       })) })
     }
     if (query.get('frame-sidebar-hidden') === '1') Object.assign(snapshot, { sidebarCollapsed: true, sidebarFloating: false })
-    if (query.get('frame-status') === 'tasks') {
+    if (query.get('frame-status') === 'tasks' || query.get('frame-status') === 'tasks-crowded') {
       const task: BackgroundTask = { id: 'frame-task', label: 'Review the checkout', kind: 'command', state: 'running',
         command: 'node review.mjs', cwd: '/work/storefront', stoppable: false }
-      Object.assign(snapshot, { tasks: new Map([[PREVIEW_SESSION_KEY, [task]]]) })
+      const tasks: readonly BackgroundTask[] = query.get('frame-status') === 'tasks-crowded'
+        ? [{ ...task, label: 'Check the storefront preview after rebuilding the checkout and refreshing the fixture' },
+            { ...task, id: 'frame-finished-task', label: 'Build the storefront', state: 'completed' as const, output: 'Build complete.' }]
+        : [task]
+      Object.assign(snapshot, { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]) })
     }
     if (['connecting', 'reconnecting', 'closed'].includes(query.get('frame-status') ?? '')) Object.assign(snapshot, { status: query.get('frame-status') })
     if (destination === 'team' && query.get('frame-member-actions') === '1') {
@@ -1043,8 +1047,16 @@ export const FrameWall = () => {
         ? { ...runtime, capabilities: { ...runtime.capabilities, steer: true } }
         : runtime) })
     }
+    if (destination === 'conversation' && session && query.get('frame-browser-attachments') === '1') {
+      Object.assign(snapshot, { runtimes: snapshot.runtimes.map(runtime => runtime.id === session.runtime
+        ? { ...runtime, capabilities: { ...runtime.capabilities, imageInput: true } }
+        : runtime) })
+    }
     if (destination === 'conversation' && session && query.get('frame-browser-driving') === '1') {
-      Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
+      Object.assign(snapshot, { runtimes: snapshot.runtimes.map(runtime => runtime.id === session.runtime
+        ? { ...runtime, capabilities: { ...runtime.capabilities, pluginTools: true } }
+        : runtime),
+        sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, {
         ...session, status: { type: 'active' as const }, turns: [...session.turns, {
           id: turnId('frame-browser-turn'), status: 'inProgress' as const,
           items: [{ id: itemId('frame-browser-call'), type: 'toolCall' as const, tool: 'browser_click',

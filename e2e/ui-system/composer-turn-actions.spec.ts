@@ -28,6 +28,11 @@ for (const width of [1024, 1440]) {
     await expect(add).toHaveAttribute('title', /Add to this turn/)
     await expect(queue).toHaveAttribute('title', /Queue for after this turn/)
     await add.hover()
+    await expect(page.getByRole('tooltip').filter({ hasText: 'Add to this turn' })).toBeVisible()
+    await add.focus()
+    await page.keyboard.press('Tab')
+    await expect(queue).toBeFocused()
+    await expect(page.getByRole('tooltip').filter({ hasText: 'Queue for after this turn' })).toBeVisible()
     const aim = (await add.boundingBox())!
     const before = (await model.boundingBox())!
     await page.evaluate(() => {
