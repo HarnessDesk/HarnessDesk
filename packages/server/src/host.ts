@@ -7917,6 +7917,24 @@ export class Host {
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       servers: this.#servers,
+      allowServersOutsideSandbox: async (runtime, id, command, signal) => {
+        const record = this.registry.get(runtime, id)
+        if (!record?.live || this.#disposed || signal.aborted) return false
+        if (this.#sessionIndex.serversAllowed(runtime, id)) return true
+        const answer = await this.#askHeld(runtime, id, {
+          gateway: true,
+          summary: 'Run this conversation’s servers outside its sandbox?',
+          reason: 'Server commands can change files, listen on a port and reach the network. This applies to all servers in this conversation.',
+          facts: [{ label: 'Command', value: command }],
+          options: [
+            { id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
+            { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
+          ],
+        }, this.options.heldWaitMs ?? 10 * 60_000, signal)
+        if (answer !== 'allowed' || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        this.#flushSessionIndex(runtime, id)
+        return this.#sessionIndex.allowServers(runtime, id)
+      },
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
       reviewBase: this.#reviewBase,

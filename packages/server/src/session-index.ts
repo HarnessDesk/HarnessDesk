@@ -164,6 +164,13 @@ export class SessionIndex {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS server_permissions (
+      runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
+      FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE);
+      CREATE TRIGGER IF NOT EXISTS forget_server_permission AFTER UPDATE OF archived, removed_at ON sessions
+        WHEN NEW.archived=1 OR NEW.removed_at IS NOT NULL BEGIN
+          DELETE FROM server_permissions WHERE runtime=NEW.runtime AND id=NEW.id;
+        END;`)
     this.#db.exec(`CREATE TABLE IF NOT EXISTS created_simulators (udid TEXT PRIMARY KEY COLLATE NOCASE);
       CREATE TABLE IF NOT EXISTS simulator_claims (
       udid TEXT PRIMARY KEY COLLATE NOCASE, runtime TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
@@ -205,6 +212,16 @@ export class SessionIndex {
 
   #clearFacts(runtime: RuntimeId, id: SessionId): void {
     this.#db.prepare('DELETE FROM meta WHERE key=?').run(pendingKey(runtime, id))
+  }
+
+  serversAllowed(runtime: RuntimeId, id: SessionId): boolean {
+    return !!this.#db.prepare('SELECT 1 FROM server_permissions WHERE runtime=? AND id=?').get(runtime, id)
+  }
+
+  allowServers(runtime: RuntimeId, id: SessionId): boolean {
+    this.#db.prepare(`INSERT OR IGNORE INTO server_permissions
+      SELECT runtime,id FROM sessions WHERE runtime=? AND id=? AND archived=0 AND removed_at IS NULL`).run(runtime, id)
+    return this.serversAllowed(runtime, id)
   }
 
   // Creation survives the end of a conversation. A reservation alone never proves creation.

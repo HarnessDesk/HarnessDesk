@@ -306,6 +306,9 @@ const sandboxKey = (policy: CodexProtocol.v2.SandboxPolicy): string => {
   return JSON.stringify(Object.keys(fields).sort().map((key) => [key, fields[key]]))
 }
 
+export const profileBlocksListening = (profile: string | undefined): boolean =>
+  profile === ':read-only' || profile === ':workspace'
+
 export const CODEX_CEILINGS = {
   read: {
     settings: [

@@ -4,7 +4,7 @@ import { Script } from 'node:vm'
 import type { ServerEngine, ServerRequest } from '@harnessdesk/cordis-host'
 import {
   firstLocalUrl, plainServerOutput, sessionKey,
-  type BackgroundTask, type RuntimeId, type RuntimeProcess, type SessionId,
+  type BackgroundTask, type RuntimeId, type RuntimeProcess, type RuntimeProcesses, type SessionId,
 } from '@harnessdesk/protocol'
 import type { HostContext } from './methods/context.js'
 import { terminalDirectory, terminalProvider } from './methods/terminals.js'
@@ -110,9 +110,20 @@ class Server {
 export class DevelopmentServers {
   readonly #servers = new Map<string, Server>()
   readonly #closed = new WeakSet<SessionRecord>()
+  readonly #questions = new Map<SessionRecord, { controller: AbortController; answer: Promise<boolean> }>()
   #disposed = false
 
   constructor(private readonly context: () => HostContext) {}
+
+  #permission(record: SessionRecord, command: string): Promise<boolean> {
+    const pending = this.#questions.get(record)
+    if (pending) return pending.answer
+    const controller = new AbortController()
+    const answer = this.context().allowServersOutsideSandbox(record.runtime, record.session.id, command, controller.signal)
+      .finally(() => this.#questions.delete(record))
+    this.#questions.set(record, { controller, answer })
+    return answer
+  }
 
   #owned(owner: Owner) {
     return [...this.#servers.values()].filter(server => key(server.owner) === key(owner))
@@ -173,7 +184,17 @@ export class DevelopmentServers {
         if (typeof readyPattern !== 'string' || !readyPattern || readyPattern.length > 1024) throw new Error('Use a ready pattern of 1 to 1024 characters.')
         new RegExp(readyPattern, 'm')
       }
-      if (this.#disposed || this.#closed.has(record) || ctx.registry.get(runtime, sessionId) !== record) throw new Error('This conversation has closed.')
+      const closed = () => this.#disposed || this.#closed.has(record) || ctx.registry.get(runtime, sessionId) !== record
+      // Only the conversation's own provider would receive its profile. Wait
+      // for consent before publishing a task or starting its readiness clock.
+      const processes = ctx.runtimes.resolve(owner).processes
+      let approved: RuntimeProcesses | undefined
+      if (processes?.blocksListening && await processes.blocksListening(sessionId) && !running()) {
+        if (closed()) throw new Error('This conversation has closed.')
+        if (!await this.#permission(record, line)) throw new Error('Servers need permission to run outside this conversation’s sandbox.')
+        approved = processes
+      }
+      if (closed()) throw new Error('This conversation has closed.')
       // Claim the name before the first await in launch. A concurrent caller joins the same wait.
       server = running()
       if (!server) {
@@ -182,7 +203,7 @@ export class DevelopmentServers {
         this.#servers.set(server.id, server)
         this.#publish(owner)
         launched = true
-        void this.#launch(server, request)
+        void this.#launch(server, request, approved)
       }
     }
     // The starter owns the process deadline. A caller joining it can only
@@ -199,20 +220,20 @@ export class DevelopmentServers {
     return [...this.#servers.values()].some(other => other !== except && other.live && other.port === port)
   }
 
-  async #launch(server: Server, options: Start) {
+  async #launch(server: Server, options: Start, approved?: RuntimeProcesses) {
     const ctx = this.context()
     server.timeout = setTimeout(() => this.#fail(server, 'Timed out waiting for the server to be ready.'), Math.min(options.timeoutMs ?? 60000, 180000))
     try {
       const provider = await terminalProvider(ctx, server.owner)
-      // Provider selection can wait on an account read. Recheck the saved
-      // folder identity just before handing it to the sandbox.
+      // Provider selection and permission can both wait. Recheck the saved
+      // folder identity just before handing it to the process provider.
       await terminalDirectory(ctx, { ...server.owner, cwd: server.cwd })
       do { server.port = await freePort() } while (this.#held(server.port, server))
       if (server.stopping) { this.#finish(server, -1); return }
       const child = await provider.processes.spawn({
         cwd: server.cwd, command: serverCommand(server.command), tty: false,
         env: { PORT: String(server.port), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
-        ...(provider.own ? { session: server.owner.sessionId } : {}),
+        ...(approved && provider.processes === approved ? { outsideSandbox: true } : provider.own ? { session: server.owner.sessionId } : {}),
       })
       const cancelled = Boolean(server.stopping)
       server.child = child
@@ -318,7 +339,10 @@ export class DevelopmentServers {
   async close(owner: Owner, closed = true) {
     const record = this.context().registry.get(owner.runtime, owner.sessionId)
     if (!closed) { if (record) this.#closed.delete(record); return }
-    if (record) this.#closed.add(record)
+    if (record) {
+      this.#closed.add(record)
+      this.#questions.get(record)?.controller.abort()
+    }
     const owned = this.#owned(owner)
     if (!owned.length) return
     await Promise.all(owned.map(server => this.#stop(server)))
@@ -328,6 +352,7 @@ export class DevelopmentServers {
 
   async dispose() {
     this.#disposed = true
+    for (const question of this.#questions.values()) question.controller.abort()
     await Promise.allSettled([...this.#servers.values()].map(server => this.#stop(server)))
     this.#servers.clear()
   }

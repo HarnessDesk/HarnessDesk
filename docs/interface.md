@@ -3776,6 +3776,8 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 
 Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.
 
+If the sandbox prevents listening on a port, the first start shows the command and asks to run servers outside the sandbox. **Allow for this conversation** applies to future server starts until you archive or delete the conversation. **Refuse** leaves the server stopped and lets you decide again next time.
+
 ### Saved project run command
 
 Project settings › Commands saves one run command on this computer, shared by the project’s worktrees. While none is saved, `workspace/commands/read` also returns `suggestedRun`, read from the project's package.json and lockfile and never run; the empty Browser pane offers it. For a checkout with declared dependencies and no finished install (nothing in `node_modules` that a finished install leaves: its `.bin` folder, or `.package-lock.json`, `.modules.yaml` or `.yarn-state.yml`; nor a `.pnp.cjs`) it also returns `installFirst`, the same install `suggestedSetup` would offer, which the empty Browser pane runs before the run command on the one press. Details › Run command starts that saved command in the conversation’s checkout without an agent turn. Output appears in the existing terminal; Stop command retains the output, and Run again repeats it. Save never runs a command. The host runs saved text through its platform’s terminal shell, including the Windows command processor.

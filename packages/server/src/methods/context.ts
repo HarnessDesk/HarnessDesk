@@ -208,6 +208,7 @@ export interface HostContext {
   readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
   readonly servers: import('../servers.js').DevelopmentServers
+  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<boolean>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
   readonly worktrees: Worktrees

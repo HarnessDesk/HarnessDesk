@@ -159,9 +159,17 @@ These decisions leave code review verdicts unchanged.
 ## Named development servers
 
 The built-in `servers` plugin offers four tools through the agent’s tool
-interface. They need a conversation with a verified checkout and a sandboxed
-process provider for starting work. They work independently of native
+interface. They need a conversation with a verified checkout and a process
+provider for starting work. They work independently of native
 background task support.
+
+If the conversation’s sandbox prevents listening on a port, the first start
+asks to run its servers outside the sandbox. **Allow for this conversation**
+lets server commands change files, listen on a port and reach the network.
+The choice survives a restart and ends when you archive or delete the
+conversation. If you refuse or leave the question unanswered, no server
+starts and the next attempt asks again. Reusing a running server needs no
+additional permission.
 
 - `server_start` starts or reuses a name (default `dev`) in that checkout.
   Supply a shell line or use the saved run command, then the manifest

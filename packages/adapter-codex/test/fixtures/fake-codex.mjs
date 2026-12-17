@@ -1976,7 +1976,7 @@ rl.on('line', (line) => {
       const child = spawn(params.command[0], params.command.slice(1), {
         cwd: params.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, ...(params.env ?? {}), FAKE_TTY: params.tty ? '1' : '0' },
+        env: { ...process.env, ...(params.env ?? {}), FAKE_TTY: params.tty ? '1' : '0', FAKE_PROFILE: params.permissionProfile ?? 'configured' },
       })
       const pid = params.processId
       if (pid) processes.set(pid, child)

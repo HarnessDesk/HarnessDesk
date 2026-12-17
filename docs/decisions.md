@@ -9193,3 +9193,11 @@ A commit also uses its detached checkout and identity checks. Write and
 full require explicit adapter controls and live readback before dispatch.
 The command adds no tool to the MCP surface, whose start consent covers
 attended flows from the catalogue.
+
+## Server access belongs to one conversation — 2026-12-16
+
+When the conversation’s own process profile blocks listening on a port,
+the host asks before starting a server without that profile. An allow in
+the session index covers subsequent server commands until archive or
+deletion. Other commands keep their permissions. A read-only brief reports
+`blocked` while the person decides, just as it does for a held push.

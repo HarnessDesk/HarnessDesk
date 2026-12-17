@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
-import { approvalId, itemId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
+import { approvalId, itemId, type RuntimeId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
 import { encode } from '../src/picture-sheet.js'
 import { Host, StateStore } from '../src/index.js'
 import { CarryOnService } from '../src/carry-on/service.js'
@@ -20,11 +20,12 @@ const gone = (pid: number) => {
   try { process.kill(pid, 0); return false } catch { return true }
 }
 
-async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new FakeRuntime(), init?: (cwd: string) => void) {
+async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new FakeRuntime(), init?: (cwd: string) => void,
+  options: { heldWaitMs?: number; restart?: { cwd: string; state: StateStore } } = {}) {
   const plugin = builtinPlugins.find(entry => entry.manifest.id === 'servers')
   assert.ok(plugin, 'servers ships with the built-in plugins')
-  const cwd = await realpath(tempDir('hd-servers-'))
-  await writeFile(join(cwd, 'serve.cjs'), `
+  const cwd = options.restart?.cwd ?? await realpath(tempDir('hd-servers-'))
+  if (!options.restart) await writeFile(join(cwd, 'serve.cjs'), `
     console.log('https://example.com/localhost:1234')
     console.log('pid', process.pid)
     if (process.argv[2] === 'logs') {
@@ -47,8 +48,8 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
   `)
   init?.(cwd)
   const kernel = new ExtensionKernel()
-  const state = new StateStore(join(tempDir('hd-server-state-'), 'state.json'))
-  const host = new Host({ logger: silent, state, extensions: kernel })
+  const state = new StateStore(join(options.restart?.state.directory ?? tempDir('hd-server-state-'), 'state.json'))
+  const host = new Host({ logger: silent, state, extensions: kernel, heldWaitMs: options.heldWaitMs ?? 2000 })
   const gated = new GatedRegistry(kernel, () => host.ceilingGate)
   const starts: Parameters<RuntimeProcesses['spawn']>[0][] = []
   const children = new Set<ReturnType<typeof spawn>>()
@@ -72,6 +73,7 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
       },
     }
   }
+  const previous = options.restart && await runtime.createSession({ cwd })
   host.register(runtime)
   t.after(async () => {
     await host.dispose()
@@ -83,7 +85,8 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
   await kernel.load(granted ? plugin : { ...plugin, manifest: { ...plugin.manifest, permissions: {} } })
   await until(() => kernel.list('tool').some(tool => tool.name === 'server_start'))
   const open = async (root = cwd) => ({ runtime: runtime.info.id, sessionId: (await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })).id })
-  const owner = await open()
+  const owner = previous ? { runtime: runtime.info.id, sessionId: previous.id } : await open()
+  if (previous) await host.call('session/resume', owner)
   const invoke = async (name: string, args = {}, who = owner) => {
     const result = await gated.invokeTool(kernel.list('tool').find(tool => tool.name === 'server_' + name)!.id, args, who)
     if (!result.ok) throw new Error(result.error)
@@ -94,6 +97,113 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
   const tasks = (id: SessionId = owner.sessionId) => host.registry.get(runtime.info.id, id)?.tasks ?? []
   return { host, state, kernel, gated, runtime, owner, open, cwd, invoke, starts, tasks }
 }
+
+async function answerServer(host: Host, owner: { runtime: RuntimeId; sessionId: SessionId }, optionId: 'allow' | 'refuse') {
+  const approvals = () => host.registry.get(owner.runtime, owner.sessionId)?.approvals
+  await until(() => !!approvals()?.size, 1500, 'server permission')
+  assert.equal(approvals()!.size, 1)
+  const approval = [...approvals()!.values()][0]!
+  assert.equal(approval.type, 'permission')
+  assert.equal(approval.summary, 'Run this conversation’s servers outside its sandbox?')
+  assert.match(approval.reason ?? '', /listen on a port and reach the network/)
+  assert.deepEqual(approval.facts, [{ label: 'Command', value: serve }])
+  assert.deepEqual(approval.options.map(option => option.label), ['Allow for this conversation', 'Refuse'])
+  assert.equal(approval.options[0]?.grant, 'session-tool')
+  await host.call('approval/respond', { ...owner, approvalId: approval.id, decision: { type: 'option', optionId } })
+}
+
+test('server permission covers concurrent and later launches, survives restart and ends at archive', async t => {
+  const first = await rig(t)
+  first.runtime.processes.blocksListening = async () => true
+  const launches = ['web', 'api'].map(name => first.invoke('start', { name, command: serve }))
+  await answerServer(first.host, first.owner, 'allow')
+  await Promise.all(launches)
+  await first.invoke('start', { name: 'docs', command: serve })
+  assert.equal(first.starts.length, 3)
+  for (const start of first.starts) {
+    assert.ok(!('session' in start))
+    assert.equal(start.outsideSandbox, true)
+    assert.equal(start.cwd, first.cwd)
+    assert.equal(start.command.at(-1), serve)
+    assert.ok(Number(start.env?.['PORT']) > 0)
+  }
+  const other = await first.open()
+  const denied = assert.rejects(first.invoke('start', { name: 'other', command: serve }, other), /Servers need permission/)
+  await answerServer(first.host, other, 'refuse')
+  await denied
+  await first.host.dispose()
+  const next = await rig(t, true, new FakeRuntime(), undefined, { restart: first })
+  assert.deepEqual(next.owner, first.owner)
+  next.runtime.processes.blocksListening = async () => true
+  assert.equal((await next.invoke('start', { command: serve })).state, 'running')
+  assert.ok(!('session' in next.starts[0]!))
+  assert.equal(next.starts[0]!.outsideSandbox, true)
+  await next.host.call('session/archive', { ...next.owner, archived: true })
+  await next.host.call('session/archive', { ...next.owner, archived: false })
+  await next.host.call('session/resume', next.owner)
+  const again = assert.rejects(next.invoke('start', { command: serve }), /Servers need permission/)
+  await answerServer(next.host, next.owner, 'refuse')
+  await again
+  assert.equal(next.starts.length, 1)
+})
+
+test('server permission refusal and expiry spawn nothing and the next start asks again', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 400 })
+  runtime.processes.blocksListening = async () => true
+  const denied = () => assert.rejects(invoke('start', { command: serve }), /Servers need permission to run outside this conversation’s sandbox\./)
+  const first = denied()
+  await answerServer(host, owner, 'refuse')
+  await first
+  await denied()
+  assert.equal(starts.length, 0)
+  const retry = invoke('start', { command: serve })
+  await answerServer(host, owner, 'allow')
+  assert.equal((await retry).state, 'running')
+  assert.equal(starts.length, 1)
+})
+
+test('deletion forgets server permission even if a runtime reuses the conversation id', async t => {
+  const agent = new HoldFake()
+  const { host, owner, invoke, open, starts } = await rig(t, true, agent)
+  agent.processes.blocksListening = async () => true
+  const launch = invoke('start', { command: serve })
+  await answerServer(host, owner, 'allow')
+  await launch
+  await host.call('session/delete', owner)
+  agent.reuseId = owner.sessionId
+  assert.deepEqual(await open(), owner)
+  const retry = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  await answerServer(host, owner, 'refuse')
+  await retry
+  assert.equal(starts.length, 1)
+})
+
+test('archiving while server permission is pending withdraws the question without launching', async t => {
+  const { host, owner, invoke, runtime, starts, tasks } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const denied = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  await until(() => approvals.size === 1)
+  assert.equal(tasks().length, 0)
+  await host.call('session/archive', { ...owner, archived: true })
+  await denied
+  assert.equal(approvals.size, 0)
+  assert.equal(starts.length, 0)
+})
+
+test('server permission is unnecessary for full access and for a different process provider', async t => {
+  const { host, runtime, starts, invoke, owner, cwd } = await rig(t)
+  runtime.processes.blocksListening = async () => false
+  await invoke('start', { command: serve })
+  assert.equal(starts[0]?.session, owner.sessionId)
+  const other = new HoldFake()
+  Reflect.deleteProperty(other, 'processes')
+  host.register(other)
+  const session = await host.call('session/create', { runtime: other.info.id, options: { cwd } })
+  runtime.processes.blocksListening = async () => true
+  await invoke('start', { name: 'api', command: serve }, { runtime: other.info.id, sessionId: session.id })
+  assert.ok(!('session' in starts[1]!))
+})
 
 test('concurrent starts share one sandboxed checkout server, with owner-only control after reload and a native task refresh', async t => {
   const { host, runtime, open, cwd, invoke, starts, tasks, owner } = await rig(t)
@@ -357,7 +467,11 @@ test('Test pins a moving branch, applies read controls and runs an independent s
   assert.equal(agent.held.at(-1)?.sandbox, 'read-only')
   await assert.rejects(host.call('session/options/set', { ...at, optionId: 'sandbox', value: 'full' }), /read-only/i)
   const original = await invoke('start', { command: serve })
-  const server = await invoke('start', { command: serve }, at)
+  agent.processes.blocksListening = async id => id === at.sessionId
+  const launch = invoke('start', { command: serve }, at)
+  await answerServer(host, at, 'allow')
+  const server = await launch
+  assert.ok(!('session' in starts.at(-1)!))
   assert.equal(starts.at(-1)?.cwd, session.cwd)
   assert.notEqual(server.port, original.port)
   const pid = Number(/pid (\d+)/.exec((await invoke('logs', {}, at)).output)?.[1])
@@ -371,7 +485,9 @@ test('Test pins a moving branch, applies read controls and runs an independent s
   const restored = await host.call('session/resume', at)
   assert.deepEqual(restored.testCommit, session.testCommit)
   assert.equal(restored.cwd, session.cwd)
-  assert.equal((await invoke('start', { command: serve }, at)).state, 'running')
+  const restart = invoke('start', { command: serve }, at)
+  await answerServer(host, at, 'allow')
+  assert.equal((await restart).state, 'running')
 })
 
 test('Test defaults to HEAD, tells the agent and keeps untracked output on deletion', async t => {
@@ -450,6 +566,33 @@ test('Test rechecks the checkout on server start and refuses a changed revision'
   const session = await start()
   git(session.cwd, 'commit', '--allow-empty', '-qm', 'Other revision')
   await assert.rejects(invoke('start', { command: serve }, { runtime, sessionId: session.id }), /checkout changed/i)
+})
+
+test('Test rechecks the pinned revision after waiting for server permission', async t => {
+  const { host, git, start, agent, invoke, runtime, starts } = await testRepo(t)
+  const session = await start()
+  const at = { runtime, sessionId: session.id }
+  agent.processes.blocksListening = async () => true
+  const launch = invoke('start', { command: serve }, at)
+  await until(() => !!host.registry.get(runtime, session.id)?.approvals.size)
+  git(session.cwd, 'commit', '--allow-empty', '-qm', 'Other revision')
+  await answerServer(host, at, 'allow')
+  assert.match((await launch).error, /checkout changed/i)
+  assert.equal(starts.length, 0)
+})
+
+test('a read brief is blocked while server permission is held', async t => {
+  const { host, agent, cwd, invoke, starts } = await testRepo(t)
+  agent.processes.blocksListening = async id => agent.held.find(session => session.id === id)?.sandbox === 'read-only'
+  const receipt = await host.call('brief/start', { cwd, mode: 'read', brief: 'Try the page' })
+  const waiting = host.call('brief/read', { run: receipt.run, wait: true, timeoutMs: 1200 })
+  const launch = invoke('start', { command: serve }, receipt)
+  assert.equal((await waiting).outcome, 'blocked')
+  assert.equal(starts.length, 0)
+  await answerServer(host, receipt, 'allow')
+  assert.equal((await launch).state, 'running')
+  assert.ok(!('session' in starts[0]!))
+  assert.equal(agent.held.at(-1)?.sandbox, 'read-only')
 })
 
 test('brief modes hold on the live agent and only read refuses host writes', async t => {
