@@ -82,6 +82,18 @@ const withStore = async (fn: (store: TranscriptStore, dir: string) => Promise<vo
   }
 }
 
+test('a replay with fewer steps keeps a single answer when its position-based id changes', async () => {
+  await withStore(async store => {
+    const prompt = { ...item('question', 'userMessage'), content: [{ type: 'text', text: 'Check the result' }] } as AgentItem
+    const command = item('check', 'command')
+    const answer = item('answer-2', 'assistantMessage')
+    store.record(session([turn('t1', [prompt, command, answer])]), { now: true })
+    await store.flush()
+    const replay = await store.enrich(session([turn('t1', [prompt, item('answer-1', 'assistantMessage')])]))
+    assert.deepEqual(replay.turns[0]?.items.map(one => one.id), ['question', 'check', 'answer-2'])
+  })
+})
+
 test('a thinner read is filled in from the turns the host recorded', async () => {
   await withStore(async (store) => {
     const full = session([

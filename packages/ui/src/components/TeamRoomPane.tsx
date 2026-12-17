@@ -43,6 +43,8 @@ import { runReasonWords } from '../lib/run-reason'
 import { runSeatCosts } from '../lib/run-cost'
 import { TeamOverview } from './TeamOverview'
 import { SeatCarryOnNotices, stuckOf } from './SeatCarryOnNotices'
+import { RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
+import { useShell } from '../panels/views'
 import { TeamRunView } from './TeamRunView'
 import { TeamRuns, teamTriggerLabel, useTeamTrigger } from './TeamRuns'
 import { StopRunFailure } from './StopRunDialog'
@@ -199,6 +201,7 @@ export const TeamRoomPane = ({
   onOpenRuntimes?: () => void
 }) => {
   const store = useStore()
+  const { openAddRuntime, openRuntimes } = useShell()
   const snapshot = useSnapshot()
   const mainOwner = usePane()?.paneId ?? ''
   const chatComposer = useRef<RoomComposerHandle>(null)
@@ -798,7 +801,9 @@ export const TeamRoomPane = ({
       runtime: snapshot.runtimes.find(one => one.id === seat.record.session.runtime) ?? null,
       session: snapshot.sessions.get(seat.key) ?? null,
       paused: snapshot.queues.get(seat.key)?.status === 'paused',
-      stuck: stuckOf(snapshot.seatCarryOn.get(seat.key)),
+      stuck: seat.record.closed == null && !snapshot.runtimes.some(one => one.id === seat.record.session.runtime)
+        ? { reason: RUNTIME_NOT_ADDED, since: seat.record.openedAt }
+        : stuckOf(snapshot.seatCarryOn.get(seat.key)),
       unreadSince: snapshot.inbox.find(one => !one.read && one.from?.runtime === seat.record.session.runtime && one.from?.sessionId === seat.record.session.sessionId)?.at ?? null,
       approvals: snapshot.approvals.filter(one => one.key === seat.key).map(one => one.approval),
     })),
@@ -1175,10 +1180,12 @@ export const TeamRoomPane = ({
     const refusal = key === null ? 'Conversation not kept' : member?.unavailable
     const nickname = member?.peer.nickname ?? seat.name
     const name = compactSeatName(seat)
-    const model = member ? seatModelName(member.peer.runtime, member.peer.model) : null
+    const missingRuntime = key !== null && !stopped && !snapshot.runtimes.some(info => info.id === splitSessionKey(key).runtime)
+    const model = member && !missingRuntime ? seatModelName(member.peer.runtime, member.peer.model) : null
     return {
       id: seat.record.id, selected: open === key, name,
-      detail: model && model !== name ? model : member?.runtime?.presentation.name !== name ? member?.runtime?.presentation.name ?? '' : '',
+      detail: missingRuntime ? RUNTIME_NOT_ADDED : model && model !== name ? model : member?.runtime?.presentation.name !== name ? member?.runtime?.presentation.name ?? '' : '',
+      wrapDetail: missingRuntime,
       mark: <MemberCard entry={member ?? null} side="bottom">{member?.brand ? <BrandMark brand={member.brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>,
       context: nickname + ' · ' + (member ? [snapshot.runtimes.find(info => info.id === member.peer.runtime)?.presentation.name ?? 'Agent', seatModelName(member.peer.runtime, member.peer.model), member.ceiling ? seatCeilingWords(member.ceiling.ceiling) : null].filter(Boolean).join(' · ') + [
         !member.canUseBoard ? 'cannot take jobs — tools not reachable' : member.peer.inbound !== 'accept'
@@ -1187,16 +1194,18 @@ export const TeamRoomPane = ({
         member.title && member.title !== member.peer.nickname && (member.title !== member.onTask?.title || member.peer.inbound !== 'accept' || !member.canUseBoard) ? member.title : null,
         !member.here && member.onTask ? 'not open — a message opens it' : null,
       ].filter(Boolean).map(one => ` · ${one}`).join('') : seat.role ?? 'Recorded Seat'),
-      state: record ? 'Recorded' : key && (snapshot.approvals.some(one => one.key === key) || seatAsked({ key })) ? 'Needs you' : stopped ? 'Stopped' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
+      state: record ? 'Recorded' : missingRuntime ? 'Unavailable' : key && (snapshot.approvals.some(one => one.key === key) || seatAsked({ key })) ? 'Needs you' : stopped ? 'Stopped' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
       open: () => { if (key) show(key) }, watch: () => { if (key) watch(key) },
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
       remove: () => { if (key) leave(key) }, refusal,
       watchRefusal: stoppedReason ?? (record ? RECORD_REASON : key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined),
-      messageRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined), mutationRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
+      messageRefusal: missingRuntime ? RUNTIME_NOT_ADDED : stoppedReason ?? (record ? RECORD_REASON : undefined), mutationRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
       removeRefusal: stoppedReason ?? (!goal ? 'This compatibility room is read-only' : undefined),
     }
   })
+  const restoreSeatRuntimes = seatRows.some(row => row.detail === RUNTIME_NOT_ADDED)
+    ? <Button variant="link" size="inline-link" onClick={openAddRuntime ?? openRuntimes}>Add a runtime</Button> : null
   const seatPriority = (row: SeatListRow) => row.state === 'Needs you' ? 0 : row.state === 'Working' ? 1 : 2
   const filteredSeats = seatRows.filter(one => !needle || `${one.name} ${one.detail} ${one.context ?? ''}`.toLowerCase().includes(needle))
     .sort((a, b) => seatPriority(a) - seatPriority(b))
@@ -1231,7 +1240,7 @@ export const TeamRoomPane = ({
         disabled={record || !goal} title={record ? RECORD_REASON : !goal ? 'This compatibility room is read-only' : undefined}
         onClick={() => setAdding(true)}><PlusIcon />{seatCount === 0 && goal && !record ? 'Seat an agent' : null}</Button>}>
       {(seatCount > 4 || needle) && <ToolBodyControls><PanelFilter value={filter} onChange={setFilter} placeholder="Filter Seats" /></ToolBodyControls>}
-      {!recorded && idleShared && <ToolProse variant="note">None of these agents has used the board yet.</ToolProse>}
+      {restoreSeatRuntimes ?? (!recorded && idleShared && <ToolProse variant="note">None of these agents has used the board yet.</ToolProse>)}
       {seatCount > 0 && (earlierRun ? filteredHistory : filteredSeats).length === 0 && <EmptyState variant="inline" title={`No seat matches “${filter.trim()}”.`} />}
       {earlierRun ? <ListRows surface="panel">{filteredHistory.map(seat => <ListRow key={seat.id} size="sm"
         lead={<AgentIcon />} title={seat.name} wrapTitle trail={seat.key ? <Button variant="link" size="inline-link"
@@ -1291,7 +1300,7 @@ export const TeamRoomPane = ({
   const decidingCard = deciding?.room === room ? intents.find(one => one.id === deciding.card) : undefined
   const decidingStep = decidingCard ? flowStepOf(decidingCard, undefined, runs) : null
   // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
-  const seatNotices = <SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} />
+  const seatNotices = <>{restoreSeatRuntimes}<SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} /></>
   const workSummary = (
 <TeamOverview pendingInChat onTask={openRecordedCard} onBoardCard={card => { setBoardTarget({ room, card }); show('board') }}
               notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:[...overview.seats,...unlinked.map(seat => ({seat:seat.record.id,name:seat.name,role:seat.role,card:null,round:null,state:'idle' as const,reason:'Conversation not kept',doing:null,since:null,cost:null,done:false}))]}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}

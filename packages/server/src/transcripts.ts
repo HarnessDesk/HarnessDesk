@@ -1196,12 +1196,24 @@ export class TranscriptStore {
       // rollout that stored more than it streamed — would drop the row the
       // host recorded. Put back at its place, whichever list stands.
       const published = publicationsIn(kept.items)
+      // A replay can omit a tool step and renumber the answer that followed
+      // it. Match unique identical replies within the same proven exchange
+      // before preserving the saved-only steps alongside the replay.
+      const prompts = (items: readonly AgentItem[]) => items.flatMap(item =>
+        item.type === 'userMessage' ? [[item.id, item.content]] : [])
+      const storedPrompts = prompts(kept.items)
+      const sameExchange = storedPrompts.length > 0 && isDeepStrictEqual(storedPrompts, prompts(turn.items))
+      const matchingReplies = (items: readonly AgentItem[], text: string) => items.filter(item =>
+        item.type === 'assistantMessage' && item.text === text)
       const carry = (items: readonly AgentItem[]): readonly AgentItem[] => {
         const enriched = items.map(item => {
           const previous = kept.items.filter(candidate => candidate.id === item.id)
-          if (previous.length !== 1) return item
-          const saved = previous[0]!
-          return mergeReplayItem(saved, item)
+          if (previous.length === 1) return mergeReplayItem(previous[0]!, item)
+          if (!sameExchange || item.type !== 'assistantMessage' || !item.text.trim()) return item
+          const replies = matchingReplies(kept.items, item.text)
+          if (replies.length !== 1 || homes.has(String(replies[0]!.id)) || matchingReplies(items, item.text).length !== 1) return item
+          const saved = replies[0]!
+          return mergeReplayItem(saved, { ...item, id: saved.id })
         })
         const restored = enriched.some((item, index) => item !== items[index]) ? enriched : items
         const classified = preserveDeskContext(preserveNoticeItems(restored, kept.items, true), kept.items)

@@ -2229,7 +2229,7 @@ export interface HostMethods {
    */
   'acp/register': {
     params: AgentRegisterRequest
-    result: { readonly runtime: RuntimeId; readonly info: RuntimeInfo }
+    result: { readonly runtime: RuntimeId; readonly info: RuntimeInfo; readonly alreadyAdded?: true }
   }
   /**
    * Unregisters an agent that `acp/register` (or a hand-edited registry)

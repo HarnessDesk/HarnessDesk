@@ -14,9 +14,10 @@ export interface InstalledOffer {
 }
 
 interface Scan {
+  registrations: readonly string[]
+  readonly added: Set<string>
   templates?: Promise<readonly AgentTemplateInfo[] | null>
   registry?: Promise<readonly AcpRegistryAgentInfo[] | null>
-  readonly added: Set<string>
 }
 
 /** The answer, or null when the host errs or misses the deadline. */
@@ -31,17 +32,19 @@ const within = <T,>(ask: () => Promise<T>): Promise<T | null> =>
 
 /**
  * One background scan per window store, including StrictMode and pane
- * remounts. Only a real answer is kept: a timeout or an unreadable registry
+ * remounts. Removal invalidates it so the host can detect the install again.
+ * A timeout or an unreadable registry
  * leaves the slot empty, so the next draft asks again instead of staying
  * blind until the window reloads.
  */
 const scans = new WeakMap<AppStore, Scan>()
-const scan = (store: AppStore) => {
+const scan = (store: AppStore, ids: readonly string[]) => {
   let entry = scans.get(store)
-  if (!entry) {
-    entry = { added: new Set() }
+  if (!entry || entry.registrations.some(id => !ids.includes(id))) {
+    entry = { registrations: ids, added: new Set() }
     scans.set(store, entry)
   }
+  entry.registrations = ids
   const held = entry
   if (!held.templates) {
     const asked = within(() => store.agentCatalog())
@@ -88,24 +91,24 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   useEffect(() => {
     mounted.current = true
     let cancelled = false
-    const entry = scan(store)
+    const entry = scan(store, runtimes.map(runtime => runtime.id))
     void entry.templates.then(loaded => {
-      if (!cancelled && loaded && loaded.length > 0) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+      if (!cancelled && loaded) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
     })
     void entry.registry.then(loaded => {
-      if (!cancelled && loaded && loaded.length > 0) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
+      if (!cancelled && loaded) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
     })
     return () => { cancelled = true; mounted.current = false }
-  }, [store])
+  }, [store, runtimes])
 
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
-    && !runtimes.some(runtime => runtime.id === template.key))
+    && !runtimes.some(runtime => runtime.id === template.key || template.catalogAliases?.includes(runtime.id)))
   const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
   const offers: readonly InstalledOffer[] = [
     ...fromTemplates.map(template => ({ key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template' as const })),
     ...registry
       .filter(agent => agent.installed && !agent.registered && !aliases.has(agent.id)
-        && !runtimes.some(runtime => runtime.id === agent.id)
+        && !runtimes.some(runtime => runtime.id === agent.id || agent.catalogAliases?.includes(runtime.id))
         && !fromTemplates.some(template => template.key === agent.id))
       .map(agent => ({ key: agent.id, name: agent.name, ...(agent.alias ? { alias: agent.alias } : {}), ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
   ]
@@ -132,12 +135,11 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
         void store.checkRuntime(added).finally(() => {
           if (mounted.current) setChecking(current => current === added ? null : current)
         })
-        const ids = new Set([key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])])
-        const scan = scans.get(store)
-        for (const id of ids) scan?.added.add(id)
+        const ids = [key, ...(templates.find(template => template.key === key)?.catalogAliases ?? [])]
+        for (const id of ids) scans.get(store)?.added.add(id)
         if (mounted.current) {
-          setTemplates(current => current.filter(template => !ids.has(template.key)))
-          setRegistry(current => current.filter(agent => !ids.has(agent.id)))
+          setTemplates(current => current.filter(template => !ids.includes(template.key)))
+          setRegistry(current => current.filter(agent => !ids.includes(agent.id)))
         }
       }
       return added

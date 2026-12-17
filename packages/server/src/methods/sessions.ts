@@ -293,12 +293,13 @@ export const sessionMethods = {
     const conversation = ctx.conversations.read(params)
     const active = conversation?.segments.at(-1)
     const historical = !!active && (active.runtime !== params.runtime || active.sessionId !== params.sessionId)
-    if (historical) {
+    const registered = ctx.runtimes.get(params.runtime)
+    if (historical || !registered) {
       const held = ctx.registry.get(params.runtime, params.sessionId)?.session
       const retained = held?.itemsLoaded ? held : await ctx.transcripts.recover(params.runtime, params.sessionId)
       if (retained) return grantedSession(ctx.conversations.project(retained), ctx.grants.view)
     }
-    const runtime = ctx.runtimes.resolve(params)
+    const runtime = registered ?? ctx.runtimes.resolve(params)
     const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId))
     if (!historical) ctx.sessionIndex.reopen(session)
     // The pending mark describes this client view, not a new writable fact.

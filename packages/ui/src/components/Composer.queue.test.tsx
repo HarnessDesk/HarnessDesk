@@ -75,7 +75,7 @@ const session = (busy: boolean, items: readonly unknown[] = [], id = 's1', outla
   }) as unknown as Session
 
 const calls = {
-  queue: vi.fn(async (_input: unknown, _key?: unknown) => true),
+  queue: vi.fn(async (_input: unknown, _key?: unknown, _sendAt?: number, _refuse?: (message: string) => void) => true),
   steer: vi.fn(async () => true),
   send: vi.fn(async () => {}),
   interrupt: vi.fn(async (): Promise<boolean> => true),
@@ -504,6 +504,19 @@ describe('the composer while a turn is running', () => {
     expect(restoreNewer).toBeDefined()
     act(() => restoreNewer?.click())
     expect(textarea().value).toBe('second message')
+  })
+
+  it('returns a refused follow-up to its empty composer with the reason', async () => {
+    calls.queue.mockImplementationOnce(async (_input, _key, _sendAt, onRefusal) => {
+      onRefusal?.('The saved conversation could not be restored.')
+      return false
+    })
+    mount({ busy: false })
+    type('Keep this follow-up')
+    await act(async () => { enter() })
+    expect(textarea().value).toBe('Keep this follow-up')
+    expect(container.textContent).toContain('The saved conversation could not be restored.')
+    expect(mockRecoveries.get(KEY)).toBeUndefined()
   })
 
   it('restores path attachments when the first send is refused before a session exists', async () => {
@@ -999,7 +1012,7 @@ describe('the composer when nothing is running', () => {
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Send later"]')!.click())
     const later = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent?.includes('In 1 hour'))!
     await act(async () => later.click())
-    expect(calls.queue).toHaveBeenCalledWith([{ type: 'text', text: 'summarise what changed today' }], KEY, now + 60 * 60_000)
+    expect(calls.queue).toHaveBeenCalledWith([{ type: 'text', text: 'summarise what changed today' }], KEY, now + 60 * 60_000, expect.any(Function))
     expect(textarea().value).toBe('')
   })
 

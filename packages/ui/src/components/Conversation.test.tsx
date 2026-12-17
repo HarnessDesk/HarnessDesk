@@ -279,7 +279,7 @@ it('keeps a saved conversation identity visible when its runtime is absent', () 
   render(store, key)
 
   expect(container.textContent).toContain('Judge the storefront layout')
-  expect(container.textContent).toContain('Add it in Settings')
+  expect(container.textContent).toContain('Runtime is not added to HarnessDesk.')
   expect(container.textContent).not.toContain('What should we build?')
   expect(container.textContent).not.toContain('Waiting for the runtime')
   expect(container.querySelector('textarea')).toBeNull()
@@ -1526,6 +1526,24 @@ it('keeps a successful add hidden after the empty pane remounts without rescanni
   expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
 })
 
+it('offers a still-installed runtime again after it is removed', async () => {
+  const { store } = rig(null)
+  const snapshot = store.getSnapshot()
+  const base = snapshot.runtimes
+  const beta = { ...base[0]!, id: runtimeId('beta'), presentation: { name: 'Beta' } }
+  Object.assign(snapshot, { runtimes: [...base, beta] })
+  vi.mocked(store.agentCatalog)
+    .mockResolvedValueOnce([{ ...installedTemplate('beta', 'Beta'), registered: true }])
+    .mockResolvedValueOnce([installedTemplate('beta', 'Beta')])
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('button[aria-label="Add Beta"]')).toBeNull()
+  Object.assign(snapshot, { runtimes: base })
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('button[aria-label="Add Beta"]')).not.toBeNull()
+})
+
 it('does not offer a registered runtime even when the scan has a stale unregistered row', async () => {
   const { store } = rig(null)
   vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('codex', 'Alpha')])
@@ -2259,7 +2277,8 @@ describe('agent switch history', () => {
     render(store)
     await act(async () => {})
     expect(container.textContent).toContain('Earlier reply')
-    expect(container.textContent).toContain('The current agent isn’t installed')
+    expect(container.textContent).toContain('Runtime is not added to HarnessDesk.')
+    expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Add a runtime')).toBe(true)
     expect(container.textContent).toContain('Switched from First agent to an unavailable agent')
   })
 

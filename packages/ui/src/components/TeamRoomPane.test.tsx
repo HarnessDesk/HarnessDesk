@@ -4748,6 +4748,15 @@ it('Details lists retained members including unavailable conversations', async (
  expect(row('Gamma').textContent).toContain('Not open')
 })
 
+it('shows an unavailable runtime on Work and in the Seats inspector', async () => {
+ const members = [{ id: 'missing', session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Reviewer' }, openedAt: 1, closed: null }]
+ const { store } = rig([CODEX], [], {}, { ...GOAL, members: members as unknown as GoalView['members'] })
+ await render(store)
+ expect(container.querySelector('[data-seat="missing"]')?.textContent).toContain('Runtime is not added to HarnessDesk.')
+ expect(row('Runtime is not added to HarnessDesk.').textContent).toContain('Unavailable')
+ expect(memberList().textContent).toContain('Add a runtime')
+})
+
 it('Details keeps receipt Seats whose conversations were not kept',async()=>{
  const {store}=rig([],undefined,{members:[]},receiptGoal(['lost','lost-too'],[
   {seat:'lost',agent:'Writer',seatLabel:'Alpha'}, {seat:'lost-too',agent:null,seatLabel:'Gamma'},
@@ -5003,6 +5012,7 @@ it('refreshes Seat display names when the active catalog changes without accepti
   snapshot={...snapshot,models:[{...model,displayName:'Refreshed catalog label'}]}
   await render(store)
   expect(detail('Codex')).toContain('Refreshed catalog label')
+  expect(row('Codex').querySelector('[data-slot="list-row-subtitle"] [title]')?.getAttribute('title')).toBe('Refreshed catalog label')
   await act(async()=>older.forEach(request=>request.resolve([{...model,displayName:'Stale catalog label'}])))
   expect(detail('Codex')).toContain('Refreshed catalog label')
   expect(memberList().textContent).not.toContain('Stale catalog label')

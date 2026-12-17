@@ -6,7 +6,7 @@ import { editorConversation, QuoteReply } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
-import { sessionUnavailable } from '../lib/session-unavailable'
+import { RUNTIME_NOT_ADDED, sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
 import { sessionKey, splitSessionKey, sessionBrowserProfile, allItems, currentTurn, isBusy, isNoticeTurn, openingOfContent, type RuntimeId, type Session, type SessionKey, type UserMessageItem } from '@harnessdesk/protocol'
@@ -26,7 +26,7 @@ import {
 import { findPane } from '../state/layout'
 import { draftIdOf, type FirstSend } from '../state/snapshot'
 import { shownView, sidebarPlacement } from '../state/workbench'
-import { summonable } from '../panels/views'
+import { summonable, useShell } from '../panels/views'
 import { toolOf } from '../state/frame-tools'
 import { useTopBarMore, useWorkDetails } from '../panels/top-bar'
 import { WorkTools } from '../panels/WorkTools'
@@ -194,17 +194,7 @@ const ConversationEmpty = ({
      draft's sentence in the wrong pane. */
   const session = useActiveSession()
   const key = useSessionKey()
-  const sessionRuntime = session
-    ? snapshot.runtimes.find((entry) => entry.id === session.runtime)
-    : undefined
-  const sessionHealth = session
-    ? snapshot.healthByRuntime[session.runtime] ?? (session.runtime === snapshot.activeRuntime ? snapshot.health : null)
-    : null
-  const unavailableSessionMessage = session && !sessionRuntime
-    ? "This conversation can't be read because its runtime isn't installed. Add it in Settings, then reopen this conversation."
-    : sessionHealth?.state === 'unavailable'
-      ? `${sessionHealth.message}${sessionHealth.remediation ? ` ${sessionHealth.remediation}` : ' Check the runtime in Settings, then reopen this conversation.'}`
-      : null
+  const unavailableSessionMessage = sessionUnavailable(snapshot, session)
   const folderPath = session?.cwd || snapshot.workspace?.path || null
   const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? null : null
   const [startingTeam, setStartingTeam] = useState(false)
@@ -239,7 +229,7 @@ const ConversationEmpty = ({
   if (session && unavailableSessionMessage) {
     return (
       <ConversationEmptyState height={height}>
-        <EmptyBody>{unavailableSessionMessage}</EmptyBody>
+        <EmptyBody><UnavailableRuntime message={unavailableSessionMessage} /></EmptyBody>
       </ConversationEmptyState>
     )
   }
@@ -370,6 +360,11 @@ const ConversationEmpty = ({
       )}
     </ConversationEmptyState>
   )
+}
+
+const UnavailableRuntime = ({ message }: { message: string }) => {
+  const { openAddRuntime, openRuntimes } = useShell()
+  return <>{message}{message === RUNTIME_NOT_ADDED && <> <Button variant="link" size="inline-link" onClick={openAddRuntime ?? openRuntimes}>Add a runtime</Button></>}</>
 }
 
 /**
@@ -574,17 +569,7 @@ export const Conversation = ({
   const [creatingBranchRoot, setCreatingBranchRoot] = useState<string | null>(null)
   const loading = key ? loadingSessions.has(key) : false
   const sessionRuntime = session ? runtimes.find((entry) => entry.id === session.runtime) : undefined
-  const sessionHealth = session
-    ? healthByRuntime[session.runtime] ?? (session.runtime === activeRuntime ? health : null)
-    : null
-  const sessionCannotRun = Boolean(session && (!sessionRuntime || sessionHealth?.state === 'unavailable'))
-  const unavailableSessionMessage = session && !sessionRuntime
-    ? lineage
-      ? 'The current agent isn’t installed. Add it in Settings to continue this conversation.'
-      : "This conversation can't be read because its runtime isn't installed. Add it in Settings, then reopen this conversation."
-    : sessionHealth?.state === 'unavailable'
-      ? `${sessionHealth.message}${sessionHealth.remediation ? ` ${sessionHealth.remediation}` : ' Check the runtime in Settings, then reopen this conversation.'}`
-      : null
+  const unavailableSessionMessage = sessionUnavailable({ runtimes, healthByRuntime, activeRuntime, health }, session)
   // A directory recreated at the same path has its own availability.
   const folderRow = session && sessionFolderRecord(snapshot, session)
   const folderGone = folderRow && missingSessionFolder(folderRow, snapshot)
@@ -592,9 +577,9 @@ export const Conversation = ({
   const items = useMemo(() => (session ? allItems(session) : []), [session])
   const hasRealTurn = session?.turns.some(turn => !isNoticeTurn(turn)) ?? false
   const emptyHeight = !hasRealTurn && items.length > 0 ? 'content' : 'pane'
-  const emptyState = session && sessionCannotRun && unavailableSessionMessage && items.length === 0 ? (
+  const emptyState = session && unavailableSessionMessage && items.length === 0 ? (
     <ConversationEmptyState height={emptyHeight}>
-      <EmptyBody>{unavailableSessionMessage}</EmptyBody>
+      <EmptyBody><UnavailableRuntime message={unavailableSessionMessage} /></EmptyBody>
     </ConversationEmptyState>
   ) : session && session.itemsLoaded && session.updatedAt > session.createdAt ? (
     <ConversationEmptyState height={emptyHeight}>
@@ -976,7 +961,7 @@ export const Conversation = ({
           <ConversationComposerFrame replacement={<FolderGone folder={measuredSessionFolder(folderRow)} said={folderGone} binding={folderRow.folderBinding} />} />
         ) : session?.continueFromCopy && key ? (
           <ConversationComposerFrame replacement={<Button onClick={() => void store.handOff(session.runtime, 'transcript', key)}>Continue in a new chat</Button>} />
-        ) : sessionCannotRun ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary">{unavailableSessionMessage}</Text>} />) : (
+        ) : unavailableSessionMessage ? ((items.length > 0 || lineage) && <ConversationComposerFrame replacement={<Text as="div" role="prose" ink="secondary"><UnavailableRuntime message={unavailableSessionMessage} /></Text>} />) : (
           <Composer onChooseProject={onChooseProject} />
         )}
       </ConversationDock>}

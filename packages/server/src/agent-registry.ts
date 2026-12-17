@@ -745,11 +745,18 @@ export class AgentDirectory {
   async register(
     request: AgentRegisterRequest,
     live: ReadonlySet<string>,
-  ): Promise<{ readonly runtime: AgentRuntime; readonly usage: AgentUsageBinding | null }> {
+  ): Promise<{ readonly runtime: AgentRuntime; readonly usage: AgentUsageBinding | null } | { readonly existingId: string }> {
+    const requested = request.registry?.id ?? request.template
+    if (requested && live.has(requested)) return { existingId: requested }
     const { entry, config } = await this.#resolve(request)
-    if (live.has(config.id)) {
-      throw new Error(`An agent with the id ${JSON.stringify(config.id)} is already running.`)
+    if (live.has(config.id) || this.options.store.has(config.id)) return { existingId: config.id }
+    if (request.custom && !await (this.options.which ?? whichOnPath)(config.command)) {
+      const atPath = /[/\\]/.test(config.command)
+      throw Object.assign(new Error(atPath
+        ? `No executable was found at “${config.command}”.`
+        : `The command “${config.command}” was not found on your PATH.`), { wireCode: 'agentCommandMissing' })
     }
+    if (this.options.store.has(config.id)) return { existingId: config.id }
     this.options.store.add(entry)
     return { runtime: this.options.build(config), usage: this.options.usageFor(config) }
   }

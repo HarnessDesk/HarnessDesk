@@ -76,7 +76,7 @@ const mount = async (
   acpRegistry: ReturnType<typeof vi.fn>
 }> => {
   const agentCatalog = vi.fn(async () => catalog)
-  const addAgent = vi.fn(addAgentImpl)
+  const addAgent = vi.fn((_request?: unknown) => addAgentImpl())
   const acpRegistry = vi.fn(async () => ({ agents: registryAgents, fetchedAt: 1 }))
   if (firstRead) acpRegistry.mockResolvedValueOnce(firstRead as never)
   const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open' } as AppSnapshot
@@ -86,6 +86,10 @@ const mount = async (
     getSnapshot: () => snapshot,
     agentCatalog,
     addAgent,
+    addAgentTelling: async (request: unknown) => {
+      const added = await addAgent(request)
+      return added ? { runtime: runtimeId(added) } : { error: 'HarnessDesk could not add it.' }
+    },
     acpRegistry,
   } as unknown as AppStore
   await act(async () => {
@@ -170,11 +174,7 @@ it('keeps a row\'s sentence as it was when it is added, so nothing under it move
 
 it('a template that cannot be added has no live button', async () => {
   await mount()
-  const buttons = [...document.body.querySelectorAll('button')].filter(
-    (node) => node.textContent?.includes('Add') && !node.textContent.includes('agent'),
-  )
-  const disabled = buttons.filter((node) => node.disabled)
-  expect(disabled.length).toBe(1)
+  expect(button('Install required')?.disabled).toBe(true)
 })
 
 it('sends the custom form as typed, arguments split by line', async () => {
@@ -308,6 +308,16 @@ it('keeps third-party entries behind Browse more and explains the group once', a
   await act(async () => button('Browse more…')!.click())
   expect(document.body.textContent).toContain('A local, extensible agent.')
   expect(document.body.textContent?.split('Third-party entries from the ACP registry. HarnessDesk has not reviewed them.')).toHaveLength(2)
+})
+
+it('shows detected registry installs before opening Browse more', async () => {
+  await mount(CATALOG, [{
+    id: 'detected-agent', name: 'Detected Agent', version: '1.0', run: 'binary', available: true, registered: false,
+    installed: { path: '/opt/bin/detected-agent', version: '1.0', channelLabel: 'Standalone' },
+  }])
+  const detected = [...container.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.includes('Detected Agent'))
+  expect(detected?.querySelector('button')?.textContent).toBe('Add')
+  expect(container.textContent).toContain('Found on this Mac')
 })
 
 it('finds an installed program by its former name and shows the shared executable once', async () => {
@@ -645,6 +655,8 @@ it('reports a confirmed sign-out and retains an anonymous sign-in', async () => 
   await mountList({ accountsByRuntime: { ...ROSTER.accountsByRuntime, beta: signedIn([{ anonymous: true }], []) } })
   expect(line('Gamma').textContent).toContain('Signed out')
   expect(line('Beta').textContent).toContain('Signed in')
+  await act(async () => line('Beta').click())
+  expect(container.querySelector('[data-slot="row-title-chip"]')?.textContent).toContain('Signed in')
 })
 
 it('an unanswered row that is not the default carries no control at all', async () => {
