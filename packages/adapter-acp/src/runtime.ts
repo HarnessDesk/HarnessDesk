@@ -49,6 +49,8 @@ import {
   type RuntimeResumeRelease,
   type CeilingLevel,
   NO_CAPABILITIES,
+  NoModelsAvailableError,
+  noModelsAvailableMessage,
   DESK_TOOL_CEILINGS,
   type InstallationCheck,
   type Session,
@@ -141,7 +143,7 @@ import {
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isNoModelsRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -492,6 +494,12 @@ const TITLE_RETRY_MS = 3_000
 const CANCEL_SETTLE_MS = 5_000
 /** How long a stop's close and reopen may take before the conversation is given up as a dead agent's. */
 const REOPEN_DEADLINE_MS = 15_000
+/**
+ * How long an agent's "no models" refusal stands before it is no longer claimed: an account can gain a model at any
+ * time, and a surface that refuses up front on the claim (the phone's Start) must not refuse forever on an old one.
+ * Past it the next open or model read asks the agent again.
+ */
+export const NO_MODELS_FRESH_MS = 60_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
 interface ReopenTrack {
@@ -1550,6 +1558,7 @@ export class AcpRuntime implements AgentRuntime {
         ? { attachments: toAttachmentSupport(this.#attachmentCapability, this.#config.id, effectiveVersion ?? '', this.#name) }
         : {}),
       provider: this.#provider,
+      ...(this.#noModelsAt !== null && Date.now() - this.#noModelsAt < NO_MODELS_FRESH_MS ? { modelsUnavailable: noModelsAvailableMessage(this.#name) } : {}),
       presentation: {
         name: this.#name,
         ...(this.#name !== this.#config.name ? { alias: this.#config.name === 'Cursor Agent' ? 'Cursor' : this.#config.name } : {}),
@@ -1723,6 +1732,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#draftDefaultRead.clear()
     this.#catalogKnown = false
     this.#catalogDefault = null
+    // A new process is asked again: its first open says whether the account has models now.
+    this.#noteNoModels(false)
     this.#commandsKnown = false
     this.#draftValues = {}
     // Read beside the start, never ahead of it; `providerAt` waits for it.
@@ -2029,6 +2040,8 @@ export class AcpRuntime implements AgentRuntime {
     // them gets to continue.
     this.#disposed = true
     for (const id of [...this.#titleRetries.keys()]) this.#dropTitleRetry(id)
+    if (this.#noModelsExpiry) clearTimeout(this.#noModelsExpiry)
+    this.#noModelsExpiry = null
     await this.#stopConnections()
     this.#forgetResumeOwners()
     this.#sessions.clear()
@@ -2464,6 +2477,7 @@ export class AcpRuntime implements AgentRuntime {
   #learnCatalog(result: AcpNewSessionResult, observesDefault = false): void {
     // A conversation opened, so the agent has said what it offers — nothing included.
     this.#catalogKnown = true
+    this.#noteNoModels(false)
     const configOptions = flatConfigOptions(result.configOptions)
     const modelOption = configOptions.find((option) => option.id === 'model' && option.type === 'select')
     const choices = modelOption?.options?.map((option) => ({
@@ -3978,6 +3992,15 @@ export class AcpRuntime implements AgentRuntime {
   #catalogKnown = false
   /** The model the agent chose for itself, before any draft pick moved it. */
   #catalogDefault: string | null = null
+  /**
+   * Whether the last conversation the agent was asked to open — a draft probe
+   * or a real one — was refused because it has no models to offer
+   * (`isNoModelsRefusal`), and when. Read out as `RuntimeInfo.modelsUnavailable`
+   * for `NO_MODELS_FRESH_MS`; cleared by the next open that succeeds and by a
+   * new process.
+   */
+  #noModelsAt: number | null = null
+  #noModelsExpiry: ReturnType<typeof setTimeout> | null = null
   /** Whether the catalogue has been handed out, which is what makes a later change news. */
   #catalogRead = false
   /** The commands the agent last declared — its skills, in ACP's vocabulary. */
@@ -4138,6 +4161,13 @@ export class AcpRuntime implements AgentRuntime {
         if (method === 'session/new' && error instanceof AcpError && error.code === -32601) {
           throw new AcpError(`${this.#name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
         }
+        // An empty or unready model catalogue is the account's state, said in product words with a code a
+        // surface can act on; the agent's own "Internal error" is read, never shown.
+        if (method === 'session/new' && isNoModelsRefusal(error)) {
+          this.#config.logger?.info?.('the agent has no models available', { agent: this.#config.id, error: describeAcp(error) })
+          this.#noteNoModels(true)
+          throw new NoModelsAvailableError(this.#name)
+        }
         throw error
       }
     }
@@ -4147,6 +4177,7 @@ export class AcpRuntime implements AgentRuntime {
     try {
       if (!canOpen()) throw new Error('The reopen was given up.')
       const result = await request(servers)
+      if (method === 'session/new') this.#noteNoModels(false)
       return claim(result)
     } catch (error) {
       // A retired open no longer owns capability or authentication observations,
@@ -4179,6 +4210,7 @@ export class AcpRuntime implements AgentRuntime {
       try {
         if (!canOpen()) throw new Error('The reopen was given up.')
         const result = await request([])
+        if (method === 'session/new') this.#noteNoModels(false)
         return claim(result, false)
       } catch (again) {
         if (!canOpen()) throw new Error('The reopen was given up.')
@@ -4207,6 +4239,25 @@ export class AcpRuntime implements AgentRuntime {
         await this.#stopWorker(connection)
       }
     }
+  }
+
+  /** Notes whether the agent has models to open a conversation on, telling the window when that changes. */
+  #noteNoModels(none: boolean): void {
+    if (this.#noModelsExpiry) clearTimeout(this.#noModelsExpiry)
+    this.#noModelsExpiry = null
+    const was = this.#noModelsAt !== null
+    this.#noModelsAt = none ? Date.now() : null
+    if (none) {
+      // The claim ages out on its own: the window hears when it stops, as it heard when it started.
+      this.#noModelsExpiry = setTimeout(() => {
+        this.#noModelsExpiry = null
+        this.#noModelsAt = null
+        for (const listener of this.#infoListeners) listener()
+      }, NO_MODELS_FRESH_MS)
+      this.#noModelsExpiry.unref?.()
+    }
+    if (was === none) return
+    for (const listener of this.#infoListeners) listener()
   }
 
   /** Record a session open when it can establish sign-in. */
@@ -6689,14 +6740,16 @@ class AcpSession implements AgentSession {
         this.#host.refusedForSignIn(error)
         const code = classifyAcpError(error)
         // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
+        const noModels = code === 'modelUnavailable' && isNoModelsRefusal(error)
         const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error)
+          : noModels ? noModelsAvailableMessage(this.#host.agentName)
           : code === 'modelUnavailable' ? 'This model is not available to your account.' : describeAcp(error)
         const resetsAt = statedLimitReset(error, code)
         const billing = isBillingRefusal(code, error)
         this.#failTurn(turn, message, code, {
           ...(resetsAt !== undefined && !billing ? { resetsAt } : {}),
           ...(billing ? { billing: true } : {}),
-          ...(code === 'modelUnavailable' ? { providerReason: modelRefusalDetails(error) } : {}),
+          ...(code === 'modelUnavailable' && !noModels ? { providerReason: modelRefusalDetails(error) } : {}),
         })
         if (control) throw error
       })

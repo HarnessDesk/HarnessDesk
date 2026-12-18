@@ -1992,7 +1992,11 @@ export class CodexRuntime implements AgentRuntime {
             ?.recordFileChanges(item.id, item.changes)
         }
         if (item.type === 'commandExecution') {
-          this.#sessions.get(notification.params.threadId)?.recordCommand(item.id, item.command)
+          const session = this.#sessions.get(notification.params.threadId)
+          session?.recordCommand(item.id, item.command)
+          // What Stop ends with the turn: a command it started that Codex still runs.
+          session?.noteCommandItem(item.id, notification.params.turnId, item.processId ?? null,
+            notification.method === 'item/started' && item.status === 'inProgress')
         }
         // How Codex links a spawned agent to its parent: the parent's own
         // spawn item names the new thread. Only a parent already placed here

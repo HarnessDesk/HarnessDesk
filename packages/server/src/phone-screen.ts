@@ -7,7 +7,7 @@ import {
   SCREEN_ERROR_CODES, SCREEN_LIMITS, type ComputerPermissions, type LeadDeviceRef, type PhoneTier, type ScreenApp, type ScreenAppsParams, type ScreenIcons, type ScreenIconsParams,
   type ScreenEndedReason, type ScreenErrorCode, type ScreenEvent, type ScreenInputParams, type ScreenKeyframeParams, type ScreenRect, type ScreenSize,
   type ScreenStartParams, type ScreenStarted, type ScreenState, type ScreenStateParams, type ScreenStatsParams, type ScreenStopParams,
-  type ScreenViewport, type ScreenViewportParams, type ScreenWindow, type ScreenWindowList, type ScreenWindowsParams,
+  type ScreenFitReason, type ScreenRegion, type ScreenViewport, type ScreenViewportParams, type ScreenViewportResult, type ScreenWindow, type ScreenWindowList, type ScreenWindowsParams,
 } from '@harnessdesk/protocol'
 import type { Logger } from './log.js'
 
@@ -93,6 +93,7 @@ const SENTENCES: Record<ScreenErrorCode, string> = {
   covered: 'Something else is in front of that on this computer.',
   inUse: 'Someone is using the mouse at this computer.',
   fileChoice: 'That app is waiting for a file to be chosen on this computer. Choose one there, or open another app.',
+  cannotRaise: 'That app would not come to the front on this computer. Switch to it there.',
 }
 const screenError = (code: ScreenErrorCode, message = SENTENCES[code]) => Object.assign(new Error(message), { wireCode: code })
 const isCode = (code: string): code is ScreenErrorCode => (SCREEN_ERROR_CODES as readonly string[]).includes(code)
@@ -103,6 +104,22 @@ const fromHelper = (error: unknown): Error =>
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const whole = (value: unknown, min: number, max: number): value is number => Number.isInteger(value) && (value as number) >= min && (value as number) <= max
 const text = (value: unknown, max: number): string | null => typeof value === 'string' ? value.slice(0, max) : null
+/** The helper's `ScreenRaise.securitySurfaces`: system prompts that ask for a password or approve a security change. */
+const SECURITY_SURFACES: ReadonlySet<string> = new Set([
+  'com.apple.SecurityAgent', 'com.apple.loginwindow', 'com.apple.CoreAuthUI', 'com.apple.LocalAuthentication.UIAgent',
+  'com.apple.UserNotificationCenter', 'com.apple.coreservices.uiagent',
+])
+const FIT_REASONS: readonly ScreenFitReason[] = ['minimumSize', 'fixedSize', 'fullScreen', 'refused']
+/** The helper's `fitReason`, beside a fit that did not take; anything else is no reason. */
+const fitReasonOf = (fitted: unknown, value: unknown): { fitReason: ScreenFitReason } | Record<string, never> =>
+  fitted === false && FIT_REASONS.includes(value as ScreenFitReason) ? { fitReason: value as ScreenFitReason } : {}
+/** A zoomed region normalised to the window (0–1), as the helper kept it on the window. */
+const regionOf = (value: unknown): ScreenRegion | null => {
+  const v = record(value)
+  const share = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1
+  return v && share(v.x) && share(v.y) && share(v.width) && share(v.height) && v.width > 0 && v.height > 0
+    ? { x: v.x, y: v.y, width: v.width, height: v.height } : null
+}
 const sizeOf = (value: unknown): ScreenSize | null => {
   const v = record(value)
   return v && whole(v.width, 1, 100_000) && whole(v.height, 1, 100_000) ? { width: v.width, height: v.height } : null
@@ -413,7 +430,10 @@ export class PhoneScreen {
       const v = record(value)
       if (!v || typeof v.bundleId !== 'string' || !/^[A-Za-z0-9.-]{1,255}$/.test(v.bundleId) || typeof v.running !== 'boolean') return []
       if (computerNeverAllowed(v.bundleId) !== null) return []
-      return [{ bundleId: v.bundleId, name: text(v.name, 200) ?? v.bundleId, running: v.running }]
+      const dock = Number.isInteger(v.dock) && (v.dock as number) >= 0 && (v.dock as number) < 1000 ? { dock: v.dock as number } : {}
+      const lastUsed = typeof v.lastUsed === 'number' && Number.isFinite(v.lastUsed) && v.lastUsed > 0 && v.lastUsed <= 8.64e15
+        ? { lastUsed: Math.round(v.lastUsed) } : {}
+      return [{ bundleId: v.bundleId, name: text(v.name, 200) ?? v.bundleId, running: v.running, ...dock, ...lastUsed }]
     })
     for (const app of apps) if (app.running) this.#rememberApp(app.bundleId, app.name)
     // Running apps first, each group in the helper's order.
@@ -484,16 +504,48 @@ export class PhoneScreen {
     try { return await starting } finally { if (this.#starting === starting) this.#starting = null }
   }
 
-  async viewport(params: ScreenViewportParams): Promise<{ size: ScreenSize; pixels: ScreenSize }> {
+  async viewport(params: ScreenViewportParams): Promise<ScreenViewportResult> {
     const live = this.#session(params.device, params.stream)
     let reply
-    try { reply = await live.helper.request('viewport', { viewport: params.viewport }) } catch (error) { throw fromHelper(error) }
+    try {
+      reply = await live.helper.request('viewport', { viewport: params.viewport, ...(params.region ? { region: params.region } : {}), ...(params.raise ? { raise: true } : {}) })
+    } catch (error) { throw this.#coveredBy(error) ?? this.#raiseRefused(live, error) ?? fromHelper(error) }
     const size = sizeOf(reply.size), pixels = sizeOf(reply.pixels)
     if (!size || !pixels) throw screenError('failed')
     await this.#fits.idle()
     live.size = size
     live.pixels = pixels
-    return { size, pixels }
+    const region = regionOf(reply.region)
+    return {
+      size, pixels,
+      ...(typeof reply.fitted === 'boolean' ? { fitted: reply.fitted, ...fitReasonOf(reply.fitted, reply.fitReason) } : {}),
+      ...(region ? { region } : {}),
+    }
+  }
+
+  /**
+   * A refusal because of what is in front, in the host's words, when the helper named the app: a security prompt and
+   * an app the phone may not use are described, never named; another app is named only when the phone can already
+   * see it. Else null.
+   */
+  #coveredBy(error: unknown): Error | null {
+    if (!(error instanceof ScreenHelperError) || error.code !== 'covered' || !error.message.startsWith('coveredApp:')) return null
+    const bundle = error.message.slice('coveredApp:'.length)
+    if (SECURITY_SURFACES.has(bundle)) return screenError('covered', 'A password or security prompt is open on this computer. Answer it there first.')
+    if (computerNeverAllowed(bundle) !== null) return screenError('covered', 'Blocked by an app this phone cannot show. Switch apps or move it on the Mac.')
+    const name = bundle === 'com.apple.dock' ? 'Dock' : bundle === 'com.apple.screencaptureui' ? 'Screenshot' : this.#visibleApps.get(bundle)
+    return name ? screenError('covered', `Blocked by ${name}. Switch apps or move it on the Mac.`) : null
+  }
+
+  /** A raise macOS refused, in the host's words, naming what stayed in front when the helper said; else null. */
+  #raiseRefused(live: { readonly window: { readonly app: string } }, error: unknown): Error | null {
+    if (!(error instanceof ScreenHelperError) || error.code !== 'cannotRaise') return null
+    const bundle = error.message.startsWith('cannotRaise:') ? error.message.slice('cannotRaise:'.length) : ''
+    const over = bundle ? this.#visibleApps.get(bundle) ?? (bundle === 'com.apple.dock' ? 'Dock' : undefined) : undefined
+    const app = live.window.app || 'That app'
+    return screenError('cannotRaise', over
+      ? `${app} would not come in front of ${over} on this computer. Switch to it there.`
+      : `${app} would not come to the front on this computer. Switch to it there.`)
   }
 
   async input(params: ScreenInputParams): Promise<Record<string, never>> {
@@ -509,12 +561,7 @@ export class PhoneScreen {
       // A refusal lets go of whatever the call held, in the helper.
       if (error instanceof ScreenHelperError && live.helper.running) live.held = null
       else live.held = heldAfter(live.held, params.events)
-      if (error instanceof ScreenHelperError && error.code === 'covered' && error.message.startsWith('coveredApp:')) {
-        const bundle = error.message.slice('coveredApp:'.length)
-        const name = bundle === 'com.apple.dock' ? 'Dock' : bundle === 'com.apple.screencaptureui' ? 'Screenshot' : this.#visibleApps.get(bundle)
-        if (name) throw screenError('covered', `Blocked by ${name}. Switch apps or move it on the Mac.`)
-      }
-      throw fromHelper(error)
+      throw this.#coveredBy(error) ?? this.#raiseRefused(live, error) ?? fromHelper(error)
     }
     live.held = heldAfter(live.held, params.events)
     return {}
@@ -698,7 +745,7 @@ export class PhoneScreen {
     this.#startTimer()
     this.options.logger.info('phone screen started', { device: phone.id })
     this.#changed()
-    return { stream: live.stream, window, size, pixels, fitted: reply.fitted }
+    return { stream: live.stream, window, size, pixels, fitted: reply.fitted, ...fitReasonOf(reply.fitted, reply.fitReason) }
   }
 
   /** A start that did not become a session: the helper puts back what it fitted, the lease goes back. */
@@ -762,8 +809,18 @@ export class PhoneScreen {
         live.window = window
         live.size = size
         live.pixels = pixels
-        this.#link?.publish({ kind: 'resized', device: live.device, stream: live.stream, size, pixels, window })
+        const region = regionOf(event.region)
+        this.#link?.publish({ kind: 'resized', device: live.device, stream: live.stream, size, pixels, window, ...(region ? { region } : {}) })
         if (titled) this.#changed()
+        return
+      }
+      case 'title': {
+        // Only the shown window's own, and only a title: at most a line of text, as the window list carries it.
+        const title = text(event.title, 300)
+        if (title === null || event.window !== live.window.id || title === live.window.title) return
+        live.window = { ...live.window, title }
+        this.#link?.publish({ kind: 'title', device: live.device, stream: live.stream, window: live.window.id, title })
+        this.#changed()
         return
       }
       case 'focus': {

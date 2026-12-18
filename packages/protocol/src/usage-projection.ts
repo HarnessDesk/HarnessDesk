@@ -160,3 +160,37 @@ export const todaySpendSaid = (provenance: SpendProvenance | undefined, whose: '
       return `${counted} priced at public API rates. An estimate, not a bill.`
   }
 }
+
+/**
+ * What a range's spend counts, said beside it: on the phone's Usage, "Spend · last 7 days" read as money paid on a
+ * subscription account when it was the API-price value of what ran (iOS hands-on 12-17). The same words as
+ * `todaySpendSaid`, for a range of days, and a plan's own fee named as the bill where the figure is a price.
+ */
+export const periodSpendSaid = (provenance: SpendProvenance | undefined, days: number): string => {
+  const counted = `Everything every agent ran on this Mac in the last ${days} days, in HarnessDesk or not,`
+  switch (provenance) {
+    case 'vendorMetered':
+      return `${counted} at the cost each agent recorded.`
+    case 'mixed':
+      return `${counted} at the cost each agent recorded where it did and public API rates for the rest. Not all of it is a bill.`
+    default:
+      return `${counted} priced at public API rates. An estimate, not a bill: a subscription is billed its plan's fee.`
+  }
+}
+
+/**
+ * The name of a spend figure by how it was priced, as the desktop's Spend view heads it and the phone may head its
+ * own: "List-price estimate", never a bare "Spend" that reads as a bill.
+ */
+export const spendBasisLabel = (provenance: SpendProvenance | undefined): string => {
+  switch (provenance) {
+    case 'vendorMetered':
+      return 'Vendor-reported cost'
+    case 'listPrice':
+      return 'List-price estimate'
+    case 'mixed':
+      return 'Metered and estimated cost'
+    default:
+      return 'Usage cost'
+  }
+}

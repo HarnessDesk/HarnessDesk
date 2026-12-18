@@ -587,10 +587,15 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
    * only way to deliver a correction was to type filler beside it.
    */
   const { currentPlan, pendingPlanNote } = usePendingPlan(key, session, planEdits)
+  // An agent whose account has no model to start on refuses every new
+  // conversation; the draft says so and keeps its words rather than send
+  // them into a refusal. The sentence is the runtime's own, naming it.
+  const noModels = !session && !awaitingConversation ? runtime.modelsUnavailable : undefined
   const canSend =
     canType &&
     (Boolean(session) || ready) &&
     !awaitingConversation &&
+    !noModels &&
     // A draft whose first message is still making its conversation holds the
     // next one: sent now, it would make a second conversation beside it.
     !draftStarting &&
@@ -1184,7 +1189,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const readinessTitle = draftReadiness === 'broken' && health?.state === 'unavailable'
     ? [health.message, health.remediation].filter(Boolean).join(' ')
     : draftReadiness === 'starting' ? 'Waiting for the runtime to start' : undefined
-  const sendTitle = readinessTitle ?? (awaitingConversation
+  const sendTitle = readinessTitle ?? noModels ?? (awaitingConversation
     ? switchingAgent ? 'Waiting for the agent switch to finish' : 'Waiting for the conversation to open'
     : !canSend
       ? undefined
@@ -1217,6 +1222,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         {session && key && <MergeBackNotice key={key} sessionKey={key} />}
         {session && key && <SubagentStrip />}
         {!key && <PromptLinkMarker text={text} />}
+        {noModels && <ComposerNotice message={{
+          id: 'composer-no-models',
+          tone: 'warning',
+          title: noModels,
+          action: { label: 'Open Settings', onSelect: () => store.askSettings('runtimes', String(runtime.id)) },
+        }} />}
         {sendRefusal && sendRefusal.key === key && <ComposerNotice message={{
           id: 'composer-send-refused',
           tone: 'warning',

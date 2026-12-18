@@ -1,17 +1,10 @@
-import type { LedgerReport, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
+import { spendBasisLabel, type LedgerReport, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { countingProgress, ledgerCountedSoFar, ledgerStillReading, type ChartMetric } from '../../lib/ledger'
 import { formatMoney } from '../../lib/usage'
 import { formatTokens } from '../../lib/context-usage'
 import { DashboardStats, PageOptions, Section } from '../../design'
 import { PIVOTS, RANGES, Ranked, Spend, type Pivot, type TintOf } from './shared'
-
-const COST_LABEL: Record<LedgerReport['provenance'], string> = {
-  vendorMetered: 'Vendor-reported cost',
-  listPrice: 'List-price estimate',
-  mixed: 'Metered and estimated cost',
-  unknown: 'Usage cost',
-}
 
 export const SpendView = ({
   ledger,
@@ -72,7 +65,7 @@ export const SpendView = ({
       aggregate
       onRangeChange={onRangeChange}
       detailFacts={<DashboardStats facts={[
-        { id: 'cost', label: COST_LABEL[ledger?.provenance ?? 'unknown'] ?? 'Usage cost', value: ledger?.totalCost == null ? '—' : formatMoney(ledger.totalCost, ledger.currency),
+        { id: 'cost', label: spendBasisLabel(ledger?.provenance), value: ledger?.totalCost == null ? '—' : formatMoney(ledger.totalCost, ledger.currency),
           ...(ledger?.totalCost == null ? {} : { qualifier: soFar }),
           caption: progress ?? (ledger && (ledger.totalCost === null ? 'No known cost' : coverage?.unpriced || usageCaption ? 'Known subtotal' : ledger.currency)) },
         { id: 'priced', label: ledger?.provenance === 'vendorMetered' ? 'Requests with reported cost' : 'Requests with known cost',

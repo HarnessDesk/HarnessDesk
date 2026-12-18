@@ -139,7 +139,18 @@ public enum ScreenCoverVerdict: Equatable {
 }
 
 /// What to do about a point before anything starts there.
-public enum ScreenCoverStep: Equatable { case post, raise, refuse }
+public enum ScreenCoverStep: Equatable {
+    /// Post the event.
+    case post
+    /// Post it only after the refusal of a raise is read again, and not if it refuses now. A press on an app that is not
+    /// the front one brings it forward by itself, with all its windows, over whatever is in front by then; once a burst
+    /// has raised (it raises once) a prompt or a password manager can have come up since, and the press would cover it.
+    case checkThenPost
+    /// Raise the streamed app, then look at the point again.
+    case raise
+    /// Post nothing: the point is covered.
+    case refuse
+}
 
 public enum ScreenCover {
     /// Who a click at `point` would reach: the first window on screen that holds it. `lookThrough` names, by
@@ -158,16 +169,180 @@ public enum ScreenCover {
 
     /// From what is in front at the point, to what the desk does. Nothing overrides a refusal: what the window
     /// list says is covered is not clicked, whatever anything else (Accessibility's hit test, say) would answer.
-    /// A press raises the streamed app once when another app's ordinary window is over the point, or when the app
-    /// is not the front one (so the click presses the control, not only brings the app forward). A hover or a
-    /// scroll never raises anything: it goes ahead where the app is in front at the point, and is refused where
-    /// it is not, so moving the pointer never takes the focus from what the person at the desk is doing.
+    /// A press or a scroll raises the streamed app once when another app's ordinary window is over the point (the
+    /// phone pointed at the app it shows, and a refusal there read as the phone not working: iOS hands-on 12-17); a
+    /// press also raises it when the app is not the front one, so the click presses the control, not only brings
+    /// the app forward. A hover never raises anything: it goes ahead where the app is in front at the point, and is
+    /// refused where it is not, so moving the pointer never takes the focus from what the person at the desk is
+    /// doing. Who may be raised over is `ScreenRaise.mayRaise`'s to say. The raise is once a burst, and a press that
+    /// finds the app still not the front one after it is not raised for again: it brings the app forward itself, so it
+    /// is posted only after the refusal of a raise is read again (`checkThenPost`).
     public static func step(_ verdict: ScreenCoverVerdict, front: Bool, start: PointerStart, raised: Bool) -> ScreenCoverStep {
         switch verdict {
         case .coveredBySystem: return .refuse
-        case .coveredByApp: return start == .press && !raised ? .raise : .refuse
-        case .clear: return start == .press && !front && !raised ? .raise : .post
+        case .coveredByApp: return start != .hover && !raised ? .raise : .refuse
+        case .clear:
+            guard start == .press, !front else { return .post }
+            return raised ? .checkThenPost : .raise
         }
+    }
+}
+
+/// What the host log gets for each refusal of a raise that was for an owner with no bundle id
+/// (`ScreenRaise.unnamedRefusalLine`), so that a refusal that was not for a password manager can be seen. The steps
+/// of one raise read the refusal one after the other, and each read of a refusal is the same line: a line is not
+/// written again for the same owner and window within `repeatAfter` seconds of its being written.
+public struct UnnamedRefusalLog {
+    public static let repeatAfter = 2.0
+    private var last: (line: String, at: Double)?
+    public init() {}
+    /// The line to write for this refusal, or nil when the same one has just been written. A clock that went back
+    /// writes it.
+    public mutating func line(owner: Int32, covering: [ScreenLayerWindow], now: Double) -> String? {
+        let line = ScreenRaise.unnamedRefusalLine(owner: owner, covering: covering)
+        if let last, last.line == line, now >= last.at, now - last.at < Self.repeatAfter { return nil }
+        last = (line, now)
+        return line
+    }
+}
+
+/// What a raise came to (`ScreenRaise.bringForward`).
+public enum ScreenRaiseOutcome: Equatable {
+    /// The window is in front, by the first ask or because it already was.
+    case reached
+    /// The first ask was ignored and opening the app again through Launch Services brought the window in front.
+    case reachedByReopening
+    /// Everything asked was ignored, or the app could not be opened again: the window is not in front.
+    case ignored
+    /// Something that must not be covered, or taken the front from, was found before a step that asks for the front,
+    /// and that step was not taken.
+    case refused
+}
+
+/// Bringing the streamed window in front of another app's: who it may go over, and whether it got there.
+public enum ScreenRaise {
+    /// Never raised over, whatever is asked: the surfaces that ask for a password or approve a security change.
+    public static let securitySurfaces: Set<String> = [
+        "com.apple.SecurityAgent", "com.apple.loginwindow", "com.apple.CoreAuthUI", "com.apple.LocalAuthentication.UIAgent",
+        "com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent",
+    ]
+    /// Whether a raise may go over the app in front at a point. Never over the desk app's own window (the person may
+    /// be using it), a password manager or a security control (`neverAllowed`, the same list that keeps them off the
+    /// phone), a system security surface, or an owner it cannot name.
+    public static func mayRaise(over bundleId: String?, ownedByDesk: Bool, neverAllowed: (String) -> Bool) -> Bool {
+        guard !ownedByDesk, let bundleId, !bundleId.isEmpty else { return false }
+        return !securitySurfaces.contains(bundleId) && !neverAllowed(bundleId)
+    }
+    /// The process a raise of `pid`'s window must not go over, or nil when it may go ahead: the owner of a window over
+    /// it that the raise would cover (`over`, the frontmost first, from `overlapping`; `mayCover`, which is
+    /// `mayRaise`), else the front app, which the raise takes the front from even where the two do not overlap
+    /// (`mayTakeFront`: a key typed while a password prompt is in front must not pull the streamed app over it, while
+    /// the desk app left in front covers nothing). `pid` is nil for an app that is not running yet, whose windows do
+    /// not exist to be over anything.
+    public static func refusedBy(pid: Int32?, over: [Int32], front: Int32?, mayCover: (Int32) -> Bool, mayTakeFront: (Int32) -> Bool) -> Int32? {
+        for other in over where other != pid && !mayCover(other) { return other }
+        if let front, front != pid, !mayTakeFront(front) { return front }
+        return nil
+    }
+    /// The windows over the target's, the frontmost first, in an on-screen list read front to back; empty when the
+    /// target is not on the list. Every window counts, of every layer (a password manager's quick-access panel and a
+    /// security prompt float above the ordinary windows, and an app's window can sit between the target and a
+    /// password manager's), as long as it can be seen (`alpha` above zero), is another app's, and shares some of the
+    /// target's area; a window that only shares an edge does not. A window the desk app floats (`desk`: the indicator
+    /// strip, a menu) is not counted: a raise of an ordinary window cannot go over it whatever is asked, so it is no
+    /// reason to refuse every raise. The desk app's ordinary windows are counted.
+    public static func coveringWindows(window: UInt32, pid: Int32, windows: [ScreenLayerWindow], desk: Set<Int32> = []) -> [ScreenLayerWindow] {
+        guard let own = windows.first(where: { $0.id == window }) else { return [] }
+        var covering: [ScreenLayerWindow] = []
+        for other in windows {
+            if other.id == window { break }
+            guard other.alpha > 0, other.pid != pid, other.frame.intersectionArea(own.frame) > 0 else { continue }
+            if other.layer != 0, desk.contains(other.pid) { continue }
+            covering.append(other)
+        }
+        return covering
+    }
+    /// The processes that own `windows`, in the order of the first window of each, and each once.
+    public static func owners(of windows: [ScreenLayerWindow]) -> [Int32] {
+        var owners: [Int32] = []
+        for window in windows where !owners.contains(window.pid) { owners.append(window.pid) }
+        return owners
+    }
+    /// The processes that own a window over the target's, the frontmost first and each once (`coveringWindows`).
+    public static func overlapping(window: UInt32, pid: Int32, windows: [ScreenLayerWindow], desk: Set<Int32> = []) -> [Int32] {
+        owners(of: coveringWindows(window: window, pid: pid, windows: windows, desk: desk))
+    }
+    /// The line the host log gets when a raise is refused for `owner`, a process the raise cannot name (it has no
+    /// bundle id, so `mayRaise` refuses to go over it): its pid, and the layer and size of the frontmost of its windows
+    /// over the target (`covering`, from `coveringWindows`), or that it is the front app when it has none there. It is
+    /// there to tell a refusal that was for a helper process's window (the menu bar's, say) from
+    /// one for a password manager, and so holds numbers and fixed words only: no app name, no title.
+    public static func unnamedRefusalLine(owner: Int32, covering: [ScreenLayerWindow]) -> String {
+        let head = "raise: refused for pid \(owner), which has no bundle id: "
+        guard let window = covering.first(where: { $0.pid == owner }) else { return head + "it is the front app" }
+        return head + "its window over the app is on layer \(window.layer), \(points(window.frame.width))×\(points(window.frame.height))"
+    }
+    /// A size in whole points; one that is not a plausible number is a question mark, never a trap.
+    private static func points(_ value: Double) -> String {
+        guard value.isFinite, abs(value) < 1_000_000 else { return "?" }
+        return String(Int(value.rounded()))
+    }
+    /// The process an open of an app must not go ahead for, or nil when it may. An open does not bring the app in
+    /// front (`activates` is off), so what it is refused for is what the raise after it would be: the front app, which
+    /// that raise takes the front from, and, for an app that is already running (`app`, with the ids of its windows),
+    /// the owners of the windows over any of its own. An app that is not running yet has no window to read, and its
+    /// raise is read afresh once it has one.
+    public static func refusedBeforeOpening(app: Int32?, windows own: [UInt32], over windows: [ScreenLayerWindow], desk: Set<Int32>, front: Int32?,
+                                            mayCover: (Int32) -> Bool, mayTakeFront: (Int32) -> Bool) -> Int32? {
+        var over: [Int32] = []
+        if let app {
+            for window in own {
+                for owner in overlapping(window: window, pid: app, windows: windows, desk: desk) where !over.contains(owner) { over.append(owner) }
+            }
+        }
+        return refusedBy(pid: app, over: over, front: front, mayCover: mayCover, mayTakeFront: mayTakeFront)
+    }
+    /// Whether `window` is in front of every other app's ordinary window over its own frame, in an on-screen list
+    /// read front to back. Its own app's windows above it do not count (a sheet, a palette); a window not in the
+    /// list is not in front.
+    public static func inFront(window: UInt32, pid: Int32, windows: [ScreenLayerWindow]) -> Bool {
+        guard let own = windows.first(where: { $0.id == window }) else { return false }
+        for other in windows {
+            if other.id == window { return true }
+            guard other.layer == 0, other.alpha > 0, other.pid != pid else { continue }
+            if other.frame.intersectionArea(own.frame) > 0 { return false }
+        }
+        return false
+    }
+    /// The process whose ordinary window is over the target, the frontmost first; nil when none is (or the window is
+    /// not on screen). What a refused raise names.
+    public static func over(window: UInt32, pid: Int32, windows: [ScreenLayerWindow]) -> Int32? {
+        guard let own = windows.first(where: { $0.id == window }) else { return nil }
+        for other in windows {
+            if other.id == window { return nil }
+            if other.layer == 0, other.alpha > 0, other.pid != pid, other.frame.intersectionArea(own.frame) > 0 { return other.pid }
+        }
+        return nil
+    }
+    /// Brings a window in front by the steps that ask for it, and reads `refused` (fresh, every time) before each one,
+    /// so that a prompt which came up while an earlier step settled stops the raise instead of being covered by the
+    /// next one. `ask` is the plain request (macOS may ignore it, since 14 under cooperative activation), `settle`
+    /// waits for `there` to hold for up to the number of ticks it is given, and `reopen` opens the app again with
+    /// activation, which macOS honours from any process (false when there is no app to open). A step that is not taken
+    /// is not asked for later either.
+    @MainActor public static func bringForward(there: () -> Bool, refused: () -> Bool, ask: () -> Void,
+                                                settle: (_ tries: Int) async -> Void, reopen: () async -> Bool) async -> ScreenRaiseOutcome {
+        if there() { return .reached }
+        if refused() { return .refused }
+        ask()
+        await settle(15)
+        if there() { return .reached }
+        if refused() { return .refused }
+        guard await reopen() else { return .ignored }
+        if refused() { return .refused }
+        ask()
+        await settle(30)
+        return there() ? .reachedByReopening : .ignored
     }
 }
 

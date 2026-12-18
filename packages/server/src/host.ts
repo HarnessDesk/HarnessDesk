@@ -17436,10 +17436,12 @@ export class Host {
       if (requiresLogin || (this.#signInRequired.get(id) !== false && this.#usageService.cached(id)?.error?.needsSignIn)) return 'Sign in on the computer.'
       const health = this.#runtimes.get(id)?.health()
       if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
-      return undefined
+      return modelsUnavailable(id)
     }
+    const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
     return this.#phoneWork ??= new PhoneWork({
       agentProblem,
+      modelsUnavailable,
       checkAccount: async runtime => {
         const target = this.#runtimes.get(runtime)
         if (!target?.info.capabilities.account || !target.getAccountForPolling) return

@@ -48,7 +48,9 @@ minute picks up where it was; after a minute away the desk ends the session.
 
 While a phone holds the session the desk's pointer is the phone's: a tap moves
 the real pointer to the point and clicks there, as a mouse would, so every app
-answers it. The pointer shows in the picture. Touch is direct by default — a
+answers it. The desk's own pointer is never in the picture: in direct touch the
+finger is the pointer, and in trackpad mode the phone draws its pointer itself,
+at once, where the desk's real one is going. Touch is direct by default — a
 finger acts where it lands — and **Trackpad**, on the keys row, turns the glass
 into a trackpad for small targets.
 
@@ -84,7 +86,8 @@ pointer, ahead of the pointer the picture carries:
 
 When the desk does not take an input, the phone says so in one line over the
 keys row for three seconds, and the session goes on: **Something else is in
-front of that on the computer.** (`covered`), **Someone is using the
+front of that on the computer.** (`covered`), **That app would not come to
+the front on this computer. Switch to it there.** (`cannotRaise`), **Someone is using the
 computer.** (`inUse`: the person there moved the mouse), **The computer is locked.**,
 **That window has closed.**, **The computer didn't answer. It may be out of
 reach.** A tap, a press, a key or text the desk has not answered within a
@@ -187,8 +190,15 @@ screen/stop ──────────────────────�
 ```
 
 0. **Open** (only for an `open` target). A link opens in the app named, or in
-   the desk's default browser; an app alone is launched or brought forward. The
-   helper waits up to ten seconds for the app's first normal window and then
+   the desk's default browser; an app alone is launched, or reopened if it is
+   running. The open itself never brings the app in front (`activates` is off),
+   so an app started from the phone cannot come up over a password manager or a
+   security prompt before anything has said no. The helper reads what a raise
+   of the app would be refused for (the rule in step 6) before it launches
+   anything, and the open goes ahead either way; the window is raised
+   afterwards, in step 2, only where that refusal allows. An app that raises
+   itself as it starts is not something the helper can stop. The helper waits
+   up to ten seconds for the app's first normal window and then
    carries on with that window as if the phone had picked it. An app whose
    only window is its Open panel (TextEdit with no document open) is asked for
    an empty document instead: the helper presses the app's plain New command
@@ -205,7 +215,18 @@ screen/stop ──────────────────────�
    before the session's first fit, and the frame asked for), and the window does
    not move until the host has written it to `<home>/phone-screen/fits.json` and
    said so (`recorded`). A window the host could not record is not fitted: it
-   streams as it is, and the start answers `fitted: false`. A helper whose host
+   streams as it is, and the start answers `fitted: false`. Beside `fitted:
+   false` comes `fitReason`: `minimumSize` when the app stayed larger than asked
+   (it will not go as small as the pane, and asking again cannot help) —
+   the window is then given the pane's aspect at the side it would not go
+   below, capped by the display's visible frame, so the picture fills the pane
+   and is only scaled down rather than a short strip (Chrome's 500-point
+   minimum width on a 390 × 700 pane is 500 × 897, not 500 × 439);
+   `fixedSize` when the window cannot be resized at all and has not the pane's
+   shape (a fixed-size window within 8 % of the pane's aspect, a calculator on
+   a phone held upright, answers `fitted: true` and is not moved); `fullScreen`;
+   or `refused` for anything else. A phone offers to retry the fit only for
+   `refused`. A helper whose host
    goes away restores its windows itself before exiting, and a host restores
    what a crashed helper left, then and on its next start.
 
@@ -221,18 +242,36 @@ screen/stop ──────────────────────�
    While the helper waits for a record, the commands behind it wait too: input,
    `viewport`, and the stream following a window. Each wait lasts at most five
    seconds; a nudged window waits twice.
-2. **Raise.** The app is activated and the window raised and made key, so it is
-   painting and receives input. (A covered window can stop painting.)
+2. **Raise.** Unless the rule in step 6 refuses it, the app is activated and the
+   window raised and made key, so it is painting and receives input. (A covered
+   window can stop painting.) The helper reads the window list back rather than
+   trusting the request: since macOS 14 cooperative activation lets the system
+   ignore a background process's `activate` and the Accessibility frontmost
+   flag without a word. When the window is not in front after 300 ms, the app
+   is opened again through Launch Services with `activates` (honoured from any
+   process, whatever is in front; an app with a window open gets a reopen,
+   which opens nothing new), the window is raised again and read again for up
+   to 600 ms. The refusal is read afresh before each step that asks for the
+   front (the first request, the reopen, and the request after it), not once at
+   the start, because a password prompt can come up during the waits: a step it
+   refuses is not taken, nor the ones after it, and the next press or key says
+   `covered`. A start whose window still is not in front streams anyway; input
+   decides what happens next (step 6).
 3. **Capture.** ScreenCaptureKit on the window's display, including every
    on-screen window owned by the app's process, cropped to the window's frame.
    The app's own menus, pop-ups and sheets therefore show; other apps' windows
    never do. ScreenCaptureKit names an app by its bundle, so the windows of
    another running copy of the same app (a second browser profile, a second
    instance) are excepted by name, at the start and, on the session's watch,
-   as they open. The pointer is in the picture: it is the phone's while the
-   session lasts, and the person sees where it is and what shape the app gives
-   it. Output size is the window's pixels, never larger than the phone pane's
-   pixels.
+   as they open. The desk's pointer is not in the picture (the phone draws its
+   own in trackpad mode, a video frame sooner than the desk's would arrive).
+   Output size is the window's pixels, never larger than the phone pane's
+   pixels. A phone that zoomed names the part it shows (`screen/viewport`'s
+   `region`, a share of the window from 0 to 1 from its top-left corner, the
+   same space as input points, each side at least 0.01): the capture is cropped to that part and taken
+   at up to the display's own pixels, so a zoomed picture is sharp rather than
+   an enlargement of the pane-sized whole. Input stays in the whole window's
+   terms either way, and a window followed to is shown whole.
 4. **Encode.** VideoToolbox H.264, real time, no reordering, a keyframe on
    demand and at least every ten seconds. Parameter sets travel in front of
    every keyframe.
@@ -270,13 +309,45 @@ screen/stop ──────────────────────�
    - The streamed app's own window there (the window, a menu, a pop-up, a
      sheet) is clear.
    - Another app's ordinary window there: a **press** (a click, a button going
-     down) raises the streamed app once (activated, its window raised, up to
-     300 ms) and reads again; a press on an app that is not the front app
-     raises it the same way first, so the click presses the control instead of
-     only bringing the app forward. A **hover or a scroll never raises
-     anything**, so moving the pointer never takes the focus at the desk: it
-     goes ahead where the app is in front at the point and is refused where it
-     is not.
+     down) or a **scroll** raises the streamed app (step 2, read back, with the
+     Launch Services path when the plain request is ignored) and reads again,
+     once per `input` call. A press on an app that is not the front app raises
+     it the same way first, so the click presses the control instead of only
+     bringing the app forward. The raise is once per call, and a later press in
+     the same call that finds the app still not in front is not raised for
+     again, but posting it would bring the app forward all the same, over
+     whatever came up since: the refusal below is read again before that press
+     is posted, and it is refused with `covered` where a raise would be. A raise
+     that did not bring the window in front refuses the call with `cannotRaise`.
+     A phone can also ask for it outright:
+     `screen/viewport` with `raise: true` raises the window and reads it back
+     the same way before it answers, and refuses with `cannotRaise`, naming the
+     app in front when the desk can, when macOS keeps it behind (the phone's
+     "Bring to front" button, the fallback to the raise input makes on its
+     own). Nothing is raised over the desk app's
+     own window, a never-allowed app (a password manager, Keychain Access,
+     System Settings) or a system security prompt, and the front is never
+     taken from a never-allowed app or a security prompt even where it does
+     not overlap the window (the desk app left in front beside it may lose the
+     front): the press, the keys and `raise: true` are refused with `covered`
+     (`coveredApp:<bundle id>`), and nothing moves. The best-effort raises at
+     a start and on a follow skip it the same way. Every window over the
+     streamed one counts, of every layer and not only the topmost: another app's
+     window over a password manager's over the streamed window refuses the
+     raise, and so does a password manager's floating panel or a security
+     prompt, which sit on layers above the ordinary windows. A window counts
+     when it can be seen (not transparent), is another app's, and shares some of
+     the streamed window's area; one behind it or beside it does not. The desk
+     app's own floating windows (its indicator, its menus) are not counted,
+     since a raise of an ordinary window cannot go over them whatever is asked;
+     its ordinary windows are. A window whose owner cannot be named (it has no
+     bundle id) is treated as one that may not be covered, and each refusal for
+     one is written once to the host log, by the owner's pid and the layer and
+     size of its window alone, so that a refusal for a helper process's window
+     can be told from one for a password manager.
+     A **hover never raises anything**, so moving the pointer never takes the
+     focus at the desk: it goes ahead where the app is in front at the point
+     and is refused where it is not.
    - Anything else in front — a system alert, a notification, the Dock, any
      app's floating window, the desk app's own menu, popover or always-on-top
      window — or nothing of the streamed app at the point at all, refuses the
@@ -313,8 +384,9 @@ screen/stop ──────────────────────�
    the desk owns — Esc to stop, the app switcher, Spotlight — is never the
    phone's to press: Esc from the phone's keys row reaches the app, and Esc at
    the desk's keyboard still ends the session. Before a key or text event the
-   helper confirms the app is the front app and raises it if not; one that
-   cannot be brought forward refuses with `covered`.
+   helper confirms the app is the front app and raises it if not, once per
+   call; one that cannot be brought forward refuses with `cannotRaise`, and one
+   the rule above forbids (a password prompt in front) with `covered`.
 
    A held button is let go where it is on `stop`, on Esc at the desk, on a
    refusal, on the end of input, on a signal, and when the helper's parent
@@ -485,7 +557,7 @@ everything but `screen/state` and `screen/settings/update`.
 | `screen/apps` | `screen` | `{}` | `{apps: ScreenApp[]}` |
 | `screen/icons` | `screen` | `{bundleIds: string[]}`, 1 to 64 | `{icons: Record<bundleId, base64 PNG 64×64>}` |
 | `screen/start` | `screen` | `{window: number, viewport: ScreenViewport, takeOver?: boolean}` or `{open: ScreenOpen, viewport, takeOver?}` — exactly one of `window` and `open` | `ScreenStarted` |
-| `screen/viewport` | `screen` | `{stream: number, viewport: ScreenViewport}` | `{size, pixels}` |
+| `screen/viewport` | `screen` | `{stream: number, viewport: ScreenViewport, region?: ScreenRegion, raise?: true}` | `ScreenViewportResult` |
 | `screen/input` | `screen` | `{stream: number, events: ScreenInput[]}` | `{}` |
 | `screen/keyframe` | `screen` | `{stream: number}` | `{}` |
 | `screen/stats` | `screen` | `{stream: number, seq: number, decodeMs?: number}` | `{}` |
@@ -504,13 +576,20 @@ type ScreenState = {
 }
 type ScreenWindow = { id: number; app: string; bundleId: string; title: string;
   size: { width: number; height: number }; frontmost: boolean; fullScreen: boolean }
-type ScreenApp = { bundleId: string; name: string; running: boolean }
+type ScreenApp = { bundleId: string; name: string; running: boolean
+  dock?: number        // its place in the Mac's Dock, 0 at the left; absent when not kept there
+  lastUsed?: number }  // last opened, ms since 1970 (Spotlight); absent when unknown
 type ScreenOpen = { bundleId?: string; url?: string }   // at least one
 type ScreenViewport = { width: number; height: number; pixelScale: number; textScale: number }
 type ScreenStarted = { stream: number; window: ScreenWindow;
   size: { width: number; height: number }     // the window in desk points, after the fit
   pixels: { width: number; height: number }   // the video
-  fitted: boolean }                           // false: full screen, or the app refused the size
+  fitted: boolean                             // false: full screen, or the app refused the size
+  fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused' }  // beside fitted: false
+type ScreenRegion = { x: number; y: number; width: number; height: number }  // 0–1 of the window, from its top-left
+type ScreenViewportResult = { size; pixels;
+  fitted?: boolean; fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused'
+  region?: ScreenRegion }                     // the part the video is of, kept on the window; absent: all of it
 type ScreenInput =
   | { k: 'pointer'; phase: 'down' | 'move' | 'up'; x: number; y: number; button: 'left' | 'right' }
   | { k: 'click'; x: number; y: number; button: 'left' | 'right'; count: 1 | 2 | 3 }
@@ -524,13 +603,19 @@ type ScreenInput =
 `pageDown`, `space`, single characters). Click and pointer events carry no
 modifiers. Error codes: `screenOff`, `permissions`, `locked`, `appNotAllowed`,
 `appNotFound`, `noWindow`, `busy`, `phoneBusy`, `windowGone`, `noStream`,
-`badInput`, `failed`, `covered`, `inUse`, `fileChoice`. `fileChoice` answers
+`badInput`, `failed`, `covered`, `inUse`, `fileChoice`, `cannotRaise`. `fileChoice` answers
 `screen/start` alone: the only window the app has is its Open or Save panel,
 and the app waits for a file to be chosen at the computer; a phone older than
-the code shows the sentence that comes with it. `covered` and `inUse` answer
-`screen/input` alone. `covered`: something other than the streamed app is in
+the code shows the sentence that comes with it. `inUse` answers `screen/input`
+alone, `covered` that and `screen/viewport` with `raise`. `covered`: something other than the streamed app is in
 front where the input pointed, or the app could not be brought to the front
-for keys. `inUse`: the person at the desk moved the mouse, and the phone's
+for keys and asking again may help; with `coveredApp:<bundle id>`, the app a raise
+may not go over or take the front from (the host describes a security prompt or a
+never-allowed app, and names only an app the phone can already see). `cannotRaise` answers `screen/input` too, and `screen/viewport` with `raise`:
+the desk asked for the streamed window in front of another app's once for the
+call, and macOS did not bring it; asking again will not help until something
+changes at the desk. A raise that a password prompt stopped part of the way
+(one that came up while the helper waited) is `covered`, not `cannotRaise`. `inUse`: the person at the desk moved the mouse, and the phone's
 pointer waits until it is still. Either way nothing after the refused event
 was sent, and the session goes on. A phone older than a code reads it as a
 refusal it does not know and carries on. `busy` is an agent holding the computer, which `takeOver`
@@ -553,7 +638,15 @@ a `locked` refusal sets it, and any later answer from the helper clears it. A
 `screen/apps` lists the running regular apps, then the apps installed in
 `/Applications`, `/System/Applications` (the apps macOS ships: Calculator,
 TextEdit, Preview, and Utilities under it) and `~/Applications`, at most 500,
-never-allowed apps left out. It carries no pictures: `screen/icons` returns the
+never-allowed apps left out. Each app kept in the Mac's Dock carries `dock`,
+its place there from the left, read from the `com.apple.dock` preferences
+(`persistent-apps`, each tile's bundle id) on every call, since the person may
+have moved it; only the place leaves the helper, never the preferences. Those
+apps are kept over others when 500 cuts the list. Each app Spotlight has a
+last-opened date for carries `lastUsed`, in milliseconds since 1970. Both are
+there so a phone can lay out a launcher the way the person's Dock is, with
+recent apps first, without dragging through a list; an older phone ignores them.
+It carries no pictures: `screen/icons` returns the
 icons of the apps a phone names, at most 64 a call, so a list of 500 apps is
 drawn a screenful at a time and no answer nears the frame limit. An app with no
 icon to give, or a never-allowed one, has no entry; a desk older than the
@@ -563,8 +656,8 @@ a minute asks the helper nothing, a later one names the stamps held (`have`)
 and the helper draws only the apps that changed. One phone may ask 30 times a
 minute; past that the call is refused with `badInput`.
 An `open` target: `url` without `bundleId` opens in the desk's default browser;
-`bundleId` without `url` launches or activates the app; both open the link in
-that app. No window within ten seconds is `noWindow`; an app that is not
+`bundleId` without `url` launches the app, or reuses it if it is running, and
+never brings it in front by the open (step 0); both open the link in that app. No window within ten seconds is `noWindow`; an app that is not
 installed is `appNotFound`; a never-allowed app — named, or the browser a link
 would open in — is `appNotAllowed`. `ScreenStarted.window` is the window that
 was opened.
@@ -575,7 +668,10 @@ Topic `screen` (tier `screen`) carries
 windowClosed | revoked | turnedOff | phoneAway | failed`, and
 `{kind: 'resized', device, stream, size, pixels, window}` when the window changed
 by itself or the stream followed another window of the app (`window` is the
-`ScreenWindow` now shown, so the phone can update its title), and
+`ScreenWindow` now shown, so the phone can update its title; `region` while the
+video is of a zoomed part of the window),
+`{kind: 'title', device, stream, window, title}` when the shown window was
+renamed at the desk (at most once a second, the last change always told), and
 `{kind: 'focus', device, stream, text, secure?, rect?}` when what has the
 keyboard in the app changed after the phone's input: `text` is whether it takes
 typing, `secure` whether it hides it, and `rect` (`{x, y, width, height}`, 0–1
@@ -677,9 +773,9 @@ once the phone has a connection again.
 | `windows` | `{icons?}` | `{windows, icons?}`; allowed apps only, layer-0 windows at least 100 points a side, an app's Open or Save panel left out |
 | `apps` | `{}` | `{apps}`; running regular apps first, then those in `/Applications`, `/System/Applications` and `~/Applications`; allowed apps only; at most 500 |
 | `icons` | `{bundleIds, have?}`, 1 to 64; `have` maps a bundle id to the stamp the host holds | `{icons, stamps, same}`; allowed apps only, 600 KiB of base64 at most; `stamps` is each app's modification time in seconds, and an app whose stamp equals `have`'s is named in `same` and not drawn |
-| `start` | `{window, viewport, fps, bitrate}` or `{open: {bundleId?, url?}, viewport, fps, bitrate}` | `{size, pixels, fitted, window}`; `window` is the `ScreenWindow` streamed |
-| `viewport` | `{viewport}` | `{size, pixels}`; the next frame is a keyframe |
-| `input` | `{events, lookThrough?}` | `{}`; more than 240 events in a second refuses the whole call with `badInput`; a point where the streamed app is not in front refuses it with `covered`, and a pointer event while the person at the desk has the mouse with `inUse`. `lookThrough` is at most 16 window numbers: the desk's indicator, the only windows looked through |
+| `start` | `{window, viewport, fps, bitrate}` or `{open: {bundleId?, url?}, viewport, fps, bitrate}` | `{size, pixels, fitted, fitReason?, window}`; `window` is the `ScreenWindow` streamed |
+| `viewport` | `{viewport, region?, raise?}` | `{size, pixels, fitted, fitReason?, region?}`; the next frame is a keyframe; `region` (0–1 of the window, each side at least 0.01) crops the capture to that part at up to the display's pixels; `raise: true` first brings the window in front and reads it back, refusing with `covered` (`coveredApp:<bundle id>`) when it may not go over or take the front from what is there, and with `cannotRaise` (`cannotRaise:<bundle id in front>`) when it stays behind |
+| `input` | `{events, lookThrough?}` | `{}`; more than 240 events in a second refuses the whole call with `badInput`; a point where the streamed app is not in front refuses it with `covered` (or `cannotRaise` when a raise was asked for and did not take), and a pointer event while the person at the desk has the mouse with `inUse`. `lookThrough` is at most 16 window numbers: the desk's indicator, the only windows looked through |
 | `credit` | `{n}` | none |
 | `keyframe` | `{}` | none |
 | `rate` | `{fps, bitrate}` | none |
@@ -710,9 +806,11 @@ Events:
   five seconds per wait. Frames are `{x, y, width, height}` in desk points,
   global, top-left origin, as Accessibility reports them. `restore` takes the
   list in `fits.json` back.
-- `{"event":"resized","size","pixels","window"}` — the window changed by itself,
+- `{"event":"resized","size","pixels","window","region"?}` — the window changed by itself,
   or the stream followed another window; `window` is the `ScreenWindow` shown
   now. A window resized at the desk is not refitted; only `viewport` refits.
+- `{"event":"title","window","title"}` — the shown window's title changed, at
+  most once a second.
 - `{"event":"focus","text","secure"?,"rect"?}` — what has the keyboard changed
   after the phone's input (step 6). `secure` and `rect` come only with
   `text: true`; `rect` is 0–1 across the captured area.
@@ -734,7 +832,13 @@ through the real encoder, marking each input point on the picture. It draws
 the pointer where the last pointer event put it, counts the presses the real
 desk would post, holds a text field near the bottom (a click in it sends
 `focus`, a click elsewhere gives it up) and treats its top right corner as
-another app's window (`covered`). A strip along its top is the desk's
+another app's window (`com.example.Other`): a press or a scroll there raises
+the pattern over it, once a call, and a hover is refused with `covered`; ⌘K
+puts that app back in front and ⌘J makes it keep the front (`cannotRaise`);
+⌘P puts a security prompt in front, over nothing, and takes it away: a raise,
+a press and a key are then `covered` (`coveredApp:com.apple.SecurityAgent`).
+⌘T renames the key window (`title`), and a `region` draws only that part of
+the pattern, larger. A strip along its top is the desk's
 indicator (window 9001), looked through only when `lookThrough` names it, and
 a box on its left is the desk app's own menu (window 9002), which always
 covers. It needs no

@@ -18,7 +18,7 @@ it('mounts the real retained-stop attention component on the recorded coverage b
     await act(async () => root.render(<StoreProvider store={previewStore()}><RetainedComponentsCoverage /></StoreProvider>))
     const select = [...box.querySelectorAll('select')].find(one => one.parentElement?.textContent?.includes('saved component state'))!
     await act(async () => { select.value = 'recorded'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(document.body.textContent).toContain('Match on both screens A1B2C3D4')
+    expect(document.body.textContent).toContain('Match on both screens A1B2\u2009C3D4')
     expect(box.textContent).toContain('Stop unconfirmed')
     expect([...box.querySelectorAll('button')].some(one => one.textContent === 'Mark reviewed')).toBe(true)
   } finally { act(() => root.unmount()); box.remove() }

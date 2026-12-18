@@ -3561,7 +3561,7 @@ export interface HostMethods {
   'screen/apps': { params: import('./screen.js').ScreenAppsParams; result: { readonly apps: readonly import('./screen.js').ScreenApp[] } }
   'screen/icons': { params: import('./screen.js').ScreenIconsParams; result: import('./screen.js').ScreenIcons }
   'screen/start': { params: import('./screen.js').ScreenStartParams; result: import('./screen.js').ScreenStarted }
-  'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: { readonly size: import('./screen.js').ScreenSize; readonly pixels: import('./screen.js').ScreenSize } }
+  'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: import('./screen.js').ScreenViewportResult }
   'screen/input': { params: import('./screen.js').ScreenInputParams; result: Record<string, never> }
   'screen/keyframe': { params: import('./screen.js').ScreenKeyframeParams; result: Record<string, never> }
   'screen/stats': { params: import('./screen.js').ScreenStatsParams; result: Record<string, never> }

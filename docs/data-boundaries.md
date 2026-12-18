@@ -335,7 +335,7 @@ settings operation, and the helper never prompts. No remote endpoint is added.
 
 A phone with Use apps receives the open windows (app name, bundle id, title,
 size, whether frontmost or full screen) and the installed and running apps
-(name and bundle id), with 64×64 icons on request (of the windows' apps with the list, and of up to 64 named apps a call through `screen/icons`) — never those of the apps
+(name and bundle id, each one's place in the Mac's Dock and when it was last opened, when known), with 64×64 icons on request (of the windows' apps with the list, and of up to 64 named apps a call through `screen/icons`) — never those of the apps
 computer use blocks outright, HarnessDesk included. During a session it receives one app window's picture as H.264
 frames, sealed in the paired phone's existing end-to-end session (plaintext
 kind `0x02`), over the local network or the account relay, which sees only
@@ -395,7 +395,10 @@ rows (`PhoneWorkAllowance`, `PhoneSeatUsage`, `PhoneSessionRow`, `PhoneAgentLabe
 draws for that agent (`brandForRuntime`), lower-case letters and digits only, never
 a label or an account. The phone's usage also carries `spentTodaySaid`, one of a
 few fixed sentences saying what today's spend counts and whether it is a price
-or a bill; it carries no account, path or figure. Skill-use counts are a separate read.
+or a bill; it carries no account, path or figure. Each of its ranges (`week`,
+`month`) carries the same kind of sentence as `spentSaid`, with the range's
+length in days, and `spentBasis`, the ledger's pricing word (`listPrice`,
+`vendorMetered` or `mixed`). Skill-use counts are a separate read.
 For transcript reads and chat actions, only ordinary sessions in the selected canonical project are available; Team
 seats and other projects are refused. Chat state notifications contain ids and
 state, not transcript bytes. Ordinary delegated chats use the desk's saved session

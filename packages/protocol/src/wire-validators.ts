@@ -53,7 +53,7 @@ import { parseLeadWorkClose, parseLeadWorkList, parseLeadWorkNote, parseLeadWork
 import { parseLeadAutonomySet, parseLeadDeadlineSet, parseLeadRulesUpdate } from './lead-autonomy.js'
 import { parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecide } from './lead-autonomy.js'
 import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
-import { SCREEN_LIMITS, type ScreenInput, type ScreenModifier, type ScreenOpen, type ScreenStartParams, type ScreenViewport } from './screen.js'
+import { SCREEN_LIMITS, type ScreenInput, type ScreenModifier, type ScreenOpen, type ScreenRegion, type ScreenStartParams, type ScreenViewport } from './screen.js'
 import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch } from './lead-memory.js'
 
 /**
@@ -1235,6 +1235,17 @@ const screenViewport: Validator<ScreenViewport> = phoneShape({
   pixelScale: screenNumber(SCREEN_LIMITS.pixelScaleMin, SCREEN_LIMITS.pixelScaleMax),
   textScale: screenNumber(SCREEN_LIMITS.textScaleMin, SCREEN_LIMITS.textScaleMax),
 })
+const screenRegion: Validator<ScreenRegion> = phoneShape({
+  x: screenNumber(0, 1),
+  y: screenNumber(0, 1),
+  width: screenNumber(SCREEN_LIMITS.regionMin, 1),
+  height: screenNumber(SCREEN_LIMITS.regionMin, 1),
+})
+/** `true`, the only value a flag that is asked for by being there may take. */
+const screenTrue: Validator<true> = (value, path = '') => {
+  if (value !== true) throw new ValidationError(path, 'expected true')
+  return true
+}
 const screenInputs: Record<ScreenInput['k'], Validator<ScreenInput>> = {
   pointer: phoneShape({ k: screenOneOf('pointer'), phase: screenOneOf('down', 'move', 'up'), x: screenUnit, y: screenUnit, button: screenButton }),
   click: phoneShape({ k: screenOneOf('click'), x: screenUnit, y: screenUnit, button: screenButton, count: screenNumber(1, 3, true) as Validator<1 | 2 | 3> }),
@@ -2120,7 +2131,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'screen/apps': phoneShape(screenCaller),
   'screen/icons': phoneShape({ ...screenCaller, bundleIds: screenBundleIds }),
   'screen/start': screenStart,
-  'screen/viewport': phoneShape({ ...screenCaller, stream: screenId, viewport: screenViewport }),
+  'screen/viewport': phoneShape({ ...screenCaller, stream: screenId, viewport: screenViewport, region: optional(screenRegion), raise: optional(screenTrue) }),
   'screen/input': phoneShape({ ...screenCaller, stream: screenId, events: screenEvents }),
   'screen/keyframe': phoneShape({ ...screenCaller, stream: screenId }),
   'screen/stats': phoneShape({ ...screenCaller, stream: screenId, seq: screenNumber(0, SCREEN_LIMITS.u32, true), decodeMs: optional(screenNumber(0, 60_000)) }),

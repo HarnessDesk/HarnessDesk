@@ -249,3 +249,34 @@ export class CarryOnStaleError extends Error {
 
 /** Host-side, like `isSeatRefused`: a renderer reads `error.code === 'carryOnStale'`. */
 export const isCarryOnStale = (error: unknown): boolean => wireCodeOf(error) === 'carryOnStale'
+
+/** The wire code for an agent that has no models to offer the account it runs as. */
+export const NO_MODELS_AVAILABLE = 'noModelsAvailable'
+
+/**
+ * What a person is told when an agent has no models to offer, naming the agent
+ * only by its presentation name. A plan, a sign-in or a provider setting decides
+ * what models an account may use, and all of them belong to the agent, so the
+ * sentence says where to look rather than what went wrong inside it.
+ */
+export const noModelsAvailableMessage = (agent: string): string =>
+  `${agent.trim() || 'This agent'} has no models available. Check its sign-in or plan, then try again.`
+
+/**
+ * The agent would not open a conversation because its model catalogue is empty
+ * or not ready (ACP agents answer `session/new` with an internal error, "No
+ * models are available"). An account state, not a crash: nothing HarnessDesk
+ * does makes the next try succeed until the agent's account has a model, so a
+ * surface refuses a start up front with this sentence and offers the agent's
+ * page rather than a retry. `RuntimeInfo.modelsUnavailable` is the same fact
+ * read before a start.
+ */
+export class NoModelsAvailableError extends Error {
+  readonly wireCode = NO_MODELS_AVAILABLE
+  constructor(agent: string) {
+    super(noModelsAvailableMessage(agent))
+    this.name = 'NoModelsAvailableError'
+  }
+}
+
+export const isNoModelsAvailable = (error: unknown): boolean => wireCodeOf(error) === NO_MODELS_AVAILABLE
