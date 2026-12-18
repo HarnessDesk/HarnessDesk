@@ -37,7 +37,7 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
   for (const tool of tools) {
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name)
     assert.equal(tool.inputSchema.type, 'object')
-    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until']) {
+    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats']) {
       assert.equal(Object.hasOwn(tool.inputSchema.properties, key), false, `${tool.name} offers ${key}`)
     }
     assert.match(tool.description, /\n\nReturns: [\s\S]+\n\nTier: (read|run|answer)\./)

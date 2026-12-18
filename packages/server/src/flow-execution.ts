@@ -317,6 +317,7 @@ export const TRIGGER_RUN_ID = /^flow-trigger-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
  * boundary; the rest are the reads and sends a round cannot happen without.
  */
 export interface FlowExecutionPort {
+  hasGitHubRemote?(cwd: string): Promise<boolean>
   /** Reads a card's named or Team-bound PR; only the host can observe and bind it. */
   reviewTarget?(
     goal: string, card: Pick<Intent, 'title' | 'detail'> & { readonly id?: number }, number?: number | null,
@@ -758,14 +759,15 @@ export const seatRefused = (card: number, cards: readonly number[], why: string)
 /** What a finished round's rule decides: fire one (with the evidence that authorized it), wait, or end the run. */
 export type RuleDecision =
   | { readonly kind: 'fire'; readonly rule: FlowPolicyRule; readonly evidence: readonly string[] }
-  | { readonly kind: 'wait'; readonly rule: FlowPolicyRule; readonly reason?: string }
+  | { readonly kind: 'wait'; readonly rule: FlowPolicyRule; readonly reason?: string; readonly pullRequestWait?: number }
   /** `passed`: each guarded rule whose answers matched but whose evidence contradicted it, and why. */
   | { readonly kind: 'none'; readonly passed?: readonly { readonly rule: string; readonly reason: string }[] }
 
 /** What one rule's evidence guard decided, however it was computed. `reason` says what it waits for, or what contradicted it. */
 export type RuleEvidence =
   | { readonly state: 'matched'; readonly evidence: readonly string[] }
-  | { readonly state: 'no-match' | 'waiting'; readonly reason?: string }
+  | { readonly state: 'no-match'; readonly reason?: string }
+  | { readonly state: 'waiting'; readonly reason?: string; readonly pullRequestWait?: number }
 
 /**
  * Rules are three-valued and read in file order. A rule whose answers match
@@ -790,7 +792,10 @@ export const decide = async (
     if (!rule.when?.evidence?.length && !rule.when?.findings) return { kind: 'fire', rule, evidence: [] }
     const found = await evidence(rule)
     if (found.state === 'matched') return { kind: 'fire', rule, evidence: found.evidence }
-    if (found.state === 'waiting') return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}) }
+    if (found.state === 'waiting') {
+      return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}),
+        ...(found.pullRequestWait !== undefined ? { pullRequestWait: found.pullRequestWait } : {}) }
+    }
     if (found.reason) passed.push({ rule: rule.id, reason: found.reason })
   }
   return passed.length > 0 ? { kind: 'none', passed } : { kind: 'none' }
@@ -2089,6 +2094,15 @@ export class FlowExecutions {
     const evidence = (rule.when?.evidence ?? []).map((guard) => ('check' in guard ? { check: resolveCheckGuard(policy, guard.check) } : guard))
     const result = readyGuard(evidence, await this.#evidenceContext(run, round, await this.#facts(run.goal)), findings)
     if (result.state === 'matched') return { state: 'matched', evidence: result.evidence }
+    if (result.state === 'waiting' && result.pullRequest) {
+      const { subject, state } = result.pullRequest
+      const { cwd, branch } = subject.checkout
+      const target = branch === null ? `card #${subject.card}` : branch
+      const reason = await this.#port.hasGitHubRemote?.(cwd) === false
+        ? `The run needs ${state === 'open' ? 'an open' : 'a merged'} pull request for ${target}. This project has no GitHub remote, so the run cannot reach the ${rule.then.role} step here. Add a GitHub remote to continue.`
+        : result.reason
+      return { state: 'waiting', reason, pullRequestWait: subject.card }
+    }
     return result.reason ? { state: result.state, reason: result.reason } : { state: result.state }
   }
 
@@ -4674,12 +4688,18 @@ export class FlowExecutions {
       }
       // Waiting is said, never silent: the run's status names what its rule waits for.
       const reason = `Rule ${found.decision.rule.id}: ${found.decision.reason ?? 'Waiting for its evidence.'}`
-      if (last.state !== 'waiting-evidence' || run.reason !== reason) {
-        await this.#put({ ...this.#round(run, { ...last, state: 'waiting-evidence' }), reason })
+      const { pullRequestWait } = found.decision
+      if (last.state !== 'waiting-evidence' || run.reason !== reason || last.pullRequestWait !== pullRequestWait) {
+        const { pullRequestWait: _prior, ...round } = last
+        await this.#put({ ...this.#round(run, { ...round, state: 'waiting-evidence',
+          ...(pullRequestWait === undefined ? {} : { pullRequestWait }) }), reason })
       }
       return
     }
-    if (last.state !== 'closed') run = await this.#put({ ...this.#round(run, { ...last, state: 'closed' }), reason: null })
+    if (last.state !== 'closed') {
+      const { pullRequestWait: _prior, ...round } = last
+      run = await this.#put({ ...this.#round(run, { ...round, state: 'closed' }), reason: null })
+    }
     if (run.findings) {
       /* The close is journaled, then processed outside this queue, and no
          round opens until its processing is recorded: a restart that finds

@@ -2,7 +2,7 @@ import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/pro
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { checkoutWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
@@ -42,6 +42,7 @@ interface Arguments {
   watch?: boolean
   runtime?: string
   epochs?: boolean
+  seats?: boolean
 }
 interface Command {
   readonly name: string
@@ -83,7 +84,7 @@ export const COMMANDS = [
     description: "Shows one desk at a glance: its agents, and each Team with a run in flight. It prints the desk's home and version, how each of its agents is doing and the model ids and efforts it offers, and for every Team with a run in flight the run's state, round and role, the review rounds used, what it has cost, anything that needs you, and what each seat is doing. With `--team`, that Team is shown whether or not it has a run in flight.",
     arguments: [],
     options: [{ flag: '--team', value: 'TEAM', description: 'Show this Team even when it has no run in flight. Its newest run, ended or not, is the one shown.' }],
-    json: 'A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`. A checkout wait adds `checkoutAttention` to the run with the affected card and recovery text.',
+    json: 'A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`. A checkout wait adds `checkoutAttention` with the affected card and recovery text. A pull request wait marks the Team and run as needing you.',
     exits: { 0: 'Done.' },
   },
   {
@@ -154,23 +155,23 @@ export const COMMANDS = [
   {
     name: 'flows', tier: 'read', methods: ['flow/catalog'], flags: ['project'], execute: flows,
     usage: 'flows [--project PATH]',
-    description: "Lists the flows a project offers, with where each comes from and any problem in it. A flow is a file that says who does what, and in which order. For each one it prints its id, whether it comes from the project, from you or from the app, the inputs and roles it declares, and any problem the desk found in it.",
+    description: "Lists each flow’s id, summary (or name), origin, inputs, roles and any problem the desk found.",
     arguments: [],
     options: [{ flag: '--project', value: 'PATH', description: 'The project to list: the path of its folder. Defaults to the Git repository containing the current folder.' }],
-    json: 'A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `description`, `problem`, `inputs` and `roles`.',
-    exits: { 0: 'Done.', 2: 'Not inside a Git repository, and no `--project`.' },
+    json: 'A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `summary`, `description`, `problem`, `inputs` and `roles`.',
+    exits: { 0: 'Done.', 2: 'Not inside a Git repository, and no `--project`.', 4: 'The project is not open. Use `harnessdesk open PATH`.' },
   },
   {
     name: 'flow preview', tier: 'read', methods: ['flow/source', 'flow/preview'], flags: ['target', 'project', 'title', 'briefFile', 'input', 'seat', 'unattended'], execute: previewFlow,
     usage: 'flow preview <flow> [--project PATH] [--title TEXT] [--brief-file PATH] [--input NAME=VALUE] [--seat ROLE=RUNTIME] [--unattended]',
-    description: "Says what a flow would do, without doing it or spending anything. It lists the seats the flow would open (with any override beside the file's own), which declared skills and servers would load and why any would not, the check commands it would run, and everything wrong with it. A seat that would be refused stops Start. A preview opens no session, spends nothing and starts nothing, so it is free to repeat. Warnings stay visible and do not stop a start.",
+    description: "Says what a flow would do, without doing it or spending anything. It lists the seats the flow would open (with any override beside the file's own), which declared skills and servers would load and why any would not, the check commands it would run, and everything wrong with it. A seat that would be refused stops Start. A preview opens no session, spends nothing and starts nothing, so it is free to repeat. Identical warnings are grouped in text output. A flow that needs a pull request warns when the project has no GitHub remote.",
     arguments: [FLOW_ARGUMENT],
     options: FLOW_OPTIONS,
     json: "The preview exactly as the desk returns it: `token` (what a start redeems; `null` when the flow has an error a start could not get past), `attended`, `overrides`, `compiled`, `seats`, `commands`, `guards`, `messaging` and `problems`.",
     exits: {
       0: 'The flow can be started.',
       2: 'The flow has no such input. The inputs it declares are listed.',
-      4: 'The preview has errors, or no token to start with. The problems are printed.',
+      4: 'The desk refused the project or the preview has errors. For an unopened project, use `harnessdesk open PATH`.',
     },
   },
   {
@@ -183,7 +184,7 @@ export const COMMANDS = [
     exits: {
       0: 'Started.',
       2: 'There is no terminal and no `--yes`, or the flow has no such input.',
-      4: 'The preview has errors or no token to start with, or you answered no.',
+      4: 'The desk refused the project, the preview has errors, or you answered no. For an unopened project, use `harnessdesk open PATH`.',
     },
   },
   {
@@ -222,11 +223,11 @@ export const COMMANDS = [
     exits: { 0: 'Started, or finished with `--wait`.', 2: 'Invalid flags or no terminal and no `--yes`.', 4: 'You declined or the desk refused the start.', 5: '`asked` or `blocked`.', 7: '`stopped` or `failed`.', 8: '`timedOut`.' },
   },
   {
-    name: 'run show', tier: 'read', methods: ['brief/read', 'flow/execution', 'client/subscribe', 'evidence/board', 'finding/list', 'finding/run', 'goal/read', 'session/loadout', 'attachment/seat'], flags: ['target'], execute: showRun,
-    usage: 'run show <run>',
-    description: 'Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON includes the tester trust table for play runs.',
+    name: 'run show', tier: 'read', methods: ['brief/read', 'flow/execution', 'client/subscribe', 'evidence/board', 'finding/list', 'finding/run', 'goal/read', 'session/loadout', 'attachment/seat'], flags: ['target', 'seats'], execute: showRun,
+    usage: 'run show <run> [--seats]',
+    description: 'Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. The current wait appears immediately after the timeline. Each Seat gets one line with its role, agent and recorded model. JSON includes the tester trust table for play runs.',
     arguments: [RUN_ARGUMENT],
-    options: [],
+    options: [{ flag: '--seats', description: 'Include Seat ids, the latest reported loadout and allowlist attachment readback in text output.' }],
     json: "For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the execution includes `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`. A play run adds `play.findings`, `play.faults` and `play.trust`.",
     exits: { 0: 'Done.' },
   },
@@ -246,7 +247,7 @@ export const COMMANDS = [
   {
     name: 'run wait', tier: 'read', methods: ['brief/read', 'client/subscribe', 'flow/execution'], flags: ['target', 'timeout'], execute: waitRun,
     usage: 'run wait <run> [--timeout SECONDS]',
-    description: 'Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5.',
+    description: 'Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, open or merge the pull request for the named branch at the current revision. The run resumes after the desk observes that state. CI waits for a result and keeps the command waiting.',
     arguments: [RUN_ARGUMENT],
     options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' }],
     json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
@@ -394,18 +395,26 @@ function suggestion(value: string, choices: readonly string[]): string {
 function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeHuman(reason)}`) }
 /** The flags every command takes, as the keys the parser stores them under. */
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
-const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs'])
+const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch' }
 
 export function parseArgs(argv: readonly string[]): Arguments {
   const result: Record<string, string | boolean | string[]> = {}
+  const names: readonly string[] = COMMANDS.map(command => command.name)
+  const unknown = (name: string): never => usage(`Unknown command ${name}${name === 'flow show'
+    ? '. Did you mean flow preview?' : suggestion(name, HELP_COMMANDS.map(one => one.name))}`)
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (!arg.startsWith('-')) {
-      if (!result['command']) result['command'] = arg
-      else if (result['command'] === 'flow' || result['command'] === 'run' || result['command'] === 'card' || result['command'] === 'library' || result['command'] === 'session') result['command'] += ` ${arg}`
-      else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      if (!result['command']) {
+        if (!names.some(name => name === arg || name.startsWith(`${arg} `))) unknown(arg)
+        result['command'] = arg
+      } else if (names.some(name => name.startsWith(`${result['command']} `))) {
+        const name = `${result['command']} ${arg}`
+        if (!names.includes(name)) unknown(name)
+        result['command'] = name
+      } else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show'].includes(String(result['command'])) && !result['target']) result['target'] = arg
       else if (String(result['command']).startsWith('card ') && !result['team']) result['team'] = arg
       else if (String(result['command']).startsWith('card ') && !result['card']) result['card'] = arg
       else if (result['command'] === 'card answer' && !result['outcome']) result['outcome'] = arg
@@ -480,6 +489,12 @@ export function errorText(error: unknown): string {
   // The desk's code is part of the first line, whatever it was made of.
   const code = error instanceof WireCallError ? `${sanitizeHuman(error.code)}: ` : ''
   const [first = '', ...rest] = (error instanceof Error ? error.message : String(error)).split('\n').map(sanitizeHuman)
+  const path = error instanceof WireCallError && error.code === 'refused'
+    ? (error.data as { openProject?: unknown } | null)?.openProject : undefined
+  if (typeof path === 'string') {
+    const quoted = sanitizeHuman(path).replaceAll("'", "'\\''")
+    return `${code}Open this project first with harnessdesk open '${quoted}'`
+  }
   return [`${code}${first}`, ...rest.map(line => `${CONTINUATION}${line}`)].join('\n')
 }
 
@@ -650,7 +665,7 @@ async function status(args: Arguments, io: CommandIo): Promise<number> {
       for (const { team, overview } of overviews) {
         teamLine(io, teams.find(one => one.goal.id === team)!, teams)
         const run = overview.run
-        if (run) line(io, [run.run, run.state, `round ${run.round ?? 'unknown'}`, `role ${run.role ?? 'unknown'}`,
+        if (run) line(io, [run.run, run.state === 'running' && run.needsYou ? 'needs-you' : run.state, `round ${run.round ?? 'unknown'}`, `role ${run.role ?? 'unknown'}`,
           run.reviewRounds ? `reviews ${run.reviewRounds.used} of ${run.reviewRounds.of}` : 'reviews unknown',
           `cost ${[run.total.money === null ? null : `$${run.total.money.toFixed(2)}`, run.total.turns === null ? null : `${run.total.turns} turns`].filter(value => value !== null).join(', ') || 'unknown'}`,
         ])
@@ -818,7 +833,7 @@ async function flows(args: Arguments, io: CommandIo): Promise<number> {
     }))
     output(io, args, { flows }, () => {
       for (const flow of flows) {
-        line(io, [flow.id, flow.origin, flow.problem])
+        line(io, [flow.id, flow.origin, flow.summary ?? flow.name, flow.problem])
         line(io, ['  Inputs', flow.inputs.map(input => input.id).join(', ') || '(none)'])
         line(io, ['  Roles', flow.roles.map(role => `${role.id} (${role.kind})`).join(', ') || '(none)'])
       }
@@ -1019,7 +1034,19 @@ export function printPreview(preview: FlowPreview, stream: { write(text: string)
     }
   }
   for (const check of preview.commands) write(['check', check.role, check.run, `cwd ${check.cwd}`, `timeout ${check.timeout}s`])
-  for (const problem of preview.problems) write([problem.level === 'warning' ? 'warning' : 'problem', problem.at, problem.text.replace(/\s*\r?\n\s*/g, ' ')])
+  // An identical problem or warning on every card of a role is said once, with how many cards it covers.
+  const counts = new Map<string, number>()
+  const spoken = (text: string) => text.replace(/\s*\r?\n\s*/g, ' ')
+  const key = (problem: { level: string; text: string }) => `${problem.level === 'warning' ? 'warning' : 'problem'}\n${spoken(problem.text)}`
+  for (const problem of preview.problems) counts.set(key(problem), (counts.get(key(problem)) ?? 0) + 1)
+  for (const problem of preview.problems) {
+    const count = counts.get(key(problem))
+    if (count === undefined) continue
+    const text = spoken(problem.text)
+    const level = problem.level === 'warning' ? 'warning' : 'problem'
+    write([level, count === 1 ? problem.at : problem.at.replace(/(\.seat)?\[\d+\]$/, ''), count === 1 ? text : `${text} (${count} occurrences)`])
+    counts.delete(key(problem))
+  }
 }
 
 async function previewFlow(args: Arguments, io: CommandIo): Promise<number> {
@@ -1241,13 +1268,19 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
     for (const report of findingRun.play?.findings ?? []) line(io, [report.verdict ?? 'open', report.title, report.where, report.commit])
     for (const row of timeline.rows) line(io, [row.title, row.status, row.publication?.label, row.detail,
       row.durationMs === null ? null : `${row.durationMs}ms`])
+    if (run.state === 'running' && run.rounds.at(-1)?.state === 'waiting-evidence' && run.reason) {
+      line(io, ['Waiting', checkoutWait(run, 'cli')?.summary ?? run.reason])
+    }
     for (const [role, seats] of Object.entries(run.overrides ?? {})) line(io, [role, 'override', seats.map(seatSpec).join(', ')])
     const seats = [...new Set(run.operations.flatMap(operation => operation.kind === 'seat' && operation.seat !== null ? [operation.seat] : []))]
     if (seats.length) {
       const goal = await client.call('goal/read', { goal: run.goal })
       for (const id of seats) {
         const seat = goal.members.find(one => one.id === id) ?? goal.pastMembers?.find(one => one.id === id)
-        line(io, [seat?.role, `Seat ${id}`, seat?.agent?.name ?? client.hello.runtimes.find(one => one.id === seat?.session.runtime)?.name])
+        const label = seat?.seatLabel || client.hello.runtimes.find(one => one.id === seat?.session.runtime)?.name
+        line(io, [seat?.role, args.seats || !seat ? `Seat ${id}` : null, seat?.agent?.name,
+          label ?? (seat && !seat.agent ? 'Unknown agent' : null), !seat && !args.seats ? 'not recorded' : null])
+        if (!args.seats) continue
         if (!seat) line(io, ['not recorded'])
         else {
           try {

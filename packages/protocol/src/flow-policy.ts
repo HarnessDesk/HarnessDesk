@@ -168,6 +168,8 @@ export interface FlowRoundState {
   readonly evidence: readonly string[]
   readonly state: 'opening' | 'running' | 'waiting-evidence' | 'closed'
   readonly cause: string
+  /** Card whose revision needs a person to provide pull request evidence. */
+  readonly pullRequestWait?: number
   /** Host projection: whether this live round currently seals its siblings’ work. Absent on older hosts. */
   readonly blind?: boolean
 }

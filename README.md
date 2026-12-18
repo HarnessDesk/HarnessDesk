@@ -156,7 +156,7 @@ Start a chat before you choose a project: it gets a folder of its own and waits 
 
 ## The same Run, from your terminal
 
-Use `harnessdesk --help` to find commands and `harnessdesk run start --help` to see how to start a brief. Use `runs` to find briefs and flows, `waiting` to see what needs you, and `card show` to read a card’s result. [Command-line reference](docs/cli.md)
+Use `harnessdesk --help` to find commands and `harnessdesk run start --help` to see how to start a brief. Use `flows` to choose a workflow and `flow preview` to check its seats and prerequisites. Use `waiting` to see what needs you, including pull requests a flow is waiting for, and `run show` to read its timeline. [Command-line reference](docs/cli.md)
 
 <p align="center">
   <picture>

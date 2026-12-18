@@ -7,6 +7,7 @@ import {
   type CeilingLevel,
   type CompiledFlow,
   type FlowDocument,
+  type FlowEntry,
   type FlowEvidenceGuard,
   type FlowPreview,
   type FlowPreviewSeat,
@@ -49,6 +50,11 @@ export interface FlowPreviewPort {
   confine(root: string): Promise<void>
   /** The Agent roster this preview resolves against, project-first. */
   agents(root: string): Promise<readonly AgentEntry[]>
+  /** Local preflight for steps that need forge observations. */
+  hasGitHubRemote?(cwd: string): Promise<boolean>
+  /** A snapshot of ready runtime ids. Provider and seating checks still apply to each suggestion. */
+  readyRuntimes?(): readonly string[]
+  catalog?(root: string): Promise<readonly FlowEntry[]>
   /** Weigh the same project roster entry that supplied the role's definition, with that role's seats and grant. */
   previewAgent(entry: AgentEntry, seats: readonly FlowSeat[], grant: CeilingLevel, options?: { readonly unattended?: boolean; readonly requireHeld?: true; readonly includeCandidateCeilings?: true }): Promise<SeatPlan>
   /** Dry attachment decisions for the final winning candidate, after independence has been checked. */
@@ -417,6 +423,17 @@ export class FlowPreviews {
     const seats: FlowPreviewSeat[] = []
     if (compiled.document.format === 'agents') {
       const base = compiled.document.flow.base
+      const prRules = compiled.document.flow.rules.flatMap((rule, index) => {
+        const guard = rule.when?.evidence?.find(one => 'pr' in one)
+        return guard && 'pr' in guard ? [{ rule, index, state: guard.pr }] : []
+      })
+      if (prRules.length > 0 && await this.#port.hasGitHubRemote?.(cwd) === false) {
+        for (const { rule, index, state } of prRules) problems.push({
+          level: 'warning',
+          at: `rules[${index}].when.evidence`,
+          text: `The ${rule.then.role} step requires ${state === 'open' ? 'an open' : 'a merged'} pull request on this route. This project has no GitHub remote, so the run cannot reach that step here.`,
+        })
+      }
       if (base) problems.push({ level: 'warning', at: 'base', text: `At Start, fetch remote "${base.remote}" (${base.branch ?? 'default branch'}). Seats open in managed worktrees from that commit; the project checkout stays where it is.` })
       const atPredecessor = rolesAtPredecessor(compiled, againRole)
       type AgentRole = Extract<(typeof compiled.document.flow.roles)[number], { readonly kind: 'agent' }>
@@ -499,6 +516,32 @@ export class FlowPreviews {
         ordered.push(...(rawByRole.get(id) ?? []))
       }
       for (const { role } of raw) visit(role.id)
+      const remedies = new Map<string, Promise<string>>()
+      let catalogue: Promise<readonly FlowEntry[]> | undefined
+      const independenceRemedy = async (role: AgentRole): Promise<string> => {
+        if (!this.#port.readyRuntimes) return ''
+        const writers = new Set(role.independentOf.flatMap(id => providersByRole.get(id) ?? [null]))
+        const ready = await Promise.all(this.#port.readyRuntimes().map(async runtime => ({ runtime, provider: await provider(runtime, cwd) })))
+        const independent = ready.filter(one => !independentProviderReason(one.provider, writers))
+        const alternatives = await Promise.all(independent.map(async ({ runtime }) => {
+          const roleSeats = rawByRole.get(role.id) ?? []
+          const plans = await Promise.all(roleSeats.map(({ entry, binding }) => planOf(entry, { ...binding, seats: [{ runtime }] })))
+          if (plans.some(plan => plan.blocked || plan.winner === null)) return null
+          if (await this.#port.pluginToolsProblem?.(runtime, cwd, role.isolate || base !== undefined || atPredecessor.has(role.id))) return null
+          const plan = plans[0]
+          const name = plan && plan.winner !== null ? plan.candidates[plan.winner]?.runtimeName : undefined
+          return name ? `${name} (--seat ${role.id}=${runtime})` : null
+        }))
+        const usable = alternatives.filter(one => one !== null)
+        if (usable.length) return `Try ${usable.join(' or ')}.`
+        catalogue ??= this.#port.catalog?.(root).catch(() => []) ?? Promise.resolve([])
+        const flows = (await catalogue).filter(flow => !flow.problem && flow.policy &&
+          flow.policy.roles.every(one => one.kind !== 'agent' || one.independentOf.length === 0)).map(flow => flow.id)
+        const why = independent.length > 0 ? 'No ready agent from another provider meets this step’s seat requirements.'
+          : writers.has(null) || ready.some(one => one.provider === null) ? 'No ready agent on this desk can be verified as using a different provider.'
+            : 'This desk has no ready agent from another provider.'
+        return flows.length ? `${why} Installed flows without an independence requirement: ${flows.join(', ')}.` : why
+      }
       for (const { role, binding, entry, plan: originalPlan } of ordered) {
         let plan = originalPlan
         // `rolesAtPredecessor` uses the same `handedCheckout` rule as a run;
@@ -623,7 +666,7 @@ export class FlowPreviews {
           }
           plan = {
             ...plan,
-            candidates,
+            candidates: candidates.map((candidate, index) => index === winner ? { ...candidate, state: 'taken' } : candidate),
             winner,
             ...(postOpenStall ? { blocked: INDEPENDENT_PROVIDER } : {}),
             ceiling: winner === null ? null : candidates[winner]?.ceiling ?? plan.ceiling,
@@ -672,13 +715,23 @@ export class FlowPreviews {
             text: toolProblem,
           })
         }
+        let remedy = ''
+        if (plan.winner === null && plan.candidates.some(candidate =>
+          candidate.reason?.kind === 'sameProvider' || candidate.alsoPassed?.some(reason => reason.kind === 'sameProvider'))) {
+          let pending = remedies.get(role.id)
+          if (!pending) {
+            pending = independenceRemedy(role)
+            remedies.set(role.id, pending)
+          }
+          remedy = await pending
+        }
         if (plan.blocked) {
-          problems.push({ level: 'error', at: `roles.${role.id}`, text: plan.blocked })
+          problems.push({ level: 'error', at: `roles.${role.id}`, text: [plan.blocked, remedy].filter(Boolean).join(' ') })
         } else if (plan.winner === null) {
           // Every candidate passed over now: a fact about this machine at this moment, not about the flow.
           const reasons = plan.candidates.flatMap((candidate) => candidate.reason
             ? [`${candidate.label}: ${sentenceOf(candidate.runtimeName, candidate.reason)}`] : [])
-          problems.push({ level: 'error', at: reasons.length ? `roles.${role.id}.seat[${binding.index}]` : `roles.${role.id}`, text: [`No seat could be opened for “${binding.agent.name}”.`, ...reasons].join(' '), availability: true })
+          problems.push({ level: 'error', at: reasons.length ? `roles.${role.id}.seat[${binding.index}]` : `roles.${role.id}`, text: [`No seat could be opened for “${binding.agent.name}”.`, ...reasons.map(reason => /[.!?]$/.test(reason) ? reason : `${reason}.`), remedy].filter(Boolean).join(' '), availability: true })
         }
       }
     }

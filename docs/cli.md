@@ -74,7 +74,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`runs`](#harnessdesk-runs) | Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. | read |
 | [`watch`](#harnessdesk-watch) | Streams what changes on the desk, one line per change, until you interrupt it. | read |
 | [`open`](#harnessdesk-open) | Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. | run |
-| [`flows`](#harnessdesk-flows) | Lists the flows a project offers, with where each comes from and any problem in it. | read |
+| [`flows`](#harnessdesk-flows) | Lists each flow’s id, summary (or name), origin, inputs, roles and any problem the desk found. | read |
 | [`flow preview`](#harnessdesk-flow-preview) | Says what a flow would do, without doing it or spending anything. | read |
 | [`flow start`](#harnessdesk-flow-start) | Starts a Team running a flow, after showing a preview. | run |
 | [`session show`](#harnessdesk-session-show) | Shows the skills, servers, memory files and agents this conversation's agent reported. | read |
@@ -124,7 +124,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`. A checkout wait adds `checkoutAttention` to the run with the affected card and recovery text.
+A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`. A checkout wait adds `checkoutAttention` with the affected card and recovery text. A pull request wait marks the Team and run as needing you.
 
 **Exit codes**
 
@@ -245,7 +245,7 @@ The project as the desk records it: `path`, `name`, `lastOpenedAt` and, for a Gi
 harnessdesk flows [--project PATH]
 ```
 
-Lists the flows a project offers, with where each comes from and any problem in it. A flow is a file that says who does what, and in which order. For each one it prints its id, whether it comes from the project, from you or from the app, the inputs and roles it declares, and any problem the desk found in it.
+Lists each flow’s id, summary (or name), origin, inputs, roles and any problem the desk found.
 
 Needs the **read** tier.
 
@@ -255,12 +255,13 @@ Needs the **read** tier.
 
 **With `--json`**
 
-A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `description`, `problem`, `inputs` and `roles`.
+A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `summary`, `description`, `problem`, `inputs` and `roles`.
 
 **Exit codes**
 
 - `0`: Done.
 - `2`: Not inside a Git repository, and no `--project`.
+- `4`: The project is not open. Use `harnessdesk open PATH`.
 
 ### `harnessdesk flow preview`
 
@@ -268,7 +269,7 @@ A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, 
 harnessdesk flow preview <flow> [--project PATH] [--title TEXT] [--brief-file PATH] [--input NAME=VALUE] [--seat ROLE=RUNTIME] [--unattended]
 ```
 
-Says what a flow would do, without doing it or spending anything. It lists the seats the flow would open (with any override beside the file's own), which declared skills and servers would load and why any would not, the check commands it would run, and everything wrong with it. A seat that would be refused stops Start. A preview opens no session, spends nothing and starts nothing, so it is free to repeat. Warnings stay visible and do not stop a start.
+Says what a flow would do, without doing it or spending anything. It lists the seats the flow would open (with any override beside the file's own), which declared skills and servers would load and why any would not, the check commands it would run, and everything wrong with it. A seat that would be refused stops Start. A preview opens no session, spends nothing and starts nothing, so it is free to repeat. Identical warnings are grouped in text output. A flow that needs a pull request warns when the project has no GitHub remote.
 
 Needs the **read** tier.
 
@@ -293,7 +294,7 @@ The preview exactly as the desk returns it: `token` (what a start redeems; `null
 
 - `0`: The flow can be started.
 - `2`: The flow has no such input. The inputs it declares are listed.
-- `4`: The preview has errors, or no token to start with. The problems are printed.
+- `4`: The desk refused the project or the preview has errors. For an unopened project, use `harnessdesk open PATH`.
 
 ### `harnessdesk flow start`
 
@@ -327,7 +328,7 @@ Needs the **run** tier.
 
 - `0`: Started.
 - `2`: There is no terminal and no `--yes`, or the flow has no such input.
-- `4`: The preview has errors or no token to start with, or you answered no.
+- `4`: The desk refused the project, the preview has errors, or you answered no. For an unopened project, use `harnessdesk open PATH`.
 
 ### `harnessdesk session show`
 
@@ -399,16 +400,20 @@ Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mod
 ### `harnessdesk run show`
 
 ```
-harnessdesk run show <run>
+harnessdesk run show <run> [--seats]
 ```
 
-Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. After the timeline, each Seat shows its latest reported loadout and any allowlist attachment readback, including names not loaded and their reasons. JSON includes the tester trust table for play runs.
+Shows the result of a brief or the timeline of a flow. The timeline includes the header, brief, rounds, cards, check results, findings, ending, attendance and seat overrides. Round lines show answered counts; review rows show recorded publication state. The current wait appears immediately after the timeline. Each Seat gets one line with its role, agent and recorded model. JSON includes the tester trust table for play runs.
 
 Needs the **read** tier.
 
 **Arguments**
 
 - `<run>`: The id from `run start` or `harnessdesk runs`.
+
+**Flags**
+
+- `--seats`: Include Seat ids, the latest reported loadout and allowlist attachment readback in text output.
 
 **With `--json`**
 
@@ -453,7 +458,7 @@ The stopped run: the object `run show` prints.
 harnessdesk run wait <run> [--timeout SECONDS]
 ```
 
-Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5.
+Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, open or merge the pull request for the named branch at the current revision. The run resumes after the desk observes that state. CI waits for a result and keeps the command waiting.
 
 Needs the **read** tier.
 

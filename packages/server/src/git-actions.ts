@@ -1097,6 +1097,16 @@ const webUrl = (remote: string): URL | null => {
   }
 }
 
+/** Local preflight for the checkout-based GitHub PR reader. This does not check sign-in or contact the forge. */
+export const hasGitHubRemote = async (root: string): Promise<boolean> => {
+  const remotes = await listRemotes(root).catch(() => [])
+  const urls = await Promise.all(remotes.map(remote => git(root, ['remote', 'get-url', remote]).catch(() => '')))
+  return urls.some(raw => {
+    const url = webUrl(raw)
+    return url?.hostname === 'github.com' && /^\/[\w.-]+\/[\w.-]+\/?$/.test(url.pathname)
+  })
+}
+
 /**
  * Where "open a pull request for this branch" goes, for the forges whose
  * compare pages are well-known — by exact hostname, so `github.example.com`

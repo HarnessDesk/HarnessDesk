@@ -1,4 +1,4 @@
-import { checkoutWait, endedOnPersonAnswer, type FlowExecution, type Intent } from '@harnessdesk/protocol'
+import { checkoutWait, pullRequestWait, endedOnPersonAnswer, type FlowExecution, type Intent } from '@harnessdesk/protocol'
 import { waitingForFindings } from './run-attention.js'
 import type { ReviewPublication } from './review-publication.js'
 import { wordOf } from './words.js'
@@ -56,6 +56,8 @@ export function runStory(input: RunStoryInput): RunStory {
     if (waitingForFindings(execution)) return { state: 'needs-you', from: 'run', title: 'Findings wait for you', detail: reason(execution.reason) }
     const checkout = checkoutWait(execution)
     if (checkout) return { state: 'needs-you', from: 'run', title: 'Checkout needs attention', detail: checkout.summary }
+    const pullRequest = pullRequestWait(execution)
+    if (pullRequest) return { state: 'needs-you', from: 'run', title: 'Pull request needs attention', detail: reason(pullRequest.summary) }
     return { state: 'working', from: 'run', title: 'Working', detail: null }
   }
   if (execution.keptAnswer) return { state: 'needs-you', from: 'run', title: 'Your answer was not taken',

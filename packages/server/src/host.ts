@@ -279,7 +279,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
-import { mergeVerified, verifyMerge } from './git-actions.js'
+import { hasGitHubRemote, mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
@@ -2097,6 +2097,7 @@ export class Host {
       builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
       confine: (root) => this.#confineRoom(root),
     }), new FlowExecutions(new ExecutionFiles(join(this.#state.directory, 'flows-v2')), this.#team, {
+      hasGitHubRemote,
       reviewTarget: async (goal, card, number, checkout) => {
         if (number) {
           try {
@@ -2507,6 +2508,9 @@ export class Host {
       ? await managedWorktreePath(root, this.#state.directory, 'lane-preview').catch(() => root)
       : root
     this.#flowPreviews = new FlowPreviews({
+      hasGitHubRemote,
+      readyRuntimes: () => [...this.#runtimes.values()].filter(runtime => runtime.health().state === 'ready').map(runtime => String(runtime.info.id)),
+      catalog: root => this.#flows.catalog(root),
       confine: (root) => this.#confineRoom(root),
       // `root` here is already a confined, real project path — the same one
       // that becomes the started Goal's own — so this reads that project's
@@ -9079,9 +9083,9 @@ export class Host {
     if ((await openRepositoryRoot(folder, opened).catch(() => null)) !== null) return
     // Where it leads, as the folder rule says it: a link in an open folder
     // otherwise reads as a folder inside it.
-    throw new Error(
-      `${await this.#realPath(folder)} is outside every folder and repository opened here. Open it first.`,
-    )
+    const path = await this.#realPath(folder)
+    throw Object.assign(new Error(`${path} is outside every folder and repository opened here. Open it first.`),
+      { wireCode: 'refused', wireData: { openProject: path } })
   }
 
   /**
