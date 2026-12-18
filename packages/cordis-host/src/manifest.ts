@@ -108,13 +108,15 @@ export const parseManifest = (
     throw new ManifestError(context.path, 'main must not escape the plugin directory')
   }
 
-  // A plugin made for another plugin API is refused before anything else is
-  // read from it: what it asks of `ctx` may not exist here, or mean something
-  // else. No `engines` at all is a plugin written before the version existed.
+  // A plugin made for another plugin API is refused, at install and at every
+  // start, before its permissions are read: what it asks of `ctx` may not
+  // exist here, or mean something else. No `engines.harnessdesk` (absent or
+  // null) is a plugin written before the version existed, accepted as it
+  // always was.
   let engines: PluginManifest['engines']
   if (raw['engines'] !== undefined) {
     const declared = isRecord(raw['engines']) ? raw['engines']['harnessdesk'] : undefined
-    if (declared !== undefined) {
+    if (declared !== undefined && declared !== null) {
       if (typeof declared !== 'string') {
         throw new ManifestError(context.path, 'engines.harnessdesk must be a string such as "^1.0"')
       }

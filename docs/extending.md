@@ -928,8 +928,9 @@ a minor step, and removing or changing one is a major step. `^1.2` asks for
 1.2 or any later 1.x. The host checks the range when it shows the plugin for
 install and again each time it starts the plugin. A plugin outside that range
 is refused before any of its code runs, and the refusal says which side to
-update. A manifest without `engines` predates the version and loads as it
-always has. Declare the field in any plugin kept outside this repository.
+update. One refused at start stays in the plugin list as failed, with that
+reason and Uninstall. A manifest without `engines.harnessdesk`, or with it
+null, predates the version and loads as it always has. Declare the field in any plugin kept outside this repository.
 
 The entry exports the Cordis half **as `plugin`** (or as the default export):
 

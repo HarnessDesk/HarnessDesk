@@ -94,6 +94,18 @@ test('a manifest says which plugin API it was made for, and the host refuses one
     )
   }
   assert.throws(() => parseManifest({ id: 'demo', engines: { harnessdesk: 1 } }, at), ManifestError)
+  // Null says nothing, as absent does.
+  assert.equal(parseManifest({ id: 'demo', engines: { harnessdesk: null } }, at).manifest.engines, undefined)
+  // Spaces around the range or after the caret are not a different range.
+  assert.deepEqual(parseManifest({ id: 'demo', engines: { harnessdesk: ` ^${major}.${minor} ` } }, at).manifest.engines, { harnessdesk: `^${major}.${minor}` })
+  assert.doesNotThrow(() => parseManifest({ id: 'demo', engines: { harnessdesk: `^ ${major}.${minor}` } }, at))
+  // A leading zero is read as the number it spells.
+  assert.doesNotThrow(() => parseManifest({ id: 'demo', engines: { harnessdesk: `^0${major}.${minor}` } }, at))
+  // An older major is a different message from a newer one, through the manifest too.
+  assert.throws(
+    () => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major - 1}.9` } }, at),
+    (error: unknown) => error instanceof ManifestError && /was made for an older HarnessDesk/.test(error.message),
+  )
 })
 
 test('a plugin made for an older major plugin API is told so', () => {
@@ -389,6 +401,27 @@ test('a plugin made for a newer plugin API is refused before it is copied in', a
   await assert.rejects(() => inspect(newer), /needs a newer HarnessDesk/)
   await assert.rejects(() => install(newer), /needs a newer HarnessDesk/)
   assert.deepEqual(await readdir(root), [])
+})
+
+test('an installed plugin whose manifest stops reading stays listed with the reason, and can be removed', async (t) => {
+  const root = await withPluginsRoot(t)
+  await install(FIXTURE)
+  // Installed, then its manifest changed under it: an update made for a newer
+  // HarnessDesk copied over by hand, say.
+  const path = join(root, 'sample', 'harnessdesk.plugin.json')
+  const [major] = PLUGIN_API_VERSION.split('.').map(Number) as [number]
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), engines: { harnessdesk: `^${major + 1}.0` } }))
+  // Neither of these was put here by an install.
+  await mkdir(join(root, 'Not An Id'))
+  await mkdir(join(root, '.cache'))
+
+  const listed = await listInstalled()
+  assert.deepEqual(listed.map((entry) => entry.id), ['sample'])
+  assert.equal(listed[0]?.directory, join(root, 'sample'))
+  assert.match(listed[0]?.problem ?? '', /needs a newer HarnessDesk/)
+
+  await uninstall('sample')
+  assert.deepEqual(await listInstalled(), [])
 })
 
 test('a directory with no manifest is refused', async (t) => {

@@ -751,6 +751,10 @@ export class ExtensionKernel implements CapabilityRegistry {
   async loadInstalledPlugins(): Promise<void> {
     for (const entry of await listInstalled()) {
       if (this.#plugins.has(entry.id)) continue
+      if (entry.problem) {
+        this.#logger.error?.('installed plugin failed to load', { plugin: entry.id, error: entry.problem })
+        continue
+      }
       try {
         await this.load(await loadInstalled(entry.directory))
       } catch (error) {

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { ContributionId, ExtensionEvent, SessionId } from '@harnessdesk/protocol'
 
-import { mergePermissions } from '@harnessdesk/cordis-host'
+import { mergePermissions, PLUGIN_API_VERSION } from '@harnessdesk/cordis-host'
 
 import { PluginHostProcess, type SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '../src/index.js'
 import { childrenGone, childrenUp, Hosts } from './hosts.js'
@@ -387,6 +387,30 @@ test('a plugin that renamed itself in its manifest does not start under the new 
     assert.equal(((await harness.host.stats()).processes ?? []).filter((entry) => entry.plugin !== undefined).length, 0, 'no plugin process runs')
     const record = await readFile(join(dir, 'plugin-consent.json'), 'utf8').catch(() => '{}')
     assert.equal(record.includes('renamed'), false, 'and nothing was recorded as agreed for the new name')
+  } finally {
+    await cleanup(harness)
+  }
+})
+
+test('a plugin made for a newer plugin API is listed as failed with the reason at start, and can be uninstalled', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-perplugin-'))
+  const target = join(dir, 'plugins', 'good')
+  await cp(join(FIXTURES, 'plugin-good'), target, { recursive: true })
+  const path = join(target, 'harnessdesk.plugin.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+  const [major] = PLUGIN_API_VERSION.split('.').map(Number) as [number]
+  await writeFile(path, JSON.stringify({ ...manifest, engines: { harnessdesk: `^${major + 1}.0` } }))
+  const harness = await make(dir, 'newer plugin API')
+  try {
+    const good = harness.host.plugins().find((plugin) => plugin.identity.id === 'good')
+    assert.ok(good, 'it is listed, not dropped')
+    assert.equal(good.state.type, 'failed')
+    assert.match(good.state.type === 'failed' ? good.state.message : '', /needs a newer HarnessDesk/, 'with the reason in words')
+    assert.equal(((await harness.host.stats()).processes ?? []).filter((entry) => entry.plugin !== undefined).length, 0, 'no plugin process runs')
+
+    await harness.host.uninstallPlugin('good')
+    assert.equal(harness.host.plugins().some((plugin) => plugin.identity.id === 'good'), false)
+    assert.equal(await readFile(path, 'utf8').then(() => true, () => false), false, 'its files are gone')
   } finally {
     await cleanup(harness)
   }

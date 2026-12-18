@@ -210,6 +210,8 @@ export interface InstalledPlugin {
   readonly id: string
   readonly directory: string
   readonly source: PluginSource
+  /** Why its manifest does not read, when it does not; the id is then its directory's name. */
+  readonly problem?: string
 }
 
 /**
@@ -410,15 +412,21 @@ export const listInstalled = async (root: string = pluginsRoot()): Promise<Insta
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const directory = join(root, entry.name)
+    // The origin the install wrote down, as loading reads it: the copy's
+    // own directory called every plugin a local one (#45).
+    const source = await recordedSource(directory)
     try {
-      // The origin the install wrote down, as loading reads it: the copy's
-      // own directory called every plugin a local one (#45).
-      const source = await recordedSource(directory)
       const pkg = await readManifestAt(directory, source)
       out.push({ id: pkg.manifest.id, directory, source: pkg.manifest.source ?? source })
-    } catch {
-      // A directory without a readable manifest is not an installed plugin.
-      // Listing it would only produce an entry nothing can act on.
+    } catch (error) {
+      // A plugin whose manifest no longer reads is still installed: one made
+      // for another plugin API, or one edited by hand since. It stays listed
+      // with the reason, so the person sees why it did not start and can
+      // remove it, rather than finding it gone with nothing to say why. Only a
+      // directory named as an install names it: anything else in here was not
+      // put here by an install, and Uninstall could not name it.
+      if (!isPluginId(entry.name)) continue
+      out.push({ id: entry.name, directory, source, problem: error instanceof Error ? error.message : String(error) })
     }
   }
   return out

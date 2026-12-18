@@ -9210,7 +9210,10 @@ a mismatch is found only when a call reaches a service that is missing or
 behaves differently, partway through a task. The manifest now declares
 `engines.harnessdesk` as a caret range. The host refuses a plugin it does
 not satisfy when it reads the manifest, at install and at every start, and
-the reason says whether to update HarnessDesk or the plugin.
+the reason says whether to update HarnessDesk or the plugin. A plugin refused
+at start stays in the plugin list as failed, with the reason and Uninstall;
+dropping it from the list would leave the person with a plugin that is gone
+and nothing to say why.
 
 The version belongs to the plugin API, not to the app. Releases that leave
 `ctx` alone do not move it, so a plugin is not refused because an unrelated
