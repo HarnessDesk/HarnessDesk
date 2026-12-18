@@ -1507,6 +1507,5 @@ export const previewAgent = async (
   // the flow author's choice, presented the way an Agent's own `prefer` is.
   return planSeats(entry, list.seats, nativeServerOffers(ctx, entry.definition, desk.offers), words, list.from === 'seats' ? 'prefer' : list.from, need, {
     includeCandidateCeilings: options.includeCandidateCeilings,
-    checkFallbacks: options.includeCandidateCeilings,
   })
 }

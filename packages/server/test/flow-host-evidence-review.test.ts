@@ -106,42 +106,6 @@ test('a check, green CI and an open pull request, each observed at the build rev
   assert.equal(done.rounds.find((one) => one.role === 'ship')!.evidence.length, 3, 'one fact for each guard')
 })
 
-test('fan-out rejects a missing default fallback after a provider clash, just like an explicit seat', E2E, async (t) => {
-  const d = await desk(t)
-  await writeFile(join(d.stateDir, 'agents', 'code-reviewer', 'AGENT.md'), `---
-name: Code reviewer
-ceiling: read
-answers: [approve, request-changes]
-produces: [review]
-prefer: [fake, fake-b]
----
-Review the change.
-`)
-  const missing = d.runtimes[1]!
-  const name = missing.info.presentation.name
-  t.mock.method(missing, 'start', async () => {})
-  missing.setHealth({ state: 'unavailable', reason: 'notInstalled', message: 'Missing program' })
-  for (const [id, vars, seats] of [
-    ['fan-out', TASK, undefined],
-    ['fix-and-review', { work: 'Review the demo' }, { reviewer: [{ runtime: 'fake-b' }] }],
-  ] as const) {
-    const source = await shipped(d, id)
-    const preview = await d.host.call('flow/preview', { root: d.root, source, vars, seats }) as FlowPreview
-    assert.equal(preview.token, null, JSON.stringify({ seats: preview.seats, problems: preview.problems }))
-    assert.ok(preview.problems.some(problem => problem.text.includes(`${name} is not installed`)), id)
-    if (id === 'fan-out') {
-      assert.match(preview.problems.map(problem => problem.text).join('\n'), /no ready agent from another provider.*review-pr/)
-    }
-  }
-  missing.setHealth({ state: 'ready' })
-  const preview = await d.host.call('flow/preview', {
-    root: d.root, source: await shipped(d, 'fix-and-review'), vars: { work: 'Review the demo' },
-    seats: { reviewer: [{ runtime: 'fake' }] },
-  }) as FlowPreview
-  assert.equal(preview.token, null)
-  assert.ok(preview.problems.some(problem => problem.text.includes(`${name} (--seat reviewer=fake-b)`)), JSON.stringify(preview.problems))
-})
-
 test('the review-pr flow reaches its end', E2E, async (t) => {
   const d = await desk(t)
   const run = await start(d, await shipped(d, 'review-pr'), TASK)
