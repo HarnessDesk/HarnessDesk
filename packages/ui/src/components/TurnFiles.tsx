@@ -185,7 +185,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
             {reverted && <Chip tone="neutral" size="sm">put back</Chip>}
           </Text>
         </span>
-        <ToolBodyControls placement="end">
+        <ToolBodyControls placement="end" data-edge-pull-slot="">
           {!committed && turn.status !== 'inProgress' &&
             (reverted ? (
               <Button

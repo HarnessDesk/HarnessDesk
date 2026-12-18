@@ -61,8 +61,13 @@ test('welcome chips and the New session menu keep their spacing when a folder is
   const runtimes = welcome(page).locator('[aria-label="Runtimes"]')
   const more = page.getByRole('button', { name: 'More ways to start', exact: true })
   const menu = page.locator('[data-slot="popover-popup"]').filter({ has: page.getByRole('menuitem', { name: /^New session/ }) })
-  await more.click()
-  const beforeMenu = (await menu.boundingBox())!
+  const menuBox = async () => {
+    await more.click()
+    // Measure the final popup position after its scale-in.
+    await expect(menu).toHaveCSS('scale', 'none')
+    return (await menu.boundingBox())!
+  }
+  const beforeMenu = await menuBox()
   await page.keyboard.press('Escape')
   const beforeTitle = (await title.boundingBox())!.y
   const beforeRows = (await runtimes.boundingBox())!.y
@@ -71,8 +76,7 @@ test('welcome chips and the New session menu keep their spacing when a folder is
   await expect(welcome(page)).toContainText('Working in storefront')
   expect((await title.boundingBox())!.y).toBeCloseTo(beforeTitle, 0)
   expect((await runtimes.boundingBox())!.y).toBeCloseTo(beforeRows, 0)
-  await more.click()
-  const afterMenu = (await menu.boundingBox())!
+  const afterMenu = await menuBox()
   expect(afterMenu.x).toBeCloseTo(beforeMenu.x, 0)
   expect(afterMenu.width).toBeCloseTo(beforeMenu.width, 0)
 })
@@ -156,20 +160,30 @@ for (const theme of ['light', 'dark'] as const) {
   })
 
   test(`the new-worktree default keeps its words when the toolbar is crowded in ${theme}`, async ({ page }) => {
-    await open(page, theme, '&repo')
+    const folderName = 'storefront-international-checkout'
+    await open(page, theme, '&repo&long-folder')
     await welcome(page).getByRole('button', { name: 'Choose folder…', exact: true }).click()
-    await page.getByRole('dialog', { name: 'Choose a project folder' }).getByRole('button', { name: 'Open “storefront”', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Choose a project folder' }).getByRole('button', { name: `Open “${folderName}”`, exact: true }).click()
     // At this width the toolbar is short of room and the work-in track has to give some back.
     await page.setViewportSize({ width: 900, height: 900 })
     await page.getByRole('button', { name: 'Toggle rail', exact: true }).click()
     const place = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'New worktree' })
     await expect(place).toHaveAttribute('title', /^Starts in a fresh worktree.*each session gets its own\. To work in the folder itself, choose Local\.$/)
-    const clipped = (locator: typeof place) => locator.evaluate(button => [...button.querySelectorAll<HTMLElement>('[data-slot="text"]')].some(word => word.scrollWidth > word.clientWidth) || button.scrollWidth > button.clientWidth)
-    expect(await clipped(place)).toBe(false)
-    // The folder's name is the one that yields, as the toolbar's fold steps count it.
-    const folder = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'storefront' })
-    expect((await folder.boundingBox())!.width).toBeLessThan(80)
-    expect(await clipped(folder)).toBe(true)
+    const word = place.getByText('New worktree', { exact: true })
+    const clippedBy = await word.evaluate(node => {
+      const text = document.createRange()
+      text.selectNodeContents(node)
+      return text.getBoundingClientRect().right - node.getBoundingClientRect().right
+    })
+    // Integer scrollWidth and clientWidth can agree while the final glyph
+    // still crosses the clip edge and Chromium substitutes an ellipsis.
+    expect(clippedBy).toBeLessThanOrEqual(1 / 64)
+    // Measure the truncating label directly. The trigger now reserves even
+    // padding, so its outer width can grow while the name still yields.
+    const folder = page.locator('[data-composer-track="work-in"] button').filter({ hasText: folderName })
+    const name = folder.locator('[data-composer-folder-name]')
+    expect(await name.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    expect(await folder.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   })
 
   test(`a desk that has worked opens drafts on the plain pane in ${theme}`, async ({ page }) => {

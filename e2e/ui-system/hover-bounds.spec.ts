@@ -9,6 +9,10 @@ import { applyLeftColumnActions, applySettingsNavigationActions } from './left-c
 
 test.use({ viewport: { width: 1280, height: 840 }, actionTimeout: 6_000, trace: 'off' })
 
+const projectDisclosure = '[data-dashboard-table="projects"] td:first-child button[aria-expanded]'
+const dashboardHoverControl = `${projectDisclosure}, [aria-label="Filter accounts by shape"] [data-slot="toggle-group-item"]`
+const dashboardHoverFrames = ['dashboard-plans', 'dashboard-scoped-plans', 'dashboard-borrowed-plans', 'dashboard-projects']
+
 const armedDraft = 'frame-wall=draft&frame-details-case=armed'
 
 async function openFrame(page: Page, destination: WallDestination, theme: 'light' | 'dark') {
@@ -28,6 +32,11 @@ async function openFrame(page: Page, destination: WallDestination, theme: 'light
   if (destination.id === 'settings-appearance') {
     await expect(page.getByLabel('Code editor preview').locator('.cm-content')).toContainText('export const plan')
   }
+  if (dashboardHoverFrames.includes(destination.id)) {
+    // The page transition can still cover the table after the wall is ready.
+    // Wait until its real controls can receive the pointer before sampling.
+    await page.locator(dashboardHoverControl).last().hover()
+  }
   await page.evaluate(async () => {
     await document.fonts.ready
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -35,6 +44,10 @@ async function openFrame(page: Page, destination: WallDestination, theme: 'light
 }
 
 async function auditHover(page: Page) {
+  // Read the resting and hovered fills at their endpoints. Sampling a color
+  // transition immediately after a pointer move can see the resting value
+  // on one browser and a partially painted fill on another.
+  await page.addStyleTag({ content: '* { transition: none !important }' })
   await page.mouse.move(0, 0)
   const candidates = await page.evaluate(() => {
     const selector = 'button, a[href], summary, input, select, [role="button"], [role="link"], [role="tab"], [role="radio"], [role="switch"], [role="checkbox"], [role^="menuitem"], [role="option"], [role="treeitem"], [role="row"][tabindex], [data-interactive]'
@@ -88,6 +101,7 @@ async function auditHover(page: Page) {
   })
   const offenders = []
   let fills = 0
+  let dashboardFills = 0
   for (const { index, x, y, rest, cutByScroll, radiusTokens } of candidates) {
     // A list row partway into its scrollport is in transit. Scroll the list
     // to audit its whole plate, then return to the original frame position.
@@ -111,7 +125,7 @@ async function auditHover(page: Page) {
       const plate = await page.locator(`[data-hover-audit="${index}"]`).boundingBox()
       if (plate) await page.mouse.move(plate.x + plate.width / 2, plate.y + plate.height / 2)
     } else await page.mouse.move(x, y)
-    const result = await page.evaluate(({ index, rest, radiusTokens, cutByScroll }) => {
+    const result = await page.evaluate(({ index, rest, radiusTokens, cutByScroll, dashboardHoverControl }) => {
       const node = document.querySelector<HTMLElement>(`[data-hover-audit="${index}"]`)
       if (!node?.matches(':hover')) return null
       const style = getComputedStyle(node)
@@ -208,9 +222,12 @@ async function auditHover(page: Page) {
         // are its two CSS paddings; the ink must still stay within the plate.
         const distributed = /start|left|between|normal/.test(style.justifyContent)
           || [...node.children].some(child => px(getComputedStyle(child).flexGrow) > 0)
-        if (!centredIcon && (Math.min(start, end) < 3.99
-          || (distributed ? Math.abs(padStart - padEnd) : Math.abs(start - end)) > 2.01)) {
-          failures.push(`insets ${start.toFixed(1)}/${end.toFixed(1)} (padding ${padStart}/${padEnd})`)
+        // Blink stores each edge on a 1/64px layout grid. A Range and the
+        // plate edge can round independently, especially at fractional zoom.
+        const rounding = 2 / (64 * Math.min(zoom, 1))
+        if (!centredIcon && (Math.min(start, end) < 4 - rounding
+          || (distributed ? Math.abs(padStart - padEnd) : Math.abs(start - end)) > 2 + rounding)) {
+          failures.push(`insets ${start.toFixed(3)}/${end.toFixed(3)} (padding ${padStart}/${padEnd}, font ${style.fontFamily.split(',')[0]} ${style.fontSize}, zoom ${zoom})`)
         }
       }
       const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius]
@@ -257,9 +274,10 @@ async function auditHover(page: Page) {
       return {
         name: (node.getAttribute('aria-label') ?? node.getAttribute('title') ?? node.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 65),
         slot: slot(node), variant: node.getAttribute('data-variant'), radius: style.borderTopLeftRadius,
+        dashboard: node.matches(dashboardHoverControl),
         failures, classes: failures.length ? [...node.classList].filter(name => name.startsWith('_')) : undefined,
       }
-    }, { index, rest, radiusTokens, cutByScroll })
+    }, { index, rest, radiusTokens, cutByScroll, dashboardHoverControl })
     if (scrolled.length) await page.evaluate(offsets => {
       for (const [index, offset] of offsets.entries()) {
         const parent = document.querySelector<HTMLElement>(`[data-hover-audit-scroll="${index}"]`)
@@ -271,9 +289,10 @@ async function auditHover(page: Page) {
     }, scrolled)
     if (!result) continue
     fills++
+    if (result.dashboard) dashboardFills++
     if (result.failures.length) offenders.push(result)
   }
-  return { candidates: candidates.length, fills, offenders }
+  return { candidates: candidates.length, fills, dashboardFills, offenders }
 }
 
 for (const theme of WALL_THEMES) for (const scale of [1, 1.5]) test.describe(`${theme} · ${scale * 100}%`, () => {
@@ -287,13 +306,59 @@ for (const theme of WALL_THEMES) for (const scale of [1, 1.5]) test.describe(`${
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
       await openFrame(page, destination, theme)
       const result = await auditHover(page)
+
       await info.attach('hover audit', { contentType: 'application/json', body: JSON.stringify(result) })
       if (['armed-draft', 'conversation-browser', 'conversation-git', 'left-work', 'settings-appearance', 'team-run-details'].includes(destination.id)) {
         expect(result.fills, 'the frame must expose hoverable controls').toBeGreaterThan(0)
       }
+      if (dashboardHoverFrames.includes(destination.id)) {
+        expect(result.dashboardFills, 'the Dashboard table controls must be audited').toBeGreaterThan(0)
+      }
       expect(result.offenders).toEqual([])
+      if (destination.id === 'dashboard-projects') {
+        const edges = await page.locator(projectDisclosure).evaluateAll(buttons => buttons.map(button => {
+          const cell = button.closest('td')!
+          const cellStyle = getComputedStyle(cell)
+          const box = cell.getBoundingClientRect()
+          const plate = button.getBoundingClientRect()
+          const glyph = button.querySelector('svg')!.getBoundingClientRect()
+          const style = getComputedStyle(button)
+          return [
+            glyph.left - (box.left + parseFloat(cellStyle.paddingLeft)),
+            plate.right - parseFloat(style.paddingRight) - (box.right - parseFloat(cellStyle.paddingRight)),
+          ]
+        }))
+        for (const [start, end] of edges) {
+          expect(Math.abs(start!), 'the disclosure glyph stays on its cell inset').toBeLessThanOrEqual(0.5)
+          expect(Math.abs(end!), 'hover padding preserves the cell content width').toBeLessThanOrEqual(0.5)
+        }
+      }
     })
   }
+})
+
+test('fractional hover geometry accepts even padding and rejects missing or uneven padding', async ({ page }) => {
+  await page.setContent(`<!doctype html><style>
+    :root { --hd-radius-sm: 6px; }
+    section { display: flex; gap: 12px; margin-left: 13.3px; zoom: 1.5; }
+    button { display: inline-flex; justify-content: center; padding: 0 4px;
+      border: none; border-radius: var(--hd-radius-sm); background: transparent; font: 13px Arial; }
+    button:hover { background: #ddd; }
+    #flush { padding-right: 0; }
+    #uneven { padding-right: 7px; font-family: serif; }
+  </style>
+  <section>
+    <button>Even padding</button>
+    <button id="flush">Flush label</button>
+    <button id="uneven">Uneven padding</button>
+  </section>`)
+  await page.getByRole('button', { name: 'Uneven padding' }).hover()
+  const result = await auditHover(page)
+  expect(result).toMatchObject({ candidates: 3, fills: 3 })
+  expect(result.offenders.map(({ name, failures }) => [name, failures.map(failure => failure.split(' ')[0])])).toEqual([
+    ['Flush label', ['insets']],
+    ['Uneven padding', ['insets']],
+  ])
 })
 
 test('armed draft keeps even folder and Details hover bounds', async ({ page }) => {
