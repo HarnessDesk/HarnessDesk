@@ -10,7 +10,8 @@
  * The behaviour it encodes:
  *
  * - Checks happen only in the packaged app, shortly after launch and every few
- *   hours after that. `HARNESSDESK_NO_UPDATE_CHECK=1` — the same switch that
+ *   hours after that, and only where a release publishes a feed
+ *   (`FEED_PLATFORMS`). `HARNESSDESK_NO_UPDATE_CHECK=1` — the same switch that
  *   silences agent-update advisories — turns them off entirely.
  * - A background check never interrupts. It speaks through one menu item,
  *   which reads "Check for Updates…" until an update is downloaded and
@@ -37,13 +38,25 @@ export const feedOverride = (env) => {
 }
 
 /**
- * Whether this process should look for app updates at all. Packaged builds
- * do unless switched off; a dev build only when explicitly pointed at a feed,
- * which is how the updater is exercised without shipping anything.
+ * The platforms a release publishes an update feed for. A release builds,
+ * signs and uploads the macOS app alone (`docs/release.md`), so an installed
+ * Windows app would ask GitHub for a `latest.yml` no release carries and could
+ * only ever answer with an error. Add a platform here in the same change that
+ * makes a release publish its feed.
  */
-export const updatesAllowed = ({ packaged, env }) => {
+export const FEED_PLATFORMS = new Set(['darwin'])
+
+/**
+ * Whether this process should look for app updates at all. Packaged builds
+ * do unless switched off or no release publishes for their platform; a dev
+ * build only when explicitly pointed at a feed, which is how the updater is
+ * exercised without shipping anything — on any platform. `platform` is the
+ * shell's own; it defaults to the one a release covers.
+ */
+export const updatesAllowed = ({ packaged, env, platform = 'darwin' }) => {
   if (env['HARNESSDESK_NO_UPDATE_CHECK'] === '1') return false
-  return packaged || feedOverride(env) !== null
+  if (feedOverride(env) !== null) return true
+  return packaged && FEED_PLATFORMS.has(platform)
 }
 
 /** What the one menu item says and does in each phase. */
@@ -70,6 +83,7 @@ export const attachAppUpdates = ({
   updater,
   env,
   packaged,
+  platform = 'darwin',
   version,
   onMenu,
   showDialog,
@@ -77,7 +91,7 @@ export const attachAppUpdates = ({
   onCheckResult = () => {},
   log = () => {},
 }) => {
-  if (!updatesAllowed({ packaged, env })) {
+  if (!updatesAllowed({ packaged, env, platform })) {
     onMenu(null)
     return { check: () => {}, menu: () => null, installing: () => false, dispose: () => {} }
   }

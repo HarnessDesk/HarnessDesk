@@ -22,6 +22,13 @@ test('the PATH walk is one text in the three packages that need it (#129)', () =
   assert.equal(read('packages/codex/src/which.ts'), server, 'codex has drifted from the server copy')
 })
 
+test('the Windows launch rule is one text in the three packages that spawn agent commands', () => {
+  const read = (path: string) => readFileSync(join(checkout(), path), 'utf8')
+  const server = read('packages/server/src/installs/launch.ts')
+  assert.equal(read('packages/transport-acp/src/launch.ts'), server, 'transport-acp has drifted from the server copy')
+  assert.equal(read('packages/codex/src/launch.ts'), server, 'codex has drifted from the server copy')
+})
+
 type Strip = (source: string, fileName: string, options: { readonly strict: boolean }) => string
 
 /**

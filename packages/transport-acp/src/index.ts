@@ -1,6 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
+import { launchFor } from './launch.js'
+
+export * from './launch.js'
+
 /**
  * The Agent Client Protocol, from the client side.
  *
@@ -1059,8 +1063,17 @@ export class AcpConnection {
     // And that wait yields, so another `start()` may have got there first.
     if (this.alive) return true
     const launch = this.#launch ?? this.#options
-    const child = spawn(launch.command, [...(launch.args ?? [])], {
+    const env = {
+      ...(this.#options.baseEnv ? this.#options.baseEnv() : process.env),
+      ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
+      ...this.#extraEnv,
+    }
+    // `npx` and most agent CLIs are `.cmd` files on Windows, which Node will not spawn without `cmd.exe` (`launch.ts`).
+    const started = launchFor(launch.command, launch.args ?? [], { env })
+    const child = spawn(started.command, [...started.args], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(started.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       /* Its own process group, so it can be ended as a family.
          A bridge is rarely a leaf: it spawns the vendor's CLI, which spawns
          that CLI's own MCP servers. Killing the bridge alone left the CLI and
@@ -1069,11 +1082,7 @@ export class AcpConnection {
          With a group of its own, one signal reaches all of them. */
       detached: process.platform !== 'win32',
       ...(launch.cwd ? { cwd: launch.cwd } : {}),
-      env: {
-        ...(this.#options.baseEnv ? this.#options.baseEnv() : process.env),
-        ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
-        ...this.#extraEnv,
-      },
+      env,
     })
     this.#child = child
 
