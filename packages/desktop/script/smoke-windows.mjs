@@ -321,7 +321,7 @@ async function diagnose() {
   if (diagnosed) return
   diagnosed = true
   if (output) console.error(`\nsmoke: the app's last output:\n${output}`)
-  for (const file of [...listFiles(home), ...listFiles(profile)].filter((path) => /\.(log|jsonl|ndjson)$/.test(path)).slice(0, 8)) {
+  for (const file of [...listFiles(home), ...listFiles(profile)].filter((path) => /\.(log|jsonl|ndjson)$/.test(path) || /[\\/]crashes[\\/][^\\/]+\.json$/.test(path)).slice(0, 12)) {
     try { console.error(`\nsmoke: ${file.slice(scratch.length + 1)} (last lines):\n${readFileSync(file, 'utf8').split('\n').slice(-40).join('\n')}`) } catch {}
   }
   if (debuggerPort) {
