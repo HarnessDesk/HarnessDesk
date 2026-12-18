@@ -62,6 +62,22 @@ it('keeps an expired request in the inbox and a late answer cannot send or resto
   expect(store.getSnapshot().approvals).toHaveLength(0)
 })
 
+it('a stopped or elsewhere-answered request leaves no expiry warning', () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { preferencesLoaded: true })
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  for (const [id, resolution] of [
+    ['stopped', { outcome: 'abandoned', reason: 'The turn was stopped before it was answered.' }],
+    ['elsewhere', { outcome: 'abandoned', reason: 'Answered in another client.' }],
+  ] as const) {
+    const approval = { id: approvalId(id), sessionId: sessionId('session'), requestedAt: 1, type: 'userInput' as const, tool: 'question', questions: [] }
+    handlers.onEvent(runtimeId('fixture'), { type: 'approval/requested', approval })
+    handlers.onEvent(runtimeId('fixture'), { type: 'approval/resolved', sessionId: approval.sessionId, approvalId: approval.id, resolution })
+  }
+  expect(store.getSnapshot().approvals).toHaveLength(0)
+  expect(store.getSnapshot().inbox.some(item => item.title === 'Approval expired')).toBe(false)
+})
+
 it('does not revive a card when expiry crosses an in-flight refusal', async () => {
   const store = new AppStore('ws://localhost:0/')
   const key = sessionKey('fixture', 'session')

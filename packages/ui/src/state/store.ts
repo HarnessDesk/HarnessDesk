@@ -12842,15 +12842,19 @@ export class AppStore {
         const token = JSON.stringify([key, event.approvalId])
         this.#expiredApprovals.add(token)
         if (this.#expiredApprovals.size > 2000) this.#expiredApprovals.delete(this.#expiredApprovals.values().next().value!)
-        const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
-        const title = pending?.type === 'permission' && pending.networkAccess
-          ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
-        const name = this.#snapshot.sessions.get(key)?.title || 'Conversation'
-        const at = Date.now()
-        this.#whenInboxReady(() => this.keep({
-          id: `expired:${token}`, title, body: APPROVAL_EXPIRED, at, tone: 'warning',
-          from: { runtime, sessionId: event.sessionId, name },
-        }))
+        // Only a request the agent stopped waiting for says so in the Inbox: a
+        // stop the person made, or an answer from another client, is not news.
+        if (event.resolution.outcome === 'expired') {
+          const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
+          const title = pending?.type === 'permission' && pending.networkAccess
+            ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
+          const name = this.#snapshot.sessions.get(key)?.title || 'Conversation'
+          const at = Date.now()
+          this.#whenInboxReady(() => this.keep({
+            id: `expired:${token}`, title, body: APPROVAL_EXPIRED, at, tone: 'warning',
+            from: { runtime, sessionId: event.sessionId, name },
+          }))
+        }
       }
       this.#patch({
         approvals: this.#snapshot.approvals.filter(
