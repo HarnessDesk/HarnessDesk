@@ -1582,6 +1582,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     brief: isFilled, cwd: optional(isFilled), seat: optional(flowSeatValidator), mode: optional(literalUnion('read', 'write', 'full')),
     commit: optional(isFilled), title: optional(isFilled), continue: optional(isFilled),
   }),
+  'brief/list': goalShape({ project: optional(isFilled), active: optional(isBoolean) }),
+  'brief/stop': goalShape({ run: isFilled }),
   'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
@@ -1777,6 +1779,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     dependsOn: optional(arrayOf(isNumber)),
     plan: optional(isNumber),
   }),
+  'team/card-result': goalShape({ room: isFilled, id: isNumber }),
   'team/intent': shape({
     room: isString,
     id: isNumber,

@@ -18,6 +18,7 @@ const LEAD_METHOD_LABELS: Readonly<Record<LeadMethod, { readonly permission: str
   'attachment/seat': { permission: 'Read worker attachments' },
   'goal/list': { permission: 'List Teams', activity: 'Finding Teams' },
   'goal/read': { permission: 'Read a Team', activity: 'Reading a Team' },
+  'team/card-result': { permission: 'Read a card result' },
   'team/intent': { permission: 'Update a Team' },
   'flow/catalog': { permission: 'Browse Flows', activity: 'Finding workflows' },
   'flow/source': { permission: 'Read a Flow', activity: 'Reading a workflow' },

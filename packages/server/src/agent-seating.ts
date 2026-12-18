@@ -224,7 +224,7 @@ export const reasonAgainst = (seat: FlowSeat, offers: readonly SeatOffer[], need
      is nothing to check it against. */
   if (seat.model) {
     if (offer.models === null) return { kind: 'modelsUnread', model: seat.model }
-    if (!offer.models.includes(seat.model)) return { kind: 'noModel', model: seat.model }
+    if (!offer.models.includes(seat.model)) return { kind: 'noModel', model: seat.model, available: offer.models }
     if (offer.spentModels?.includes(seat.model)) return { kind: 'spentModel', model: seat.model }
   }
   /*
@@ -281,6 +281,10 @@ export const fragmentOf = (difference: SeatDifference): string => {
  * named by the id a seat spec writes, because that is the text a person can
  * find in an `AGENT.md` and change. A surface words the reason itself.
  */
+export const availableModels = (models: readonly string[]): string => models.length
+  ? ` Available models: ${models.slice(0, 10).join(', ')}${models.length > 10 ? ` and ${models.length - 10} more` : ''}.`
+  : ''
+
 export const sentenceOf = (runtime: string, reason: SeatReason): string => {
   switch (reason.kind) {
     case 'notInstalled':
@@ -300,7 +304,7 @@ export const sentenceOf = (runtime: string, reason: SeatReason): string => {
     case 'modelsUnread':
       return `cannot tell whether ${runtime} offers ${reason.model}: its model list could not be read`
     case 'noModel':
-      return `${runtime} does not offer ${reason.model}`
+      return `${runtime} does not offer ${reason.model}.${availableModels(reason.available ?? [])}`
     case 'noEffort':
       return `${runtime} does not offer ${reason.effort} effort`
     case 'couldNotOpen':

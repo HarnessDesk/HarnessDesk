@@ -85,6 +85,17 @@ test('built CLI reads the real host and canonical relative/symlink project filte
   assert.equal(status.lines().length, 1)
   assert.equal(status.lines()[0].hello.hostVersion, '9.9.9')
   assert.equal(status.lines()[0].runs[0].id, r.run.id)
+  assert.deepEqual(status.lines()[0].hello.runtimes[0].models.map((model: { id: string }) => model.id), ['fake-1', 'fake-2'])
+  const models = launch(t, r.directory, r.home, ['status'])
+  assert.equal(await models.exit, 0, models.output().stderr)
+  assert.match(models.output().stdout, /fake-1/)
+  const prefix = r.run.goal.slice(5, 13)
+  const abbreviated = launch(t, r.directory, r.home, ['teams'])
+  assert.equal(await abbreviated.exit, 0, abbreviated.output().stderr)
+  assert.match(abbreviated.output().stdout, new RegExp('^' + prefix + '  '))
+  const named = launch(t, r.directory, r.home, ['status', '--team=finish', '--json'])
+  assert.equal(await named.exit, 0, named.output().stderr)
+  assert.equal(named.lines()[0].overviews[0].team, r.run.goal)
   const projectAlias = join(r.directory, 'project-alias'); await symlink(r.repo.dir, projectAlias)
   for (const [command, field] of [['runs', 'runs'], ['teams', 'teams']] as const) {
     const child = launch(t, r.directory, r.home, [command, '--json', '--project', 'project-alias'], r.directory)
@@ -93,6 +104,11 @@ test('built CLI reads the real host and canonical relative/symlink project filte
   }
   const wrong = launch(t, r.directory, r.home, ['teams', '--json', '--project', './other'], r.directory)
   assert.equal(await wrong.exit, 0); assert.deepEqual(wrong.lines()[0].teams, [])
+  const byPrefix = launch(t, r.directory, r.home, ['runs', '--team', prefix, '--json'])
+  assert.equal(await byPrefix.exit, 0, byPrefix.output().stderr)
+  assert.equal(byPrefix.lines()[0].runs[0].team, r.run.goal)
+  const missingRun = launch(t, r.directory, r.home, ['run', 'show', 'missing-run', '--json'])
+  assert.equal(await missingRun.exit, 4, missingRun.output().stderr)
   await r.complete()
   const active = launch(t, r.directory, r.home, ['runs', '--json'])
   assert.equal(await active.exit, 0); assert.deepEqual(active.lines()[0].runs, [])
@@ -199,6 +215,25 @@ test('no desk exits 3, unsafe boundary exits 4, invalid usage exits 2', async t 
   const usage = launch(t, directory, directory, ['open']); assert.equal(await usage.exit, 2)
 })
 
+test('EPERM during desk discovery still reaches the socket and preserves wrong-home exit 3', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await rig(t)
+  const preload = join(r.directory, 'denied-probe.mjs')
+  await writeFile(preload, `const kill = process.kill.bind(process);
+    process.kill = (pid, signal) => {
+      if (signal === 0) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+      return kill(pid, signal);
+    };`)
+  const status = launch(t, r.directory, r.home, ['status', '--json'], undefined, preload)
+  assert.equal(await status.exit, 0, status.output().stderr)
+  assert.equal(status.lines()[0].hello.hostVersion, '9.9.9')
+  const desks = launch(t, r.directory, r.home, ['desks', '--json'], undefined, preload)
+  assert.equal(await desks.exit, 0, desks.output().stderr)
+  assert.equal(desks.lines()[0].desks[0].hostVersion, '9.9.9')
+  const wrong = launch(t, r.directory, r.home, ['status', '--home', join(r.directory, 'missing')], undefined, preload)
+  assert.equal(await wrong.exit, 3, wrong.output().stderr)
+  assert.match(wrong.output().stderr, /noDesk/)
+})
+
 const stub = async (t: TestContext, reconnectCode?: string, terminalState?: 'stalled', delayHello = false, fail?: { method: string; code: string; message: string }) => {
   const directory = await mkdtemp('/tmp/hd-door-'); await chmod(directory, 0o700)
   const home = await realpath(directory)
@@ -223,6 +258,13 @@ const stub = async (t: TestContext, reconnectCode?: string, terminalState?: 'sta
   t.after(async () => { for (const ws of sockets.clients) ws.terminate(); await new Promise<void>(resolve => sockets.close(() => server.close(() => resolve()))); await rm(directory, { recursive: true, force: true }) })
   return { directory, home, helloSeen, drop: () => first!.terminate(), send: (notification: object) => first!.send(JSON.stringify(notification)) }
 }
+
+test('brief wait uses its deadline even if the desk has not answered hello', async t => {
+  const r = await stub(t, undefined, undefined, true)
+  const wait = launch(t, r.directory, r.home, ['run', 'wait', 'brief-demo', '--timeout', '0.5', '--json'], undefined, undefined, 5_000)
+  assert.equal(await wait.exit, 8, wait.output().stderr)
+  assert.deepEqual(wait.lines(), [{ run: 'brief-demo', outcome: 'timedOut' }])
+})
 
 test('stable watch consumes the independent raw queue while emitting only stable events', async t => {
   const r = await stub(t, 'incompatible')
@@ -612,7 +654,8 @@ rules:
   const count = holding.sessions.size
   const preview = launch(t, directory, d.stateDir, ['flow', 'preview', path, ...flags])
   assert.equal(await preview.exit, 0, preview.output().stderr)
-  assert.match(preview.output().stdout, /writer.*override.*held.*file:/)
+  assert.match(preview.output().stdout, /implementer.*override.*held/)
+  assert.doesNotMatch(preview.output().stdout, /file:\s*$/m)
   assert.match(preview.output().stdout, /held/); assert.match(preview.output().stdout, /check.*gate.*true/)
   assert.equal(holding.sessions.size, count, 'preview opens no session')
   const unknownRole = launch(t, directory, d.stateDir, ['flow', 'preview', path, '--project', d.root, '--seat', '__proto__=held'])
@@ -741,9 +784,9 @@ test('card CLI answers a person once, streams stable waiting ids, and reads the 
   const noHandoff = launch(t, r.directory, r.home, ['card', 'handoff', r.run.goal, String(card.id)])
   assert.equal(await noHandoff.exit, 1, noHandoff.output().stderr)
   assert.match(noHandoff.output().stderr, /no handoff/i)
-  const off = launch(t, r.directory, r.home, ['card', 'answer', r.run.goal, String(card.id), 'shipped'])
+  const off = launch(t, r.directory, r.home, ['card', 'answer', 'finish', String(card.id), 'shipped'])
   assert.equal(await off.exit, 4, off.output().stderr)
-  assert.match(off.output().stderr, /tierNotGranted/)
+  assert.match(off.output().stderr, /tierNotGranted.*Let command-line clients answer for me/)
   process.env['HARNESSDESK_CLIENTS_MAY_ANSWER'] = '1'
   const watch = launch(t, r.directory, r.home, ['waiting', '--watch', '--json'])
   await watch.until(lines => lines.some(one => one.type === 'waiting' && one.id === item.id))
@@ -771,7 +814,11 @@ test('card CLI answers a person once, streams stable waiting ids, and reads the 
     void check()
   })
   const shown = launch(t, r.directory, r.home, ['card', 'show', r.run.goal, String(card.id), '--json'])
-  assert.equal(await shown.exit, 0, shown.output().stderr); assert.deepEqual(shown.lines()[0], written)
+  assert.equal(await shown.exit, 0, shown.output().stderr); assert.deepEqual(shown.lines()[0], { ...written, result: null })
+  const abandoned = launch(t, r.directory, r.home, ['card', 'abandon', 'finish', String(card.id), '--reason', 'Ended', '--yes'])
+  assert.equal(await abandoned.exit, 4, abandoned.output().stderr)
+  assert.match(abandoned.output().stderr, /alreadyAnswered/)
+  assert.doesNotMatch(abandoned.output().stderr, /Possible next roles|Abandoning/)
   const handoff = launch(t, r.directory, r.home, ['card', 'handoff', r.run.goal, String(card.id)])
   assert.equal(await handoff.exit, 0, handoff.output().stderr)
   assert.equal(handoff.output().stdout, 'First line.\nSecond line.\n')
@@ -840,9 +887,8 @@ rules:
   const [secondCard] = await flowRig.claimed(d, second.goal, 'writer', 1)
   const refuse = launch(t, directory, d.stateDir, ['card', 'abandon', second.goal, String(secondCard!.id), '--reason', 'Replan'])
   assert.equal(await refuse.exit, 2, refuse.output().stderr)
-  assert.match(refuse.output().stderr, /rule after the role/)
-  assert.match(refuse.output().stderr, /reviewer/)
-  assert.match(refuse.output().stderr, /run stop/)
+  assert.match(refuse.output().stderr, /requires --yes/)
+  assert.doesNotMatch(refuse.output().stderr, /rule after the role/)
   const abandoned = launch(t, directory, d.stateDir, ['card', 'abandon', second.goal, String(secondCard!.id), '--reason', 'Replan', '--yes', '--json'])
   assert.equal(await abandoned.exit, 0, abandoned.output().stderr)
   assert.deepEqual(abandoned.lines()[0], { role: 'writer', nextRole: 'reviewer' })
@@ -929,7 +975,7 @@ test('status and run show replay the window stream, including check evidence, pa
         'flow/execution': currentRun(), 'evidence/board': replay.evidence,
         'finding/list': { rows: request.params.cursor ? replay.findings.slice(1) : replay.findings.slice(0, 1), next: request.params.cursor ? null : 'second-page' },
         'finding/run': replay.findingRun, 'insight/goal': null,
-        'goal/read': goal, 'session/loadout': loadout, 'attachment/seat': attachments,
+        'goal/list': [goal], 'goal/read': goal, 'session/loadout': loadout, 'attachment/seat': attachments,
       }
       if (omittedMethod) delete results[omittedMethod]
       if (!Object.hasOwn(results, request.method)) {
@@ -1002,6 +1048,8 @@ test('built CLI starts, reads and continues single turns without a window', { ti
   const first = await run(0, ...startArgs)
   assert.ok(first.run)
   assert.equal(first.sessionId, agent.held[0]!.id)
+  const active = await run(0, 'runs')
+  assert.ok(active.runs.some((entry: { id: string; kind: string }) => entry.id === first.run && entry.kind === 'brief'))
   assert.equal((await run(8, 'run', 'wait', first.run, '--timeout', '0')).outcome, 'timedOut')
   agent.held[0]!.answer('Done?')
   assert.equal((await run(0, 'run', 'show', first.run)).lastMessage, 'Done?')
@@ -1013,6 +1061,14 @@ test('built CLI starts, reads and continues single turns without a window', { ti
   assert.deepEqual(second.findings, [])
   assert.deepEqual((await run(0, 'run', 'show', first.run)).findings, [])
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'answer.json'), 'utf8')), second)
+  agent.onSend = null
+  const third = await run(0, ...startArgs, '--continue', second.run)
+  assert.equal((await run(0, 'run', 'stop', first.run, '--reason', 'Old turn', '--yes')).outcome, 'finished')
+  assert.ok(agent.held[0]!.busy, 'stopping an old brief leaves the later turn running')
+  assert.equal((await run(0, 'run', 'stop', third.run, '--reason', 'Enough', '--yes')).outcome, 'stopped')
+  assert.equal((await run(7, 'run', 'wait', third.run)).outcome, 'stopped')
+  const ended = (await run(0, 'runs', '--all')).runs
+  assert.ok(ended.some((entry: { id: string; state: string }) => entry.id === third.run && entry.state === 'stopped'))
   for (const [outcome, code] of [['blocked', 5], ['asked', 5], ['failed', 7], ['stopped', 7], ['timedOut', 8]] as const) {
     agent.onSend = session => {
       if (outcome === 'blocked') void session.askApproval(approvalId('permission'))
@@ -1023,4 +1079,97 @@ test('built CLI starts, reads and continues single turns without a window', { ti
     const result = await run(code, ...startArgs, '--wait', '--timeout', outcome === 'timedOut' ? '0' : '3')
     assert.equal(result.outcome, outcome)
   }
+})
+
+test('a Flow surfaces its tool approval, final report and person-required checkout wait', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const d = await flowRig.desk(t)
+  const directory = await mkdtemp('/tmp/hd-door-')
+  const door = await openClientDoor({ host: d.host, logger: silent, home: d.stateDir, directory, hostVersion: '9.9.9' })
+  assert.ok(door)
+  t.after(async () => { await door.close(); await rm(directory, { recursive: true, force: true }) })
+  const source = `version: 2
+name: Investigate demo files
+inputs: { question: { label: Question } }
+roles:
+  research: { kind: agent, uses: [researcher], grant: edit }
+  close: { kind: person, outcomes: [closed] }
+seed: { role: research, title: "{{question}}" }
+rules:
+  - { id: to-close, on: research, when: { every: [gathered], evidence: [{ diff: true }] }, then: { role: close, title: Read the answer } }
+`
+  const path = join(directory, 'source.yml')
+  await writeFile(path, source)
+  const catalogueDir = join(d.root, '.harnessdesk', 'flows')
+  await mkdir(catalogueDir, { recursive: true })
+  await writeFile(join(catalogueDir, 'demo.yml'), source)
+  await flowRig.git(d.root, 'add', '.harnessdesk/flows/demo.yml')
+  await flowRig.git(d.root, 'commit', '-qm', 'Save demo flow')
+  const catalogue = launch(t, directory, d.stateDir, ['flows', '--project', d.root, '--json'])
+  assert.equal(await catalogue.exit, 0, catalogue.output().stderr)
+  const demo = catalogue.lines()[0].flows.find((entry: { id: string }) => entry.id === 'demo')
+  assert.deepEqual(demo.inputs, [{ id: 'question', label: 'Question' }])
+  assert.deepEqual(demo.roles, [{ id: 'research', kind: 'agent' }, { id: 'close', kind: 'person' }])
+  const preview = launch(t, directory, d.stateDir, ['flow', 'preview', path, '--project', d.root, '--input=question=Read the demo', '--seat', 'research=fake=missing-model'])
+  assert.equal(await preview.exit, 4, preview.output().stderr)
+  assert.match(preview.output().stdout, /Available models: fake-1, fake-2/)
+  const invalidInput = launch(t, directory, d.stateDir, ['flow', 'preview', path, '--project', d.root, '--input=queston=Demo'])
+  assert.equal(await invalidInput.exit, 2, invalidInput.output().stderr)
+  assert.match(invalidInput.output().stderr, /declares: question/)
+  assert.doesNotMatch(invalidInput.output().stderr, /<desks|card handoff/)
+  await writeFile(join(d.root, 'uncommitted.txt'), 'An existing local change.\n')
+  const run = await flowRig.start(d, source, { question: 'Read the demo' })
+  const [card] = await flowRig.claimed(d, run.goal, 'research', 1)
+  const scope = flowRig.scopeOf(card!)
+  const runtime = d.runtimes.find(one => one.info.id === scope.runtime)!
+  const session = runtime.sessions.get(scope.sessionId)!
+  const launched = (...argv: string[]) => launch(t, directory, d.stateDir, [...argv, '--json'])
+  const approval = session.askApproval(approvalId('research-approval'))
+  const needsApproval = launched('run', 'wait', run.id, '--timeout', '5')
+  assert.equal(await needsApproval.exit, 5, needsApproval.output().stderr)
+  assert.equal(needsApproval.lines()[0].reason, 'waiting for tool approval')
+  await d.host.call('approval/respond', { runtime: runtime.info.id, sessionId: session.id, approvalId: approvalId('research-approval'), decision: { type: 'option', optionId: 'opt-0' } })
+  await approval
+  // The board tool saves the outcome during the turn. The agent's final
+  // answer only arrives after the tool returns.
+  assert.ok(session.busy)
+  const note = 'The demo file is intact.'
+  const completion = await d.host.teamPlane.complete(card!.id, { outcome: 'gathered', note }, scope)
+  assert.doesNotMatch(completion, /^Refused/, completion)
+  const shortTeam = run.goal.slice(5, 13)
+  const pendingReport = launched('card', 'show', shortTeam, String(card!.id))
+  assert.equal(await pendingReport.exit, 0, pendingReport.output().stderr)
+  assert.equal(pendingReport.lines()[0].state, 'done')
+  assert.equal(pendingReport.lines()[0].result, note)
+  const pendingHandoff = launch(t, directory, d.stateDir, ['card', 'handoff', shortTeam, String(card!.id)])
+  assert.equal(await pendingHandoff.exit, 0, pendingHandoff.output().stderr)
+  assert.equal(pendingHandoff.output().stdout, `${note}\n`)
+
+  session.answer('The investigation is complete.\nThe demo file is \x1b[31mintact\x1b[0m.')
+  await flowRig.whenChanged(d, () => d.host.flowsPlane.executionOf(run.id)?.reason?.includes('changes that are not committed') ? true : null, 'the checkout wait')
+  const waits = launched('waiting')
+  assert.equal(await waits.exit, 0, waits.output().stderr)
+  const wait = waits.lines()[0].waiting.find((item: { run?: string }) => item.run === run.id)
+  assert.equal(wait.team, run.goal)
+  const recovery = `If the Run stays waiting, use harnessdesk run stop ${run.id} --reason "Retry checkout", then start it again with harnessdesk flow start.`
+  assert.ok(wait.summary.endsWith(recovery), wait.summary)
+  const waitingText = launch(t, directory, d.stateDir, ['waiting'])
+  assert.equal(await waitingText.exit, 0, waitingText.output().stderr)
+  assert.ok(waitingText.output().stdout.includes(`  run  ${shortTeam}  ${card!.id}  ${wait.summary}`), waitingText.output().stdout)
+  const status = launch(t, directory, d.stateDir, ['status'])
+  assert.equal(await status.exit, 0, status.output().stderr)
+  assert.match(status.output().stdout, /needs-you.*changes that are not committed.*Commit or discard/)
+  assert.ok(status.output().stdout.includes(recovery), status.output().stdout)
+  const statusJson = launched('status')
+  assert.equal(await statusJson.exit, 0, statusJson.output().stderr)
+  assert.equal(statusJson.lines()[0].overviews[0].overview.run.checkoutAttention.card, card!.id)
+  assert.equal(statusJson.lines()[0].overviews[0].overview.run.checkoutAttention.summary, wait.summary)
+  const waited = launched('run', 'wait', run.id, '--timeout', '5')
+  assert.equal(await waited.exit, 5, waited.output().stderr)
+  assert.equal(waited.lines()[0].reason, wait.summary)
+  const shown = launched('card', 'show', run.goal.slice(5, 13), String(card!.id))
+  assert.equal(await shown.exit, 0, shown.output().stderr)
+  assert.equal(shown.lines()[0].result, 'The investigation is complete.\nThe demo file is intact.')
+  const handoff = launch(t, directory, d.stateDir, ['card', 'handoff', run.goal, String(card!.id)])
+  assert.equal(await handoff.exit, 0, handoff.output().stderr)
+  assert.equal(handoff.output().stdout, 'The investigation is complete.\nThe demo file is intact.\n')
 })

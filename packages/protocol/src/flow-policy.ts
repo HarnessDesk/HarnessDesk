@@ -452,6 +452,8 @@ export interface FlowEntry {
   readonly problem: string | null
   /** The policy already parsed by the catalogue, for miniature graphs; absent on older hosts. */
   readonly policy?: FlowPolicy | null
+  readonly inputs?: FlowPolicy['inputs']
+  readonly roles?: readonly Pick<FlowPolicyRole, 'id' | 'kind'>[]
   readonly shadows: readonly { readonly origin: FlowOrigin; readonly path: string }[]
   /**
    * What this entry's own `layout.frontDoor` says, read once when the

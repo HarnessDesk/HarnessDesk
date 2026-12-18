@@ -1,3 +1,4 @@
+import { availableModels } from '../agent-seating.js'
 import type { AgentRuntime, Flow, FlowExecution, FlowProblem, HostParams, ModelInfo } from '@harnessdesk/protocol'
 
 import { checkAttemptsOf } from '../evidence/check-attempts.js'
@@ -92,7 +93,7 @@ export const flowMethods = {
 
   'flow/execution': (ctx, params) => {
     const execution = ctx.flows.executionOf(params.run)
-    if (!execution) throw new Error(`There is no flow run ${params.run}.`)
+    if (!execution) throw Object.assign(new Error(`There is no flow run ${params.run}.`), { wireCode: 'runMissing' })
     return execution
   },
 
@@ -135,7 +136,7 @@ export const flowMethods = {
    */
   'flow/check/attempts': async (ctx, params) => {
     const execution = ctx.flows.executionOf(params.run)
-    if (!execution) throw new Error(`There is no flow run ${params.run}.`)
+    if (!execution) throw Object.assign(new Error(`There is no flow run ${params.run}.`), { wireCode: 'runMissing' })
     return checkAttemptsOf(execution, params.card, (goal) => ctx.evidence.checkResults(goal, params.card))
   },
 
@@ -272,7 +273,7 @@ const unavailableSeats = async (ctx: HostContext, flow: Flow): Promise<FlowProbl
       problems.push({
         level: 'error',
         at,
-        text: `${runtime.info.presentation.name} does not offer a model called "${seat.model}"`,
+        text: `${runtime.info.presentation.name} does not offer a model called "${seat.model}".${availableModels(models.map(model => model.id))}`,
       })
     }
   }

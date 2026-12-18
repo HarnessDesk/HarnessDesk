@@ -355,3 +355,15 @@ test('the same handshake and refusal rule as the desk\'s own tools server', asyn
   assert.equal(refused.error.code, oursRefused.error?.code)
   assert.equal(refused.error.message, oursRefused.error?.message)
 })
+
+test('wire tracing preserves the MCP tool error', async t => {
+  const r = await personDesk(t)
+  await r.up()
+  const peer = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home, HARNESSDESK_MCP_TRACE: '1' })
+  await initialize(peer)
+  const result = await peer.tool('run_show', { run: 'missing-run' })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /exit 4: runMissing: There is no flow run missing-run/)
+  assert.match(peer.stderr(), /"direction":"receive"/)
+  assert.doesNotMatch(result.content[0].text, /"direction":/)
+})

@@ -55,6 +55,7 @@ const MCP_USAGE = 'Usage: harnessdesk mcp [--home DIR]\nServes the desk to an MC
 
 function homeOf(argv: readonly string[]): { home?: string } | string {
   if (argv.length === 0) return {}
+  if (argv.length === 1 && argv[0]?.startsWith('--home=') && argv[0].length > 7) return { home: argv[0].slice(7) }
   if (argv.length === 2 && argv[0] === '--home' && argv[1] && !argv[1].startsWith('--')) return { home: argv[1] }
   return MCP_USAGE
 }
@@ -112,7 +113,8 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
     const err: string[] = []
     const io: CommandIo = {
       out: text => { out += text },
-      err: text => { if (trace) process.stderr.write(text); else err.push(text) },
+      err: text => { err.push(text); if (trace) process.stderr.write(text) },
+      trace: text => { process.stderr.write(text) },
       interactive: false,
       signal,
       surface: 'mcp',

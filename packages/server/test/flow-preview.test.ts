@@ -1020,19 +1020,19 @@ test('a first step that commits in the project checkout says before Start which 
   state.port.checkoutBranch = async () => branch
   const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
   const onMain = await new FlowPreviews(state.port).preview('/repo', granted)
-  const said = onMain.problems.filter(one => /commits in this project’s own checkout/.test(one.text))
+  const said = onMain.problems.filter(one => /branch checked out in this project/.test(one.text))
   assert.equal(said.length, 1)
   assert.equal(said[0]!.level, 'warning')
-  assert.match(said[0]!.text, /on main\. To keep main as it is, switch the project to another branch before Start\./)
+  assert.match(said[0]!.text, /Any commits the first step makes will go on main, the branch checked out in this project\./)
   assert.ok(onMain.token, 'it warns; the start still goes ahead')
   branch = null
   assert.ok((await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /on no branch/.test(one.text)))
   branch = undefined
-  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /own checkout/.test(one.text)), 'nothing is said when git cannot say')
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /branch checked out in this project/.test(one.text)), 'nothing is said when git cannot say')
   // A step that only reads commits nothing, and an isolated one commits in a lane of its own.
   branch = 'main'
-  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: read }'))).problems.some(one => /own checkout/.test(one.text)))
-  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit, isolate: true }'))).problems.some(one => /own checkout/.test(one.text)))
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: read }'))).problems.some(one => /branch checked out in this project/.test(one.text)))
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit, isolate: true }'))).problems.some(one => /branch checked out in this project/.test(one.text)))
 })
 
 // Tester, 2026-12-11: an unchanged Start was refused because the winner's label read differently at redemption.
