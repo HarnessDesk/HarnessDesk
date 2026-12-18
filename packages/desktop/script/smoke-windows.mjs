@@ -159,7 +159,17 @@ try {
     const browserUrl = await waitForDebugger(child, 120_000)
     debuggerPort = Number(new URL(browserUrl).port)
     console.log('smoke:   the app is up; waiting for its window')
-    desk = await connectDesk({ child, processGroup: windows ? undefined : child.pid, port: debuggerPort, browserUrl, discoveryAttempts: 120, storeAttempts: 120 })
+    // A start failure shows an error box that waits for a click: read it from the output rather than wait out the deadline.
+    let watching
+    const startFailed = new Promise((_, reject) => {
+      watching = setInterval(() => {
+        const at = output.indexOf('HarnessDesk could not start:')
+        if (at >= 0) reject(new Error(output.slice(at, at + 300).split('\n').slice(0, 2).join(' ')))
+      }, 250)
+    })
+    try {
+      desk = await Promise.race([connectDesk({ child, processGroup: windows ? undefined : child.pid, port: debuggerPort, browserUrl, discoveryAttempts: 120, storeAttempts: 120 }), startFailed])
+    } finally { clearInterval(watching) }
     console.log('smoke:   the window has its store; waiting for the agents')
     await waitForSnapshot(() => evalIn(`${STORE}.getSnapshot().runtimes?.length ?? 0`), (count) => count > 0)
     const hello = await request('host/hello', { clientVersion: '0.1.0' })

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import { dirname, isAbsolute, normalize } from 'node:path'
 
 import { object } from './journal.js'
+import { syncDirectory } from '../directory-sync.js'
 
 export interface CapturePreference {
   readonly enabled: boolean
@@ -69,14 +70,9 @@ export class ProvenancePreferences {
           await file.close()
         }
         await fs.rename(temporary, this.#file)
-        const directory = await fs.open(folder, 'r')
-        try {
-          await directory.sync().catch((error: NodeJS.ErrnoException) => {
-            if (!['EINVAL', 'ENOTSUP', 'EBADF'].includes(error.code ?? '')) throw error
-          })
-        } finally {
-          await directory.close()
-        }
+        await syncDirectory(folder).catch((error: NodeJS.ErrnoException) => {
+          if (!['EINVAL', 'ENOTSUP', 'EBADF'].includes(error.code ?? '')) throw error
+        })
         this.#projects = projects
       } finally {
         await fs.rm(temporary, { force: true })

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalRepository } from './record.js'
+import { syncDirectory } from '../directory-sync.js'
 
 interface ThreadState {
   readonly version: 1
@@ -134,8 +135,7 @@ export class ReviewThreadLedger {
     const file = await open(temporary, 'r')
     try { await file.sync() } finally { await file.close() }
     await rename(temporary, this.#path)
-    const directory = await open(this.stateDirectory, 'r')
-    try { await directory.sync() } finally { await directory.close() }
+    await syncDirectory(this.stateDirectory)
   }
 
   #serial<T>(work: () => Promise<T>): Promise<T> {
