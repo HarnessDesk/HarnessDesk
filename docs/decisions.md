@@ -9221,3 +9221,25 @@ The iOS hands-on of 12-17 opened an app from the phone that another app's larger
 - **Rejected:** a pointer switch on the wire (one pointer in every mode needs no flag); raising over the desk app (the person may be using it); retrying the raise for every event of a call (a phone fighting the person at the desk for the front).
 - **A window that will not fit takes the phone's shape instead (Chrome and Calculator, same day).** Chrome's 500-point minimum width on a 390 × 700 pane left a 500 × 439 window, a strip a third of the phone's height. A window that stops larger than its target on a side is now resized again to the pane's aspect at that side, capped by the display's visible frame (measured: TextEdit's 202-point minimum on a 150 × 300 pane gave 202 × 404, restored after). It still answers `minimumSize`, with the size it got. A window whose size cannot be set (Accessibility says its size is not settable) is not moved at all: within 8 % of the pane's aspect it answers `fitted: true` (Calculator's 230 × 408 on 390 × 700), otherwise `fixedSize`, so the phone never offers a retry that cannot help.
 - **The launcher reads the Dock, not a list of its own.** `screen/apps` gives each app its Dock place and its last-opened date, so the phone can draw the person's own layout and recent apps rather than an alphabetical list of 125. Rejected: a launcher order kept by HarnessDesk (the person already arranged one, rule 3's spirit) and the Dock's plist on the wire (only each app's place leaves the helper).
+
+## A plugin says which plugin API it was made for — 2026-12-18
+
+Plugins kept outside this repository are built against one shape of `ctx`
+and installed into whichever HarnessDesk the person has. Without a version,
+a mismatch is found only when a call reaches a service that is missing or
+behaves differently, partway through a task. The manifest now declares
+`engines.harnessdesk` as a caret range. The host refuses a plugin it does
+not satisfy when it reads the manifest, at install and at every start, and
+the reason says whether to update HarnessDesk or the plugin. A plugin refused
+at start stays in the plugin list as failed, with the reason and Uninstall;
+dropping it from the list would leave the person with a plugin that is gone
+and nothing to say why.
+
+The version belongs to the plugin API, not to the app. Releases that leave
+`ctx` alone do not move it, so a plugin is not refused because an unrelated
+part of the app changed. A caret range is the only form accepted. It
+expresses everything the host can promise: the same major version, at least
+this minor version. Arbitrary npm ranges would let a manifest claim
+compatibility with versions that did not exist when it was written. A
+manifest without the field loads as before, because every plugin installed
+today predates it.
