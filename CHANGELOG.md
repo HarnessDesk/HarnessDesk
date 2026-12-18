@@ -7,6 +7,11 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The Browser keeps the page you're using.** Switching device size keeps the page as it was, zoom shortcuts work while the page has focus, a new tab puts the caret in its address, and a permission card shows the size it asks for with its choices kept together.
+- **What you type while a conversation starts is kept.** A follow-up and its attachments carry into the new conversation, a page comment's chip opens its full text, New shell hands the keyboard to the new prompt, and long identifiers in a diff stay whole and scroll.
+- **The model picker is easier to read.** Free models show in the first menu, a choice that also sets the agent's default says so, and long names no longer crowd out the project and runtime.
+- **Choosing between attempts follows the keyboard.** Tab reaches **Show diff** before any merge action, Escape from the confirmation returns to the chosen attempt, the diff names the attempt and both commits, and long titles keep the attempt and model.
+- **Teams keep their seats steady.** Choosing a folder from Teams stays in Teams, seats keep their order as agents finish and show the model chosen in Chat, Welcome names the installed agents, adding an agent says which roles it could change, and a seat's refusal describes local-only editing without mentioning publishing.
 - **Adding an agent that is already there shows it instead of failing.** Adding the same agent twice ended in an error about an id already running; the add now points at the existing one with **Show runtime**. A custom command that is not on your PATH is refused at the Command field before anything is saved.
 - **Removing an agent finishes cleanly, and it can be added back.** The registration was deleted before the agent had stopped, so a failed stop could leave half an agent behind; removal now waits for the stop. An agent still installed on this Mac is offered again under **Found on this Mac** right after you remove it.
 - **A message to a removed agent says what happened.** Sending, queueing or reading tasks on a conversation whose agent was removed showed a raw host error; it now says the agent is not added, and Team seats whose agent is gone read **Unavailable** with **Add a runtime**.

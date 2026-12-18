@@ -137,6 +137,12 @@ test('attaching a page comment keeps the guest steady and both remove targets in
   const composer = page.locator('[data-slot="composer"]:visible')
   const comment = composer.getByRole('button', { name: /^Remove Page comment:/ })
   const image = composer.getByRole('button', { name: 'Remove Checkout preview — annotated', exact: true })
+  const read = composer.getByRole('button', { name: /^Page comment:/ })
+  await read.press('Enter')
+  const note = page.getByRole('dialog', { name: 'Attached note' })
+  await expect(note.getByText(/so the heading and the explanation can both be read\./)).toBeVisible()
+  await note.getByRole('button', { name: 'Done' }).click()
+  await expect(read).toBeFocused()
   await expect(comment).toBeVisible()
   await expect(image).toBeVisible()
   for (const [button, parent] of [[comment, '[data-slot="composer"]'], [image, '[data-slot="attachment"]']] as const) {

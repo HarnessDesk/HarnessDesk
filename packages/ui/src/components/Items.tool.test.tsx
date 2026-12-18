@@ -86,9 +86,9 @@ const outputs = (): string[] => [
   ...container.querySelectorAll('[data-slot="code-block-body"]'),
 ].map((el) => el.textContent ?? '')
 const diffText = (): string[] =>
-  [...container.querySelectorAll('td[class*="_code_"]')].map((cell) =>
+  [...container.querySelectorAll('td[class*="_code_"] > [class*="_codeLine_"]')].map((line) =>
     // Changed words add inline spans; read all code after the leading diff marker.
-    [...cell.childNodes].slice(1).map(node => node.textContent ?? '').join(''))
+    [...line.childNodes].slice(1).map(node => node.textContent ?? '').join(''))
 
 describe('an opened tool step', () => {
   it('does not offer to open a step with nothing under it', () => {
@@ -261,6 +261,7 @@ describe('an opened tool step', () => {
       args: { file_path: '/w/src/new.ts', content: 'export const one = 1\nexport const two = 2' },
     }))
 
+    expect(byClass('marker').map(marker => marker.textContent)).toEqual(['+', '+'])
     expect(diffText()).toEqual(['export const one = 1', 'export const two = 2'])
   })
 

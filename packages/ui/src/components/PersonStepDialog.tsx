@@ -38,6 +38,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const [gitDialog, setGitDialog] = useState<'merge' | 'diff' | null>(null)
   const saving = useRef(false)
   const diffButton = useRef<HTMLButtonElement>(null)
+  const mergeButton = useRef<HTMLButtonElement>(null)
   const [feedback, setFeedback] = useState('')
   const [reviewDialog, setReviewDialog] = useState<{
     readonly run: string
@@ -149,11 +150,6 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     }
   }
 
-  if (gitDialog === 'merge' && root && refs && selected) return <MergeDialog
-    root={root} refs={refs} fixedRef={selected.at} expectedBranch={refs.branch ?? undefined}
-    performMerge={() => confirmReview(true)}
-    onDone={() => setGitDialog(null)}
-  />
   // The diff is read against where the attempt would land: the destination's tip.
   const landsOn = destination && !destination.checkedOut ? refs?.branches.find(one => one.name === destination.branch)?.sha ?? null : refs?.headSha ?? null
   /* Attempts that wrote an answer rather than a change: every one is the same commit, so the ids tell them apart not at
@@ -204,19 +200,21 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         flush
         tall={mode === 'review'}
         onClose={dismiss}
+        footerReadingOrder
+        concealWhileNested
         footer={(
           <>
-            <Button variant="default" disabled={reading || disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
-              {reviewDialog.pending ? 'Saving…' : mergeAnswer ? mergeLabel : 'Record answer'}
-            </Button>
-            {!reading && mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
-            {reviewDialog.mode === 'review' && selected?.unreviewed && (
-              <Button variant="quiet" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
-            )}
             {showDiff && <Button ref={diffButton} variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>
               {selected?.reviewTarget ? 'Compare reviewed commits' : 'Show diff'}
             </Button>}
-            <Button variant="quiet" onClick={dismiss}>Cancel</Button>
+            {reviewDialog.mode === 'review' && selected?.unreviewed && (
+              <Button variant="quiet" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
+            )}
+            {!reading && mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
+            {!showDiff && <Button variant="quiet" onClick={dismiss}>Cancel</Button>}
+            <Button ref={mergeButton} variant="default" disabled={reading || disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
+              {reviewDialog.pending ? 'Saving…' : mergeAnswer ? mergeLabel : 'Record answer'}
+            </Button>
           </>
         )}
       >
@@ -293,7 +291,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
           <Note tone="warn">{`The review approved ${shortSha(selected.unreviewed.approved)}, but ${selected.branch ?? 'the branch'} has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</Note>
         )}
         {gitDialog === 'diff' && root && selected && diffBase && <DiffRangeDialog root={root} from={diffBase} to={selected.at}
+          subject={attemptLabel(selected.card)}
           onDone={() => setGitDialog(null)} returnFocus={() => diffButton.current} />}
+        {gitDialog === 'merge' && root && refs && selected && <MergeDialog
+          root={root} refs={refs} fixedRef={selected.at} expectedBranch={refs.branch ?? undefined}
+          performMerge={() => confirmReview(true)}
+          onDone={() => setGitDialog(null)} returnFocus={() => mergeButton.current}
+        />}
         {!reading && (reviewDialog.mode === 'answer' || role.outcomes.length > 1) && (
           <Rows role="radiogroup" aria-label="Answer">
             {role.outcomes.map((outcome) => {

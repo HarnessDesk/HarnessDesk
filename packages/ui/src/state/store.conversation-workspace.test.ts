@@ -105,6 +105,34 @@ it('creates one draft in the requested project after the open succeeds', async (
   expect(draft).toHaveBeenCalledOnce()
 })
 
+it.each(['system', 'in-app'] as const)('keeps Teams open after a %s folder choice', async picker => {
+  const teams = { kind: 'teams', filter: 'active' } as const
+  store.openDestination(teams)
+  pick = () => TREE
+
+  const opened = picker === 'system'
+    ? await store.pickWorkspace({ keepPage: teams })
+    : await store.openWorkspace(TREE.path, { keepPage: teams })
+
+  expect(opened).toBe(true)
+  expect(store.getSnapshot().workspace).toMatchObject(TREE)
+  expect(store.getSnapshot().workbench.navigation.current).toEqual(teams)
+})
+
+it('does not return to Teams when a native picker resolves after navigation', async () => {
+  const teams = { kind: 'teams', filter: 'active' } as const
+  const answer = deferred<WorkspaceEntry>()
+  store.openDestination(teams)
+  pick = () => answer.promise
+  const picking = store.pickWorkspace({ keepPage: teams })
+  const agents = { kind: 'agents', id: null } as const
+  store.openDestination(agents)
+  answer.resolve(TREE)
+  expect(await picking).toBe(false)
+  expect(store.getSnapshot().workbench.navigation.current).toEqual(agents)
+  expect(store.getSnapshot().workspace).toMatchObject(OLD)
+})
+
 it.each([true, false, null])('checks the empty current project at its captured directory before starting a draft (%j)', async available => {
   const chosen = { ...OLD, path: '/shortcuts/project', realPath: '/work/alpha/package', folderIdentity: 'alpha' }
   Object.assign(store.getSnapshot(), { workspace: chosen, workspaces: [chosen] })

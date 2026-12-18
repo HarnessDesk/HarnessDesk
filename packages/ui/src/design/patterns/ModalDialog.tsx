@@ -236,6 +236,7 @@ export const Dialog = ({
   footerNavigation,
   footerReadingOrder,
   finalFocus,
+  concealWhileNested = false,
 }: {
   title: string
   /** @deprecated Dialog titles share one anatomy and do not render leading icons. */
@@ -265,6 +266,8 @@ export const Dialog = ({
    * moves the person somewhere else (a draft's composer) says `false` and hands the keyboard over itself.
    */
   finalFocus?: ComponentProps<typeof DialogContent>['finalFocus']
+  /** Keep this dialog mounted for focus return while its nested dialog takes over the surface. */
+  concealWhileNested?: boolean
 }) => {
   const surface = useRef<HTMLDivElement>(null)
 
@@ -290,7 +293,7 @@ export const Dialog = ({
            rather than scrolling its last answer out of sight (it was 72%,
            which cut Save as an Agent by 28px). `tall` states its own bound,
            and `cn` lets it replace the ceiling rather than tie with it. */
-        className={modalSurfaceClass(size, tall)}
+        className={cn(modalSurfaceClass(size, tall), concealWhileNested && 'data-[nested-dialog-open]:opacity-0')}
       >
         <DialogHead title={title} aside={titleAside} tone={tone} scrollDescription={scrollDescription}>{description}</DialogHead>
         {(children || bodyPrelude) && (

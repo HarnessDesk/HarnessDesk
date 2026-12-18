@@ -42,30 +42,43 @@ for (const theme of ['light', 'dark'] as const) {
   test(`Page Up and Page Down scroll only the Git history (${theme})`, async ({ page }) => {
     await page.goto(`/preview.html?theme=${theme}`)
     await page.locator('select').filter({ has: page.locator('option[value="git tools"]') }).selectOption('git tools')
-    const grid = page.locator('[data-frame-id="tools-git"]').getByRole('grid', { name: 'Commits' })
+    const frame = page.locator('[data-frame-id="tools-git"]')
+    const grid = frame.getByRole('grid', { name: 'Commits' })
     const list = grid.getByRole('rowgroup')
     await expect(grid.locator('[role="row"][aria-selected]')).toHaveCount(9)
+    // The gallery can reflow while the Git pane is open. Disable document
+    // scroll anchoring so the outer witness measures only keyboard scrolling.
+    await page.evaluate(() => { document.documentElement.style.overflowAnchor = 'none' })
     // The same windowed log in a short pane, so its real rowgroup overflows.
     await list.evaluate(el => { el.style.flex = 'none'; el.style.height = '78px' })
     await grid.focus()
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     const active = await grid.getAttribute('aria-activedescendant')
-    const pageTop = await page.evaluate(() => window.scrollY)
+    await expect(grid.locator('[aria-selected="true"]')).toHaveAttribute('id', active!)
+    await expect(frame.getByRole('separator', { name: 'Resize the commit detail' })).toBeVisible()
+    const { pageTop, remaining } = await page.evaluate(() => ({
+      pageTop: window.scrollY,
+      remaining: document.documentElement.scrollHeight - window.scrollY - window.innerHeight,
+    }))
+    expect(pageTop).toBeGreaterThan(0)
+    expect(remaining).toBeGreaterThan(0)
     await page.keyboard.press('PageDown')
     await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(78)
     await expect(grid).toHaveAttribute('aria-activedescendant', active!)
     await expect(grid.locator('[aria-selected="true"]')).toHaveAttribute('id', active!)
-    expect(await page.evaluate(() => window.scrollY)).toBe(pageTop)
+    // A keyboard leak moves the page by a viewport; a 1px reflow of the gallery is rounding, not scrolling.
+    expect(Math.abs(await page.evaluate(() => window.scrollY) - pageTop)).toBeLessThanOrEqual(1)
     await page.keyboard.press('PageUp')
     await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0)
     await page.keyboard.press('PageUp')
     expect(await list.evaluate(el => el.scrollTop)).toBe(0)
     for (let index = 0; index < 4; index++) await page.keyboard.press('PageDown')
     await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(156)
+    // A keyboard leak moves the page by a viewport; a 1px reflow of the gallery is rounding, not scrolling.
+    expect(Math.abs(await page.evaluate(() => window.scrollY) - pageTop)).toBeLessThanOrEqual(1)
     await expect(grid).toBeFocused()
     // Exercise Chromium's implicit scroll-container Tab stop on the real overflow.
-    const frame = page.locator('[data-frame-id="tools-git"]')
     let leftPane = false
     for (let index = 0; index < 30; index++) {
       await page.keyboard.press('Tab')

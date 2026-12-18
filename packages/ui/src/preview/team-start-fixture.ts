@@ -544,7 +544,7 @@ export const TEAM_START_POLICIES = {
     "version": 2,
     "name": "Investigation",
     "description": "A researcher answers a question and commits its answer where the diff itself is the evidence a person reads before closing it out.",
-    "summary": "One agent answers a question; you read the evidence.",
+    "summary": "One agent researches a question and commits the answer for you to review.",
     "inputs": [
       {
         "id": "question",

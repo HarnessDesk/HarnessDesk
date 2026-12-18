@@ -301,17 +301,20 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
 
   for (const button of elements.filter(element => element.tagName.toLowerCase() === 'button')) {
     if (hasText(button) || !button.querySelector('svg') || [...button.children].some(child => child.tagName.toLowerCase() !== 'svg')) continue
+    const chipRemove = button.parentElement?.matches('[data-slot="composer-chip"]') ?? false
     let row: Element | null = button.parentElement
-    while (row && row !== root && !(getComputedStyle(row).display === 'flex' && getComputedStyle(row).flexDirection === 'row')) row = row.parentElement
+    while (row && row !== root && !chipRemove && !(getComputedStyle(row).display === 'flex' && getComputedStyle(row).flexDirection === 'row')) row = row.parentElement
     if (!row || row === root || row.closest('[data-slot$="bar"], [role="toolbar"]')) continue
     const controls = [...row.querySelectorAll('button, input, select, [role="button"], [data-slot$="ctl"]')].filter(control => !hidden(control))
     if (controls.at(-1) !== button) continue
     let branch: Element = button
     while (branch.parentElement && branch.parentElement !== row) branch = branch.parentElement
     if (!visibleChildren(row).slice(0, visibleChildren(row).indexOf(branch)).some(hasText)) continue
+    // A chip hugs its label. Its removal target sits inside the chip edge, with
+    // the glyph centred in that target, even when the glyph has no visible box.
     let surface: Element | null = button.parentElement
     // A Row owns its inset even when its container draws the visible card edge.
-    while (surface && surface !== root && !surface.matches('[data-slot="row"]') && !boxSurface(surface)) surface = surface.parentElement
+    while (surface && surface !== root && !chipRemove && !surface.matches('[data-slot="row"]') && !boxSurface(surface)) surface = surface.parentElement
     if (!surface || surface === root) continue
     const surfaceRect = surface.getBoundingClientRect()
     const surfaceStyle = getComputedStyle(surface)
@@ -335,7 +338,7 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
     const glyph = button.querySelector('svg')!.getBoundingClientRect()
     // docs/design.md, “What the engine checks”: trailing actions align to the surface text column.
     // A visible border/fill makes the button box its edge; a ghost button has no visible box, so align its glyph.
-    const trailingEdge = visibleBox ? buttonRect.right : glyph.right
+    const trailingEdge = visibleBox || chipRemove ? buttonRect.right : glyph.right
     if (Math.abs(columnRight - trailingEdge) >= 2 && surfaceRect.right - buttonRect.right <= 48) {
       geometry.push({
         check: 'trailing-glyph-off-column', target: descriptors(button),
@@ -583,6 +586,21 @@ test('a page toolbar follows the pane gutter while its cards and centred facts k
   expect((await read()).findings['header-off-body']).toEqual([])
   await page.locator('header').evaluate(element => { element.style.paddingLeft = '36px' })
   expect((await read()).findings['header-off-body']).toHaveLength(1)
+})
+
+test('a composer chip aligns its removal target to its own inset', async ({ page }) => {
+  await page.setContent(`<main id="root"><section data-surface style="width:260px;padding:12px">
+    <span data-slot="composer-chip" style="display:inline-flex;align-items:center;gap:4px;background:#eee;padding:0 2px 0 8px">
+      <button style="width:120px">Read the attachment</button>
+      <button aria-label="Remove attachment" style="display:grid;place-items:center;width:16px;height:16px;padding:0;border:0;background:transparent"><svg width="12" height="12"></svg></button>
+    </span>
+  </section></main>`)
+  const read = () => measure(page, '#root', 'fixture', 'composer-chip', 'Composer chip')
+  expect((await read()).findings['trailing-glyph-off-column']).toEqual([])
+  await page.getByRole('button', { name: 'Remove attachment' }).evaluate(button => {
+    button.style.transform = 'translateX(-4px)'
+  })
+  expect((await read()).findings['trailing-glyph-off-column']).toHaveLength(1)
 })
 
 /**

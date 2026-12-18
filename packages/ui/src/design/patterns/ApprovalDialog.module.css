@@ -240,4 +240,15 @@
   }
 }
 
+/* Refusals and grants reflow as whole groups before any individual answer wraps. */
+.evenGroup,
+.evenGroup .action {
+  flex: 1 1 max-content;
+}
+
+.evenGroup .action {
+  min-width: 0;
+  justify-content: center;
+}
+
 .disclosure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hd-space-2); }

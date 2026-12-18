@@ -269,7 +269,7 @@ export const reasonWords = (reason: SeatReason, runtime: string, modelLabel?: Mo
 
 /** The access a seat must be held to, as a refusal says it. */
 export const heldAccessWords = (level: CeilingLevel): string =>
-  ({ read: 'read-only access', edit: 'editing and local commits without publishing', publish: 'publishing changes', merge: 'merging changes' }[level] ?? level)
+  ({ read: 'read-only access', edit: 'local-only editing and commits', publish: 'publishing changes', merge: 'merging changes' }[level] ?? level)
 
 /**
  * Why a runtime cannot take a seat that must be held to `level`, as its row in an agent menu says it before it is
@@ -315,6 +315,16 @@ export const seatTaken = (plan: SeatPlan | undefined): SeatCandidate | null => {
   const selected = plan.winner === null ? null : plan.candidates[plan.winner] ?? null
   return selected?.state === 'taken' ? selected : null
 }
+
+/** Roles for which adding this runtime could make an earlier seat viable. Readiness is checked after registration. */
+export const rolesThatCouldUseRuntime = (runtime: string, agents: readonly AgentEntry[], plans: ReadonlyMap<string, SeatPlan>): readonly string[] =>
+  agents.flatMap(agent => {
+    const plan = plans.get(agent.id)
+    if (!agent.definition || !plan || plan.blocked) return []
+    const earlier = plan.candidates.slice(0, plan.winner ?? plan.candidates.length)
+    return earlier.some(({ seat, reason }) => seat.runtime === runtime && reason?.kind === 'notInstalled' && !reason.added)
+      ? [agentName(agent)] : []
+  })
 
 /**
  * The first thing wrong with a plan that takes no seat, for a row with room

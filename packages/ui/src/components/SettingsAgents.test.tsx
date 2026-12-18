@@ -69,6 +69,7 @@ const mount = async (
   registryAgents: readonly AcpRegistryAgentInfo[] = [],
   addAgentImpl: () => Promise<string | null> = async () => 'agent-one',
   firstRead?: { agents: readonly AcpRegistryAgentInfo[]; fetchedAt: number | null; unavailable?: string },
+  snapshotChanges: Partial<AppSnapshot> = {},
 ): Promise<{
   store: AppStore
   agentCatalog: ReturnType<typeof vi.fn>
@@ -79,7 +80,7 @@ const mount = async (
   const addAgent = vi.fn((_request?: unknown) => addAgentImpl())
   const acpRegistry = vi.fn(async () => ({ agents: registryAgents, fetchedAt: 1 }))
   if (firstRead) acpRegistry.mockResolvedValueOnce(firstRead as never)
-  const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open' } as AppSnapshot
+  const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', ...snapshotChanges }
   const store = {
     transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
@@ -145,6 +146,14 @@ it('renders the catalogue with honesty per row', async () => {
 
   // Registered: said, not re-offered.
   expect(document.body.textContent).toContain('Added')
+})
+
+it('explains the effect on automatic seating before an agent is added', async () => {
+  const { addAgent } = await mount()
+  const notice = [...container.querySelectorAll('p')].find(one => one.textContent?.includes('future Team seats'))
+  expect(notice?.textContent).toContain('first ready runtime')
+  expect(notice?.compareDocumentPosition(button('Add')!) ?? 0).toEqual(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(addAgent).not.toHaveBeenCalled()
 })
 
 it('adds a template and re-reads the catalogue', async () => {
@@ -318,6 +327,44 @@ it('shows detected registry installs before opening Browse more', async () => {
   const detected = [...container.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.includes('Detected Agent'))
   expect(detected?.querySelector('button')?.textContent).toBe('Add')
   expect(container.textContent).toContain('Found on this Mac')
+
+  await act(async () => button('Browse more…')!.click())
+  expect(container.textContent).toContain('No other registry entries to show')
+})
+
+it('explains which Team role could switch on addable rows in both registry groups', async () => {
+  const entries: AcpRegistryAgentInfo[] = [
+    { id: 'detected-agent', name: 'Detected Agent', version: '1.0', run: 'binary', available: true, registered: false,
+      installed: { path: '/opt/bin/detected-agent', version: '1.0', channelLabel: 'Standalone' } },
+    { id: 'browse-agent', name: 'Browse Agent', version: '1.0', run: 'npx', available: true, registered: false },
+    { id: 'blocked-agent', name: 'Blocked Agent', version: '1.0', run: 'npx', available: false, registered: false },
+  ]
+  const prefer = entries.map(entry => ({ runtime: entry.id }))
+  await mount([], entries, undefined, undefined, {
+    agents: [{
+      id: 'reviewer', origin: 'builtin', path: '/work/agents/reviewer/AGENT.md', digest: 'reviewer', shadows: [], problems: [],
+      definition: { id: 'reviewer', name: 'Reviewer', description: null, ceiling: 'edit', ceilingFrom: 'permission',
+        answers: [], produces: [], skills: [], mcp: [], prefer, brief: 'Review the change.' },
+    }],
+    agentPlans: new Map([['reviewer', {
+      id: 'reviewer', from: 'prefer', winner: null, blocked: null, ceiling: { level: 'edit', hold: 'asked' },
+      candidates: entries.map(entry => ({
+        seat: { runtime: entry.id }, label: entry.name, runtimeName: entry.name, state: 'passed',
+        reason: { kind: 'notInstalled', added: false }, fix: { kind: 'add', runtime: entry.id },
+      })),
+    }]]),
+  })
+  const rows = () => [...container.querySelectorAll('[data-slot="row"]')]
+  const row = (name: string) => rows().find(one => one.querySelector('[data-slot="row-title"]')?.textContent === name)
+  const effect = 'If ready, this runtime may seat Reviewer.'
+  expect(row('Detected Agent')?.textContent).toContain(effect)
+  expect(row('Browse Agent')).toBeUndefined()
+
+  await act(async () => button('Browse more…')!.click())
+  expect(rows().filter(one => one.querySelector('[data-slot="row-title"]')?.textContent === 'Detected Agent')).toHaveLength(1)
+  expect(row('Browse Agent')?.textContent).toContain(effect)
+  expect(row('Blocked Agent')).toBeDefined()
+  expect(row('Blocked Agent')?.textContent).not.toContain(effect)
 })
 
 it('finds an installed program by its former name and shows the shared executable once', async () => {

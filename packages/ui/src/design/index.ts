@@ -171,7 +171,7 @@ export { FRAME, FRAME_TOKENS } from './frame'
 export { ChangeStats, FileState, PatchHeader, type FileStateValue } from './patterns/Change'
 export { RefusedAction } from './patterns/RefusedAction'
 export { Lightbox, type LightboxImage } from './patterns/Lightbox'
-export { ImageAttachmentDropHint, ImageAttachmentPreview, ImageAttachmentTiles } from './patterns/ImageAttachmentStrip'
+export { ComposerNoteChip, ImageAttachmentDropHint, ImageAttachmentPreview, ImageAttachmentTiles } from './patterns/ImageAttachmentStrip'
 export {
   TurnItem,
   TurnWorkHeader,

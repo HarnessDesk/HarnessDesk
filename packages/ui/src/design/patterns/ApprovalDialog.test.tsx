@@ -223,15 +223,16 @@ it('scrolls a long request inside its evidence and keeps the answers in view', a
 
 // Blind test K13: a grant of access drew a bright one-time Allow that
 // outweighed Don't allow. `emphasis="even"` fills no answer.
-it('draws every answer alike when a grant of access has no default answer', async () => {
+it.each(['overlay', 'docked'] as const)('keeps refusals and grants in their own groups in the %s approval', async (placement) => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   await act(() => root.render(
-    <ApprovalDialog title="Allow access?" icon={null} focused focusKey="k" actions={actions} emphasis="even">Review.</ApprovalDialog>,
+    <ApprovalDialog title="Allow access?" icon={null} focused focusKey="k" actions={actions} emphasis="even" placement={placement}>Review.</ApprovalDialog>,
   ))
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
   expect(buttons).toHaveLength(2)
+  expect(buttons[0]!.parentElement).not.toBe(buttons[1]!.parentElement)
   expect(buttons.every(button => button.dataset.variant === 'outline')).toBe(true)
   expect(buttons.some(button => button.hasAttribute('data-filled'))).toBe(false)
   await act(() => root.unmount())

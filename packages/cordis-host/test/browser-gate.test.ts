@@ -176,6 +176,20 @@ test('an agent call is asked about by what it does, for the page it acts in', as
   assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])
 })
 
+test('a requested page resize names its dimensions before the call can run', async (t) => {
+  let asked: BrowserAccessRequest | undefined
+  const { call, calls } = await desk(t, 'https://example.com/a', (request) => {
+    asked = request
+    return 'Declined.'
+  })
+  const method = 'Emulation.setDeviceMetricsOverride'
+  assert.equal((await call('raw', { method, params: { width: 375, height: 812, mobile: true } })).ok, false)
+  assert.deepEqual(asked, { kind: 'browser', url: 'https://example.com/a', method, viewport: { width: 375, height: 812 } })
+  assert.equal(calls.some((entry) => entry.method === method), false)
+  assert.equal((await call('raw', { method, params: { width: 0, height: 812 } })).ok, false)
+  assert.deepEqual(asked, { kind: 'browser', url: 'https://example.com/a', method })
+})
+
 test('a refused call reaches nothing: the page is not read by code, nor acted in', async (t) => {
   const refuse = (request: BrowserAccessRequest) =>
     request.kind === 'browser' ? null : 'The person has the browser right now. Wait until they hand it back.'

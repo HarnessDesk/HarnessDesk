@@ -19,7 +19,7 @@ for (const theme of ['light', 'dark'] as const) {
         range.selectNodeContents(node)
         const rects = [...range.getClientRects()]
         const wholeLine = document.createRange()
-        wholeLine.selectNodeContents(cell)
+        wholeLine.selectNodeContents(node.parentElement!)
         return {
           wrapped: new Set([...wholeLine.getClientRects()].map(rect => rect.top)).size > 1,
           inside: rects.every(rect => rect.left >= box.left && rect.right <= box.right),
@@ -35,6 +35,29 @@ for (const theme of ['light', 'dark'] as const) {
       expect(reading.band).not.toBe(reading.ground)
       expect(reading.band).not.toBe('rgba(0, 0, 0, 0)')
     }
+    const signature = pane.locator('td').filter({ hasText: 'test_checkout_recovers_after_a_failed_retry_without_losing_the_receipt():' }).last()
+    await expect(signature).toBeVisible()
+    await signature.scrollIntoViewIfNeeded()
+    const identifier = await signature.evaluate(cell => {
+      const line = cell.firstElementChild!
+      const text = [...line.childNodes].find(node => node.textContent?.includes('test_checkout'))!
+      const range = document.createRange()
+      range.setStart(text, text.textContent!.indexOf('test_checkout'))
+      range.setEnd(text, text.textContent!.length)
+      const scroller = cell.closest('table')!.parentElement!
+      scroller.scrollLeft = scroller.scrollWidth
+      const { right } = scroller.getBoundingClientRect()
+      const { top, height } = range.getBoundingClientRect()
+      const atEnd = document.elementsFromPoint(right - 10, top + height / 2)
+      const tinted = atEnd.includes(line) && getComputedStyle(line).backgroundColor === getComputedStyle(cell.parentElement!).backgroundColor
+      scroller.scrollLeft = 0
+      return {
+        rows: new Set([...range.getClientRects()].map(rect => rect.top)).size,
+        canScroll: scroller.scrollWidth > scroller.clientWidth,
+        tinted,
+      }
+    })
+    expect(identifier).toEqual({ rows: 1, canScroll: true, tinted: true })
     const menu = pane.getByRole('button', { name: 'Diff view options' }).first()
     await menu.click()
     await expect(page.getByRole('menuitemcheckbox', { name: 'Word wrap', exact: true })).toHaveAttribute('aria-checked', 'true')

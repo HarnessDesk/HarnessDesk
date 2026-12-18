@@ -130,6 +130,8 @@ it('starts only one replacement while a terminal restart is pending', async () =
   await Promise.all([first, second])
   expect(pending).toHaveLength(1)
   expect(terminalsIn(store.getSnapshot().workbench)).toMatchObject([{ terminalId: 'replacement-0' }])
+  expect(store.takeTerminalKeys('replacement-0')).toBe(true)
+  expect(store.takeTerminalKeys('replacement-0')).toBe(false)
 })
 
 it('new default terminals use the chosen project without the retained conversation context on pages', async () => {

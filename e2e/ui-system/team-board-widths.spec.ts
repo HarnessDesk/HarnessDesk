@@ -77,6 +77,34 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(pane.locator('[data-slot="board"]')).toBeVisible()
     await expect(pane.locator('[data-column="ready"] h3')).toBeVisible()
   })
+
+  test(`Tab reveals the whole Ready control and its focus ring in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 800 })
+    await page.emulateMedia({ colorScheme: theme })
+    await page.goto('/preview.html?board-list')
+    const pane = page.locator('[data-frame-id="board-list-page"]')
+    // Constrain the pane independently of the window, as a side pane does.
+    await pane.evaluate(el => { el.style.width = '970px' })
+    const board = pane.locator('[data-slot="board"]')
+    const ready = board.locator('[data-column="ready"]')
+    const seat = ready.getByRole('button', { name: 'Completed by Jane Doe' })
+    const receipt = ready.getByRole('button', { name: 'What the desk observed on #1: Checks recorded' })
+    const menu = ready.getByRole('button', { name: 'What to do with #1' })
+    await board.getByRole('button', { name: 'What to do with #3' }).focus()
+    await expect.poll(() => seat.evaluate(el => el.getBoundingClientRect().right - el.closest('[data-slot="board"]')!.getBoundingClientRect().right)).toBeGreaterThan(0)
+    for (const [key, control] of [['Tab', seat], ['Tab', receipt], ['Tab', menu], ['Shift+Tab', receipt]] as const) {
+      await page.keyboard.press(key)
+      await expect(control).toBeFocused()
+      await expect.poll(() => control.evaluate(el => {
+        const bounds = el.getBoundingClientRect()
+        const clip = el.closest('[data-slot="board"]')!.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+        return style.outlineStyle !== 'none' && bounds.left - ring >= clip.left && bounds.right + ring <= clip.right
+      })).toBe(true)
+    }
+    if (process.env.HD_BOARD_REPAIR_FRAMES) await pane.screenshot({ path: `${process.env.HD_BOARD_REPAIR_FRAMES}/ready-focus-${theme}.png` })
+  })
 }
 
 for (const theme of ['light', 'dark'] as const) {

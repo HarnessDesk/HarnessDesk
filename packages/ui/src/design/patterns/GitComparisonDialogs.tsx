@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { GitMergeOutcome, GitRefsSummary } from '@harnessdesk/protocol'
 
 import { useStore } from '../../state/context'
+import { shortSha } from '../../lib/git-refs'
 import { useSessionBranches } from '../../lib/session-branches'
 import { DiffFilesView, splitByFile } from '../../editor'
 import { DiffIcon, MergeIcon } from '../../components/Icons'
@@ -27,6 +28,7 @@ export const MergeDialog = ({
   performMerge,
   onMerged,
   onDone,
+  returnFocus,
 }: {
   root: string
   refs: GitRefsSummary
@@ -38,6 +40,7 @@ export const MergeDialog = ({
   performMerge?: () => Promise<void>
   onMerged?: (outcome: GitMergeOutcome) => Promise<void>
   onDone: (done: boolean) => void
+  returnFocus?: () => HTMLElement | null
 }) => {
   const store = useStore()
   const current = refs.branch
@@ -78,6 +81,7 @@ export const MergeDialog = ({
   return (
     <Dialog
       title={current ? `Merge into ${current}` : 'Merge'}
+      finalFocus={returnFocus}
       icon={<MergeIcon size={16} />}
       onClose={() => onDone(false)}
       footer={
@@ -136,17 +140,22 @@ const settle = (store: ReturnType<typeof useStore>, root: string, outcome: GitMe
 
 // -------------------------------------------------------------- range diff
 
+const revisionLabel = (ref: string): string => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(ref) ? shortSha(ref) : ref
+
 /** “Diff against current”: the plain difference between two revisions. */
 export const DiffRangeDialog = ({
   root,
   from,
   to,
+  subject,
   onDone,
   returnFocus,
 }: {
   root: string
   from: string
   to: string
+  /** A named comparison subject, such as the chosen attempt. */
+  subject?: string
   onDone: () => void
   returnFocus?: () => HTMLElement | null
 }) => {
@@ -171,7 +180,7 @@ export const DiffRangeDialog = ({
 
   return (
     <Dialog
-      title={`${from} → ${to}`}
+      title={`${subject ? `${subject} · ` : ''}${revisionLabel(from)} → ${revisionLabel(to)}`}
       finalFocus={returnFocus}
       icon={<DiffIcon size={16} />}
       size="xl"

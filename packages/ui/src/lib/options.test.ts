@@ -65,6 +65,12 @@ describe('withoutSharedProvider', () => {
     expect(withoutSharedProvider(models('Default (recommended)', 'Opus')).provider).toBeNull()
     expect(withoutSharedProvider(models('go/Kimi')).provider).toBeNull()
   })
+
+  test('compacts a shared display provider with spaces around the slash', () => {
+    const { option, provider } = withoutSharedProvider(models('Example Studio / Model A', 'Example Studio / Model B Free'))
+    expect(provider).toBe('Example Studio')
+    expect(option.choices.map(choice => choice.label)).toEqual(['Model A', 'Model B Free'])
+  })
 })
 
 test('levelWorthNaming leaves a default level off the trigger', () => {

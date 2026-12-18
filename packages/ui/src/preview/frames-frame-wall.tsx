@@ -12,6 +12,7 @@ import { dashboardDestinationStore, pacedUsage } from './dashboard-destination-f
 import { AccountNamingFrame, agentsDestinationStore } from './agents-destination-fixture'
 import { pluginsDestinationStore } from './plugins-destination-fixture'
 import { reviewPageStore, type ReviewScene } from './review-page-fixture'
+import { comparisonVerdictStore } from './comparison-verdict-fixture'
 import { signInSeed } from './signin-fixture'
 import { App } from '../app/App'
 import { FRAME_WALL_DESTINATIONS, type FrameWallDestination } from './frame-wall-kinds'
@@ -726,6 +727,24 @@ export const FrameWall = () => {
         draftPlace: { kind: 'existing', path: main.path, branch: main.branch ?? null },
       })
     }
+    if (destination === 'draft' && query.get('frame-work-in') === 'race' && snapshot.workspace) {
+      const race = comparisonVerdictStore('person').getSnapshot()
+      const execution = [...race.flowExecutions.values()][0]!
+      const goal = race.goals.get(execution.goal)!
+      const project = snapshot.workspace.path
+      const worktrees = goal.members.map((_, index) => ({ ...gitWorktrees()[1]!,
+        path: `${project}/attempt-${index + 1}`, branch: `attempt-${index + 1}`, locked: null,
+      }))
+      const members = goal.members.map((seat, index) => ({ ...seat,
+        seat: { ...seat.seat, model: `Model ${index + 1}` },
+        checkout: { cwd: worktrees[index]!.path, branch: worktrees[index]!.branch, project, head: null },
+      }))
+      const board = { ...goal.board, name: 'Add a diagnostic command that checks the working directory and describes each missing configuration value' }
+      Object.assign(snapshot, { worktrees, draftPlace: null, flowExecutions: race.flowExecutions,
+        workspace: { ...snapshot.workspace, repo: { root: project, worktree: false }, git: { branch: 'main', sha: 'abc1234' } },
+        teams: new Map([[execution.goal, board]]), goals: new Map([[execution.goal, { ...goal, board, members }]]),
+      })
+    }
     if (query.get('frame-fix8-signin') === '1') {
       const [first, second] = snapshot.runtimes
       const failed = { state: 'unavailable' as const, reason: 'missing' as const, message: 'The agent cannot start.', remediation: 'Choose a working installation.' }
@@ -1137,13 +1156,13 @@ export const FrameWall = () => {
     // Browser work: a finished stretch as its one card (frame-browser-stretch=1), and the browser's
     // questions to the person — a new site as an approval card, a hand-off as the pane's bar where
     // the app draws the page, and as an ordinary card where it does not, as here; and full
-    // developer access to the conversation's browser (frame-browser-ask=site|browser|handoff).
+    // developer access to the conversation's browser (frame-browser-ask=site|browser|resize|handoff).
     if (destination === 'conversation' && session && query.get('frame-browser-stretch') === '1') {
       const current = snapshot.sessions.get(PREVIEW_SESSION_KEY) ?? session
       Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...current, turns: [...current.turns, browserStretchTurn()] }) })
     }
     const browserAsk = query.get('frame-browser-ask')
-    if (destination === 'conversation' && session && (browserAsk === 'site' || browserAsk === 'browser' || browserAsk === 'handoff')) {
+    if (destination === 'conversation' && session && (browserAsk === 'site' || browserAsk === 'browser' || browserAsk === 'resize' || browserAsk === 'handoff')) {
       const agent = snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime)?.presentation.name ?? 'The agent'
       Object.assign(snapshot, { approvals: [browserQuestion(PREVIEW_SESSION_KEY, session, browserAsk, agent)] })
     }

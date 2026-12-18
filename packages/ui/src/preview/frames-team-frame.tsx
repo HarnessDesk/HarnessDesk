@@ -28,9 +28,15 @@ export const TeamFrame = () => {
   const store = useMemo(() => {
   const scene = new URLSearchParams(location.search).get('team-frame')
   const emptyFindings = scene === 'empty-findings'
-  const own = scene === 'trigger-runs' ? triggerRunsStore() : scene === 'mcp-runs' ? mcpRunsStore() : overviewTeamStore(scene === 'ready' ? 'done' : scene === 'running' || scene === 'member-chat' || scene === 'chat' || scene === 'board' || emptyFindings ? 'running' : scene === 'no-run' ? 'no-run' : 'needs-you')
+  const own = scene === 'trigger-runs' ? triggerRunsStore() : scene === 'mcp-runs' ? mcpRunsStore() : overviewTeamStore(scene === 'ready' ? 'done' : scene === 'running' || scene === 'member-chat' || scene === 'chat' || scene === 'board' || emptyFindings ? 'running' : scene === 'no-run' || scene === 'seat-models' ? 'no-run' : 'needs-you')
   const main = {root:{kind:'pane' as const,id:'frame-team',view:{kind:'room' as const,room:'overview-team',...(scene === 'chat' ? {framePage:'room' as const} : scene === 'board' ? {framePage:'board' as const} : scene === 'mcp-runs' ? {framePage:'runs' as const} : emptyFindings ? {framePage:'findings' as const} : {})}},focused:'frame-team',expanded:null}
   const snapshot = own.getSnapshot()
+  if (scene === 'seat-models') {
+   Object.assign(snapshot, { sessions: new Map([...snapshot.sessions].map(([key, session]) => [key, {
+    ...session, options: [{ id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'standard',
+     choices: [{ value: 'standard', label: 'Standard model' }, { value: 'detailed', label: 'Detailed model' }] }],
+   }])) })
+  }
   if (scene === 'chat') {
     const team = snapshot.teams.get('overview-team')!
     const goal = snapshot.goals.get(team.id)!

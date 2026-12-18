@@ -36,7 +36,7 @@ import type { Tint } from '../design'
 import { brandForRuntime } from '../lib/brands'
 import { elapsedSince } from '../lib/clock'
 import { goalRunOf, namedGoalRun } from '../lib/goal-run'
-import { teamSeats, hasConversation, compactTeamSeatName } from '../lib/team-seats'
+import { teamSeats, hasConversation, compactTeamSeatName, teamSeatModelChoice } from '../lib/team-seats'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamOverviewOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from '../lib/client-snapshot'
@@ -718,6 +718,7 @@ export const TeamRoomPane = ({
      conversations *in the folder* — which is the other half of the zero-state
      below and deliberately a different number. */
   const allSeats = useMemo(() => teamSeats(goal, team, flowExecution), [goal, team, flowExecution])
+  const seatsInOrder = useMemo(() => [...allSeats].sort((a, b) => a.record.openedAt - b.record.openedAt), [allSeats])
   const seats = useMemo(() => allSeats.filter(hasConversation), [allSeats])
   const seatFaces = useMemo(() => new Map(seats.map(seat => {
     const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
@@ -760,12 +761,17 @@ export const TeamRoomPane = ({
       .then(catalogs => { if (live) setSeatModels({ scope: modelScope, catalogs: new Map(catalogs) }) })
     return () => { live = false }
   }, [store, modelScope])
-  const seatModelName = (runtime: RuntimeId, model: string | null | undefined): string | null => {
+  const seatModelName = (runtime: RuntimeId, model: string | null | undefined, fallback = 'Model not recorded'): string | null => {
     if (!model) return null
     const catalog = seatModels?.scope === modelScope ? seatModels.catalogs.get(runtime) : undefined
     return catalog?.find(one => one.id === model)?.displayName
       ?? (runtime === snapshot.activeRuntime ? snapshot.models.find(one => one.id === model)?.displayName : undefined)
-      ?? 'Model not recorded'
+      ?? fallback
+  }
+  const liveSeatModel = (seat: (typeof allSeats)[number]): string | null => {
+    if (record || !hasConversation(seat) || seat.record.closed) return null
+    const choice = teamSeatModelChoice(snapshot.sessions.get(seat.key))
+    return choice ? sanitizeText(choice.name ?? seatModelName(seat.record.session.runtime as RuntimeId, choice.id, choice.id) ?? choice.id) : null
   }
   const [reportRead, setReportRead] = useState<{ store: typeof store; value: InsightReport } | null>(null)
   // A pane survives room and connection changes. Only its current owner may supply usage to the Run.
@@ -1174,7 +1180,7 @@ export const TeamRoomPane = ({
     return { id, name: sanitizeText(seat?.agent?.name ?? kept?.agent ?? seat?.seatLabel ?? kept?.seatLabel ?? role ?? id),
       key: session ? sessionKey(session.runtime, session.sessionId) : null }
   }) : []
-  const seatRows: SeatListRow[] = allSeats.map(seat => {
+  const seatRows: SeatListRow[] = seatsInOrder.map(seat => {
     const member = seat.key ? roster.find(one => one.key === seat.key) : undefined
     const key = seat.key
     const stopped = seat.record.closed != null
@@ -1183,13 +1189,15 @@ export const TeamRoomPane = ({
     const nickname = member?.peer.nickname ?? seat.name
     const name = compactSeatName(seat)
     const missingRuntime = key !== null && !stopped && !snapshot.runtimes.some(info => info.id === splitSessionKey(key).runtime)
-    const model = member && !missingRuntime ? seatModelName(member.peer.runtime, member.peer.model) : null
+    const savedModel = goal?.receipt?.members?.find(one => one.seat === seat.record.id)?.model
+    const model = missingRuntime ? null
+      : liveSeatModel(seat) ?? (savedModel ? sanitizeText(savedModel) : member ? seatModelName(member.peer.runtime, member.peer.model) : null)
     return {
       id: seat.record.id, selected: open === key, name,
       detail: missingRuntime ? RUNTIME_NOT_ADDED : model && model !== name ? model : member?.runtime?.presentation.name !== name ? member?.runtime?.presentation.name ?? '' : '',
       wrapDetail: missingRuntime,
       mark: <MemberCard entry={member ?? null} side="bottom">{member?.brand ? <BrandMark brand={member.brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>,
-      context: nickname + ' · ' + (member ? [snapshot.runtimes.find(info => info.id === member.peer.runtime)?.presentation.name ?? 'Agent', seatModelName(member.peer.runtime, member.peer.model), member.ceiling ? seatCeilingWords(member.ceiling.ceiling) : null].filter(Boolean).join(' · ') + [
+      context: nickname + ' · ' + (member ? [snapshot.runtimes.find(info => info.id === member.peer.runtime)?.presentation.name ?? 'Agent', model, member.ceiling ? seatCeilingWords(member.ceiling.ceiling) : null].filter(Boolean).join(' · ') + [
         !member.canUseBoard ? 'cannot take jobs — tools not reachable' : member.peer.inbound !== 'accept'
           ? member.peer.inbound === 'hold' ? 'messages held' : 'messages refused' : member.onTask ? `#${member.onTask.id} ${member.onTask.title}`
           : member.idleOnBoard && !idleShared ? 'has not used the board' : !member.here ? 'not open — a message opens it' : null,
@@ -1208,9 +1216,7 @@ export const TeamRoomPane = ({
   })
   const restoreSeatRuntimes = seatRows.some(row => row.detail === RUNTIME_NOT_ADDED)
     ? <Button variant="link" size="inline-link" onClick={openAddRuntime ?? openRuntimes}>Add a runtime</Button> : null
-  const seatPriority = (row: SeatListRow) => row.state === 'Needs you' ? 0 : row.state === 'Working' ? 1 : 2
   const filteredSeats = seatRows.filter(one => !needle || `${one.name} ${one.detail} ${one.context ?? ''}`.toLowerCase().includes(needle))
-    .sort((a, b) => seatPriority(a) - seatPriority(b))
   const filteredHistory = historicalSeats.filter(one => !needle || one.name.toLowerCase().includes(needle))
   const seatCount = earlierRun ? historicalSeats.length : seatRows.length
   const attention = !recorded && detailsRun && (pendingApproval || needsYou) ? attentionRows[0] : undefined
@@ -1303,9 +1309,16 @@ export const TeamRoomPane = ({
   const decidingStep = decidingCard ? flowStepOf(decidingCard, undefined, runs) : null
   // A stopped seat's question goes first on Work: over the summary, or over the Flow while a Run draws one.
   const seatNotices = <>{restoreSeatRuntimes}<SeatCarryOnNotices seats={seats.map(seat => ({ key: seat.key, name: overview.seats.find(row => row.seat === seat.record.id)?.name ?? seat.name }))} onOpen={key => show(key)} /></>
+  const overviewSeats = new Map(overview.seats.map(row => [row.seat, row]))
+  const workSeats = seatsInOrder.flatMap(seat => {
+    const current = overviewSeats.get(seat.record.id)
+    if (current) return [current]
+    return hasConversation(seat) ? [] : [{ seat: seat.record.id, name: seat.name, role: seat.role, card: null, round: null,
+      state: 'idle' as const, reason: 'Conversation not kept', doing: null, since: null, durationMs: null, cost: null, done: false }]
+  })
   const workSummary = (
-<TeamOverview pendingInChat onTask={openRecordedCard} onSeatAgent={() => setAdding(true)} onBoardCard={card => { setBoardTarget({ room, card }); show('board') }}
-              notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:[...overview.seats,...unlinked.map(seat => ({seat:seat.record.id,name:seat.name,role:seat.role,card:null,round:null,state:'idle' as const,reason:'Conversation not kept',doing:null,since:null,cost:null,done:false}))]}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
+<TeamOverview pendingInChat defaultExpanded onTask={openRecordedCard} onSeatAgent={() => setAdding(true)} onBoardCard={card => { setBoardTarget({ room, card }); show('board') }}
+              notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:workSeats}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
               faces={seatFaces}
               metered={new Map(seats.flatMap(seat => {
                 const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
@@ -1318,11 +1331,11 @@ export const TeamRoomPane = ({
               runRules={flowExecution?.document.flow.rules}
               faceTints={new Map(seats.map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))}
               runtimeNames={new Map(seats.flatMap(seat => {
-                // The seat's own label ("Claude · Sonnet 5.5 · Extra high") already starts with the agent; the agent
-                // alone said "Claude" twice for two Seats on one model, the one fact that tells them apart left out.
                 const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
-                const label = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)?.seatLabel?.trim()
-                return label ? [[seat.record.id, label]] : runtime ? [[seat.record.id, runtime.presentation.name]] : []
+                const model = liveSeatModel(seat)
+                const label = model ? [runtime?.presentation.name, model].filter(Boolean).join(' · ')
+                  : seatIdentity(seat)?.seatLabel?.trim() || runtime?.presentation.name
+                return label ? [[seat.record.id, label]] : []
               }))}
               timeline={overviewTimeline}
               onStop={!record && flowExecution ? () => setStoppingRun(flowExecution.id) : undefined}

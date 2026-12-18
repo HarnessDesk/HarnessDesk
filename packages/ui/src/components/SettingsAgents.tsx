@@ -1,4 +1,5 @@
 import { slotForCategory } from '../lib/composer-slots'
+import { rolesThatCouldUseRuntime } from '../lib/agents'
 import { useNewSessionDefaults } from '../lib/use-new-session-defaults'
 import { CheckIcon } from './Icons'
 import { DestinationBar, useDestinationActive } from '../panels/destination-page'
@@ -1375,6 +1376,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
   const capture=useActiveLifetime(destinationActive)
 
   const store = useStore()
+  const snapshot = useSnapshot()
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[] | null>(null)
   const [registry, setRegistry] = useState<AcpRegistryCatalogInfo | null>(null)
   const [registryQuery, setRegistryQuery] = useState('')
@@ -1452,10 +1454,16 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
   const otherRegistry = registryListed.filter(agent => !detected.includes(agent))
   const searchVisible = detected.length > 0 || aliases.size > 0 || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
   useEffect(() => { if (!destinationActive) { setCustomOpen(false) } }, [destinationActive])
+  const seatEffect = (runtime: string, addable: boolean): string | null => {
+    if (!addable || !snapshot.agents || snapshot.agentsStale || snapshot.agentsProblem ||
+        snapshot.agentsProject !== (snapshot.workspace?.path ?? null)) return null
+    const names = rolesThatCouldUseRuntime(runtime, snapshot.agents, snapshot.agentPlans)
+    return names.length ? `If ready, this runtime may seat ${names.join(', ')}.` : null
+  }
   const registryRow = (agent: AcpRegistryAgentInfo) => <Row key={agent.id} kind="record"
     tabIndex={agent.registered ? -1 : undefined} ref={destinationActive && focusKey === agent.id && agent.registered ? focusAdded : undefined}
     mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
-    title={agent.name} tooltip={agent.name} desc={registrySentence(agent)}
+    title={agent.name} tooltip={agent.name} desc={[registrySentence(agent), seatEffect(agent.id, agent.available && !agent.registered)].filter(Boolean).join(' ')}
     titleChip={agent.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${agent.alias}`}>{agent.alias}</Chip> : agent.run==='binary' && agent.integrity==='none' && !agent.installed
       ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}
     control={agent.registered?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}
@@ -1465,7 +1473,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     <>
       <DestinationBar place="Add a runtime" />
       <Toolbar><SettingsBack onClick={onBack}>Back to Runtimes</SettingsBack></Toolbar>
-      <PageExplanation>A runtime keeps its own account, configuration and history; adding it here only tells HarnessDesk how to start it.</PageExplanation>
+      <PageExplanation>Runtimes keep their own accounts, configuration and history. Each role uses its first ready runtime in seat order, so adding one can change future Team seats.</PageExplanation>
       {searchVisible && <PageControls search={{label:"Search runtimes",placeholder:"Search runtimes",value:registryQuery,change:setRegistryQuery}}/>}
       {detected.length > 0 && <>
         <SectionHead level="label" name="Found on this Mac" />
@@ -1498,8 +1506,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
             title={template.name}
             tooltip={template.name}
             titleChip={template.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${template.alias}`}>{template.alias}</Chip> : undefined}
-            /* Adding changes the control, never the sentence: the row once dropped its "Found …" line
-               on Add, went from two lines to one, and every row below it moved (2026-12-15). */
+            /* Keep the detection text after registering the template so the version remains visible. */
             desc={
               template.registered && !template.available ? (
                 template.tagline
@@ -1520,6 +1527,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
                       copy.
                     </>
                   )}
+                  {' '}{seatEffect(template.key, !template.registered)}
                 </>
               ) : (
                 <>
@@ -1572,14 +1580,14 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
           <Row title="Reading the registry…" />
         </Rows>
       )}
-      {registry !== null && registryListed.length === 0 && (
+      {registry !== null && otherRegistry.length === 0 && (
         <Rows>
           <Row
             title={
               registry.unavailable ??
-              (registryQuery.trim()
-                ? 'Nothing in the registry matches'
-                : 'The registry lists nothing to add')
+              (registryListed.length > 0 ? 'No other registry entries to show'
+                : registryQuery.trim() ? 'Nothing in the registry matches'
+                  : 'The registry lists nothing to add')
             }
             control={registry.unavailable
               ? <Button size="sm" variant="secondary" onClick={() => void retryRegistry()}>Try again</Button>

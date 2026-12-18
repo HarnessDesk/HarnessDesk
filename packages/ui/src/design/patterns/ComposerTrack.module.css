@@ -85,6 +85,12 @@
   min-width: 0;
 }
 
+/* A long model label yields before the project name has to shorten again. */
+.trackModel.trackContentSized[data-fitted]:has([data-composer-compressed-model]) {
+  min-width: calc(var(--hd-composer-track-model-folded) + var(--hd-space-4));
+  flex-shrink: 1000;
+}
+
 /* A new conversation's agent gives up the room it keeps beside a short name
    before the permission word goes, never more than that room: a longer name
    still truncates inside the agent's place. */

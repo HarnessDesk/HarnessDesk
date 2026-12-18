@@ -235,6 +235,18 @@ const createWindow = async (url) => {
       guest.close()
       return
     }
+    // The focused page can handle a keystroke before it reaches the native
+    // menu. Take zoom in the guest first, and let the renderer step its tab.
+    guest.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.isComposing) return
+      const action = input.key === '=' || input.key === '+' ? 'in'
+        : input.key === '-' ? 'out'
+        : input.key === '0' ? 'reset'
+        : null
+      if (!action) return
+      event.preventDefault()
+      window.webContents.send('harnessdesk:shortcut', `browser-zoom-${action}:${guest.id}`)
+    })
     guest.setWindowOpenHandler(({ url: target }) => {
       if (!/^(https?|file):/i.test(target)) return { action: 'deny' }
       if (browserLinksInPane) {

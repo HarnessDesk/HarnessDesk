@@ -5235,6 +5235,46 @@ it('preserves a custom Seat nickname while keeping model and status separate', a
  expect(seat.textContent).toContain('Working')
 })
 
+it('updates the Work and Details model after the conversation reports a composer choice', async () => {
+ const member = {id:'reviewer', session:{runtime:'codex',sessionId:'c1'}, role:'reviewer', openedAt:1,
+  closed:null, seat:{model:'model-a'}, seatLabel:'Model A'} as unknown as GoalView['members'][number]
+ const {store}=rig([{...CODEX,nickname:'Reviewer',model:'model-a'}],undefined,{}, {...GOAL,members:[member]})
+ const first=store.getSnapshot()
+ const key=sessionKey('codex','c1')
+ const session=first.sessions.get(key)!
+ Object.assign(store,{modelsFor:vi.fn(async()=>[{id:'model-a',displayName:'Model A'}])})
+ await render(store)
+ expect(container.querySelector('[data-slot="team-overview"]')?.textContent).toContain('Model A')
+ expect(memberList().textContent).toContain('Model A')
+ const option = { id:'selected-model', label:'Model', category:'model', type:'select',
+  currentValue:'model-b', choices:[{value:'model-a',label:'Model A'},{value:'model-b',label:'Model B'}] } as const
+ const updated={...first,sessions:new Map(first.sessions).set(key,{...session,options:[option]})}
+ Object.assign(store,{getSnapshot:()=>updated})
+ await render(store)
+ expect(container.querySelector('[data-slot="team-overview"]')?.textContent).toContain('Model B')
+ expect(memberList().textContent).toContain('Model B')
+})
+
+it('keeps Work and Details seats in seating order when one finishes a turn', async () => {
+ const {store}=rig([{...CODEX,nickname:'API reviewer'}, {...CLAUDE,nickname:'Code reviewer',busy:true}])
+ const key=sessionKey('codex','c1')
+ const secondKey=sessionKey('claude','k1')
+ const initial=store.getSnapshot()
+ const second={...initial.sessions.get(key)!,runtime:runtimeId('claude'),id:sessionId('k1')}
+ const before={...initial,sessions:new Map(initial.sessions).set(secondKey,second)}
+ Object.assign(store,{getSnapshot:()=>before})
+ const workOrder=()=>[...container.querySelectorAll('[data-slot="team-overview"] [data-seat] button[aria-label^="Open "]')].map(one=>one.getAttribute('aria-label'))
+ const detailsOrder=()=>[...memberList().querySelectorAll('[data-slot="list-row-title"]')].map(one=>one.textContent)
+ await render(store)
+ expect(workOrder()).toEqual(['Open API reviewer','Open Code reviewer'])
+ expect(detailsOrder()).toEqual(['API reviewer','Code reviewer'])
+ const after={...before,sessions:new Map(before.sessions).set(key,{...before.sessions.get(key)!,status:{type:'idle' as const}})}
+ Object.assign(store,{getSnapshot:()=>after})
+ await render(store)
+ expect(workOrder()).toEqual(['Open API reviewer','Open Code reviewer'])
+ expect(detailsOrder()).toEqual(['API reviewer','Code reviewer'])
+})
+
 it('omits empty destination counts and the redundant singular Run history count', async () => {
  const execution={version:2,id:'quiet-run',goal:ROOM,state:'running',reason:null,operations:[],rounds:[],legacyRun:null,document:FLOW_DOCUMENT} as FlowExecution
  const {store}=rig([],undefined,{intents:[]},{...GOAL,activity:'working'},new Map([[execution.id,execution]]))

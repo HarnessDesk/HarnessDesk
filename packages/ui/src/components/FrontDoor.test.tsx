@@ -500,7 +500,7 @@ it('keeps optional completion and dry-run controls folded without adding another
 
 it('says a seat no agent can take once, at that seat: not again above the roles, and the footer names the seat', async () => {
   const store = new AppStore('ws://localhost:0/')
-  const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot enforce editing and local commits without publishing. Choose another agent that supports this access.'
+  const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot enforce local-only editing and commits. Choose another agent that supports this access.'
   const base = emptyFlow('token')
   const document = { ...base.compiled.document, flow: { ...base.compiled.document.flow, roles: [{ id: 'reviewer', kind: 'agent', uses: [], seats: [], isolate: false, grant: 'edit', independentOf: [] }] } } as FlowPreview['compiled']['document']
   const flow: FlowPreview = { ...base, compiled: { ...base.compiled, document },
@@ -519,7 +519,7 @@ it('says a seat no agent can take once, at that seat: not again above the roles,
   expect([...globalThis.document.querySelectorAll('[data-slot="alert"]')].some(el => el.textContent?.includes('This will not run yet'))).toBe(false)
   expect(globalThis.document.getElementById('team-start-reason')?.textContent).toBe('Choose another agent for Reviews.')
   // The seat's own row says why.
-  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce editing and local commits without publishing.')
+  expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce local-only editing and commits.')
   expect(button('Start Team').disabled).toBe(true)
 })
 

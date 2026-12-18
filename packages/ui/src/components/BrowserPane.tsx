@@ -38,7 +38,6 @@ import {
   annotateCall,
   annotateTheme,
   annotationContext,
-  annotationSummary,
   readAnnotations,
 } from '../lib/annotate'
 import { handOverToComposer, type ComposeRequest } from '../lib/compose'
@@ -156,6 +155,7 @@ interface WebviewElement extends HTMLElement {
   canGoBack(): boolean
   canGoForward(): boolean
   getWebContentsId(): number
+  setUserAgent(userAgent: string): void
   openDevTools(): void
   isDevToolsOpened(): boolean
   stop(): void
@@ -211,22 +211,6 @@ const safely = <T,>(call: () => T): T | undefined => {
     return undefined
   }
 }
-
-interface PresetScroll {
-  readonly from: WebviewElement
-  readonly url: string
-  readonly device: BrowserDevice
-  readonly x: number
-  readonly y: number
-}
-
-const READ_PRESET_SCROLL = `(() => {
-  const root = document.scrollingElement;
-  return root ? [
-    window.scrollX / Math.max(1, root.scrollWidth - root.clientWidth),
-    window.scrollY / Math.max(1, root.scrollHeight - root.clientHeight)
-  ] : [0, 0];
-})()`
 
 /** How far the pane shows a page scaled: its drawn width over its own, 1 when it is not, to two places. */
 export const shownScale = (element: HTMLElement): number => {
@@ -383,7 +367,6 @@ const BrowserTabPage = ({
   onPageMenu,
   zoom,
   register,
-  presetScroll,
   agentPages = false,
   emptyAction,
   serverSession,
@@ -424,19 +407,10 @@ const BrowserTabPage = ({
   onIcon: (tabId: string, dataUrl: string) => void
   onFound: (result: { active: number; total: number }) => void
   onPageMenu: (target: PageMenuTarget, at: { x: number; y: number }) => void
-  presetScroll: Map<string, PresetScroll>
   register: (tabId: string, element: WebviewElement | null, ready: () => boolean) => void
 }) => {
   const inline = hasInlineBrowser()
-  /*
-    The guest is held in *state*, set by a callback ref, not in a `useRef`.
-    Changing the partition or the user agent re-keys the element, and React
-    then mounts a different one — a ref would leave every listener bound to
-    the guest that has gone, so after one switch to Mobile the tab stopped
-    reporting its title, its navigations, its icon and its history, and back
-    and forward went dead. State makes the element a dependency, so the
-    effects rebind to whichever guest is really there.
-  */
+  // Bind listeners to the new guest when the session partition changes.
   const [element, setElement] = useState<WebviewElement | null>(null)
   // A <webview>'s methods throw until it is attached and `dom-ready` has
   // fired; until then only its `src` attribute may be touched.
@@ -444,17 +418,16 @@ const BrowserTabPage = ({
   const spec = browserDevice(tab.device)
   const size = tab.pageSize ?? spec.size
   const { stage, scale } = useStageScale(size)
-  const deviceAt = useRef(spec.id)
-  deviceAt.current = spec.id
-  useEffect(() => () => { presetScroll.delete(tab.id) }, [presetScroll, tab.id])
   useLayoutEffect(() => {
     if (active) onScale(tab.id, scale)
   }, [active, onScale, scale, tab.id])
-  // Changing the partition or the user agent has to make a new guest — both
-  // are read when one is created, and a mobile user agent is only meaningful
-  // if the page loads again under it, which is exactly what a device gate
-  // needs.
-  const guestKey = `${partition}:${spec.userAgent ?? ''}`
+  // The initial UA is an attribute. Once attached, change the override on
+  // the same guest so a preset resizes the live document and keeps its state.
+  const userAgentAt = useRef(spec.userAgent)
+  useLayoutEffect(() => {
+    userAgentAt.current = spec.userAgent
+    if (element && inline && ready.current) safely(() => element.setUserAgent(spec.userAgent ?? ''))
+  }, [element, inline, spec.userAgent])
   /*
     The address a guest is *born* on, and nothing after it.
 
@@ -470,7 +443,7 @@ const BrowserTabPage = ({
     through `loadURL`, which is one request.
   */
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const bornAt = useMemo(() => tab.url, [guestKey])
+  const bornAt = useMemo(() => tab.url, [partition])
   /*
     Chromium keeps zoom per *origin*, and a preview pane is per *tab*: zoom
     a page to 150%, follow a link to another site, and Chromium quietly puts
@@ -515,6 +488,7 @@ const BrowserTabPage = ({
       })
     const onDomReady = () => {
       ready.current = true
+      safely(() => element.setUserAgent(userAgentAt.current ?? ''))
       const id = safely(() => element.getWebContentsId())
       if (id !== undefined) onReady(tab.id, id)
       applyZoom()
@@ -536,21 +510,6 @@ const BrowserTabPage = ({
       // no title of its own reads as its address, which the tab already
       // falls back to by itself.
       const url = safely(() => element.getURL()) ?? ''
-      const restore = presetScroll.get(tab.id)
-      if (restore && restore.from !== element && ready.current) {
-        presetScroll.delete(tab.id)
-        if (restore.url === url && restore.device === deviceAt.current) {
-          void element.executeJavaScript(`(() => {
-            if (location.href !== ${JSON.stringify(url)}) return;
-            const root = document.scrollingElement;
-            if (root) window.scrollTo({
-              left: ${restore.x} * (root.scrollWidth - root.clientWidth),
-              top: ${restore.y} * (root.scrollHeight - root.clientHeight),
-              behavior: 'instant'
-            });
-          })()`).catch(() => {})
-        }
-      }
       const title = safely(() => element.getTitle())?.trim()
       if (title && url !== BLANK && title !== url && title !== url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')) onTitle(tab.id, title)
     }
@@ -697,7 +656,7 @@ const BrowserTabPage = ({
           ? (
               <ToolPaneGuest
                 as="webview"
-                key={guestKey}
+                key={partition}
                 ref={setElement}
                 src={bornAt}
                 partition={partition}
@@ -1124,8 +1083,6 @@ const BrowserPaneContent = () => {
 
   /** Each tab's element and its readiness, for the controls to act through. */
   const elements = useRef(new Map<string, { element: WebviewElement; ready: () => boolean }>())
-  const presetScroll = useRef(new Map<string, PresetScroll>())
-  const presetRequest = useRef(0)
   /**
    * Each tab's `webContents` id, so the driven one can be named to the shell.
    * Entries for closed tabs are left alone: only `view.driven` and
@@ -1232,6 +1189,12 @@ const BrowserPaneContent = () => {
     box.select()
   }, [])
 
+  const openBlankTab = useCallback(() => {
+    if (!paneId) return
+    store.newBrowserTab(paneId)
+    focusAddress()
+  }, [paneId, store, focusAddress])
+
   /**
    * Find in page, driven by the guest rather than by us: Chromium highlights
    * every match, scrolls the active one into view and counts them, and the
@@ -1296,7 +1259,7 @@ const BrowserPaneContent = () => {
     [setTabZoom, tab],
   )
 
-  // The native View menu receives zoom shortcuts when focus is inside the guest.
+  // Native guest input and the View menu both step the focused tab here.
   useEffect(() => desktop()?.onShortcut?.(name => {
     const shortcut = /^browser-zoom-(in|out|reset):(\d+)$/.exec(name)
     if (view && shortcut && guests.current.get(view.active) === Number(shortcut[2])) {
@@ -1644,7 +1607,6 @@ const BrowserPaneContent = () => {
       if (!sent) return
       setAnnotate(null)
       setMarks(0)
-      store.notice('info', `${annotationSummary(list)} added to your message.`)
     } catch (error) {
       store.notice('error', error instanceof Error ? error.message : String(error))
     }
@@ -1689,9 +1651,7 @@ const BrowserPaneContent = () => {
             store.reopenClosedBrowserTab(paneId)
             return
           }
-          store.newBrowserTab(paneId)
-          // A new tab wants a URL; the caret goes where you would put it.
-          window.setTimeout(focusAddress, 0)
+          openBlankTab()
           return
         case 'w':
           if (event.shiftKey) return
@@ -1745,7 +1705,7 @@ const BrowserPaneContent = () => {
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [focused, paneId, view, store, actForPerson, focusAddress, openFind, changeZoom])
+  }, [focused, paneId, view, store, actForPerson, focusAddress, openBlankTab, openFind, changeZoom])
 
   // A search belongs to the page it was typed against. Moving to another tab
   // ends it — and clears the highlight the guest left behind.
@@ -1789,28 +1749,6 @@ const BrowserPaneContent = () => {
   if (!mount || !view || !tab || !paneId) return null
   const documents = browserTabLabels(tabs)
 
-  const selectPreset = async (device: BrowserDevice): Promise<void> => {
-    const request = ++presetRequest.current
-    const current = elements.current.get(tab.id)
-    // The chosen preset again still leaves a custom page size.
-    if (device === spec.id) { if (tab.pageSize) store.setBrowserDevice(paneId, tab.id, device); return }
-    presetScroll.current.delete(tab.id)
-    if (current?.ready() && browserDevice(device).userAgent !== spec.userAgent) {
-      const { element } = current
-      const url = safely(() => element.getURL())
-      // A change of user agent replaces the guest. Sample the document
-      // before replacing it, then restore against the new scroll extent.
-      const fractions: unknown = await element.executeJavaScript(READ_PRESET_SCROLL).catch(() => null)
-      if (presetRequest.current !== request || elements.current.get(tab.id) !== current) return
-      if (url && url === safely(() => element.getURL()) &&
-          Array.isArray(fractions) && fractions.length === 2 &&
-          fractions.every(value => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1)) {
-        presetScroll.current.set(tab.id, { from: element, url, device, x: fractions[0], y: fractions[1] })
-      }
-    }
-    store.setBrowserDevice(paneId, tab.id, device)
-  }
-
   return (
     <ToolPane variant="integrated" className="@container/browser" onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -1832,7 +1770,7 @@ const BrowserPaneContent = () => {
               aria-label="Browser tabs"
               onDoubleClick={(event) => {
                 // Only the strip's own empty space, not a tab inside it.
-                if (event.target === event.currentTarget) store.newBrowserTab(paneId)
+                if (event.target === event.currentTarget) openBlankTab()
               }}
             >
               {tabs.map((entry, index) => {
@@ -1913,7 +1851,7 @@ const BrowserPaneContent = () => {
             <Button
               type="button"
               variant="ghost" size="icon-sm" className={styles.tabAdd}
-              onClick={() => store.newBrowserTab(paneId)}
+              onClick={openBlankTab}
               title="New tab"
               aria-label="New tab"
             >
@@ -2086,7 +2024,9 @@ const BrowserPaneContent = () => {
                     label={entry.label}
                     value={entry.size ? `${entry.size.width} × ${entry.size.height}` : undefined}
                     selected={!customSize && entry.id === spec.id}
-                    onSelect={() => void selectPreset(entry.id)}
+                    onSelect={() => {
+                      if (entry.id !== spec.id || customSize) store.setBrowserDevice(paneId, tab.id, entry.id)
+                    }}
                   />
                 )
               })}
@@ -2290,7 +2230,6 @@ const BrowserPaneContent = () => {
             zoom={zoom[tabZoomKey(entry.id, Boolean(entry.pageSize))] ?? 0}
             onScale={onScale}
             register={register}
-            presetScroll={presetScroll.current}
           />
         ))}
         {/*

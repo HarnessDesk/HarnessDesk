@@ -85,7 +85,8 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2200, 1440,
   })
   test(`E2 Add runtime ${width} ${theme}`, async ({ page }) => {
     await measureDestination(page, 'frame-wall=settings&frame-section=runtimes&frame-focus=add', 'settings', theme, width, { more: 'absent' })
-    await expect(page.locator('[data-page-destination="settings"]:visible')).toContainText('A runtime keeps its own account, configuration and history; adding it here only tells HarnessDesk how to start it.')
+    const settings = page.locator('[data-page-destination="settings"]:visible')
+    await expect(settings.getByText('Runtimes keep their own accounts, configuration and history. Each role uses its first ready runtime in seat order, so adding one can change future Team seats.', { exact: true })).toBeVisible()
   })
 }
 

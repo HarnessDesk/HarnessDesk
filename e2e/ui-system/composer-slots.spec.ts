@@ -41,6 +41,37 @@ test('a new conversation in a 1280px window names its permission and its agent',
   }
 })
 
+test('shared provider labels keep the draft controls and the selected live model readable', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 820 })
+  await page.goto('/preview.html?composer-slots&isolate')
+  const example = page.locator('[data-provider-models-case]')
+  const draft = example.locator('[data-composer-layout="draft"]')
+  const live = example.locator('[data-composer-layout="live"]')
+  const chosenDraft = draft.locator('[data-composer-track="model"] button')
+  await expect(chosenDraft).toHaveAttribute('title', /^Comet Contributor Edition/)
+  const liveModel = live.locator('[data-composer-track="model"] [data-role="row"]')
+  await expect(liveModel).toHaveText('Pulsar Compact 1.4 Free')
+  await expect.poll(() => liveModel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  const folder = draft.locator('[data-composer-folder-name]')
+  await expect(folder).toHaveText('project-1')
+  await expect.poll(() => folder.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await expect(draft.locator('[data-composer-track="agent"] [data-slot="text"]')).toHaveText('Example')
+  await expect(draft.locator('[data-composer-track="permissions"] [data-role="row"]')).toHaveText('Ask first')
+
+  await chosenDraft.click()
+  await expect(page.getByRole('menuitemradio', { name: 'Pulsar Compact 1.4 Free' })).toBeVisible()
+  await expect(page.getByText('Sets the model for this and future new conversations with this agent.')).toBeVisible()
+  await page.getByRole('menuitem', { name: /^More models/ }).hover()
+  const flyout = page.locator('[data-slot="dropdown-menu-sub-content"]')
+  await expect(flyout).toBeVisible()
+  await expect(flyout.locator('[data-menu-group]')).toHaveText('Example Studio')
+  const last = flyout.getByRole('menuitemradio', { name: 'Comet Model 28' })
+  await last.scrollIntoViewIfNeeded()
+  const bounds = (await flyout.boundingBox())!
+  const lastRow = (await last.boundingBox())!
+  expect(lastRow.y + lastRow.height).toBeLessThanOrEqual(bounds.y + bounds.height)
+})
+
 const aligned = (page: Page, width: string, layout: 'draft' | 'live') => page.evaluate(({ width, layout, shapes, slots }) => {
   const testedSlots = layout === 'draft' ? slots : slots.filter((slot) => slot !== 'work-in')
   const positions: Record<string, number[]> = Object.fromEntries(testedSlots.map((slot) => [slot, []]))

@@ -53,6 +53,8 @@ import { useActiveSession, useSnapshot, useStore } from '../state/context'
 import { activeSegmentKey, rowSegmentKey, segmentKey } from '../state/conversation'
 import { useTheme } from '../state/theme'
 
+type FolderChoiceOptions = { readonly preserveDraft?: boolean; readonly keepPage?: PageDestination }
+
 /**
  * Where an entry point that names one account lands on the Dashboard.
  *
@@ -118,7 +120,7 @@ export const App = () => {
   if (libraryImport.project !== projectKey) setLibraryImport({ project: projectKey, intent: 0 })
   const libraryImportIntent = libraryImport.project === projectKey ? libraryImport.intent : 0
   const [foldersOpen, setFoldersOpen] = useState(false)
-  const folderChoice = useRef<{ readonly resolve: (chosen: boolean) => void; readonly preserveDraft: boolean } | null>(null)
+  const folderChoice = useRef<{ readonly resolve: (chosen: boolean) => void; readonly options: FolderChoiceOptions } | null>(null)
   // The front door, opened on one project at a time — from the palette today,
   // and from any other place-scoped entry point that hands over its own
   // resolved `root` rather than opening a chooser of its own. `null` is
@@ -157,12 +159,12 @@ export const App = () => {
   // and wherever the system dialog is missing (`chooseFolderWith`). Every way
   // in — the empty page, the composer, ⌘O, the File menu, the palette — comes
   // through here, so the desktop never shows the in-app listing beside it.
-  const chooseFolder = useCallback((options: { readonly preserveDraft?: boolean } = {}): Promise<boolean> => chooseFolderWith({
+  const chooseFolder = useCallback((options: FolderChoiceOptions = {}): Promise<boolean> => chooseFolderWith({
     desktop: isDesktop(),
-    pick: () => options.preserveDraft ? store.pickWorkspace({ preserveDraft: true }) : store.pickWorkspace(),
+    pick: () => store.pickWorkspace(options),
     browse: () => new Promise<boolean>(resolve => {
       folderChoice.current?.resolve(false)
-      folderChoice.current = { resolve, preserveDraft: options.preserveDraft === true }
+      folderChoice.current = { resolve, options }
       setFoldersOpen(true)
     }),
     refuse: message => store.resultNotice('error', message),
@@ -625,7 +627,7 @@ export const App = () => {
       <div className="hd-shellBody">
           <Workbench sidebar={renderLeftColumn()} pageActive={pageActive}
             pages={<MainPages key={workspace?.path??'unscoped'}
-              onSignIn={runtime=>setSignInOpen(runtime)} onNewTeam={chosen=>{const root=chosen??projectRootOf(workspace);if(root)openFrontDoor(root)}} onChooseFolder={()=>{void chooseFolder()}} libraryImportIntent={libraryImportIntent}/>} />
+              onSignIn={runtime=>setSignInOpen(runtime)} onNewTeam={chosen=>{const root=chosen??projectRootOf(workspace);if(root)openFrontDoor(root)}} onChooseFolder={()=>{void chooseFolder(current.kind === 'teams' ? { keepPage: current } : {})}} libraryImportIntent={libraryImportIntent}/>} />
       </div>
       {/* Results, and failures the store could not say in place, as toasts:
           `Notices` hands the store's queue to the one toaster. Standing
@@ -634,7 +636,7 @@ export const App = () => {
       <Notices />
       <PhoneAsk />
       <Toaster theme={theme} />
-      {foldersOpen && <FolderPicker onChoose={async path => Boolean(await store.openWorkspace(path, { preserveDraft: folderChoice.current?.preserveDraft === true }))} onClose={(chosen = false) => {
+      {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={(chosen = false) => {
         setFoldersOpen(false)
         folderChoice.current?.resolve(chosen)
         folderChoice.current = null

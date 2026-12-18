@@ -2122,6 +2122,12 @@ Works outside a group too; only grouped readings contribute to its card.
 
 The shared drop cue, thumbnails and viewer for images attached to a message.
 
+### `ComposerNoteChip`
+
+`packages/ui/src/design/patterns/ImageAttachmentStrip.tsx`
+
+A compact attachment label with a keyboard-accessible reader for its text.
+
 ### `LeadAskOptions`
 
 `packages/ui/src/design/patterns/LeadAskOptions.tsx`

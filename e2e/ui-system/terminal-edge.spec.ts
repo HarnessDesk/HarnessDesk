@@ -15,9 +15,9 @@ test('an ended shell hides the cursor and a new shell draws it again', async ({ 
   const restart = pane.locator('[data-terminal-restart]')
   await expect(restart).toHaveAccessibleName('New shell')
   await expect(restart).toBeFocused()
-  await restart.click()
+  await page.keyboard.press('Enter')
   await expect(pane.getByText('This terminal has ended.')).toBeHidden()
-  await terminal.locator('.xterm-helper-textarea').focus()
+  await expect(terminal.locator('.xterm-helper-textarea')).toBeFocused()
   await expect(cursor).toHaveCount(1)
 })
 

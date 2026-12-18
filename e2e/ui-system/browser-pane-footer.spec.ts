@@ -164,7 +164,7 @@ test('browser settings names device fit independently of page zoom', async ({ pa
   await expect(page.getByText(`Device preview fits at ${fit}%.`, { exact: true })).toBeVisible()
 })
 
-test('changing a device restores the replacement guest to the same part of the page', async ({ page }) => {
+test('changing a device keeps the guest, its scroll position and its open content', async ({ page }) => {
   await page.addInitScript(() => {
     window.harnessdesk = {
       platform: 'fixture', openExternal: () => {}, setTitle: () => {}, onShortcut: () => () => {},
@@ -179,37 +179,43 @@ test('changing a device restores the replacement guest to the same part of the p
   await address.fill(new URL('/preview.html', page.url()).href)
   await address.press('Enter')
   const preview = panel.locator('webview:visible')
-  // Chromium renders the app chrome here. The desktop guest is represented by
-  // a same-origin frame with real scrolling at two different document heights.
-  const launch = async (height: number, offset: number) => preview.evaluate(async (node, { height, offset }) => {
+  // Chromium renders the app chrome here. Attach a same-origin document to the
+  // guest fixture so the witness includes real scroll and disclosure state.
+  await preview.evaluate(async node => {
     const frame = document.createElement('iframe')
     frame.style.cssText = 'position:fixed;width:300px;height:200px;left:-400px'
-    frame.srcdoc = '<div style="height:' + height + 'px"></div>'
+    frame.srcdoc = '<div style="height:390px"></div><details><summary>FAQ</summary>Answer</details><div style="height:800px"></div>'
     const loaded = new Promise<void>(done => frame.addEventListener('load', () => done(), { once: true }))
     document.body.append(frame)
     await loaded
     const guest = frame.contentWindow!
-    guest.scrollTo(0, offset)
+    guest.document.querySelector('summary')!.click()
+    guest.scrollTo(0, 400)
+    const navigation: string[] = []
     Object.assign(node, {
       fixtureGuest: guest,
-      getURL: () => guest.location.href,
-      executeJavaScript: async (script: string) => (guest as Window & typeof globalThis).eval(script),
+      navigation,
+      getURL: () => node.getAttribute('src'),
+      loadURL: async () => { navigation.push('loadURL') },
+      reload: () => { navigation.push('reload') },
+      setUserAgent: (userAgent: string) => { node.setAttribute('data-fixture-user-agent', userAgent) },
     })
     node.dispatchEvent(new Event('dom-ready'))
-    node.dispatchEvent(new Event('did-stop-loading'))
-    const root = guest.document.scrollingElement!
-    return guest.scrollY / (root.scrollHeight - root.clientHeight)
-  }, { height, offset })
-  const before = await launch(1000, 400)
+  })
+  const state = () => preview.evaluate(node => {
+    const { fixtureGuest, navigation } = node as HTMLElement & { fixtureGuest?: Window; navigation?: string[] }
+    return fixtureGuest && {
+      scroll: fixtureGuest.scrollY,
+      open: fixtureGuest.document.querySelector('details')?.open,
+      navigation,
+    }
+  })
+  expect(await state()).toEqual({ scroll: 400, open: true, navigation: [] })
   await panel.getByRole('button', { name: 'Size: Responsive' }).click()
   await page.getByRole('menuitemradio', { name: /^Mobile\b/ }).click()
-  await expect(preview).toHaveAttribute('useragent', /Mobile/)
-  await launch(1800, 0)
-  await expect.poll(() => preview.evaluate(node => {
-    const { fixtureGuest } = node as HTMLElement & { fixtureGuest: Window }
-    const root = fixtureGuest.document.scrollingElement!
-    return fixtureGuest.scrollY / (root.scrollHeight - root.clientHeight)
-  })).toBeCloseTo(before, 2)
+  await expect(preview).toHaveAttribute('data-fixture-user-agent', /Mobile/)
+  await expect(preview).toHaveCSS('width', '375px')
+  expect(await state()).toEqual({ scroll: 400, open: true, navigation: [] })
 })
 
 test('the driven tab keeps a compact marker and a distinct page name alongside another tab', async ({ page }) => {

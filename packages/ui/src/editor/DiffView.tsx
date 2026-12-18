@@ -519,12 +519,14 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
                   </td>
                 )}
                 <td className={styles.code} {...(shouldWrap ? hangingIndent(line) : {})}>
-                  <span className={styles.marker}>
-                    {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
-                  </span>
-                  {line.kind !== 'add' && line.kind !== 'remove' ? line.text : line.words ? line.words.map((part, index) => part.changed
-                    ? <span key={index} data-changed-word="" className={styles.word}><Marked text={part.text} /></span>
-                    : <Marked key={index} text={part.text} />) : <Marked text={line.text} />}
+                  <div className={styles.codeLine}>
+                    <span className={styles.marker}>
+                      {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
+                    </span>
+                    {line.kind !== 'add' && line.kind !== 'remove' ? line.text : line.words ? line.words.map((part, index) => part.changed
+                      ? <span key={index} data-changed-word="" className={styles.word}><Marked text={part.text} /></span>
+                      : <Marked key={index} text={part.text} />) : <Marked text={line.text} />}
+                  </div>
                 </td>
               </tr>
               {index === editorAfter && (

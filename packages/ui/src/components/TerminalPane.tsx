@@ -65,7 +65,7 @@ export const TerminalSurface = () => {
         ? `Terminal running inside ${runtime.presentation.name}'s sandbox${view.session ? ', with this conversation’s permissions' : ''}`
         : 'Terminal'}
     >
-      <TerminalScreen view={view} />
+      <TerminalScreen key={view.terminalId} view={view} />
     </ToolPane>
   )
 }
@@ -269,7 +269,10 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
                   : `Exited with code ${exitCode}.`}
           </span>
           <Button ref={restart} variant="outline" size="sm" data-terminal-restart
-            onClick={() => void store.restartTerminal(view.terminalId)}>
+            onClick={(event) => {
+              const button = event.currentTarget
+              void store.restartTerminal(view.terminalId, () => document.activeElement === button)
+            }}>
             {view.command ? 'Run again' : 'New shell'}
           </Button>
           <Button variant="outline" size="sm" onClick={() => store.closeTerminal(view.terminalId)}>
