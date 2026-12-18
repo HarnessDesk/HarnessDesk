@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import {
-  activityOf, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
+  activityOf, checkoutWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
   type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView,
   type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
@@ -332,7 +332,7 @@ export class GoalPlane {
       (evidence?.cards.some((card) => card.running.length > 0) ?? false)
     const liveFlow = run?.state === 'running' || run?.state === 'stalled' || (this.port.flowLive?.(id) ?? false)
     const activity = document.restored ? null : activityOf(document.goal, {
-      needsYou: endingNeedsYou || personNeedsYou,
+      needsYou: endingNeedsYou || personNeedsYou || Boolean(checkoutWait(current)),
       busy,
       liveFlow,
       cards: board.intents,

@@ -563,7 +563,7 @@ export class Flows implements TeamFlows {
    * that settled around an unfinished batch has a Stop that reaches that too.
    */
   async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
-    if (!this.#executions?.stored(id)) throw new Error(`There is no flow run ${id}.`)
+    if (!this.#executions?.stored(id)) throw Object.assign(new Error(`There is no flow run ${id}.`), { wireCode: 'runMissing' })
     const stopped = await this.#executions.stop(id, why, by)
     for (const listener of this.#runStopped) await listener(id)
     return stopped

@@ -518,7 +518,7 @@ export class FlowPreviews {
             const branch = await this.#port.checkoutBranch(cwd)
             if (branch !== undefined) problems.push({ level: 'warning', at: `roles.${role.id}`, text: branch === null
               ? 'The first step commits in this project’s own checkout, which is on no branch. Switch the project to a branch before Start to keep its commits on one.'
-              : `The first step commits in this project’s own checkout, on ${branch}. To keep ${branch} as it is, switch the project to another branch before Start.` })
+              : `Any commits the first step makes will go on ${branch}, the branch checked out in this project.` })
           }
         }
         const checkout = await this.#port.checkoutPath?.(cwd, lane) ?? cwd
@@ -678,7 +678,7 @@ export class FlowPreviews {
           // Every candidate passed over now: a fact about this machine at this moment, not about the flow.
           const reasons = plan.candidates.flatMap((candidate) => candidate.reason
             ? [`${candidate.label}: ${sentenceOf(candidate.runtimeName, candidate.reason)}`] : [])
-          problems.push({ level: 'error', at: reasons.length ? `roles.${role.id}.seat[${binding.index}]` : `roles.${role.id}`, text: [`No seat could be opened for “${binding.agent.id}”.`, ...reasons].join('\n'), availability: true })
+          problems.push({ level: 'error', at: reasons.length ? `roles.${role.id}.seat[${binding.index}]` : `roles.${role.id}`, text: [`No seat could be opened for “${binding.agent.name}”.`, ...reasons].join(' '), availability: true })
         }
       }
     }

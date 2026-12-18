@@ -1,3 +1,4 @@
+import { runtimeId, sessionId, terminalText, type SeatId } from '@harnessdesk/protocol'
 import type { MethodsUnder } from './context.js'
 
 /**
@@ -19,6 +20,29 @@ export const teamMethods = {
     })
     await ctx.team.flush()
     return intent
+  },
+
+  'team/card-result': async (ctx, { room, id }) => {
+    const view = await ctx.goals.view(room)
+    const card = view.board.intents.find(one => one.id === id)
+    if (!card) throw Object.assign(new Error('There is no such card on this Team.'), { wireCode: 'cardMissing' })
+    if (card.state !== 'done') return null
+    // complete_claim saves the worker's note before the turn can report its final answer.
+    const note = card.workerCompletion && card.note ? terminalText(card.note, true) || null : null
+    const run = ctx.flows.executionsFor(room).find(one => one.rounds.some(round => round.cards.includes(id)))
+    const operation = run?.operations.findLast(one => one.kind === 'seat' && one.card === id && one.seat !== null)
+    const seat = operation?.seat ? ctx.evidence.seats.byId(operation.seat as SeatId) : null
+    const worker = card.previousClaim ?? seat?.session
+    if (!worker) return note
+    const runtime = runtimeId(worker.runtime), session = sessionId(worker.sessionId)
+    const live = ctx.registry.get(runtime, session)?.session
+    const transcript = live?.itemsLoaded ? live : await ctx.transcripts.recover(runtime, session) ?? live
+    const turn = transcript?.turns.findLast(one =>
+      one.startedAt == null ? transcript.turns.length === 1
+        : one.startedAt >= card.createdAt && one.startedAt <= card.updatedAt)
+    const message = turn?.items.findLast(item => item.type === 'assistantMessage' && item.phase !== 'commentary'
+      && (turn.status === 'completed' || (item.phase === 'final' && item.completedAt !== undefined)) && item.text.trim())
+    return (message?.type === 'assistantMessage' ? terminalText(message.text, true) : '') || note
   },
 
   'team/intent': async (ctx, params) => {

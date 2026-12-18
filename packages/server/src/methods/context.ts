@@ -176,7 +176,7 @@ export interface HostContext {
   readonly quietRuns: {
     keepWaiting(runtime: RuntimeId, id: SessionId, since: number): void
   }
-  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'readOnly' | 'isOwn'>
+  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'listBriefs' | 'readOnly' | 'isOwn'>
   readonly clientSignal?: AbortSignal
   observe(listener: (event: WireNotification) => void): () => void
   readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator'> & {

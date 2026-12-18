@@ -105,6 +105,8 @@ export const render = ({ commands, exitCodes, globalOptions, mcp }) => {
   push('Only a conversation started with `run start` can receive a follow-up from the command line. Answer tool approvals and questions in the app. The command line cannot change seats, ceilings, agents, flows, triggers, accounts or settings, open a terminal or ask the desk to read arbitrary files. And when it finds the markers the desk sets for its own seats (`HARNESSDESK_GOAL_ID` or `HARNESSDESK_LANE_ID`), it refuses every command above `read`: a seat uses its board tools, not the command line.')
   push('')
 
+  push('Use `harnessdesk --help` to list commands and `harnessdesk <command> --help` for a command’s usage, options and exit codes. Flags that take a value accept either `--flag value` or `--flag=value`. Team arguments accept a full id, a short id from the text tables, or an unambiguous prefix of the id or title.')
+  push('')
   push('## Flags every command takes')
   push('')
   for (const option of globalOptions) push(`- \`${spelled(option)}\`: ${option.description}`)
@@ -201,7 +203,7 @@ export const render = ({ commands, exitCodes, globalOptions, mcp }) => {
     push('')
     push('Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call, and a call made while no desk is running says so.')
     push('')
-    push('Each command listed below is one tool, with the same arguments and flags, and the tool answers with the command\'s `--json` output.')
+    push('Each command listed below is one tool. Its schema describes the available arguments. Tools return JSON by default. Run tools on this surface work with flows.')
     push('')
     push('| Tool | Command | Tier |')
     push('| --- | --- | --- |')

@@ -137,12 +137,15 @@ export class FlowCatalog {
       let source: string | null = null
       let frontDoor: FlowEntry['frontDoor'] = null
       let policy: FlowEntry['policy'] = null
+      let inputs: FlowEntry['inputs'] = [], roles: FlowEntry['roles'] = []
       if (!problem && winner!.tree) {
         try {
           source = await readFlow(winner!.tree, winner!.rel)
           const parsed = parseFlowPolicy(source)
           problem = problemText(parsed.problems)
           format = parsed.document?.format ?? null
+          inputs = parsed.document?.flow.inputs ?? []
+          roles = parsed.document?.flow.roles.map(({ id, kind }) => ({ id, kind })) ?? []
           name = parsed.document?.flow.name ?? name
           description = parsed.document?.flow.description ?? null
           summary = parsed.document?.format === 'agents' ? parsed.document.flow.summary ?? null : null
@@ -159,7 +162,7 @@ export class FlowCatalog {
         }
       }
       result.push({
-        entry: { id: winner!.id, origin: winner!.origin, path: winner!.path, name, description, summary, format, problem, frontDoor, policy,
+        entry: { id: winner!.id, origin: winner!.origin, path: winner!.path, name, description, summary, format, problem, frontDoor, policy, inputs, roles,
           shadows: shadows.map((shadow) => ({ origin: shadow.origin, path: shadow.path })) },
         source,
       })
