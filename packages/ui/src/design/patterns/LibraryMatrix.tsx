@@ -26,7 +26,7 @@ export const LibraryMatrix = ({ columns, rows, caption, footer, fired }: {
     </TableRow></TableHeader>
     <TableBody>{rows.flatMap(row => [
       <TableRow key={row.id} variant="matrix" interactive data-state={row.expanded ? 'selected' : undefined}>
-        <TableHead variant="row" scope="row" pinned className={styles.name}><Button variant="row" size="content-min" bordered={false} textEdge="start" onClick={row.open} aria-expanded={Boolean(row.expanded)} className={styles.disclosure} title={row.description ? inlineMarkdownText(row.description) : row.name}>
+        <TableHead variant="row" scope="row" pinned className={styles.name}><Button variant="row" size="content-min" bordered={false} hoverFill={false} onClick={row.open} aria-expanded={Boolean(row.expanded)} className={styles.disclosure} title={row.description ? inlineMarkdownText(row.description) : row.name}>
           <Text role="row" truncate>{row.name}</Text>
         </Button></TableHead>
         {row.cells.map(cell => <TableCell variant="matrix" key={cell.id} data-state={cell.state} data-library-state={cell.state} data-problem={cell.problem ? '' : undefined} title={cell.help ?? cell.label}>

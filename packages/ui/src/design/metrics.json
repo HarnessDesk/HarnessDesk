@@ -872,12 +872,12 @@
     "radius": 0
   },
   "left-column/button/size/default": {
-    "h": 20,
-    "text": 14,
+    "h": 30,
+    "text": 13,
     "weight": "400",
     "line": 20,
     "pad": "0 8 0 8",
-    "radius": 0
+    "radius": 10
   },
   "list/avatar/size/default": {
     "h": 24,

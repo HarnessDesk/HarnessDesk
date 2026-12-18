@@ -300,13 +300,13 @@ const StatusMark = ({ status, stopped = false }: { status: ItemStatus; stopped?:
  * Shared disclosure row used by commands, tools, reasoning, and file changes.
  *
  * An opened step hangs its body under its own title, one way: `ListRowDetail`
- * `inset="title"`, the same part a list uses to hang a row's own detail under
+ * `inset="step-title"`, the same part a list uses to hang a row's own detail under
  * it, at the step under a title rather than a list's edge or inner line. The
  * body only places what it holds, and each thing in it — a code plate, a
  * diff, a list of arguments, a line of thought — is a design part that owns
  * its own box.
  *
- * `inset="title"` carries no end padding of its own (see `list-row.tsx`).
+ * `inset="step-title"` carries no end padding of its own (see `list-row.tsx`).
  * The end edge is the register's, never the body's kind: in a plain row every
  * body reaches the row's right edge; in a bordered card every body keeps the
  * card's inner edge. A plate, an argument panel, a result block and a line of
@@ -364,7 +364,7 @@ const Row = ({
       </Button>
       {collapsible && open && (
         <ListRowDetail
-          inset="title"
+          inset="step-title"
           within={register === 'light' ? 'row' : 'card'}
           holds={bareBody ? 'plate' : 'text'}
         >

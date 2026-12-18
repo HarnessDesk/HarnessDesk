@@ -368,12 +368,25 @@ it('keeps a figure button text on its column edge with an inset hover plate', ()
   const markup = renderToStaticMarkup(<Button size="content" edgePlate variant="ghost" bordered={false}>Turns</Button>)
   expect(markup).toContain('h-full w-full -mx-(--hd-space-2) px-(--hd-space-2)')
   expect(markup).toContain('items-start justify-start text-left whitespace-normal')
+  const inline = renderToStaticMarkup(<Button size="content" edgePlate="inline" variant="ghost">10</Button>)
+  expect(inline).toContain('-mx-(--hd-space-1) px-(--hd-space-1)')
+  expect(inline).not.toContain('w-full')
 })
 
 it('allows a labelled Back button to align its text while preserving its target', () => {
   const html = renderToStaticMarkup(<Button variant="ghost" size="sm" textEdge="start">Back</Button>)
   expect(html).toContain('data-text-edge="start"')
   expect(html).toContain('ms-[calc(-1*(var(--hd-btn-padding-inline-sm)+1px))]')
+})
+
+it('keeps row insets when the plate is aligned or nested', () => {
+  const aligned = renderToStaticMarkup(<Button variant="row" size="row" textEdge="start">Work</Button>)
+  expect(aligned).toContain('-ms-(--hd-nav-inset)')
+  expect(aligned).toContain('px-(--hd-nav-inset)')
+  const nested = buttonVariants({ variant: 'row', size: 'row' })
+  expect(nested).toContain('data-[indent]:ms-(--hd-space-4)')
+  expect(nested).toContain('data-[indent]:max-w-[calc(100%-var(--hd-space-4))]')
+  expect(buttonVariants({ variant: 'quiet', size: 'content-min' })).toContain('px-(--hd-space-2)')
 })
 
 /*

@@ -1868,10 +1868,8 @@ at this height.
 One tab, and the ✕ welded to it rather than inside it.
 
 A button inside a button is invalid markup and browsers resolve it by
-dropping one of them — usually the one that was wanted. So the close control
-is a sibling pulled back over the tab's own padding: it looks attached, it is
-separately reachable by keyboard, and the tab's own click never has to guess
-which of the two it was meant for.
+dropping one of them. The close control is a sibling with its own
+target and hover fill, and the pair shares one position in the strip.
 
 Every tab says its name, truncated rather than hidden. The Details column
 this replaces showed the name only for the active tab, and that was right
@@ -3295,6 +3293,7 @@ through.
 `packages/ui/src/design/patterns/ToolBody.tsx`
 
 A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
+Use end placement for controls beside a heading that already has its own inset.
 
 A strip of tabs takes the last line of its own. Beside a filter it would
 squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
@@ -3368,7 +3367,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1905 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1900 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3395,12 +3394,12 @@ before anyone edits the source.
 | `draft` | 7 | 1 | 0 |
 | `conversation-details` | 8 | 3 | 0 |
 | `conversation-details-no-background` | 6 | 3 | 0 |
-| `conversation-changes` | 8 | 3 | 0 |
-| `conversation-browser` | 9 | 3 | 0 |
-| `conversation-git` | 12 | 3 | 0 |
-| `conversation-file` | 9 | 3 | 1 |
-| `conversation-terminal` | 9 | 3 | 0 |
-| `conversation-tasks` | 9 | 3 | 0 |
+| `conversation-changes` | 9 | 3 | 0 |
+| `conversation-browser` | 10 | 3 | 0 |
+| `conversation-git` | 13 | 3 | 0 |
+| `conversation-file` | 10 | 3 | 1 |
+| `conversation-terminal` | 10 | 3 | 0 |
+| `conversation-tasks` | 10 | 3 | 0 |
 | `changes-review` | 9 | 1 | 0 |
 | `conversation-update` | 8 | 3 | 0 |
 | `conversation-disconnected` | 8 | 3 | 0 |
@@ -3408,7 +3407,7 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 17 | 2 | 0 |
+| `width-720` | 18 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3418,7 +3417,7 @@ before anyone edits the source.
 | `team-board` | 10 | 1 | 0 |
 | `team-board-list` | 11 | 1 | 0 |
 | `team-chat` | 12 | 1 | 0 |
-| `team-chat-side` | 14 | 1 | 0 |
+| `team-chat-side` | 14 | 1 | 1 |
 | `team-findings` | 12 | 1 | 0 |
 | `team-runs` | 10 | 1 | 0 |
 | `team-receipt` | 12 | 1 | 0 |
@@ -3475,4 +3474,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 720 | 162 | 10 |
+| **total** | 727 | 162 | 11 |

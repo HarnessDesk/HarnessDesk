@@ -1930,7 +1930,6 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const folderPath = pickedFolder ?? workspace?.path
   const folderLabel = pickedFolder ? pickedFolder.split('/').filter(Boolean).at(-1) ?? pickedFolder : workspace?.name ?? 'No folder'
   const folderPicker = <Popover title={folderPath ?? `Starts in ${snapshot.chatsFolder}`} aria-label={folderLabel} drop="up" align="left"
-    triggerVariant={{ variant: 'ghost', size: 'content-min' }}
     label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-folder-name data-composer-yields className={sheet.word}>{folderLabel}</Text></>}>
     {close => <Menu close={close}>
       <MenuItem label="No folder" selected={!workspace && !carried} title={`Starts in ${snapshot.chatsFolder}`} onSelect={() => store.clearDraftFolder()} />

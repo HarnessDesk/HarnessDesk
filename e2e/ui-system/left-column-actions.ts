@@ -5,13 +5,19 @@ export const openAccountUsage = async (page: Page) => {
   const root = page.locator('[data-slot="popover-popup"]:visible')
   const trigger = root.getByRole('menuitem', { name: /^Usage/ })
   await page.evaluate(async () => { await document.fonts.ready })
-  const before = (await root.boundingBox())!
+  // Compare layout dimensions while the popup's opening scale can still be
+  // changing. The flyout must keep the parent menu's measured size.
+  const menuSize = () => root.evaluate(element => {
+    const menu = element as HTMLElement
+    return { width: menu.offsetWidth, height: menu.offsetHeight }
+  })
+  const before = await menuSize()
   await trigger.focus()
   await page.keyboard.press('ArrowRight')
   const usage = page.locator('[data-slot="dropdown-menu-sub-content"]:visible')
   await expect(usage).toBeVisible()
   await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  const after = (await root.boundingBox())!
+  const after = await menuSize()
   expect(after.width, 'usage facts must not widen their parent menu').toBe(before.width)
   expect(after.height, 'usage facts must not grow their parent menu').toBe(before.height)
   return usage

@@ -63,6 +63,8 @@
 }
 .seat { height: 100%; display: flex; align-items: center; gap: var(--hd-bar-gap); width: 100%; min-width: 0; }
 .seatMenu { flex: 1; min-width: 0; }
+/* The footer and the sidebar rows share the same text column in both looks. */
+.seatMenu :is([data-slot='popover-trigger'], [data-slot='button']) { padding-inline: var(--hd-space-2); }
 .topButton[aria-pressed='true'] { background: var(--hd-selected); }
 
 .menuAction { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; width: var(--hd-icon-target); height: var(--hd-icon-target); padding: 0; border: 0; border-radius: var(--hd-radius-sm); background: transparent; color: var(--hd-secondary-foreground); }
@@ -120,7 +122,11 @@
 .treeLabel { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
 .treeIcon { display: inline-flex; flex: none; width: var(--hd-space-4); height: var(--hd-space-4); }
 .treeName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.row[data-left-tree] .button { font-weight: var(--hd-weight-normal); }
+.row[data-left-tree] .button {
+  margin-inline-start: var(--tree-indent);
+  width: calc(100% - var(--tree-indent));
+  font-weight: var(--hd-weight-normal);
+}
 .row[data-letter='M'] .treeName, .row[data-letter='M'] .mark { color: var(--hd-warning-ink); }
 .row[data-letter='A'] .treeName, .row[data-letter='A'] .mark { color: var(--hd-success-ink); }
 .row[data-letter='D'] .treeName, .row[data-letter='D'] .mark { color: var(--hd-danger-ink); }
@@ -143,10 +149,16 @@
 .row[data-left-disclosable] .button [data-slot='sidebar-menu-icon'] { grid-column: 2; }
 .row[data-left-disclosable] .button [data-slot='sidebar-menu-label'] { grid-column: 4; padding-inline-end: 0; }
 .row[data-left-disclosable] .foldName { display: block; }
-.nameDisclosure { grid-area: 1 / 6; z-index: 1; justify-self: start; width: var(--hd-icon-target); height: var(--hd-icon-target); margin-inline-start: calc((var(--fold-glyph) - var(--hd-icon-target)) / 2); padding: 0; display: inline-flex; align-items: center; justify-content: center; visibility: hidden; }
+.nameDisclosure { grid-area: 1 / 6; z-index: 1; justify-self: start; width: var(--hd-icon-target); height: var(--hd-icon-target); margin-inline-start: calc((var(--fold-glyph) - var(--hd-icon-target)) / 2); padding: 0; border-radius: var(--hd-radius-sm); display: inline-flex; align-items: center; justify-content: center; visibility: hidden; }
 .row:has(.button[aria-expanded='false']) .nameDisclosure, .row:hover .nameDisclosure, .row:has(:focus-visible) .nameDisclosure { visibility: visible; }
 
-.seats .row .button { padding-inline-start: calc(var(--hd-space-2) + var(--hd-space-4) + var(--hd-left-menu-gap)); }
+.seats .row .button {
+  /* The parent row's glyph column establishes the nested text edge.
+     Move the whole seat plate to that column and keep its padding even. */
+  --seat-indent: calc(var(--hd-space-4) + var(--hd-left-menu-gap));
+  margin-inline-start: var(--seat-indent);
+  width: calc(100% - var(--seat-indent));
+}
 .row[data-left-prefix] .button [data-slot='sidebar-menu-label'] { padding-inline-end: 0; }
 /* A badge is a word beside the name, so the name gives way to it and the label's space is not left open before it. */
 .badge { flex: none; display: inline-flex; margin-inline-start: var(--hd-space-1); }

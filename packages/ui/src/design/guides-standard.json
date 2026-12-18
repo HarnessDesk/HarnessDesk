@@ -58,6 +58,7 @@
     },
     "conversation-changes": {
       "offLine": {
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
@@ -70,6 +71,7 @@
     },
     "conversation-browser": {
       "offLine": {
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
@@ -82,6 +84,7 @@
     },
     "conversation-git": {
       "offLine": {
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"Description\" Δ2": 1,
@@ -95,6 +98,7 @@
     },
     "conversation-file": {
       "offLine": {
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
@@ -109,6 +113,7 @@
     },
     "conversation-terminal": {
       "offLine": {
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
@@ -121,6 +126,7 @@
     },
     "conversation-tasks": {
       "offLine": {
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
@@ -215,6 +221,7 @@
     },
     "width-720": {
       "offLine": {
+        "button[button] Δ2.5": 1,
         "button[hover-card-trigger] Δ2": 2,
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] Δ2": 1,
@@ -306,7 +313,9 @@
         "span[text] Δ3": 1
       },
       "overflow": {},
-      "offScale": {}
+      "offScale": {
+        "div[list-row-detail] padding-left 27px": 1
+      }
     },
     "team-findings": {
       "offLine": {
@@ -938,6 +947,7 @@
       "offLine": {
         "button[button] Δ1": 1,
         "button[button] Δ2": 2,
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
         "section[tool-section] \"Conversation Agent Code rev…\" Δ1": 1,
@@ -955,6 +965,7 @@
       "offLine": {
         "button[button] Δ1": 1,
         "button[button] Δ2": 2,
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
         "section[tool-section] \"Conversation Agent Code rev…\" Δ1": 1,
@@ -974,6 +985,7 @@
         "button[button] \"1\" Δ1": 1,
         "button[button] Δ1": 1,
         "button[button] Δ2": 2,
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
         "button[toggle-group-item] \"All branches\" Δ1": 1,
@@ -994,6 +1006,7 @@
       "offLine": {
         "button[button] Δ1": 1,
         "button[button] Δ2": 2,
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
         "section[tool-section] \"Conversation Agent Code rev…\" Δ1": 1,
@@ -1014,6 +1027,7 @@
       "offLine": {
         "button[button] Δ1": 1,
         "button[button] Δ2": 2,
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
         "section[tool-section] \"Conversation Agent Code rev…\" Δ1": 1,
@@ -1032,6 +1046,7 @@
       "offLine": {
         "button[button] Δ1": 1,
         "button[button] Δ2": 2,
+        "button[button] Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
         "section[tool-section] \"Conversation Agent Code rev…\" Δ1": 1,
@@ -1177,6 +1192,7 @@
       "offLine": {
         "button[button] \"Review\" Δ2.5": 1,
         "button[button] Δ2": 1,
+        "button[button] Δ2.5": 1,
         "button[hover-card-trigger] Δ2": 2,
         "button[popover-trigger] Δ2": 1,
         "div[composer-track] \"GPT-6.2-Sol High\" Δ2": 1,
@@ -1414,7 +1430,9 @@
       "overflow": {
         "span[search] spills": 1
       },
-      "offScale": {}
+      "offScale": {
+        "div[list-row-detail] padding-left 27px": 1
+      }
     },
     "team-findings": {
       "offLine": {

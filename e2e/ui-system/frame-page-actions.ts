@@ -19,6 +19,8 @@ export const applyPageFrameActions = async (page: Page, actions: PageFrameAction
     const options = page.locator('[data-slot="page-options"]:visible, [data-slot="library-skills-controls"]:visible, [data-slot="library-changes-controls"]:visible')
     const select = options.getByRole('combobox', { name: choice.label, exact: true })
     const radio = options.getByRole('radio', { name: choice.item ?? choice.value, exact: true })
+      .or(page.getByRole('radiogroup', { name: choice.label, exact: true })
+        .getByRole('radio').filter({ hasText: choice.item ?? choice.value }))
     if (await radio.count()) await radio.click()
     else if (await select.count()) await select.selectOption(choice.value)
     else {

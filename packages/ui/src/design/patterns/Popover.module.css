@@ -14,7 +14,8 @@
   align-items: center;
   gap: var(--hd-space-1);
   height: var(--hd-control-h); /* desk: 26 → the control rung, the same token the tabs and the `control` button size read; Desk's own value is unchanged and the trigger follows the density scopes */
-  padding: 0 8px;
+  padding-block: 0;
+  padding-inline: var(--hd-space-2);
   border: none;
   border-radius: var(--hd-radius-sm);
   background: none;

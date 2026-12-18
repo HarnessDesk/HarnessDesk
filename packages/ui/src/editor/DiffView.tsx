@@ -298,7 +298,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     setNoting(null)
   }
 
-  /** The line number, as the control that picks the line. */
+  /** The line number stays on its column edge as the hover fill extends into the gutter. */
   const control = (line: PresentedDiffLine, index: number) => {
     const removed = line.newNumber === null
     const on = picked !== null && index >= Math.min(picked.anchor, picked.head) && index <= Math.max(picked.anchor, picked.head)
@@ -306,6 +306,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
       <Button
         variant="ghost"
         size="content"
+        edgePlate="inline"
         aria-pressed={on}
         aria-label={removed ? `Quote removed line ${line.oldNumber}` : `Quote line ${line.newNumber}`}
         title="Pick this line to quote it; Shift-click to pick a range"

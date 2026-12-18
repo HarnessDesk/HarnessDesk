@@ -50,8 +50,10 @@ store.addAgent = async ({ template }) => {
 store.selectRuntime = async id => { store.patch({ activeRuntime: id }) }
 store.notice = (level, message) => store.resultNotice(level, message)
 // `repo`: the folder is a committed repository, so a draft defaults to a new worktree, as on most real desks.
-const folder = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 1,
-  ...(query.has('repo') ? { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/work/storefront', worktree: false }, realPath: '/work/storefront', checkoutRoot: '/work/storefront' } : {}) }
+const folderName = query.has('long-folder') ? 'storefront-international-checkout' : 'storefront'
+const folderPath = `/work/${folderName}`
+const folder = { path: folderPath, name: folderName, lastOpenedAt: 1,
+  ...(query.has('repo') ? { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: folderPath, worktree: false }, realPath: folderPath, checkoutRoot: folderPath } : {}) }
 const request = store.transport.request.bind(store.transport)
 store.transport.request = (async (method, params) => method === 'workspace/browse'
   ? { path: folder.path, parent: '/work', entries: [] }

@@ -1,0 +1,9 @@
+/* The last closed fold already has the panel row's height. Put the row's
+   extra air above its trigger so the plate can use its side inset at the foot. */
+.section:has(> [data-slot='tool-section-body']:not([hidden]) > .fold[data-inset='row']:last-child > .foldRow > [aria-expanded='false']) {
+  padding-block-end: calc(var(--hd-inset-row) - var(--hd-space-2));
+}
+
+.section > [data-slot='tool-section-body'] > .fold[data-inset='row']:last-child > .foldRow:has(> [aria-expanded='false']) {
+  align-items: end;
+}

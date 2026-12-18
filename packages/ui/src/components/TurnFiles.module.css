@@ -44,14 +44,6 @@
   gap: var(--hd-space-1) var(--hd-space-2); /* desk: 8px → 4px 8px, the title line wraps and its chips go under the words with a row gap */
 }
 
-.actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
 .action {
   display: inline-flex;
   align-items: center;

@@ -8,6 +8,7 @@ import { SectionBody } from '../ui/section'
 import { Button } from '../ui/button'
 import { DisclosureChevron } from '../ui/disclosure-chevron'
 import { ChipLook } from '../ui/tone'
+import styles from './ToolBody.module.css'
 
 /** Registered sections share the shell's one scroll owner; standalone bodies keep theirs. */
 const SectionsOnly = createContext(false)
@@ -76,7 +77,7 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
       className="ms-auto min-w-0 max-w-1/2 flex-1 truncate text-right tabular-nums"><Text role="muted" ink="secondary" truncate className="block"><ChipLook.Provider value="quiet">{value}</ChipLook.Provider></Text></span> : null
   const showHeading = !hideHeading || fold || action != null || summary != null
   return <section ref={card} data-slot="tool-section" data-folded={shown ? undefined : ''} aria-label={label}
-    className="min-w-0 rounded-(--hd-panel-card-radius) border border-(--hd-panel-card-border) bg-(--hd-panel-card-fill) py-(--hd-panel-card-pad-y) [[data-slot=tool-section]+&]:shadow-[inset_0_1px_0_var(--hd-panel-card-rule)]">
+    className={cn(styles.section, "min-w-0 rounded-(--hd-panel-card-radius) border border-(--hd-panel-card-border) bg-(--hd-panel-card-fill) py-(--hd-panel-card-pad-y) [[data-slot=tool-section]+&]:shadow-[inset_0_1px_0_var(--hd-panel-card-rule)]")}>
     {showHeading && <GroupLabel as="div" surface="tool" data-pinned={pinHead ? '' : undefined} className={pinHead ? 'sticky top-[var(--tool-pin-top,0)] z-(--hd-z-sticky) bg-(--hd-panel-card-fill)' : undefined}>
       {fold ? <Button variant="ghost" size="content-min" bordered={false} data-slot="tool-section-fold" aria-label={label} aria-describedby={summary ? `${bodyId}-summary${valueTitle ? '-full' : ''}` : undefined} aria-expanded={open} aria-controls={bodyId}
         className="hd-no-drag min-w-0 flex-1 shrink justify-start gap-(--hd-space-1) -ms-(--hd-space-2) px-(--hd-space-2) last:-me-(--hd-space-2) text-left aria-expanded:bg-transparent aria-expanded:hover:bg-(--hd-hover)" onClick={() => setOpen(value => !value)}>
@@ -94,9 +95,9 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
 export const ToolFold = ({ label, title, icon, value, inset = 'row', children }: { label: string; title?: string; icon?: ReactNode; value?: ReactNode; inset?: 'row' | 'frame'; children: ReactNode }) => {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
-  return <div data-slot="tool-fold">
-    <div className={cn("flex min-h-(--hd-panel-row-h) items-center", inset === 'row' && "px-(--hd-inset-row)")}>
-      <Button variant="ghost" size="content-min" bordered={false} title={title} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
+  return <div data-slot="tool-fold" data-inset={inset} className={styles.fold}>
+    <div className={cn(styles.foldRow, "flex min-h-(--hd-panel-row-h) items-center", inset === 'row' && "px-(--hd-inset-row)")}>
+      <Button variant="ghost" size="content-min" bordered={false} data-disclosure="" title={title} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}
         className={cn("hd-no-drag min-w-0 flex-1 justify-start gap-(--hd-space-1) text-left",
           inset === 'frame' ? "px-(--hd-inset-row)" : "-mx-(--hd-space-2) px-(--hd-space-2)")}>
         {icon && <span aria-hidden="true" className="me-(--hd-space-1) flex shrink-0 items-center text-(--hd-secondary-foreground) [&_svg]:size-4">{icon}</span>}
@@ -155,10 +156,13 @@ export const ToolBodyPinnedFoot = ({ children, ...props }: { children: ReactNode
 
 /**
  * A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
+ * Use end placement for controls beside a heading that already has its own inset.
  *
  * A strip of tabs takes the last line of its own. Beside a filter it would
  * squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
  * Events); on its own line the filter keeps the first line with its button.
  */
-export const ToolBodyControls = ({ children, wrap = true, ...props }: { children: ReactNode; wrap?: boolean } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'>) => <div {...props} data-slot="tool-controls" data-surface=""
-  className={cn("hd-no-drag flex min-w-0 shrink-0 items-center gap-(--hd-space-2) px-(--hd-inset-row) py-(--hd-space-2)", wrap && "flex-wrap [&>[data-slot=tabs]]:order-last [&>[data-slot=tabs]]:basis-full")}>{children}</div>
+export const ToolBodyControls = ({ children, wrap = true, placement = 'row', ...props }: { children: ReactNode; wrap?: boolean; placement?: 'row' | 'end' } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'>) => <div {...props} data-slot="tool-controls" data-surface=""
+  className={cn("hd-no-drag flex min-w-0 shrink-0 items-center gap-(--hd-space-2)",
+    placement === 'end' ? "ms-auto max-w-full justify-end" : "px-(--hd-inset-row) py-(--hd-space-2)",
+    wrap && "flex-wrap [&>[data-slot=tabs]]:order-last [&>[data-slot=tabs]]:basis-full")}>{children}</div>

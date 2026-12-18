@@ -28,9 +28,11 @@
   min-width: var(--hd-target-min);
 }
 
-/* The folder's name gives up its width first; the worktree word only once the name is down to its floor. */
+/* Give the folder the space left by the place label. If that cannot meet
+   the folder's minimum, let the place shrink against that minimum. */
 .tools [data-composer-track='work-in'] [data-align]:has([data-composer-folder-name]) {
-  flex-shrink: 1000;
+  flex: 1 0 0;
+  max-width: max-content;
 }
 
 @container composer-tools (min-width: 360px) {
