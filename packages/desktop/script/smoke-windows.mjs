@@ -36,7 +36,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-import { closeDesk, connectDesk, deskArgs, sleep, STORE, waitForDebugger, waitForSnapshot, answerApprovals } from '../../../script/lib/desk.mjs'
+import { closeDesk, connectDesk, deskArgs, sleep, splitKey, STORE, waitForDebugger, waitForSnapshot, answerApprovals } from '../../../script/lib/desk.mjs'
 import { LEAD_NODE, leadNodeLayout } from '../electron/lead-runtime.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -239,7 +239,8 @@ try {
   })
   if (!conversed) skip('the transcript shows the answer', 'no conversation to show')
   else await step('the transcript shows the answer', async () => {
-    await evalIn(`${STORE}.openSession(${q(key)})`, 60_000).catch(() => null)
+    const { runtime, sessionId } = splitKey(key)
+    await evalIn(`${STORE}.openSession(${q(sessionId)}, ${q({ runtime })})`, 60_000)
     const answer = await json(`(${STORE}.getSnapshot().sessions.get(${q(key)})?.turns.at(-1)?.items ?? []).filter((item) => item.type === 'assistantMessage').map((item) => item.text).join(' ')`)
     const probe = answer.trim().split(/\s+/).slice(0, 4).join(' ')
     await waitForSnapshot(() => evalIn(`document.body.innerText.includes('Say hello from Windows.')`), Boolean, { attempts: 30 })
