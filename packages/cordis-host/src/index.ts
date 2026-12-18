@@ -20,6 +20,7 @@ export {
   readPermissions,
   type PluginPackage,
 } from './manifest.js'
+export { PLUGIN_API_VERSION, pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
 export {
   InstallError,
   install,

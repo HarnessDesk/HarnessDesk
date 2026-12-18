@@ -210,6 +210,8 @@ export interface InstalledPlugin {
   readonly id: string
   readonly directory: string
   readonly source: PluginSource
+  /** Why its manifest does not read, when it does not; the id is then its directory's name. */
+  readonly problem?: string
 }
 
 /**
@@ -410,15 +412,26 @@ export const listInstalled = async (root: string = pluginsRoot()): Promise<Insta
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const directory = join(root, entry.name)
+    // The origin the install wrote down, as loading reads it: the copy's
+    // own directory called every plugin a local one (#45).
+    const source = await recordedSource(directory)
     try {
-      // The origin the install wrote down, as loading reads it: the copy's
-      // own directory called every plugin a local one (#45).
-      const source = await recordedSource(directory)
       const pkg = await readManifestAt(directory, source)
       out.push({ id: pkg.manifest.id, directory, source: pkg.manifest.source ?? source })
-    } catch {
-      // A directory without a readable manifest is not an installed plugin.
-      // Listing it would only produce an entry nothing can act on.
+    } catch (error) {
+      // A plugin whose manifest no longer reads is still installed: one made
+      // for another plugin API, or one edited by hand since. It stays listed
+      // with the reason, so the person sees why it did not start and can
+      // remove it, rather than finding it gone with nothing to say why. Only
+      // what an install left is listed: a directory named as an install names
+      // it, holding a manifest or the record of where it came from. Anything
+      // else in here was not put here by an install, and offering Uninstall
+      // for it would offer to delete the person's own folder.
+      if (!isPluginId(entry.name)) continue
+      const leftByInstall = await Promise.any([MANIFEST_FILENAME, SOURCE_FILENAME].map((name) => stat(join(directory, name))))
+        .then(() => true, () => false)
+      if (!leftByInstall) continue
+      out.push({ id: entry.name, directory, source, problem: error instanceof Error ? error.message : String(error) })
     }
   }
   return out

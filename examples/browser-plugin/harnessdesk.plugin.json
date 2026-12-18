@@ -3,6 +3,9 @@
   "name": "Browser (example)",
   "description": "Read a page as text, list its links, search inside it — the worked plugin example. Driving a real browser is built in; this is how a plugin is written.",
   "version": "2.0.0",
+  "engines": {
+    "harnessdesk": "^1.0"
+  },
   "main": "./index.js",
   "permissions": {
     "network": {
