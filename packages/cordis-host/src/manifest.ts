@@ -1,6 +1,7 @@
 import type { JsonSchema, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
 
 import type { PluginManifest } from './kernel.js'
+import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
 
 /**
  * Reading a plugin manifest off disk.
@@ -107,6 +108,24 @@ export const parseManifest = (
     throw new ManifestError(context.path, 'main must not escape the plugin directory')
   }
 
+  // A plugin made for another plugin API is refused before anything else is
+  // read from it: what it asks of `ctx` may not exist here, or mean something
+  // else. No `engines` at all is a plugin written before the version existed.
+  let engines: PluginManifest['engines']
+  if (raw['engines'] !== undefined) {
+    const declared = isRecord(raw['engines']) ? raw['engines']['harnessdesk'] : undefined
+    if (declared !== undefined) {
+      if (typeof declared !== 'string') {
+        throw new ManifestError(context.path, 'engines.harnessdesk must be a string such as "^1.0"')
+      }
+      const problem = pluginApiRangeProblem(declared.trim())
+      if (problem) throw new ManifestError(context.path, problem)
+      const mismatch = pluginApiMismatch(declared.trim())
+      if (mismatch) throw new ManifestError(context.path, `this plugin ${mismatch}`)
+      engines = { harnessdesk: declared.trim() }
+    }
+  }
+
   const manifest: PluginManifest = {
     id,
     name,
@@ -115,6 +134,7 @@ export const parseManifest = (
       ? { toolsDescription: raw['toolsDescription'].trim() }
       : {}),
     ...(typeof raw['version'] === 'string' ? { version: raw['version'] } : {}),
+    ...(engines ? { engines } : {}),
     source: context.source,
     permissions: readPermissions(raw['permissions']),
     ...(isRecord(raw['configSchema'])

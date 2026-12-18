@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
 import {
+  PLUGIN_API_VERSION,
+  pluginApiMismatch,
   ExtensionKernel,
   MANIFEST_FILENAME,
   ManifestError,
@@ -66,6 +68,39 @@ test('the id must be safe as a directory name and a tool namespace', () => {
     assert.throws(() => parseManifest({ id, name: 'x' }, at), ManifestError, `accepted ${id}`)
   }
   assert.doesNotThrow(() => parseManifest({ id: 'good-one-2', name: 'x' }, at))
+})
+
+test('a manifest says which plugin API it was made for, and the host refuses one it does not satisfy', () => {
+  const at = { path: '/p/m.json', directory: '/p', source: { kind: 'local' as const, path: '/p' } }
+  const [major, minor] = PLUGIN_API_VERSION.split('.').map(Number) as [number, number]
+  const parsed = parseManifest({ id: 'demo', engines: { harnessdesk: `^${major}.${minor}` } }, at)
+  assert.deepEqual(parsed.manifest.engines, { harnessdesk: `^${major}.${minor}` })
+  assert.doesNotThrow(() => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major}` } }, at))
+  // Written before the version existed: accepted as it always was.
+  assert.equal(parseManifest({ id: 'demo' }, at).manifest.engines, undefined)
+  assert.throws(
+    () => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major}.${minor + 1}` } }, at),
+    (error: unknown) => error instanceof ManifestError && /needs a newer HarnessDesk/.test(error.message),
+  )
+  assert.throws(
+    () => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major + 1}.0` } }, at),
+    (error: unknown) => error instanceof ManifestError && /needs a newer HarnessDesk/.test(error.message),
+  )
+  for (const range of ['>=1.0', '1.0', '^x', '*', '']) {
+    assert.throws(
+      () => parseManifest({ id: 'demo', engines: { harnessdesk: range } }, at),
+      (error: unknown) => error instanceof ManifestError && /caret range/.test(error.message),
+      `accepted ${range}`,
+    )
+  }
+  assert.throws(() => parseManifest({ id: 'demo', engines: { harnessdesk: 1 } }, at), ManifestError)
+})
+
+test('a plugin made for an older major plugin API is told so', () => {
+  assert.equal(pluginApiMismatch('^1.0', '1.4.2'), null)
+  assert.equal(pluginApiMismatch('^1.4.2', '1.4.2'), null)
+  assert.match(pluginApiMismatch('^1.4.3', '1.4.2') ?? '', /needs a newer HarnessDesk/)
+  assert.match(pluginApiMismatch('^1.0', '2.0.0') ?? '', /was made for an older HarnessDesk/)
 })
 
 test('the entry point cannot escape the plugin directory', () => {
@@ -337,6 +372,23 @@ test('a plugin exporting nothing usable fails with a readable message', async (t
 
   const installed = await install(broken)
   await assert.rejects(() => loadInstalled(installed.directory), /exports neither/)
+})
+
+test('a plugin made for a newer plugin API is refused before it is copied in', async (t) => {
+  const root = await withPluginsRoot(t)
+  const newer = join(root, '..', 'newer-src')
+  await mkdir(newer, { recursive: true })
+  t.after(() => rm(newer, { recursive: true, force: true }))
+  const [major] = PLUGIN_API_VERSION.split('.').map(Number) as [number]
+  await writeFile(
+    join(newer, 'harnessdesk.plugin.json'),
+    JSON.stringify({ id: 'newer', name: 'Newer', engines: { harnessdesk: `^${major + 1}.0` } }),
+  )
+  await writeFile(join(newer, 'index.js'), 'export const plugin = { name: "newer", apply() {} }\n')
+
+  await assert.rejects(() => inspect(newer), /needs a newer HarnessDesk/)
+  await assert.rejects(() => install(newer), /needs a newer HarnessDesk/)
+  assert.deepEqual(await readdir(root), [])
 })
 
 test('a directory with no manifest is refused', async (t) => {

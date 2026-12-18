@@ -90,6 +90,11 @@ export interface PluginManifest {
    */
   readonly toolsDescription?: string
   readonly version?: string
+  /**
+   * The plugin API the plugin was made for, as a caret range (`^1.0`). The host
+   * refuses a plugin whose range it does not satisfy (`plugin-api.ts`).
+   */
+  readonly engines?: { readonly harnessdesk: string }
   readonly source?: PluginSource
   /** Anything not declared is denied. */
   readonly permissions?: Partial<PluginPermissions>

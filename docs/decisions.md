@@ -9201,3 +9201,22 @@ the host asks before starting a server without that profile. An allow in
 the session index covers subsequent server commands until archive or
 deletion. Other commands keep their permissions. A read-only brief reports
 `blocked` while the person decides, just as it does for a held push.
+
+## A plugin says which plugin API it was made for — 2026-12-18
+
+Plugins kept outside this repository are built against one shape of `ctx`
+and installed into whichever HarnessDesk the person has. Without a version,
+a mismatch is found only when a call reaches a service that is missing or
+behaves differently, partway through a task. The manifest now declares
+`engines.harnessdesk` as a caret range. The host refuses a plugin it does
+not satisfy when it reads the manifest, at install and at every start, and
+the reason says whether to update HarnessDesk or the plugin.
+
+The version belongs to the plugin API, not to the app. Releases that leave
+`ctx` alone do not move it, so a plugin is not refused because an unrelated
+part of the app changed. A caret range is the only form accepted. It
+expresses everything the host can promise: the same major version, at least
+this minor version. Arbitrary npm ranges would let a manifest claim
+compatibility with versions that did not exist when it was written. A
+manifest without the field loads as before, because every plugin installed
+today predates it.
