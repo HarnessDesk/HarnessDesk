@@ -411,9 +411,12 @@ test('an installed plugin whose manifest stops reading stays listed with the rea
   const path = join(root, 'sample', 'harnessdesk.plugin.json')
   const [major] = PLUGIN_API_VERSION.split('.').map(Number) as [number]
   await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), engines: { harnessdesk: `^${major + 1}.0` } }))
-  // Neither of these was put here by an install.
+  // None of these was put here by an install: a name that is not an id, a
+  // hidden directory, and the person's own folder that happens to look like one.
   await mkdir(join(root, 'Not An Id'))
   await mkdir(join(root, '.cache'))
+  await mkdir(join(root, 'backup'))
+  await writeFile(join(root, 'backup', 'notes.txt'), 'mine')
 
   const listed = await listInstalled()
   assert.deepEqual(listed.map((entry) => entry.id), ['sample'])

@@ -422,10 +422,15 @@ export const listInstalled = async (root: string = pluginsRoot()): Promise<Insta
       // A plugin whose manifest no longer reads is still installed: one made
       // for another plugin API, or one edited by hand since. It stays listed
       // with the reason, so the person sees why it did not start and can
-      // remove it, rather than finding it gone with nothing to say why. Only a
-      // directory named as an install names it: anything else in here was not
-      // put here by an install, and Uninstall could not name it.
+      // remove it, rather than finding it gone with nothing to say why. Only
+      // what an install left is listed: a directory named as an install names
+      // it, holding a manifest or the record of where it came from. Anything
+      // else in here was not put here by an install, and offering Uninstall
+      // for it would offer to delete the person's own folder.
       if (!isPluginId(entry.name)) continue
+      const leftByInstall = await Promise.any([MANIFEST_FILENAME, SOURCE_FILENAME].map((name) => stat(join(directory, name))))
+        .then(() => true, () => false)
+      if (!leftByInstall) continue
       out.push({ id: entry.name, directory, source, problem: error instanceof Error ? error.message : String(error) })
     }
   }
