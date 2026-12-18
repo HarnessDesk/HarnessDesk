@@ -145,6 +145,7 @@ import {
   type TriggerHistoryPage,
   type TriggerPreferences,
   type McpStartsView,
+  type NewSignIn,
   type BrowserSitesChange,
   type BrowserSitesView,
   type TriggerProjectView,
@@ -1000,6 +1001,22 @@ export class AppStore {
       this.resultNotice('error', `Letting MCP clients start work could not be saved. ${describe(error)}`)
       return null
     }
+  }
+
+  listSignIns() {
+    return this.transport.request('app/signIns/list', {})
+  }
+
+  addSignIn(input: NewSignIn) {
+    return this.transport.request('app/signIns/add', input)
+  }
+
+  replaceSignIn(id: string, password: string) {
+    return this.transport.request('app/signIns/replace', { id, password })
+  }
+
+  removeSignIn(id: string) {
+    return this.transport.request('app/signIns/remove', { id })
   }
 
   /** Settings › Browser › Sites: the local default and the standing rules. `null` when the desk cannot say. */

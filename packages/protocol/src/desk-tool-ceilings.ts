@@ -27,7 +27,7 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
   browser: {
     picture_compare: 'read', report_play_finding: 'read', browser_open: 'edit', browser_screenshot: 'read', browser_read_page: 'read', browser_click: 'edit',
     browser_steps: 'edit', browser_pointer: 'edit', browser_key: 'edit', browser_type: 'edit', browser_fill: 'edit', browser_page: 'edit',
-    browser_console: 'read', browser_network: 'read', browser_evaluate: 'edit', browser_cdp: 'edit', browser_close: 'edit',
+    browser_console: 'read', browser_network: 'read', browser_evaluate: 'edit', browser_cdp: 'edit', browser_sign_in: 'edit', browser_close: 'edit',
     // Handing the browser to the person changes nothing; the person acts, not the agent.
     browser_handoff: 'read',
   },

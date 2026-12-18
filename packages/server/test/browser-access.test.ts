@@ -22,6 +22,7 @@ import {
   type BrowserCaller,
   type BrowserQuestion,
 } from '../src/browser-access.js'
+import { CredentialBroker } from '../src/credentials.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -40,7 +41,7 @@ interface Asked {
   answer(option: string | null): void
 }
 
-const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number; readonly turnRunning?: (caller: BrowserCaller) => boolean; readonly file?: string } = {}) => {
+const rig = (options: { readonly credentials?: CredentialBroker; readonly ceilingMs?: number; readonly now?: () => number; readonly turnRunning?: (caller: BrowserCaller) => boolean; readonly file?: string } = {}) => {
   const dir = tempDir('hd-browser-access-')
   const path = join(dir, options.file ?? 'browser-sites.json')
   const asked: Asked[] = []
@@ -48,6 +49,7 @@ const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number
   const waiting: Array<() => void> = []
   const gate = new BrowserAccessGate({
     path,
+    ...(options.credentials ? { credentials: options.credentials } : {}),
     ...(options.ceilingMs !== undefined ? { callCeilingMs: () => options.ceilingMs } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.turnRunning ? { turnRunning: options.turnRunning } : {}),
@@ -74,6 +76,47 @@ const jane: BrowserCaller = { runtime: 'fake', sessionId: 'jane-1' }
 const other: BrowserCaller = { runtime: 'fake', sessionId: 'jane-2' }
 
 const refusal = (pattern: RegExp) => (error: unknown) => error instanceof BrowserRefusal && pattern.test(error.message)
+
+test('saved sign-ins recheck standing access and keep filled secrets private across turns and removal', async () => {
+  const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
+    protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),
+  })
+  const { gate, next, asked } = rig({ credentials, now: () => 59_000 })
+  const site = 'localhost:3000'
+  const password = 'fake password'
+  const account = await credentials.addSignIn({ site, username: 'dev@example.com', password, seed: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' })
+  const use = () => gate.signIn(jane, {
+    url: 'http://' + site,
+    async fill(values) {
+      values.beforeInput(values.password)
+      const code = values.code!()
+      assert.equal(code, '287082')
+      values.beforeInput(code)
+      return ['password', 'one-time code']
+    },
+  })
+  await assert.rejects(use(), refusal(/run code/))
+  assert.equal(asked.length, 0)
+  await gate.change({ allowLocal: false })
+  const pending = use()
+  const question = await next()
+  await gate.change({ add: { site, kind: 'devtools', decision: 'allow' } })
+  question.answer(BROWSER_ALLOW_CONVERSATION)
+  await assert.rejects(pending, refusal(/run code/))
+  await gate.change({ remove: { site, kind: 'devtools' } })
+  const allowed = use()
+  ;(await next()).answer(BROWSER_ALLOW_CONVERSATION)
+  await allowed
+  gate.endTurn(jane)
+  await use()
+  assert.equal(asked.length, 2)
+  await credentials.removeSignIn(account.items[0]!.id)
+  const echo = password + ' 287082'
+  assert.equal(gate.redactor(jane)(echo), '•••• ••••')
+  assert.equal(gate.redactor(other)(echo), echo)
+  gate.endConversation(jane)
+  assert.equal(gate.redactor(jane)(echo), echo)
+})
 
 test('a call that waited while the person took the browser does nothing, whatever the answer', async () => {
   const { gate, asked, next } = rig()

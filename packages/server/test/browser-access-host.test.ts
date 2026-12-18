@@ -13,7 +13,11 @@ import {
   type SessionId,
 } from '@harnessdesk/protocol'
 
-import { start, stop, until, type Harness } from './fixtures/harness.js'
+import { join } from 'node:path'
+import { Host, StateStore } from '../src/index.js'
+import { tempDir } from './scratch.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { silent, start, stop, until, type Harness } from './fixtures/harness.js'
 
 /*
  * The site gate on a real host.
@@ -43,10 +47,10 @@ const desk = async (t: { after: (fn: () => Promise<void>) => void }, options: Pa
   return { harness, params, identity: { invocation: 'call-1', profile: 'default', caller: { runtime: String(params.runtime), sessionId: String(params.sessionId) } } }
 }
 
-const pending = (harness: Harness, params: Desk['params']): Approval[] =>
+const pending = (harness: Pick<Harness, 'host'>, params: Desk['params']): Approval[] =>
   [...(harness.host.registry.get(params.runtime, params.sessionId)?.approvals.values() ?? [])]
 
-const browserAsk = async (harness: Harness, params: Desk['params'], kind: string): Promise<Approval> => {
+const browserAsk = async (harness: Pick<Harness, 'host'>, params: Desk['params'], kind: string): Promise<Approval> => {
   await until(() => pending(harness, params).some((entry) => entry.type === 'permission' && entry.browser?.kind === kind), 5_000, `a ${kind} question`)
   return pending(harness, params).find((entry) => entry.type === 'permission' && entry.browser?.kind === kind)!
 }
@@ -299,4 +303,107 @@ test('a step that evaluates still needs developer access after ordinary site app
   await harness.host.call('approval/respond', { ...params, approvalId: devtools.id, decision: { type: 'option', optionId: 'browser-refuse' } })
   assert.match(JSON.stringify(await run), /2.*failed.*developer access/i)
   assert.equal(evaluated, false)
+})
+
+test('saved sign-ins ask on the current document, mask later tools and refuse developer access conflicts', async t => {
+  const cwd = tempDir('hd-sign-in-')
+  const host = new Host({
+    logger: silent, state: new StateStore(join(cwd, 'state.json')), catalogRefreshMs: 0,
+    credentialCipher: { protection: 'test encryption', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString() },
+  })
+  const runtime = new FakeRuntime()
+  host.register(runtime)
+  t.after(() => host.dispose())
+  await host.start()
+  const harness = { host }
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd } }) as { id: SessionId }
+  const params = { runtime: runtime.info.id, sessionId: session.id }
+  const identity = { invocation: 'test', profile: 'default', caller: params }
+  await host.call('turn/send', { ...params, input: [{ type: 'text', text: 'Sign in.' }] })
+  const site = 'staging.acme.dev'
+  const username = 'jane@acme.dev'
+  const password = 'fake "password" +/?'
+  const forms = [password, encodeURIComponent(password), new URLSearchParams({ x: password }).toString().slice(2),
+    JSON.stringify(password).slice(1, -1), Buffer.from(password).toString('base64')]
+  const echo = forms.join(' | ')
+  const inserted: unknown[] = []
+  let url = 'http://staging.acme.dev/'
+  const kernel = new ExtensionKernel()
+  setBrowserAccess(harness.host.browserAccess)
+  setBrowserEngine({
+    async ensure() {
+      return {
+        async drain() { return [{ method: 'Network.requestWillBeSent', params: { requestId: '1', request: { url, method: 'POST', postData: echo } } }] },
+        async send(method, args) {
+          if (method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ url, title: echo }] }
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { url, id: 'top', loaderId: '1' } } }
+          if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 }
+          if (method === 'Runtime.evaluate') {
+            if (args?.contextId !== 42) return { result: { value: echo } }
+            return { result: args.returnByValue ? { value: true } : { objectId: 'field' } }
+          }
+          if (method === 'Input.insertText') inserted.push(args?.text)
+          if (method === 'Network.getResponseBody') return { body: echo }
+          return {}
+        },
+      }
+    }, async close() {},
+  })
+  t.after(async () => { await kernel.dispose(); setBrowserAccess(null); setBrowserEngine(null) })
+  await kernel.load(browserPlugin)
+  const invoke = (name = 'browser_sign_in', args: object = { shot: 'none' }) =>
+    kernel.invokeTool(kernel.list('tool').find(tool => tool.name === name)!.id, args, {}, identity)
+  const respond = async (kind: string, optionId: string) => {
+    const ask = await browserAsk(harness, params, kind)
+    assert.ok(ask.type === 'permission')
+    await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId } })
+    return ask
+  }
+  kernel.setBrowserSettings({ placement: 'window', keepProfile: true })
+  try {
+    assert.match(JSON.stringify(await invoke()), /built-in browser/)
+  } finally {
+    kernel.setBrowserSettings({ placement: 'pane', keepProfile: true })
+  }
+  assert.match(JSON.stringify(await invoke()), /HTTPS/)
+  url = 'file:///tmp/'
+  assert.match(JSON.stringify(await invoke()), /HTTPS/)
+  url = 'https://staging.acme.dev/'
+  await harness.host.call('app/browserSites/set', { add: { site, kind: 'site', decision: 'allow' } })
+  assert.match(JSON.stringify(await invoke()), /No saved sign-in.*browser_handoff/)
+  for (const user of [username, 'dev@example.com']) await harness.host.call('app/signIns/add', { site, username: user, password })
+  assert.match(JSON.stringify(await invoke()), /jane@acme.dev.*dev@example.com/)
+  const use = () => invoke('browser_sign_in', { username, shot: 'none' })
+  const denied = use()
+  const card = await respond('signIn', 'browser-refuse')
+  assert.equal(card.summary, 'Sign in to staging.acme.dev as jane@acme.dev?')
+  assert.deepEqual(card.options.map(o => o.label), ['Allow once', 'Allow for this conversation', 'Deny'])
+  assert.equal((await denied).ok, false)
+  assert.deepEqual(inserted, [])
+  const allowed = use()
+  await respond('signIn', BROWSER_ALLOW_TURN)
+  const masked = (result: Awaited<ReturnType<typeof invoke>>) => {
+    assert.ok(result.ok, JSON.stringify(result))
+    const text = result.content.map(part => part.type === 'text' ? part.text : '').join('')
+    assert.match(text, /••••/)
+    for (const form of forms) assert.ok(!text.includes(form))
+  }
+  masked(await allowed)
+  assert.deepEqual(inserted, [username, password])
+  const again = use()
+  await respond('signIn', 'browser-conversation')
+  masked(await again)
+  masked(await use())
+  masked(await invoke('browser_read_page', { format: 'text' }))
+  masked(await invoke('browser_network', { requestId: '1' }))
+  const evaluate = invoke('browser_evaluate', { expression: 'document.title' })
+  assert.match((await respond('devtools', BROWSER_ALLOW_TURN)).reason!, /saved sign-in/)
+  masked(await evaluate)
+  assert.match(JSON.stringify(await use()), /Sign-in is refused/)
+  const cdp = invoke('browser_cdp', { events: true })
+  assert.match((await respond('browser', BROWSER_ALLOW_TURN)).reason!, /saved sign-in/)
+  masked(await cdp)
+  url = 'https://example.com/'
+  await harness.host.call('app/signIns/add', { site: 'example.com', username, password })
+  assert.match(JSON.stringify(await use()), /Sign-in is refused/)
 })

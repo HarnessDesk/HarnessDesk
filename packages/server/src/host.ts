@@ -1530,6 +1530,7 @@ export class Host {
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
     this.#browserSites = new BrowserAccessGate({
+      credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
       ask: (caller, question, signal, waitMs) => this.#askBrowser(caller, question, signal, waitMs),
       // An agent whose own client gives up on a tool call sooner than a
@@ -10715,11 +10716,13 @@ export class Host {
       summary: words.summary,
       reason: words.reason,
       ...(words.facts.length ? { facts: words.facts } : {}),
-      browser: question.kind === 'handoff'
-        ? { kind: 'handoff', reason: question.reason }
-        : question.kind === 'browser'
-          ? { kind: 'browser' }
-          : { kind: question.kind, site: question.site.label },
+      browser: question.kind === 'signIn'
+        ? { kind: 'signIn', site: question.site.label, username: question.username }
+        : question.kind === 'handoff'
+          ? { kind: 'handoff', reason: question.reason }
+          : question.kind === 'browser'
+            ? { kind: 'browser' }
+            : { kind: question.kind, site: question.site.label },
       options: words.options,
     }
     const key = approvalKey(caller.runtime, caller.sessionId, id)
@@ -10774,6 +10777,15 @@ export class Host {
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
   readonly browserAccess: BrowserAccess = {
+    redactor: identity => {
+      const caller = this.#browserCaller(identity)
+      return caller ? this.#browserSites.redactor(caller) : text => text
+    },
+    signIn: async (page, username, identity, signal) => {
+      const caller = this.#browserCaller(identity)
+      if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
+      return this.#browserSites.signIn(caller, page, username, signal)
+    },
     actionSignal: identity => {
       const caller = this.#browserCaller(identity)
       return caller ? this.#browserSites.actionSignal(caller) : undefined

@@ -298,3 +298,51 @@ test('waiting for a field to disappear applies the same secret rule as waiting f
   assert.throws(() => helper(`__hd.settled({ gone: 'input[value^="s"]' })`), /reads the field/)
   assert.equal(helper(`__hd.settled({ gone: '.spinner' })`), true)
 })
+
+test('sign-in targets visible enabled fields, prefers autocomplete, submits and only generates a code on demand', async () => {
+  const { prepareSignIn } = await import('../src/browser-sign-in.js')
+  for (const mode of ['normal', 'code', 'changed document', 'changed site', 'changed after username', 'changed focus', 'empty', 'same site frame']) {
+    const { context } = page(mode === 'empty' ? '' : `
+      <input type="email"><input autocomplete="username" disabled><input autocomplete="username" id="user">
+      <input type="password" style="display:none"><input type="password" id="pass">
+      <input name="otp" ${mode === 'code' ? '' : 'hidden'} id="code">`)
+    const keys: string[] = []
+    let codes = 0
+    let reads = 0
+    const url = 'https://staging.acme.dev/'
+    const cdp = { async send(method: string, args: Record<string, unknown> = {}) {
+      if (method === 'Page.getFrameTree') {
+        const changed = ++reads > 2
+        return { frameTree: { frame: { id: 'top', loaderId: (changed && mode === 'changed document') || (keys.length && mode === 'changed after username') ? '2' : '1',
+          url: changed && mode === 'changed site' ? 'https://example.com' : url },
+          childFrames: [{ frame: { id: 'other', loaderId: '1', url: 'https://example.com/' } },
+            { frame: { id: 'child', loaderId: '2', url } }] } }
+      }
+      if (method === 'Page.createIsolatedWorld') {
+        assert.notEqual(args.frameId, 'other')
+        return { executionContextId: mode === 'same site frame' && args.frameId === 'top' ? 41 : 42 }
+      }
+      if (method === 'Runtime.evaluate') {
+        if (args.contextId === 41) return { result: { value: false } }
+        assert.equal(args.contextId, 42)
+        assert.doesNotMatch(String(args.expression), /fake password/)
+        const value = runInContext(String(args.expression), context)
+        return { result: typeof value === 'boolean' ? { value } : { objectId: 'field' } }
+      }
+      if (method === 'DOM.focus') {
+        assert.equal(args.objectId, 'field')
+        if (mode !== 'changed focus') runInContext('window.lastField.focus()', context)
+      }
+      if (method === 'Input.insertText') keys.push(runInContext('document.activeElement.id', context) + '=' + args.text)
+      if (method === 'Input.dispatchKeyEvent' && args.type === 'keyDown') keys.push(String(args.key))
+      return {}
+    } }
+    const prepared = await prepareSignIn(cdp)
+    const fill = prepared.fill({ username: 'jane@acme.dev', password: 'fake password', code: () => { codes++; return '123456' }, beforeInput: () => {} })
+    if (mode.startsWith('changed')) await assert.rejects(fill, /changed/)
+    else await fill
+    assert.equal(codes, mode === 'code' ? 1 : 0)
+    assert.deepEqual(keys, mode === 'changed after username' ? ['user=jane@acme.dev'] : mode.startsWith('changed') || mode === 'empty' ? [] :
+      ['user=jane@acme.dev', 'pass=fake password', ...(mode === 'code' ? ['code=123456'] : []), 'Enter'])
+  }
+})

@@ -1162,7 +1162,7 @@ export const FrameWall = () => {
       Object.assign(snapshot, { sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...current, turns: [...current.turns, browserStretchTurn()] }) })
     }
     const browserAsk = query.get('frame-browser-ask')
-    if (destination === 'conversation' && session && (browserAsk === 'site' || browserAsk === 'browser' || browserAsk === 'resize' || browserAsk === 'handoff')) {
+    if (destination === 'conversation' && session && (browserAsk === 'signIn' || browserAsk === 'site' || browserAsk === 'browser' || browserAsk === 'resize' || browserAsk === 'handoff')) {
       const agent = snapshot.runtimes.find((entry) => entry.id === snapshot.activeRuntime)?.presentation.name ?? 'The agent'
       Object.assign(snapshot, { approvals: [browserQuestion(PREVIEW_SESSION_KEY, session, browserAsk, agent)] })
     }

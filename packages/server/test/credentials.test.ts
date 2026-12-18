@@ -401,3 +401,45 @@ test('generic renderer credential projection carries no Lead name or reference',
   assert.deepEqual(list, [])
   assert.deepEqual(Object.keys(await broker.leadStatus('anthropic')).sort(), ['configured', 'protection', 'readable'])
 })
+
+test('saved sign-ins keep both secrets out of lists, routes and agent keys across restart and replacement', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-sign-ins-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'credentials.json')
+  const cipher = { protection: 'test encryption', encrypt: (value: string) => Buffer.from(value).reverse(), decrypt: (blob: Buffer) => blob.reverse().toString() }
+  const broker = new CredentialBroker(path, cipher)
+  const add = { site: 'https://STAGING.acme.dev/login', username: 'jane@acme.dev', password: 'fake password', seed: 'JBSWY3DPEHPK3PXP' }
+  const view = await broker.addSignIn(add)
+  const item = view.items[0]!
+  assert.equal(item.site, 'staging.acme.dev')
+  assert.equal(item.hasCode, true)
+  assert.doesNotMatch(JSON.stringify(view), /fake password|JBSW|cred_/)
+  assert.deepEqual(await broker.describe(), [])
+  const raw = await readFile(path, 'utf8')
+  assert.doesNotMatch(raw, /fake password|JBSW/)
+  for (const [ref, entry] of Object.entries(JSON.parse(raw) as Record<string, { name: string }>)) {
+    await assert.rejects(broker.resolve(ref))
+    await assert.rejects(broker.delete(ref))
+    assert.equal(broker.peek(entry.name), undefined)
+  }
+  const reopened = new CredentialBroker(path, cipher)
+  await assert.rejects(reopened.addSignIn(add), /already/)
+  await reopened.replaceSignIn(item.id, 'new fake password')
+  assert.deepEqual(await reopened.resolveSignIn(item.id), { password: 'new fake password', seed: add.seed })
+  await reopened.usedSignIn(item.id)
+  assert.ok((await reopened.signIns()).items[0]?.lastUsed)
+  assert.deepEqual((await reopened.removeSignIn(item.id)).items, [])
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {})
+  await assert.rejects(reopened.addSignIn({ ...add, seed: 'invalid!' }), /base32/i)
+  const { plainCipher, unavailableCipher } = await import('../src/credentials.js')
+  for (const fallback of [plainCipher, unavailableCipher]) {
+    await assert.rejects(new CredentialBroker(path, fallback).addSignIn(add), new RegExp(fallback.protection))
+  }
+})
+
+test('six-digit time codes follow all SHA-1 examples in RFC 6238', async () => {
+  const { timeCode } = await import('../src/time-code.js')
+  for (const [seconds, expected] of [[59, '287082'], [1111111109, '081804'], [1111111111, '050471'], [1234567890, '005924'], [2000000000, '279037'], [20000000000, '353130']] as const) {
+    assert.equal(timeCode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', seconds * 1000), expected)
+  }
+})

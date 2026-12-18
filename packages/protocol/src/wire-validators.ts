@@ -1,3 +1,4 @@
+import { signInSite } from './browser-access.js'
 import { validPhonePhotos } from './phone.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
@@ -1078,6 +1079,17 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
     if (key === CARRY_ON_PREFERENCE) carryOnPolicyValidator(patch[key], `${path}.${key}`)
   }
   return patch
+}
+
+const signInAddress: Validator<string> = (value, path = '') => {
+  const address = atMost(4096, isFilled)(value, path)
+  if (!signInSite(address, true)) throw new ValidationError(path, 'expected an HTTPS or local site')
+  return address
+}
+const signInPassword: Validator<string> = (value, path = '') => {
+  const password = atMost(16384)(value, path)
+  if (!password.length || /[\uD800-\uDFFF]/u.test(password)) throw new ValidationError(path, 'expected a password')
+  return password
 }
 
 /**
@@ -2161,6 +2173,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'app/browsers': isObject,
   'app/mcpStarts/get': isObject,
   'app/mcpStarts/set': goalShape({ revision: goalInteger(0), mayStart: optional(isBoolean), dailyStarts: optional(mcpDailyStarts) }),
+  'app/signIns/list': goalShape({}),
+  'app/signIns/add': goalShape({ site: signInAddress, username: atMost(320, isFilled), password: signInPassword, seed: optional(atMost(1024, isFilled)) }),
+  'app/signIns/replace': goalShape({ id: atMost(128, isFilled), password: signInPassword }),
+  'app/signIns/remove': goalShape({ id: atMost(128, isFilled) }),
   'app/browserSites/get': isObject,
   'app/browserSites/set': browserSitesChange,
   'phone/triage/list': phoneShape({ limit: optional(phoneTriageLimit) }),

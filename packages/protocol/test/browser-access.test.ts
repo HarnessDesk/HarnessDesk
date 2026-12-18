@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { browserAddressRefusal, browserSiteFromInput, browserSiteOf, isLocalHost } from '../src/browser-access.js'
-import { parseClientMessage, ValidationError } from '../src/index.js'
+import { clientTierFor, parseClientMessage, ValidationError } from '../src/index.js'
 
 /**
  * A site, as the browser's per-site access keys it: the host and any port,
@@ -104,4 +104,20 @@ test('the Sites wire takes exactly one change, and refuses anything else', () =>
   assert.throws(() => parse({ add: { site: '', kind: 'site', decision: 'allow' } }), ValidationError)
   assert.throws(() => parse({ add: { site: 'x'.repeat(301), kind: 'site', decision: 'allow' } }), ValidationError)
   assert.doesNotThrow(() => parseClientMessage({ id: 2, method: 'app/browserSites/get', params: {} }))
+})
+
+test('saved sign-ins accept only the intended fields on each wire method', () => {
+  const parse = (action: string, params: unknown) => parseClientMessage({ id: 1, method: 'app/signIns/' + action, params })
+  const add = { site: 'staging.acme.dev', username: 'jane@acme.dev', password: 'fake password' }
+  for (const [action, params] of Object.entries({ list: {}, add, replace: { id: '1', password: 'fake' }, remove: { id: '1' } })) {
+    assert.equal(clientTierFor('app/signIns/' + action), null)
+    assert.doesNotThrow(() => parse(action, params))
+    assert.throws(() => parse(action, { ...params, extra: true }), ValidationError)
+  }
+  assert.doesNotThrow(() => parse('add', { ...add, seed: 'JBSWY3DPEHPK3PXP' }))
+  for (const bad of [{ ...add, password: '' }, { ...add, username: ' ' }, { ...add, seed: 1 }, { ...add, site: 'file:///tmp' }, { ...add, site: 'http://staging.acme.dev' }]) {
+    assert.throws(() => parse('add', bad), ValidationError)
+  }
+  assert.throws(() => parse('remove', { id: '' }), ValidationError)
+  assert.throws(() => parse('replace', { id: '1' }), ValidationError)
 })

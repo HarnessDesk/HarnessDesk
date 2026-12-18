@@ -1,4 +1,6 @@
-import { randomBytes } from 'node:crypto'
+import { signInSite, type NewSignIn, type SavedSignIn, type SignInsView } from '@harnessdesk/protocol'
+import { decodeSeed } from './time-code.js'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -51,6 +53,7 @@ export const unavailableCipher: CredentialCipher = {
  */
 export type CredentialWriter =
   | { readonly kind: 'agent'; readonly of: string }
+  | { readonly kind: 'signIn' }
   | { readonly kind: 'gateway' }
   | { readonly kind: 'endpoint' }
   | { readonly kind: 'lead'; readonly provider: LeadCredentialProvider }
@@ -112,6 +115,8 @@ export interface CredentialInfo {
 }
 
 interface StoredEntry {
+  /** The password entry owns the record and the optional second secret. */
+  readonly signIn?: Omit<SavedSignIn, 'hasCode'> & { readonly codeRef?: string }
   readonly name: string
   readonly createdAt: number
   /**
@@ -158,6 +163,7 @@ export class CredentialBroker {
   async describe(): Promise<readonly CredentialInfo[]> {
     const entries = await this.#load()
     return [...entries.entries()]
+      .filter(([, entry]) => entry.writer !== 'signIn')
       .map(([ref, entry]) => ({
         ref,
         name: entry.name,
@@ -189,6 +195,7 @@ export class CredentialBroker {
    * key` and classified as the agent's own. Review found it.
    */
   async store(name: string, value: string, writer: CredentialWriter): Promise<string> {
+    if (writer.kind === 'signIn') throw new Error('Use Saved sign-ins to manage this credential.')
     if (writer.kind === 'lead') throw new Error('Lead keys must use the provider lifecycle.')
     const trimmed = name.trim()
     if (trimmed.length === 0) throw new Error('A credential needs a name.')
@@ -209,8 +216,97 @@ export class CredentialBroker {
 
   async delete(ref: string): Promise<void> {
     const entries = await this.#load()
+    if (entries.get(ref)?.writer === 'signIn') throw new Error('Use Saved sign-ins to manage this credential.')
     if (entries.get(ref)?.writer === 'lead') throw new Error('Lead keys must use the provider lifecycle.')
     if (entries.delete(ref)) await this.#persist(entries)
+  }
+
+  get #canSaveSignIns(): boolean {
+    return this.protection !== plainCipher.protection && this.protection !== unavailableCipher.protection
+  }
+
+  async signIns(): Promise<SignInsView> {
+    const items: SavedSignIn[] = []
+    for (const entry of (await this.#load()).values()) {
+      if (entry.writer !== 'signIn' || !entry.signIn) continue
+      const { id, site, label, username, createdAt, lastUsed, codeRef } = entry.signIn
+      items.push({ id, site, label, username, createdAt, lastUsed, hasCode: !!codeRef })
+    }
+    return { items, protection: this.protection, available: this.#canSaveSignIns }
+  }
+
+  #encrypted(value: string): string {
+    if (!this.#canSaveSignIns) throw new Error(`Cannot save a sign-in with this protection (${this.protection}).`)
+    if (!value) throw new Error('Enter a password.')
+    try { return this.#cipher.encrypt(value).toString('base64') }
+    catch { throw new Error('Could not encrypt the sign-in. Check that secure storage is available.') }
+  }
+
+  async addSignIn(input: NewSignIn): Promise<SignInsView> {
+    const site = signInSite(input.site, true)
+    if (!site) throw new Error('Use an HTTPS or local site.')
+    const username = input.username.trim()
+    if (!username || /[\p{Cc}\p{Bidi_Control}]/u.test(username)) throw new Error('Enter a username without control characters.')
+    if (input.seed !== undefined) decodeSeed(input.seed)
+    const entries = await this.#load()
+    for (const entry of entries.values()) {
+      if (entry.signIn?.site === site.key && entry.signIn.username === username) throw new Error('That username is already saved for this site.')
+    }
+    const id = randomUUID()
+    const createdAt = Date.now()
+    const common = { writer: 'signIn', createdAt, protection: this.protection }
+    const blob = this.#encrypted(input.password)
+    const codeRef = input.seed ? 'cred_' + randomUUID() : undefined
+    if (codeRef) entries.set(codeRef, { ...common, name: 'One-time-code key', blob: this.#encrypted(input.seed!) })
+    entries.set('cred_' + randomUUID(), {
+      ...common, name: 'Saved password', blob,
+      signIn: { id, site: site.key, label: site.label, username, createdAt, codeRef },
+    })
+    await this.#persist(entries)
+    return this.signIns()
+  }
+
+  #signIn(entries: Map<string, StoredEntry>, id: string) {
+    for (const [ref, entry] of entries) {
+      if (entry.writer === 'signIn' && entry.signIn?.id === id) return { ref, entry, record: entry.signIn }
+    }
+    throw new Error('This saved sign-in no longer exists.')
+  }
+
+  async replaceSignIn(id: string, password: string): Promise<SignInsView> {
+    const entries = await this.#load()
+    const { ref, entry } = this.#signIn(entries, id)
+    entries.set(ref, { ...entry, protection: this.protection, blob: this.#encrypted(password) })
+    await this.#persist(entries)
+    return this.signIns()
+  }
+
+  async removeSignIn(id: string): Promise<SignInsView> {
+    const entries = await this.#load()
+    const { ref, record } = this.#signIn(entries, id)
+    if (record.codeRef && entries.get(record.codeRef)?.writer === 'signIn') entries.delete(record.codeRef)
+    entries.delete(ref)
+    await this.#persist(entries)
+    return this.signIns()
+  }
+
+  async usedSignIn(id: string): Promise<void> {
+    const entries = await this.#load()
+    const { ref, entry, record } = this.#signIn(entries, id)
+    entries.set(ref, { ...entry, signIn: { ...record, lastUsed: Date.now() } })
+    await this.#persist(entries)
+  }
+
+  /** Only the approved host action resolves a record. Generic credential references cannot. */
+  async resolveSignIn(id: string) {
+    if (!this.#canSaveSignIns) throw new Error(this.protection)
+    const entries = await this.#load()
+    const { entry, record } = this.#signIn(entries, id)
+    const password = this.#read(entry)
+    const code = record.codeRef && entries.get(record.codeRef)
+    const seed = code && code.writer === 'signIn' && !code.signIn ? this.#read(code) : undefined
+    if (!password || (record.codeRef && !seed)) throw new Error('Secure storage could not unlock this sign-in.')
+    return { password, seed }
   }
 
   #leadProvider(provider: LeadCredentialProvider): void {
@@ -333,7 +429,7 @@ export class CredentialBroker {
    */
   peek(name: string): string | undefined {
     for (const entry of this.#entries?.values() ?? []) {
-      if (entry.name === name && entry.writer !== 'lead') return this.#read(entry)
+      if (entry.name === name && entry.writer !== 'lead' && entry.writer !== 'signIn') return this.#read(entry)
     }
     return undefined
   }
@@ -377,7 +473,7 @@ export class CredentialBroker {
     if (trimmed.length === 0) throw new Error('A credential needs a name.')
     if (value.length === 0) throw new Error('An empty credential protects nothing; not stored.')
     const entries = await this.#load()
-    for (const [ref, entry] of entries) if (entry.name === trimmed && entry.writer !== 'lead') entries.delete(ref)
+    for (const [ref, entry] of entries) if (entry.name === trimmed && entry.writer !== 'lead' && entry.writer !== 'signIn') entries.delete(ref)
     const ref = `cred_${randomBytes(9).toString('hex')}`
     entries.set(ref, {
       name: trimmed,
@@ -395,7 +491,7 @@ export class CredentialBroker {
     const entries = await this.#load()
     let changed = false
     for (const [ref, entry] of entries) {
-      if (entry.name === name && entry.writer !== 'lead') {
+      if (entry.name === name && entry.writer !== 'lead' && entry.writer !== 'signIn') {
         entries.delete(ref)
         changed = true
       }
@@ -406,6 +502,7 @@ export class CredentialBroker {
   async resolve(ref: string): Promise<string> {
     const entry = (await this.#load()).get(ref)
     if (!entry) throw new Error('That credential no longer exists. Add it again in Settings.')
+    if (entry.writer === 'signIn') throw new Error('Use Saved sign-ins to manage this credential.')
     if (entry.writer === 'lead') throw new Error('Lead keys must use the provider lifecycle.')
     const value = this.#read(entry)
     if (value === undefined) {

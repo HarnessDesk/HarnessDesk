@@ -1569,9 +1569,10 @@ A raw protocol call asks **Allow *agent* full developer access to this
 conversation's browser?**, with the reason *It can read and change every site
 open in it, including sign-ins.* Its answers are **Allow once**, **Allow in
 this conversation** and **Don't allow**: there is no Always, and Settings never
-lists it. The browser tools ask nothing else: no card appears per call,
-whichever agent is calling. See
-[browser-control.md](browser-control.md#which-sites-an-agent-may-use).
+lists it. A [saved sign-in](browser-control.md#saved-sign-ins) asks separately
+for one account on the current site. The person can allow one use or allow
+that account for the conversation. Later developer access cards warn that
+the agent could read what the page holds.
 
 A hand-off is drawn where the person will use the page. When the agent hands
 the browser to the person — to sign in, enter a code or pass a check only a

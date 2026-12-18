@@ -146,6 +146,7 @@ export interface HarnessContext {
      * only.
      */
     handoff(reason: string): Promise<string>
+    signIn(username?: string): Promise<{ site: string; username: string; filled: readonly string[] }>
     close(): Promise<void>
   }
   /**

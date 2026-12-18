@@ -373,7 +373,7 @@ export const browserPlugin: HarnessPlugin = {
         title: 'Run page script',
         description:
           'Evaluate a JavaScript expression in the page and return its JSON value — for state a screenshot cannot show, like a score variable. ' +
-          'Its result is returned unredacted, so an expression that reads a password or card field puts that value in the transcript: this tool does what you ask it, and what you ask for is on you.',
+          'Results are unredacted except for secrets filled by saved sign-ins, so an expression that reads a password or card field puts that value in the transcript: this tool does what you ask it, and what you ask for is on you.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -389,7 +389,7 @@ export const browserPlugin: HarnessPlugin = {
         title: 'Use browser protocol',
         description:
           'Send any Chrome DevTools Protocol command to the page and return its result — Accessibility, DOM, Storage, Performance, Debugger, anything the other tools do not model. With events: true, read the raw event stream instead. ' +
-          'Results come back as the protocol gives them, with none of the redaction browser_read_page applies — Accessibility.getFullAXTree and DOM.getOuterHTML both carry secret field values.',
+          'Only secrets filled by saved sign-ins are masked here — Accessibility.getFullAXTree and DOM.getOuterHTML both carry secret field values.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -417,6 +417,19 @@ export const browserPlugin: HarnessPlugin = {
           }
           if (!args.method) throw new Error('Name a CDP method, or pass events: true.')
           return JSON.stringify(await ctx.browser.cdp(String(args.method), args.params ?? {}), null, 2)
+        },
+      })
+
+      ctx.tools.register({
+        name: 'browser_sign_in',
+        title: 'Use a saved sign-in',
+        description: 'Ask the person to sign in on the current site using saved credentials. Supply a username to choose between accounts. Never ask for a password or code in chat.',
+        inputSchema: { type: 'object', properties: { username: { type: 'string' }, shot }, additionalProperties: false },
+        execute: async (args: { username?: string; shot?: string }) => {
+          const mode = shotMode(args.shot)
+          const { site, username, filled } = await ctx.browser.signIn(args.username)
+          const note = filled.length ? `Filled ${filled.join(', ')}` : 'No matching fields found'
+          return look(`${note} on ${site} as ${username}`, mode)
         },
       })
 
