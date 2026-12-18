@@ -14,11 +14,11 @@
 
 <p align="center">
   <strong>Where your agents work, whoever made them.</strong><br/>
-  Run coding agents in Teams. Set the rules with Flows, follow each Run, and step in where the work needs you.
+  Chat with any coding agent and switch mid-conversation. Put several on one job and let them check each other.
+  Hand the follow-up to Lead, and answer from your phone when you are away from the desk.
 </p>
 
 <h3 align="center"><a href="https://github.com/HarnessDesk/HarnessDesk/releases/latest"><ins>Download for macOS</ins></a> · <a href="docs/README.md"><ins>Documentation</ins></a></h3>
-
 
 <p align="center">
   <picture>
@@ -42,7 +42,43 @@
 
 <p align="center">…or any agent that speaks ACP. <a href="docs/agent-capabilities.md">What each one can do →</a></p>
 
-## See what each agent did, step by step
+## What you get
+
+| | |
+| --- | --- |
+| **[One desk for every agent](#one-desk-for-every-agent)** | Every agent's chats in one sidebar. Switch a chat to another agent without losing its history. |
+| **[Lead](#lead-plans-the-work-and-follows-it)** | One conversation that plans a goal, starts the chats and Teams it needs, and asks you before anything ships. |
+| **[Teams and Flows](#teams-that-check-each-others-work)** | Write, check, review, fix, land: agents from different vendors run one process you set once. |
+| **[Mobile](#answer-from-your-phone)** | Follow conversations, answer approvals and use this Mac's apps from a paired phone. |
+| **[Browser and computer use](#agents-that-can-see-and-click)** | Each agent gets its own browser, and can operate the Mac apps you allow. |
+| **[Dashboard](#know-what-it-costs)** | What each agent spent, and how much each account has left before a limit stops you. |
+
+## One desk for every agent
+
+Codex, Claude Code, Cursor, Gemini CLI and the rest open in the same window, grouped by project, each still signed in with its own account.
+
+- **Switch agent, keep the chat.** Move a chat to another agent between turns, start fresh beside it, or bring its work into a new chat. The next agent gets a handoff you can read. [Docs →](docs/interface.md#the-composer)
+- **Local or a worktree.** Work in the project folder itself, or give a chat its own worktree and merge it back when you choose.
+- **Permissions you can read.** Each chat names its permission level, and a careful level you pick becomes that agent's starting level for its next chat.
+- **A folder of repositories is one project.** Changes lists each repository, and one commit message covers them all.
+- **Notes on the diff.** Pick lines in Changes, pin a note to them, and send it straight to the agent.
+
+## Lead plans the work and follows it
+
+Tell Lead what you want done. It answers questions in plain replies, runs a small task in one ordinary chat, and turns larger work into a plan: the steps, who takes each one, the checks that must pass and a spending limit. Nothing starts until you approve the plan, and publishing, merging and deleting always ask again.
+
+While the work runs, Lead watches the chats and Teams it started, retries a run held up by a rate limit, and brings back only what needs you. Come back after a while and a **While you were away** card lists what finished, what stopped and what is waiting on you.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-lead-dark.png" />
+    <img src="docs/images/app/readme-lead-light.png" width="100%" alt="Lead with a plan waiting for approval: its steps, what counts as done, a spending limit of $5.00 and four rounds, and Approve or Decline. Beside it, the goal, the workers and the work that needs you." />
+  </picture>
+</p>
+
+Lead is off until you turn it on in Settings › Lead, and it uses a model key you add there. [Docs →](docs/interface.md#lead)
+
+## Teams that check each other's work
 
 Write, check, review, fix, land: every Run follows the Flow you set. When a check fails or a reviewer asks for a change, you watch it loop back, and you see the one step waiting on you.
 
@@ -55,9 +91,7 @@ Write, check, review, fix, land: every Run follows the Flow you set. When a chec
   </picture>
 </p>
 
-## Twelve jobs, one glance
-
-Skip the tour of agent terminals. See what is working, what is in review and what is blocked on you, with the checks, the diff and the pull request on each card.
+A Team's board shows twelve jobs at a glance: what is working, what is in review and what is blocked on you, with the checks, the diff and the pull request on each card.
 
 <p align="center">
   <picture>
@@ -68,7 +102,40 @@ Skip the tour of agent terminals. See what is working, what is in review and wha
   </picture>
 </p>
 
-## Know what several agents cost you
+Race two agents on one brief and let a judge pick, ask a reviewer from a different vendor than the writer, or hand a conversation to another agent with a packet it can pick up. [Flows →](docs/flows.md) · [Multi-agent →](docs/multi-agent.md)
+
+## Answer from your phone
+
+Pair a phone in Settings › Mobile by scanning a code. From the phone you can:
+
+- **Follow a conversation as it works**, with its steps, output and answer arriving as they happen.
+- **Answer an agent's request.** A plain request, such as reading files or running the project's own tests, can be allowed straight from the notification; anything that deserves a closer look opens its card, and the desk checks every answer itself.
+- **Use this Mac's apps.** Open a window on the phone, reshaped to its screen, and tap, type and scroll in it. The first thing it is for: finishing a sign-in in a browser on the Mac while you are away from it.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-mobile-dark.png" />
+    <img src="docs/images/app/readme-mobile-light.png" width="720" alt="Settings › Mobile: a pairing code to scan, the link to paste instead, and two paired devices with what each may do." />
+  </picture>
+</p>
+
+Mobile is off until you turn it on, and each phone needs its own permission to use apps. Using apps from a phone needs macOS 14, with Screen Recording and Accessibility allowed on the Mac. A phone on the same network pairs without an account; signing in to a HarnessDesk account lets it reach the desk from anywhere through an end-to-end encrypted relay. [Phone and apps →](docs/phone-screen.md) · [What is hosted →](docs/open-and-hosted.md)
+
+## Agents that can see and click
+
+- **[A browser per agent](docs/browser-control.md).** Each agent opens, clicks and reads its own pages inside the window, where you can watch.
+- **[Computer use](docs/computer-use.md).** An agent can open a Mac app, read its controls and operate it, one app at a time and only the apps you allow. It needs macOS 14 or later.
+- **[iOS Simulator and Android](docs/extending.md).** Agents boot a simulator, tap through the app and read the screen.
+- **Plugins.** Fifteen built in. HarnessDesk projects its 123 built-in plugin tools into each agent’s tool interface, so every agent gets the same tools under the same rules, whoever made it. [Docs →](docs/extending.md)
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-computer-dark.png" />
+    <img src="docs/images/app/readme-computer-light.png" width="726" alt="An agent asks to use TextEdit with full access: Deny, or Allow for this conversation." />
+  </picture>
+</p>
+
+## Know what it costs
 
 <p align="center">
   <picture>
@@ -81,7 +148,7 @@ Skip the tour of agent terminals. See what is working, what is in review and wha
 
 <p align="center"><sub>Which agent spent what · Before a limit stops you · Where the work went. <a href="docs/usage-dashboard.md">Docs →</a></sub></p>
 
-## Run many agents without losing track
+## A quick tour
 
 <table>
 <tr>
@@ -170,35 +237,10 @@ Script it, or let your agent run it. [Docs →](docs/cli.md)
 ## Bring your agents. Keep your setup.
 
 - **No new bill.** Each agent keeps its own sign-in, so the plans you already pay for keep working. HarnessDesk is free and adds nothing on top.
-- **Your code stays with you.** Agents work in your own folders, and the desk keeps its records on your machine. [Data boundaries →](docs/data-boundaries.md)
-- **Read it before you trust it.** HarnessDesk is open source under the MIT license. [Read the source on GitHub.](https://github.com/HarnessDesk/HarnessDesk)
-
-**Also in the box:**
-
-- **[Hand-off](docs/multi-agent.md#2-hand-offs-passing-the-baton):** pass a conversation to another agent with a packet it can pick up.
-- **[A browser per Seat](docs/browser-control.md):** each agent opens, clicks and reads its own pages.
-- **[Agents](docs/agents.md):** reusable briefs and ceilings, with ten built-in roles to start from.
-- **Plugins.** Fifteen built in. HarnessDesk projects its 123 built-in plugin tools into each agent’s tool interface. [Docs →](docs/extending.md)
-- **[One policy, one audit log](docs/architecture.md):** the same rules, whichever agent asked.
-
-## Account, phone and Lead
-
-Settings › Account opens sign-in in your system browser. Approve the named desk
-and matching code there; return to manage its name, sign out, or delete the
-account. Agent sign-ins and local work remain separate. The host's requests and
-stored data are listed in [data boundaries](docs/data-boundaries.md#harnessdesk-account--only-after-you-choose-sign-in).
-
-With local phone access enabled, Settings › Phone shows a code to scan on the
-same network. Allow the phone on the desk; pairing needs no account link.
-Settings › Permissions controls Git write steering and its project overrides;
-the Git record shows gateway writes and observed outside heads.
-
-Lead is an optional conversation for planning work, approving its allowances
-and following workers, checks and reviews. It needs the startup opt-in
-`HARNESSDESK_LEAD=1` and a runtime whose permission model blocks the network for
-its child: a standalone host on Node 26, or the desktop app, which carries one.
-Where no runtime passes, Lead shows as unavailable with the reason; ordinary
-sessions remain usable. See [the interface](docs/interface.md#lead).
+- **Your code stays with you.** Agents work in your own folders, and the desk keeps its records on your machine. Nothing leaves it unless you turn that on. [Data boundaries →](docs/data-boundaries.md)
+- **No account needed.** Everything that works on your Mac keeps working without a HarnessDesk account. An account adds what needs a server: reaching the desk, and its alerts, from a phone away from your network. [Vision →](VISION.md)
+- **One policy, one audit log.** The same rules apply whichever agent asked. [Architecture →](docs/architecture.md)
+- **Read it before you trust it.** HarnessDesk is open source under the MIT licence. [Extend it with plugins →](docs/extending.md)
 
 ## Install
 
