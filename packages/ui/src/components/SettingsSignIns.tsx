@@ -107,7 +107,7 @@ export function SavedSignIns() {
   if (!store.listSignIns) return null
   return <>
     <SectionHead name="Saved sign-ins" level="label" action={
-      <Button variant="secondary" size="sm" disabled={!view?.available} onClick={() => setEditing('add')}>Add…</Button>
+      <Button variant="outline" size="sm" disabled={!view?.available} onClick={() => setEditing('add')}>Add…</Button>
     } />
     <Rows aria-label="Saved sign-ins">
       {failed && <Row title="Could not load saved sign-ins" control={<Button size="sm" variant="secondary" onClick={() => setReload(n => n + 1)}>Retry</Button>} />}
