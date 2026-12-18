@@ -67,14 +67,16 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(78)
     await expect(grid).toHaveAttribute('aria-activedescendant', active!)
     await expect(grid.locator('[aria-selected="true"]')).toHaveAttribute('id', active!)
-    expect(await page.evaluate(() => window.scrollY)).toBe(pageTop)
+    // A keyboard leak moves the page by a viewport; a 1px reflow of the gallery is rounding, not scrolling.
+    expect(Math.abs(await page.evaluate(() => window.scrollY) - pageTop)).toBeLessThanOrEqual(1)
     await page.keyboard.press('PageUp')
     await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0)
     await page.keyboard.press('PageUp')
     expect(await list.evaluate(el => el.scrollTop)).toBe(0)
     for (let index = 0; index < 4; index++) await page.keyboard.press('PageDown')
     await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(156)
-    expect(await page.evaluate(() => window.scrollY)).toBe(pageTop)
+    // A keyboard leak moves the page by a viewport; a 1px reflow of the gallery is rounding, not scrolling.
+    expect(Math.abs(await page.evaluate(() => window.scrollY) - pageTop)).toBeLessThanOrEqual(1)
     await expect(grid).toBeFocused()
     // Exercise Chromium's implicit scroll-container Tab stop on the real overflow.
     let leftPane = false
