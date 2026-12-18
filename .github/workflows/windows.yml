@@ -4,8 +4,9 @@ name: Windows
 # packaged smoke against it. It runs on Windows, not as a cross-build from a
 # Mac, for two reasons: pnpm installs only the host platform's copy of each
 # agent SDK's native binary, so a Mac-built installer would carry no Windows
-# one; and the smoke has to start the app it built. The job takes about ten
-# minutes, so it runs for changes to what the desk runs on its way to a
+# one; and the smoke has to start the app it built. The job takes about five
+# minutes, three of them packing the installer, so it runs for changes to what
+# the desk runs on its way to a
 # working window (the shell, the host, its protocol, the agent launches, the
 # Lead and the phone link), not for interface-only or documentation changes.
 on:
