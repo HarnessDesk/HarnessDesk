@@ -12,6 +12,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 
 import type {
   Account,
+  AcpRegistryAgentInfo,
   AcpRegistryCatalogInfo,
   AgentTemplateInfo,
   ConfigOption,
@@ -65,7 +66,7 @@ import { copyReason, describeCopy, describeFallback, installSummary, standingChi
 import { useSnapshot, useStore } from '../state/context'
 import { HostTimeProvider, useHostTime } from '../state/host-time-context'
 import type { HostTimeInterval } from '../lib/host-clock'
-import { defaultRuntimeOf, type AppSnapshot } from '../state/store'
+import { defaultRuntimeOf, type AppSnapshot, type AppStore } from '../state/store'
 import { RuntimeMark } from './BrandIcons'
 import {
   AgentIcon,
@@ -536,6 +537,7 @@ const AgentRow = ({
   now,
   onOpen,
   onSignIn,
+  rowRef,
 }: {
   info: RuntimeInfo
   siblings: readonly RuntimeInfo[]
@@ -546,6 +548,7 @@ const AgentRow = ({
   now: number
   onOpen: () => void
   onSignIn: (runtime: RuntimeId) => void
+  rowRef?: (row: HTMLButtonElement | null) => void
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -627,18 +630,19 @@ const AgentRow = ({
     .find((health): health is Unavailable => health?.state === 'unavailable')
   return (
     <RowButton
+      ref={rowRef}
       data-slot="agent-row"
       onClick={onOpen}
       kind="record"
       face={<RuntimeFace runtime={info} />}
       title={
-        <InlineParts title={info.presentation.tagline}>
-          <span data-slot="runtime-name">{info.presentation.name}</span>
-          {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
-          {build && <Text role="muted" ink="muted" numeric data-runtime-version="">{build}</Text>}
-          {siblings.some((entry) => entry.id === defaultRuntimeOf(snapshot)) && <Chip tone="neutral" size="sm">Default</Chip>}
-        </InlineParts>
+        <span data-slot="runtime-name" title={info.presentation.name}>{info.presentation.name}</span>
       }
+      titleChip={(info.presentation.alias || build || siblings.some((entry) => entry.id === defaultRuntimeOf(snapshot))) && <InlineParts>
+        {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
+        {build && <Text role="muted" ink="muted" numeric data-runtime-version="">{build}</Text>}
+        {siblings.some((entry) => entry.id === defaultRuntimeOf(snapshot)) && <Chip tone="neutral" size="sm">Default</Chip>}
+      </InlineParts>}
       desc={failure ? <Prose text={splitHealth(failure).lead} /> : lines ?? who ?? (state === 'signin' ? 'Signed out' : undefined)}
       truncateDesc={!failure && !lines}
       control={state === 'limit' || state === 'broken' ? <Chip state={state} /> : undefined}
@@ -915,7 +919,10 @@ const AgentAccounts = ({
                 </AccountMark>
               }
               title={name}
-              titleChip={entry.id === defaultRuntimeOf(snapshot) && ordered ? <Chip tone="neutral" size="sm">Default</Chip> : undefined}
+              titleChip={account.anonymous || (entry.id === defaultRuntimeOf(snapshot) && ordered) ? <InlineParts>
+                {account.anonymous && <Chip tone="neutral" size="sm">Signed in</Chip>}
+                {entry.id === defaultRuntimeOf(snapshot) && ordered && <Chip tone="neutral" size="sm">Default</Chip>}
+              </InlineParts> : undefined}
               /* The plan used to ride along in this line as "…@acme.dev · Pro".
                  It is the one word that answers "what am I paying for", so it
                  moved to the right where the other answers are, and the line
@@ -1263,23 +1270,26 @@ const useActiveLifetime = (active: boolean) => {
   }
 }
 
-const CustomAgentDialog = ({ onAdded, onClose }: { onAdded: () => void; onClose: () => void }) => {
+const CustomAgentDialog = ({ onAdded, onClose }: { onAdded: (runtime: RuntimeId) => void; onClose: () => void }) => {
   const capture=useActiveLifetime(useDestinationActive())
   const store = useStore()
   const [name, setName] = useState('')
   const [command, setCommand] = useState('')
   const [args, setArgs] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [outcome, setOutcome] = useState<Awaited<ReturnType<AppStore['addAgentTelling']>> | null>(null)
+  const commandField = useRef<HTMLInputElement>(null)
+  const error = outcome && 'error' in outcome ? outcome : null
+  const duplicate = outcome && 'runtime' in outcome && outcome.existingName ? outcome : null
   const ready = name.trim() !== '' && command.trim() !== ''
 
   const add = async (): Promise<void> => {
-    if (!ready) return
+    if (!ready || busy) return
     const owns=capture()
     setBusy(true)
-    setError(null)
+    setOutcome(null)
     try {
-      const added = await store.addAgent({
+      const added = await store.addAgentTelling({
         custom: {
           name: name.trim(),
           command: command.trim(),
@@ -1289,13 +1299,13 @@ const CustomAgentDialog = ({ onAdded, onClose }: { onAdded: () => void; onClose:
             .filter((line) => line.length > 0),
         },
       })
-      if (!added) {
-        setError('HarnessDesk could not add it. Check that the command starts.')
-        return
-      }
-      if (owns()) onAdded()
+      if (!owns()) return
+      if ('error' in added || added.existingName) {
+        setOutcome(added)
+        if ('error' in added && added.field === 'command') commandField.current?.focus()
+      } else onAdded(added.runtime)
     } catch (thrown) {
-      setError(thrown instanceof Error ? thrown.message : String(thrown))
+      if (owns()) setOutcome({ error: thrown instanceof Error ? thrown.message : String(thrown) })
     } finally {
       setBusy(false)
     }
@@ -1306,51 +1316,49 @@ const CustomAgentDialog = ({ onAdded, onClose }: { onAdded: () => void; onClose:
       title="Add a custom runtime"
       icon={<AgentIcon size={15} />}
       onClose={onClose}
+      footerReadingOrder
       footer={
         <>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button variant="default" disabled={busy || !ready} onClick={() => void add()}>
             {busy ? 'Adding…' : 'Add runtime'}
           </Button>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
         </>
       }
     >
       <FormStack>
-        <Field label="Name" hint="What the picker calls it.">
+        <Field label="Name">
           {(control) => (
-            <Input {...control} value={name} autoFocus onChange={(event) => setName(event.target.value)} />
+            <Input {...control} value={name} autoFocus onChange={(event) => { setName(event.target.value); setOutcome(null) }} />
           )}
         </Field>
-        <Field label="Command" hint="A name on your PATH, or an absolute path.">
+        <Field label="Command" hint="A name on your PATH, or an absolute path." error={error?.field === 'command' ? error.error : undefined}>
           {(control) => (
             <Input
               {...control}
+              ref={commandField}
               value={command}
               placeholder="my-agent"
-              onChange={(event) => setCommand(event.target.value)}
+              onChange={(event) => { setCommand(event.target.value); setOutcome(null) }}
             />
           )}
         </Field>
-        <Field label="Arguments" hint="One per line.">
+        <Field label="Arguments" hint="One per line." optional>
           {(control) => (
             <Textarea
               {...control}
               value={args}
               placeholder="--acp"
-              rows={3}
+              rows={2}
               onChange={(event) => setArgs(event.target.value)}
             />
           )}
         </Field>
       </FormStack>
-      {error ? (
-        <Note key="error" tone="bad">{error}</Note>
-      ) : (
-        <Note key="note">
-          Secrets, a working directory and account commands live in the registry file this
-          adds a row to.
-        </Note>
-      )}
+      {error && !error.field && <Note tone="bad">{error.error}</Note>}
+      {duplicate && <Note tone="warn">{duplicate.existingName} is already added.{' '}
+        <Button variant="link" size="inline-link" onClick={() => onAdded(duplicate.runtime)}>Show runtime</Button>
+      </Note>}
     </Dialog>
   )
 }
@@ -1363,7 +1371,7 @@ const CustomAgentDialog = ({ onAdded, onClose }: { onAdded: () => void; onClose:
  * that cannot be added says why, with the install command beside the reason,
  * because a greyed button with no sentence is a dead end.
  */
-export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () => void }) => {
+export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (runtime: RuntimeId) => void }) => {
   const destinationActive = useDestinationActive()
   const capture=useActiveLifetime(destinationActive)
 
@@ -1375,6 +1383,13 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
   const [browsing, setBrowsing] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [customOpen, setCustomOpen] = useState(false)
+  const [focusKey, setFocusKey] = useState<string | null>(null)
+  const focusAdded = useCallback((row: HTMLDivElement | null) => {
+    if (row) {
+      row.focus()
+      setFocusKey(null)
+    }
+  }, [])
 
   useEffect(() => {
     if (!destinationActive) return
@@ -1405,7 +1420,10 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
     setBusy(key)
     try {
       const added = await store.addAgent({ template: key })
-      if (added && owns()) { const next=await store.agentCatalog();if(owns())setTemplates(next) }
+      if (added && owns()) {
+        const next = await store.agentCatalog()
+        if (owns()) { setTemplates(next); setFocusKey(key) }
+      }
     } finally {
       setBusy(null)
     }
@@ -1416,7 +1434,10 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
     setBusy(id)
     try {
       const added = await store.addAgent({ registry: { id } })
-      if (added && owns()) { const next=await store.acpRegistry();if(owns())setRegistry(next) }
+      if (added && owns()) {
+        const next = await store.acpRegistry()
+        if (owns()) { setRegistry(next); setFocusKey(id) }
+      }
     } finally {
       setBusy(null)
     }
@@ -1429,7 +1450,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
   const registryListed = registryOrder(registry?.agents ?? []).filter(agent =>
     !aliases.has(agent.id) && registryMatches(agent, registryQuery),
   )
-  const searchVisible = aliases.size > 0 || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
+  const detected = registryListed.filter(agent => agent.installed && !matchingTemplates.some(template => template.key === agent.id))
+  const otherRegistry = registryListed.filter(agent => !detected.includes(agent))
+  const searchVisible = detected.length > 0 || aliases.size > 0 || (browsing && (registry?.agents.length ?? 0) > 8) || !!registryQuery
   useEffect(() => { if (!destinationActive) { setCustomOpen(false) } }, [destinationActive])
   const seatEffect = (runtime: string, addable: boolean): string | null => {
     if (!addable || !snapshot.agents || snapshot.agentsStale || snapshot.agentsProblem ||
@@ -1437,6 +1460,14 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
     const names = rolesThatCouldUseRuntime(runtime, snapshot.agents, snapshot.agentPlans)
     return names.length ? `If ready, this runtime may seat ${names.join(', ')}.` : null
   }
+  const registryRow = (agent: AcpRegistryAgentInfo) => <Row key={agent.id} kind="record"
+    tabIndex={agent.registered ? -1 : undefined} ref={destinationActive && focusKey === agent.id && agent.registered ? focusAdded : undefined}
+    mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
+    title={agent.name} tooltip={agent.name} desc={[registrySentence(agent), seatEffect(agent.id, agent.available && !agent.registered)].filter(Boolean).join(' ')}
+    titleChip={agent.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${agent.alias}`}>{agent.alias}</Chip> : agent.run==='binary' && agent.integrity==='none' && !agent.installed
+      ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}
+    control={agent.registered?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}
+      onClick={()=>void addFromRegistry(agent.id)}><PlusIcon size={13}/>{registryAddLabel(agent,busy===agent.id)}</Button>:undefined}/>
 
   return (
     <>
@@ -1444,10 +1475,16 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
       <Toolbar><SettingsBack onClick={onBack}>Back to Runtimes</SettingsBack></Toolbar>
       <PageExplanation>Runtimes keep their own accounts, configuration and history. Each role uses its first ready runtime in seat order, so adding one can change future Team seats.</PageExplanation>
       {searchVisible && <PageControls search={{label:"Search runtimes",placeholder:"Search runtimes",value:registryQuery,change:setRegistryQuery}}/>}
+      {detected.length > 0 && <>
+        <SectionHead level="label" name="Found on this Mac" />
+        <Rows>{detected.map(registryRow)}</Rows>
+      </>}
       <Rows>
         {matchingTemplates.map((template) => (
           <Row
             key={template.key}
+            tabIndex={template.registered ? -1 : undefined}
+            ref={destinationActive && focusKey === template.key && template.registered ? focusAdded : undefined}
             /* A runtime wears the face shape, here and on the list it comes
                back to; an account keeps its ring. A template has no account
                yet, so it shows only the runtime's face. */
@@ -1467,6 +1504,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
               </IconTile>
             }
             title={template.name}
+            tooltip={template.name}
             titleChip={template.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${template.alias}`}>{template.alias}</Chip> : undefined}
             /* Keep the detection text after registering the template so the version remains visible. */
             desc={
@@ -1497,9 +1535,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
                   {template.requires?.installCommand && (
                     <>
                       {' '}
-                      Install it with{' '}
+                      To install the command-line app, run{' '}
                       <CodeText>{template.requires.installCommand}</CodeText>, then
-                      come back.
+                      return here to add it to HarnessDesk.
                     </>
                   )}
                 </>
@@ -1516,7 +1554,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
                   onClick={() => void add(template.key)}
                 >
                   <PlusIcon size={13} />
-                  {busy === template.key ? 'Adding…' : 'Add'}
+                  {busy === template.key ? 'Adding…' : template.available ? 'Add' : template.requires?.installCommand && !template.requires.found ? 'Install required' : 'Unavailable'}
                 </Button>
               )
             }
@@ -1536,30 +1574,20 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
           each carries its sentence in full, and a blocked entry's sentence is
           the reason, so nothing is grey without saying why. A binary entry's
           button reads Download, because that is what the click does. */}
-      {registryListed.length > 0 && (
-        <Rows>
-          {registryListed.map(agent => <Row key={agent.id} kind="record"
-            mark={<IconTile shape="face" tint={runtimeTint({ id: agent.id as RuntimeId, presentation: agent })}><RuntimeMark runtime={{id:agent.id,presentation:agent}} size={16}/></IconTile>}
-            title={agent.name} desc={[registrySentence(agent), seatEffect(agent.id, agent.available && !agent.registered)].filter(Boolean).join(' ')}
-            titleChip={agent.alias ? <Chip tone="neutral" size="sm" title={`Also known as ${agent.alias}`}>{agent.alias}</Chip> : agent.run==='binary' && agent.integrity==='none' && !agent.installed
-              ? <Chip tone="neutral" size="sm" title="The registry publishes no checksum for this build, so the download cannot be verified.">Unverified</Chip>:undefined}
-            control={agent.registered?<RowValue>Added</RowValue>:agent.available?<Button size="sm" variant="outline" disabled={busy!==null}
-              onClick={()=>void addFromRegistry(agent.id)}><PlusIcon size={13}/>{registryAddLabel(agent,busy===agent.id)}</Button>:undefined}/>) }
-        </Rows>
-      )}
+      {otherRegistry.length > 0 && <Rows>{otherRegistry.map(registryRow)}</Rows>}
       {registry === null && (
         <Rows>
           <Row title="Reading the registry…" />
         </Rows>
       )}
-      {registry !== null && registryListed.length === 0 && (
+      {registry !== null && otherRegistry.length === 0 && (
         <Rows>
           <Row
             title={
               registry.unavailable ??
-              (registryQuery.trim()
-                ? 'Nothing in the registry matches'
-                : 'The registry lists nothing to add')
+              (registryListed.length > 0 ? 'No other registry entries to show'
+                : registryQuery.trim() ? 'Nothing in the registry matches'
+                  : 'The registry lists nothing to add')
             }
             control={registry.unavailable
               ? <Button size="sm" variant="secondary" onClick={() => void retryRegistry()}>Try again</Button>
@@ -1584,7 +1612,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: () =
         />
       </Rows>
       {destinationActive && customOpen && (
-        <CustomAgentDialog onAdded={() => { setCustomOpen(false); onDone() }} onClose={() => setCustomOpen(false)} />
+        <CustomAgentDialog onAdded={runtime => { setCustomOpen(false); onDone(runtime) }} onClose={() => setCustomOpen(false)} />
       )}
     </>
   )
@@ -2230,7 +2258,10 @@ const AgentDetail = ({
   return (
     <>
       <DestinationBar place={info.presentation.name} />
-      <Toolbar><SettingsBack label="Back to Runtimes" onClick={onBack}>Runtimes</SettingsBack></Toolbar>
+      <Toolbar>
+        <SettingsBack label="Back to Runtimes" onClick={onBack}>Runtimes</SettingsBack>
+        {info.origin === 'registry' && <Button variant="secondary" size="sm" onClick={() => setConfirmingRemove(true)}>Remove…</Button>}
+      </Toolbar>
       <PageOptions title={info.presentation.name} />
       {/* What it is and which build, on one line: the version used to float
           under the card on its own, and an update was a section further down
@@ -2285,9 +2316,7 @@ const AgentDetail = ({
           the ones the Dashboard shows, never a second reading of the report. */}
       <AgentUsage siblings={siblings} />
 
-      {/* By how often each is reached for: who it runs as, then how a new
-          session starts, then the build and what it costs to keep running,
-          then what it has done, and last the way to take it out. */}
+      {/* New session settings, installation, resources and kept history. */}
       <NewSessionDefaults info={info} />
 
       {options.length > 0 && (
@@ -2324,25 +2353,9 @@ const AgentDetail = ({
 
       <AgentHistory info={info} onBrowse={onBrowseHistory} />
 
-      {info.origin === 'registry' && (
-        <>
-          <SectionHead level="label" name="Registration" />
-          <Rows>
-            <Row
-              title="Remove from HarnessDesk"
-              desc="Its account, configuration and history stay where the runtime keeps them."
-              control={
-                <Button variant="secondary" size="sm" onClick={() => setConfirmingRemove(true)}>
-                  Remove…
-                </Button>
-              }
-            />
-          </Rows>
-        </>
-      )}
       {destinationActive && confirmingRemove && (
         <ConfirmDialog
-          title={`Remove ${info.presentation.name}?`}
+          title="Remove runtime?"
           confirmLabel="Remove runtime"
           tone="destructive"
           onCancel={() => setConfirmingRemove(false)}
@@ -2353,8 +2366,9 @@ const AgentDetail = ({
             })
           }}
         >
-          It leaves the picker. A build HarnessDesk downloaded for it is deleted; everything the
-          runtime keeps itself is untouched.
+          Removing {info.presentation.name} pauses its conversations and Team seats until you add it again.
+          Its account, configuration and history stay where the runtime keeps them.
+          A build downloaded by HarnessDesk is deleted.
         </ConfirmDialog>
       )}
     </>
@@ -2382,6 +2396,20 @@ export const RuntimesSection = ({
   const snapshot = useSnapshot()
   const setView=onView
   const [query, setQuery] = useState('')
+  const [focusRuntime, setFocusRuntime] = useState<RuntimeId | null>(null)
+  const addedRow = useRef<HTMLButtonElement | null>(null)
+  const focusAddedRow = useCallback((row: HTMLButtonElement | null) => {
+    addedRow.current = row
+  }, [])
+  useEffect(() => {
+    if (!destinationActive || focusRuntime === null || view.kind !== 'list' || !addedRow.current) return
+    // The destination resets its scroll on navigation before the row takes focus.
+    const frame = requestAnimationFrame(() => {
+      addedRow.current?.focus()
+      setFocusRuntime(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [destinationActive, focusRuntime, view.kind, snapshot.runtimes])
   const [now, setNow] = useState(() => Date.now())
   const clockActive = destinationActive && (view.kind === 'list' || view.kind === 'agent')
 
@@ -2447,7 +2475,11 @@ export const RuntimesSection = ({
   ].filter((section) => section.agents.length > 0)
 
   if (view.kind === 'add') {
-    return <AddAgents onBack={back} onDone={back} />
+    return <AddAgents onBack={back} onDone={runtime => {
+      setQuery('')
+      setFocusRuntime(runtime)
+      back()
+    }} />
   }
 
   if (view.kind === 'agent') {
@@ -2547,6 +2579,7 @@ export const RuntimesSection = ({
                   now={now}
                   onOpen={() => setView({ kind: 'agent', runtime: info.id })}
                   onSignIn={onSignIn}
+                  rowRef={destinationActive && siblings.some(entry => entry.id === focusRuntime) ? focusAddedRow : undefined}
                 />
               ))}
             </Rows>

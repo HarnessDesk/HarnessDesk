@@ -11,6 +11,7 @@ export interface SeatListRow {
   readonly name: string
   readonly mark?: ReactNode
   readonly detail: string
+  readonly wrapDetail?: boolean
   /** The complete Seat identity and current work, available without expanding the row. */
   readonly context?: string
   readonly state: string
@@ -29,7 +30,7 @@ export interface SeatListRow {
 export const SeatList = ({ rows }: { rows: readonly SeatListRow[] }) => <ListRows surface="panel">{rows.map(one => <ListRow
   key={one.id} size="sm" role="group" aria-label={`${one.context ?? one.name} · ${one.state}`} selected={one.selected} interactive={!one.refusal} onClick={event => {
     if (!one.refusal && !(event.target as Element).closest('button')) one.open()
-  }} title={<span title={one.refusal ?? one.context ?? one.name}>{one.name}</span>} wrapSubtitle={Boolean(one.refusal)} subtitle={<Text role="meta">{one.detail}{one.refusal ? ` · ${one.refusal}` : ''}</Text>} lead={one.mark}
+  }} title={<span title={one.refusal ?? one.context ?? one.name}>{one.name}</span>} wrapSubtitle={Boolean(one.refusal || one.wrapDetail)} subtitle={<Text role="meta" title={one.detail || undefined}>{one.detail}{one.refusal ? ` · ${one.refusal}` : ''}</Text>} lead={one.mark}
   trail={<><Chip tone="neutral">{one.state}</Chip><Popover title={`Actions for ${one.name}`} label={<MoreIcon />} icons="all" triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} triggerEdge="end">
     {close => <Menu close={close}>
       <MenuItem icon={<SessionIcon size={16} />} label="Open conversation" disabled={one.refusal} onSelect={() => { one.open(); close() }} />

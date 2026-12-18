@@ -703,7 +703,7 @@ it('points a person who came to add a coding program to Settings › Runtimes', 
   const actions: ShellActions = { chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes, openAgents: () => {}, reviewImports: () => {} }
   act(() => root.render(<StoreProvider store={store}><ShellProvider actions={actions}><RosterHarness /></ShellProvider></StoreProvider>))
   expect(container.textContent).toContain('Reusable roles for your Teams.')
-  const add = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Add a runtime')
+  const add = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Manage runtimes')
   expect(add).toBeDefined()
   act(() => add!.click())
   expect(openRuntimes).toHaveBeenCalledTimes(1)

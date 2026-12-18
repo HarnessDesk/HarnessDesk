@@ -8,6 +8,7 @@ import { sessionVisible } from './session-visible'
 import { AdjacentReadChanges, preserveAdjacentLocal, reconcileAdjacentRead } from './adjacent-read'
 import { isChatFolder, projectActionFolder, readChatsPreferences, recentWorkspace, requiresWorkspaceOpen, workspaceFolderAt, workspaceForActions } from '../lib/chats'
 import { newSessionRootOf } from '../lib/projects'
+import { isRuntimeNotRegistered, RUNTIME_NOT_ADDED } from '../lib/session-unavailable'
 import { decodeTerminalChunk, firstLocalUrl, lastPrintedLine } from '../lib/conversation-servers'
 import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize } from '../lib/text-size'
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
@@ -489,6 +490,7 @@ export class AppStore {
   #editorPreferencesLoaded = false
   /** Whether the person has picked the runtime new drafts run as, now or on an earlier launch (`#startOnReadyRuntime`). */
   #runtimePicked = false
+  #removedDefault: { runtime: RuntimeId; fallback: RuntimeId | null } | null = null
   readonly #editorChanged = new Set<string>()
   readonly #editorTouched = new Set<string>()
   /** What each conversation has typed and not sent. See `state/drafts`. */
@@ -2122,6 +2124,14 @@ export class AppStore {
           this.#historyRemovedRuntimes.delete(info.id)
           if (!this.#snapshot.runtimes.some((entry) => entry.id === info.id)) {
             this.#patch({ runtimes: [...this.#snapshot.runtimes, info] })
+            const removedDefault = this.#removedDefault
+            if (removedDefault?.runtime === info.id) {
+              this.#removedDefault = null
+              if (defaultRuntimeOf(this.#snapshot) === removedDefault.fallback) {
+                if (this.#snapshot.activeRuntime === removedDefault.fallback) void this.selectRuntime(info.id, { remember: false })
+                else this.#patch({ defaultRuntime: info.id })
+              }
+            }
             // Its usage is read now, so it gets its reading or its Not reporting card without waiting for a refresh;
             // until that read is back it is not in `usageAsked`, and nothing calls it silent (#2111 review round 4).
             if (!(this.#snapshot.usageAsked ?? []).includes(info.id)) void this.loadUsage()
@@ -2162,6 +2172,11 @@ export class AppStore {
             : this.#snapshot.activeRuntime
           // A default that is gone gives way to the agent new sessions now use.
           const defaultRuntime = this.#snapshot.defaultRuntime === runtime ? activeRuntime : this.#snapshot.defaultRuntime
+          if (defaultRuntimeOf(this.#snapshot) === runtime && !this.#removedDefault) {
+            this.#removedDefault = { runtime, fallback: defaultRuntime ?? activeRuntime }
+          } else if (this.#removedDefault?.fallback === runtime) {
+            this.#removedDefault = { ...this.#removedDefault, fallback: defaultRuntime ?? activeRuntime }
+          }
           const searchQuery = this.#historyQuery
           const restartSearch = Boolean(searchQuery && activeRuntime && runtimes.some((entry) => entry.capabilities.searchHistory))
           const accountsByRuntime = { ...this.#snapshot.accountsByRuntime }
@@ -2712,6 +2727,8 @@ export class AppStore {
     const thisChat = options.thisChat === true
     const remember = options.remember !== false && !thisChat
     const save = remember && options.save !== false
+    const replacingRemovedDefault = save && this.#removedDefault !== null
+    if (save) this.#removedDefault = null
     const keepsDefault = thisChat || options.save === false
     if (remember) this.#runtimePicked = true
     // A pick that keeps the default keeps the one it leaves, even one never
@@ -2733,7 +2750,7 @@ export class AppStore {
       // without making it the default; an explicit pick of it — choosing it
       // from Settings — is still the new default, and is saved like any
       // other (#2421).
-      if (save && defaultMoves) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+      if (save && (defaultMoves || replacingRemovedDefault)) void this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
       if (crashed) await this.refreshCatalog()
       return
     }
@@ -4036,12 +4053,12 @@ export class AppStore {
    */
   async addAgentTelling(
     request: AgentRegisterRequest,
-  ): Promise<{ runtime: RuntimeId } | { error: string }> {
+  ): Promise<{ runtime: RuntimeId; existingName?: string } | { error: string; field?: 'command' }> {
     try {
-      const { runtime } = await this.transport.request('acp/register', request)
-      return { runtime }
+      const { runtime, info, alreadyAdded } = await this.transport.request('acp/register', request)
+      return alreadyAdded ? { runtime, existingName: info.presentation.name } : { runtime }
     } catch (error) {
-      return { error: describe(error) }
+      return { error: describe(error), ...(error instanceof Error && (error as { code?: unknown }).code === 'agentCommandMissing' ? { field: 'command' } : {}) }
     }
   }
 
@@ -5179,7 +5196,7 @@ export class AppStore {
       const runtimeHealth = this.#snapshot.healthByRuntime[runtime] ??
         (runtime === this.#snapshot.activeRuntime ? this.#snapshot.health : null)
       const runtimeCannotRun = !this.#snapshot.runtimes.some((entry) => entry.id === runtime) ||
-        runtimeHealth?.state === 'unavailable'
+        isRuntimeNotRegistered(error) || runtimeHealth?.state === 'unavailable'
       const keptIdentity = Boolean(savedIdentity && runtimeCannotRun && !painted)
       if (savedIdentity && runtimeCannotRun && !painted) {
         // The index owns identity, not messages. Keep its title and folder in
@@ -5235,7 +5252,8 @@ export class AppStore {
       if (readSucceeded && painted?.itemsLoaded && !painted.partialHistory &&
           error instanceof Error && (error as { code?: unknown }).code === 'sessionContinuationAvailable') {
         this.#setSession({ ...painted, deskCopy: true, continueFromCopy: true })
-      } else if (readSucceeded && this.#snapshot.healthByRuntime[runtime]?.state === 'unavailable') {
+      } else if ((painted && isRuntimeNotRegistered(error)) ||
+          (readSucceeded && this.#snapshot.healthByRuntime[runtime]?.state === 'unavailable')) {
         // The transcript's continuation line owns this persistent refusal.
       } else if (keptIdentity) {
         // The selected pane carries the saved identity and an inline reason.
@@ -5721,12 +5739,17 @@ export class AppStore {
     const active = this.#snapshot.activeRuntime, saved = this.#snapshot.defaultRuntime
     if (!active || !saved || active === saved || runtime === active) return this.selectRuntime(runtime)
     if (runtime === saved) {
+      if (this.#removedDefault) {
+        this.#removedDefault = null
+        await this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
+      }
       // Choosing a crashed default again is still the restart its health asks for.
       const health = this.#snapshot.healthByRuntime[runtime]
       if (health?.state === 'unavailable' && health.reason === 'crashed') await this.refreshCatalog()
       return
     }
     this.#runtimePicked = true
+    this.#removedDefault = null
     this.#patch({ defaultRuntime: runtime })
     await this.#writePreference({ activeRuntime: runtime }, 'The runtime you picked')
   }
@@ -10853,13 +10876,14 @@ export class AppStore {
    * `sendAt` times it: the host holds it until then, even on an idle
    * conversation (Send later).
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: (message: string) => void): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input)
       if (!key) return false
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
       if (key) this.#dropFirstSend(key)
+      onRefusal?.('The conversation changed before the message could be sent.')
       return false
     }
     try {
@@ -10867,7 +10891,9 @@ export class AppStore {
       return true
     } catch (error) {
       this.#dropFirstSend(key)
-      this.resultNotice('error', describe(error))
+      const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED : describe(error)
+      if (onRefusal) onRefusal(message)
+      else this.resultNotice('error', message)
       return false
     }
   }
@@ -10951,10 +10977,10 @@ export class AppStore {
       else next.set(key, orderTasks(tasks))
       this.#patch({ tasks: next })
       return 'loaded'
-    } catch {
+    } catch (error) {
       // Preserve the held list while letting an optional collection distinguish
       // a failed read from an authoritative empty result.
-      return 'failed'
+      return isRuntimeNotRegistered(error) ? 'unsupported' : 'failed'
     }
   }
 

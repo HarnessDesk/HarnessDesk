@@ -129,7 +129,7 @@ export const AgentsRosterSection = ({
         search={{ label: 'Search Agents', value: query, change: setQuery }} />
       <PageExplanation>
         Reusable roles for your Teams. Each runs on the first runtime in its own order that is ready here, so adding one can move them.{' '}
-        <Button variant="link" size="inline-link" onClick={shell.openRuntimes}>Add a runtime</Button> to run them on another program.
+        <Button variant="link" size="inline-link" onClick={shell.openRuntimes}>Manage runtimes</Button>
       </PageExplanation>
       <AuthoringPendingSection />
       {status}

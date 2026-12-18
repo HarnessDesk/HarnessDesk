@@ -597,7 +597,7 @@ export class AgentDirectory {
    * implementation can be — and is — synchronous: it walks PATH with a few
    * `stat` calls rather than spawning anything. Tests still inject promises.
    */
-  readonly which?: (command: string) => string | null | Promise<string | null>
+  readonly which?: (command: string, env?: NodeJS.ProcessEnv) => string | null | Promise<string | null>
       /** The public ACP registry; without one, its requests say so. */
       readonly registry?: Pick<AcpRegistry, 'catalog' | 'resolve' | 'uninstall'> &
         Partial<Pick<AcpRegistry, 'describe' | 'uninstallVersion' | 'cachedAgents'>>
@@ -745,11 +745,21 @@ export class AgentDirectory {
   async register(
     request: AgentRegisterRequest,
     live: ReadonlySet<string>,
-  ): Promise<{ readonly runtime: AgentRuntime; readonly usage: AgentUsageBinding | null }> {
+  ): Promise<{ readonly runtime: AgentRuntime; readonly usage: AgentUsageBinding | null } | { readonly existingId: string }> {
+    const requested = request.registry?.id ?? request.template
+    if (requested && live.has(requested)) return { existingId: requested }
     const { entry, config } = await this.#resolve(request)
-    if (live.has(config.id)) {
-      throw new Error(`An agent with the id ${JSON.stringify(config.id)} is already running.`)
+    if (live.has(config.id) || this.options.store.has(config.id)) return { existingId: config.id }
+    // The agent starts with its own environment over the host's, so its PATH is the one to search.
+    const agentEnv = { ...process.env, ...config.env }
+    const which = this.options.which ?? ((command: string, env?: NodeJS.ProcessEnv) => whichOnPath(command, { env }))
+    if (request.custom && !await which(config.command, agentEnv)) {
+      const atPath = /[/\\]/.test(config.command)
+      throw Object.assign(new Error(atPath
+        ? `No executable was found at “${config.command}”.`
+        : `The command “${config.command}” was not found on your PATH.`), { wireCode: 'agentCommandMissing' })
     }
+    if (this.options.store.has(config.id)) return { existingId: config.id }
     this.options.store.add(entry)
     return { runtime: this.options.build(config), usage: this.options.usageFor(config) }
   }

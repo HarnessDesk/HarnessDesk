@@ -60,7 +60,13 @@ export const accountMethods = {
   'acp/register': async (ctx, params) => {
     const agents = ctx.options.agents
     if (!agents) throw new Error('This host has no writable agent registry.')
-    const { runtime, usage } = await agents.register(params, ctx.runtimes.ids())
+    const added = await agents.register(params, ctx.runtimes.ids())
+    if ('existingId' in added) {
+      const existing = ctx.runtimes.get(added.existingId)
+      if (!existing) throw new Error('This runtime is already added. Open Runtimes to see its registration.')
+      return { runtime: existing.info.id, info: ctx.runtimes.infoOf(existing), alreadyAdded: true as const }
+    }
+    const { runtime, usage } = added
     if (usage) ctx.runtimes.bindUsage(runtime.info.id, usage)
     ctx.runtimes.register(runtime)
     const info = ctx.runtimes.infoOf(runtime)
@@ -99,8 +105,7 @@ export const accountMethods = {
     if (agents.entries().some((row) => row['accountOf'] === runtime.info.id)) {
       throw new Error('Remove its other accounts first.')
     }
-    await ctx.runtimes.unregister(runtime.info.id)
-    await agents.remove(runtime.info.id)
+    await ctx.runtimes.unregister(runtime.info.id, () => agents.remove(runtime.info.id))
     ctx.logger.info('agent unregistered from the interface', { runtime: runtime.info.id })
     return null
   },

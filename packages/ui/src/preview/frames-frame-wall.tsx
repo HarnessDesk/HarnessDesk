@@ -24,7 +24,7 @@ import { sidebarGeometryFixture } from './sidebar-geometry-fixture'
 import { runTeamStore, equivalentRunFixture, type RunScene } from './run-view-fixture'
 import { sidebarStructureFixture } from './sidebar-structure-fixture'
 import { useEffect, useMemo, useState } from 'react'
-import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type LedgerReport, type Turn, type RuntimeId } from '@harnessdesk/protocol'
+import { approvalId, contributionId, pluginInstanceId, GLOBAL_SCOPE, itemId, NO_CAPABILITIES, runtimeId, sessionKey, turnId, type AcpRegistryAgentInfo, type CapabilityContribution, type UiContribution, type UiBlock, type AgentItem, type BackgroundTask, type ConfigOption, type HostMethodName, type HostParams, type LedgerReport, type Turn, type RuntimeId, type RuntimeInfo, type WireNotification } from '@harnessdesk/protocol'
 import { installPanelComponent } from '../slots/PanelBlocks'
 
 installPanelComponent()
@@ -342,6 +342,33 @@ export const FrameWall = () => {
         })),
         fetchedAt: 1,
       })
+    }
+    if (query.get('frame-runtime-management') === '1') {
+      const detected = { id: 'detected-agent', name: 'Detected Agent', version: '1.0', description: 'Available on this Mac.',
+        run: 'binary' as const, available: true, installed: { path: '/opt/bin/detected-agent', version: '1.0', channelLabel: 'Standalone' } }
+      const notifications = (next.transport as unknown as { handlers: { onNotification(value: WireNotification): void } }).handlers
+      next.acpRegistry = async () => ({ fetchedAt: 1, agents: [{ ...detected,
+        registered: next.getSnapshot().runtimes.some(runtime => runtime.id === detected.id) }] })
+      const request = next.transport.request.bind(next.transport)
+      next.transport.request = async (method, params) => {
+        if (method === 'runtime/health') return { state: 'ready' } as never
+        if (method === 'acp/remove') {
+          notifications.onNotification({ method: 'runtime/removed', params: params as HostParams<'acp/remove'> })
+          return null as never
+        }
+        if (method !== 'acp/register') return request(method, params)
+        const { custom } = params as HostParams<'acp/register'>
+        const id = runtimeId(custom ? 'custom-agent' : detected.id)
+        const existing = next.getSnapshot().runtimes.find(runtime => runtime.id === id)
+        if (existing) return { runtime: id, info: existing, alreadyAdded: true } as never
+        if (custom && custom.command !== '/opt/bin/custom-agent') {
+          throw Object.assign(new Error(`No executable was found at “${custom.command}”.`), { code: 'agentCommandMissing' })
+        }
+        const name = custom?.name ?? detected.name
+        const info: RuntimeInfo = { id, name, presentation: { name }, capabilities: NO_CAPABILITIES, origin: 'registry' }
+        notifications.onNotification({ method: 'runtime/added', params: { info } })
+        return { runtime: id, info } as never
+      }
     }
     // Additional Details states for the same real frame; all data is synthetic.
     const detailsCase = query.get('frame-details-case')

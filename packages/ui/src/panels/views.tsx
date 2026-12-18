@@ -292,6 +292,7 @@ export interface ShellActions {
   readonly signIn: (runtime?: RuntimeId) => void
   readonly openUsage: (runtime: RuntimeId) => void
   readonly openRuntimes: () => void
+  readonly openAddRuntime?: () => void
   /** Opens the Agents window — the left-menu screen, never Settings — on one Agent, or the overview. */
   readonly openAgents: (focus?: string) => void
   /** Opens the Library on what the other agents on this machine could share. */

@@ -1098,6 +1098,7 @@ export const Row = ({
   reading?: ReactNode
   control?: ReactNode
   className?: string
+  ref?: Ref<HTMLDivElement>
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title'>) => (
   <>
   <div className={cx(styles.row, layout === 'record' && styles.rowRecord, layout === 'aligned-control' && styles.rowAlignedControl, layout === 'stacked-control' && styles.rowStackedControl, className)} data-slot="row" data-density={density === 'compact' ? density : undefined} title={tooltip} data-kind={kind} data-unavailable={unavailable || undefined} {...props}>
@@ -1193,6 +1194,7 @@ export const RowButton = ({
   /** The row's one action, a `Button`, at its end beside the opener — in the chevron's place. */
   action?: ReactNode
   className?: string
+  ref?: Ref<HTMLButtonElement>
   /*
    * Anything else the caller needs on the button itself — `data-slot`, an
    * `aria-label`, a `title`. Passed through rather than left to the caller

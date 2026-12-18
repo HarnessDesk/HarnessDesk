@@ -1489,6 +1489,8 @@ export interface AgentSession {
   readonly id: SessionId
   readonly runtime: RuntimeId
   settings(): SessionSettings
+  /** Reserve history identities retained by the host but possibly omitted by a replay. */
+  reserveTurnIds?(ids: readonly TurnId[]): void
 
   /**
    * Start a turn. Resolves once the runtime has accepted the input.

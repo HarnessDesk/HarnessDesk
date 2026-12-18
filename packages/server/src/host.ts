@@ -3476,7 +3476,7 @@ export class Host {
    * Its sessions are detached first: a pane still holding one would otherwise
    * keep sending turns to a runtime nothing can resolve.
    */
-  async unregister(id: RuntimeId, onStopped?: () => void): Promise<void> {
+  async unregister(id: RuntimeId, onStopped?: () => void, removeRegistration?: () => Promise<void>): Promise<void> {
     this.#historyImport.cancel(id)
     const runtime = this.#runtimes.get(id)
     if (!runtime) return
@@ -3519,8 +3519,12 @@ export class Host {
     } finally {
       if (stopping) this.#removalDisposals.delete(stopping)
     }
-    await forgottenHistory
-    if (!this.#runtimes.has(id)) this.#push({ method: 'runtime/removed', params: { runtime: id } })
+    try {
+      await forgottenHistory
+      if (!this.#runtimes.has(id)) await removeRegistration?.()
+    } finally {
+      if (!this.#runtimes.has(id)) this.#push({ method: 'runtime/removed', params: { runtime: id } })
+    }
   }
 
   /**
@@ -8180,7 +8184,7 @@ export class Host {
         files: (runtime) => this.#files(runtime),
         inventory: () => this.#inventoryAgents(),
         register: (runtime) => this.register(runtime),
-        unregister: (id) => this.unregister(id),
+        unregister: (id, removeRegistration) => this.unregister(id, undefined, removeRegistration),
         resources: async () => {
           const table = await readProcessTable().catch(() => null)
           const observedAt = Date.now()
@@ -14816,7 +14820,7 @@ export class Host {
   #runtime(params: unknown): AgentRuntime {
     const id = (params as { runtime?: string }).runtime
     const runtime = id ? this.#runtimes.get(id) : undefined
-    if (!runtime) throw new Error(`No runtime is registered with id ${JSON.stringify(id)}`)
+    if (!runtime) throw Object.assign(new Error(`No runtime is registered with id ${JSON.stringify(id)}`), { wireCode: 'runtimeNotRegistered' })
     return runtime
   }
 

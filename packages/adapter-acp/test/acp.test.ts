@@ -3951,6 +3951,32 @@ test('a load that replays nothing numbers its next turn apart from the first, an
   }
 })
 
+test('a resumed session skips turn identities retained by the host beyond its replay', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const dir = await mkdtemp(join(tmpdir(), 'acp-retained-turns-'))
+  const runtime = new AcpRuntime({
+    id: 'replayed', name: 'Replay Agent', command: process.execPath, args: [FAKE],
+    env: { FAKE_ACP_STORE: join(dir, 'store.json') },
+  })
+  t.after(async () => { await runtime.dispose(); await rm(dir, { recursive: true, force: true }) })
+  await runtime.start()
+  const tape = record(runtime)
+  const live = await runtime.createSession({ cwd: dir })
+  const first = await live.send([{ type: 'text', text: 'First prompt' }])
+  await tape.until(event => event.type === 'turn/completed')
+  await live.close()
+  const resumed = await runtime.resumeSession(live.id)
+  const replay = tape.events.findLast(event => event.type === 'session/started')
+  assert.ok(replay?.type === 'session/started')
+  assert.deepEqual(replay.session.turns.map(turn => turn.id), [first])
+  const held = 'turn-2' as typeof first
+  resumed.reserveTurnIds?.([first, held])
+  const next = await resumed.send([{ type: 'text', text: 'Follow-up' }])
+  assert.notEqual(next, held)
+  assert.notEqual(next, first)
+})
+
 test('concurrent resumeSession deduplicates in-flight resume and returns same instance (#416)', async (t) => {
   const { mkdtemp, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')

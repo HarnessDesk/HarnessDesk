@@ -105,13 +105,13 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   }, [store, runtimeIds])
 
   const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
-    && !runtimes.some(runtime => runtime.id === template.key))
+    && !runtimes.some(runtime => runtime.id === template.key || template.catalogAliases?.includes(runtime.id)))
   const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
   const offers: readonly InstalledOffer[] = [
     ...fromTemplates.map(template => ({ key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template' as const })),
     ...registry
       .filter(agent => agent.installed && !agent.registered && !aliases.has(agent.id)
-        && !runtimes.some(runtime => runtime.id === agent.id)
+        && !runtimes.some(runtime => runtime.id === agent.id || agent.catalogAliases?.includes(runtime.id))
         && !fromTemplates.some(template => template.key === agent.id))
       .map(agent => ({ key: agent.id, name: agent.name, ...(agent.alias ? { alias: agent.alias } : {}), ...(agent.brand ? { brand: agent.brand } : {}), source: 'registry' as const })),
   ]

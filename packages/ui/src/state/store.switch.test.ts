@@ -214,6 +214,33 @@ describe('choosing the agent new sessions run as', () => {
     expect(listed()).toEqual([])
     expect(after.historyCursor).toBe('page-2')
   })
+
+  it('returns to the former default when it is added again unless the fallback was chosen', async () => {
+    await seat()
+    const info = store.getSnapshot().runtimes.find(one => one.id === CLAUDE)!
+    await store.selectRuntime(CLAUDE)
+    push({ method: 'runtime/removed', params: { runtime: CLAUDE } })
+    expect(store.getSnapshot().defaultRuntime).toBe(CODEX)
+    push({ method: 'runtime/added', params: { info } })
+    expect(store.getSnapshot().defaultRuntime).toBe(CLAUDE)
+    push({ method: 'runtime/removed', params: { runtime: CLAUDE } })
+    await store.chooseDefaultRuntime(CODEX)
+    push({ method: 'runtime/added', params: { info } })
+    expect(store.getSnapshot().defaultRuntime).toBe(CODEX)
+  })
+
+  it('keeps the transcript and suppresses a resume refusal arriving before the removal notification', async () => {
+    await seat()
+    const refusal = 'No runtime is registered for this conversation'
+    answers['session/read'] = conversation()
+    answers['session/resume'] = () => {
+      throw Object.assign(new Error(refusal), { code: 'runtimeNotRegistered' })
+    }
+    await expect(store.openSession(ID, { runtime: CODEX })).resolves.toBe(true)
+    push({ method: 'runtime/removed', params: { runtime: CODEX } })
+    expect(store.getSnapshot().sessions.get(KEY)?.itemsLoaded).toBe(true)
+    expect(store.getSnapshot().notices.some(notice => notice.message === refusal)).toBe(false)
+  })
 })
 
 describe('answers that arrive after the default has moved on', () => {

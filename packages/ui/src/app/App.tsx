@@ -615,6 +615,7 @@ export const App = () => {
         signIn: (runtime) => setSignInOpen(runtime ?? true),
         openUsage,
         openRuntimes: () => openSettingsAt('runtimes', null),
+        openAddRuntime: () => openPage({ kind: 'settings', route: { kind: 'add-runtime' } }),
         openAgents,
         reviewImports: () => {
           setLibraryImport(current => ({project:projectKey,intent:(current.project===projectKey?current.intent:0)+1}))
