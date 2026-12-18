@@ -861,6 +861,8 @@ const runPrompt = async (id, params) => {
     } else {
       const { outcome } = await answer
       update(state.id, { sessionUpdate: 'tool_call_update', toolCallId, status: outcome.optionId === 'yes' ? 'completed' : 'failed' })
+      // A Stop withdraws the request; the prompt ends the way a cancel does.
+      if (outcome.outcome === 'cancelled') return reply(id, { stopReason: 'cancelled' })
     }
     return reply(id, { stopReason: 'end_turn' })
   }

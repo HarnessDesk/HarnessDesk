@@ -7832,6 +7832,11 @@ class AcpSession implements AgentSession {
     return new Promise((resolve) => {
       this.#pendingPermissions.set(id, (decision) => {
         const choice = decision?.type === 'option' && approval.options.find(option => option.id === decision.optionId)
+        // A request the person's Stop withdrew was cut by it, like the
+        // command it belongs to: the site row is recorded as stopped.
+        if (!decision && networkAccess && turn && turn === this.#currentTurn && turn.interruptRequested === true) {
+          (turn.stoppedSteps ??= new Set()).add(rowId)
+        }
         siteRow(!decision ? 'failed' : choice && (choice.intent === 'approve' || choice.intent === 'approveAlways') ? 'completed' : 'declined')
         resolve({ outcome: permissionOutcome(decision) })
       })

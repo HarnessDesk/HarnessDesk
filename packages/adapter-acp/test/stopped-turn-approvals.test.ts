@@ -164,3 +164,18 @@ test('a failed command expires its second request before turn end and ignores a 
   await session.respondToApproval(site.id, { type: 'option', optionId: 'yes' })
   assert.equal(events.filter(event => event.type === 'approval/resolved' && event.approvalId === site.id).length, 1)
 })
+
+test('a site request the Stop withdraws is recorded as stopped, not failed', async t => {
+  const { runtime, until } = await rig(t, true)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'sandbox site' }])
+  const approval = requested(await until(event => event.type === 'approval/requested'))
+  assert.ok(approval.type === 'permission' && approval.networkAccess)
+  await session.interrupt()
+  const done = await until(event => event.type === 'turn/completed')
+  assert.ok(done.type === 'turn/completed')
+  assert.equal(done.turn.status, 'interrupted')
+  const site = done.turn.items.find(item => item.type === 'toolCall' && item.networkAccess)
+  assert.ok(site, JSON.stringify(done.turn.items))
+  assert.ok(done.turn.interruptedItems?.includes(site.id), JSON.stringify(done.turn.interruptedItems))
+})
