@@ -1061,6 +1061,9 @@ ipcMain.on('harnessdesk:tray-summary', (_event, summary) => {
 })
 
 if (primaryInstance) app.whenReady().then(start).catch((error) => {
+  // Written down before the box: the box waits for a click, and a machine with no one at it would never say why.
+  try { logger?.error('HarnessDesk could not start', { error: String(error?.stack ?? error) }) } catch { /* The box still says it. */ }
+  process.stderr.write(`HarnessDesk could not start: ${String(error?.stack ?? error)}\n`)
   dialog.showErrorBox('HarnessDesk could not start', String(error?.stack ?? error))
   app.quit()
 })

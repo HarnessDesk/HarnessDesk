@@ -63,6 +63,7 @@ jobs:
 
       - name: Smoke-test the packaged app
         working-directory: packages/desktop
+        timeout-minutes: 25
         run: node script/smoke-windows.mjs release/win-unpacked/HarnessDesk.exe --record ${{ runner.temp }}/smoke-windows.json
 
       - name: Upload the installer

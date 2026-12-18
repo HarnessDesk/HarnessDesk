@@ -29,7 +29,7 @@
  * measuring only; `--source` runs the source app with the npm Electron
  * instead of a packaged one, to check this script on another platform.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -60,10 +60,16 @@ const fakeCodex = resolve(values['fake-codex'] ?? join(root, 'packages/adapter-c
 const q = (value) => JSON.stringify(value)
 
 const steps = []
-const step = async (name, run) => {
+/** Every step has a deadline: a page that stops answering would otherwise hold each evaluation for its own timeout, again and again. */
+const step = async (name, run, limitMs = 240_000) => {
   const started = Date.now()
+  console.log(`smoke: … ${name}`)
+  let timer
   try {
-    const detail = await run()
+    const detail = await Promise.race([
+      run(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${limitMs / 1000}s`)), limitMs) }),
+    ])
     steps.push({ step: name, ok: true, detail: detail ?? '', seconds: (Date.now() - started) / 1000 })
     console.log(`smoke: PASS ${name}${detail ? ` — ${detail}` : ''}`)
     return true
@@ -71,8 +77,9 @@ const step = async (name, run) => {
     const detail = error instanceof Error ? error.message : String(error)
     steps.push({ step: name, ok: false, detail, seconds: (Date.now() - started) / 1000 })
     console.error(`smoke: FAIL ${name} — ${detail}`)
+    await diagnose()
     return false
-  }
+  } finally { clearTimeout(timer) }
 }
 const skip = (name, why) => {
   steps.push({ step: name, ok: null, detail: why, seconds: 0 })
@@ -105,6 +112,9 @@ if (values.frames) mkdirSync(values.frames, { recursive: true })
 
 let desk = null
 let output = ''
+let child = null
+let debuggerPort = null
+let diagnosed = false
 const frame = async (name) => {
   if (!values.frames || !desk) return
   const shot = await desk.cdp.send('Page.captureScreenshot', { format: 'png' }).catch(() => null)
@@ -126,9 +136,17 @@ const env = {
   CODEX_HOME: join(home, 'codex-home'),
 }
 
+// The whole run's ceiling: whatever hangs, the log still says what was seen.
+const watchdog = setTimeout(async () => {
+  console.error('smoke: the run passed its 20-minute ceiling')
+  await diagnose()
+  endTree()
+  process.exit(1)
+}, 20 * 60_000)
+
 try {
   const started = await step('the desk starts and mounts its window', async () => {
-    const child = spawn(exe, deskArgs({ executable: source ? undefined : exe, port: 0, userDataDir: profile }), {
+    child = spawn(exe, deskArgs({ executable: source ? undefined : exe, port: 0, userDataDir: profile }), {
       cwd: source ? join(root, 'packages/desktop') : dirname(exe),
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -139,11 +157,14 @@ try {
     // Keep the app's output flowing (a full pipe stalls the writer on Windows) and the tail for a failure.
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output = (output + chunk.toString()).slice(-20_000) })
     const browserUrl = await waitForDebugger(child, 120_000)
-    desk = await connectDesk({ child, processGroup: windows ? undefined : child.pid, port: Number(new URL(browserUrl).port), browserUrl, discoveryAttempts: 300 })
+    debuggerPort = Number(new URL(browserUrl).port)
+    console.log('smoke:   the app is up; waiting for its window')
+    desk = await connectDesk({ child, processGroup: windows ? undefined : child.pid, port: debuggerPort, browserUrl, discoveryAttempts: 120, storeAttempts: 120 })
+    console.log('smoke:   the window has its store; waiting for the agents')
     await waitForSnapshot(() => evalIn(`${STORE}.getSnapshot().runtimes?.length ?? 0`), (count) => count > 0)
     const hello = await request('host/hello', { clientVersion: '0.1.0' })
     return `host ${hello.hostVersion}, ${hello.runtimes.length} agents, credentials kept by ${hello.credentialProtection}`
-  })
+  }, 420_000)
   await frame('desk')
   if (!started) throw new Error('the desk did not start; nothing else can be checked')
 
@@ -270,8 +291,9 @@ try {
 } catch (error) {
   console.error(`smoke: ${error instanceof Error ? error.message : String(error)}`)
 } finally {
+  clearTimeout(watchdog)
   if (desk) await quit(desk).catch((error) => console.error(`smoke: closing the desk: ${error.message}`))
-  if (steps.some((one) => one.ok === false) && output) console.error(`\nsmoke: the app's last output:\n${output}`)
+  else endTree()
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }) } catch (error) { console.error(`smoke: left ${scratch}: ${error.message}`) }
 }
 
@@ -280,6 +302,38 @@ console.log('\nstep | result | detail')
 for (const one of steps) console.log(`${one.step} | ${one.ok === null ? 'skipped' : one.ok ? 'pass' : 'FAIL'} | ${one.detail}`)
 if (values.record) writeFileSync(values.record, JSON.stringify({ platform: process.platform, arch: process.arch, at: new Date().toISOString(), steps }, null, 2))
 process.exit(failed.length || steps.length === 0 ? 1 : 0)
+
+/** What the app was doing when a step failed: its output, its own logs, and which pages it had open. Once per run. */
+async function diagnose() {
+  if (diagnosed) return
+  diagnosed = true
+  if (output) console.error(`\nsmoke: the app's last output:\n${output}`)
+  for (const file of listFiles(home).filter((path) => /\.(log|jsonl)$/.test(path)).slice(0, 8)) {
+    try { console.error(`\nsmoke: ${file.slice(home.length + 1)} (last lines):\n${readFileSync(file, 'utf8').split('\n').slice(-40).join('\n')}`) } catch {}
+  }
+  if (debuggerPort) {
+    const pages = await fetch(`http://127.0.0.1:${debuggerPort}/json/list`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json()).catch((error) => error.message)
+    console.error(`\nsmoke: pages: ${JSON.stringify(Array.isArray(pages) ? pages.map(({ type, title, url }) => ({ type, title, url: String(url).replace(/[?#].*$/, '') })) : pages)}`)
+  }
+  if (desk) {
+    const text = await desk.cdp.eval('document.body?.innerText?.slice(0, 1500) ?? null', 5_000).catch((error) => `(no answer: ${error.message})`)
+    console.error(`\nsmoke: the window shows:\n${text}`)
+  }
+}
+
+/** Ends the app this script started, and everything under it, when there is no window to close. */
+function endTree() {
+  if (!child || child.exitCode !== null) return
+  if (windows) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' })
+  else try { process.kill(-child.pid, 'SIGKILL') } catch { child.kill('SIGKILL') }
+}
+
+function listFiles(dir, depth = 0) {
+  if (depth > 4) return []
+  let entries = []
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return [] }
+  return entries.flatMap((entry) => entry.isDirectory() ? listFiles(join(dir, entry.name), depth + 1) : [join(dir, entry.name)])
+}
 
 /**
  * Off Windows, the shared harness's close. On Windows there are no process
