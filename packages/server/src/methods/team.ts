@@ -37,10 +37,15 @@ export const teamMethods = {
     const runtime = runtimeId(worker.runtime), session = sessionId(worker.sessionId)
     const live = ctx.registry.get(runtime, session)?.session
     const transcript = live?.itemsLoaded ? live : await ctx.transcripts.recover(runtime, session) ?? live
+    // The worker's turn is the one running while the card was open. Some runtimes
+    // stamp turns to the second, and a seat can take a card mid-turn, so match by
+    // overlap with a second of slack rather than by a start inside the card's life.
+    const opened = card.createdAt - 1000
     const turn = transcript?.turns.findLast(one =>
       one.startedAt == null ? transcript.turns.length === 1
-        : one.startedAt >= card.createdAt && one.startedAt <= card.updatedAt)
+        : one.startedAt <= card.updatedAt && (one.completedAt == null || one.completedAt >= opened))
     const message = turn?.items.findLast(item => item.type === 'assistantMessage' && item.phase !== 'commentary'
+      && (item.completedAt === undefined || item.completedAt >= opened)
       && (turn.status === 'completed' || (item.phase === 'final' && item.completedAt !== undefined)) && item.text.trim())
     return (message?.type === 'assistantMessage' ? terminalText(message.text, true) : '') || note
   },
