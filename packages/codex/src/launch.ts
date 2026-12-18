@@ -1,4 +1,5 @@
-import { normalize } from 'node:path'
+import { execFile } from 'node:child_process'
+import { normalize, win32 } from 'node:path'
 
 /**
  * How to start a command so that Windows will run it.
@@ -67,4 +68,37 @@ export const launchFor = (command: string, args: readonly string[], options: Lau
     args: ['/d', '/s', '/c', `"${line}"`],
     windowsVerbatimArguments: true,
   }
+}
+
+export interface EndTreeOptions {
+  readonly platform?: NodeJS.Platform
+  readonly env?: NodeJS.ProcessEnv
+  /** Runs the program and answers whether it succeeded; a test hands one in. */
+  readonly run?: (file: string, args: readonly string[]) => Promise<boolean>
+}
+
+const runQuietly = (file: string, args: readonly string[]): Promise<boolean> =>
+  new Promise((resolve) => {
+    execFile(file, [...args], { windowsHide: true, timeout: 5_000 }, (error) => resolve(error === null))
+  })
+
+/**
+ * End a launched process and every process under it, on Windows.
+ *
+ * A batch file runs under `cmd.exe`, so the child Node holds is the command
+ * processor and the agent is its child. Windows has no process groups to
+ * signal, and `child.kill()` ends only the process it names, which left the
+ * agent running after its shell had gone. `taskkill /t` walks the tree by
+ * parent, so it runs while the shell is still there to hold the tree together;
+ * `/f` is what `child.kill()` already does on Windows.
+ *
+ * Answers whether the tree was ended. Off Windows it runs nothing and answers
+ * false, so the caller's own signal stands, as it does when `taskkill` fails
+ * (the process had already gone, say).
+ */
+export const endTree = (pid: number, options: EndTreeOptions = {}): Promise<boolean> => {
+  if ((options.platform ?? process.platform) !== 'win32') return Promise.resolve(false)
+  const env = options.env ?? process.env
+  const root = env['SystemRoot'] ?? env['SYSTEMROOT'] ?? 'C:\\Windows'
+  return (options.run ?? runQuietly)(win32.join(root, 'System32', 'taskkill.exe'), ['/pid', String(pid), '/t', '/f'])
 }

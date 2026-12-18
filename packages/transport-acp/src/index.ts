@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
-import { launchFor } from './launch.js'
+import { endTree, launchFor } from './launch.js'
 
 export * from './launch.js'
 
@@ -779,11 +779,19 @@ export interface AcpConnectionOptions {
  * Spawned `detached`, the child leads its own process group, and a negative
  * pid signals the whole group — the vendor CLI it launched and that CLI's own
  * MCP servers included. Falls back to signalling the child alone: the group
- * may already be gone (ESRCH), and Windows has no process groups to address.
+ * may already be gone (ESRCH). Windows has no process groups to address, so
+ * there the tree is ended by parent (`endTree`): a batch-file agent's child is
+ * `cmd.exe`, and ending that alone left the agent running.
  */
 const endGroup = (child: ChildProcess, signal: NodeJS.Signals): void => {
   const pid = child.pid
-  if (pid !== undefined && process.platform !== 'win32') {
+  if (pid !== undefined && process.platform === 'win32') {
+    void endTree(pid).then((ended) => {
+      if (!ended) killChild(child, signal)
+    })
+    return
+  }
+  if (pid !== undefined) {
     try {
       process.kill(-pid, signal)
       return
@@ -791,6 +799,10 @@ const endGroup = (child: ChildProcess, signal: NodeJS.Signals): void => {
       // Already gone, or never grouped. The direct signal below still applies.
     }
   }
+  killChild(child, signal)
+}
+
+const killChild = (child: ChildProcess, signal: NodeJS.Signals): void => {
   try {
     child.kill(signal)
   } catch {
@@ -916,15 +928,22 @@ const reapGroup = (
   ceiling = KILL_MS,
 ): Promise<boolean> => {
   const pid = child.pid
+  /* Windows ends the tree by parent and waits for the leader, which `taskkill
+     /t /f` has ended with everything under it by the time it answers. */
+  if (pid !== undefined && process.platform === 'win32') {
+    return endTree(pid).then((ended) => {
+      if (!ended) killChild(child, 'SIGTERM')
+      return leaderGone(child, ceiling)
+    })
+  }
   endGroup(child, 'SIGTERM')
   /* Never spawned — `spawn` failed and the `error` event is still on its way.
      There is no process and no group, so there is nothing to wait for, and
      waiting anyway would spend the whole ceiling and then report that a
      process group had ignored a SIGKILL that was never sent to anything. Not
-     the same case as Windows below, which has a real process and merely no
+     the same case as Windows above, which has a real process and merely no
      group to address; they shared a line once and it cost exactly this. */
   if (pid === undefined) return Promise.resolve(true)
-  if (process.platform === 'win32') return leaderGone(child, ceiling)
   /* `performance.now()` and not `Date.now()`: both budgets below now gate app
      quit, and a wall clock can step *backwards* — an NTP correction is the
      everyday cause. A step back during the grace makes the deadline stop

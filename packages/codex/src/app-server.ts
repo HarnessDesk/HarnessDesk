@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { requireCodex, type CodexInstallation, type DiscoveryOptions } from './discovery.js'
-import { launchFor } from './launch.js'
+import { endTree, launchFor } from './launch.js'
 import { CodexError, CodexRpcError } from './errors.js'
 import { NdjsonDecoder, encodeLine } from './framing.js'
 import type { CodexMethod, CodexParams, CodexResult } from './methods.js'
@@ -334,8 +334,14 @@ export class CodexAppServer {
     if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
     child.stdin.end()
     const exited = once(child, 'exit')
-    // Give it a moment to drain, then escalate rather than leaking the process.
-    const timer = setTimeout(() => child.kill('SIGKILL'), 3_000)
+    // Give it a moment to drain, then escalate rather than leaking the process. On Windows that ends the tree, since
+    // a batch-file launch's child is cmd.exe and the app-server runs under it.
+    const pid = child.pid
+    const timer = setTimeout(() => {
+      void endTree(pid).then((ended) => {
+        if (!ended) child.kill('SIGKILL')
+      })
+    }, 3_000)
     try {
       await exited
     } finally {

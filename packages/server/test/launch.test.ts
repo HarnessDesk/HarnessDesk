@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { launchFor } from '../src/installs/launch.js'
+import { endTree, launchFor } from '../src/installs/launch.js'
 
 const windows = { platform: 'win32' as const, env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe' } }
 
@@ -35,4 +35,15 @@ test('a shim under node_modules/.bin passes %* on, so its arguments are escaped 
 
 test('without ComSpec the shell is cmd.exe from the PATH', () => {
   assert.equal(launchFor('C:\\npm\\npx.cmd', [], { platform: 'win32', env: {} }).command, 'cmd.exe')
+})
+
+test('on Windows a launched process is ended with everything under it, and elsewhere nothing runs', async () => {
+  const ran: string[][] = []
+  const run = async (file: string, args: readonly string[]) => { ran.push([file, ...args]); return true }
+  assert.equal(await endTree(4242, { platform: 'darwin', run }), false, 'off Windows the caller signals its own group')
+  assert.equal(await endTree(4242, { platform: 'linux', run }), false)
+  assert.deepEqual(ran, [])
+  assert.equal(await endTree(4242, { platform: 'win32', env: { SystemRoot: 'D:\\Win' }, run }), true)
+  assert.deepEqual(ran, [['D:\\Win\\System32\\taskkill.exe', '/pid', '4242', '/t', '/f']], 'the tree, by parent, from the system folder')
+  assert.equal(await endTree(7, { platform: 'win32', env: {}, run: async () => false }), false, 'a refused taskkill leaves the caller its own signal')
 })
