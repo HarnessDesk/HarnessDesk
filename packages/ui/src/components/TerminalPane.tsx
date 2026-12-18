@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 
@@ -10,6 +11,7 @@ import { useTheme } from '../state/theme'
 import { terminalAppearance } from '../design/adapters/terminal'
 import {
   Button,
+  FindBar,
   Text,
   ToolPane,
   ToolPaneBody,
@@ -38,6 +40,20 @@ export { terminalName, terminalPathTitle } from '../lib/terminal-labels'
  * Themed from the design tokens at mount and on theme change, because xterm
  * paints its own canvas and cannot read CSS variables.
  */
+
+/**
+ * ⌘F, as the terminal takes it: Command alone, never Control. Control-F is
+ * the shell's (readline's forward-char), so on a keyboard where the window's
+ * chord arrives as Control the terminal keeps the key, as it always has.
+ */
+export const isTerminalFindChord = (event: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean =>
+  event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f'
+
+/** What the terminal had selected, as a starting query: one line, not a page. */
+const startingQuery = (selection: string): string => {
+  const text = selection.trim()
+  return text.length > 0 && text.length <= 200 && !text.includes('\n') ? text : ''
+}
 
 const decode = (b64: string): Uint8Array => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
 const encode = (text: string): string => btoa(unescape(encodeURIComponent(text)))
@@ -76,6 +92,13 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const theme = useTheme()
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
+  const search = useRef<SearchAddon | null>(null)
+  const findBox = useRef<HTMLInputElement>(null)
+  /** The find bar: open with a query, or shut. The counts come from xterm's search. */
+  const [find, setFind] = useState<{ query: string; index: number; total: number } | null>(null)
+  const findQuery = useRef('')
+  const findOpen = useRef(false)
+  findOpen.current = find !== null
   const [exitCode, setExitCode] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [stopError, setStopError] = useState<string | null>(null)
@@ -85,7 +108,67 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const restart = useRef<HTMLButtonElement>(null)
   const ended = exitCode !== null || error !== null
 
+  const barOpen = find !== null
+
+  /** Look for `query`, forward or back; an empty one clears what was painted. */
+  const runFind = useCallback((query: string, forward: boolean, incremental: boolean) => {
+    findQuery.current = query
+    const addon = search.current
+    if (!addon) return
+    if (query === '') {
+      addon.clearDecorations()
+      setFind((was) => was && { ...was, index: 0, total: 0 })
+      return
+    }
+    const options = { incremental, decorations: terminalAppearance().find }
+    const found = forward ? addon.findNext(query, options) : addon.findPrevious(query, options)
+    if (!found) setFind((was) => was && { ...was, index: 0, total: 0 })
+  }, [])
+
+  // Opening again keeps the query and the match it is on, unless there is a
+  // selection to look for instead.
+  const openFind = useCallback(() => {
+    const starting = startingQuery(term.current?.getSelection() ?? '')
+    const open = findOpen.current
+    const query = starting || (open ? findQuery.current : '')
+    if (!open || query !== findQuery.current) {
+      setFind({ query, index: 0, total: 0 })
+      runFind(query, true, true)
+    }
+    window.setTimeout(() => { findBox.current?.focus(); findBox.current?.select() }, 0)
+  }, [runFind])
+
+  const closeFind = useCallback(() => {
+    findQuery.current = ''
+    search.current?.clearDecorations()
+    setFind(null)
+    term.current?.focus()
+  }, [])
+
+  // ⌘F while the bar has the keyboard goes back to its query rather than to
+  // the window, which would hand it to a conversation's find.
+  useEffect(() => {
+    const box = findBox.current
+    if (!barOpen || !box) return
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (!isTerminalFindChord(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      box.select()
+    }
+    box.addEventListener('keydown', onKeyDown)
+    return () => box.removeEventListener('keydown', onKeyDown)
+  }, [barOpen])
+
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (isTerminalFindChord(event)) {
+      // Taken before xterm and before the window's chord, so neither the shell
+      // nor a conversation beside it sees this ⌘F.
+      event.preventDefault()
+      event.stopPropagation()
+      openFind()
+      return
+    }
     // An ended terminal has no shell to take a Tab: it goes to the notice's New shell.
     if (ended && event.key === 'Tab' && !event.shiftKey && restart.current) {
       event.preventDefault()
@@ -125,6 +208,13 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     })
     const fit = new FitAddon()
     terminal.loadAddon(fit)
+    const finder = new SearchAddon()
+    terminal.loadAddon(finder)
+    search.current = finder
+    // Counts arrive here, after a search and again as new output lands.
+    const onResults = finder.onDidChangeResults(({ resultIndex, resultCount }) => {
+      setFind((was) => was && { ...was, index: Math.max(resultIndex, 0), total: resultCount })
+    })
     terminal.open(element)
     const textarea = element.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
     if (textarea) {
@@ -146,6 +236,8 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     setExitCode(null)
     setError(null)
     setStopError(null)
+    setFind(null)
+    findQuery.current = ''
 
     // Attach first: the scrollback redraws the dock before any live byte.
     void store.transport
@@ -209,9 +301,11 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
       observer.disconnect()
       if (pending !== null) window.clearTimeout(pending)
       onData.dispose()
+      onResults.dispose()
       offLive()
       terminal.dispose()
       term.current = null
+      search.current = null
     }
   }, [store, terminalHintId, terminalId])
 
@@ -235,15 +329,34 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   useEffect(() => {
     const retheme = () => {
       if (term.current) term.current.options.theme = terminalAppearance().theme
+      // The highlight is painted from the same tokens, so it is painted again.
+      if (findQuery.current) runFind(findQuery.current, true, true)
     }
     retheme()
     const watch = new MutationObserver(retheme)
     watch.observe(document.body, { attributes: true })
     return () => watch.disconnect()
-  }, [theme])
+  }, [theme, runFind])
 
   return (
     <>
+      {/* Under nothing and over the output: a bar drawn on the terminal would
+          cover the very line it just found. */}
+      {find && (
+        <FindBar
+          label="Find in terminal"
+          inputRef={findBox}
+          query={find.query}
+          onQueryChange={(query) => {
+            setFind((was) => was && { ...was, query, index: 0, total: 0 })
+            runFind(query, true, true)
+          }}
+          position={find.index + 1}
+          total={find.total}
+          onStep={(forward) => runFind(find.query, forward, false)}
+          onClose={closeFind}
+        />
+      )}
       {/* The pane's own body keeps the inset, so the element xterm measures
           to fit its rows and columns is exactly the room it has. */}
       <ToolPaneBody className={styles.terminalBody}>

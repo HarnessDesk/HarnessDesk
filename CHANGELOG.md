@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **⌘F finds text in a terminal.** With a terminal focused, ⌘F opens a find bar in that pane that highlights every match in its output and scrollback, says which match you are on or "No results", and steps with Enter and Shift-Enter. Escape closes it and gives the terminal the keyboard back; Control-F still goes to the shell.
 - **The Browser keeps the page you're using.** Switching device size keeps the page as it was, zoom shortcuts work while the page has focus, a new tab puts the caret in its address, and a permission card shows the size it asks for with its choices kept together.
 - **What you type while a conversation starts is kept.** A follow-up and its attachments carry into the new conversation, a page comment's chip opens its full text, New shell hands the keyboard to the new prompt, and long identifiers in a diff stay whole and scroll.
 - **The model picker is easier to read.** Free models show in the first menu, a choice that also sets the agent's default says so, and long names no longer crowd out the project and runtime.

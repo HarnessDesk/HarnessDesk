@@ -90,7 +90,7 @@ Each published package ships its own licence inside the packaged app.
 | `@xyflow/react`, `@xyflow/system` | MIT | The builder canvas interaction engine; attribution remains visible |
 | `react`, `react-dom` | MIT | The renderer |
 | `electron` | MIT | The macOS shell |
-| `@xterm/xterm`, `@xterm/addon-fit` | MIT | The terminal pane |
+| `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-search` | MIT | The terminal pane |
 | `ws` | MIT | The host's WebSocket transport |
 | `marked` | MIT | Markdown parsing |
 | `mermaid` | MIT | Drawing fenced diagrams in the renderer (`licenses/MIT-mermaid.txt`) |
