@@ -502,8 +502,9 @@ macOS only, and the updater stays off on Windows (`FEED_PLATFORMS` in
 `packages/desktop/electron/app-updates.mjs`) until a release carries a Windows
 feed.
 
-`.github/workflows/windows.yml` builds it on `windows-latest` whenever a path
-that changes what it builds changes, and on demand, then runs
+`.github/workflows/windows.yml` builds it on `windows-latest` when the shell,
+the host or another package the desk runs on its way to a window changes, and
+on demand, then runs
 `packages/desktop/script/smoke-windows.mjs` against the packed app: the desk
 starts, a project opens, a conversation on a scripted agent answers and shows
 in the transcript, a setting changes, Settings › Mobile pairs a simulated

@@ -4,8 +4,10 @@ name: Windows
 # packaged smoke against it. It runs on Windows, not as a cross-build from a
 # Mac, for two reasons: pnpm installs only the host platform's copy of each
 # agent SDK's native binary, so a Mac-built installer would carry no Windows
-# one; and the smoke has to start the app it built. A change outside the
-# paths below cannot change what this job builds, so it does not run.
+# one; and the smoke has to start the app it built. The job takes about ten
+# minutes, so it runs for changes to what the desk runs on its way to a
+# working window (the shell, the host, its protocol, the agent launches, the
+# Lead and the phone link), not for interface-only or documentation changes.
 on:
   push:
     branches: [main, development]
@@ -14,9 +16,16 @@ on:
       - packages/desktop/package.json
       - packages/desktop/electron/**
       - packages/desktop/script/**
+      - packages/server/src/**
+      - packages/protocol/src/**
       - packages/codex/src/**
       - packages/transport-acp/src/**
-      - packages/server/src/installs/**
+      - packages/adapter-codex/src/**
+      - packages/adapter-acp/src/**
+      - packages/cordis-host/src/**
+      - packages/plugins/src/**
+      - packages/lead/src/**
+      - packages/phone-link/src/**
       - pnpm-lock.yaml
   pull_request:
     paths:
@@ -24,9 +33,16 @@ on:
       - packages/desktop/package.json
       - packages/desktop/electron/**
       - packages/desktop/script/**
+      - packages/server/src/**
+      - packages/protocol/src/**
       - packages/codex/src/**
       - packages/transport-acp/src/**
-      - packages/server/src/installs/**
+      - packages/adapter-codex/src/**
+      - packages/adapter-acp/src/**
+      - packages/cordis-host/src/**
+      - packages/plugins/src/**
+      - packages/lead/src/**
+      - packages/phone-link/src/**
       - pnpm-lock.yaml
   workflow_dispatch:
 
