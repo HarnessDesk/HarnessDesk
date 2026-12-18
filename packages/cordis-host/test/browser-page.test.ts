@@ -301,8 +301,11 @@ test('waiting for a field to disappear applies the same secret rule as waiting f
 
 test('sign-in targets visible enabled fields, prefers autocomplete, submits and only generates a code on demand', async () => {
   const { prepareSignIn } = await import('../src/browser-sign-in.js')
-  for (const mode of ['normal', 'code', 'changed document', 'changed site', 'changed after username', 'changed focus', 'empty', 'same site frame']) {
-    const { context } = page(mode === 'empty' ? '' : `
+  for (const mode of ['normal', 'code', 'changed document', 'changed site', 'changed after username', 'changed focus', 'empty', 'same site frame', 'two forms', 'username only']) {
+    const { context } = page(mode === 'empty' ? '' : mode === 'two forms' ? `
+      <form><input type="email" id="news"></form>
+      <form><input type="email" id="user"><input type="password" id="pass"></form>` : mode === 'username only' ? `
+      <form><input type="email" id="user"></form>` : `
       <input type="email"><input autocomplete="username" disabled><input autocomplete="username" id="user">
       <input type="password" style="display:none"><input type="password" id="pass">
       <input name="otp" ${mode === 'code' ? '' : 'hidden'} id="code">`)
@@ -343,6 +346,7 @@ test('sign-in targets visible enabled fields, prefers autocomplete, submits and 
     else await fill
     assert.equal(codes, mode === 'code' ? 1 : 0)
     assert.deepEqual(keys, mode === 'changed after username' ? ['user=jane@acme.dev'] : mode.startsWith('changed') || mode === 'empty' ? [] :
+      mode === 'username only' ? ['user=jane@acme.dev', 'Enter'] :
       ['user=jane@acme.dev', 'pass=fake password', ...(mode === 'code' ? ['code=123456'] : []), 'Enter'])
   }
 })

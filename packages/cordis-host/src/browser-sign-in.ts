@@ -63,13 +63,19 @@ const fieldScript = (kind: Field, phase: 'find' | 'select' | 'submit') => `(() =
   const current = el => tokens(el).includes('current-password')
   const code = el => otp(el) || (!identified(el) && !current(el) && matches(el, /otp|one.?time|verification.?code|^code | code$/i))
   const password = el => current(el) || el.type === 'password' || matches(el, /password|passwd|pwd/i)
-  const candidates = fields.filter(el => !tokens(el).includes('new-password'))
+  const all = fields.filter(el => !tokens(el).includes('new-password'))
+  const pick = list => list.find(current) || list.find(el => el.type === 'password') || list.find(password)
+  // The password decides which form is the sign-in: the other fields come
+  // from that same form (or, for fields outside any form, from those), so an
+  // unrelated field elsewhere on the page is never filled. A page with no
+  // password field is a username or code step, and searches the whole page.
+  const secret = pick(all.filter(el => !code(el) && !identified(el)))
+  const candidates = secret ? all.filter(el => el.form === secret.form) : all
   const users = candidates.filter(el => el.type !== 'password' && !code(el) && (identified(el) || !password(el)))
-  const passwords = candidates.filter(el => !code(el) && !identified(el))
   const el = kind === 'username'
     ? users.find(identified) || users.find(el => el.type === 'email' || matches(el, /user|e.?mail|login/i))
     : kind === 'password'
-      ? passwords.find(current) || passwords.find(el => el.type === 'password') || passwords.find(password)
+      ? secret
       : candidates.find(otp) || candidates.find(code)
   if (!el) return false
   if (phase === 'find') return window.lastField = el

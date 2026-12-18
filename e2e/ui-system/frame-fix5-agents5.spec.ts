@@ -65,7 +65,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1280, 720] 
     await openPreview(page, 'frame-wall=plugins&frame-plugin-page=detail', theme, width)
 
     const tools = page.locator('section[aria-label="Tools"] [data-slot="row"]')
-    await expect(tools).toHaveCount(15)
+    await expect(tools).toHaveCount(16)
     const expected = [
       ['Open a page', 'Open a URL in the browser and return a screenshot.'],
       ['Screenshot', 'Screenshot the browser as it is right now'],
