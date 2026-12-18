@@ -60,6 +60,8 @@ import {
   canonicalTranscriptBody,
   PendingConversationNotices,
   PendingTranscript,
+  APPROVAL_EXPIRED,
+  networkDestination,
   readRuntimeNotices,
   runtimeNoticeKey,
   orderTasks,
@@ -832,7 +834,7 @@ export class AppStore {
       if (!side) continue
       this.#carryOnChanged(next, { runtime: side.runtime, sessionId: side.sessionId }, stamp)
     }
-    this.#carryOnInbox(() => this.#settleAnsweredCarryOn())
+    this.#whenInboxReady(() => this.#settleAnsweredCarryOn())
   }
 
   /** Kept carry-on copies already re-read in this window. */
@@ -935,13 +937,13 @@ export class AppStore {
     if (incident) carryOnIncidents.set(at, incident)
     else carryOnIncidents.delete(at)
     this.#patch({ carryOnIncidents })
-    this.#carryOnInbox(() => this.#keepCarryOn(previous, incident))
+    this.#whenInboxReady(() => this.#keepCarryOn(previous, incident))
   }
 
   /** Inbox work runs against the kept inbox and the real notice policy, so it waits for the preferences. */
-  #carryOnInbox(work: () => void): void {
+  #whenInboxReady(work: () => void): void {
     if (this.#snapshot.preferencesLoaded) work()
-    else this.#carryOnInboxPending.push(work)
+    else this.#pendingInboxWork.push(work)
   }
 
   #keepCarryOn(previous: CarryOnIncidentView | undefined, incident: CarryOnIncidentView | null): void {
@@ -1103,7 +1105,7 @@ export class AppStore {
    * write landed, or before a reconnect flushed it, never undoes it. A read
    * dropped that way is read again: at once when the write has finished, or
    * when the last one in flight settles (`#carryOnRulesStale`). Inbox work waits for the kept inbox and the
-   * notice policy (`#carryOnInboxPending`).
+   * notice policy (`#pendingInboxWork`).
    */
   #carryOnSeq = 0
   readonly #carryOnTouched = new Map<string, number>()
@@ -1111,7 +1113,7 @@ export class AppStore {
   #carryOnWrites = 0
   #carryOnRulesStale = false
   #carryOnIdleWaiters: (() => void)[] = []
-  #carryOnInboxPending: (() => void)[] = []
+  #pendingInboxWork: (() => void)[] = []
   // This authority is preparatory only: no body is evicted until the Host's
   // complete notification and durable-receipt guarantees are enabled.
   readonly #transcriptAuthority = new Map<SessionKey, { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string }>()
@@ -11042,10 +11044,20 @@ export class AppStore {
     }
   }
 
+  // A response can cross a withdrawal on the wire, after the optimistic
+  // removal. Remember only its address, never the person's answer.
+  readonly #expiredApprovals = new Set<string>()
+
   async respondToApproval(key: SessionKey, id: ApprovalId, decision: ApprovalDecision): Promise<ApprovalResponseResult> {
     const pending = this.#snapshot.approvals.find(
       (entry) => entry.key === key && entry.approval.id === id,
     )
+    const token = JSON.stringify([key, id])
+    const expired = () => {
+      this.resultNotice('info', APPROVAL_EXPIRED)
+      return { ok: false as const, message: APPROVAL_EXPIRED }
+    }
+    if (this.#expiredApprovals.has(token)) return expired()
     if (!pending) return { ok: true }
     const { runtime, id: sessionId } = splitSessionKey(key)
     const releaseTranscript = this.retainTranscript(runtime, sessionId)
@@ -11053,13 +11065,15 @@ export class AppStore {
     // `approval/resolved`, and leaving a dead dialog up is worse than a flicker.
     this.#patch({ approvals: this.#snapshot.approvals.filter((entry) => entry !== pending) })
     try {
-      await this.transport.request('approval/respond', {
+      const receipt = await this.transport.request('approval/respond', {
         ...address(key),
         approvalId: id,
         decision,
       })
+      if (receipt?.outcome === 'expired' || this.#expiredApprovals.has(token)) return expired()
       return { ok: true }
     } catch (error) {
+      if (this.#expiredApprovals.has(token)) return expired()
       const message = describe(error)
       this.resultNotice('error', message)
       // A newer request may have reused this id while the older one was
@@ -11358,9 +11372,9 @@ export class AppStore {
       this.#patch({ preferencesLoaded: true })
     }
     this.#drainPendingPersonNotices()
-    const carryOn = this.#carryOnInboxPending
-    this.#carryOnInboxPending = []
-    for (const work of carryOn) work()
+    const pendingWork = this.#pendingInboxWork
+    this.#pendingInboxWork = []
+    for (const work of pendingWork) work()
     void this.#rewordKeptCarryOn()
     const info = this.#pendingInfo
     this.#pendingInfo = []
@@ -12809,6 +12823,7 @@ export class AppStore {
     if (event.type === 'approval/requested') {
       const key = sessionKey(runtime, event.approval.sessionId)
       if (this.#snapshot.approvals.some((entry) => entry.key === key && entry.approval.id === event.approval.id)) return
+      this.#expiredApprovals.delete(JSON.stringify([key, event.approval.id]))
       this.#patch({ approvals: [...this.#snapshot.approvals, { key, approval: event.approval }] })
       // The approval dialog lives inside the conversation pane. If that pane
       // is hidden behind an expanded tool, an agent is now waiting on a
@@ -12823,6 +12838,24 @@ export class AppStore {
     }
     if (event.type === 'approval/resolved') {
       const key = sessionKey(runtime, event.sessionId)
+      if (event.resolution.outcome !== 'decided') {
+        const token = JSON.stringify([key, event.approvalId])
+        this.#expiredApprovals.add(token)
+        if (this.#expiredApprovals.size > 2000) this.#expiredApprovals.delete(this.#expiredApprovals.values().next().value!)
+        // Only a request the agent stopped waiting for says so in the Inbox: a
+        // stop the person made, or an answer from another client, is not news.
+        if (event.resolution.outcome === 'expired') {
+          const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
+          const title = pending?.type === 'permission' && pending.networkAccess
+            ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
+          const name = this.#snapshot.sessions.get(key)?.title || 'Conversation'
+          const at = Date.now()
+          this.#whenInboxReady(() => this.keep({
+            id: `expired:${token}`, title, body: APPROVAL_EXPIRED, at, tone: 'warning',
+            from: { runtime, sessionId: event.sessionId, name },
+          }))
+        }
+      }
       this.#patch({
         approvals: this.#snapshot.approvals.filter(
           (entry) => !(entry.key === key && entry.approval.id === event.approvalId),

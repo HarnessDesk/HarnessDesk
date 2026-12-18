@@ -59,6 +59,16 @@ export interface FileChangeApproval extends ApprovalBase {
   readonly options: readonly ApprovalOption[]
 }
 
+// A single destination blocked by the command sandbox. The broader network
+// grant list remains available to policy and other approval surfaces.
+export interface NetworkAccess {
+  readonly host: string
+  readonly port?: number
+}
+
+export const networkDestination = ({ host, port }: NetworkAccess): string =>
+  port === undefined || port === 443 || port === 80 ? host : `${host.includes(':') ? `[${host}]` : host}:${port}`
+
 /** A request to widen the sandbox itself, rather than to run one thing. */
 export interface PermissionApproval extends ApprovalBase {
   readonly type: 'permission'
@@ -76,6 +86,8 @@ export interface PermissionApproval extends ApprovalBase {
    */
   readonly browser?: BrowserAsk
   readonly filesystem?: readonly string[]
+  /** A trusted request to let the current command reach one site. */
+  readonly networkAccess?: NetworkAccess
   readonly network?: readonly string[]
   /**
    * What the request is for when it is one thing rather than a wider
@@ -195,8 +207,12 @@ export type ApprovalDecision =
   | { readonly type: 'content'; readonly value: unknown }
   | { readonly type: 'cancel' }
 
+export const APPROVAL_EXPIRED = 'Expired — the agent stopped waiting for an answer.'
+
 /** Why an approval left the queue, for auditing and for UI messaging. */
 export type ApprovalResolution =
   | { readonly outcome: 'decided'; readonly decision: ApprovalDecision }
+  /** The agent finished the operation or turn without waiting for a decision. */
+  | { readonly outcome: 'expired' }
   | { readonly outcome: 'timedOut' }
   | { readonly outcome: 'abandoned'; readonly reason: string }

@@ -582,6 +582,13 @@ test('a thread read refuses what is not one of the person’s own conversations,
   await assert.rejects(r.work.threadRead({ id: key }), (error: Error) => !/home|@/.test(error.message) && /ENOENT/.test(error.message))
 })
 
+test('a late phone decision never records an expired request as allowed', async () => {
+  const r = rig({ respond: async () => { r.setPending([]); return { outcome: 'expired' as const } } })
+  r.setPending([command('pnpm test')])
+  assert.deepEqual(await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), {})
+  assert.deepEqual((await r.work.threadRead({ id: key })).turns, [])
+})
+
 test('allowing once picks the approval’s plain allow, and the thread then shows it as allowed', async () => {
   const r = rig()
   r.setPending([command('pnpm test')])

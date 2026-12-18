@@ -1,7 +1,7 @@
 import { useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
+import { networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -186,6 +186,9 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
   home: string | null
   project: string | null
 }) => {
+  if (approval.networkAccess) return (
+    <ApprovalReason className={styles.reason}>The agent’s command wants to reach this site, but the sandbox blocked it.</ApprovalReason>
+  )
   // A shell line to run is shown as one, where it runs beneath it, as a
   // command approval shows it.
   const line = approval.asks === 'command' ? approval.command : undefined
@@ -353,7 +356,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const approval = request?.approval
   const TITLES = titles(runtime.presentation.name)
   const folder = (key && sessions.get(key)?.cwd) || workspace?.path || null
-  const title = approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
+  const title = approval?.type === 'permission' && approval.networkAccess
+    ? `Allow access to ${sanitizeText(networkDestination(approval.networkAccess))}?`
+    : approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''

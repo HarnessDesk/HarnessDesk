@@ -298,3 +298,14 @@ it('titles a permission to run a shell line as a command, and keeps the grant ti
   expect(card()?.textContent).toContain('Grant additional access?')
   expect(card()?.textContent).not.toContain('Run this command?')
 })
+
+it.each([undefined, 80, 443, 8443])('names the sandbox destination with port %s and preserves the offered options', port => {
+  const networkAccess = { host: 'example.com', ...(port ? { port } : {}) }
+  mount('pane-1', { ...approval, type: 'permission', summary: 'SandboxNetworkAccess', networkAccess,
+    options: [{ id: 'once', label: 'Allow once', intent: 'approve' }, { id: 'no', label: 'Reject', intent: 'deny' }] })
+  expect(card()?.textContent).toContain(`Allow access to example.com${port === 8443 ? ':8443' : ''}?`)
+  expect(card()?.textContent).toContain('The agent’s command wants to reach this site, but the sandbox blocked it.')
+  expect(card()?.textContent).not.toContain('SandboxNetworkAccess')
+  expect(card()?.textContent).toContain('Allow once')
+  expect(card()?.textContent).toContain('Reject')
+})

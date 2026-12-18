@@ -786,3 +786,19 @@ it('shows the quiet line by the live line and addresses both actions to the newe
     vi.restoreAllMocks()
   }
 })
+
+it('shows the waiting site without the internal tool or input fields', () => {
+  const key = sessionKey('fixture', 'session-one')
+  const networkAccess = { host: 'example.com' }
+  const tool: AgentItem = { id: itemId('site'), type: 'toolCall', tool: 'SandboxNetworkAccess', args: networkAccess,
+    source: { kind: 'builtin' }, status: 'inProgress', networkAccess }
+  const turn: Turn = { id: turnId('site-turn'), status: 'inProgress', items: [tool] }
+  const snapshot = { ...emptySnapshot(), activeSessionKey: key, approvals: [{ key, approval: {
+    id: approvalId('ask'), type: 'permission', summary: 'Access example.com', sessionId: sessionId('session-one'),
+    itemId: tool.id, turnId: turn.id, requestedAt: 1, options: [], networkAccess,
+  } }] }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[tool]} root="/work" /></StoreProvider>))
+  expect(container.textContent).toContain('Waiting for approval · Access example.com')
+  expect(container.textContent).not.toMatch(/SandboxNetworkAccess|host/)
+})

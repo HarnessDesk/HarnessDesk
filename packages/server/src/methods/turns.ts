@@ -219,6 +219,9 @@ export const turnMethods = {
   },
 
   'approval/respond': async (ctx, params) => {
+    const sessionId = makeSessionId(params.sessionId), approvalId = makeApprovalId(params.approvalId)
+    const expired = () => ctx.registry.approvalExpired(params.runtime, sessionId, approvalId)
+    if (expired()) return { outcome: 'expired' }
     // These host paths may settle an approval themselves. They mark entry into
     // delivery, so only a failure before that boundary proves nothing was sent.
     let delivering = false
@@ -231,7 +234,6 @@ export const turnMethods = {
       if (!delivering) throw Object.assign(error instanceof Error ? error : new Error('Approval preflight failed.'), { approvalNotDelivered: true })
       throw error
     }
-    const sessionId = makeSessionId(params.sessionId), approvalId = makeApprovalId(params.approvalId)
     const assertPending = (): void => {
       if (!ctx.registry.hasApproval(params.runtime, sessionId, approvalId)) {
         throw new Error(`No approval is pending with id ${params.approvalId}`)
@@ -246,11 +248,13 @@ export const turnMethods = {
         assertPending()
         return live
       } catch (error) {
+        if (expired()) return null
         // Host-only receipt: the runtime responder was never called. A responder
         // rejection below cannot make this guarantee and must remain uncertain.
         throw Object.assign(error instanceof Error ? error : new Error('Approval preflight failed.'), { approvalNotDelivered: true })
       }
     })()
+    if (!live || expired()) return { outcome: 'expired' }
     await live.respondToApproval(approvalId, params.decision)
     return null
   },

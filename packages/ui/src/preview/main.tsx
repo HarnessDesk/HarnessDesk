@@ -163,6 +163,7 @@ import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
 import { QuietRunFrames } from './frames-quiet-runs'
 import { TypedAnswerFrames } from './frames-typed-answers'
+import { NetworkAccessFrames } from './frames-network-access'
 import { EndCardFrames } from './frames-end-card'
 import { MachinesFrames } from './frames-machines'
 import { EmptyBrowserFrames } from './frames-empty-browser'
@@ -1580,6 +1581,8 @@ createRoot(container).render(
           ? <ComputerUseFrames />
           : new URLSearchParams(window.location.search).has('typed-answers')
           ? <TypedAnswerFrames />
+          : new URLSearchParams(window.location.search).has('network-access')
+          ? <NetworkAccessFrames />
           : new URLSearchParams(window.location.search).has('empty-browser')
           ? <EmptyBrowserFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')
