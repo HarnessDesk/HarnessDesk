@@ -1,6 +1,9 @@
 import { runtimeId, sessionId, terminalText, type SeatId } from '@harnessdesk/protocol'
 import type { MethodsUnder } from './context.js'
 
+const timestampSlack = 1000
+const isTimestamp = (at: number | null | undefined): at is number => Number.isFinite(at)
+
 /**
  * Agents working together: the shared board and the inter-agent channel. The
  * engine is `Team`; the host answers the wire because it is the host that
@@ -23,31 +26,65 @@ export const teamMethods = {
   },
 
   'team/card-result': async (ctx, { room, id }) => {
-    const view = await ctx.goals.view(room)
-    const card = view.board.intents.find(one => one.id === id)
+    const readAt = Date.now()
+    const { board } = await ctx.goals.view(room)
+    const card = board.intents.find(one => one.id === id)
     if (!card) throw Object.assign(new Error('There is no such card on this Team.'), { wireCode: 'cardMissing' })
     if (card.state !== 'done') return null
     // complete_claim saves the worker's note before the turn can report its final answer.
     const note = card.workerCompletion && card.note ? terminalText(card.note, true) || null : null
+    const signals = board.channel.filter(entry => entry.kind === 'signal')
+    const completion = card.workerCompletion ? signals.findLast(entry =>
+      entry.signal === 'completed' && entry.intent === id && entry.by.kind === 'agent') : undefined
     const run = ctx.flows.executionsFor(room).find(one => one.rounds.some(round => round.cards.includes(id)))
     const operation = run?.operations.findLast(one => one.kind === 'seat' && one.card === id && one.seat !== null)
     const seat = operation?.seat ? ctx.evidence.seats.byId(operation.seat as SeatId) : null
-    const worker = card.previousClaim ?? seat?.session
+    const worker = completion?.by.kind === 'agent' ? completion.by : card.previousClaim ?? seat?.session
     if (!worker) return note
+    const sameWorker = (one: { readonly runtime: string; readonly sessionId: string } | null | undefined) =>
+      one?.runtime === worker.runtime && one.sessionId === worker.sessionId
+    const claims = signals.filter(entry => entry.signal === 'claimed' && entry.by.kind === 'agent' && sameWorker(entry.by))
+    const claimedAt = claims.findLast(entry => entry.intent === id)?.at ?? card.previousClaim?.at ?? card.createdAt
+    const completedAt = completion?.at ?? card.updatedAt
+    if (!isTimestamp(claimedAt) || !isTimestamp(completedAt) || completedAt < claimedAt) return note
+
+    // The channel retains claim events even when a card is reclaimed or its retained claim expires.
+    let nextClaim = Infinity
+    for (const claim of claims) {
+      if (claim.intent === id) continue
+      if (!isTimestamp(claim.at)) return note
+      if (claim.at >= claimedAt) nextClaim = Math.min(nextClaim, claim.at)
+    }
+    for (const other of board.intents) {
+      if (other.id === id) continue
+      for (const claim of [other.claim, other.previousClaim]) {
+        if (!claim || !sameWorker(claim)) continue
+        if (!isTimestamp(claim.at)) return note
+        if (claim.at >= claimedAt) nextClaim = Math.min(nextClaim, claim.at)
+        else {
+          const endedAt = claim === other.claim ? null : other.previousClaim?.releasedAt ?? other.updatedAt
+          if (!isTimestamp(endedAt) || endedAt >= claimedAt) return note
+        }
+      }
+    }
+    if (nextClaim <= completedAt) return note
+    const after = Math.max(claimedAt, completedAt - timestampSlack)
+    // Transcript recovery can see replies newer than the committed board snapshot.
+    const before = Math.min(nextClaim - timestampSlack, readAt)
+    if (before <= after) return note
     const runtime = runtimeId(worker.runtime), session = sessionId(worker.sessionId)
     const live = ctx.registry.get(runtime, session)?.session
     const transcript = live?.itemsLoaded ? live : await ctx.transcripts.recover(runtime, session) ?? live
-    // The worker's turn is the one running while the card was open. Some runtimes
-    // stamp turns to the second, and a seat can take a card mid-turn, so match by
-    // overlap with a second of slack rather than by a start inside the card's life.
-    const opened = card.createdAt - 1000
-    const turn = transcript?.turns.findLast(one =>
-      one.startedAt == null ? transcript.turns.length === 1
-        : one.startedAt <= card.updatedAt && (one.completedAt == null || one.completedAt >= opened))
-    const message = turn?.items.findLast(item => item.type === 'assistantMessage' && item.phase !== 'commentary'
-      && (item.completedAt === undefined || item.completedAt >= opened)
-      && (turn.status === 'completed' || (item.phase === 'final' && item.completedAt !== undefined)) && item.text.trim())
-    return (message?.type === 'assistantMessage' ? terminalText(message.text, true) : '') || note
+    // A card can be taken mid-turn. Some runtimes round turn timestamps down to the second.
+    const turns = transcript?.turns.filter(one =>
+      (!isTimestamp(one.startedAt) || one.startedAt <= completedAt)
+      && (!isTimestamp(one.completedAt) || one.completedAt >= completedAt - timestampSlack))
+    const turn = turns?.length === 1 ? turns[0] : undefined
+    if (!turn || !isTimestamp(turn.startedAt)) return note
+    const message = turn.items.findLast(item => item.type === 'assistantMessage' && item.phase !== 'commentary'
+      && (turn.status === 'completed' || item.phase === 'final') && item.text.trim()
+      && (!isTimestamp(item.completedAt) || (item.completedAt >= after && item.completedAt < before)))
+    return (message?.type === 'assistantMessage' && isTimestamp(message.completedAt) ? terminalText(message.text, true) : '') || note
   },
 
   'team/intent': async (ctx, params) => {
