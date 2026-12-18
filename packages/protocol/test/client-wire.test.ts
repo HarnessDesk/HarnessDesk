@@ -20,6 +20,16 @@ test('execution listing validates its optional filters', () => {
   assert.throws(() => request('flow/executions', { active: 'yes' }), ValidationError)
 })
 
+test('pull request looks take a boolean on a named run and person card details are read-only', () => {
+  assert.equal(clientTierFor('flow/execution'), 'read')
+  assert.doesNotThrow(() => request('flow/execution', { run: 'r1', lookForPullRequest: true }))
+  assert.throws(() => request('flow/execution', { run: 'r1', lookForPullRequest: 'yes' }), ValidationError)
+  assert.throws(() => request('flow/execution', { run: 'r1', lookForPullRequest: true, branch: 'work' }), ValidationError)
+  assert.equal(clientTierFor('flow/person-card'), 'read')
+  assert.doesNotThrow(() => request('flow/person-card', { room: 'g1', card: 5 }))
+  assert.throws(() => request('flow/person-card', { room: 'g1', card: '5' }), ValidationError)
+})
+
 test('seat and review subscriptions and read-only review rounds validate', () => {
   assert.doesNotThrow(() => request('client/subscribe', { topics: ['seats', 'reviews'] }))
   assert.doesNotThrow(() => request('finding/run', { goal: 'demo-team', run: 'demo-run' }))

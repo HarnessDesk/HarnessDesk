@@ -91,8 +91,8 @@ const UNREADABLE_REVIEW = 'This review could not be recorded in a form the ledge
  *    alone is judged by the rest. Required reviewers are the finished round's
  *    own Seats.
  *
- * Nothing here is woken by a message: a durable append to a Goal's facts is
- * what makes `FlowExecutions.wakeEvidence` read these again.
+ * A durable append wakes these guards. A run waiting on a pull request also
+ * re-reads them after its branch look, even when the facts did not change.
  */
 
 /** One candidate this guard judges: a writer's card, the round it belongs to, and the observed revision to judge it at. */
@@ -315,7 +315,15 @@ const judgeAt = (choices: readonly FactChoice[], subject: FlowSubject): { readon
 
 /** A non-review guard over every subject still standing (rule 5): all pass, or one fails, or it waits. */
 const everySubject = (guard: FlowEvidenceGuard, context: FlowEvidenceContext, subjects: readonly FlowSubject[]): FlowGuardResult => {
-  const choices = choicesFor(guard, context)
+  const observed = choicesFor(guard, context)
+  let choices = observed
+  if ('pr' in guard) {
+    // A pull request can move to another head. Its previous head no longer
+    // answers the question, even when that revision is still checked out here.
+    const latest = new Map<string, FactChoice>()
+    for (const choice of choices) latest.set(JSON.stringify([choice.question, choice.checkout]), choice)
+    choices = [...latest.values()]
+  }
   const evidence: string[] = []
   let failed: FlowSubject | null = null
   let missing: FlowSubject | null = null
@@ -326,7 +334,17 @@ const everySubject = (guard: FlowEvidenceGuard, context: FlowEvidenceContext, su
     else missing ??= subject
   }
   if (failed) return { state: 'no-match', reason: failedFor(guard, failed) }
-  if (missing) return waitingFor(guard, missing)
+  if (missing) {
+    const wait = waitingFor(guard, missing)
+    if ('pr' in guard) {
+      const { checkout: { cwd, branch }, at } = missing
+      const moved = observed.findLast(choice => choice.checkout?.cwd === cwd && choice.checkout.branch === branch)
+      if (branch !== null && moved && moved.at !== at) {
+        return { ...wait, reason: `Pull request #${moved.question.slice(3)} for ${branch} is at a different revision (${moved.at.slice(0, SHORT_SHA)}). The run needs it ${guard.pr} at ${missing.at.slice(0, SHORT_SHA)}.` }
+      }
+    }
+    return wait
+  }
   return { state: 'matched', evidence, subjects }
 }
 

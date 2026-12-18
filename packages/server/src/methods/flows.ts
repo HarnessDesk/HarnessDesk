@@ -91,11 +91,14 @@ export const flowMethods = {
 
   'flow/executions': (ctx, params) => ctx.flows.executionSummaries(params),
 
-  'flow/execution': (ctx, params) => {
+  'flow/execution': async (ctx, params) => {
+    if (params.lookForPullRequest) await ctx.flows.lookForPullRequest(params.run)
     const execution = ctx.flows.executionOf(params.run)
     if (!execution) throw Object.assign(new Error(`There is no flow run ${params.run}.`), { wireCode: 'runMissing' })
     return execution
   },
+
+  'flow/person-card': (ctx, params) => ctx.flows.personCardDetails(params.room, params.card),
 
   /**
    * The exact source/vars this run was started with, so `flow/preview`'s own

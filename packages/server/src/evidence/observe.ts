@@ -34,6 +34,10 @@ export interface Look {
   /** The room's project: a checkout outside it is not looked at. */
   readonly project: string
   readonly cwd: string
+  /** A run wait is scoped to the branch it judged and may end during local reads. */
+  readonly pullRequestWait?: { readonly branch: string; readonly current: () => boolean }
+  /** The flow already watches this checkout while its pull request guard waits. */
+  readonly skipForge?: () => boolean
   /** The Seat holding the card when it was looked at; null when nobody was. */
   readonly seat: string | null
   /**
@@ -132,6 +136,8 @@ export class Observer {
     }
     const revision = await revisionOf(look.cwd)
     if (!revision) return false
+    const wait = look.pullRequestWait
+    if (wait && (revision.branch !== wait.branch || !wait.current())) return false
 
     const facts: Evidence[] = []
     const diff = look.skipDiff ? null : await diffOf(look.cwd, look.since ?? null, {
@@ -156,10 +162,11 @@ export class Observer {
         ? true
         : pathsAddedSince(revision.dirtyPaths, look.sinceDirtyPaths).length > 0
     if (diff) facts.push({ kind: 'diff', ...diff, dirty })
-    const forge = await readPullRequest(look.cwd, this.#gh)
-    if (forge.kind === 'unreachable') {
+    const forge = look.skipForge?.() ? null : await readPullRequest(look.cwd, this.#gh)
+    if (wait && !wait.current()) return false
+    if (forge?.kind === 'unreachable') {
       this.#log('the forge could not be read for a card', { room: look.room, card: look.card, why: forge.why })
-    } else if (forge.kind === 'found') {
+    } else if (forge?.kind === 'found') {
       facts.push({ kind: 'pr', ...forge.pr })
       if (forge.ci.length > 0) facts.push({ kind: 'ci', checks: forge.ci, at: forge.pr.head })
     }

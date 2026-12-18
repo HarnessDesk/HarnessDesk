@@ -1669,6 +1669,7 @@ export class Host {
               this.#logger.warn('a flow could not re-read its evidence', { goal: board, error: error instanceof Error ? error.message : String(error) }))
           }
         },
+        watchingPullRequest: (room, cwd) => this.#flows?.watchingPullRequest(room, cwd) ?? false,
       },
     )
     // A conversation seen for the first time wears the Agent its Seat record names.
@@ -2098,6 +2099,7 @@ export class Host {
       confine: (root) => this.#confineRoom(root),
     }), new FlowExecutions(new ExecutionFiles(join(this.#state.directory, 'flows-v2')), this.#team, {
       hasGitHubRemote,
+      lookForPullRequest: (goal, subject, current) => this.#evidence.lookForPullRequest(goal, subject, current),
       reviewTarget: async (goal, card, number, checkout) => {
         if (number) {
           try {

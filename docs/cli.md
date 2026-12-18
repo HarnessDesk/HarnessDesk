@@ -81,7 +81,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`run start`](#harnessdesk-run-start) | Starts one agent on a brief in an ordinary conversation. | run |
 | [`run show`](#harnessdesk-run-show) | Shows the result of a brief or the timeline of a flow. | read |
 | [`run stop`](#harnessdesk-run-stop) | Stops a flow or interrupts a brief started from the command line. | run |
-| [`run wait`](#harnessdesk-run-wait) | Waits for a run to end, without polling, and says how it ended in its exit code. | read |
+| [`run wait`](#harnessdesk-run-wait) | Waits for a run to end and says how it ended in its exit code. | read |
 | [`library list`](#harnessdesk-library-list) | Lists every skill and MCP server the desk can see, and how many agents load each one. | read |
 | [`library show`](#harnessdesk-library-show) | Shows one skill or MCP server, its copies, and which agents load it. | read |
 | [`card show`](#harnessdesk-card-show) | One card on a Team's board: its role, state, outcome, note, handoff and recorded result. | read |
@@ -458,7 +458,7 @@ The stopped run: the object `run show` prints.
 harnessdesk run wait <run> [--timeout SECONDS]
 ```
 
-Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, open or merge the pull request for the named branch at the current revision. The run resumes after the desk observes that state. CI waits for a result and keeps the command waiting.
+Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.
 
 Needs the **read** tier.
 
@@ -543,7 +543,7 @@ A single object, `{ "home": "…", "runtimes": [...], "entry": {...}, "usage": {
 harnessdesk card show <team> <card>
 ```
 
-One card on a Team's board: its role, state, outcome, note, handoff and recorded result. The handoff is what the card's worker left for whoever picks the work up next.
+One card on a Team's board: its role, state, outcome, note, handoff and recorded result. A person card shows its choices and any pull request and revision the desk observed when it opened the card. An open card also shows how to answer and whether the desk grants command-line answers.
 
 Needs the **read** tier.
 
@@ -554,7 +554,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. The result is the worker’s final answer when available, or the note the worker saved when completing the card.
+The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.
 
 **Exit codes**
 
@@ -651,7 +651,7 @@ Needs the **run** tier.
 harnessdesk waiting [--watch]
 ```
 
-Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. It only reads: it answers none of them, and approvals and questions are answered in the app. Each item has an id that stays the same, and clears under the same id.
+Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. Person cards show the same choices and answer instructions as `card show`. Answer approvals and questions in the app. Each item has an id that stays the same, and clears under the same id.
 
 Needs the **read** tier.
 
@@ -661,7 +661,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, and `summary`. Evidence waits include `run`. With `--watch`, one event per line instead, as `watch` prints them.
+A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, and `summary`. Evidence waits include `run` and person cards include `decision`. With `--watch`, one event per line.
 
 **Exit codes**
 
