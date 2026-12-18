@@ -4,7 +4,7 @@ import { mayBeDocument } from '../state/committed-document'
 import { ToolProse, ToolSection, ToolFold, ToolBodyPinnedFoot, SectionHead, ListRows, ListRow } from '../design'
 import { AgentIcon, CheckIcon, UserIcon } from './Icons'
 import { openExternal } from '../lib/desktop'
-import type { FindingRoundPublication, FlowCheckAttempt, GoalState } from '@harnessdesk/protocol'
+import { checkoutWait, type FindingRoundPublication, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
 import { attemptWords, runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { costWords, runSeatCosts } from '../lib/run-cost'
 import type { SeatRow } from '../lib/team-overview'
@@ -277,6 +277,8 @@ const HEAD_STATUS = 20
 /** The Run's summary keeps recorded facts and states an unknown cost explicitly. */
 const RunSummary = ({ input, seats, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution } = input
+  const checkout = checkoutWait(execution)
+  const reason = checkout?.summary ?? execution.reason
   const rows = runTimeline(input).rows
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
@@ -321,7 +323,7 @@ const RunSummary = ({ input, seats, faces, faceTints, pullRequest, flowFile }: R
             </span></SummaryItem>}
             {diff?.kind === 'diff' && <SummaryItem label="Changes"><ChangeStats added={diff.added} removed={diff.removed} /></SummaryItem>}
           </SummaryList></ToolSection>}
-        <ToolSection label="Run" fold value={{ running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' }[execution.state]} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
+        <ToolSection label="Run" fold value={checkout ? 'Needs you' : { running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' }[execution.state]} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
             <SummaryItem label="Flow">{sanitizeText(execution.document.flow.name)}{execution.revision ? ` · ${sanitizeText(execution.revision)}` : ''}</SummaryItem>
             {execution.continues && <SummaryItem label="Continues" action={<RunComparison key={execution.id} execution={execution} />}>Earlier Run</SummaryItem>}
             {execution.base && <SummaryItem label="Base" kind="path">{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${execution.base.at}`)}</SummaryItem>}
@@ -330,7 +332,7 @@ const RunSummary = ({ input, seats, faces, faceTints, pullRequest, flowFile }: R
             {budget && <SummaryItem label="Without progress"><Progress size="sm" value={idle} max={budget.withoutProgress} label={`${idle} of ${budget.withoutProgress} rounds`} aria-label="Without progress" /></SummaryItem>}
             <SummaryItem label="Cost">{costSummary ?? 'Not recorded'}</SummaryItem>
           </SummaryList>
-          {execution.reason && <ToolProse variant="note"><Words fold>{execution.reason}</Words></ToolProse>}
+          {reason && <ToolProse variant="note"><Words fold>{reason}</Words></ToolProse>}
           {extra && <SectionBody spacing="inline" className="mt-2"><Words>{`Authorized after round ${extra.after}: ${extra.count ?? 1} more ${(extra.count ?? 1) === 1 ? 'round' : 'rounds'}\n${extra.reason}`}</Words></SectionBody>}
         </ToolSection>
 

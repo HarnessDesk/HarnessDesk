@@ -600,6 +600,15 @@ export interface PhoneWorkPeriod {
   readonly needed?: number
   readonly ruleBreaks?: number
   readonly spent: PhoneMoney
+  /**
+   * How `spent` was priced, the desk ledger's own `SpendProvenance`: `listPrice` is the public API price of what ran
+   * (an estimate, never a bill: on a subscription the bill is the plan's fee), `vendorMetered` the cost each agent
+   * recorded, `mixed` both. A phone heads the figure by it (`spendBasisLabel`: "List-price estimate") rather than a
+   * bare "Spend". Left out when the desk cannot say, and by a desk older than this field.
+   */
+  readonly spentBasis?: 'listPrice' | 'vendorMetered' | 'mixed'
+  /** What `spent` counts, in a sentence for beside it (`periodSpendSaid`). Left out by a desk older than this field. */
+  readonly spentSaid?: string
   /** A fraction against the period before: -0.12 is 12% less. Left out when there is nothing to compare. */
   readonly change?: number
   readonly slices: readonly { readonly label: string; readonly cost: PhoneMoney }[]
@@ -690,7 +699,16 @@ export interface PhoneStartDefaults {
 
 /** An agent a new session can start on: its opaque runtime id (the prefix of a work item's id), the adapter's own name, and its own models. */
 export interface PhoneAgentChoice {
+  /**
+   * Why a start on this agent will not work as things stand, in a sentence the phone shows as it is: a sign-in or
+   * setup problem, no models on the account, or its model list could not be read. Left out while it may start.
+   */
   readonly unavailable?: string
+  /**
+   * Its models were still being read when the snapshot was built (a cold agent starting): `models` is empty for now,
+   * a start still works on the agent's own default model, and the desk publishes the snapshot again when they arrive.
+   */
+  readonly loading?: true
   readonly id: string
   readonly name: string
   /**
@@ -711,6 +729,11 @@ export interface PhoneWorkSnapshot {
   readonly items: readonly PhoneWorkItem[]
   /** Left out until the desk has scanned its usage once: the phone then says Unknown. */
   readonly usage?: PhoneWorkUsage
+  /**
+   * The usage scan was still running when the snapshot was built, so `usage` is left out for now (or is the last one
+   * read): the phone says it is loading rather than Unknown, and the desk publishes the snapshot again when it is done.
+   */
+  readonly usageLoading?: true
   /** The default agent's models, for phones that do not read `agents`. */
   readonly models: readonly PhoneModelChoice[]
   /** Agents ready to start a session on this desk, default first, at most 8. */

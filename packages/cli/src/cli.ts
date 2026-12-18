@@ -2,8 +2,8 @@ import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/pro
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowPreview, type FlowSeat, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
-import { CARD_ARGUMENT, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
+import { terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
   command: string
@@ -78,12 +78,12 @@ export const COMMANDS = [
     exits: { 0: 'Done. With no desk running it says so and still exits 0.' },
   },
   {
-    name: 'status', tier: 'read', methods: ['client/hello', 'client/subscribe', 'insight/goal'], flags: ['team'], execute: status,
+    name: 'status', tier: 'read', methods: ['client/hello', 'client/subscribe', 'insight/goal', 'goal/list'], flags: ['team'], execute: status,
     usage: 'status [--team TEAM]',
-    description: "Shows one desk at a glance: its agents, and each Team with a run in flight. It prints the desk's home and version, how each of its agents is doing, and for every Team with a run in flight the run's state, round and role, the review rounds used, what it has cost, anything that needs you, and what each seat is doing. With `--team`, that Team is shown whether or not it has a run in flight.",
+    description: "Shows one desk at a glance: its agents, and each Team with a run in flight. It prints the desk's home and version, how each of its agents is doing and the model ids and efforts it offers, and for every Team with a run in flight the run's state, round and role, the review rounds used, what it has cost, anything that needs you, and what each seat is doing. With `--team`, that Team is shown whether or not it has a run in flight.",
     arguments: [],
     options: [{ flag: '--team', value: 'TEAM', description: 'Show this Team even when it has no run in flight. Its newest run, ended or not, is the one shown.' }],
-    json: 'A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`.',
+    json: 'A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`. A checkout wait adds `checkoutAttention` to the run with the affected card and recovery text.',
     exits: { 0: 'Done.' },
   },
   {
@@ -96,20 +96,20 @@ export const COMMANDS = [
     exits: { 0: 'Done.' },
   },
   {
-    name: 'runs', tier: 'read', methods: ['flow/executions'], flags: ['team', 'project', 'all'], execute: runs,
+    name: 'runs', tier: 'read', methods: ['flow/executions', 'brief/list', 'goal/list'], flags: ['team', 'project', 'all'], execute: runs,
     usage: 'runs [--team TEAM | --project PATH] [--all]',
-    description: "Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. By default only runs in flight (running or stalled); `--all` adds the ones that have ended.",
+    description: "Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. By default only runs in flight (running or stalled); `--all` adds the ones that have ended. Briefs started with `run start` appear as `brief` when there is no Team filter.",
     arguments: [],
     options: [
       { flag: '--team', value: 'TEAM', description: 'Only the runs of this Team.' },
       { flag: '--project', value: 'PATH', description: 'Only the runs of Teams working in this project: the path of its folder. Symbolic links are followed.' },
       { flag: '--all', description: 'Include runs that have ended, settled or stopped, as well as those in flight.' },
     ],
-    json: 'A single object, `{ "runs": [...] }`. Each run has `id`, `team`, `flow`, `state`, `round`, `role`, `reason` and `startedAt`.',
+    json: 'A single object, `{ "runs": [...] }`. Each run has `id`, `team`, `flow`, `state`, `round`, `role`, `reason` and `startedAt`. Briefs also have `kind` set to `brief` and a null `team`.',
     exits: { 0: 'Done.' },
   },
   {
-    name: 'watch', tier: 'read', methods: ['client/subscribe', 'flow/execution', 'flow/executions', 'finding/run'], flags: ['team', 'run', 'project', 'until', 'raw'], execute: watch,
+    name: 'watch', tier: 'read', methods: ['client/subscribe', 'flow/execution', 'flow/executions', 'finding/run', 'goal/list'], flags: ['team', 'run', 'project', 'until', 'raw'], execute: watch,
     usage: 'watch [--team TEAM | --run RUN | --project PATH] [--until settled] [--raw]',
     description: "Streams what changes on the desk, one line per change, until you interrupt it. That is runs, cards, seats, reviews and Teams changing, anything that starts or stops waiting for a person, and notices. It opens with `hello` and closes with `end`, and nothing polls. A connection that drops is rejoined, marked with `gap`, and the whole current state follows it. With `--run RUN --until settled` it ends, with exit code 0, when that run settles, stops or stalls.",
     arguments: [],
@@ -129,7 +129,7 @@ export const COMMANDS = [
       '- `seat.changed`: `team`, `seat`, `role`, `card`, `state` (`working`, `waiting` or `idle`), `doing`; sometimes `since`.',
       "- `review.changed`: `team`, `run` and one review round's publication: `round`, `cards`, `state`, `reason`, `pr`.",
       '- `team.changed`: `team`, `activity`, `sentence`.',
-      '- `waiting` and `waiting.cleared`: `id`, `team`, `kind` (`card`, `question` or `approval`), `card` or `seat`, `summary`. The same `id` clears the item it raised.',
+      '- `waiting` and `waiting.cleared`: `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, `summary`. Evidence waits include `run`. The same `id` clears the item it raised.',
       '- `notice`: `team`, `text`.',
       '- `gap`: `reason`. The connection dropped and came back, or the subscription changed; the whole current state follows, so a reader can start over.',
       '- `end`: `reason` (`interrupted`, `until`, `desk-closed` or `error`).',
@@ -154,10 +154,10 @@ export const COMMANDS = [
   {
     name: 'flows', tier: 'read', methods: ['flow/catalog'], flags: ['project'], execute: flows,
     usage: 'flows [--project PATH]',
-    description: "Lists the flows a project offers, with where each comes from and any problem in it. A flow is a file that says who does what, and in which order. For each one it prints its id, whether it comes from the project, from you or from the app, and any problem the desk found in it.",
+    description: "Lists the flows a project offers, with where each comes from and any problem in it. A flow is a file that says who does what, and in which order. For each one it prints its id, whether it comes from the project, from you or from the app, the inputs and roles it declares, and any problem the desk found in it.",
     arguments: [],
     options: [{ flag: '--project', value: 'PATH', description: 'The project to list: the path of its folder. Defaults to the Git repository containing the current folder.' }],
-    json: 'A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `description` and `problem`.',
+    json: 'A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `description`, `problem`, `inputs` and `roles`.',
     exits: { 0: 'Done.', 2: 'Not inside a Git repository, and no `--project`.' },
   },
   {
@@ -231,11 +231,11 @@ export const COMMANDS = [
     exits: { 0: 'Done.' },
   },
   {
-    name: 'run stop', tier: 'run', methods: ['flow/execution/stop'], flags: ['target', 'reason', 'yes'], execute: stopRun,
+    name: 'run stop', tier: 'run', methods: ['flow/execution/stop', 'brief/stop'], flags: ['target', 'reason', 'yes'], execute: stopRun,
     usage: 'run stop <run> --reason TEXT [--yes]',
-    description: "Stops a run and interrupts its seats, without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
-    arguments: [{ name: 'run', description: 'The flow run id from `harnessdesk runs`.' }],
-    options: [{ flag: '--reason', value: 'TEXT', description: 'Why the run is stopped. Required, and recorded with the run.' }, YES_OPTION],
+    description: "Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
+    arguments: [{ name: 'run', description: 'The flow or brief run id from `harnessdesk runs`.' }],
+    options: [{ flag: '--reason', value: 'TEXT', description: 'Why the run is stopped. Required, and recorded with a flow run.' }, YES_OPTION],
     json: 'The stopped run: the object `run show` prints.',
     exits: {
       0: 'Stopped, or it had already ended.',
@@ -246,13 +246,13 @@ export const COMMANDS = [
   {
     name: 'run wait', tier: 'read', methods: ['brief/read', 'client/subscribe', 'flow/execution'], flags: ['target', 'timeout'], execute: waitRun,
     usage: 'run wait <run> [--timeout SECONDS]',
-    description: 'Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A run that is waiting for you, on a person card or a question from one of its seats, also ends the wait.',
+    description: 'Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5.',
     arguments: [RUN_ARGUMENT],
     options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' }],
-    json: 'For a brief, the `run start --wait` result. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
+    json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
     exits: {
       0: 'The run settled.',
-      5: 'The run needs a person to answer a card, question or approval request.',
+      5: 'The run needs a person to act on a card, question, tool approval or evidence.',
       7: 'The run stopped, failed or stalled.',
       8: 'The timeout passed first.',
       130: 'Interrupted with Ctrl-C.',
@@ -282,25 +282,25 @@ export const COMMANDS = [
     },
   },
   {
-    name: 'card show', tier: 'read', methods: ['goal/read'], flags: ['team', 'card'], execute: showCard,
+    name: 'card show', tier: 'read', methods: ['goal/list', 'goal/read', 'team/card-result'], flags: ['team', 'card'], execute: showCard,
     usage: 'card show <team> <card>',
-    description: "One card on a Team's board: its role, state, outcome, note and handoff. The handoff is what the card's worker left for whoever picks the work up next.",
+    description: "One card on a Team's board: its role, state, outcome, note, handoff and recorded result. The handoff is what the card's worker left for whoever picks the work up next.",
     arguments: [TEAM_ARGUMENT, CARD_ARGUMENT],
     options: [],
-    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff` and more.',
+    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. The result is the worker’s final answer when available, or the note the worker saved when completing the card.',
     exits: { 0: 'Done.', 4: 'The Team has no such card.' },
   },
   {
-    name: 'card handoff', tier: 'read', methods: ['goal/read'], flags: ['team', 'card'], execute: handoffCard,
+    name: 'card handoff', tier: 'read', methods: ['goal/list', 'goal/read', 'team/card-result'], flags: ['team', 'card'], execute: handoffCard,
     usage: 'card handoff <team> <card>',
-    description: "Prints a card's handoff text and nothing else, so it can go down a pipe. Line breaks are kept; control characters are removed.",
+    description: "Prints a card's handoff, or the worker's recorded result when no handoff was left. Line breaks are kept; control characters are removed.",
     arguments: [TEAM_ARGUMENT, CARD_ARGUMENT],
     options: [],
-    json: '`{ "handoff": "<text>" }`.',
-    exits: { 0: 'Printed.', 1: 'The card has no handoff. One line on stderr says so.', 4: 'The Team has no such card.' },
+    json: '`{ "handoff": "<text>" }`. When the printed text is the worker’s result, `result` also carries that text.',
+    exits: { 0: 'Printed.', 1: 'The card has no handoff or recorded result. One line on stderr says so.', 4: 'The Team has no such card.' },
   },
   {
-    name: 'card answer', tier: 'answer', action: 'done', methods: ['team/intent'], flags: ['team', 'card', 'outcome', 'contextFile'], execute: answerCard,
+    name: 'card answer', tier: 'answer', action: 'done', methods: ['team/intent', 'goal/list'], flags: ['team', 'card', 'outcome', 'contextFile'], execute: answerCard,
     usage: 'card answer <team> <card> <outcome> [--context-file PATH|-]',
     description: "Answers a card a flow addressed to a person, with one of its role's outcomes. You give an outcome the card's role declares, and optionally the context to go with it. The run moves on from there, and the Team's channel shows the answer as given from the command line. The first answer wins: a card that has been answered cannot be answered again. The desk grants this only when Settings › Permissions › Let command-line clients answer for me is on; a scripted desk can set `HARNESSDESK_CLIENTS_MAY_ANSWER=1` in its environment instead.",
     arguments: [TEAM_ARGUMENT, CARD_ARGUMENT, { name: 'outcome', description: "One of the outcomes the card's role declares in the flow." }],
@@ -312,7 +312,7 @@ export const COMMANDS = [
     },
   },
   {
-    name: 'card abandon', tier: 'run', action: 'abandon', methods: ['goal/read', 'flow/executions', 'flow/execution', 'team/intent'], flags: ['team', 'card', 'reason', 'yes'], execute: abandonCard,
+    name: 'card abandon', tier: 'run', action: 'abandon', methods: ['goal/list', 'goal/read', 'flow/executions', 'flow/execution', 'team/intent'], flags: ['team', 'card', 'reason', 'yes'], execute: abandonCard,
     usage: 'card abandon <team> <card> --reason TEXT [--yes]',
     description: "Abandons a card. Once every card in the round has finished, the run follows the first matching rule. If no rule matches, the run ends without opening another role. Before it asks, the command lists possible next roles and points to `run stop` as the way to end the work instead. On a terminal it asks `Abandon this card? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
     arguments: [TEAM_ARGUMENT, CARD_ARGUMENT],
@@ -327,10 +327,10 @@ export const COMMANDS = [
   {
     name: 'waiting', tier: 'read', methods: ['client/subscribe'], flags: ['watch'], execute: waiting,
     usage: 'waiting [--watch]',
-    description: 'Everything waiting for a person: person cards, questions from seats and tool approvals. It only reads: it answers none of them, and approvals and questions are answered in the app. Each item has an id that stays the same, and clears under the same id.',
+    description: 'Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. It only reads: it answers none of them, and approvals and questions are answered in the app. Each item has an id that stays the same, and clears under the same id.',
     arguments: [],
     options: [{ flag: '--watch', description: 'Keep going: print `waiting` and `waiting.cleared` events, between `hello` and `end`, until interrupted.' }],
-    json: 'A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question` or `approval`), `card` or `seat`, and `summary`. With `--watch`, one event per line instead, as `watch` prints them.',
+    json: 'A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, and `summary`. Evidence waits include `run`. With `--watch`, one event per line instead, as `watch` prints them.',
     exits: {
       0: 'Done.',
       130: 'Interrupted with Ctrl-C (with `--watch`).',
@@ -339,9 +339,57 @@ export const COMMANDS = [
   },
 ] as const satisfies readonly Command[]
 
-class UsageError extends Error {}
-/** The second line of every usage message: the command line's own, and the same each time. */
-const USAGE_LINE = 'harnessdesk <desks|status|teams|runs|watch|open|flows|flow preview|flow start|session show|run start|run show|run stop|run wait|library list|library show|card show|card handoff|card answer|card abandon|waiting> [--home DIR] [--json] [--trace-wire]'
+class UsageError extends Error {
+  command?: string
+}
+const HELP_COMMANDS = [...COMMANDS, MCP_COMMAND]
+const USAGE_LINE = 'harnessdesk <command> [options]'
+const commandUsage = (command: string | undefined) => {
+  const entry = HELP_COMMANDS.find(one => one.name === command)
+  return entry ? `harnessdesk ${entry.usage} [--help]` : USAGE_LINE
+}
+
+function help(io: CommandIo, name?: string): number {
+  const command = HELP_COMMANDS.find(one => one.name === name)
+  if (!command) {
+    io.out([USAGE_LINE, '', 'Commands', ...HELP_COMMANDS.map(one =>
+      `  ${one.name.padEnd(15)} ${one.description.split(/(?<=\.) /)[0]}`),
+    '', 'Use harnessdesk <command> --help for flags and exit codes.', ''].join('\n'))
+    return 0
+  }
+  const options = command.name === 'mcp' ? command.options : [...command.options, ...GLOBAL_OPTIONS]
+  const exits = command.name === 'mcp' ? command.exits : {
+    1: EXIT_CODES[1], 2: EXIT_CODES[2], 3: EXIT_CODES[3], 4: EXIT_CODES[4], 6: EXIT_CODES[6], ...command.exits,
+  }
+  io.out([commandUsage(name), '', command.description, '',
+    ...command.arguments.map(arg => `  <${arg.name}>  ${arg.description}`),
+    ...options.map(option => `  ${option.flag}${'value' in option ? ' ' + option.value : ''}  ${option.description}`),
+    '  --help  Show this help.',
+    '', 'Exit codes', ...Object.entries(exits).map(([code, meaning]) => `  ${code}  ${meaning}`), ''].join('\n'))
+  return 0
+}
+
+/** Suggest a close spelling, counting a neighbouring transposition as one edit. */
+function suggestion(value: string, choices: readonly string[]): string {
+  if (value.length > 64) return ''
+  const distance = (choice: string) => {
+    const rows: number[][] = [Array.from({ length: choice.length + 1 }, (_, i) => i)]
+    for (let i = 1; i <= value.length; i++) {
+      const row = [i]
+      for (let j = 1; j <= choice.length; j++) {
+        row[j] = Math.min(row[j - 1]! + 1, rows[i - 1]![j]! + 1,
+          rows[i - 1]![j - 1]! + Number(value[i - 1] !== choice[j - 1]))
+        if (i > 1 && j > 1 && value[i - 1] === choice[j - 2] && value[i - 2] === choice[j - 1]) {
+          row[j] = Math.min(row[j]!, rows[i - 2]![j - 2]! + 1)
+        }
+      }
+      rows.push(row)
+    }
+    return rows[value.length]![choice.length]!
+  }
+  const best = choices.map(choice => ({ choice, edits: distance(choice) })).sort((a, b) => a.edits - b.edits)[0]
+  return best && best.edits <= (value.length < 5 ? 1 : 2) ? `. Did you mean ${best.choice}?` : ''
+}
 // The reason is one line, whatever it was made of: it can carry a name the person typed, or one a flow file declared.
 function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeHuman(reason)}`) }
 /** The flags every command takes, as the keys the parser stores them under. */
@@ -364,21 +412,28 @@ export function parseArgs(argv: readonly string[]): Arguments {
       else usage(`Unexpected argument ${arg}`)
       continue
     }
-    const key = FLAG_KEYS[arg]
-    if (!key) usage(`Unknown flag ${arg}`)
+    const equal = arg.indexOf('=')
+    const flag = equal < 0 ? arg : arg.slice(0, equal)
+    const key = Object.hasOwn(FLAG_KEYS, flag) ? FLAG_KEYS[flag] : undefined
+    if (!key) usage(`Unknown flag ${flag}${suggestion(flag, Object.keys(FLAG_KEYS))}`)
     if (key !== 'input' && key !== 'seat' && Object.hasOwn(result, key)) usage(`Repeated flag ${arg}`)
-    if (switches.has(key)) result[key] = true
-    else {
-      const value = argv[++i]
-      if (!value || value.startsWith('--')) usage(`A value is required for ${arg}`)
+    if (switches.has(key)) {
+      if (equal >= 0) usage(`${flag} takes no value`)
+      result[key] = true
+    } else {
+      const value = equal < 0 ? argv[++i] : arg.slice(equal + 1)
+      if (!value || (equal < 0 && value.startsWith('--'))) usage(`A value is required for ${flag}`)
       if (key === 'input' || key === 'seat') ((result[key] ??= []) as string[]).push(value)
       else result[key] = value
     }
   }
   const command = COMMANDS.find(command => command.name === result['command'])
-  if (!command) usage('Choose a command: ' + COMMANDS.map(command => command.name).join(', '))
+  if (!command) {
+    const name = String(result['command'] ?? '')
+    usage(name ? `Unknown command ${name}${suggestion(name, HELP_COMMANDS.map(one => one.name))}` : 'Choose a command. Run harnessdesk --help to list them.')
+  }
   for (const key of Object.keys(result)) {
-    if (key !== 'command' && !GLOBAL_FLAG_KEYS.includes(key) && !(command.flags as readonly string[]).includes(key)) usage(`--${key} is not available on ${command.name}`)
+    if (key !== 'command' && !GLOBAL_FLAG_KEYS.includes(key) && !(command.flags as readonly string[]).includes(key)) usage(`${Object.keys(FLAG_KEYS).find(flag => FLAG_KEYS[flag] === key) ?? key} is not available on ${command.name}`)
   }
   if (['team', 'run', 'project'].filter(key => result[key] !== undefined).length > 1) usage('Choose only one of --team, --run, --project')
   if ((command.flags as readonly string[]).includes('target') && !result['target']) usage(`${command.name} requires a target`)
@@ -387,7 +442,8 @@ export function parseArgs(argv: readonly string[]): Arguments {
   if (command.name.startsWith('card ') && (!result['team'] || !result['card'] || !/^\d+$/.test(String(result['card'])) || !Number.isSafeInteger(Number(result['card'])))) usage(`${command.name} requires a team and numeric card id`)
   if (command.name === 'card answer' && !result['outcome']) usage('card answer requires an outcome')
   if ((command.name === 'run stop' || command.name === 'card abandon') && (typeof result['reason'] !== 'string' || !result['reason'].trim())) usage(`${command.name} requires --reason TEXT`)
-  if (result['until'] && (result['until'] !== 'settled' || !result['run'])) usage('--until settled requires --run')
+  if (result['until'] && result['until'] !== 'settled') usage(`--until must be settled (got ${result['until']})`)
+  if (result['until'] && !result['run']) usage('--until settled requires --run')
   if (result['timeout'] !== undefined && (typeof result['timeout'] !== 'string' || !result['timeout'].trim() || !Number.isFinite(Number(result['timeout'])) || Number(result['timeout']) < 0 || Number(result['timeout']) * 1000 > 2_147_483_647)) usage('--timeout needs finite non-negative seconds within the timer range')
   const args = result as unknown as Arguments
   if (command.name === 'run start') {
@@ -412,16 +468,15 @@ const CONTINUATION = '  | '
 /**
  * What is printed for a failure.
  *
- * A usage message is the command line's own, and it is the only one that is two
- * lines: its reason is one line and its second line is a constant. Any other
- * message is not the command line's to vouch for: a desk's, with whatever an
- * agent put in it, or the system's naming a path an agent chose. It is cleaned
+ * A usage message is the command line's own: a one-line reason followed by
+ * the command's usage. Other errors can carry arbitrary text from an agent,
+ * the desk or the system. It is cleaned
  * a line at a time and every line after the first is marked, so it keeps its
  * shape (a validation that lists three problems is three lines) and none of it
  * can pass for a line of ours, such as a usage line or an error code.
  */
 export function errorText(error: unknown): string {
-  if (error instanceof UsageError) return `${error.message}\n${USAGE_LINE}`
+  if (error instanceof UsageError) return `${error.message}\n${commandUsage(error.command)}`
   // The desk's code is part of the first line, whatever it was made of.
   const code = error instanceof WireCallError ? `${sanitizeHuman(error.code)}: ` : ''
   const [first = '', ...rest] = (error instanceof Error ? error.message : String(error)).split('\n').map(sanitizeHuman)
@@ -434,7 +489,7 @@ export function errorExit(error: unknown): number {
   if (error.code === 'ambiguous') return 2
   if (error.code === 'noDesk') return 3
   if (['incompatible', 'deskTooOld'].includes(error.code)) return 6
-  if (['unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'mcpStartsOff', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
+  if (['runMissing', 'teamMissing', 'unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'mcpStartsOff', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
   return 1
 }
 
@@ -452,6 +507,7 @@ export interface CommandIo {
   readonly out: (text: string) => void
   /** Standard error in the command line; captured for the call in MCP. */
   readonly err: (text: string) => void
+  readonly trace?: (text: string) => void
   /** Whether a person can be asked on a terminal. Never in MCP. */
   readonly interactive: boolean
   /** Cancels the command as Ctrl-C would. The command line uses its own SIGINT and SIGTERM instead. */
@@ -488,10 +544,32 @@ const line = (io: CommandIo, parts: readonly unknown[]) => io.out(parts.filter(p
 const encodeJson = (value: unknown) => JSON.stringify(value).replace(/[\x7f-\x9f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
 const jsonLine = (io: CommandIo, value: unknown) => io.out(encodeJson(value) + '\n')
 const output = (io: CommandIo, args: Arguments, value: object, human: () => void) => { if (args.json) jsonLine(io, value); else human() }
-const teamLine = (io: CommandIo, team: GoalView) => line(io, [team.goal.id, team.activity ?? team.goal.state, team.goal.sentence])
+const shortTeamId = (id: string, teams: readonly Pick<GoalView['goal'], 'id'>[]) => {
+  if (!id.startsWith('goal-')) return id
+  const suffix = id.slice(5)
+  for (let length = 8; length < suffix.length; length++) {
+    const prefix = suffix.slice(0, length)
+    if (!teams.some(team => team.id !== id && (team.id.startsWith(prefix) || team.id.startsWith(`goal-${prefix}`)))) return prefix
+  }
+  return id
+}
+const teamLine = (io: CommandIo, team: GoalView, teams: readonly GoalView[]) =>
+  line(io, [shortTeamId(team.goal.id, teams.map(one => one.goal)), team.activity ?? team.goal.state, team.goal.sentence])
+
+async function teamIdOf(client: Client, value: string): Promise<string> {
+  const teams = (await client.call('goal/list', {})).map(view => view.goal)
+  if (teams.some(team => team.id === value)) return value
+  const prefix = value.toLowerCase()
+  const ids = teams.filter(team => team.id.toLowerCase().startsWith(prefix)
+    || team.id.toLowerCase().replace(/^goal-/, '').startsWith(prefix))
+  const matches = ids.length ? ids : teams.filter(team => team.sentence.toLowerCase().startsWith(prefix))
+  if (matches.length > 1) throw new WireCallError('ambiguous', `More than one Team matches ${value}. Give a longer prefix or a full Team id.`)
+  if (!matches.length) throw new WireCallError('teamMissing', `No Team matches ${value}.`)
+  return matches[0]!.id
+}
 
 async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscribe?: HostParams<'client/subscribe'>, onTransport?: (transport: ClientTransport) => void,
-  policy: { outliveRestart?: boolean } = {}): Promise<Client> {
+  policy: { outliveRestart?: boolean; signal?: AbortSignal } = {}): Promise<Client> {
   // The command line keeps the desk it found for the whole invocation. An MCP
   // call finds it again on every reconnect: a desk restarted under a waiting
   // call has a new socket, and the old pointer would only ever say noDesk.
@@ -499,6 +577,7 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
   const refind = io.surface === 'mcp' && !desk
   return connect({
     rawNotifications: true,
+    checkoutWaitSurface: 'cli',
     client: io.peer ?? { name: 'harnessdesk', version: '0.1.0' },
     ...(io.surface ? { surface: io.surface } : {}),
     // A wait an MCP client holds outlives a graceful desk restart: it keeps
@@ -506,10 +585,10 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
     ...(refind && policy.outliveRestart ? { reconnectOnShutdown: true } : {}),
     subscribe,
     transport: async () => {
-      const transport = await localTransport(refind ? await resolveDesk({ home: args.home }) : pointer)
+      const transport = await localTransport(refind ? await resolveDesk({ home: args.home }) : pointer, { signal: policy.signal })
       onTransport?.(transport)
       if (!args.traceWire) return transport
-      const trace = (direction: string, message: unknown) => io.err(encodeJson({ direction, message }) + '\n')
+      const trace = (direction: string, message: unknown) => (io.trace ?? io.err)(encodeJson({ direction, message }) + '\n')
       return {
         ...transport,
         send: message => { trace('send', message); transport.send(message) },
@@ -543,8 +622,11 @@ function relativeSince(since: number | null): string {
 }
 
 async function status(args: Arguments, io: CommandIo): Promise<number> {
-  const client = await open(args, io, undefined, { topics: ['runs', 'cards', 'teams', 'seats', 'waiting'], ...(args.team ? { scope: { team: args.team } } : {}) })
+  const topics = ['runs', 'cards', 'teams', 'seats', 'waiting'] as const
+  const client = await open(args, io, undefined, args.team ? undefined : { topics })
   try {
+    const teamId = args.team ? await teamIdOf(client, args.team) : undefined
+    if (teamId) await client.call('client/subscribe', { topics, scope: { team: teamId } })
     await client.synced()
     const snapshot = client.snapshot()
     const teams = snapshot.teams
@@ -553,25 +635,29 @@ async function status(args: Arguments, io: CommandIo): Promise<number> {
       round: run.rounds.at(-1)?.n ?? null, role: run.rounds.at(-1)?.role ?? null, reason: run.reason,
       startedAt: run.startedAt ?? teams.find(team => team.goal.id === run.goal)?.goal.createdAt ?? 0,
     })).sort((a, b) => b.startedAt - a.startedAt)
-    const shown = teams.filter(team => args.team ? team.goal.id === args.team : runs.some(run => run.team === team.goal.id))
+    const shown = teams.filter(team => teamId ? team.goal.id === teamId : runs.some(run => run.team === team.goal.id))
     const overviews = await Promise.all(shown.map(async team => ({
       team: team.goal.id,
-      overview: teamOverviewOf(snapshot, team.goal.id, { report: await client.call('insight/goal', { goal: team.goal.id }), runtimes: client.hello.runtimes }),
+      overview: teamOverviewOf(snapshot, team.goal.id, { report: await client.call('insight/goal', { goal: team.goal.id }), runtimes: client.hello.runtimes, checkoutWaitSurface: 'cli' }),
     })))
     output(io, args, { hello: client.hello, teams, runs, overviews }, () => {
       line(io, [client.hello.desk.home, client.hello.hostVersion])
       for (const runtime of client.hello.runtimes) {
         const health = runtime.health
-        line(io, [runtime.name, health.state, ...(health.state === 'unavailable' ? [health.reason, health.message, health.remediation] : [])])
+        line(io, [runtime.name, runtime.id, health.state, ...(health.state === 'unavailable' ? [health.reason, health.message, health.remediation] : [])])
+        for (const model of runtime.models ?? []) line(io, ['  ' + model.id, model.reasoningLevels.map(level => level.id).join(', ') || null])
       }
       for (const { team, overview } of overviews) {
-        teamLine(io, teams.find(one => one.goal.id === team)!)
+        teamLine(io, teams.find(one => one.goal.id === team)!, teams)
         const run = overview.run
         if (run) line(io, [run.run, run.state, `round ${run.round ?? 'unknown'}`, `role ${run.role ?? 'unknown'}`,
           run.reviewRounds ? `reviews ${run.reviewRounds.used} of ${run.reviewRounds.of}` : 'reviews unknown',
           `cost ${[run.total.money === null ? null : `$${run.total.money.toFixed(2)}`, run.total.turns === null ? null : `${run.total.turns} turns`].filter(value => value !== null).join(', ') || 'unknown'}`,
         ])
         for (const need of overview.needsYou) line(io, ['needs-you', need.kind, need.seat, need.card === null ? null : `#${need.card}`, need.summary])
+        for (const need of snapshot.waiting ?? []) if (need.kind === 'run' && need.team === team) {
+          line(io, ['needs-you', need.run, need.summary])
+        }
         for (const seat of overview.seats) line(io, [seat.name, seat.role, seat.card ? `#${seat.card.id} ${seat.card.title}` : null, seat.state, seat.doing, `since ${relativeSince(seat.since)}`])
       }
     })
@@ -587,7 +673,10 @@ async function teams(args: Arguments, io: CommandIo): Promise<number> {
     const found = await client.call('goal/list', {})
     const selected: GoalView[] = []
     for (const team of found) if (!project || await canonicalProject(team.goal.root) === project) selected.push(team)
-    output(io, args, { teams: selected }, () => { for (const team of selected) teamLine(io, team) })
+    output(io, args, { teams: selected }, () => {
+      if (!selected.length) line(io, ['No Teams.'])
+      for (const team of selected) teamLine(io, team, found)
+    })
     return 0
   } finally { client.close() }
 }
@@ -596,8 +685,17 @@ async function runs(args: Arguments, io: CommandIo): Promise<number> {
   const project = args.project ? await canonicalProject(args.project) : undefined
   const client = await open(args, io)
   try {
-    const found = await client.call('flow/executions', { team: args.team, project, active: !args.all })
-    output(io, args, { runs: found }, () => { for (const run of found) line(io, [run.id, run.team, run.state, run.flow, run.round, run.reason]) })
+    const team = args.team ? await teamIdOf(client, args.team) : undefined
+    const [flows, briefs, roster] = await Promise.all([
+      client.call('flow/executions', { team, project, active: !args.all }),
+      !team && io.surface !== 'mcp' ? client.call('brief/list', { project, active: !args.all }) : [],
+      args.json ? [] : client.call('goal/list', {}),
+    ])
+    const found = [...flows, ...briefs].sort((a, b) => b.startedAt - a.startedAt)
+    output(io, args, { runs: found }, () => {
+      if (!found.length) line(io, [args.all ? 'No runs.' : 'No runs in flight. --all shows finished ones.'])
+      for (const run of found) line(io, [run.id, run.team ? shortTeamId(run.team, roster.map(view => view.goal)) : null, run.state, run.flow, run.round, run.reason])
+    })
     return 0
   } finally { client.close() }
 }
@@ -630,11 +728,16 @@ async function watch(args: Arguments, io: CommandIo): Promise<number> {
   try {
     const project = args.project ? await canonicalProject(args.project) : undefined
     const scope = args.team ? { team: args.team } : args.run ? { run: args.run } : project ? { project } : undefined
-    client = await open(args, io, undefined, { topics, scope }, transport => {
+    client = await open(args, io, undefined, args.team ? undefined : { topics, scope }, transport => {
       pendingTransport = transport
       if (signalCode) transport.close()
     })
     if (signalCode) client.close()
+    if (args.team && !signalCode) {
+      const team = await teamIdOf(client, args.team)
+      await client.call('client/subscribe', { topics, scope: { team } })
+      await client.synced()
+    }
     try {
       for await (const event of client.events()) {
         if (event.type === 'end') { ending = event; continue }
@@ -667,16 +770,19 @@ async function watch(args: Arguments, io: CommandIo): Promise<number> {
 
 /** Runs one command line, writing through `io`, and says how it ended. A failure is printed on `io.err`. */
 export async function runCommand(argv: readonly string[], io: CommandIo): Promise<number> {
+  const entry = HELP_COMMANDS.find(one => one.name.split(' ').every((word, i) => argv[i] === word)
+    && (argv.length === one.name.split(' ').length || argv[one.name.split(' ').length]?.startsWith('-')))
+  let command = entry?.name
   try {
-    if (argv.length === 1 && argv[0] === '--help') {
-      io.out(USAGE_LINE + '\n')
-      return 0
-    }
+    if (argv.length === 1 && argv[0] === '--help') return help(io)
+    if (entry && argv.length === entry.name.split(' ').length + 1 && argv.at(-1) === '--help') return help(io, entry.name)
     const args = parseArgs(argv)
+    command = args.command
     // An MCP server's standard input is its client's channel, not a file.
     if (io.surface === 'mcp' && (args.briefFile === '-' || args.contextFile === '-')) usage('stdin is the MCP channel; give a file path')
     return await COMMANDS.find(command => command.name === args.command)!.execute(args, io)
   } catch (error) {
+    if (error instanceof UsageError) error.command = command
     io.err(errorText(error) + '\n')
     return errorExit(error)
   }
@@ -707,7 +813,16 @@ async function flows(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io)
   try {
     const entries = await client.call('flow/catalog', { root })
-    output(io, args, { flows: entries }, () => { for (const flow of entries) line(io, [flow.id, flow.origin, flow.problem]) })
+    const flows = entries.map(entry => ({ ...entry,
+      inputs: entry.inputs ?? entry.policy?.inputs ?? [], roles: entry.roles ?? entry.policy?.roles ?? [],
+    }))
+    output(io, args, { flows }, () => {
+      for (const flow of flows) {
+        line(io, [flow.id, flow.origin, flow.problem])
+        line(io, ['  Inputs', flow.inputs.map(input => input.id).join(', ') || '(none)'])
+        line(io, ['  Roles', flow.roles.map(role => `${role.id} (${role.kind})`).join(', ') || '(none)'])
+      }
+    })
     return 0
   } finally { client.close() }
 }
@@ -880,10 +995,13 @@ async function flowRequest(args: Arguments, client: Client) {
 export function printPreview(preview: FlowPreview, stream: { write(text: string): unknown } = process.stdout): void {
   const write = (parts: readonly unknown[]) => stream.write(parts.filter(part => part !== undefined && part !== null).map(part => sanitizeHuman(String(part))).join('  ') + '\n')
   write([preview.compiled.document.flow.name, preview.attended === false ? 'unattended' : 'attended', 'preview spends nothing'])
-  for (const [role, seats] of Object.entries(preview.overrides ?? {})) write([role, 'override', seats.run.map(seatSpec).join(', '), 'file:', seats.file.map(seatSpec).join(', ')])
+  const roleName = (role: string, index = 0) => preview.compiled.bindings.find(binding => binding.role === role && binding.index === index)?.agent.name ?? role
+  for (const [role, seats] of Object.entries(preview.overrides ?? {})) {
+    write([roleName(role), 'override', seats.run.map(seatSpec).join(', '), ...(seats.file.length ? ['file:', seats.file.map(seatSpec).join(', ')] : [])])
+  }
   for (const seat of preview.seats) {
     const candidate = seat.plan.winner === null ? null : seat.plan.candidates[seat.plan.winner]
-    write([`${seat.role}[${seat.index + 1}]`, candidate?.label ?? seat.agent ?? 'unavailable', seat.plan.ceiling?.hold ?? 'unavailable', seat.plan.blocked])
+    write([`${roleName(seat.role, seat.index)}[${seat.index + 1}]`, candidate?.label ?? seat.agent ?? 'unavailable', seat.plan.ceiling?.hold ?? 'unavailable', seat.plan.blocked])
     const attachments = seat.attachments
     if (attachments && attachments.declarations.length > 0) {
       const summary = (kind: 'skill' | 'mcp', mode: 'runtime-defaults' | 'allowlist'): string => {
@@ -894,14 +1012,14 @@ export function printPreview(preview: FlowPreview, stream: { write(text: string)
         const other = declarations.length - loads - review
         return [`${loads} load`, ...(review ? [`${review} needs review`] : []), ...(other ? [`${other} will not load`] : [])].join(' · ')
       }
-      write([`${seat.role}[${seat.index + 1}]`, `skills ${summary('skill', attachments.skillsMode)}`, `servers ${summary('mcp', attachments.mcpMode)}`])
+      write([`${roleName(seat.role, seat.index)}[${seat.index + 1}]`, `skills ${summary('skill', attachments.skillsMode)}`, `servers ${summary('mcp', attachments.mcpMode)}`])
       for (const declaration of attachments.declarations) {
         if (declaration.problem !== null) write(['', declaration.kind === 'mcp' ? 'server' : 'skill', declaration.name, declaration.problem])
       }
     }
   }
   for (const check of preview.commands) write(['check', check.role, check.run, `cwd ${check.cwd}`, `timeout ${check.timeout}s`])
-  for (const problem of preview.problems) write(['problem', problem.at, problem.text])
+  for (const problem of preview.problems) write([problem.level === 'warning' ? 'warning' : 'problem', problem.at, problem.text.replace(/\s*\r?\n\s*/g, ' ')])
 }
 
 async function previewFlow(args: Arguments, io: CommandIo): Promise<number> {
@@ -914,6 +1032,7 @@ async function previewFlow(args: Arguments, io: CommandIo): Promise<number> {
 }
 
 async function startFlow(args: Arguments, io: CommandIo): Promise<number> {
+  requireConfirmation(args, io)
   const signal = io.signal
   if (signal?.aborted) return 130
   let pendingTransport: ClientTransport | undefined
@@ -931,10 +1050,7 @@ async function startFlow(args: Arguments, io: CommandIo): Promise<number> {
     // spend. JSON keeps stdout to the start result, even during confirmation.
     printPreview(preview, { write: args.json ? io.err : io.out })
     if (preview.problems.some(problem => problem.level === 'error') || !preview.token) return 4
-    if (!args.yes) {
-      if (!io.interactive) usage('Without terminal input, flow start requires --yes')
-      if (!/^y(?:es)?$/i.test((await readConfirmation('Start this Flow? [y/N] ')).trim())) return 4
-    }
+    if (!await confirmAction(args, io, 'Start this Flow? [y/N] ')) return 4
     if (signal?.aborted) return 130
     const run = await client.call('flow/start-goal', { ...request, token: preview.token, sentence: args.title ?? preview.compiled.document.flow.name })
     output(io, args, { run: run.id, team: run.goal }, () => line(io, [run.id, run.goal]))
@@ -1017,39 +1133,63 @@ function parsedSeat(spec: string): FlowSeat {
 
 const briefExit = { finished: 0, asked: 5, blocked: 5, stopped: 7, failed: 7, timedOut: 8 } as const
 
-async function printBrief(args: Arguments, io: CommandIo, result: HostResult<'brief/start'> | BriefResult) {
+function briefUsage(usage: SessionUsage): string {
+  const count = (tokens: number) => tokens < 1000 ? String(tokens) : `${Math.round(tokens / 1000)}k`
+  const { total, contextUsed, contextWindow } = usage
+  return [`${count(total.totalTokens)} tokens`, `${total.outputExact === false ? '≥' : ''}${count(total.outputTokens)} out`,
+    ...(contextUsed != null && contextWindow != null ? [`context ${count(contextUsed)} of ${count(contextWindow)}`] : [])].join(' · ')
+}
+
+async function printBrief(args: Arguments, io: CommandIo, result: HostResult<'brief/start'> | BriefResult | { run: string; outcome: 'timedOut' }) {
   output(io, args, result, () => {
-    line(io, [result.run, 'outcome' in result ? result.outcome ?? 'running' : undefined, result.commit])
-    if ('outcome' in result) {
+    line(io, [result.run, 'outcome' in result ? result.outcome ?? 'running' : undefined, 'commit' in result ? result.commit : undefined])
+    if ('lastMessage' in result) {
       if (result.lastMessage) io.out(terminalText(result.lastMessage, true) + '\n')
       if (result.error) line(io, ['Error', result.error])
       for (const report of result.findings ?? []) line(io, [report.confidence, report.title, report.where, report.commit])
       for (const file of result.filesChanged) line(io, ['Changed', file])
       for (const server of result.servers) line(io, [server.name, server.url])
-      if (result.usage) line(io, ['Usage', result.usage])
+      if (result.usage) line(io, ['Usage', briefUsage(result.usage)])
     }
   })
   if (args.out) await writeResultFile(args.out, encodeJson(result) + '\n')
 }
 
 async function readBrief(args: Arguments, io: CommandIo, run: string, wait: boolean, started?: Client): Promise<number> {
-  let client = started
-  let interrupted: number | undefined
-  const cancel = (code: number) => { interrupted = code; client?.close() }
+  let client = started, pending: ClientTransport | undefined
+  const connection = new AbortController()
+  let ended: number | undefined
+  let finish!: (code: number) => void
+  const boundary = new Promise<number>(resolve => { finish = resolve })
+  const cancel = (code: number) => {
+    ended ??= code
+    finish(ended)
+    connection.abort()
+    if (!started) { client?.close(); pending?.close() }
+  }
   const release = onInterrupt(io, () => cancel(130), () => cancel(143))
+  const timeoutMs = wait && args.timeout !== undefined ? Number(args.timeout) * 1000 : undefined
+  const timeout = timeoutMs === undefined ? undefined : setTimeout(() => cancel(8), timeoutMs)
+  const read = async () => {
+    client ??= await open(args, io, undefined, undefined, transport => {
+      pending = transport
+      if (ended !== undefined) transport.close()
+    }, { signal: connection.signal })
+    if (ended !== undefined) { if (!started) client.close(); return ended }
+    return await client.call('brief/read', { run, wait }, { deadlineMs: 2_147_483_647 })
+  }
   try {
-    client ??= await open(args, io)
-    if (interrupted) return interrupted
-    const timeoutMs = args.timeout === undefined ? undefined : Number(args.timeout) * 1000
-    const result = await client.call('brief/read', { run, wait, timeoutMs }, { deadlineMs: 2_147_483_647 })
+    const result = await Promise.race([boundary, read()])
+    if (typeof result === 'number') {
+      if (result === 8) await printBrief(args, io, { run, outcome: 'timedOut' })
+      return result
+    }
     await printBrief(args, io, result)
     return wait && result.outcome ? briefExit[result.outcome] : 0
-  } catch (error) {
-    if (interrupted) return interrupted
-    throw error
   } finally {
+    clearTimeout(timeout)
     release()
-    if (!started) client?.close()
+    if (!started) { client?.close(); pending?.close() }
   }
 }
 
@@ -1160,11 +1300,15 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
     // A run subscription carries its whole Team's questions. Match the
     // session to a Seat this Run recorded before treating it as a person wait.
     const members = snapshot.teams.find(team => team.goal.id === run.goal)?.members ?? []
-    const question = snapshot.approvals.some(one =>
-      (one.approval.type === 'userInput' || one.approval.type === 'elicitation') &&
+    const request = snapshot.approvals.find(one =>
       members.some(member => member.session.runtime === one.runtime && member.session.sessionId === one.sessionId &&
-        run.rounds.some(round => round.seats.includes(member.id))))
-    if (person || question) { code = 5; reason = person ? 'waiting for a person card' : 'waiting for an answer' }
+        run.rounds.some(round => round.state !== 'closed' && round.seats.includes(member.id))))
+    const personWait = snapshot.waiting?.find(item => item.kind === 'run' && item.run === run.id)
+    if (personWait || person || request) {
+      code = 5
+      reason = personWait?.summary ?? (person ? 'waiting for a person card'
+        : request?.approval.type === 'userInput' || request?.approval.type === 'elicitation' ? 'waiting for an answer' : 'waiting for tool approval')
+    }
   }
   try {
     client = await open(args, io, undefined, { topics: ['runs', 'cards', 'teams', 'waiting'], scope: { run: args.target! } }, transport => {
@@ -1197,16 +1341,24 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
 }
 
 
+function requireConfirmation(args: Arguments, io: CommandIo): void {
+  if (!args.yes && !io.interactive) usage(`Without terminal input, ${args.command} requires --yes`)
+}
+
 async function confirmAction(args: Arguments, io: CommandIo, prompt: string): Promise<boolean> {
-  if (args.yes) return true
-  if (!io.interactive) usage(`Without terminal input, ${args.command} requires --yes`)
-  return /^y(?:es)?$/i.test((await readConfirmation(prompt)).trim())
+  requireConfirmation(args, io)
+  return args.yes === true || /^y(?:es)?$/i.test((await readConfirmation(prompt)).trim())
 }
 
 async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
   if (!await confirmAction(args, io, 'Stop this run? [y/N] ')) return 4
   const client = await open(args, io)
   try {
+    if (args.target!.startsWith('brief-')) {
+      const result = await client.call('brief/stop', { run: args.target! })
+      await printBrief(args, io, result)
+      return 0
+    }
     const run = await client.call('flow/execution/stop', { run: args.target!, reason: args.reason! })
     output(io, args, run, () => line(io, [run.id, run.state, run.reason]))
     return 0
@@ -1215,10 +1367,11 @@ async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
 
 
 async function readCard(args: Arguments, client: Client) {
-  const view = await client.call('goal/read', { goal: args.team! })
+  const team = await teamIdOf(client, args.team!)
+  const view = await client.call('goal/read', { goal: team })
   const card = view.board.intents.find(card => card.id === Number(args.card))
   if (!card) throw new WireCallError('refused', 'There is no such card on this Team.')
-  return card
+  return { team, card }
 }
 
 function handoffText(text: string): string { return text.split('\n').map(sanitizeHuman).join('\n') }
@@ -1227,11 +1380,13 @@ function printHandoff(io: CommandIo, text: string): void { io.out(handoffText(te
 async function showCard(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io)
   try {
-    const card = await readCard(args, client)
-    output(io, args, card, () => {
+    const { team, card } = await readCard(args, client)
+    const result = await client.call('team/card-result', { room: team, id: card.id })
+    output(io, args, { ...card, result }, () => {
       line(io, [card.id, card.role, card.state, card.title])
       line(io, ['outcome', card.outcome ?? '(none)']); line(io, ['note', card.note ?? '(none)'])
       line(io, ['handoff']); if (card.handoff) printHandoff(io, card.handoff); else line(io, ['(none)'])
+      if (result) { line(io, ['result']); printHandoff(io, result) }
     })
     return 0
   } finally { client.close() }
@@ -1240,9 +1395,11 @@ async function showCard(args: Arguments, io: CommandIo): Promise<number> {
 async function handoffCard(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io)
   try {
-    const card = await readCard(args, client)
-    if (!card.handoff) { io.err('This card has no handoff.\n'); return 1 }
-    if (args.json) jsonLine(io, { handoff: card.handoff }); else printHandoff(io, card.handoff)
+    const { team, card } = await readCard(args, client)
+    const result = card.handoff ? null : await client.call('team/card-result', { room: team, id: card.id })
+    const text = card.handoff || result
+    if (!text) { io.err('This card has no handoff or recorded result.\n'); return 1 }
+    if (args.json) jsonLine(io, { handoff: text, ...(result ? { result } : {}) }); else printHandoff(io, text)
     return 0
   } finally { client.close() }
 }
@@ -1251,17 +1408,22 @@ async function answerCard(args: Arguments, io: CommandIo): Promise<number> {
   const context = args.contextFile === undefined ? undefined : args.contextFile === '-' ? await stdinText() : await readTextFile(args.contextFile)
   const client = await open(args, io)
   try {
-    await client.call('team/intent', { room: args.team!, id: Number(args.card), action: 'done', outcome: args.outcome!, ...(context === undefined ? {} : { context }) })
-    output(io, args, { team: args.team, card: Number(args.card), outcome: args.outcome }, () => line(io, [args.team, args.card, 'answered', args.outcome]))
+    const team = await teamIdOf(client, args.team!)
+    await client.call('team/intent', { room: team, id: Number(args.card), action: 'done', outcome: args.outcome!, ...(context === undefined ? {} : { context }) })
+    output(io, args, { team, card: Number(args.card), outcome: args.outcome }, () => line(io, [args.team, args.card, 'answered', args.outcome]))
     return 0
   } finally { client.close() }
 }
 
 async function abandonCard(args: Arguments, io: CommandIo): Promise<number> {
+  requireConfirmation(args, io)
   const client = await open(args, io)
   try {
-    const card = await readCard(args, client)
-    const runs = await client.call('flow/executions', { team: args.team, active: true })
+    const { team, card } = await readCard(args, client)
+    if (card.state === 'done' || card.state === 'abandoned') {
+      throw new WireCallError('alreadyAnswered', 'This card has already ended.')
+    }
+    const runs = await client.call('flow/executions', { team, active: true })
     const executions = await Promise.all(runs.map(run => client.call('flow/execution', { run: run.id })))
     const execution = executions.find(run => run.rounds.some(round => round.cards.includes(card.id)))
     const rules = execution?.document.flow.rules.filter(rule => rule.on === card.role) ?? []
@@ -1269,7 +1431,7 @@ async function abandonCard(args: Arguments, io: CommandIo): Promise<number> {
     const message = `Abandoning ${card.role ?? 'this role'} finishes this card. Once every card in the round has finished, the run follows the first matching rule after the role. If no rule matches, the run ends without opening another role. ${targets.length ? `Possible next roles: ${targets.join(', ')}.` : 'No next role is declared.'} To end the work, use run stop${execution ? ` ${execution.id}` : ' <run>'} --reason TEXT.`
     io.err(sanitizeHuman(message) + '\n')
     if (!await confirmAction(args, io, 'Abandon this card? [y/N] ')) return 4
-    const result = await client.call('team/intent', { room: args.team!, id: Number(args.card), action: 'abandon', reason: args.reason! })
+    const result = await client.call('team/intent', { room: team, id: Number(args.card), action: 'abandon', reason: args.reason! })
     output(io, args, result ?? { role: card.role ?? null, nextRole: null }, () => line(io, [args.card, 'abandoned', 'role', result?.role ?? card.role, 'next role', result?.nextRole ?? '(none)']))
     return 0
   } finally { client.close() }
@@ -1288,8 +1450,11 @@ async function waiting(args: Arguments, io: CommandIo): Promise<number> {
     drain = (async () => { for await (const ignored of client!.notifications()) { void ignored } })()
     await client.synced()
     if (!args.watch) {
-      const items = client.snapshot().waiting ?? []
-      output(io, args, { waiting: items }, () => { for (const item of items) line(io, [item.id, item.kind, item.team, item.card, item.summary]) })
+      const { waiting: items = [], boards } = client.snapshot()
+      output(io, args, { waiting: items }, () => {
+        if (!items.length) line(io, ['Nothing is waiting for you.'])
+        for (const item of items) line(io, [item.id, item.kind, item.team ? shortTeamId(item.team, boards) : null, item.card, item.summary])
+      })
     } else {
       for await (const event of client.events()) {
         if (['hello', 'waiting', 'waiting.cleared', 'gap', 'notice', 'end'].includes(event.type)) { if (args.json) jsonLine(io, event); else eventLine(io, event) }

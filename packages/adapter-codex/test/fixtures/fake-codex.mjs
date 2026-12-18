@@ -1618,7 +1618,7 @@ rl.on('line', (line) => {
   }
 
   if (process.env.FAKE_CODEX_PROCESS_CALLS) {
-    appendFileSync(process.env.FAKE_CODEX_PROCESS_CALLS, `${JSON.stringify({ method, threadId: params?.threadId, generation: process.env.HARNESSDESK_CODEX_GENERATION })}\n`)
+    appendFileSync(process.env.FAKE_CODEX_PROCESS_CALLS, `${JSON.stringify({ method, threadId: params?.threadId, ...(params?.processId ? { processId: params.processId } : {}), generation: process.env.HARNESSDESK_CODEX_GENERATION })}\n`)
   }
 
   switch (method) {
@@ -2838,6 +2838,29 @@ rl.on('line', (line) => {
         setImmediate(() => {
           notify('turn/completed', { threadId: THREAD, turn: { id: TURN, items: [], itemsView: 'summary', status: 'completed', error: null } })
           notify('thread/closed', { threadId: THREAD })
+        })
+        return
+      }
+      // `runheld <command>` is a turn still running a command when Stop comes, the way
+      // Codex 0.16x runs `sleep 60` through its unified exec: an `agent` item in
+      // progress with a process id, listed among the thread's background terminals,
+      // and left running by `turn/interrupt`. `runheld-unnamed` tells no process id
+      // on the item, so only the list says which process it is.
+      const held = /^(runheld|runheld-unnamed)\s+(.+)$/.exec(said)
+      if (held) {
+        send(response)
+        const threadId = THREAD, turnId = TURN, command = held[2]
+        setImmediate(() => {
+          notify('turn/started', { threadId, turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null, startedAt: nowMs() } })
+          backgroundCounter += 1
+          const processId = String(1000 + backgroundCounter)
+          const itemId = `call-run${backgroundCounter}`
+          backgroundTerminals.set(processId, { base: {}, itemId, processId, command, cwd: settingsState.cwd, osPid: 40000 + backgroundCounter, cpuPercent: 0, rssKb: 1024 })
+          notify('item/started', { threadId, turnId, startedAtMs: nowMs(), item: {
+            type: 'commandExecution', id: itemId, command, cwd: settingsState.cwd,
+            processId: held[1] === 'runheld' ? processId : null, source: 'agent', status: 'inProgress',
+            commandActions: [{ type: 'unknown', command }], aggregatedOutput: null, exitCode: null, durationMs: null,
+          } })
         })
         return
       }

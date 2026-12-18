@@ -156,7 +156,7 @@ Start a chat before you choose a project: it gets a folder of its own and waits 
 
 ## The same Run, from your terminal
 
-Script it, or let your agent run it. [Docs →](docs/cli.md)
+Use `harnessdesk --help` to find commands and `harnessdesk run start --help` to see how to start a brief. Use `runs` to find briefs and flows, `waiting` to see what needs you, and `card show` to read a card’s result. [Command-line reference](docs/cli.md)
 
 <p align="center">
   <picture>

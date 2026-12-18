@@ -9,6 +9,7 @@ import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
 
 import {
+  checkoutWait,
   endedOnPersonAnswer,
   flowStepOf,
   currentTurn,
@@ -1753,7 +1754,9 @@ const RoomLiveLine = ({
   readonly suppressWorking?: boolean
 }) => {
   const store = useStore()
-  const runReason = includeRunReason && flowExecution?.reason ? sentence(runReasonWords(flowExecution.reason, flowExecution.document.flow.rules)) : null
+  const runReason = includeRunReason && flowExecution?.reason
+    ? checkoutWait(flowExecution)?.summary ?? sentence(runReasonWords(flowExecution.reason, flowExecution.document.flow.rules))
+    : null
   let reasonOnLiveLine = false
   /*
    * The primary line, exactly as before, wrapped so a pending release's own

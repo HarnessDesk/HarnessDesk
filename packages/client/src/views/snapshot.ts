@@ -16,7 +16,8 @@ export interface ClientSnapshot {
 export interface ClientWaitingItem {
   readonly id: string
   readonly team: string | null
-  readonly kind: 'card' | 'question' | 'approval'
+  readonly kind: 'card' | 'question' | 'approval' | 'run'
+  readonly run?: string
   readonly card?: number
   readonly seat?: string
   readonly summary: string

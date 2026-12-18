@@ -917,6 +917,22 @@ export class SessionIndex {
     return row as unknown as (HostResult<'brief/start'> & { turn: string }) | undefined
   }
 
+  /** Accepted turns only. Read their recorded state without hydrating transcripts. */
+  listBriefs(): readonly (NonNullable<ReturnType<SessionIndex['brief']>> & {
+    cwd: string; project: string; startedAt: number; status: string | null; stopped: 0 | 1 | null
+  })[] {
+    return this.#db.prepare(`SELECT b.run,b.runtime,b.id AS sessionId,b.mode,b.turn,s.cwd,
+      COALESCE(s.repo_root,s.cwd) AS project,
+      COALESCE(json_extract(t.payload,'$.turn.startedAt'),s.created_at) AS startedAt,
+      json_extract(t.payload,'$.turn.status') AS status,
+      (json_extract(t.payload,'$.turn.status')='interrupted' OR
+        (json_extract(t.payload,'$.turn.status')='failed' AND json_extract(t.payload,'$.turn.error.code')='interrupted')) AS stopped
+      FROM brief_runs b JOIN sessions s ON s.runtime=b.runtime AND s.id=b.id
+      LEFT JOIN turns t ON t.runtime=b.runtime AND t.id=b.id AND t.turn_id=b.turn
+      WHERE b.turn IS NOT NULL AND s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL`)
+      .all() as unknown as ReturnType<SessionIndex['listBriefs']>
+  }
+
   readOnly(runtime: string, id: string): boolean {
     return !!this.testCheckout(runtime, id) || this.readOnlyBrief(runtime, id)
   }

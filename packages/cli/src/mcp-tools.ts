@@ -96,11 +96,35 @@ function slotsOf(command: CommandLike): Slot[] {
   return slots
 }
 
+const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string }>> = {
+  'flow start': {
+    description: 'Starts an attended run of a saved flow from the project, user or built-in catalogue. The tool call confirms the start, which can spend agent usage. The run can pause for a person.',
+    returns: 'The new `run` and `team` ids.',
+  },
+  'run stop': { description: 'Stops a flow run with the supplied reason and interrupts its seats without opening the next card.' },
+  'card abandon': { description: 'Abandons a card with the supplied reason. This can open the next role once the round finishes. To stop the whole run, call run_stop.' },
+  'waiting': {
+    description: 'Lists the current person cards, questions, tool approvals and evidence waits. Answer questions and tool approvals in the app.',
+    returns: 'A `waiting` array with stable item ids, a Team id when known, a kind, a summary, and the applicable card, run or seat.',
+  },
+  'run wait': {
+    description: 'Waits for a flow to finish or need a person, up to the requested timeout.',
+    returns: '`run`, `state`, `reason`, `exit` and `ended`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
+  },
+  runs: { description: 'Lists flow runs, newest first. Set all to include ended runs.' },
+  'run show': { description: 'Reads a flow run and its recorded state, rounds and ending.' },
+  'library show': { returns: 'The library entry, usage and definition as JSON. With text set to true, returns the readable definition as plain text.' },
+}
+
 function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
   const described = slot.spelling
     ? command.options.find(option => option.flag === slot.spelling)?.description
     : command.arguments.find(argument => argument.name === slot.key)?.description
-  const description = described === undefined ? {} : { description: described }
+  const words = slot.key === 'card' ? 'The whole-number card id, written as a string of digits (for example, "42"). Keep its Team id for follow-up calls.'
+    : command.name === 'flow start' && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue.'
+    : command.name === 'run stop' && slot.key === 'run' ? 'The flow run id returned by runs or flow_start.'
+    : described
+  const description = words === undefined ? {} : { description: words }
   if (!slot.spelling) {
     // A value given by position must not read as a flag.
     return slot.key === 'card'
@@ -130,7 +154,7 @@ function textOf(key: string, schema: Record<string, unknown>, value: unknown): s
     }
     return String(value)
   }
-  if (typeof value !== 'string') throw new ToolInputError(`${key} is a string`)
+  if (typeof value !== 'string') throw new ToolInputError(key === 'card' ? 'card is a string of digits, for example "42"' : `${key} is a string`)
   const allowed = schema['enum'] as readonly string[] | undefined
   if (allowed && !allowed.includes(value)) throw new ToolInputError(`${key} is one of ${allowed.join(', ')}`)
   return value
@@ -149,14 +173,14 @@ function toolOf(command: CommandLike): McpTool {
   const confirms = command.flags.includes('yes')
   const starts = command.tier === 'run' && command.methods.includes('flow/start-goal')
   const description = [
-    command.description,
-    `Returns: ${command.json}`,
+    MCP_COPY[command.name]?.description ?? command.description,
+    `Returns: ${MCP_COPY[command.name]?.returns ?? command.json}`,
     `Tier: ${command.tier}.${starts ? ' Starting work must be allowed in HarnessDesk Settings › Permissions › MCP clients; refused otherwise.' : ''}`,
   ].join('\n\n')
   const name = command.name.replace(/ /g, '_')
   return {
     name,
-    title: command.usage,
+    title: command.name,
     description,
     tier: command.tier,
     command: command.name,

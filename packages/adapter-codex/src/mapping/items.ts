@@ -479,6 +479,7 @@ export const mapItem = (item: ThreadItem): AgentItem => {
         id,
         type: 'assistantMessage',
         text: agentMessageText(item),
+        ...(item.completedAtMs != null ? { completedAt: item.completedAtMs } : {}),
         // 0.167's `partial_answer` is answer text the turn may not finish:
         // shown as prose, but never marked final, so nothing that wants the
         // turn's terminal answer (a consult, a summary) takes it for one.

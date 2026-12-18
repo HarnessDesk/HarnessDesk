@@ -36,6 +36,8 @@ export const PRIVATE_CLIENT_METHODS = {
 export const CLI_ONLY_METHODS = {
   'brief/start': 'run',
   'brief/read': 'read',
+  'brief/list': 'read',
+  'brief/stop': 'run',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 /** The methods the client door answers, each with the tier it needs. */
@@ -49,6 +51,7 @@ export const CLIENT_METHODS = {
   'goal/list': 'read',
   'goal/read': 'read',
   'team/intent': 'answer',
+  'team/card-result': 'read',
   'flow/catalog': 'read',
   'flow/source': 'read',
   'flow/preview': 'read',

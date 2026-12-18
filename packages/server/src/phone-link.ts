@@ -304,8 +304,11 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       throw new PhoneCallError('badRequest', error instanceof Error ? error.message : String(error))
     }
     try { return phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never)) } catch (error) {
-      log.info('phone request failed', { device: device.id, method, code: wireCodeOf(error) })
-      throw new PhoneCallError(wireCodeOf(error) ?? 'methodFailed', error instanceof Error ? error.message : String(error))
+      // The log names the code the phone is sent: an error with no wire code of its own goes out as `methodFailed`, and
+      // logging the bare read as null said the phone got no code at all.
+      const code = wireCodeOf(error) ?? 'methodFailed'
+      log.info('phone request failed', { device: device.id, method, code })
+      throw new PhoneCallError(code, error instanceof Error ? error.message : String(error))
     }
   }
   const service = await PhoneLinkService.start({
@@ -396,7 +399,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       const key = JSON.stringify([enabled, available, reason ?? null, permissions.screenRecording, permissions.accessibility])
       if (key !== screenKey) { screenKey = key; service.publish('screenState', { v: 1 }) }
     }
-    else if (changesPhoneUsage(notification) || WORKSPACE_METHODS.has(notification.method) || (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) feed.poke()
+    // A runtime's description moving can change whether an agent may start (`agents[].unavailable`): no models, say.
+    else if (changesPhoneUsage(notification) || WORKSPACE_METHODS.has(notification.method) || notification.method === 'runtime/infoChanged' ||
+      (notification.method === 'event' && WORKSPACE_EVENTS.has(notification.params.event.type))) feed.poke()
   })
   const listeners = new Set<() => void>()
   const changed = () => {

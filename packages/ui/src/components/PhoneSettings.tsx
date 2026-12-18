@@ -426,6 +426,12 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     }} />
 }
 
+/**
+ * The match code both screens show while a phone asks to join: the device id's first eight characters, as they are,
+ * in two groups of four parted by a thin space, the way the phone sets them, so the two read the same at a glance.
+ */
+export const phoneMatchCode = (deviceId: string): string => `${deviceId.slice(0, 4)}\u2009${deviceId.slice(4, 8)}`
+
 /** A phone is asking to join. Whatever page is open, the person at the desk is asked once. */
 export const PhoneAsk = () => {
   const { store, state, busy, run, error } = usePhone()
@@ -433,7 +439,7 @@ export const PhoneAsk = () => {
   if (!ask) return null
   return <ConfirmDialog title="Allow this phone?" confirmLabel="Allow" cancelLabel="Not now" busy={busy}
     onConfirm={() => void run(() => store.phone.allow(ask.id))} onCancel={() => void run(() => store.phone.deny(ask.id))}>
-    <Text role="prose">Match on both screens <strong>{ask.deviceId.slice(0, 8)}</strong></Text>
+    <Text role="prose">Match on both screens <strong><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></strong></Text>
     <Text role="prose">{ask.name} showed this desk's pairing code. {PHONE_ALLOW_WORDS}</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { ALERTS_WHILE_CLOSED, alertsWhileClosed, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -14,7 +14,7 @@ afterEach(() => { clean.splice(0).forEach(fn => fn()); document.body.innerHTML =
 const linked: PhoneLinkState = {
   enabled: true, deskName: 'Studio', deskId: 'desk', port: 4455, relay: 'off',
   devices: [{ id: 'd1', name: 'Jane Doe’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: null }],
-  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2', requestedAt: 2 }],
+  pending: [{ id: 'p1', name: 'Jane Doe’s tablet', deviceId: 'd2e4f6a8b0c1', requestedAt: 2 }],
   usedCodes: [],
   replacedCodes: [],
   refusals: [],
@@ -61,7 +61,11 @@ it('asks about a waiting phone once, in the dialog, and answers it', async () =>
   await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
   const dialog = document.querySelector('[role="alertdialog"]')!
   expect(dialog.textContent).toContain('Jane Doe’s tablet showed this desk')
-  expect(dialog.textContent).toContain('Match on both screens d2')
+  const code = dialog.querySelector('code')!
+  expect(code.textContent).toBe(phoneMatchCode(linked.pending[0]!.deviceId))
+  expect(code.textContent).toMatch(/^\S{4}\u2009\S{4}$/)
+  expect(code.textContent!.replace('\u2009', '')).toBe(linked.pending[0]!.deviceId.slice(0, 8))
+  expect(code.getAttribute('data-slot')).toBe('code-text')
   expect(dialog.textContent).toContain(PHONE_ALLOW_WORDS)
   await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
   expect(allow).toHaveBeenCalledWith('p1')

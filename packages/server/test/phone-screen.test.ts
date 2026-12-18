@@ -192,6 +192,19 @@ test('windows and apps leave never-allowed apps out, HarnessDesk included, and l
   assert.deepEqual(listed.windows.map(w => w.id), [11, 12])
   assert.deepEqual(Object.keys(listed.icons ?? {}).sort(), ['com.apple.Safari', 'com.apple.TextEdit'])
   assert.deepEqual((await r.screen.apps({ device: ref() })).apps.map(a => a.bundleId), ['com.apple.Safari', 'com.apple.TextEdit', 'com.example.Idle'])
+  // The Dock place and the last use pass through when the helper gives them, and only when they are sound.
+  const placed = await rig(t, { config: { apps: [
+    { bundleId: 'com.apple.Safari', name: 'Safari', running: true, dock: 1, lastUsed: 1_765_000_000_000.6 },
+    { bundleId: 'com.apple.TextEdit', name: 'TextEdit', running: false, dock: 0 },
+    { bundleId: 'com.example.Odd', name: 'Odd', running: false, dock: -1, lastUsed: 'yesterday' },
+    { bundleId: 'com.example.Later', name: 'Later', running: false, dock: 1.5, lastUsed: 9e15 },
+  ] } })
+  assert.deepEqual((await placed.screen.apps({ device: ref() })).apps, [
+    { bundleId: 'com.apple.Safari', name: 'Safari', running: true, dock: 1, lastUsed: 1_765_000_000_001 },
+    { bundleId: 'com.apple.TextEdit', name: 'TextEdit', running: false, dock: 0 },
+    { bundleId: 'com.example.Odd', name: 'Odd', running: false },
+    { bundleId: 'com.example.Later', name: 'Later', running: false },
+  ])
   const many = await rig(t, { config: { apps: Array.from({ length: 600 }, (_, i) => ({ bundleId: `com.example.App${i}`, name: `App ${i}`, running: i >= 550 })) } })
   const capped = (await many.screen.apps({ device: ref() })).apps
   assert.equal(capped.length, 500)
@@ -777,6 +790,83 @@ test('input where another app is in front is refused as covered, in the host’s
   assert.equal(((await r.helper().request('inspect')).inputs as unknown[]).length, 2)
 })
 
+test('a password manager or security prompt in front refuses the explicit raise and keys as covered, described and never named, and nothing is raised', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  await r.screen.windows({ device: ref() })
+  const viewport = { width: 480, height: 700, pixelScale: 2, textScale: 1 }
+  const covered = (message: string) => (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === message
+  const prompt = 'A password or security prompt is open on this computer. Answer it there first.'
+  const protectedApp = 'Blocked by an app this phone cannot show. Switch apps or move it on the Mac.'
+  await r.helper().request('simulate', { guarded: 'com.apple.SecurityAgent' })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }), covered(prompt))
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] }), covered(prompt))
+  await r.helper().request('simulate', { guarded: 'com.1password.1password' })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }), covered(protectedApp))
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'key', key: 'a', modifiers: [] }] }), covered(protectedApp))
+  // An app the phone has not seen is not named; the contract's own sentence stands.
+  await r.helper().request('simulate', { guarded: 'com.example.Unlisted' })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }), covered('Something else is in front of that on this computer.'))
+  assert.deepEqual((await r.helper().request('inspect')).inputs, [])
+  // Gone again, the raise and the keys go through, and the session never ended.
+  await r.helper().request('simulate', { guarded: null })
+  assert.equal((await r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true })).fitted, true)
+  await r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] })
+  assert.equal(r.link.ended().length, 0)
+})
+
+test('a window that would not come in front is cannotRaise, naming both apps, and the session goes on', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  await r.screen.windows({ device: ref() })
+  const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.86, 0.1)] }),
+    (error: Error & { wireCode?: string }) => error.wireCode === 'cannotRaise' && error.message === 'TextEdit would not come in front of Safari on this computer. Switch to it there.')
+  assert.equal(r.link.ended().length, 0)
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.5)] })
+})
+
+test('viewport with raise brings the window in front first, and one that stays behind is cannotRaise naming what is in front', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  await r.screen.windows({ device: ref() })
+  const viewport = { width: 480, height: 700, pixelScale: 2, textScale: 1 }
+  const raised = await r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true })
+  assert.equal(raised.fitted, true)
+  await r.helper().request('simulate', { keepsFront: 'com.apple.Safari' })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }),
+    (error: Error & { wireCode?: string }) => error.wireCode === 'cannotRaise' && error.message === 'TextEdit would not come in front of Safari on this computer. Switch to it there.')
+  await r.helper().request('simulate', { keepsFront: 'com.example.Unlisted' })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport, raise: true }),
+    (error: Error & { wireCode?: string }) => error.wireCode === 'cannotRaise' && error.message === 'TextEdit would not come to the front on this computer. Switch to it there.')
+  // Without raise, nothing is asked of the front, and the session goes on.
+  assert.equal((await r.screen.viewport({ device: ref(), stream: started.stream, viewport })).fitted, true)
+  assert.equal(r.link.ended().length, 0)
+})
+
+test('a fit short of the pane says why; a zoomed region is passed on and answered with the part the video is of', async t => {
+  const r = await rig(t, { config: { frameMs: 1000, minimumSize: { width: 480, height: 658 } } })
+  const started = await r.start()
+  assert.deepEqual([started.fitted, started.fitReason, started.size], [false, 'minimumSize', { width: 480, height: 700 }])
+  const whole = await r.screen.viewport({ device: ref(), stream: started.stream, viewport })
+  assert.deepEqual(whole, { size: { width: 480, height: 700 }, pixels: { width: 960, height: 1400 }, fitted: false, fitReason: 'minimumSize' })
+  const zoomed = await r.screen.viewport({ device: ref(), stream: started.stream, viewport, region: { x: 0.25, y: 0.5, width: 0.3, height: 0.3 } })
+  assert.deepEqual(zoomed, { size: { width: 480, height: 700 }, pixels: { width: 288, height: 420 }, fitted: false, fitReason: 'minimumSize', region: { x: 0.25, y: 0.5, width: 0.3, height: 0.3 } })
+  const roomy = await rig(t, { config: { frameMs: 1000 } })
+  const fits = await roomy.start()
+  assert.deepEqual([fits.fitted, fits.fitReason], [true, undefined])
+})
+
+test('a renamed window is told to the phone as a title, once per change, and the desk’s session line follows', async t => {
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  await r.helper().request('simulate', { title: 'Picnic Shopping List' })
+  await until(() => r.link.events.some(event => event.kind === 'title'), 3000, 'the title')
+  assert.deepEqual(r.link.events.filter(event => event.kind === 'title'),
+    [{ kind: 'title', device: PHONE, stream: started.stream, window: started.window.id, title: 'Picnic Shopping List' }])
+  assert.equal((await r.screen.state()).session?.title, 'Picnic Shopping List')
+})
+
 test('what has the keyboard is told to the phone as a flag and a place, and nothing else of it', async t => {
   const r = await rig(t, { config: { frameMs: 1000 } })
   const started = await r.start()
@@ -849,7 +939,7 @@ test('viewport refits the window; a stale or foreign stream is noStream', async 
   const r = await rig(t, { config: { frameMs: 1000 } })
   const started = await r.start()
   const refit = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 600, height: 800, pixelScale: 2, textScale: 2 } })
-  assert.deepEqual(refit, { size: { width: 300, height: 400 }, pixels: { width: 600, height: 800 } })
+  assert.deepEqual(refit, { size: { width: 300, height: 400 }, pixels: { width: 600, height: 800 }, fitted: true })
   await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream + 1, viewport }), code('noStream'))
   r.link.phones.set(OTHER, { id: OTHER, name: 'Jane’s iPad', tiers: ['read', 'screen'] })
   await assert.rejects(r.screen.stop({ device: ref(OTHER), stream: started.stream }), code('noStream'))
@@ -927,25 +1017,67 @@ test('the real helper, synthetic desk: a lock ends the session at the desk and r
   assert.equal((await r.screen.state()).reason, undefined)
 })
 
-test('the real helper, synthetic desk: a covered point is refused, and a text field taking the keyboard is told with its place', { skip: skipReal, timeout: 60_000 }, async t => {
+test('the real helper, synthetic desk: another app over a point is raised over once, a raise refused is cannotRaise, a security prompt in front is never raised over, and a text field taking the keyboard is told with its place', { skip: skipReal, timeout: 60_000 }, async t => {
   const r = await rig(t, { streams: synthetic() })
   r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
   const started = await r.start({ window: 1 })
   const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  const hover = (x: number, y: number) => ({ k: 'pointer' as const, phase: 'move' as const, x, y, button: 'left' as const })
   const focus = () => r.link.events.filter((event): event is Extract<ScreenEvent, { kind: 'focus' }> => event.kind === 'focus')
-  // The synthetic desk's top right corner is another app's window.
-  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.9, 0.15)] }), code('covered'))
+  // The synthetic desk's top right corner is another app's window. The start raised the pattern over it; ⌘K puts it
+  // back in front. A hover never raises, a tap brings the pattern over it again.
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('k')] })
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [hover(0.9, 0.15)] }), code('covered'))
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.9, 0.15)] })
+  await r.screen.input({ device: ref(), stream: started.stream, events: [hover(0.9, 0.15)] })
+  // The phone's explicit raise brings it back over the other app (⌘K put that one in front again).
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('k')] })
+  await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 390, height: 700, pixelScale: 3, textScale: 1 }, raise: true })
+  await r.screen.input({ device: ref(), stream: started.stream, events: [hover(0.9, 0.15)] })
+  // The other app back in front, and keeping it: the explicit raise and the tap are refused as cannotRaise, in the host's words.
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('k'), key('j')] })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 390, height: 700, pixelScale: 3, textScale: 1 }, raise: true }), code('cannotRaise'))
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.9, 0.15)] }),
+    (error: Error & { wireCode?: string }) => error.wireCode === 'cannotRaise' && error.message === 'Test Pattern would not come to the front on this computer. Switch to it there.')
   assert.equal(r.link.ended().length, 0)
   // A press held when a later point is refused is let go, and the session takes input again.
   await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [
     { k: 'pointer', phase: 'down', x: 0.5, y: 0.5, button: 'left' }, { k: 'pointer', phase: 'up', x: 0.5, y: 0.5, button: 'left' }, tap(0.95, 0.12),
-  ] }), code('covered'))
+  ] }), code('cannotRaise'))
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('j')] })
+  // A security prompt in front (⌘P), over nothing of the pattern's: the explicit raise, a tap and a key are refused
+  // as covered in the host's words, and nothing is raised over it; gone again (⌘P), all of them go through.
+  const prompt = (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'A password or security prompt is open on this computer. Answer it there first.'
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('p')] })
+  await assert.rejects(r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 390, height: 700, pixelScale: 3, textScale: 1 }, raise: true }), prompt)
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.3, 0.4)] }), prompt)
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [{ k: 'text', text: 'x' }] }), prompt)
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('p')] })
+  await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { width: 390, height: 700, pixelScale: 3, textScale: 1 }, raise: true })
   await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.83)] })
   await until(() => focus().length === 1, 10_000, 'the text field taking the keyboard')
   assert.deepEqual(focus()[0], { kind: 'focus', device: PHONE, stream: started.stream, text: true, secure: false, rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.07 } })
   await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.3, 0.4)] })
   await until(() => focus().length === 2, 10_000, 'the text field giving the keyboard up')
   assert.deepEqual(focus()[1], { kind: 'focus', device: PHONE, stream: started.stream, text: false })
+  await r.screen.stop({ device: ref(), stream: started.stream })
+})
+
+test('the real helper, synthetic desk: a press that would bring the app forward on its own, after the call has raised, is refused where a security prompt has come up since', { skip: skipReal, timeout: 60_000 }, async t => {
+  const r = await rig(t, { streams: synthetic() })
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  const started = await r.start({ window: 1 })
+  const tap = (x: number, y: number) => ({ k: 'click' as const, x, y, button: 'left' as const, count: 1 as const })
+  const prompt = (error: Error & { wireCode?: string }) => error.wireCode === 'covered' && error.message === 'A password or security prompt is open on this computer. Answer it there first.'
+  // The other app in front (⌘K). One call: a tap over it raises the pattern (the one raise of the call), a security
+  // prompt comes up (⌘P), and the next tap, on the pattern, would bring it forward all the same, over the prompt:
+  // it is refused as covered, in the host's words.
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('k')] })
+  await assert.rejects(r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.9, 0.15), key('p'), tap(0.3, 0.4)] }), prompt)
+  assert.equal(r.link.ended().length, 0, 'the session goes on')
+  // The prompt answered (⌘P) and the other app in front again (⌘K): the same taps go through whole.
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('p'), key('k')] })
+  await r.screen.input({ device: ref(), stream: started.stream, events: [tap(0.9, 0.15), tap(0.3, 0.4)] })
   await r.screen.stop({ device: ref(), stream: started.stream })
 })
 
@@ -966,6 +1098,43 @@ test('the real helper, synthetic desk: only the indicator the host names is look
   await assert.rejects(bare.screen.input({ device: ref(), stream: started.stream, events: [tap(0.1, 0.35)] }), code('covered'))
   await bare.screen.input({ device: ref(), stream: started.stream, events: [tap(0.5, 0.5)] })
   await bare.screen.stop({ device: ref(), stream: started.stream })
+})
+
+test('the real helper, synthetic desk: a fit short of the pane says minimumSize, a zoomed region is captured at the display’s pixels, and a rename is told', { skip: skipReal, timeout: 60_000 }, async t => {
+  const r = await rig(t, { streams: synthetic() })
+  r.link.ack = (stream, seq) => r.screen.stats({ device: ref(), stream, seq })
+  const small = { width: 200, height: 150, pixelScale: 3, textScale: 1 }
+  const started = await r.start({ window: 1, viewport: small })
+  // The synthetic window goes no smaller than 320 × 240.
+  assert.deepEqual([started.fitted, started.fitReason, started.size], [false, 'minimumSize', { width: 320, height: 240 }])
+  assert.deepEqual(started.pixels, { width: 600, height: 450 }, 'the whole window, no more than the pane’s pixels')
+  const zoomed = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: small, region: { x: 0.25, y: 0.25, width: 0.3, height: 0.3 } })
+  assert.deepEqual(zoomed.region, { x: 0.25, y: 0.25, width: 0.3, height: 0.3 }, 'a share of the window, as asked')
+  assert.deepEqual(zoomed.pixels, { width: 192, height: 144 }, 'the region (96 × 72 points) at the display’s own pixels (2×)')
+  assert.equal(zoomed.fitReason, 'minimumSize')
+  const before = r.link.media.length
+  await until(() => r.link.media.length > before + 3, 10_000, 'frames of the region')
+  const whole = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: small })
+  assert.equal(whole.region, undefined)
+  assert.deepEqual(whole.pixels, { width: 600, height: 450 })
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('t')] })
+  await until(() => r.link.events.some(event => event.kind === 'title'), 10_000, 'the title')
+  assert.deepEqual(r.link.events.find(event => event.kind === 'title'), { kind: 'title', device: PHONE, stream: started.stream, window: 1, title: 'Renamed 1' })
+  // A minimum wider than an upright pane: the window takes the pane's shape at that width, not a strip.
+  const narrow = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...small, width: 150, height: 300 } })
+  assert.deepEqual([narrow.fitted, narrow.fitReason, narrow.size], [false, 'minimumSize', { width: 320, height: 640 }])
+  await r.screen.viewport({ device: ref(), stream: started.stream, viewport: small })
+  // A window that cannot be resized (⌘F) is fitted when it has the pane's shape, and says fixedSize when it has not.
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('f')] })
+  const shaped = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...small, width: 400, height: 300 } })
+  assert.deepEqual([shaped.fitted, shaped.fitReason, shaped.size], [true, undefined, { width: 320, height: 240 }])
+  const upright = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...small, width: 300, height: 500 } })
+  assert.deepEqual([upright.fitted, upright.fitReason, upright.size], [false, 'fixedSize', { width: 320, height: 240 }])
+  await r.screen.input({ device: ref(), stream: started.stream, events: [key('f')] })
+  // Resizable again, a tall pane the window can take: fitted to it.
+  const tall = await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...small, width: 330, height: 500 } })
+  assert.deepEqual([tall.fitted, tall.size], [true, { width: 330, height: 500 }])
+  await r.screen.stop({ device: ref(), stream: started.stream })
 })
 
 test('the real helper, synthetic desk: a window whose record cannot be saved is streamed where it is', { skip: skipReal, timeout: 60_000 }, async t => {

@@ -395,7 +395,7 @@ test('a refused replacement retains notices raised during and after its baseline
   release()
   const refused = await replacement
   assert.equal(refused.ok, false)
-  assert.equal(refused.error.code, 'methodFailed')
+  assert.equal(refused.error.code, 'runMissing')
   assert.equal(refused.error.message, 'There is no flow run missing.')
   await h.host.teamPlane.notify({ where: 'inbox', title: 'After refused replacement' }, { runtime: h.runtime.info.id, sessionId: session.id })
   // This reply follows all notifications already enqueued on the connection.
@@ -428,7 +428,7 @@ test('a refused replacement retains a shown approval resolution and the waiting 
   release()
   const refused = await replacement
   assert.equal(refused.ok, false)
-  assert.equal(refused.error.code, 'methodFailed')
+  assert.equal(refused.error.code, 'runMissing')
   assert.equal(refused.error.message, 'There is no flow run missing.')
   const following = live.askApproval(approvalId('after-refusal'))
   await peer.call('goal/list', {})

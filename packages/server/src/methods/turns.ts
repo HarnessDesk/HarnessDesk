@@ -1,7 +1,7 @@
 import type { DispatchAdmission } from '../dispatch-admission.js'
 import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId as makeSessionId } from '@harnessdesk/protocol'
 
-import type { AgentSession, HostParams, HostResult } from '@harnessdesk/protocol'
+import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
 import type { HostContext, MethodsUnder } from './context.js'
 
 /**
@@ -75,9 +75,14 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
  * A stop from the window is the person's; the Lead stops through lead/chat/stop and never reaches this. The record is
  * taken right before the interrupt, never waited on, and taken back if the interrupt fails.
  */
-async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>): Promise<void> {
+export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>, expected?: TurnId): Promise<void> {
+  const record = expected === undefined ? undefined : ctx.registry.get(params.runtime, params.sessionId)
+  if (expected !== undefined && (!record?.live || !record.running.has(expected))) return
+  if (record && record.running.size !== 1) {
+    throw Object.assign(new Error('More than one turn is active in this conversation. Open it in the app to stop it.'), { wireCode: 'refused' })
+  }
   ctx.computerStop?.(params.runtime, params.sessionId)
-  const live = await ctx.sessions.live(params)
+  const live = record?.live ?? await ctx.sessions.live(params)
   let undo: unknown
   try { undo = ctx.personStopping(`${params.runtime}:${params.sessionId}`) } catch { /* A stop is never held up by the ledger. */ }
   // Pressing Stop withdraws open browser questions and a hand-off at once; what the turn was allowed lapses when it ends.

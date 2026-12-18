@@ -320,6 +320,18 @@ it('names no guessed default while a new conversation waits for its agent, and o
   expect(after.textContent).toContain('Small model')
 })
 
+// iOS hands-on 12-17: an agent whose account had no usable model showed a bare "Model" with nothing to say why.
+it('says plainly that the agent has no models when it refused to open a conversation for want of one', async () => {
+  const said = 'Agent One has no models available. Check its sign-in or plan, then try again.'
+  // Even with an empty option list answered, the control says why rather than offer nothing.
+  draw(false, { health: { state: 'ready' }, runtimes: [{ ...agent, modelsUnavailable: said }], draftOptions: [] } as Partial<AppSnapshot>)
+  const model = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(model.textContent).toContain('No models')
+  expect(model.title).toBe(`Model and reasoning — ${said}`)
+  await act(async () => { model.click() })
+  expect(document.body.textContent).toContain(said)
+})
+
 // Blind test round 18: reading a folder's list can take seconds, so the catalogue the desk holds is
 // offered meanwhile; a pick goes through the draft setter and names itself, with no default marked.
 it('offers the known models while the folder’s list is read, and a pick does not wait for it', async () => {

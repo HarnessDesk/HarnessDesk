@@ -1037,6 +1037,18 @@ export interface BriefRun {
   readonly mode: BriefMode
   readonly commit?: string
 }
+export interface BriefRunSummary {
+  readonly kind: 'brief'
+  readonly id: string
+  readonly team: null
+  readonly flow: 'brief'
+  readonly state: 'running' | 'settled' | 'stopped' | 'failed'
+  readonly round: null
+  readonly role: null
+  readonly reason: null
+  readonly startedAt: number
+}
+
 export interface BriefResult extends BriefRun {
   readonly findings: readonly import('./findings.js').PlayFinding[]
   /** Null only for an observation of a turn still in progress. */
@@ -1054,6 +1066,8 @@ export interface HostMethods {
       readonly commit?: string; readonly title?: string; readonly continue?: string }
     result: BriefRun
   }
+  'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
+  'brief/stop': { params: { readonly run: string }; result: BriefResult }
   'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -1209,7 +1223,7 @@ export interface HostMethods {
       readonly desk: { readonly home: string; readonly pid: number; readonly startedAt: number }
       readonly tiers: readonly ClientTier[]
       readonly methods: readonly string[]
-      readonly runtimes: readonly { readonly id: RuntimeId; readonly name: string; readonly health: RuntimeHealth; readonly metered: boolean }[]
+      readonly runtimes: readonly { readonly id: RuntimeId; readonly name: string; readonly health: RuntimeHealth; readonly metered: boolean; readonly models?: readonly ModelInfo[] }[]
     }
   }
   'client/subscribe': {
@@ -2560,6 +2574,7 @@ export interface HostMethods {
    * reader to the channel to find out. It is optional in the type only because
    * the wire cannot make a caller mean it.
    */
+  'team/card-result': { params: { readonly room: string; readonly id: number }; result: string | null }
   'team/intent': {
     params: {
       readonly room: string
@@ -3546,7 +3561,7 @@ export interface HostMethods {
   'screen/apps': { params: import('./screen.js').ScreenAppsParams; result: { readonly apps: readonly import('./screen.js').ScreenApp[] } }
   'screen/icons': { params: import('./screen.js').ScreenIconsParams; result: import('./screen.js').ScreenIcons }
   'screen/start': { params: import('./screen.js').ScreenStartParams; result: import('./screen.js').ScreenStarted }
-  'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: { readonly size: import('./screen.js').ScreenSize; readonly pixels: import('./screen.js').ScreenSize } }
+  'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: import('./screen.js').ScreenViewportResult }
   'screen/input': { params: import('./screen.js').ScreenInputParams; result: Record<string, never> }
   'screen/keyframe': { params: import('./screen.js').ScreenKeyframeParams; result: Record<string, never> }
   'screen/stats': { params: import('./screen.js').ScreenStatsParams; result: Record<string, never> }

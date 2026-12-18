@@ -46,19 +46,28 @@ test('preview prints attachment counts and indented refusal reasons with sanitiz
   assert.match(chunks.join(''), /skills runtime defaults  servers 0 load · 1 will not load/)
 })
 
-test('root help prints usage without reaching a desk, while mixed help remains invalid', async () => {
+test('root and command help come from the command reference without reaching a desk', async () => {
   const out: string[] = [], err: string[] = []
   const io: CommandIo = { out: text => out.push(text), err: text => err.push(text), interactive: false }
   assert.equal(await runCommand(['--help'], io), 0)
-  assert.equal(out.join(''), 'harnessdesk <desks|status|teams|runs|watch|open|flows|flow preview|flow start|session show|run start|run show|run stop|run wait|library list|library show|card show|card handoff|card answer|card abandon|waiting> [--home DIR] [--json] [--trace-wire]\n')
-  assert.deepEqual(err, [])
-  for (const args of [['--help', '--json'], ['status', '--help'], ['--bogus'], ['-h']]) {
+  assert.match(out.join(''), /mcp\s+Serve/)
+  assert.match(out.join(''), /status\s+Shows/)
+  for (const name of [...COMMANDS.map(command => command.name), 'mcp']) {
     out.length = 0
-    err.length = 0
-    assert.equal(await runCommand(args, io), 2, args.join(' '))
-    assert.deepEqual(out, [])
-    assert.match(err.join(''), /Unknown flag/)
+    assert.equal(await runCommand([...name.split(' '), '--help'], io), 0, name)
+    assert.ok(out.join('').includes('harnessdesk ' + name))
+    assert.match(out.join(''), /Exit codes/)
   }
+  assert.deepEqual(err, [])
+})
+
+test('usage errors name nearby spellings and distinguish invalid flag values', () => {
+  assert.deepEqual(parseArgs(['status', '--team=git', '--json']), { command: 'status', team: 'git', json: true })
+  assert.throws(() => parseArgs(['statsu']), /statsu.*status/)
+  assert.throws(() => parseArgs(['run', 'strat']), /run strat.*run start/)
+  assert.throws(() => parseArgs(['status', '--josn']), /--josn.*--json/)
+  assert.throws(() => parseArgs(['status', '--brief-file', 'demo']), /--brief-file is not available/)
+  assert.throws(() => parseArgs(['watch', '--run', 'demo', '--until', 'stopped']), /--until.*settled.*stopped/)
 })
 
 test('root help reports an output failure through the normal error boundary', async () => {
@@ -251,15 +260,15 @@ test('a usage message is the command line\'s own two lines, and text inside its 
   const lines = errorText(error).split('\n')
   assert.equal(lines.length, 2, 'the reason is one line, whatever it was made of')
   assert.equal(lines[0], 'Usage: Unknown flag --bogusUsage: forged')
-  assert.match(lines[1]!, /^harnessdesk <desks\|status\|.*\|waiting> \[--home DIR\] \[--json\] \[--trace-wire\]$/)
+  assert.equal(lines[1], 'harnessdesk <command> [options]')
 
   // And it is what the command prints.
   const written: string[] = []
   t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => { written.push(String(chunk)); return true })
   assert.equal(await main([]), 2)
   const printed = written.join('').split('\n')
-  assert.match(printed[0]!, /^Usage: Choose a command: desks, status, /)
-  assert.match(printed[1]!, /^harnessdesk <desks\|status\|/)
+  assert.match(printed[0]!, /^Usage: Choose a command\./)
+  assert.equal(printed[1], 'harnessdesk <command> [options]')
   assert.equal(printed[2], '', 'it ends with the newline and nothing after it')
 })
 

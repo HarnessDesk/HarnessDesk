@@ -111,3 +111,13 @@ test('standard input is the MCP channel, so `-` for a file is a usage error from
   assert.equal(await runCommand(['card', 'answer', 't', '1', 'approved', '--context-file', '-', '--json'], io), 2)
   assert.equal(err.filter(text => text.includes('stdin is the MCP channel; give a file path')).length, 2)
 })
+
+test('tool discovery explains the callable MCP arguments and result', () => {
+  const tool = (name: string) => tools.find(one => one.name === name)!
+  for (const name of ['flow_start', 'run_stop', 'card_abandon', 'waiting']) {
+    assert.doesNotMatch(tool(name).description, /--yes|--watch|\[y\/N\]/)
+  }
+  assert.match(String(tool('flow_start').inputSchema.properties['flow']!['description']), /saved flow/i)
+  assert.match(tool('run_wait').description, /exit.*ended/)
+  assert.match(String(tool('card_show').inputSchema.properties['card']!['description']), /string/i)
+})

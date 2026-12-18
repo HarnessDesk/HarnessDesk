@@ -209,6 +209,7 @@ import {
   type TriggerSource,
   type WritableAuthoringTarget,
   isNoticeTurn,
+  NO_MODELS_AVAILABLE,
 } from '@harnessdesk/protocol'
 
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
@@ -2979,6 +2980,9 @@ export class AppStore {
   #tellDraftOptionsFailure(runtime: RuntimeId, error: unknown, from: 'draft' | 'live'): void {
     const failure = describe(error)
     if (STOPPED_UNDER_IT.test(failure)) return
+    // An agent with no model to start on says so on the draft itself, in its runtime's own sentence
+    // (`RuntimeInfo.modelsUnavailable`); a toast would only say it twice.
+    if (from === 'draft' && (error as { code?: unknown } | null)?.code === NO_MODELS_AVAILABLE) return
     // The draft's own read speaks only for the agent chosen, and once per failure (#2332); a live
     // option change re-reads for the conversation that changed, and says every refusal it meets.
     if (from === 'draft') {

@@ -500,12 +500,20 @@ test('the phone says what today’s spend counts: every agent on this Mac, and w
     const listed = (await f.workspace.workUsage())!
     assert.match(listed.spentTodaySaid ?? '', /every agent ran on this Mac today, in HarnessDesk or not/)
     assert.match(listed.spentTodaySaid ?? '', /public API rates\. An estimate, not a bill\./)
+    // iOS hands-on 12-17: "Spend · last 7 days" on a subscription read as money paid; the week says it is a price.
+    assert.equal(listed.week.spentBasis, 'listPrice')
+    assert.match(listed.week.spentSaid ?? '', /^Everything every agent ran on this Mac in the last 7 days, in HarnessDesk or not, priced at public API rates\. An estimate, not a bill: a subscription is billed its plan's fee\.$/)
     const g = await fixture()
     try {
       // The week mixes list prices in; today alone is what the agents recorded.
       g.ledger = query => ({ ...ledgerOf([], 3), provenance: query.days === 1 ? 'vendorMetered' : 'mixed' }) as LedgerReport
       const metered = (await g.workspace.workUsage())!
       assert.match(metered.spentTodaySaid ?? '', /at the cost each agent recorded\.$/)
+      // The ranges say their own pricing: mixed here, so not all of it is a bill.
+      assert.equal(metered.week.spentBasis, 'mixed')
+      assert.match(metered.week.spentSaid ?? '', /in the last 7 days, .*Not all of it is a bill\.$/)
+      assert.equal(metered.month.spentBasis, 'mixed')
+      assert.match(metered.month.spentSaid ?? '', /in the last 30 days/)
     } finally { await g.done() }
   } finally { await f.done() }
 })

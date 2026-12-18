@@ -1,4 +1,4 @@
-import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, todaySpendSaid } from '@harnessdesk/protocol'
+import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
   sessionIndexCursorOf, sessionLabel,
@@ -725,6 +725,9 @@ export class PhoneWorkspace {
         finished: this.#finishedSince(daysAgo(midnight, span - 1), live, teams),
         // The desk keeps neither how often it needed the person nor rule breaks per range, so both are left out.
         spent: micros(spent),
+        // Said with the figure: "Spend · last 7 days" read as money paid on a subscription (iOS hands-on 12-17).
+        ...(runtimes.provenance !== 'unknown' ? { spentBasis: runtimes.provenance } : {}),
+        spentSaid: periodSpendSaid(runtimes.provenance, span),
         ...(previous !== null && previous > 0 ? { change: Math.round((spent - previous) / previous * 1000) / 1000 } : {}),
         slices,
         byProject: projectShares(projects).map(share => ({ name: share.project, cost: micros(share.spent) })),

@@ -5858,6 +5858,14 @@ export class Host {
       board: { id: document.goal.id }, members: goalMembers(document, seats) }))
   }
 
+  /** A greeting reads the adapter's catalogue without opening an ACP probe conversation. */
+  async clientRuntimeModels(runtime: RuntimeId): Promise<HostResult<'runtime/models'>> {
+    const agent = this.#runtimes.get(runtime)
+    const observed = this.#runtimeCache.get(String(runtime)).models
+    if (!agent || agent.health().state !== 'ready' || agent.knownModels) return observed ?? []
+    return this.call('runtime/models', { runtime }).catch(() => observed ?? [])
+  }
+
   /** Answers are a live per-desk choice, never a connection's cached grant.
    * Only the boolean true, or the explicit scripted-desk switch, enables it.
    * Like run, a tier constrains verbs; socket ownership authenticates the user. */
@@ -5870,7 +5878,7 @@ export class Host {
    * action tier is checked again here; wire params cannot spoof provenance. */
   async clientIntent(params: HostParams<'team/intent'>, client: string, surface?: 'mcp'): Promise<HostResult<'team/intent'>> {
     if (params.action !== 'done' && params.action !== 'abandon') throw Object.assign(new Error('This action is not on the client surface.'), { wireCode: 'notOnClientSurface' })
-    if (params.action === 'done' && !this.clientTiers().includes('answer')) throw Object.assign(new Error('This desk has not granted client answers.'), { wireCode: 'tierNotGranted' })
+    if (params.action === 'done' && !this.clientTiers().includes('answer')) throw Object.assign(new Error('Enable Let command-line clients answer for me in Settings › Permissions.'), { wireCode: 'tierNotGranted' })
     const before = this.#flows.executionsFor(params.room).find(run => run.rounds.some(round => round.cards.includes(params.id)))
     const round = before?.rounds.find(round => round.cards.includes(params.id))
     let routed!: () => void
@@ -17428,10 +17436,12 @@ export class Host {
       if (requiresLogin || (this.#signInRequired.get(id) !== false && this.#usageService.cached(id)?.error?.needsSignIn)) return 'Sign in on the computer.'
       const health = this.#runtimes.get(id)?.health()
       if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
-      return undefined
+      return modelsUnavailable(id)
     }
+    const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
     return this.#phoneWork ??= new PhoneWork({
       agentProblem,
+      modelsUnavailable,
       checkAccount: async runtime => {
         const target = this.#runtimes.get(runtime)
         if (!target?.info.capabilities.account || !target.getAccountForPolling) return

@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import {
-  editedPathOf, effectiveItemStatus, findOption, terminalText, toolCallVerb, turnWasStopped, type AgentSession, type BriefMode, type BriefResult, type BriefRun,
+  editedPathOf, effectiveItemStatus, findOption, terminalText, toolCallVerb, turnWasStopped, turnId, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
-import { openedOtherwise, runningOf } from '../agent-seating.js'
+import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
 import { setAndReadBack } from '../ceilings/hold.js'
+import { sameCanonicalPath } from '../path-identity.js'
 import { assertAbsoluteCwd } from '../workspace.js'
 import { phoneSessionValues } from '../phone-work.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { runtimeMethods } from './runtimes.js'
 import { createConversation, sessionMethods } from './sessions.js'
-import { sendTurn } from './turns.js'
+import { sendTurn, stopAsPerson } from './turns.js'
 
 function refused(message: string): never {
   throw Object.assign(new Error(message), { wireCode: 'refused' })
@@ -24,7 +25,9 @@ function controls(info: RuntimeInfo, mode: BriefMode) {
 
 function lookup(ctx: HostContext, run: string, continuing = false) {
   const found = ctx.briefs.brief(run)
-  if (!found || !ctx.briefs.isOwn(found.runtime, found.sessionId, !continuing)) refused('Choose a run started with run start on this desk.')
+  if (!found || !ctx.briefs.isOwn(found.runtime, found.sessionId, !continuing)) {
+    throw Object.assign(new Error('There is no such brief run on this desk.'), { wireCode: 'runMissing' })
+  }
   const test = ctx.sessionWorktrees.test(found.runtime, found.sessionId)
   return { ...found, ...(test ? { commit: test.hash } : {}) }
 }
@@ -63,6 +66,12 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>): Promi
     if (!params.cwd) refused('Choose a folder for the brief.')
     const { path: cwd } = await ctx.workspaces.open(params.cwd)
     const seat = params.seat
+    if (seat?.model) {
+      const models = await agent.listModels().catch(() => [])
+      if (models.length && !models.some(model => model.id === seat.model)) {
+        refused(`${agent.info.presentation.name} does not offer ${seat.model}.${availableModels(models.map(model => model.id))}`)
+      }
+    }
     const defaults = await phoneSessionValues(runtime, cwd, preferences,
       async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), seat?.model ? { model: seat.model } : {}, true)
     const model = typeof defaults['model'] === 'string' ? defaults['model'] : undefined
@@ -163,6 +172,24 @@ export const briefMethods = {
   'brief/start': async (ctx, params) => {
     try { return await start(ctx, params) }
     catch (error) { return refused(error instanceof Error ? error.message : String(error)) }
+  },
+  'brief/list': (ctx, params) => ctx.briefs.listBriefs().flatMap((row): BriefRunSummary[] => {
+    if (params.project && !sameCanonicalPath(params.project, row.cwd) && !sameCanonicalPath(params.project, row.project)) return []
+    const record = ctx.registry.get(row.runtime, row.sessionId)
+    const turn = record?.session.turns.find(one => one.id === row.turn)
+    const status = turn?.status ?? row.status
+    const stopped = turn ? turnWasStopped(turn) : row.stopped
+    const state = stopped ? 'stopped' : status === 'completed' ? 'settled' : status === 'failed' ? 'failed'
+      : record?.live && record.running.has(turnId(row.turn)) ? 'running' : 'stopped'
+    return params.active && state !== 'running' ? [] : [{
+      kind: 'brief', id: row.run, team: null, flow: 'brief', state,
+      round: null, role: null, reason: null, startedAt: turn?.startedAt ?? row.startedAt,
+    }]
+  }),
+  'brief/stop': async (ctx, params) => {
+    const { runtime, sessionId, turn } = lookup(ctx, params.run)
+    await stopAsPerson(ctx, { runtime, sessionId }, turnId(turn))
+    return read(ctx, { run: params.run })
   },
   'brief/read': read,
 } satisfies MethodsUnder<'brief/'>

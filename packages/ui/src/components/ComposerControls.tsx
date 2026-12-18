@@ -882,6 +882,11 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const { ask, dialog } = useOptionConfirm()
   const runtime = useRuntime()?.id
   const agentName = useRuntime()?.presentation.name
+  // The agent refused to open a conversation for want of a model: the picker
+  // says so in the runtime's own sentence rather than wait on a list that is
+  // not coming. A session already open keeps its own control.
+  const modelsUnavailable = useRuntime()?.modelsUnavailable
+  const noModels = session ? undefined : modelsUnavailable
   const slots = optionsBySlot(all)
   const stale = useStaleDefaults('model')
   // A model picked from the catalogue while this folder's list is still being read (below). It belongs to the
@@ -934,7 +939,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // can differ, so the chip read "Sonnet 5.5" and then, on its own, "Opus
   // 5.5" (blind test round 17). The same tree as the loaded control below,
   // so a menu opened while waiting stays open when the list arrives.
-  if (waitingOpen || (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable')) {
+  if (waitingOpen || (!model && !session && (noModels || (!all && stale.length === 0 && snapshot.health?.state !== 'unavailable')))) {
     const saved = Object.values(snapshot.draftValues ?? {})
     const catalogue = snapshot.models ?? []
     const earlyLabels = compactModelLabels(catalogue.map(one => one.displayName))
@@ -968,7 +973,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
         onSelect={() => { setEarlyPick({ where, id: one.value }); void store.setOption('model', one.value) }}
       />
     )
-    const waitingFor = !snapshot.health || snapshot.health.state === 'starting'
+    const waitingFor = noModels ? noModels : !snapshot.health || snapshot.health.state === 'starting'
       ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
       : `Reading the models ${agentName ?? 'the runtime'} offers…`
     return (
@@ -984,7 +989,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
             label={
               <>
                 {!folded && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                <Text role="row" truncate data-composer-compressed-model={compressModel || undefined}><bdi>{known?.name ?? 'Model'}</bdi></Text>
+                <Text role="row" truncate data-composer-compressed-model={compressModel || undefined}><bdi>{known?.name ?? (noModels ? 'No models' : 'Model')}</bdi></Text>
                 <Chevron />
               </>
             }

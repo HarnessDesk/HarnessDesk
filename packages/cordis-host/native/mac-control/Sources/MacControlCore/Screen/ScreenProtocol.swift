@@ -21,6 +21,9 @@ public enum ScreenCode {
     /// Input at a point where something other than the streamed app is in front, or keys while the app could
     /// not be brought to the front: nothing was sent, and the session goes on.
     public static let covered = "covered"
+    /// The streamed app was asked to come in front of what covers it, through every path macOS honours from a
+    /// helper, and it did not: nothing was sent. Asking again will not help until something changes at the desk.
+    public static let cannotRaise = "cannotRaise"
     /// The person at the desk moved the real mouse: the phone's pointer input waits until it is still.
     public static let inUse = "inUse"
     /// Not one of the phone-facing codes: an unexpected native failure (capture
@@ -31,6 +34,9 @@ public enum ScreenCode {
 public enum ScreenLimits {
     public static let lineBytes = 2 * 1024 * 1024
     public static let viewportSide: ClosedRange<Double> = 100...4096
+    /// The smallest zoomed region, in points each way: past about 40× a picture has nothing left to show.
+    /// A zoomed region's smallest side, as a share of the window.
+    public static let regionSide = 0.01
     public static let pixelScale: ClosedRange<Double> = 1...4
     public static let textScale: ClosedRange<Double> = 0.5...2
     public static let eventsPerCall = 64
@@ -146,7 +152,9 @@ public enum ScreenCommand: Equatable {
     /// `have`: the stamp the host already holds for an app's icon; an app whose stamp is the same gets no picture again.
     case icons([String], have: [String: Double])
     case start(StartTarget, viewport: ScreenViewport, fps: Int, bitrate: Int)
-    case viewport(ScreenViewport)
+    /// `region`: the part of the window the phone shows zoomed, in window points from its top-left corner; the
+    /// video is of that part at up to the display's own pixels, so a zoomed picture is sharp. Nil is the whole window.
+    case viewport(ScreenViewport, region: ScreenRect?, raise: Bool)
     /// `lookThrough`: the window numbers of the desk's click-through indicator, as the host names them now.
     case input([ScreenInputEvent], lookThrough: [UInt32])
     case credit(Int)
@@ -274,6 +282,16 @@ public func parseRect(_ value: Any?, _ name: String) throws -> ScreenRect {
         width: try boundedNumber(object["width"], 1...limit, "\(name).width"),
         height: try boundedNumber(object["height"], 1...limit, "\(name).height"))
 }
+/// A zoomed region normalised to the window (0–1 from its top-left corner, as input points are), each side at least
+/// `regionSide` of it.
+public func parseRegion(_ value: Any) throws -> ScreenRect {
+    guard let object = value as? [String: Any] else { throw bad("region must be a part of the window, from 0 to 1.") }
+    return ScreenRect(
+        x: try boundedNumber(object["x"], 0...1, "region.x"),
+        y: try boundedNumber(object["y"], 0...1, "region.y"),
+        width: try boundedNumber(object["width"], ScreenLimits.regionSide...1, "region.width"),
+        height: try boundedNumber(object["height"], ScreenLimits.regionSide...1, "region.height"))
+}
 /// `A–Z a–z 0–9 . -`, 1–255 characters.
 public func validBundleId(_ value: String) -> Bool {
     ScreenLimits.bundleIdLength.contains(value.utf8.count) && value.utf8.allSatisfy { byte in
@@ -389,7 +407,9 @@ public func parseScreenRequest(_ line: String) throws -> ScreenRequest {
         let bitrate = object["bitrate"] == nil ? ScreenLimits.defaultBitrate : try boundedInteger(object["bitrate"], ScreenLimits.bitrate, "bitrate")
         command = .start(target, viewport: try parseViewport(object["viewport"]), fps: fps, bitrate: bitrate)
     case "viewport":
-        command = .viewport(try parseViewport(object["viewport"]))
+        let raise = object["raise"]
+        guard raise == nil || (raise as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }) == true else { throw bad("raise must be true when given.") }
+        command = .viewport(try parseViewport(object["viewport"]), region: try object["region"].map { try parseRegion($0) }, raise: raise != nil)
     case "input":
         guard let events = object["events"] as? [Any], events.count <= ScreenLimits.eventsPerCall else { throw bad("input takes at most 64 events.") }
         var lookThrough: [UInt32] = []

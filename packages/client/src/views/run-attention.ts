@@ -1,4 +1,4 @@
-import { endedOnPersonAnswer, isFindingsWait, type FlowExecution } from '@harnessdesk/protocol'
+import { checkoutWait, endedOnPersonAnswer, isFindingsWait, type FlowExecution } from '@harnessdesk/protocol'
 
 /** A retained wait stops needing attention once this Run ends or resumes routing. */
 export const waitingForEvidence = (execution: FlowExecution): boolean =>
@@ -10,5 +10,5 @@ export const waitingForFindings = (execution: FlowExecution): boolean =>
 
 /** Overview and Timeline report the same execution and publication attention. */
 export const runNeedsAttention = (execution: FlowExecution, publicationNeedsYou: boolean): boolean =>
-  publicationNeedsYou || waitingForFindings(execution) || execution.state === 'stalled' ||
+  publicationNeedsYou || Boolean(checkoutWait(execution)) || waitingForFindings(execution) || execution.state === 'stalled' ||
   (execution.end?.kind === 'unrouted' && !endedOnPersonAnswer(execution)) || execution.end?.kind === 'budget'

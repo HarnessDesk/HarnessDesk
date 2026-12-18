@@ -3327,8 +3327,8 @@ actual task and inspector actions. Run history and a wrapped Team's Receipt rema
 
 A findings wait, including a ledger that could not be read, raises **Needs you**
 and gives the person and reviewer a row leading to Findings.
-Other evidence waits stay neutral, reading **Waiting** with their recorded
-reason in the Run strip; they do not raise Needs you in the Team or Run. A review waiting
+A checkout that needs attention raises **Needs you** and shows how to continue.
+Other evidence waits read **Waiting** with their recorded reason in the Run strip. A review waiting
 to be posted keeps its own reason and Findings action, alongside any evidence
 wait. The live line keeps pending release and trigger actions while these rows
 are shown; routing ids stay out of the reason. Below 800px Seats become list rows.

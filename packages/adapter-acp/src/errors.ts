@@ -64,6 +64,25 @@ export const isAlreadyClosed = (error: unknown): boolean => {
   return error.code === -32602 && SESSION_NOT_FOUND.test(said(error))
 }
 
+/**
+ * An agent whose model catalogue is empty or not ready refuses to open a
+ * conversation: OpenCode 2.6.3 answers `session/new` with `-32603 Internal
+ * error` and "No models are available" (its `CatalogNotReady`) when the
+ * account it runs as has no usable model. The words decide, in the message,
+ * the readable details or the structured data, because the code is the
+ * generic internal error every other failure wears too.
+ */
+const NO_MODELS = /\bno models? (?:are |is )?(?:currently )?available\b|\bcatalog[ _-]?not[ _-]?ready\b/i
+
+/** Whether an agent refused because it has no models to offer, in its own words or its error's name. */
+export const isNoModelsRefusal = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false
+  if (NO_MODELS.test(said(error))) return true
+  const data = error instanceof AcpError ? error.data : undefined
+  if (data === undefined || data === null) return false
+  try { return NO_MODELS.test(JSON.stringify(data).slice(0, 4_000)) } catch { return false }
+}
+
 /** JSON-RPC's codes for a request the agent could not read or does not serve. */
 const PROTOCOL_CODES = new Set([-32700, -32600, -32601, -32602])
 /** ACP's code for a request the client cancelled. */
@@ -156,6 +175,8 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
     const limit = structuredLimit(error.data)
     if (limit) return limit
   }
+  // An empty catalogue is the account's models, not its sign-in: no model to pick is the remedy's subject.
+  if (isNoModelsRefusal(error)) return 'modelUnavailable'
   if (isAuthRefusal(error)) return 'auth'
   if (error instanceof AcpError && error.code !== undefined && PROTOCOL_CODES.has(error.code)) return 'protocol'
   const text = error instanceof Error ? said(error) : String(error)

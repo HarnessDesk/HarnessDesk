@@ -38,6 +38,8 @@ Tiers are not a lock against code running as you. Starting a flow runs agents, a
 
 Only a conversation started with `run start` can receive a follow-up from the command line. Answer tool approvals and questions in the app. The command line cannot change seats, ceilings, agents, flows, triggers, accounts or settings, open a terminal or ask the desk to read arbitrary files. And when it finds the markers the desk sets for its own seats (`HARNESSDESK_GOAL_ID` or `HARNESSDESK_LANE_ID`), it refuses every command above `read`: a seat uses its board tools, not the command line.
 
+Use `harnessdesk --help` to list commands and `harnessdesk <command> --help` for a command’s usage, options and exit codes. Flags that take a value accept either `--flag value` or `--flag=value`. Team arguments accept a full id, a short id from the text tables, or an unambiguous prefix of the id or title.
+
 ## Flags every command takes
 
 - `--home DIR`: The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`.
@@ -52,10 +54,10 @@ Every command ends with one of these. A command's own section lists the codes th
 | --- | --- |
 | 0 | Done. For `run wait`: the run settled. |
 | 1 | The desk answered with an error not covered below, or the command failed for another reason. |
-| 2 | An ambiguous conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`. |
+| 2 | An ambiguous Team prefix or conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`. |
 | 3 | No desk: none is running for this home. |
-| 4 | Refused: the desk refused the request (a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk's error code is printed on stderr. |
-| 5 | A wait ended on a person card, a question or an approval request. |
+| 4 | Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk's error code is printed on stderr. |
+| 5 | A wait ended on a person card, a question, a tool approval or evidence needing attention. |
 | 6 | Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs. |
 | 7 | The run stopped, failed or stalled. |
 | 8 | The wait timed out. |
@@ -78,15 +80,15 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`session show`](#harnessdesk-session-show) | Shows the skills, servers, memory files and agents this conversation's agent reported. | read |
 | [`run start`](#harnessdesk-run-start) | Starts one agent on a brief in an ordinary conversation. | run |
 | [`run show`](#harnessdesk-run-show) | Shows the result of a brief or the timeline of a flow. | read |
-| [`run stop`](#harnessdesk-run-stop) | Stops a run and interrupts its seats, without opening the next card. | run |
+| [`run stop`](#harnessdesk-run-stop) | Stops a flow or interrupts a brief started from the command line. | run |
 | [`run wait`](#harnessdesk-run-wait) | Waits for a run to end, without polling, and says how it ended in its exit code. | read |
 | [`library list`](#harnessdesk-library-list) | Lists every skill and MCP server the desk can see, and how many agents load each one. | read |
 | [`library show`](#harnessdesk-library-show) | Shows one skill or MCP server, its copies, and which agents load it. | read |
-| [`card show`](#harnessdesk-card-show) | One card on a Team's board: its role, state, outcome, note and handoff. | read |
-| [`card handoff`](#harnessdesk-card-handoff) | Prints a card's handoff text and nothing else, so it can go down a pipe. | read |
+| [`card show`](#harnessdesk-card-show) | One card on a Team's board: its role, state, outcome, note, handoff and recorded result. | read |
+| [`card handoff`](#harnessdesk-card-handoff) | Prints a card's handoff, or the worker's recorded result when no handoff was left. | read |
 | [`card answer`](#harnessdesk-card-answer) | Answers a card a flow addressed to a person, with one of its role's outcomes. | answer |
 | [`card abandon`](#harnessdesk-card-abandon) | Abandons a card. | run |
-| [`waiting`](#harnessdesk-waiting) | Everything waiting for a person: person cards, questions from seats and tool approvals. | read |
+| [`waiting`](#harnessdesk-waiting) | Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. | read |
 
 ### `harnessdesk desks`
 
@@ -112,7 +114,7 @@ A single object, `{ "desks": [...] }`, with one entry for each running desk: `pr
 harnessdesk status [--team TEAM]
 ```
 
-Shows one desk at a glance: its agents, and each Team with a run in flight. It prints the desk's home and version, how each of its agents is doing, and for every Team with a run in flight the run's state, round and role, the review rounds used, what it has cost, anything that needs you, and what each seat is doing. With `--team`, that Team is shown whether or not it has a run in flight.
+Shows one desk at a glance: its agents, and each Team with a run in flight. It prints the desk's home and version, how each of its agents is doing and the model ids and efforts it offers, and for every Team with a run in flight the run's state, round and role, the review rounds used, what it has cost, anything that needs you, and what each seat is doing. With `--team`, that Team is shown whether or not it has a run in flight.
 
 Needs the **read** tier.
 
@@ -122,7 +124,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`.
+A single object: `hello` (what the desk says about itself), `teams` (the Teams in scope), `runs` (their runs in flight) and `overviews`, one `{ "team", "overview" }` for each Team shown, whose `overview` has `run`, `needsYou` and `seats`. A checkout wait adds `checkoutAttention` to the run with the affected card and recovery text.
 
 **Exit codes**
 
@@ -156,7 +158,7 @@ A single object, `{ "teams": [...] }`. Each entry is a Team as the desk holds it
 harnessdesk runs [--team TEAM | --project PATH] [--all]
 ```
 
-Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. By default only runs in flight (running or stalled); `--all` adds the ones that have ended.
+Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. By default only runs in flight (running or stalled); `--all` adds the ones that have ended. Briefs started with `run start` appear as `brief` when there is no Team filter.
 
 Needs the **read** tier.
 
@@ -168,7 +170,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-A single object, `{ "runs": [...] }`. Each run has `id`, `team`, `flow`, `state`, `round`, `role`, `reason` and `startedAt`.
+A single object, `{ "runs": [...] }`. Each run has `id`, `team`, `flow`, `state`, `round`, `role`, `reason` and `startedAt`. Briefs also have `kind` set to `brief` and a null `team`.
 
 **Exit codes**
 
@@ -202,7 +204,7 @@ One object per line, each with `v` (the format's version, 1), `type` and `at` (a
 - `seat.changed`: `team`, `seat`, `role`, `card`, `state` (`working`, `waiting` or `idle`), `doing`; sometimes `since`.
 - `review.changed`: `team`, `run` and one review round's publication: `round`, `cards`, `state`, `reason`, `pr`.
 - `team.changed`: `team`, `activity`, `sentence`.
-- `waiting` and `waiting.cleared`: `id`, `team`, `kind` (`card`, `question` or `approval`), `card` or `seat`, `summary`. The same `id` clears the item it raised.
+- `waiting` and `waiting.cleared`: `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, `summary`. Evidence waits include `run`. The same `id` clears the item it raised.
 - `notice`: `team`, `text`.
 - `gap`: `reason`. The connection dropped and came back, or the subscription changed; the whole current state follows, so a reader can start over.
 - `end`: `reason` (`interrupted`, `until`, `desk-closed` or `error`).
@@ -243,7 +245,7 @@ The project as the desk records it: `path`, `name`, `lastOpenedAt` and, for a Gi
 harnessdesk flows [--project PATH]
 ```
 
-Lists the flows a project offers, with where each comes from and any problem in it. A flow is a file that says who does what, and in which order. For each one it prints its id, whether it comes from the project, from you or from the app, and any problem the desk found in it.
+Lists the flows a project offers, with where each comes from and any problem in it. A flow is a file that says who does what, and in which order. For each one it prints its id, whether it comes from the project, from you or from the app, the inputs and roles it declares, and any problem the desk found in it.
 
 Needs the **read** tier.
 
@@ -253,7 +255,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `description` and `problem`.
+A single object, `{ "flows": [...] }`. Each flow has `id`, `origin` (`project`, `user` or `builtin`), `path`, `name`, `description`, `problem`, `inputs` and `roles`.
 
 **Exit codes**
 
@@ -422,17 +424,17 @@ For a brief, the `run start --wait` result with `outcome` null while running. Fo
 harnessdesk run stop <run> --reason TEXT [--yes]
 ```
 
-Stops a run and interrupts its seats, without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.
+Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.
 
 Needs the **run** tier.
 
 **Arguments**
 
-- `<run>`: The flow run id from `harnessdesk runs`.
+- `<run>`: The flow or brief run id from `harnessdesk runs`.
 
 **Flags**
 
-- `--reason TEXT`: Why the run is stopped. Required, and recorded with the run.
+- `--reason TEXT`: Why the run is stopped. Required, and recorded with a flow run.
 - `--yes`: Answer yes to the confirmation. Needed when there is no terminal to ask on; without it and without a terminal the command exits 2.
 
 **With `--json`**
@@ -451,7 +453,7 @@ The stopped run: the object `run show` prints.
 harnessdesk run wait <run> [--timeout SECONDS]
 ```
 
-Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A run that is waiting for you, on a person card or a question from one of its seats, also ends the wait.
+Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5.
 
 Needs the **read** tier.
 
@@ -465,12 +467,12 @@ Needs the **read** tier.
 
 **With `--json`**
 
-For a brief, the `run start --wait` result. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.
+For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.
 
 **Exit codes**
 
 - `0`: The run settled.
-- `5`: The run needs a person to answer a card, question or approval request.
+- `5`: The run needs a person to act on a card, question, tool approval or evidence.
 - `7`: The run stopped, failed or stalled.
 - `8`: The timeout passed first.
 - `130`: Interrupted with Ctrl-C.
@@ -536,18 +538,18 @@ A single object, `{ "home": "…", "runtimes": [...], "entry": {...}, "usage": {
 harnessdesk card show <team> <card>
 ```
 
-One card on a Team's board: its role, state, outcome, note and handoff. The handoff is what the card's worker left for whoever picks the work up next.
+One card on a Team's board: its role, state, outcome, note, handoff and recorded result. The handoff is what the card's worker left for whoever picks the work up next.
 
 Needs the **read** tier.
 
 **Arguments**
 
-- `<team>`: A Team's id, as `harnessdesk teams` lists it.
+- `<team>`: A Team id, a short id from `harnessdesk teams`, or an unambiguous prefix of its id or title.
 - `<card>`: A card's number on the Team's board: a whole number.
 
 **With `--json`**
 
-The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff` and more.
+The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. The result is the worker’s final answer when available, or the note the worker saved when completing the card.
 
 **Exit codes**
 
@@ -560,23 +562,23 @@ The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note
 harnessdesk card handoff <team> <card>
 ```
 
-Prints a card's handoff text and nothing else, so it can go down a pipe. Line breaks are kept; control characters are removed.
+Prints a card's handoff, or the worker's recorded result when no handoff was left. Line breaks are kept; control characters are removed.
 
 Needs the **read** tier.
 
 **Arguments**
 
-- `<team>`: A Team's id, as `harnessdesk teams` lists it.
+- `<team>`: A Team id, a short id from `harnessdesk teams`, or an unambiguous prefix of its id or title.
 - `<card>`: A card's number on the Team's board: a whole number.
 
 **With `--json`**
 
-`{ "handoff": "<text>" }`.
+`{ "handoff": "<text>" }`. When the printed text is the worker’s result, `result` also carries that text.
 
 **Exit codes**
 
 - `0`: Printed.
-- `1`: The card has no handoff. One line on stderr says so.
+- `1`: The card has no handoff or recorded result. One line on stderr says so.
 - `4`: The Team has no such card.
 
 ### `harnessdesk card answer`
@@ -591,7 +593,7 @@ Needs the **answer** tier.
 
 **Arguments**
 
-- `<team>`: A Team's id, as `harnessdesk teams` lists it.
+- `<team>`: A Team id, a short id from `harnessdesk teams`, or an unambiguous prefix of its id or title.
 - `<card>`: A card's number on the Team's board: a whole number.
 - `<outcome>`: One of the outcomes the card's role declares in the flow.
 
@@ -620,7 +622,7 @@ Needs the **run** tier.
 
 **Arguments**
 
-- `<team>`: A Team's id, as `harnessdesk teams` lists it.
+- `<team>`: A Team id, a short id from `harnessdesk teams`, or an unambiguous prefix of its id or title.
 - `<card>`: A card's number on the Team's board: a whole number.
 
 **Flags**
@@ -644,7 +646,7 @@ Needs the **run** tier.
 harnessdesk waiting [--watch]
 ```
 
-Everything waiting for a person: person cards, questions from seats and tool approvals. It only reads: it answers none of them, and approvals and questions are answered in the app. Each item has an id that stays the same, and clears under the same id.
+Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. It only reads: it answers none of them, and approvals and questions are answered in the app. Each item has an id that stays the same, and clears under the same id.
 
 Needs the **read** tier.
 
@@ -654,7 +656,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question` or `approval`), `card` or `seat`, and `summary`. With `--watch`, one event per line instead, as `watch` prints them.
+A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, and `summary`. Evidence waits include `run`. With `--watch`, one event per line instead, as `watch` prints them.
 
 **Exit codes**
 
@@ -700,7 +702,7 @@ claude mcp add harnessdesk -- harnessdesk mcp
 
 Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call, and a call made while no desk is running says so.
 
-Each command listed below is one tool, with the same arguments and flags, and the tool answers with the command's `--json` output.
+Each command listed below is one tool. Its schema describes the available arguments. Tools return JSON by default. Run tools on this surface work with flows.
 
 | Tool | Command | Tier |
 | --- | --- | --- |

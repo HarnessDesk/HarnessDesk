@@ -1701,6 +1701,12 @@ const handlers = {
       send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Internal server error', data: { details: 'the model backend timed out' } } })
       return
     }
+    // FAKE_ACP_NO_CATALOG=<file> plays an agent whose account has no usable model while the file exists: OpenCode
+    // answers every open with a bare internal error, its catalogue's state in the data.
+    if (process.env.FAKE_ACP_NO_CATALOG && existsSync(process.env.FAKE_ACP_NO_CATALOG)) {
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error', data: { message: 'No models are available', name: 'CatalogNotReady' } } })
+      return
+    }
     if (process.env.FAKE_ACP_MISSING_API_KEY === '1') {
       send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Gemini API key is missing or not configured.' } })
       return

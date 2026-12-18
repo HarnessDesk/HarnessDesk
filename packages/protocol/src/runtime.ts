@@ -581,6 +581,16 @@ export interface RuntimeInfo {
    */
   readonly catalogCheckedAt?: number | null
   /**
+   * Set while the agent's last attempt to open a conversation was refused
+   * because it has no models to offer this account (`NoModelsAvailableError`):
+   * the sentence to show, naming the agent by `presentation.name`. A surface
+   * refuses a new conversation up front with it instead of a bare model
+   * picker. Cleared as soon as a conversation opens again or the agent
+   * restarts, and no longer claimed a minute after the refusal (the account
+   * may have gained a model; the next open asks again); absent otherwise.
+   */
+  readonly modelsUnavailable?: string
+  /**
    * Set when the runtime is a bridge driving a separate agent CLI — an ACP
    * shim that wraps Claude Code, say. `version` above is then the bridge's,
    * and this is the agent's, which is the one that decides what models

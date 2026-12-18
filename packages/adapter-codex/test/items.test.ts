@@ -114,6 +114,12 @@ test('assistant phase distinguishes commentary from the final answer', () => {
   assert.equal(final.type === 'assistantMessage' && final.phase, 'final')
 })
 
+test('assistant replay preserves a recorded completion time in milliseconds', () => {
+  const completedAtMs = 10_123
+  assert.equal(map({ ...fixtures.agentFinal, completedAtMs }).completedAt, completedAtMs)
+  assert.equal(map({ ...fixtures.agentFinal, completedAtMs: null }).completedAt, undefined)
+})
+
 for (const { name, item, expected } of fixtures.moderationCases) {
   test(`assistant moderation: ${name}`, () => {
     const mapped = map(item)
