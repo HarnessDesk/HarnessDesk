@@ -36,6 +36,7 @@ import type {
   GoalCreateInput,
   GoalOrigin,
   GoalSeatRequest,
+  HostResult,
   Intent,
   ReviewTargetBinding,
   Lane,
@@ -64,6 +65,7 @@ import type { FindingJournal, FindingJournalEntry } from './findings/journal.js'
 import type { PublicationEntry, PublicationJournal, StoredPublication } from './findings/publication.js'
 import type { TriggerClosure } from './intake/consent.js'
 import { effectiveBudget } from './intake/definition.js'
+import { POLL_INTERVAL_MS } from './intake/poll.js'
 import { readSplit, type Team } from './team.js'
 import { canonicalDestination } from './git-worktree.js'
 
@@ -318,6 +320,7 @@ export const TRIGGER_RUN_ID = /^flow-trigger-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
  */
 export interface FlowExecutionPort {
   hasGitHubRemote?(cwd: string): Promise<boolean>
+  lookForPullRequest?(goal: string, subject: FlowSubject, current: () => boolean): Promise<void>
   /** Reads a card's named or Team-bound PR; only the host can observe and bind it. */
   reviewTarget?(
     goal: string, card: Pick<Intent, 'title' | 'detail'> & { readonly id?: number }, number?: number | null,
@@ -988,6 +991,12 @@ export class FlowExecutions {
   readonly #triggered: FlowExecutionsOptions['triggered'] | null
   readonly #releaseStallMs: number
   readonly #queue = new SerialRun()
+  /** As with trigger polling, forge reads have a desk-wide concurrency bound. */
+  readonly #pullRequestReads = new SerialRun()
+  readonly #pullRequestLooks = new Map<string, Promise<void>>()
+  readonly #pullRequestWaits = new Set<string>()
+  #pullRequestPoll: ReturnType<typeof setInterval> | null = null
+  #pollingPullRequests = false
   #runs = new Map<string, StoredFlowExecution>()
   /** Host-incarnation and mutation fence for one-shot mention stops. */
   readonly #mentionStopEpoch = randomUUID()
@@ -1048,19 +1057,13 @@ export class FlowExecutions {
     this.#releaseStallMs = options.releaseStallMs ?? RELEASE_STALL_MS
   }
 
-  /**
-   * Terminal, and the first thing that happens here: set before anything
-   * below it can yield, so nothing checking it afterward ever reads stale.
-   * Every pending release's one timer is cancelled — there is no other timer
-   * or subscription this mechanism owns, since it is answered from the same
-   * host event `reArm` already is, never a poll or a listener of its own —
-   * and the table itself is cleared, so a stray, in-flight `retryRelease`
-   * call finds nothing to act on. Nothing here writes a document again once
-   * this has run (`#disposed` is checked at the top of every release path).
-   */
+  /** Fence late releases and pull request looks before cancelling their timers. */
   dispose(): void {
     if (this.#disposed) return
     this.#disposed = true
+    if (this.#pullRequestPoll) clearInterval(this.#pullRequestPoll)
+    this.#pullRequestPoll = null
+    this.#pullRequestWaits.clear()
     for (const controllers of this.#checks.values()) for (const controller of controllers) controller.abort()
     for (const pending of this.#pendingReleases.values()) clearTimeout(pending.timer)
     this.#pendingReleases.clear()
@@ -1833,6 +1836,21 @@ export class FlowExecutions {
    */
   ownsCard(goal: string, card: number): StoredFlowExecution | null {
     return this.#runOfCard(goal, card)
+  }
+
+  async pullRequestsForCard(goal: string, card: number): Promise<NonNullable<HostResult<'flow/person-card'>>['pullRequests']> {
+    const found = this.#cardOf(goal, card)
+    if (!found || !this.#facts || found.round.evidence.length === 0) return []
+    // These IDs opened this round. A later look can move the PR to another head,
+    // but it cannot change what the person was asked to decide.
+    const pullRequests = new Map<string, NonNullable<HostResult<'flow/person-card'>>['pullRequests'][number]>()
+    const selected = new Set(found.round.evidence)
+    for (const { record } of await this.#facts(goal)) {
+      if (!selected.has(record.id) || record.restored || record.fact.kind !== 'pr') continue
+      const { number, url, head } = record.fact
+      pullRequests.set(JSON.stringify([number, url, head]), { number, url, revision: head })
+    }
+    return [...pullRequests.values()]
   }
 
   /** The Seat bound to a card, from the run's own journal. */
@@ -2768,6 +2786,7 @@ export class FlowExecutions {
       throw new JournalWriteError(error)
     }
     this.#runs.set(next.id, next)
+    this.#syncPullRequestPoll(next.id)
     this.#mentionRunVersions.set(next.id, (this.#mentionRunVersions.get(next.id) ?? 0) + 1)
     if (afterSave) await afterSave()
     this.#port.changed(next.goal, this.runs(next.goal))
@@ -4628,6 +4647,89 @@ export class FlowExecutions {
     }
   }
 
+  #pullRequestRound(id: string): FlowRoundState | undefined {
+    const run = this.#runs.get(id)
+    if (this.#disposed || run?.state !== 'running' || run.intake?.dispatchHeld) return
+    const round = run.rounds.at(-1)
+    if (round?.state === 'waiting-evidence' && round.pullRequestWait !== undefined && !this.#continued(run)) return round
+  }
+
+  #syncPullRequestPoll(id: string): void {
+    if (!this.#port.lookForPullRequest) return
+    if (this.#pullRequestRound(id)) this.#pullRequestWaits.add(id)
+    else this.#pullRequestWaits.delete(id)
+    if (this.#pullRequestWaits.size > 0 && !this.#pullRequestPoll) {
+      this.#pullRequestPoll = setInterval(() => { void this.#pollPullRequests() }, POLL_INTERVAL_MS)
+      this.#pullRequestPoll.unref()
+    } else if (this.#pullRequestWaits.size === 0 && this.#pullRequestPoll) {
+      clearInterval(this.#pullRequestPoll)
+      this.#pullRequestPoll = null
+    }
+  }
+
+  async #pollPullRequests(): Promise<void> {
+    if (this.#pollingPullRequests) return
+    this.#pollingPullRequests = true
+    try {
+      // Queue one poll at a time so an immediate look can run before the
+      // rest of the sweep. Recheck that each wait is live before reading it.
+      for (const id of [...this.#pullRequestWaits]) {
+        this.#syncPullRequestPoll(id)
+        await this.lookForPullRequest(id).catch(error => {
+          this.#port.log('a flow could not re-read its pull request wait', { run: id, error: String(error) })
+        })
+      }
+    } finally {
+      this.#pollingPullRequests = false
+    }
+  }
+
+  watchingPullRequest(goal: string, cwd: string): boolean {
+    for (const id of this.#pullRequestWaits) {
+      const run = this.#runs.get(id)
+      if (run?.goal !== goal) continue
+      const card = this.#pullRequestRound(id)?.pullRequestWait
+      if (card !== undefined && this.#seatForCard(run, card).seat?.checkout.cwd === cwd) return true
+    }
+    return false
+  }
+
+  /** An immediate and a scheduled look share the same in-flight read for this wait. */
+  async lookForPullRequest(id: string): Promise<void> {
+    const run = this.#runs.get(id)
+    const round = this.#pullRequestRound(id)
+    const card = round?.pullRequestWait
+    if (!run || !round || card === undefined || !this.#port.lookForPullRequest) return
+    const key = JSON.stringify([id, round.n, card])
+    const pending = this.#pullRequestLooks.get(key)
+    if (pending) return pending
+    const current = () => {
+      const latest = this.#pullRequestRound(id)
+      return latest?.n === round.n && latest.pullRequestWait === card && !this.#stopRequests.has(id)
+    }
+    const advance = () => this.#queue.within(id, async () => {
+      if (current()) await this.#advance(id)
+    })
+    const writer = this.#writer(run, card)
+    const work = this.#pullRequestReads.within('desk', async () => {
+      if (!current()) return
+      // A review-first run resolves its external pull request when judging
+      // the rule. Let that existing read do the work for this kind of wait.
+      if (!writer) return advance()
+      try {
+        const { subjects: [subject] } = await this.#heads(run, [card])
+        if (subject && subject.checkout.branch !== null &&
+            await this.#port.hasGitHubRemote?.(subject.checkout.cwd) !== false && current()) {
+          await this.#port.lookForPullRequest?.(run.goal, subject, current)
+        }
+      } catch (error) {
+        this.#port.log('a flow could not look for its pull request', { run: id, error: String(error) })
+      }
+    }).then(() => writer ? advance() : undefined).finally(() => this.#pullRequestLooks.delete(key))
+    this.#pullRequestLooks.set(key, work)
+    return work
+  }
+
   /** What the last closed-or-closing round decides, recomputed from the board every time it is asked. */
   async #decision(run: StoredFlowExecution, round: FlowRoundState): Promise<{ decision: RuleDecision; completed: number[] } | null> {
     const board = this.#team.stateFor(run.goal)
@@ -4693,7 +4795,7 @@ export class FlowExecutions {
         const { pullRequestWait: _prior, ...round } = last
         await this.#put({ ...this.#round(run, { ...round, state: 'waiting-evidence',
           ...(pullRequestWait === undefined ? {} : { pullRequestWait }) }), reason })
-      }
+      } else this.#syncPullRequestPoll(run.id)
       return
     }
     if (last.state !== 'closed') {

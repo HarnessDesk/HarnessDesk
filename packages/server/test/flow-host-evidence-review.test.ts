@@ -5,6 +5,7 @@ import type { FlowPreview } from '@harnessdesk/protocol'
 import { test } from 'node:test'
 
 import { EvidencePlane } from '../src/evidence/plane.js'
+import { FlowExecutions } from '../src/flow-execution.js'
 
 import {
   answer, board, claimed, cwdOf, desk, E2E, git, person, review, scopeOf, settled, shipped, start, TASK, type Behaviour, whenChanged, workInsideTheBrief, write,
@@ -122,6 +123,59 @@ test('the review-pr flow reaches its end', E2E, async (t) => {
   // The mechanical check runs by itself, the way mechanical-contest's `decide` does; no card to drive.
   await person(d, run.goal, 'referee', 'merged')
   await settled(d, run.id)
+})
+
+test('a pull request wait checks on its own, including when the remote changes without new evidence', { timeout: 25_000 }, async (t) => {
+  t.mock.method(EvidencePlane.prototype, 'runFlowCheck', async () => ({
+    result: { exit: 0, timedOut: false, tail: '' }, evidence: null, problem: null,
+  }))
+  let calls = 0
+  let head: string | null = null
+  const d = await desk(t, undefined, { evidenceGh: async () => {
+    calls++
+    return head === null ? { stdout: '', stderr: 'no pull requests found', exitCode: 1 }
+      : { stdout: JSON.stringify({ number: 41, state: 'OPEN', headRefOid: head, url: 'https://github.com/acme/widgets/pull/41' }), stderr: '', exitCode: 0 }
+  } })
+  const run = await start(d, await shipped(d, 'review-pr'), TASK)
+  const [fixer] = await claimed(d, run.goal, 'fixer', 1)
+  const reviewed = await write(d, fixer!, 'fixed')
+  const look = t.mock.method(FlowExecutions.prototype, 'lookForPullRequest')
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  for (const card of await claimed(d, run.goal, 'reviewer', 2)) await review(d, card, 'approve')
+  const reason = () => d.host.flowsPlane.executionOf(run.id)?.reason ?? ''
+  await whenChanged(d, () => reason().includes('no GitHub remote') || null, 'the missing-remote wait')
+
+  await git(d.root, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+  const tick = async () => {
+    const before = look.mock.callCount()
+    t.mock.timers.tick(60_000)
+    assert.equal(look.mock.callCount(), before + 1)
+    await look.mock.calls.at(-1)!.result
+  }
+  await tick()
+  assert.match(reason(), /Push work/)
+  const afterRemote = calls
+  head = await git(d.root, 'rev-parse', 'HEAD^')
+  await Promise.all([
+    tick(),
+    d.host.call('flow/execution', { run: run.id, lookForPullRequest: true }),
+    d.host.call('flow/execution', { run: run.id, lookForPullRequest: true }),
+  ])
+  assert.match(reason(), /at a different revision/)
+  assert.equal(calls, afterRemote + 1, 'the scheduled look and both immediate callers share one forge read')
+  head = reviewed
+  await tick()
+  assert.equal(calls, afterRemote + 2, 'the next tick reads the forge again')
+  await whenChanged(d, () => d.host.flowsPlane.executionOf(run.id)?.rounds.at(-1)?.role === 'referee' || null, 'the referee without a board read')
+  const beforeSettle = look.mock.callCount()
+  t.mock.timers.tick(60_000)
+  assert.equal(look.mock.callCount(), beforeSettle)
+  await person(d, run.goal, 'referee', 'dropped')
+  await settled(d, run.id)
+  const afterSettle = calls
+  t.mock.timers.tick(120_000)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(calls, afterSettle)
 })
 
 /* The loop review-pr exists for: reviewers ask for changes, the fixer

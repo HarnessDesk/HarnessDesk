@@ -192,6 +192,16 @@ test('observed facts carry no round, and are found on the writer’s own card by
   assert.equal(evidenceGuard([{ pr: 'open' }], pr('merged')).state, 'no-match')
 })
 
+test('a pull request that moved to another head no longer passes at its old head', () => {
+  const writer = { ...A, checkout: { cwd: '/repo', branch: 'work' } }
+  const before = view({ kind: 'pr', card: 1, at: writer.at })
+  const moved = view({ kind: 'pr', card: 1, at: 'sha-other', freshness: STALE })
+  const waiting = evidenceGuard([{ pr: 'open' }], judged([writer], [before, moved]))
+  assert.equal(waiting.state, 'waiting')
+  assert.match(waiting.state === 'waiting' ? waiting.reason : '', /Pull request #7.*at a different revision/)
+  assert.equal(evidenceGuard([{ pr: 'open' }], judged([writer], [before, moved, before])).state, 'matched')
+})
+
 // ------------------------------------------------------------------ reviews
 
 test('a review filed on the judge’s card speaks for the one candidate it names', () => {

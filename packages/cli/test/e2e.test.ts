@@ -798,7 +798,7 @@ test('card CLI answers a person once, streams stable waiting ids, and reads the 
   const item = list.lines()[0].waiting.find((one: any) => one.card === card.id)
   assert.ok(item)
   const trace = list.output().stderr.trim().split('\n').map(line => JSON.parse(line)).filter(one => one.direction === 'send')
-  assert.deepEqual(trace.map(one => one.message.method), ['client/hello', 'client/subscribe'])
+  assert.deepEqual(trace.map(one => one.message.method), ['client/hello', 'client/subscribe', 'flow/person-card'])
   assert.deepEqual(trace[1].message.params.topics, ['waiting'])
   const noHandoff = launch(t, r.directory, r.home, ['card', 'handoff', r.run.goal, String(card.id)])
   assert.equal(await noHandoff.exit, 1, noHandoff.output().stderr)
@@ -808,7 +808,7 @@ test('card CLI answers a person once, streams stable waiting ids, and reads the 
   assert.match(off.output().stderr, /tierNotGranted.*Let command-line clients answer for me/)
   process.env['HARNESSDESK_CLIENTS_MAY_ANSWER'] = '1'
   const watch = launch(t, r.directory, r.home, ['waiting', '--watch', '--json'])
-  await watch.until(lines => lines.some(one => one.type === 'waiting' && one.id === item.id))
+  await watch.until(lines => lines.some(one => one.type === 'waiting' && one.id === item.id && one.decision?.answerTierGranted === true))
   const bad = launch(t, r.directory, r.home, ['card', 'answer', r.run.goal, String(card.id), 'wrong'])
   assert.equal(await bad.exit, 4, bad.output().stderr)
   assert.match(bad.output().stderr, /refused/)
@@ -833,7 +833,9 @@ test('card CLI answers a person once, streams stable waiting ids, and reads the 
     void check()
   })
   const shown = launch(t, r.directory, r.home, ['card', 'show', r.run.goal, String(card.id), '--json'])
-  assert.equal(await shown.exit, 0, shown.output().stderr); assert.deepEqual(shown.lines()[0], { ...written, result: null })
+  assert.equal(await shown.exit, 0, shown.output().stderr)
+  assert.deepEqual(shown.lines()[0], { ...written, result: null,
+    decision: { outcomes: ['shipped'], open: false, reviewInApp: false, pullRequests: [] } })
   const abandoned = launch(t, r.directory, r.home, ['card', 'abandon', 'finish', String(card.id), '--reason', 'Ended', '--yes'])
   assert.equal(await abandoned.exit, 4, abandoned.output().stderr)
   assert.match(abandoned.output().stderr, /alreadyAnswered/)
@@ -1201,7 +1203,7 @@ test('review-pr reports a PR evidence wait across CLI reads and resumes on obser
   const gate = t.mock.method(EvidencePlane.prototype, 'runFlowCheck', async () => ({
     result: { exit: 0, timedOut: false, tail: '' }, evidence: null, problem: null,
   }))
-  let evidenceTime = Date.now()
+  const evidenceTime = Date.now()
   const d = await flowRig.desk(t, undefined, { evidenceNow: () => evidenceTime })
   const directory = await mkdtemp('/tmp/hd-door-')
   const door = await openClientDoor({ host: d.host, logger: silent, home: d.stateDir, directory, hostVersion: '9.9.9' })
@@ -1216,7 +1218,7 @@ test('review-pr reports a PR evidence wait across CLI reads and resumes on obser
   const source = await flowRig.shipped(d, 'review-pr')
   const run = await flowRig.start(d, source, flowRig.TASK)
   const [fixer] = await flowRig.claimed(d, run.goal, 'fixer', 1)
-  await flowRig.write(d, fixer!, 'fixed')
+  const reviewed = await flowRig.write(d, fixer!, 'fixed')
   for (const card of await flowRig.claimed(d, run.goal, 'reviewer', 2)) await flowRig.review(d, card, 'approve')
   const read = () => d.host.flowsPlane.executionOf(run.id)
   await flowRig.whenChanged(d, () => {
@@ -1227,8 +1229,10 @@ test('review-pr reports a PR evidence wait across CLI reads and resumes on obser
   assert.equal(gate.mock.callCount(), 1)
   assert.match(read()?.reason ?? '', /work.*no GitHub remote.*cannot reach/)
   await flowRig.git(d.root, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
-  await d.host.flowsPlane.wakeEvidence(run.goal)
   const expected = /Push work and open a pull request for it.*desk sees it open/
+  const retry = invoke('run', 'wait', run.id)
+  assert.equal(await retry.exit, 5, retry.output().stderr)
+  assert.match(retry.output().stdout, expected)
   assert.match(read()?.reason ?? '', expected)
   for (const args of [
     ['waiting'], ['status'], ['runs'], ['run', 'show', run.id], ['run', 'wait', run.id, '--timeout', '3'],
@@ -1243,8 +1247,21 @@ test('review-pr reports a PR evidence wait across CLI reads and resumes on obser
   assert.equal(status.lines()[0].teams[0].activity, 'needs-you')
   assert.equal(status.lines()[0].overviews[0].overview.run.needsYou, true)
   d.forge.open.add('work')
-  evidenceTime += 6 * 60 * 1000
-  await d.host.call('evidence/board', { room: run.goal })
+  const advanced = invoke('run', 'wait', run.id, '--timeout', '5')
+  assert.equal(await advanced.exit, 5, advanced.output().stderr)
+  assert.match(advanced.output().stdout, /waiting for a person card/)
+  const referee = (await flowRig.board(d, run.goal)).find(card => card.role === 'referee')!
+  assert.ok(referee)
+  for (const args of [['card', 'show', run.goal, String(referee.id)], ['waiting']]) {
+    const shown = invoke(...args)
+    assert.equal(await shown.exit, 0, shown.output().stderr)
+    const stdout = shown.output().stdout
+    assert.match(stdout, /merged \| dropped/)
+    assert.match(stdout, /#41.*https:\/\/github\.com\/acme\/widgets\/pull\/41/)
+    assert.ok(stdout.includes(reviewed), stdout)
+    assert.ok(stdout.includes(`harnessdesk card answer ${run.goal} ${referee.id} <outcome>`), stdout)
+    assert.match(stdout, /Let command-line clients answer for me/)
+  }
   await flowRig.person(d, run.goal, 'referee', 'merged')
   await flowRig.settled(d, run.id)
 })

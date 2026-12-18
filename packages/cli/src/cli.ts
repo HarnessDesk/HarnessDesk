@@ -2,7 +2,7 @@ import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/pro
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { checkoutWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { checkoutWait, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
@@ -247,7 +247,7 @@ export const COMMANDS = [
   {
     name: 'run wait', tier: 'read', methods: ['brief/read', 'client/subscribe', 'flow/execution'], flags: ['target', 'timeout'], execute: waitRun,
     usage: 'run wait <run> [--timeout SECONDS]',
-    description: 'Waits for a run to end, without polling, and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, open or merge the pull request for the named branch at the current revision. The run resumes after the desk observes that state. CI waits for a result and keeps the command waiting.',
+    description: 'Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.',
     arguments: [RUN_ARGUMENT],
     options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' }],
     json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
@@ -283,12 +283,12 @@ export const COMMANDS = [
     },
   },
   {
-    name: 'card show', tier: 'read', methods: ['goal/list', 'goal/read', 'team/card-result'], flags: ['team', 'card'], execute: showCard,
+    name: 'card show', tier: 'read', methods: ['goal/list', 'goal/read', 'team/card-result', 'flow/person-card'], flags: ['team', 'card'], execute: showCard,
     usage: 'card show <team> <card>',
-    description: "One card on a Team's board: its role, state, outcome, note, handoff and recorded result. The handoff is what the card's worker left for whoever picks the work up next.",
+    description: "One card on a Team's board: its role, state, outcome, note, handoff and recorded result. A person card shows its choices and any pull request and revision the desk observed when it opened the card. An open card also shows how to answer and whether the desk grants command-line answers.",
     arguments: [TEAM_ARGUMENT, CARD_ARGUMENT],
     options: [],
-    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. The result is the worker’s final answer when available, or the note the worker saved when completing the card.',
+    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.',
     exits: { 0: 'Done.', 4: 'The Team has no such card.' },
   },
   {
@@ -326,12 +326,12 @@ export const COMMANDS = [
     },
   },
   {
-    name: 'waiting', tier: 'read', methods: ['client/subscribe'], flags: ['watch'], execute: waiting,
+    name: 'waiting', tier: 'read', methods: ['client/subscribe', 'flow/person-card'], flags: ['watch'], execute: waiting,
     usage: 'waiting [--watch]',
-    description: 'Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. It only reads: it answers none of them, and approvals and questions are answered in the app. Each item has an id that stays the same, and clears under the same id.',
+    description: 'Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. Person cards show the same choices and answer instructions as `card show`. Answer approvals and questions in the app. Each item has an id that stays the same, and clears under the same id.',
     arguments: [],
     options: [{ flag: '--watch', description: 'Keep going: print `waiting` and `waiting.cleared` events, between `hello` and `end`, until interrupted.' }],
-    json: 'A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, and `summary`. Evidence waits include `run`. With `--watch`, one event per line instead, as `watch` prints them.',
+    json: 'A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`card`, `question`, `approval` or `run`), `card` or `seat`, and `summary`. Evidence waits include `run` and person cards include `decision`. With `--watch`, one event per line.',
     exits: {
       0: 'Done.',
       130: 'Interrupted with Ctrl-C (with `--watch`).',
@@ -1316,10 +1316,35 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
   const timeout = args.timeout === undefined ? undefined : setTimeout(() => { code ??= 8; reason ??= 'timeout'; cancel() }, Number(args.timeout) * 1000)
   const release = onInterrupt(io, interrupt, terminate)
   const begun = Date.now()
-  const decide = () => {
+  let lookedForPullRequest = false
+  let refreshed: { round: number; card: number; run: FlowExecution } | undefined
+  let state: FlowExecution['state'] | null = null
+  const decide = async () => {
     if (code !== undefined || !client) return
-    const snapshot = client.snapshot(), run = snapshot.runs.find(run => run.id === args.target)
+    let snapshot = client.snapshot()
+    let run = snapshot.runs.find(run => run.id === args.target)
     if (!run) return
+    const prWait = pullRequestWait(run), round = run.rounds.at(-1)
+    // The door replies before sending the changes made during the look.
+    // Keep using the reply until the subscription leaves the old wait.
+    if (refreshed && prWait?.card === refreshed.card && round?.n === refreshed.round) run = refreshed.run
+    else refreshed = undefined
+    if (!lookedForPullRequest && prWait && round) {
+      lookedForPullRequest = true
+      try {
+        run = await client.call('flow/execution', { run: run.id, lookForPullRequest: true })
+      } catch (error) {
+        if (!(error instanceof WireCallError) || error.code !== 'disconnected' || code !== undefined) throw error
+        // The subscription may outlive the connection that carried the look.
+        lookedForPullRequest = false
+        await client.synced()
+        return
+      }
+      if (code !== undefined) return
+      refreshed = { round: round.n, card: prWait.card, run }
+      snapshot = client.snapshot()
+    }
+    state = run.state
     io.onProgress?.(run.state, Date.now() - begun)
     if (run.state !== 'running') {
       code = run.state === 'settled' ? 0 : 7
@@ -1336,7 +1361,8 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
     const request = snapshot.approvals.find(one =>
       members.some(member => member.session.runtime === one.runtime && member.session.sessionId === one.sessionId &&
         run.rounds.some(round => round.state !== 'closed' && round.seats.includes(member.id))))
-    const personWait = snapshot.waiting?.find(item => item.kind === 'run' && item.run === run.id)
+    const personWait = pullRequestWait(run) ?? snapshot.waiting?.find(item =>
+      item.kind === 'run' && item.run === run.id && item.id !== `run:${run.id}:pull-request`)
     if (personWait || person || request) {
       code = 5
       reason = personWait?.summary ?? (person ? 'waiting for a person card'
@@ -1352,11 +1378,11 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
     raw = (async () => { for await (const _ of client!.notifications()) {} })().catch(error => { rawFailure = error })
     if (code !== undefined) client.close()
     await client.synced()
-    decide()
+    await decide()
     if (code === undefined) for await (const event of client.events()) {
       if (event.type === 'gap') await client.synced()
       if (event.type === 'end' && code === undefined) throw new WireCallError('disconnected', 'The desk closed before the run reached an outcome.')
-      decide()
+      await decide()
       if (code !== undefined) break
     }
     if (code === undefined) throw new WireCallError('disconnected', 'The run wait ended without an outcome.')
@@ -1368,7 +1394,7 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
     await raw
   }
   if (rawFailure && code === undefined) throw rawFailure
-  const state = client?.snapshot().runs.find(run => run.id === args.target)?.state ?? null
+  state ??= client?.snapshot().runs.find(run => run.id === args.target)?.state ?? null
   output(io, args, { run: args.target, state, reason }, () => line(io, [args.target, state, reason]))
   return code!
 }
@@ -1410,13 +1436,44 @@ async function readCard(args: Arguments, client: Client) {
 function handoffText(text: string): string { return text.split('\n').map(sanitizeHuman).join('\n') }
 function printHandoff(io: CommandIo, text: string): void { io.out(handoffText(text) + (text.endsWith('\n') ? '' : '\n')) }
 
+async function personDecision(client: Client, team: string, card: number) {
+  if (!client.hello.methods.includes('flow/person-card')) return null
+  const decision = await client.call('flow/person-card', { room: team, card })
+  if (!decision) return null
+  return {
+    ...decision,
+    ...(decision.open && !decision.reviewInApp ? {
+      answerCommand: `harnessdesk card answer ${team} ${card} <outcome>`,
+      answerTierGranted: client.hello.tiers.includes('answer'),
+    } : {}),
+  }
+}
+
+function printPersonDecision(io: CommandIo, decision: NonNullable<Awaited<ReturnType<typeof personDecision>>>): void {
+  line(io, ['outcomes', decision.outcomes.join(' | ')])
+  for (const pr of decision.pullRequests) {
+    line(io, ['pull request', `#${pr.number}`, pr.url])
+    line(io, ['reviewed revision', pr.revision])
+  }
+  if (decision.answerCommand) {
+    line(io, ['answer', decision.answerCommand])
+    if (!decision.answerTierGranted) line(io, ['Enable Let command-line clients answer for me in Settings › Permissions.'])
+  } else if (decision.open && decision.reviewInApp) {
+    line(io, ['Choose a revision and answer this review in the app.'])
+  }
+}
+
 async function showCard(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io)
   try {
     const { team, card } = await readCard(args, client)
-    const result = await client.call('team/card-result', { room: team, id: card.id })
-    output(io, args, { ...card, result }, () => {
+    const [result, decision] = await Promise.all([
+      client.call('team/card-result', { room: team, id: card.id }),
+      card.role ? personDecision(client, team, card.id) : null,
+    ])
+    output(io, args, { ...card, result, ...(decision ? { decision } : {}) }, () => {
       line(io, [card.id, card.role, card.state, card.title])
+      if (decision) printPersonDecision(io, decision)
       line(io, ['outcome', card.outcome ?? '(none)']); line(io, ['note', card.note ?? '(none)'])
       line(io, ['handoff']); if (card.handoff) printHandoff(io, card.handoff); else line(io, ['(none)'])
       if (result) { line(io, ['result']); printHandoff(io, result) }
@@ -1482,15 +1539,33 @@ async function waiting(args: Arguments, io: CommandIo): Promise<number> {
     if (signalCode) client.close()
     drain = (async () => { for await (const ignored of client!.notifications()) { void ignored } })()
     await client.synced()
+    const withDecision = async <T extends { kind: string; team: string | null; card?: number }>(item: T) => {
+      const decision = item.kind === 'card' && item.team && item.card !== undefined
+        ? await personDecision(client!, item.team, item.card) : null
+      return { ...item, ...(decision ? { decision } : {}) }
+    }
     if (!args.watch) {
       const { waiting: items = [], boards } = client.snapshot()
-      output(io, args, { waiting: items }, () => {
+      const rows = await Promise.all(items.map(withDecision))
+      output(io, args, { waiting: rows }, () => {
         if (!items.length) line(io, ['Nothing is waiting for you.'])
-        for (const item of items) line(io, [item.id, item.kind, item.team ? shortTeamId(item.team, boards) : null, item.card, item.summary])
+        for (const item of rows) {
+          line(io, [item.id, item.kind, item.team ? shortTeamId(item.team, boards) : null, item.card, item.summary])
+          if (item.decision) printPersonDecision(io, item.decision)
+        }
       })
     } else {
       for await (const event of client.events()) {
-        if (['hello', 'waiting', 'waiting.cleared', 'gap', 'notice', 'end'].includes(event.type)) { if (args.json) jsonLine(io, event); else eventLine(io, event) }
+        if (event.type === 'waiting') {
+          const row = await withDecision(event)
+          if (args.json) jsonLine(io, row)
+          else {
+            eventLine(io, row)
+            if (row.decision) printPersonDecision(io, row.decision)
+          }
+        } else if (['hello', 'waiting.cleared', 'gap', 'notice', 'end'].includes(event.type)) {
+          if (args.json) jsonLine(io, event); else eventLine(io, event)
+        }
       }
     }
     return signalCode

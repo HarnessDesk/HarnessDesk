@@ -73,7 +73,7 @@ const forge = (): Forge => {
     if (!open.has(branch)) return { stdout: '', stderr: 'no pull requests found for branch', exitCode: 1 }
     return {
       stdout: JSON.stringify({
-        number: 41, state: 'OPEN', headRefOid: head, url: null,
+        number: 41, state: 'OPEN', headRefOid: head, url: 'https://github.com/acme/widgets/pull/41',
         statusCheckRollup: [{ __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
       }),
       stderr: '',
