@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { carryOnMarker, splitSessionKey } from '@harnessdesk/protocol'
+import { carryOnMarker, networkDestination, splitSessionKey } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
@@ -1269,6 +1269,14 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   const waiting = item.status === 'inProgress' && waitsForApproval(snapshot.approvals, key, [item])
   const labels = useContext(StepPathLabels)
   const sentences = useMemo(() => toolSentences(snapshot.contributions), [snapshot.contributions])
+  const stopped = useStopped(item.id)
+  if (item.networkAccess) {
+    const site = sanitizeText(networkDestination(item.networkAccess))
+    const title = waiting ? `Waiting for approval · Access ${site}`
+      : item.status === 'completed' ? `Accessed ${site}`
+      : item.status === 'declined' ? `Access to ${site} denied` : `Access ${site}`
+    return <Row icon={<GlobeIcon size={14} />} title={title} status={waiting || item.status === 'declined' ? undefined : item.status} stopped={stopped} />
+  }
   const described = describedTitle(item)
   const verb = toolCallVerb(item)
   // Null when the adapter's "tool name" was already the sentence above.
@@ -1384,7 +1392,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
         )
       }
       status={waiting ? undefined : effectiveItemStatus(item)}
-      stopped={useStopped(item.id)}
+      stopped={stopped}
       // Edits open on their diff. File inspection keeps its output behind the row, including during a turn.
       defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && !isInspectionVerb(verb)}
       bareBody={Boolean(change) || Boolean(command) || recordsCommand}

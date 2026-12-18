@@ -1,7 +1,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { itemId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
+import { APPROVAL_EXPIRED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
+import { splitTurn } from '../lib/turn-view'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ItemView } from './Items'
@@ -114,4 +115,27 @@ it('says a prompt a button sent as the act, not as the person’s bubble', () =>
   // The words the agent was given stay on hover.
   expect(marker?.title).toBe(commitPrompt('main'))
   expect(container.textContent).not.toContain('Do not push')
+})
+
+it('drops a raw PascalCase identifier below its humanized label even in an open tool row', () => {
+  render({ id: itemId('tool'), type: 'toolCall', tool: 'InspectWorkspace', args: { detail: 'all' }, source: { kind: 'builtin' }, status: 'inProgress' })
+  expect(container.textContent).toContain('Inspect workspace')
+  expect(container.textContent).not.toContain('InspectWorkspace')
+})
+
+it.each([['completed', 'Accessed example.com'], ['declined', 'Access to example.com denied']] as const)('reads a %s site request as a sentence', (status, title) => {
+  render({ id: itemId('site'), type: 'toolCall', tool: 'SandboxNetworkAccess', args: { host: 'example.com' },
+    networkAccess: { host: 'example.com' }, source: { kind: 'builtin' }, status })
+  expect(container.textContent).toBe(title)
+  expect(container.textContent).not.toMatch(/SandboxNetworkAccess|host/)
+})
+
+it('keeps the expiry visible outside folded work', () => {
+  const { trailing } = splitTurn({ id: turnId('expired'), status: 'completed', items: [
+    { id: itemId('site'), type: 'toolCall', tool: 'Access example.com', source: { kind: 'builtin' }, args: null, status: 'failed' },
+    { id: itemId('expiry'), type: 'notice', kind: 'conversation:warning', text: APPROVAL_EXPIRED },
+  ] })
+  expect(trailing).toHaveLength(1)
+  render(trailing[0]!)
+  expect(container.textContent).toContain('Expired — the agent stopped waiting for an answer.')
 })

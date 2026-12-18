@@ -87,7 +87,7 @@ export interface PhoneWorkPorts {
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
   /** What this host holds of a conversation right now. */
   readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number }
-  readonly respond: (params: HostParams<'approval/respond'>) => Promise<void>
+  readonly respond: (params: HostParams<'approval/respond'>) => Promise<void | HostResult<'approval/respond'>>
   readonly defaultRuntime: () => RuntimeId | null
   /** Runtimes that can start a session now or on demand, in the desk's stable order. */
   readonly readyRuntimes: () => readonly RuntimeId[]
@@ -1030,8 +1030,10 @@ export class PhoneWork {
     // never as answered elsewhere.
     const own = `${key}\u0000${String(approval.id)}`
     this.#answering.add(own)
-    try { await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } })) }
-    finally { this.#answering.delete(own) }
+    try {
+      const receipt = await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } }))
+      if (receipt?.outcome === 'expired') return {}
+    } finally { this.#answering.delete(own) }
     this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
     return {}
   }

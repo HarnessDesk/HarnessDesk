@@ -15,10 +15,10 @@ import { AcpRuntime } from '../src/index.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))
 
-const rig = async (t: TestContext) => {
+const rig = async (t: TestContext, trustsBridgeProvenance = false) => {
   const sequence = join(mkdtempSync(join(tmpdir(), 'acp-stopped-')), 'sequence.log')
   const runtime = new AcpRuntime({
-    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], env: { FAKE_ACP_SEQUENCE: sequence },
+    trustsBridgeProvenance, id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], env: { FAKE_ACP_SEQUENCE: sequence },
   })
   t.after(() => runtime.dispose())
   await runtime.start()
@@ -66,7 +66,7 @@ test('a turn that ends with a permission request still open closes it, and the a
   const completed = await until((event) => event.type === 'turn/completed')
   const resolved = events.find((event) => event.type === 'approval/resolved')
   assert.ok(resolved && resolved.type === 'approval/resolved' && resolved.approvalId === approval.id)
-  assert.equal(resolved.type === 'approval/resolved' && resolved.resolution.outcome, 'abandoned')
+  assert.equal(resolved.type === 'approval/resolved' && resolved.resolution.outcome, 'expired')
   assert.ok(events.indexOf(resolved) < events.indexOf(completed))
   const deadline = Date.now() + 2_000
   while (!lines().includes('permission cancelled') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
@@ -129,4 +129,38 @@ test('a step that fails before Stop is pressed stays failed', async (t) => {
   const completed = await until((event) => event.type === 'turn/completed')
   const turn = (completed as Extract<AgentEvent, { type: 'turn/completed' }>).turn
   assert.equal(turn.interruptedItems, undefined)
+})
+
+for (const [trusted, prompt, expected] of [
+  [true, 'sandbox site', { host: 'example.com' }],
+  [true, 'sandbox site port', { host: 'example.com', port: 8443 }],
+  [false, 'sandbox site', undefined],
+  [true, 'sandbox site unrelated', undefined],
+] as const) test(`only a trusted sandbox request names the site: ${prompt}, trusted=${trusted}`, async t => {
+  const { runtime, until } = await rig(t, trusted)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: prompt }])
+  const approval = requested(await until(event => event.type === 'approval/requested'))
+  assert.equal(approval.type, 'permission')
+  assert.deepEqual(approval.networkAccess, expected)
+  assert.deepEqual(approval.options.map(option => option.id), ['yes', 'no'])
+  await session.respondToApproval(approval.id, { type: 'option', optionId: 'yes' })
+  const done = await until(event => event.type === 'turn/completed')
+  assert.ok(done.type === 'turn/completed')
+  if (expected) assert.ok(done.turn.items.some(item => item.type === 'toolCall' && item.networkAccess?.host === expected.host && item.status === 'completed'))
+})
+
+test('a failed command expires its second request before turn end and ignores a late choice', async t => {
+  const { runtime, events, until } = await rig(t, true)
+  const session = await runtime.createSession({ cwd: '/tmp/w' })
+  await session.send([{ type: 'text', text: 'sandbox site command expires' }])
+  const command = requested(await until(event => event.type === 'approval/requested'))
+  await session.respondToApproval(command.id, { type: 'option', optionId: 'yes' })
+  const site = requested(await until(event => event.type === 'approval/requested' && event.approval.id !== command.id))
+  const resolved = await until(event => event.type === 'approval/resolved' && event.approvalId === site.id)
+  assert.ok(resolved.type === 'approval/resolved' && resolved.resolution.outcome === 'expired')
+  const done = await until(event => event.type === 'turn/completed')
+  assert.ok(done.type === 'turn/completed' && done.turn.items.some(item => item.type === 'command' && item.status === 'failed'))
+  await session.respondToApproval(site.id, { type: 'option', optionId: 'yes' })
+  assert.equal(events.filter(event => event.type === 'approval/resolved' && event.approvalId === site.id).length, 1)
 })

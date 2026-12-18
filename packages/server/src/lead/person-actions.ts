@@ -3,7 +3,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import { hasPendingLeadPlan, leadPlanRuns, type LeadJournal } from '@harnessdesk/lead'
 import { LEAD_APPROVAL_DETAIL_CHARS, leadWorkerApprovalAsciiPath, leadWorkerApprovalKey, leadWorkerApprovalTarget, type LeadWorkerApprovalKey } from '@harnessdesk/protocol'
-import type { Approval, HostParams, LeadAction, LeadActionInput, Sha } from '@harnessdesk/protocol'
+import type { Approval, HostParams, HostResult, LeadAction, LeadActionInput, Sha } from '@harnessdesk/protocol'
 import type { EvidencePlane } from '../evidence/plane.js'
 import type { Host } from '../host.js'
 import { readChecksAt } from '../evidence/checks-file.js'
@@ -11,7 +11,7 @@ import { leadContainsSecret } from './secrets.js'
 import { leadRefusal } from './controls.js'
 import { leadCheckWaitKey } from '../flow-execution.js'
 
-type Target = { readonly runtime?: string; readonly sessionId?: string; readonly approvalId?: string; readonly key?: LeadWorkerApprovalKey; readonly diff?: string; readonly pending?: () => boolean; readonly action: LeadAction; readonly answer: (choice: LeadActionInput['choice']) => Promise<unknown> }
+type Target = { readonly runtime?: string; readonly sessionId?: string; readonly approvalId?: string; readonly key?: LeadWorkerApprovalKey; readonly diff?: string; readonly pending?: () => boolean; readonly action: LeadAction; readonly answer: (choice: LeadActionInput['choice']) => Promise<void | HostResult<'approval/respond'>> }
 const identity = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const wellFormed = (value: string): string => (value as string & { toWellFormed(): string }).toWellFormed()
 const roleOf = (role: string | null) => role === 'implement' ? 'implementer' : role === 'review' ? 'code reviewer' : 'worker'
@@ -95,7 +95,7 @@ export class LeadPersonActions {
           const option = choice === 'yes-once' || choice === 'yes-goal' ? yes : choice === 'no' ? no : undefined
           if (!option) throw leadRefusal('lead-operation-refused')
           // This is exactly the window's normal approval path, including held ceilings and stopped questions.
-          await this.host.call('approval/respond', { runtime: record.runtime, sessionId: record.session.id, approvalId: approval.id,
+          return this.host.call('approval/respond', { runtime: record.runtime, sessionId: record.session.id, approvalId: approval.id,
             decision: { type: 'option', optionId: option.id } })
         } })
       }
@@ -157,7 +157,11 @@ export class LeadPersonActions {
     if (!target?.key || !target.pending) return false
     const rule = this.journal.state.workerApprovals.find(rule => !rule.revoked && JSON.stringify(rule.key) === JSON.stringify(target.key))
     if (!rule) return false
-    return this.journal.useWorkerApproval(rule.id, target.pending, () => target.answer('yes-once'), target.diff ?? null)
+    return this.journal.useWorkerApproval(rule.id, target.pending, async () => {
+      const receipt = await target.answer('yes-once')
+      // Cancel the journal intent without counting an undelivered answer as a grant.
+      if (receipt?.outcome === 'expired') throw Object.assign(leadRefusal('lead-card-stale'), { approvalNotDelivered: true })
+    }, target.diff ?? null)
   }
   async perform(input: LeadActionInput): Promise<void> {
     if (input.contractDigest !== this.journal.state.contract?.digest) throw leadRefusal('lead-card-stale')

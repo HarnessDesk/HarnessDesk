@@ -43,3 +43,38 @@ it('does not restore a pending approval over a newer request with the same id', 
   expect(result).toEqual({ ok: false, message: 'The earlier request was already answered.' })
   expect(store.getSnapshot().approvals).toEqual([{ key, approval: fresh }])
 })
+
+it('keeps an expired request in the inbox and a late answer cannot send or restore it', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { preferencesLoaded: true })
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue({} as never)
+  const key = sessionKey('fixture', 'session')
+  const approval = { id: approvalId('ask'), sessionId: sessionId('session'), requestedAt: 1,
+    type: 'userInput' as const, tool: 'question', questions: [] }
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtimeId('fixture'), { type: 'approval/requested', approval })
+  handlers.onEvent(runtimeId('fixture'), { type: 'approval/resolved', sessionId: approval.sessionId, approvalId: approval.id, resolution: { outcome: 'expired' } })
+  const message = 'Expired — the agent stopped waiting for an answer.'
+  expect(store.getSnapshot().inbox).toContainEqual(expect.objectContaining({ title: 'Approval expired', body: message,
+    from: expect.objectContaining({ runtime: 'fixture', sessionId: 'session' }) }))
+  expect(await store.respondToApproval(key, approval.id, { type: 'cancel' })).toEqual({ ok: false, message })
+  expect(request.mock.calls.some(([method]) => method === 'approval/respond')).toBe(false)
+  expect(store.getSnapshot().approvals).toHaveLength(0)
+})
+
+it('does not revive a card when expiry crosses an in-flight refusal', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const key = sessionKey('fixture', 'session')
+  const approval = { id: approvalId('site'), sessionId: sessionId('session'), requestedAt: 2,
+    type: 'permission' as const, summary: 'Allow access to example.com?', networkAccess: { host: 'example.com' }, options: [] }
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtimeId('fixture'), { type: 'approval/requested', approval })
+  let reject!: (error: Error) => void
+  vi.spyOn(store.transport, 'request').mockReturnValue(new Promise((_, fail) => { reject = fail }))
+  const sent = store.respondToApproval(key, approval.id, { type: 'cancel' })
+  handlers.onEvent(runtimeId('fixture'), { type: 'approval/resolved', sessionId: approval.sessionId, approvalId: approval.id, resolution: { outcome: 'expired' } })
+  reject(new Error('No approval is pending'))
+  expect(await sent).toEqual({ ok: false, message: 'Expired — the agent stopped waiting for an answer.' })
+  expect(store.getSnapshot().approvals).toHaveLength(0)
+  expect(store.getSnapshot().notices.some(notice => notice.level === 'error')).toBe(false)
+})

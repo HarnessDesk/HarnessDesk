@@ -418,6 +418,8 @@ export class SessionRegistry {
     const coordinated = this.#coordinated.counts(owner ?? this, key, this)
     return { opened: legacy.opened + coordinated.opened, pending: legacy.pending + coordinated.pending }
   }
+  /** Recent withdrawals, distinct from an unknown id or a decision made in another window. */
+  readonly #expiredApprovals = new Set<string>()
   readonly #pendingNotices = new PendingConversationNotices()
   /**
    * Where a conversation seen for the first time learns which Agent it was
@@ -840,13 +842,17 @@ export class SessionRegistry {
 
     if (event.type === 'approval/requested') {
       const record = this.get(runtime, event.approval.sessionId)
+      this.#expiredApprovals.delete(JSON.stringify([runtime, event.approval.sessionId, event.approval.id]))
       record?.approvals.set(String(event.approval.id), event.approval)
       return record
     }
 
     if (event.type === 'approval/resolved') {
       const record = this.get(runtime, event.sessionId)
-      record?.approvals.delete(String(event.approvalId))
+      if (record?.approvals.delete(String(event.approvalId)) && event.resolution.outcome === 'expired') {
+        this.#expiredApprovals.add(JSON.stringify([runtime, event.sessionId, event.approvalId]))
+        if (this.#expiredApprovals.size > 2000) this.#expiredApprovals.delete(this.#expiredApprovals.values().next().value!)
+      }
       return record
     }
 
@@ -982,6 +988,10 @@ export class SessionRegistry {
       if (record.queue.status === 'paused') held.push(record)
     }
     return held
+  }
+
+  approvalExpired(runtime: RuntimeId, id: SessionId, approval: ApprovalId): boolean {
+    return this.#expiredApprovals.has(JSON.stringify([runtime, id, approval]))
   }
 
   hasApproval(runtime: RuntimeId, id: SessionId, approval: ApprovalId): boolean {

@@ -2252,7 +2252,8 @@ export interface HostMethods {
       readonly approvalId: ApprovalId
       readonly decision: ApprovalDecision
     }
-    result: null
+    /** A stale answer was ignored. A delivered answer still returns null. */
+    result: null | { readonly outcome: 'expired' }
   }
 
   /**

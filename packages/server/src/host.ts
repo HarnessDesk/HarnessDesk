@@ -94,6 +94,7 @@ import {
   BROWSER_RETURNED,
   DESK_TOOL_CEILINGS,
   deskContextContent,
+  APPROVAL_EXPIRED,
   approvalId as makeApprovalId,
   FLOW_BOARD_TOOL_NAMES,
   ceilingOfPermission,
@@ -3487,6 +3488,7 @@ export class Host {
     this.options.installs?.forget?.(String(id))
     this.#invalidateDelegations(id)
     this.#settleHeld(id)
+    this.#expireApprovals(id)
     this.registry.detachAll(id)
     this.#quietRuns.runtimeExited(id)
     this.#recordDetachedTranscripts(id)
@@ -6182,6 +6184,7 @@ export class Host {
     })() : null
     try {
       const result = await dispatch(context, method, params)
+      if (method === 'approval/respond' && result !== null) return result
       if (declining) {
         try { this.#team.recordDeclined(declining.runtime, declining.sessionId, declining.request) }
         catch (error) { this.#logger.warn('a Team could not record a declined request', { error: error instanceof Error ? error.name : 'error' }) }
@@ -10805,6 +10808,20 @@ export class Host {
     return this.#browserSites.download({ runtime: String(owner.runtime), sessionId: String(owner.sessionId) }, url, signal)
   }
 
+  /** Withdraw the remaining agent requests before a lost handle clears its queue. */
+  #expireApprovals(runtime: RuntimeId, sessionId?: SessionId): void {
+    const records = sessionId === undefined ? this.registry.all() : [this.registry.get(runtime, sessionId)]
+    for (const record of records) {
+      if (record?.runtime !== runtime) continue
+      for (const approval of [...record.approvals.values()]) {
+        this.#onEvent(runtime, {
+          type: 'approval/resolved', sessionId: record.session.id, approvalId: approval.id,
+          resolution: { outcome: 'expired' },
+        })
+      }
+    }
+  }
+
   #settleHeld(runtime: string, sessionId?: string): void {
     for (const held of this.#heldAnswers.values()) {
       if (held.runtime === runtime && (sessionId === undefined || held.sessionId === sessionId)) {
@@ -14180,7 +14197,7 @@ export class Host {
     await live?.close().catch(() => {})
     const record = this.registry.get(runtime, id)
     if (!record) return
-    record.approvals.clear()
+    if (!live || record.live === live) this.#expireApprovals(runtime, id)
     if (live && record.live === live) {
       record.live = null
       record.detached = false
@@ -15341,7 +15358,10 @@ export class Host {
     }
     if (event.type === 'approval/requested') {
       this.#abandonedApprovals.delete(`${runtime}\u0000${event.approval.sessionId}\u0000${event.approval.id}`)
-    } else if (event.type === 'approval/resolved' && this.#abandonedApprovals.has(`${runtime}\u0000${event.sessionId}\u0000${event.approvalId}`)) {
+    } else if (event.type === 'approval/resolved' && (
+      this.#abandonedApprovals.has(`${runtime}\u0000${event.sessionId}\u0000${event.approvalId}`) ||
+      this.registry.approvalExpired(runtime, event.sessionId, event.approvalId)
+    )) {
       return
     }
     if (event.type === 'notice') {
@@ -15465,6 +15485,15 @@ export class Host {
           approval.options.find((option) => option.id === decision.optionId)?.intent === 'deny')
       if (denied) this.#team.noteDenial(runtime, String(event.sessionId))
     }
+    // A scoped notice survives the turn summary and is visible even with work folded.
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'expired') {
+      const pending = this.registry.get(runtime, event.sessionId)?.approvals.get(String(event.approvalId))
+      if (pending) this.#onEvent(runtime, {
+        type: 'notice', class: 'conversation', level: 'warning', sessionId: event.sessionId,
+        kind: 'conversation:warning', message: APPROVAL_EXPIRED,
+        contentKey: approvalKey(runtime, event.sessionId, event.approvalId),
+      })
+    }
     // One audit log, whichever agent. Recorded before fan-out so the
     // log holds what happened even if no window was open to see it.
     this.#audit.record(runtime, event, (sessionId) =>
@@ -15488,6 +15517,7 @@ export class Host {
     // that turn from the registry's live status.
     if (event.type === 'session/closed' || event.type === 'session/detached') {
       this.#settleHeld(runtime, event.sessionId)
+      this.#expireApprovals(runtime, event.sessionId)
       this.#browserSites.endConversation({ runtime: String(runtime), sessionId: String(event.sessionId) })
     }
     if (event.type === 'session/detached') {
@@ -16918,6 +16948,7 @@ export class Host {
     if (health.state !== 'ready' && health.state !== 'idle') {
       this.#invalidateDelegations(runtime)
       this.#settleHeld(runtime)
+      this.#expireApprovals(runtime)
       const preserve = new Set<object>()
       if (health.state === 'starting') {
         const current = this.#startingRuntimes.get(id)
@@ -17523,7 +17554,7 @@ export class Host {
         const retrying = project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === key && chat.holder === 'lead') && this.#leadChats?.incidents?.waiting(key)
         return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
       },
-      respond: async (params) => { await this.call('approval/respond', params) },
+      respond: (params) => this.call('approval/respond', params),
       options: (runtime, id) => {
         const record = this.registry.get(runtime, id)
         return record ? record.live?.options() ?? record.session.options ?? null : null
