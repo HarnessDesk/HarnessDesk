@@ -132,6 +132,8 @@ const env = {
   USERPROFILE: join(scratch, 'user'),
   HARNESSDESK_LOG_LEVEL: process.env.HARNESSDESK_LOG_LEVEL ?? 'info',
   HARNESSDESK_QUIT_WITHOUT_ASKING: '1',
+  // Chromium's own log on stderr: a renderer or GPU failure says so there, and nowhere else on a runner.
+  ELECTRON_ENABLE_LOGGING: '1',
   HARNESSDESK_CODEX_BINARY: launcher,
   CODEX_HOME: join(home, 'codex-home'),
 }
@@ -156,6 +158,7 @@ try {
     })
     // Keep the app's output flowing (a full pipe stalls the writer on Windows) and the tail for a failure.
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output = (output + chunk.toString()).slice(-20_000) })
+    child.on('exit', (code, signal) => console.error(`smoke:   the app exited (code ${code}${signal ? `, signal ${signal}` : ''})`))
     const browserUrl = await waitForDebugger(child, 120_000)
     debuggerPort = Number(new URL(browserUrl).port)
     console.log('smoke:   the app is up; waiting for its window')
@@ -318,8 +321,8 @@ async function diagnose() {
   if (diagnosed) return
   diagnosed = true
   if (output) console.error(`\nsmoke: the app's last output:\n${output}`)
-  for (const file of listFiles(home).filter((path) => /\.(log|jsonl)$/.test(path)).slice(0, 8)) {
-    try { console.error(`\nsmoke: ${file.slice(home.length + 1)} (last lines):\n${readFileSync(file, 'utf8').split('\n').slice(-40).join('\n')}`) } catch {}
+  for (const file of [...listFiles(home), ...listFiles(profile)].filter((path) => /\.(log|jsonl|ndjson)$/.test(path)).slice(0, 8)) {
+    try { console.error(`\nsmoke: ${file.slice(scratch.length + 1)} (last lines):\n${readFileSync(file, 'utf8').split('\n').slice(-40).join('\n')}`) } catch {}
   }
   if (debuggerPort) {
     const pages = await fetch(`http://127.0.0.1:${debuggerPort}/json/list`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json()).catch((error) => error.message)
