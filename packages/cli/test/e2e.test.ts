@@ -75,6 +75,25 @@ const rig = async (t: TestContext) => {
   return { directory, home, h, door, repo, run, complete }
 }
 
+test('flow commands refuse an unopened folder and flows lists summaries or names', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await rig(t)
+  const other = await makeRepo('hd-cli-unopened-')
+  t.after(() => rm(other.dir, { recursive: true, force: true }))
+  for (const args of [['flows'], ['flow', 'preview', 'review-pr'], ['flow', 'start', 'review-pr', '--yes']]) {
+    const child = launch(t, r.directory, r.home, [...args, '--project', other.dir])
+    assert.equal(await child.exit, 4, child.output().stderr)
+    assert.match(child.output().stderr, /^refused: .*harnessdesk open /)
+    assert.ok(child.output().stderr.includes(other.dir))
+  }
+  const folder = join(r.repo.dir, '.harnessdesk', 'flows')
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, 'demo.yml'), 'version: 2\nname: Demo handoff\nroles:\n  handoff: { kind: person, outcomes: [done] }\nseed: { role: handoff, title: Hand off }\n')
+  const child = launch(t, r.directory, r.home, ['flows', '--project', r.repo.dir])
+  assert.equal(await child.exit, 0, child.output().stderr)
+  assert.match(child.output().stdout, /demo  project  Demo handoff/)
+  assert.match(child.output().stdout, /review-pr  builtin  Two blind reviews and a script check; you merge\./)
+})
+
 test('built CLI reads the real host and canonical relative/symlink project filters', { timeout: REAL_HOST_TEST_MS }, async t => {
   const r = await rig(t)
   const desks = launch(t, r.directory, r.home, ['desks'])
@@ -990,12 +1009,12 @@ test('status and run show replay the window stream, including check evidence, pa
   await new Promise<void>(resolve => server.listen(socket, resolve)); await chmod(socket, 0o600)
   await writeFile(socket.replace('.sock', '.json'), JSON.stringify({ home, pid: process.pid, startedAt: 1, hostVersion: 'demo', protocolVersion: 1 }), { mode: 0o600 })
   t.after(async () => { for (const ws of sockets.clients) ws.terminate(); await new Promise<void>(resolve => sockets.close(() => server.close(() => resolve()))); await rm(directory, { recursive: true, force: true }) })
-  const show = launch(t, directory, home, ['run', 'show', 'demo-run', '--trace-wire'])
+  const show = launch(t, directory, home, ['run', 'show', 'demo-run', '--seats', '--trace-wire'])
   assert.equal(await show.exit, 0, show.output().stderr)
   assert.equal(show.output().stdout, [
     'demo-run  Scripted demo  running  unattended  revision demo-revision  continues previous-run  This desk only',
     ...replay.expectedRows, 'writer  override  demo',
-    'writer  Seat writer-seat', 'skills  1 reported · ~1.2K tokens', 'mcp  0 reported',
+    'writer  Seat writer-seat  Writer', 'skills  1 reported · ~1.2K tokens', 'mcp  0 reported',
     'memory  not reported — The agent does not report memory.', 'agents  0 reported',
     '0 loaded · 1 not loaded', '  pending-skill  Review this content before loading it.', '',
   ].join('\n'))
@@ -1020,7 +1039,7 @@ test('status and run show replay the window stream, including check evidence, pa
   assert.ok(ended.output().stdout.includes('Stopped by you  This desk only  Pause the demo.'))
   assert.deepEqual(unexpectedMethods, [])
   omittedMethod = 'session/loadout'
-  const unknown = launch(t, directory, home, ['run', 'show', 'demo-run'])
+  const unknown = launch(t, directory, home, ['run', 'show', 'demo-run', '--seats'])
   assert.equal(await unknown.exit, 1)
   assert.match(unknown.output().stderr, /methodFailed: Unexpected stub method: session\/loadout/)
   assert.deepEqual(unexpectedMethods, ['session/loadout'])
@@ -1172,4 +1191,60 @@ rules:
   const handoff = launch(t, directory, d.stateDir, ['card', 'handoff', run.goal, String(card!.id)])
   assert.equal(await handoff.exit, 0, handoff.output().stderr)
   assert.equal(handoff.output().stdout, 'The investigation is complete.\nThe demo file is intact.\n')
+})
+
+
+test('review-pr reports a PR evidence wait across CLI reads and resumes on observed PR evidence', { timeout: REAL_HOST_TEST_MS }, async t => {
+  // The check runner has its own integration tests. Supply its completed result here
+  // so this test can exercise PR observation on hosts that cannot inspect process groups.
+  const { EvidencePlane } = await import(new URL('../../../server/dist/src/evidence/plane.js', import.meta.url).href) as typeof import('../../server/src/evidence/plane.js')
+  const gate = t.mock.method(EvidencePlane.prototype, 'runFlowCheck', async () => ({
+    result: { exit: 0, timedOut: false, tail: '' }, evidence: null, problem: null,
+  }))
+  let evidenceTime = Date.now()
+  const d = await flowRig.desk(t, undefined, { evidenceNow: () => evidenceTime })
+  const directory = await mkdtemp('/tmp/hd-door-')
+  const door = await openClientDoor({ host: d.host, logger: silent, home: d.stateDir, directory, hostVersion: '9.9.9' })
+  assert.ok(door)
+  t.after(async () => { await door.close(); await rm(directory, { recursive: true, force: true }) })
+  const invoke = (...args: string[]) => launch(t, directory, d.stateDir, args)
+  const previewArgs = ['flow', 'preview', 'review-pr', '--project', d.root, '--input', 'task=Fix the quantity guard', '--json']
+  const noRemote = invoke(...previewArgs)
+  assert.equal(await noRemote.exit, 0, noRemote.output().stderr)
+  assert.match(noRemote.lines()[0].problems.map((problem: { text: string }) => problem.text).join('\n'),
+    /referee step requires an open pull request.*no GitHub remote/)
+  const source = await flowRig.shipped(d, 'review-pr')
+  const run = await flowRig.start(d, source, flowRig.TASK)
+  const [fixer] = await flowRig.claimed(d, run.goal, 'fixer', 1)
+  await flowRig.write(d, fixer!, 'fixed')
+  for (const card of await flowRig.claimed(d, run.goal, 'reviewer', 2)) await flowRig.review(d, card, 'approve')
+  const read = () => d.host.flowsPlane.executionOf(run.id)
+  await flowRig.whenChanged(d, () => {
+    const current = read()
+    assert.equal(current?.state, 'running', current?.reason ?? 'Run is unavailable')
+    return current?.rounds.at(-1)?.state === 'waiting-evidence' ? true : null
+  }, 'the pull request wait')
+  assert.equal(gate.mock.callCount(), 1)
+  assert.match(read()?.reason ?? '', /work.*no GitHub remote.*cannot reach/)
+  await flowRig.git(d.root, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+  await d.host.flowsPlane.wakeEvidence(run.goal)
+  const expected = /Push work and open a pull request for it.*desk sees it open/
+  assert.match(read()?.reason ?? '', expected)
+  for (const args of [
+    ['waiting'], ['status'], ['runs'], ['run', 'show', run.id], ['run', 'wait', run.id, '--timeout', '3'],
+  ]) {
+    const child = invoke(...args)
+    assert.equal(await child.exit, args[1] === 'wait' ? 5 : 0, child.output().stderr)
+    assert.match(child.output().stdout, expected)
+    if (args[0] === 'status') assert.match(child.output().stdout, /needs-you.*Push work/)
+  }
+  const status = invoke('status', '--json')
+  assert.equal(await status.exit, 0, status.output().stderr)
+  assert.equal(status.lines()[0].teams[0].activity, 'needs-you')
+  assert.equal(status.lines()[0].overviews[0].overview.run.needsYou, true)
+  d.forge.open.add('work')
+  evidenceTime += 6 * 60 * 1000
+  await d.host.call('evidence/board', { room: run.goal })
+  await flowRig.person(d, run.goal, 'referee', 'merged')
+  await flowRig.settled(d, run.id)
 })

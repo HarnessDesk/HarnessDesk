@@ -42,3 +42,12 @@ export function checkoutWait(execution: FlowExecution | null | undefined, surfac
     : ' If the Run stays waiting, stop it and choose Run again.'
   return { card: Number(match[1]), summary: `Card #${match[1]}: ${reason}. ${fix}${restart ? recovery : ''}` }
 }
+
+/** Pull request evidence a person can supply, with the host's recovery text. */
+export function pullRequestWait(execution: FlowExecution | null | undefined): { card: number; summary: string } | null {
+  if (execution?.state !== 'running' || !execution.reason) return null
+  const round = execution.rounds.at(-1)
+  return round?.state === 'waiting-evidence' && round.pullRequestWait !== undefined
+    ? { card: round.pullRequestWait, summary: execution.reason }
+    : null
+}

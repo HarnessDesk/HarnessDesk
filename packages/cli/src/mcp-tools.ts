@@ -16,7 +16,8 @@
  *   own approval prompt;
  * - `--unattended`: never offered. A start from an MCP client is attended, so
  *   a ceiling a seat cannot hold asks the person rather than being raised;
- * - `--watch` and `--until`: streams with no end, which a tool call cannot be.
+ * - `--watch` and `--until`: streams with no end, which a tool call cannot be;
+ * - `--seats`: adds details to text output; the tool reads JSON.
  */
 import { FLAG_KEYS } from './cli.js'
 import type { ArgumentDoc, OptionDoc } from './reference.js'
@@ -67,7 +68,7 @@ export const MCP_RUN_WAIT_DEFAULT = 600
 export const MCP_RUN_WAIT_MAX = 3600
 
 /** Flags no tool offers. */
-const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watch', 'until'])
+const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats'])
 const LISTS = new Set(['input', 'seat'])
 const FILES = new Set(['briefFile', 'contextFile'])
 

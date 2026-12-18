@@ -44,6 +44,20 @@ test('preview prints attachment counts and indented refusal reasons with sanitiz
   ] } }]
   printPreview({ ...preview, seats }, stream)
   assert.match(chunks.join(''), /skills runtime defaults  servers 0 load · 1 will not load/)
+
+  chunks.length = 0
+  printPreview({ ...preview, problems: [
+    ...[0, 1, 2].map(index => ({ level: 'warning' as const, at: `roles.review.seat[${index}]`, text: 'Provider is unknown.' })),
+    { level: 'error', at: 'roles.review', text: 'Provider is unknown.' },
+  ] }, stream)
+  assert.equal(chunks.filter(chunk => chunk.startsWith('warning')).length, 1)
+  assert.match(chunks.join(''), /Provider is unknown\. \(3 occurrences\)/)
+  assert.match(chunks.join(''), /^problem  roles.review  Provider is unknown\.$/m)
+
+  chunks.length = 0
+  printPreview({ ...preview, problems: [0, 1, 2].map(index => ({ level: 'error' as const, at: `roles.review.seat[${index}]`, text: 'No seat could be opened.' })) }, stream)
+  assert.equal(chunks.filter(chunk => chunk.startsWith('problem')).length, 1)
+  assert.match(chunks.join(''), /^problem  roles\.review  No seat could be opened\. \(3 occurrences\)$/m)
 })
 
 test('root and command help come from the command reference without reaching a desk', async () => {
@@ -59,6 +73,8 @@ test('root and command help come from the command reference without reaching a d
     assert.match(out.join(''), /Exit codes/)
   }
   assert.deepEqual(err, [])
+  assert.equal(await runCommand(['flow', 'show', 'fix-and-review'], io), 2)
+  assert.match(err.join(''), /Unknown command flow show\. Did you mean flow preview\?/)
 })
 
 test('usage errors name nearby spellings and distinguish invalid flag values', () => {
@@ -594,20 +610,26 @@ const runLoadoutFixture = () => ({
 })
 
 test('run show prints each distinct Seat report, closed roster members, allowlist readback and missing records', async t => {
-  const run = runLoadoutFixture()
+  const run = { ...runLoadoutFixture(), state: 'running', reason: 'Rule to-merge: Push qty-guard and open a pull request for it.',
+    rounds: [{ n: 1, role: 'gate', state: 'waiting-evidence', cards: [], seats: [], evidence: [] }] }
   const rig = await libraryDesk(t, [], {}, {}, {
     'client/subscribe': { baseline: 1 }, baseline: [{ method: 'flow/execution-changed', params: { execution: run } }],
     'flow/execution': run,
     'evidence/board': { seats: [], records: [] }, 'finding/list': { rows: [] }, 'finding/run': { run: run.id, goal: run.goal, rounds: [] },
     'goal/read': { members: [{ id: 'seat-no-record', role: 'helper', agent: null, session: { runtime: 'runtime-b', sessionId: 'no-record' } }],
-      pastMembers: [{ id: 'seat-demo', role: 'writer\x1b[31m', agent: { name: 'Jane Doe\x1b[31m' }, session: { runtime: 'runtime-a', sessionId: 'demo' } }] },
+      pastMembers: [{ id: 'seat-demo', role: 'writer\x1b[31m', seatLabel: 'demo-model', agent: { name: 'Jane Doe\x1b[31m' }, session: { runtime: 'runtime-a', sessionId: 'demo' } }] },
     'session/loadout': (params: Record<string, unknown>) => params['session'] === 'no-record' ? new WireCallError('notFound', 'No record') : loadoutFixture(),
     'attachment/seat': (params: Record<string, unknown>) => params['seat'] === 'seat-demo' ? { skillsMode: 'allowlist', mcpMode: 'runtime-defaults', results: [
       { identity: { name: 'demo' }, status: 'loaded', reason: null },
       { identity: { name: 'pending\x1b[31m' }, status: 'not-loaded', reason: 'Not approved.\n\x1b]52;c;secret\x07' },
     ] } : null,
   })
-  const result = await runCli(t, ['run', 'show', run.id])
+  const compact = await runCli(t, ['run', 'show', run.id])
+  assert.equal(compact.code, 0, compact.stderr)
+  assert.match(compact.stdout, /Waiting  Rule to-merge: Push qty-guard and open a pull request for it\.\nwriter  Jane Doe  demo-model/)
+  assert.doesNotMatch(compact.stdout, /skills  |Seat seat-demo/)
+  assert.equal(rig.calls.some(call => ['attachment/seat', 'session/loadout'].includes(call.method)), false)
+  const result = await runCli(t, ['run', 'show', run.id, '--seats'])
   assert.equal(result.code, 0, result.stderr)
   assert.match(result.stdout, /writer  Seat seat-demo  Jane Doe/)
   assert.equal(result.stdout.match(/Seat seat-demo/g)?.length, 1)
@@ -665,7 +687,7 @@ test('run show labels empty epochs not recorded and retains attachment readback 
     'session/loadout': { ...loadoutFixture(), epochs: [] },
     'attachment/seat': { skillsMode: 'runtime-defaults', mcpMode: 'allowlist', results: [{ identity: { name: 'docs' }, status: 'loaded', reason: null }] },
   })
-  const result = await runCli(t, ['run', 'show', run.id])
+  const result = await runCli(t, ['run', 'show', run.id, '--seats'])
   assert.equal(result.code, 0, result.stderr)
   assert.match(result.stdout, /writer  Seat seat-demo  Agent 1\nnot recorded\n1 loaded · 0 not loaded/)
   assert.match(result.stdout, /Seat seat-missing\nnot recorded\n1 loaded · 0 not loaded/)

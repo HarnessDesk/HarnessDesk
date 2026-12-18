@@ -1,5 +1,5 @@
 import {
-  CLIENT_METHODS, CLIENT_PROTOCOL, checkoutWait, sessionKey, parseLeadChatChangedParams,
+  CLIENT_METHODS, CLIENT_PROTOCOL, checkoutWait, pullRequestWait, sessionKey, parseLeadChatChangedParams,
   type CheckoutWaitSurface, type ClientMethodName, type ClientTier, type FindingRunView, type FlowExecution, type GoalActivity,
   type HostParams, type HostResult, type HostToClient, type Intent, type TeamState,
   type SeatActivity, type FindingRoundPublication, type Approval, type GoalView, type RuntimeId, type SessionId, type WireNotification, type WireRequest,
@@ -174,10 +174,11 @@ class Observation {
     }
     for (const run of this.runs.values()) {
       const checkout = checkoutWait(run, this.checkoutWaitSurface)
+      const pullRequest = pullRequestWait(run)
       const findings = waitingForFindings(run)
-      if (!checkout && !findings) continue
-      const id = `run:${run.id}:${checkout ? 'checkout' : 'findings'}`
-      const wait = checkout ?? { summary: `${run.reason} Review the findings in the app.` }
+      if (!checkout && !pullRequest && !findings) continue
+      const id = `run:${run.id}:${checkout ? 'checkout' : pullRequest ? 'pull-request' : 'findings'}`
+      const wait = checkout ?? pullRequest ?? { summary: `${run.reason} Review the findings in the app.` }
       live.add(id)
       this.setWaiting({ id, team: run.goal, kind: 'run', run: run.id, ...wait })
     }

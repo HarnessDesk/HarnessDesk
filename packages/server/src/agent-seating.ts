@@ -660,7 +660,7 @@ export const planSeats = (
   words: SeatWords,
   from: SeatPlan['from'] = 'prefer',
   need?: CeilingNeed,
-  options: { readonly includeCandidateCeilings?: boolean } = {},
+  options: { readonly includeCandidateCeilings?: boolean; readonly checkFallbacks?: boolean } = {},
 ): SeatPlan => {
   const chosen = chooseSeat(candidates, offers, need)
   const winner = chosen.seat === null ? null : chosen.passed.length
@@ -677,6 +677,9 @@ export const planSeats = (
     candidates: candidates.map((seat, index): SeatCandidate => {
       const passed = chosen.passed[index]
       if (passed) return candidateOf(passed, words)
+      // A flow may pass over the first eligible seat to find an independent one.
+      const fallback = options.checkFallbacks && winner !== null && index > winner ? reasonAgainst(seat, offers, need) : null
+      if (fallback) return candidateOf(passedFor(seat, fallback), words)
       const ceiling: SeatCandidate['ceiling'] = options.includeCandidateCeilings && need
         ? {
             level: need.level,

@@ -125,7 +125,7 @@ export type FlowGuardResult =
   | { readonly state: 'matched'; readonly evidence: readonly string[]; readonly subjects: readonly FlowSubject[] }
   /** `reason`, when there is one, says which fact contradicted the guard — for a run that ends on it. */
   | { readonly state: 'no-match'; readonly reason?: string }
-  | { readonly state: 'waiting'; readonly reason: string }
+  | { readonly state: 'waiting'; readonly reason: string; readonly pullRequest?: { readonly subject: FlowSubject; readonly state: 'open' | 'merged' } }
 
 export const MISSING_EVIDENCE = 'The evidence this card needs is missing or ambiguous. Observe it again.'
 export const AMBIGUOUS_REVIEWS = 'These reviews name different revisions. Ask for one revision before continuing.'
@@ -133,7 +133,6 @@ export const NO_SUBJECT = 'Nothing in this step’s history changed any files, s
 const WAITING_CHECK = 'Waiting for a passing check at this revision.'
 const WAITING_CI = 'Waiting for CI to go green at this revision.'
 const WAITING_REVIEW = 'Waiting for a structured review at this revision.'
-const WAITING_PR = 'Waiting for the pull request to reach that state.'
 const WAITING_DIFF = 'Waiting for an observed diff at this revision.'
 
 // ----------------------------------------------------------------- chooseFact
@@ -246,8 +245,18 @@ export function evidenceValues(records: readonly EvidenceRecord[]): Readonly<Rec
 
 // ---------------------------------------------------------------- the guard
 
-const waitingFor = (guard: FlowEvidenceGuard): string =>
-  'check' in guard ? WAITING_CHECK : 'ci' in guard ? WAITING_CI : 'review' in guard ? WAITING_REVIEW : 'pr' in guard ? WAITING_PR : WAITING_DIFF
+const waitingFor = (guard: FlowEvidenceGuard, subject: FlowSubject): Extract<FlowGuardResult, { state: 'waiting' }> => {
+  if ('pr' in guard) {
+    const { branch } = subject.checkout
+    const action = branch === null
+      ? `Card #${subject.card} finished on a detached revision. Start the run on a branch that can have a pull request.`
+      : guard.pr === 'open' ? `Push ${branch} and open a pull request for it.`
+        : `Merge the pull request for ${branch}. Push the branch and open one first if needed.`
+    return { state: 'waiting', pullRequest: { subject, state: guard.pr },
+      reason: branch === null ? action : `${action} The run continues when the desk sees it ${guard.pr} at this revision.` }
+  }
+  return { state: 'waiting', reason: 'check' in guard ? WAITING_CHECK : 'ci' in guard ? WAITING_CI : 'review' in guard ? WAITING_REVIEW : WAITING_DIFF }
+}
 
 /** What a fresh, explicit contradiction of one guard at one subject was, in words. */
 const failedFor = (guard: FlowEvidenceGuard, subject: FlowSubject): string =>
@@ -309,15 +318,15 @@ const everySubject = (guard: FlowEvidenceGuard, context: FlowEvidenceContext, su
   const choices = choicesFor(guard, context)
   const evidence: string[] = []
   let failed: FlowSubject | null = null
-  let missing = false
+  let missing: FlowSubject | null = null
   for (const subject of subjects) {
     const verdict = judgeAt(choices, subject)
     if (verdict.state === 'pass') evidence.push(verdict.id!)
     else if (verdict.state === 'fail') failed ??= subject
-    else missing = true
+    else missing ??= subject
   }
   if (failed) return { state: 'no-match', reason: failedFor(guard, failed) }
-  if (missing) return { state: 'waiting', reason: waitingFor(guard) }
+  if (missing) return waitingFor(guard, missing)
   return { state: 'matched', evidence, subjects }
 }
 
