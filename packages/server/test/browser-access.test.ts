@@ -152,6 +152,37 @@ test('a sign-in question outlives a call the client gives up on, and allow once 
   assert.equal(fills, 1)
 })
 
+test('code the agent ran in a site keeps a saved sign-in refused after its grant ends', async () => {
+  const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
+    protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),
+  })
+  const { gate, next, asked } = rig({ credentials })
+  await gate.change({ allowLocal: false })
+  for (const site of ['localhost:3000', 'localhost:4000']) await credentials.addSignIn({ site, username: 'dev@example.com', password: 'fake password' })
+  let fills = 0
+  const use = (site: string, caller = jane) => gate.signIn(caller, { url: 'http://' + site, async fill(values) { values.beforeInput(values.password); fills++; return ['password'] } })
+  const ran = gate.admit(jane, 'devtools', 'http://localhost:3000/')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await ran
+  gate.endTurn(jane)
+  await assert.rejects(use('localhost:3000'), refusal(/has run code in localhost:3000/))
+  // Another site is unaffected, and so is another conversation.
+  const elsewhere = use('localhost:4000')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await elsewhere
+  const fresh = use('localhost:3000', other)
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await fresh
+  // The whole browser covers every site.
+  const whole = gate.admit(jane, 'browser', '')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await whole
+  gate.endTurn(jane)
+  await assert.rejects(use('localhost:4000'), refusal(/has run code/))
+  assert.equal(fills, 2)
+  assert.equal(asked.length, 4)
+})
+
 test('a call that waited while the person took the browser does nothing, whatever the answer', async () => {
   const { gate, asked, next } = rig()
   // Waiting on a question: a parallel call hands the browser over, then the question is answered.

@@ -750,7 +750,8 @@ one in Settings.
 
 Only the built-in browser can use these accounts, on HTTPS or a local web
 site. Sign-in is refused while the conversation has developer access on that
-site or full browser access. This includes the default developer access on
+site or full browser access, and for the rest of a conversation in which the
+agent has run code in that site's pages or had full browser access. This includes the default developer access on
 local sites. Turn off **Allow local sites without asking** to ask separately
 there. A later request for developer access warns that the agent could read
 what a signed-in page holds.

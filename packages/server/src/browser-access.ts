@@ -155,6 +155,12 @@ interface Pending<T> {
 interface Conversation {
   readonly secrets: BrowserSecrets
   readonly signedIn: Set<string>
+  /**
+   * Sites whose pages the agent ran its own code in (the empty key for the whole
+   * browser). Code can outlive the grant that let it run, in a listener the
+   * page still holds, so a sign-in there is refused for the conversation.
+   */
+  readonly ranCode: Set<string>
   signingIn: boolean
   actions: AbortController
   /** Grants and refusals that end with the turn, by grant key. */
@@ -180,6 +186,8 @@ type AccessQuestion = BrowserSiteQuestion | BrowserWholeQuestion
 const SITE_ASK_WAIT_MS = 10 * 60_000
 /** The `asking`, `turn` and `allowed` key for one saved sign-in; no site grant key starts this way. */
 const SIGN_IN_GRANT = 'signIn\n'
+/** `ranCode` for the whole browser: no site key is empty. */
+const ANY_SITE = ''
 const signingIn = (conversation: Conversation): boolean =>
   conversation.signingIn || [...conversation.asking.keys()].some(key => key.startsWith(SIGN_IN_GRANT))
 const HANDED_OVER = 'The person has the browser right now. Wait for browser_handoff to return before using the browser again.'
@@ -427,6 +435,9 @@ export class BrowserAccessGate {
       if (ruleFor(rules, site.key, 'site') === 'block' || conversation.turn.get(grantKey({ kind: 'site', site })) === 'refuse') {
         throw new BrowserRefusal('The person blocked this site.')
       }
+      if (conversation.ranCode.has(site.key) || conversation.ranCode.has(ANY_SITE)) {
+        throw new BrowserRefusal(`Sign-in is refused in this conversation because this agent has run code in ${site.label}'s pages. Start a new conversation to sign in.`)
+      }
       const standing = ruleFor(rules, site.key, 'devtools')
       if (granted(conversation, whole) || conversation.asking.has(grantKey(whole)) ||
           conversation.asking.has(grantKey(dev)) || (standing !== 'block' &&
@@ -540,6 +551,8 @@ export class BrowserAccessGate {
     // rules or for an answer: a parallel call can hand it over meanwhile. An
     // answer still stands for later, but nothing acts while they have it.
     if (this.#conversations.get(conversationKey(caller))?.handoff) throw new BrowserRefusal(HANDED_OVER)
+    if (question.kind === 'browser') conversation.ranCode.add(ANY_SITE)
+    else if (question.kind === 'devtools') conversation.ranCode.add(question.site.key)
   }
 
   /**
@@ -691,7 +704,7 @@ export class BrowserAccessGate {
     const key = conversationKey(caller)
     let conversation = this.#conversations.get(key)
     if (!conversation) {
-      conversation = { secrets: new BrowserSecrets(), signedIn: new Set(), signingIn: false, actions: new AbortController(), turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null, epoch: 0, withdrawn: null }
+      conversation = { secrets: new BrowserSecrets(), signedIn: new Set(), ranCode: new Set(), signingIn: false, actions: new AbortController(), turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null, epoch: 0, withdrawn: null }
       this.#conversations.set(key, conversation)
     }
     return conversation
