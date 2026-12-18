@@ -37,8 +37,8 @@ it('dismisses an option confirmation on hide and never reopens it on reactivatio
 
 it('a real Settings custom add cannot reopen its destination after Work is selected',async()=>{
   const box=document.createElement('div');document.body.append(box);const root=createRoot(box),store=frameDestinationStore(previewStore())
-  let resolve!:(value:RuntimeId|null)=>void
-  const add=vi.spyOn(store,'addAgent').mockImplementation(()=>new Promise(yes=>{resolve=yes}))
+  let resolve!:(value:{runtime:RuntimeId})=>void
+  const add=vi.spyOn(store,'addAgentTelling').mockImplementation(()=>new Promise(yes=>{resolve=yes}))
   store.openDestination({kind:'settings',route:{kind:'add-runtime'}})
   try{
     await act(async()=>root.render(<StoreProvider store={store}><TopBarProvider><MainPages onNewTeam={()=>{}} libraryImportIntent={0} onSignIn={()=>{}}/></TopBarProvider></StoreProvider>))
@@ -49,7 +49,7 @@ it('a real Settings custom add cannot reopen its destination after Work is selec
     })
     act(()=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(node=>node.textContent==='Add runtime')!.click())
     await act(async()=>{store.returnToWork();await new Promise<void>(yes=>requestAnimationFrame(()=>yes()))})
-    await act(async()=>resolve(runtimeId('synthetic-added')))
+    await act(async()=>resolve({runtime:runtimeId('synthetic-added')}))
     expect(add).toHaveBeenCalledTimes(1);expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work');expect(document.querySelector('[role="dialog"]')).toBeNull()
   }finally{act(()=>root.unmount());box.remove()}
 })
@@ -57,7 +57,7 @@ it('a real Settings custom add cannot reopen its destination after Work is selec
 it('a custom add after visiting Add a runtime closes its dialog and returns to the current runtime list', async () => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box), store = frameDestinationStore(previewStore())
-  const add = vi.spyOn(store, 'addAgent').mockResolvedValue(runtimeId('synthetic-added'))
+  const add = vi.spyOn(store, 'addAgentTelling').mockResolvedValue({ runtime: runtimeId('synthetic-added') })
   store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'runtimes', focus: null } })
   const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label)!
   try {

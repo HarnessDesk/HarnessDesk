@@ -75,8 +75,8 @@ const session = (busy: boolean, items: readonly unknown[] = [], id = 's1', outla
   }) as unknown as Session
 
 const calls = {
-  queue: vi.fn(async (_input: unknown, _key?: unknown) => true),
-  steer: vi.fn(async () => true),
+  queue: vi.fn(async (_input: unknown, _key?: unknown, _sendAt?: number, _refuse?: (message: string) => void) => true),
+  steer: vi.fn(async (..._args: Parameters<AppStore['steer']>) => true),
   send: vi.fn(async () => {}),
   interrupt: vi.fn(async (): Promise<boolean> => true),
   stopTasks: vi.fn(async () => {}),
@@ -467,7 +467,10 @@ describe('the composer while a turn is running', () => {
   })
 
   it('keeps a refused steer and its chips in recovery when the composer is empty', async () => {
-    calls.steer.mockImplementationOnce(async () => false)
+    calls.steer.mockImplementationOnce(async (_input, _key, onFailure) => {
+      onFailure?.('The running turn has ended.', true)
+      return false
+    })
     mount({ busy: true, steer: true })
     act(() => window.dispatchEvent(new CustomEvent('harnessdesk:compose', {
       detail: { text: 'steer me', attachments: [{ name: 'spec.md', path: '/w/spec.md', kind: 'file' }] },
@@ -480,6 +483,7 @@ describe('the composer while a turn is running', () => {
     expect(mockRecoveries.get(KEY)?.[0]).toMatchObject({
       text: 'steer me',
       attachments: [{ name: 'spec.md', kind: 'file' }],
+      detail: 'The running turn has ended.',
     })
     expect(container.textContent).toContain('Restore')
   })
@@ -504,6 +508,19 @@ describe('the composer while a turn is running', () => {
     expect(restoreNewer).toBeDefined()
     act(() => restoreNewer?.click())
     expect(textarea().value).toBe('second message')
+  })
+
+  it('returns a refused follow-up to its empty composer with the reason', async () => {
+    calls.queue.mockImplementationOnce(async (_input, _key, _sendAt, onRefusal) => {
+      onRefusal?.('The saved conversation could not be restored.')
+      return false
+    })
+    mount({ busy: false })
+    type('Keep this follow-up')
+    await act(async () => { enter() })
+    expect(textarea().value).toBe('Keep this follow-up')
+    expect(container.textContent).toContain('The saved conversation could not be restored.')
+    expect(mockRecoveries.get(KEY)).toBeUndefined()
   })
 
   it('restores path attachments when the first send is refused before a session exists', async () => {
@@ -999,7 +1016,7 @@ describe('the composer when nothing is running', () => {
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Send later"]')!.click())
     const later = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent?.includes('In 1 hour'))!
     await act(async () => later.click())
-    expect(calls.queue).toHaveBeenCalledWith([{ type: 'text', text: 'summarise what changed today' }], KEY, now + 60 * 60_000)
+    expect(calls.queue).toHaveBeenCalledWith([{ type: 'text', text: 'summarise what changed today' }], KEY, now + 60 * 60_000, expect.any(Function))
     expect(textarea().value).toBe('')
   })
 

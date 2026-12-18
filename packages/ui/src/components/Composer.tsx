@@ -318,6 +318,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
   const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? NEW_SESSION_DRAFT_KEY
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
+  const [sendRefusal, setSendRefusal] = useState<{ key: typeof key; message: string } | null>(null)
   const recalled = useRef<SentPrompt | null>(null)
   const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [attachments, setAttachments] = useState<Attachment[]>(() => [...(drafts.live(draftKey)?.attachments ?? [])])
@@ -716,17 +717,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     [commands, files, runCommand, history, skills, store, trigger],
   )
 
-  /**
-   * `mode: 'now'` is ⌘↵ — add to the turn already running, where the agent can
-   * take it. Everything else goes through `turn/queue`, which is the host's
-   * call to make: it sends at once when nothing is running and holds it when
-   * something is, so the two states cannot disagree across a round trip.
-   */
   const recoverDraft = useCallback((draft: Draft, originKey: ReturnType<typeof sessionKey> | null, failure?: string) => {
-    // The store scopes this to the originating conversation, so a late reply
-    // cannot put one conversation's words into a reused composer for another.
-    // Every refusal takes this path, including an empty composer, so it survives
-    // a remount. Restoring transfers it to the composer and removes the record.
+    // The originating conversation owns the failed message, even across a remount.
     if (originKey) store.addRecoverableDraft(originKey, {
       text: draft.text,
       attachments: draft.attachments,
@@ -774,6 +766,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     }
 
     if (!canSend) return
+    setSendRefusal(null)
     if (images.length > 0 && !acceptsImages) {
       store.notice(
         'warning',
@@ -910,17 +903,28 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // holds until the first is through.
     if (key) release()
 
+    // ⌘↵ steers the running turn. Keep a failed steer in recovery so the person
+    // decides when to bring it back, including when the host's reply was lost.
     if (sendAt === undefined && mode === 'now' && busy && canSteer) {
       let failure: string | undefined
       const accepted = await store.steer(content, key, (message) => { failure = message })
       if (!accepted) recoverDraft(draft, key, failure)
       return
     }
-    // A message that did not get anywhere goes back in the box. Losing what
-    // was typed is the failure this whole feature exists to prevent, so the
-    // one path that can fail has to put it back.
-    const delivered = sendAt === undefined ? await store.queue(content, key) : await store.queue(content, key, sendAt)
-    if (!delivered) recoverDraft(draft, key)
+    // The host sends a queued message at once when idle or holds it while busy.
+    let failure: string | undefined
+    const delivered = key
+      ? await store.queue(content, key, sendAt, message => { failure = message })
+      : sendAt === undefined ? await store.queue(content, key) : await store.queue(content, key, sendAt)
+    if (delivered) return
+    if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
+      drafts.setLive(draftKey, draft)
+      setText(draft.text)
+      setAttachments([...draft.attachments])
+      setSendRefusal({ key, message: failure })
+    } else {
+      recoverDraft(draft, key, failure)
+    }
   }, [
     acceptsImages,
     agentName,
@@ -1214,6 +1218,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         {session && key && <MergeBackNotice key={key} sessionKey={key} />}
         {session && key && <SubagentStrip />}
         {!key && <PromptLinkMarker text={text} />}
+        {sendRefusal && sendRefusal.key === key && <ComposerNotice message={{
+          id: 'composer-send-refused',
+          tone: 'warning',
+          title: 'Message not sent.',
+          body: sendRefusal.message,
+        }} />}
         {storedRecoverable.map(({ key: ownerKey, item }) => (
           <ComposerNotice
             key={`stored-${ownerKey}-${item.id}`}

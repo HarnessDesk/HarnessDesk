@@ -453,6 +453,7 @@ export class SessionRegistry {
         mergeRead(existing.session, this.#settle(existing, session), (turn) => existing.watched.has(turn.id)),
       )
       if (live) {
+        live.reserveTurnIds?.(existing.session.turns.map(turn => turn.id))
         existing.live = live
         existing.detached = false
         existing.reopenRefusals = 0
@@ -463,6 +464,7 @@ export class SessionRegistry {
     const inherited = session.forkedFrom
       ? noticesFromFork(session, this.get(session.runtime, session.forkedFrom)?.session)
       : session
+    live?.reserveTurnIds?.(inherited.turns.map(turn => turn.id))
     let heldSession = inherited
     let bodyRevision = 0
     let bodyAuthorityEpoch = 0

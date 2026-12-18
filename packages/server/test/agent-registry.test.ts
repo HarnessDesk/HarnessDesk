@@ -411,7 +411,7 @@ const hostWith = async (t: { after(fn: () => unknown): void }) => {
   const stateDir = await tempDir()
   const store = new AgentRegistryStore(join(stateDir, 'agents.json'))
   const directory = directoryWith(store, async (command) =>
-    command === 'gemini' ? '/usr/local/bin/gemini' : null,
+    ['gemini', 'my-agent'].includes(command) ? `/usr/local/bin/${command}` : null,
   )
   const host = new Host({
     logger: silent,
@@ -443,10 +443,44 @@ test('acp/register brings the runtime up and tells every window', async (t) => {
   assert.ok(hello.runtimes.some((entry) => entry.id === 'gemini'))
 })
 
-test('acp/register refuses an id that is already running', async (t) => {
-  const { host } = await hostWith(t)
-  host.register(new FakeRuntime({ id: 'gemini' as RuntimeId, name: 'Occupied' }))
-  await assert.rejects(host.call('acp/register', { template: 'gemini' }), /already running/)
+test('acp/register identifies an existing runtime without registering it again', async (t) => {
+  const { host, pushed, store } = await hostWith(t)
+  const request = { custom: { name: 'My Local Agent', command: 'my-agent' } }
+  const added = await host.call('acp/register', request)
+  const duplicate = await host.call('acp/register', request)
+  assert.ok('alreadyAdded' in duplicate && duplicate.alreadyAdded === true)
+  assert.equal(duplicate.info.presentation.name, added.info.presentation.name)
+  assert.equal(pushed.filter(event => event.method === 'runtime/added').length, 1)
+  assert.equal(store.entries().length, 1)
+})
+
+test('a missing custom executable is refused before a registration is written', async (t) => {
+  const { host, store, stateDir, pushed } = await hostWith(t)
+  const missing = join(stateDir, 'missing-agent')
+  await assert.rejects(host.call('acp/register', {
+    custom: { name: 'Missing Agent', command: missing },
+  }), { message: `No executable was found at “${missing}”.` })
+  assert.equal(store.has('missing-agent'), false)
+  assert.equal(pushed.some(event => event.method === 'runtime/added'), false)
+})
+
+test('a custom command is looked up on the PATH the agent itself starts with', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const directory = new AgentDirectory({
+    store,
+    build: (config) => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
+    usageFor: () => null,
+    which: async (command, env) => env?.['PATH'] === '/opt/agent/bin' ? `/opt/agent/bin/${command}` : null,
+  })
+  const added = await directory.register({
+    custom: { name: 'Env Agent', command: 'env-agent', env: { PATH: '/opt/agent/bin' } },
+  }, new Set())
+  assert.ok('runtime' in added)
+  assert.ok(store.has('env-agent'))
+  await assert.rejects(directory.register({ custom: { name: 'Plain Agent', command: 'env-agent' } }, new Set()),
+    { message: 'The command “env-agent” was not found on your PATH.' })
 })
 
 test('a custom agent registers under a slug of its name', async (t) => {
@@ -477,6 +511,19 @@ test('acp/remove unregisters the runtime and the row, and refuses what it does n
     host.call('acp/remove', { runtime: 'builtin' as RuntimeId }),
     /nothing to unregister/,
   )
+})
+
+test('saved conversations stay readable after their runtime is removed', async t => {
+  const { host, stateDir } = await hostWith(t)
+  await host.start()
+  const { runtime } = await host.call('acp/register', { template: 'gemini' })
+  const opened = await host.call('session/create', { runtime, options: { cwd: stateDir } })
+  const address = { runtime, sessionId: opened.id }
+  await host.call('turn/send', { ...address, input: [{ type: 'text', text: 'Check this project' }] })
+  await host.call('acp/remove', { runtime })
+  const saved = await host.call('session/read', address)
+  assert.ok(saved.itemsLoaded)
+  assert.ok(saved.turns.some(turn => turn.items.some(item => item.type === 'userMessage')))
 })
 
 // ---------------------------------------------------------- the ACP registry
@@ -651,7 +698,7 @@ test('removing a registry-installed agent deletes its download; removing anythin
     store,
     build: (config) => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
     usageFor: () => null,
-    which: async () => null,
+    which: async command => command === process.execPath ? command : null,
     registry,
   })
   const host = new Host({
@@ -674,7 +721,7 @@ test('removing a registry-installed agent deletes its download; removing anythin
 
   // A custom row has no provenance and owns no download: nothing to delete.
   registry.calls.length = 0
-  await host.call('acp/register', { custom: { name: 'Plain', command: 'plain' } })
+  await host.call('acp/register', { custom: { name: 'Plain', command: process.execPath } })
   await host.call('acp/remove', { runtime: 'plain' as RuntimeId })
   assert.ok(
     !registry.calls.some((entry) => entry.startsWith('uninstall:')),
@@ -690,7 +737,7 @@ test('an update replaces the download and collects the build it superseded', asy
     store,
     build: (config) => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
     usageFor: () => null,
-    which: async () => null,
+    which: async command => command === process.execPath ? command : null,
     registry,
   })
   const host = new Host({
@@ -719,7 +766,7 @@ test('an update replaces the download and collects the build it superseded', asy
   assert.ok(registry.calls.includes('uninstallVersion:goose@1.0.0'))
 
   // An agent the desk did not install is its package manager's to update.
-  await host.call('acp/register', { custom: { name: 'Plain', command: 'plain' } })
+  await host.call('acp/register', { custom: { name: 'Plain', command: process.execPath } })
   await assert.rejects(
     host.call('acp/update', { runtime: 'plain' as RuntimeId }),
     /package manager updates it/,

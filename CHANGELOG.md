@@ -7,6 +7,10 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Adding an agent that is already there shows it instead of failing.** Adding the same agent twice ended in an error about an id already running; the add now points at the existing one with **Show runtime**. A custom command that is not on your PATH is refused at the Command field before anything is saved.
+- **Removing an agent finishes cleanly, and it can be added back.** The registration was deleted before the agent had stopped, so a failed stop could leave half an agent behind; removal now waits for the stop. An agent still installed on this Mac is offered again under **Found on this Mac** right after you remove it.
+- **A message to a removed agent says what happened.** Sending, queueing or reading tasks on a conversation whose agent was removed showed a raw host error; it now says the agent is not added, and Team seats whose agent is gone read **Unavailable** with **Add a runtime**.
+- **A reopened conversation keeps every earlier reply.** When an agent's replay skipped a tool step, the reply after it could take over an earlier turn's place; saved turns now keep their identity and the next turn gets a fresh one.
 - **Every screen holds at small windows and large text.** At 900×640 or 150% text, panes, menus, tables and dialogs no longer clip, overlap or run off the window; Teams, Dashboard, History, Settings and the library reflow instead.
 - **Side panes keep the conversation in reach.** When a browser or terminal pane has to take the window, it offers **Back to conversation**; a docked pane can be dragged until the conversation reaches its minimum, and long code lines scroll instead of being cut.
 - **Tables read as one family.** Headers, row heights, number alignment, truncation and empty states match across Dashboard, Settings and the library.

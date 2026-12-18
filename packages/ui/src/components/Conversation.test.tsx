@@ -16,6 +16,7 @@ import styles from './Conversation.module.css'
 import { TopBarProvider, TopBarOutlet, WorkDetailsOutlet } from '../panels/top-bar'
 import * as harness from '../preview/harness'
 import { FrameWall } from '../preview/frames-frame-wall'
+import { invalidateInstalledAgents } from '../lib/first-run'
 
 /**
  * What a conversation says when it has nothing to show.
@@ -1661,6 +1662,26 @@ it('keeps a successful add hidden after the empty pane remounts without rescanni
   await act(async () => {})
   expect(store.agentCatalog).toHaveBeenCalledTimes(1)
   expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+})
+
+it('offers a still-installed runtime again after it is removed', async () => {
+  const { store } = rig(null)
+  const snapshot = store.getSnapshot()
+  const base = snapshot.runtimes
+  const beta = { ...base[0]!, id: runtimeId('beta'), presentation: { name: 'Beta' } }
+  Object.assign(snapshot, { runtimes: [...base, beta] })
+  vi.mocked(store.agentCatalog)
+    .mockResolvedValueOnce([{ ...installedTemplate('beta', 'Beta'), registered: true }])
+    .mockResolvedValueOnce([installedTemplate('beta', 'Beta')])
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('button[aria-label="Add Beta"]')).toBeNull()
+  // The store invalidates the scan when a runtime leaves the catalogue.
+  Object.assign(snapshot, { runtimes: base })
+  invalidateInstalledAgents(store as never)
+  render(store, null)
+  await act(async () => {})
+  expect(container.querySelector('button[aria-label="Add Beta"]')).not.toBeNull()
 })
 
 it('does not offer a registered runtime even when the scan has a stale unregistered row', async () => {

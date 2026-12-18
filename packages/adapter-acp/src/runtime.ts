@@ -6206,6 +6206,11 @@ class AcpSession implements AgentSession {
   /** A load replayed nothing: the first turn begun here makes the read partial (`finishReplay`). */
   #partialAtNextTurn = false
   #turnPrefix = 'turn-'
+  #reservedTurnIds = new Set<TurnId>()
+
+  reserveTurnIds(ids: readonly TurnId[]): void {
+    this.#reservedTurnIds = new Set(ids)
+  }
 
   finishReplay(loaded: AcpNewSessionResult, replayed = true): void {
     if (!replayed) {
@@ -6608,7 +6613,11 @@ class AcpSession implements AgentSession {
         `${this.#host.agentName} is still working on the last message; wait for the turn to end, or interrupt it.`,
       )
     }
-    const id = turnId(`${this.#turnPrefix}${++this.#counter}`)
+    let id = turnId(`${this.#turnPrefix}${++this.#counter}`)
+    if (this.#reservedTurnIds.has(id)) {
+      this.#turnPrefix = `turn-r${randomUUID()}-`
+      id = turnId(`${this.#turnPrefix}${this.#counter}`)
+    }
     if (this.#partialAtNextTurn) {
       this.#partialAtNextTurn = false
       this.#partialHistory = true

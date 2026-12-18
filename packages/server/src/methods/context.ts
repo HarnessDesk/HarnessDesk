@@ -463,7 +463,7 @@ export interface HostContext {
     /** Brand-deduped, for the library engine. */
     inventory(): Promise<InventoryAgent[]>
     register(runtime: AgentRuntime): void
-    unregister(id: RuntimeId): Promise<void>
+    unregister(id: RuntimeId, removeRegistration?: () => Promise<void>): Promise<void>
     resources(): Promise<readonly import('@harnessdesk/protocol').RuntimeResources[]>
     recycle(runtime: AgentRuntime): Promise<boolean>
     prepareIntent(runtime: AgentRuntime): Promise<void>
