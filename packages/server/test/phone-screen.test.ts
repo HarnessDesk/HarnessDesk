@@ -154,6 +154,17 @@ test('reads of the grants at the same moment ask macOS once, and a later read as
   assert.equal(calls, before + 2)
 })
 
+test('a computer that cannot share its apps says so with the switch off, and turning it on changes nothing it can do', async t => {
+  for (const streams of [new ScreenStreams({ platform: 'win32' }), new ScreenStreams({ executable: process.execPath, platform: 'darwin', release: '22.6.0' })]) {
+    const r = await rig(t, { enabled: false, streams })
+    const off = await r.screen.state()
+    assert.deepEqual({ enabled: off.enabled, available: off.available, reason: off.reason }, { enabled: false, available: false, reason: 'macos' })
+    const on = await r.screen.setEnabled(true)
+    assert.deepEqual({ enabled: on.enabled, available: on.available, reason: on.reason }, { enabled: true, available: false, reason: 'macos' })
+    await assert.rejects(r.screen.windows({ device: ref() }), code('screenOff'))
+  }
+})
+
 test('below macOS 14 and without both grants, the state says why and every call is refused', async t => {
   const old = await rig(t, { streams: new ScreenStreams({ executable: process.execPath, platform: 'darwin', release: '22.6.0' }) })
   const state = await old.screen.state()

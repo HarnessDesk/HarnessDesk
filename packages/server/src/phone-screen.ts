@@ -378,7 +378,9 @@ export class PhoneScreen {
     // Off, the grants answer nothing anyone is shown, and asking the helper can take its whole timeout: a desk
     // opening Settings › Mobile must not wait on macOS to learn that the switch is off.
     const permissions = enabled && supported ? await this.#permissions() : { screenRecording: false, accessibility: false }
-    const reason = !enabled ? 'off' : !supported ? 'macos' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : this.#locked ? 'locked' : undefined
+    // A computer that cannot share its apps says so before anyone turns the switch on, so Settings can explain it
+    // rather than offer a switch that does nothing (Windows, Linux, macOS before 14).
+    const reason = !supported ? 'macos' : !enabled ? 'off' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : this.#locked ? 'locked' : undefined
     const phone = params.device ? this.#link?.device(deviceId(params.device)) : undefined
     const allowed = phone?.tiers.includes('screen') ?? false
     const live = this.#live

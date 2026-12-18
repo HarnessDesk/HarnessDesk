@@ -1008,7 +1008,7 @@ class PreviewStore {
   screenState: import('@harnessdesk/protocol').ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
   #screen(enabled: boolean): import('@harnessdesk/protocol').ScreenState {
     const { permissions, session } = this.screenState
-    const reason = !enabled ? 'off' : this.screenState.reason === 'macos' ? 'macos' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : undefined
+    const reason = this.screenState.reason === 'macos' ? 'macos' : !enabled ? 'off' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : undefined
     return { enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions, session: enabled ? session : null }
   }
 
