@@ -103,19 +103,53 @@ test('saved sign-ins recheck standing access and keep filled secrets private acr
   await gate.change({ add: { site, kind: 'devtools', decision: 'allow' } })
   question.answer(BROWSER_ALLOW_CONVERSATION)
   await assert.rejects(pending, refusal(/run code/))
+  // The answer was the person's and stands; the developer-access check is made again on every use.
   await gate.change({ remove: { site, kind: 'devtools' } })
-  const allowed = use()
-  ;(await next()).answer(BROWSER_ALLOW_CONVERSATION)
-  await allowed
+  await use()
   gate.endTurn(jane)
   await use()
-  assert.equal(asked.length, 2)
+  assert.equal(asked.length, 1)
   await credentials.removeSignIn(account.items[0]!.id)
   const echo = password + ' 287082'
   assert.equal(gate.redactor(jane)(echo), '•••• ••••')
   assert.equal(gate.redactor(other)(echo), echo)
   gate.endConversation(jane)
   assert.equal(gate.redactor(jane)(echo), echo)
+})
+
+test('a sign-in question outlives a call the client gives up on, and allow once is used once', async () => {
+  const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
+    protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),
+  })
+  const { gate, next, asked } = rig({ credentials, ceilingMs: 20 })
+  await gate.change({ allowLocal: false })
+  const site = 'localhost:3000'
+  await credentials.addSignIn({ site, username: 'dev@example.com', password: 'fake password' })
+  let fills = 0
+  const use = () => gate.signIn(jane, { url: 'http://' + site, async fill(values) { values.beforeInput(values.password); fills++; return ['password'] } })
+  await assert.rejects(use(), refusal(/^Still waiting for the person to allow signing in/))
+  const question = await next()
+  assert.equal(question.signal.aborted, false)
+  // Asking again joins the same card rather than refusing or asking twice.
+  await assert.rejects(use(), refusal(/^Still waiting/))
+  assert.equal(asked.length, 1)
+  // Other access waits for the sign-in.
+  await assert.rejects(gate.admit(jane, 'site', 'http://localhost:3000/'), refusal(/sign-in is in progress/))
+  // Answered between calls: the next call signs in without a second card.
+  question.answer(BROWSER_ALLOW_TURN)
+  await new Promise(resolve => setImmediate(resolve))
+  await use()
+  assert.equal(fills, 1)
+  // Allow once was used: the next sign-in asks again, and a refusal stands for the turn.
+  await assert.rejects(use(), refusal(/^Still waiting/))
+  ;(await next()).answer(BROWSER_REFUSE)
+  await new Promise(resolve => setImmediate(resolve))
+  await assert.rejects(use(), refusal(/did not allow/))
+  assert.equal(asked.length, 2)
+  gate.endTurn(jane)
+  await assert.rejects(use(), refusal(/^Still waiting/))
+  assert.equal(asked.length, 3)
+  assert.equal(fills, 1)
 })
 
 test('a call that waited while the person took the browser does nothing, whatever the answer', async () => {

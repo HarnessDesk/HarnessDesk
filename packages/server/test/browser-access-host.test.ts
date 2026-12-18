@@ -379,7 +379,11 @@ test('saved sign-ins ask on the current document, mask later tools and refuse de
   assert.equal(card.summary, 'Sign in to staging.acme.dev as jane@acme.dev?')
   assert.deepEqual(card.options.map(o => o.label), ['Allow once', 'Allow for this conversation', 'Deny'])
   assert.equal((await denied).ok, false)
+  // A refusal stands for the turn: no second card until the next one.
+  assert.match(JSON.stringify(await use()), /did not allow/)
   assert.deepEqual(inserted, [])
+  runtime.sessions.get(session.id)!.finish()
+  await host.call('turn/send', { ...params, input: [{ type: 'text', text: 'Try again.' }] })
   const allowed = use()
   await respond('signIn', BROWSER_ALLOW_TURN)
   const masked = (result: Awaited<ReturnType<typeof invoke>>) => {

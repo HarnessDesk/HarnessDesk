@@ -741,8 +741,12 @@ On the sign-in page, the agent calls `browser_sign_in`. It cannot specify
 a site. If several accounts match, it chooses a username. The approval names
 both site and account. **Allow once** covers one use. **Allow for this
 conversation** covers that saved account until the conversation closes. You
-can also deny, with or without a reason. With no matching account, use
-`browser_handoff` or add one in Settings.
+can also deny, with or without a reason; a denial stands until the turn ends.
+Like the other questions, the card stays up when the agent's client gives up
+on a call: the agent calls again to keep waiting, and an answer given in
+between is used by its next call. Other browser access waits while a sign-in
+is asked or under way. With no matching account, use `browser_handoff` or add
+one in Settings.
 
 Only the built-in browser can use these accounts, on HTTPS or a local web
 site. Sign-in is refused while the conversation has developer access on that
