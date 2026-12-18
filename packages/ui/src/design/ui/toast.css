@@ -1,0 +1,3 @@
+.toaster [data-sonner-toast][data-styled='true'] [data-close-button] {
+  border-radius: var(--hd-radius-full);
+}

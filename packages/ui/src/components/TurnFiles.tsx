@@ -6,7 +6,7 @@ import { knownOpenRoots, reportedPathsLocation } from '../lib/paths'
 import { repositoryRootFor, shellWrittenPaths, totalsByFile } from '../lib/turn-view'
 import { useSelect, useSessionKey, useSnapshotSelector, useStore } from '../state/context'
 import { closedTurnFilesKey } from '../state/snapshot'
-import { Button, Card, ChangeStats, Chip, CodeText, IconTile, MiddleTruncate, Separator, Text } from '../design'
+import { Button, Card, ChangeStats, Chip, CodeText, IconTile, MiddleTruncate, Separator, Text, ToolBodyControls } from '../design'
 import { CrossIcon, DiffIcon, RedoIcon, UndoIcon } from './Icons'
 import styles from './TurnFiles.module.css'
 
@@ -185,7 +185,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
             {reverted && <Chip tone="neutral" size="sm">put back</Chip>}
           </Text>
         </span>
-        <span className={styles.actions}>
+        <ToolBodyControls placement="end">
           {!committed && turn.status !== 'inProgress' &&
             (reverted ? (
               <Button
@@ -245,7 +245,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
           >
             <CrossIcon size={11} />
           </Button>
-        </span>
+        </ToolBodyControls>
       </div>
       {uncovered.length > 0 && !committed && (
         <Text as="p" role="meta" ink="muted" className={styles.files}>

@@ -3691,7 +3691,7 @@ export function LeftColumnBoard() {
   </LeftColumnGroup><LeftColumnBulkBar count={2} onCancel={() => {}}><Button variant="ghost" size="sm">Pin</Button><Button variant="ghost" size="sm">Archive</Button><Button variant="ghost" size="sm">Delete</Button></LeftColumnBulkBar></LeftColumnGroup>}
 </LeftColumnBody>}
   footer={<>{mode === 'editor' && <LeftColumnExplorerFoot onClick={() => {}} />}<LeftColumnSeat notifications={<Button variant="ghost" size="icon-sm" aria-label="Inbox"><BellIcon size={16} /></Button>} settingsOpen={false} onSettings={() => {}}
-    menu={<Button variant="ghost" size="pattern" className="inline-flex items-center gap-(--hd-space-2) px-(--hd-space-2) text-(length:--hd-text) font-(weight:--hd-weight-medium)" data-catalog-size="default"><UserIcon size={16} />Jane Doe</Button>} /></>} />
+    menu={<Button variant="navigation" size="navigation" data-catalog-size="default"><UserIcon size={16} />Jane Doe</Button>} /></>} />
 }
 
 

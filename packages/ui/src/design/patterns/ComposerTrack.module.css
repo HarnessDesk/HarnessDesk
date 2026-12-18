@@ -117,6 +117,12 @@
   flex-shrink: 1;
 }
 
+/* Folder and place share the compact inset. Let their words take the
+   remaining width after both edges of each trigger have been reserved. */
+.trackWorkIn :global([data-align] > button) {
+  padding-inline: var(--hd-space-1);
+}
+
 .trackContentSized :global([data-full-width][data-align] > button),
 .trackPermissions:not([data-folded]):not([data-tight]) :global([data-full-width][data-align] > button),
 .trackMode:not([data-folded]):not([data-tight]) :global([data-full-width][data-align] > button) {

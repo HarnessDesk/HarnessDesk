@@ -362,7 +362,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             {origin && <Text role="meta" truncate title={origin}>from {origin}</Text>}
             <Counts added={count.added} removed={count.removed} binary={binary} {...(id.startsWith(COMMITTED) ? {} : { title: countTitle })} />
             <ToolbarGap />
-            <Button variant="quiet" size="content" onClick={() => store.openFile(guided && git?.root ? `${git.root}/${path}` : absolute(path))}>
+            <Button variant="quiet" size="xs" onClick={() => store.openFile(guided && git?.root ? `${git.root}/${path}` : absolute(path))}>
               Open
             </Button>
             {!folded && hunks.length > 0 && <DiffOptions prefs={diffPreferences.prefs} set={diffPreferences.set} />}
@@ -402,7 +402,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
                   <Text role="meta" truncate title={hunk.header}><CodeText as="code">{hunk.header}</CodeText></Text>
                   <ToolbarGap />
                   <Button
-                    variant="quiet" size="content"
+                    variant="quiet" size="xs"
                     title="Quote this hunk into the composer as a revision request"
                     onClick={() => reviseHunk(path, hunk)}
                   >

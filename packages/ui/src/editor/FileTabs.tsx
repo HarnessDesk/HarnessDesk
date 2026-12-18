@@ -21,7 +21,7 @@ export const FileTabs = ({ tabs, active, preview, dirty, onSelect, onKeep, onClo
         aria-label={unsaved ? `${label}, unsaved` : label} unsaved={unsaved} closeOnHover
         data-preview={preview === tab.path ? '' : undefined}
         onDoubleClick={() => onKeep(tab.path)} onClose={() => onClose(tab.path)}
-        className="group-data-[orientation=horizontal]/tabs:h-(--hd-file-tabs-h) rounded-none border-t-(length:--hd-space-0-5) border-t-transparent pr-[calc(var(--hd-icon-target-sm)+var(--hd-space-2))] group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:bg-(--hd-background) group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:after:opacity-0 data-active:border-t-(--hd-accent) data-preview:italic" />
+        className="group-data-[orientation=horizontal]/tabs:h-(--hd-file-tabs-h) border-t-(length:--hd-space-0-5) border-t-transparent group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:bg-(--hd-background) group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:after:opacity-0 data-active:border-t-(--hd-accent) data-preview:italic" />
     })}
   </DockPanelTabs>
 </div>
