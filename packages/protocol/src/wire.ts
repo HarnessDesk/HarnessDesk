@@ -2748,7 +2748,17 @@ export interface HostMethods {
   /** Starts a new Goal from a frozen, previewed flow. The only v2 call that spends anything. */
   'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding; readonly returnAfterCreate?: boolean }; result: FlowExecution }
   /** One run's current execution state. */
-  'flow/execution': { params: { readonly run: string }; result: FlowExecution }
+  'flow/execution': { params: { readonly run: string; readonly lookForPullRequest?: boolean }; result: FlowExecution }
+  /** The frozen outcomes and observed evidence that opened a person card. */
+  'flow/person-card': {
+    params: { readonly room: string; readonly card: number }
+    result: {
+      readonly outcomes: readonly string[]
+      readonly open: boolean
+      readonly reviewInApp: boolean
+      readonly pullRequests: readonly { readonly number: number; readonly url: string | null; readonly revision: string }[]
+    } | null
+  }
   /** Stops one run as the person. An already ended run is returned unchanged. */
   'flow/execution/stop': { params: { readonly run: string; readonly reason: string }; result: FlowExecution }
   /**

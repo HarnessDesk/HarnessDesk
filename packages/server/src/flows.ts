@@ -452,6 +452,25 @@ export class Flows implements TeamFlows {
     return stored ? this.#executions!.runs(stored.goal).find((one) => one.id === run) ?? null : null
   }
 
+  async lookForPullRequest(run: string): Promise<void> {
+    await this.#executions?.lookForPullRequest(run)
+  }
+
+  async personCardDetails(goal: string, card: number) {
+    if (!this.#team.hasRoom(goal)) return null
+    const intent = this.#team.stateFor(goal).intents.find(one => one.id === card)
+    const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+    if (!intent || step?.kind !== 'person') return null
+    const pullRequests = await this.#executions?.pullRequestsForCard(goal, card) ?? []
+    const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
+    return { outcomes: step.outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
+      reviewInApp: step.review === true, pullRequests }
+  }
+
+  watchingPullRequest(goal: string, cwd: string): boolean {
+    return this.#executions?.watchingPullRequest(goal, cwd) ?? false
+  }
+
   /** A person review step's current predecessor subjects, bound to its run and open card. */
   personReviewBinding(run: string, card: number): ReturnType<FlowExecutions['personReviewBinding']> {
     return this.#executions?.personReviewBinding(run, card) ?? Promise.resolve(null)

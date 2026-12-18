@@ -353,7 +353,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
           refuse(id, method, refused, message); return
         }
         if (Object.hasOwn(CLI_ONLY_METHODS, method) && (surface === 'mcp' || policy)) {
-          refuse(id, method, 'notOnClientSurface', 'Single-agent briefs are available from the command line only.'); return
+          refuse(id, method, 'notOnClientSurface', method.startsWith('brief/')
+            ? 'Single-agent briefs are available from the command line only.'
+            : 'This method is available from the command line only.'); return
         }
         let parsed
         try { parsed = parseClientMessage(value) }

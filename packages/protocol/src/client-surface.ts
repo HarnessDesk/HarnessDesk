@@ -38,6 +38,7 @@ export const CLI_ONLY_METHODS = {
   'brief/read': 'read',
   'brief/list': 'read',
   'brief/stop': 'run',
+  'flow/person-card': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 /** The methods the client door answers, each with the tier it needs. */

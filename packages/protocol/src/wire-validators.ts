@@ -1875,7 +1875,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     goal: optional(startGoal),
     cause: optional(literalUnion('person', 'automatic')),
   })),
-  'flow/execution': goalShape({ run: isFilled }),
+  'flow/execution': goalShape({ run: isFilled, lookForPullRequest: optional(isBoolean) }),
+  'flow/person-card': goalShape({ room: isFilled, card: isNumber }),
   'flow/execution/stop': goalShape({ run: isFilled, reason: atMost(4096, isFilled) }),
   'flow/execution/source': goalShape({ run: isFilled }),
   // Consent is a host-minted token for this card's attempt and checkout; no caller-supplied command or revision.
