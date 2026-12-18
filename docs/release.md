@@ -533,7 +533,12 @@ apps and the iOS simulator need macOS helpers, and the host reports them
 unavailable with the reason. Keeping agents running in the menu bar is a macOS
 convention; on Windows closing the last window quits. The command-line
 launcher and the client door it talks to are not offered, because the door's
-access check relies on POSIX file ownership. Notarization is macOS's.
+access check relies on POSIX file ownership. For the same reason the tool
+gateway does not listen (`toolGatewayListens` in
+`packages/server/src/tool-gateway.ts`), so agents run without the desk's own
+tools, as they do when the tool bridge is missing; Codex's in-process tools
+are unaffected. Git steering's stand-ins are POSIX shell scripts, which Windows
+does not run from `PATH`, so it does not apply there. Notarization is macOS's.
 
 **A signed Windows release would still need** an Authenticode code-signing
 certificate (or a cloud signing service) wired into electron-builder's `win`

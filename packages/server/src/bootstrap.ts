@@ -658,7 +658,8 @@ export const createDefaultHost = (
       expected: packagedPath(defaultToolBridgeEntry()),
     })
   }
-  const toolServer = bridgeEntry
+  if (!gateway.listens) logger.warn('the tool gateway does not listen on this platform yet; agents will run without HarnessDesk tools')
+  const toolServer = bridgeEntry && gateway.listens
     ? createToolServer(socketPath, bridgeEntry, join(stateDir, 'run'), {
         log: (message) => logger.warn(message),
       })
