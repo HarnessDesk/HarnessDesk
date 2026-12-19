@@ -157,12 +157,19 @@ export const PLUGIN_SECRET_FIELDS: Readonly<Record<PluginSecretKind, readonly st
 }
 
 /**
- * The fields that are the secret itself, as against a name for it. Each is
- * stored without the spaces around it — an HTTP header drops them anyway, so
- * a value kept with them would not be the value sent — and must be long
- * enough that the host can take it out of whatever a service echoes back.
+ * The fields that are the secret itself, as against a name for it. Each must
+ * be long enough that the host can take it out of whatever a service echoes
+ * back.
  */
 export const PLUGIN_SECRET_VALUE_FIELDS: ReadonlySet<string> = new Set(['token', 'password', 'privateKey', 'serviceAccount'])
+
+/**
+ * The fields kept exactly as entered. A Basic username and password travel
+ * encoded, so a space at either end is part of the credential. Every other
+ * field is stored without the spaces around it: a header drops them, a key
+ * or JSON file does not need them, and an ID never has them.
+ */
+export const PLUGIN_SECRET_VERBATIM_FIELDS: ReadonlySet<string> = new Set(['username', 'password'])
 
 /** The shortest a secret field may be. */
 export const PLUGIN_SECRET_MIN_LENGTH = 8
@@ -187,10 +194,11 @@ export const readPluginSecretValue = (
     if (typeof one !== 'string' || one.trim() === '') return { problem: `${field} is required` }
     if (one.length > PLUGIN_SECRET_FIELD_LIMIT) return { problem: `${field} is too long` }
     if (/[\uD800-\uDFFF]/u.test(one)) return { problem: `${field} has characters that cannot be stored` }
-    if (PLUGIN_SECRET_VALUE_FIELDS.has(field) && one.trim().length < PLUGIN_SECRET_MIN_LENGTH) {
+    const kept = PLUGIN_SECRET_VERBATIM_FIELDS.has(field) ? one : one.trim()
+    if (PLUGIN_SECRET_VALUE_FIELDS.has(field) && kept.length < PLUGIN_SECRET_MIN_LENGTH) {
       return { problem: `${field} must be at least ${PLUGIN_SECRET_MIN_LENGTH} characters` }
     }
-    read[field] = one.trim()
+    read[field] = kept
   }
   return { value: { kind, ...read } as PluginSecretValue }
 }

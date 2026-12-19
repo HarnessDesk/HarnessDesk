@@ -253,9 +253,9 @@ const authorization = async (
       return { header: `Bearer ${token}`, hidden: [token] }
     }
     case 'basic': {
-      const password = value.password.trim()
-      const encoded = Buffer.from(`${value.username.trim()}:${password}`).toString('base64')
-      return { header: `Basic ${encoded}`, hidden: [encoded, password] }
+      // Kept as entered: inside the encoding, a space is part of the credential.
+      const encoded = Buffer.from(`${value.username}:${value.password}`).toString('base64')
+      return { header: `Basic ${encoded}`, hidden: [encoded, value.password] }
     }
     case 'asc-jwt': {
       const jwt = appStoreConnectJwt({ ...value, issuerId: value.issuerId.trim(), keyId: value.keyId.trim() })
@@ -279,8 +279,18 @@ const authorization = async (
  */
 const redact = (text: string, hidden: readonly string[]): string => {
   let out = text
+  // Each value as it is, and as a service would write it back inside a JSON
+  // string or a URL, where its quotes, slashes and spaces are escaped.
+  const forms = new Set<string>()
+  for (const one of hidden) {
+    if (!one) continue
+    forms.add(one)
+    forms.add(JSON.stringify(one).slice(1, -1))
+    forms.add(encodeURIComponent(one))
+    forms.add(new URLSearchParams({ v: one }).toString().slice(2))
+  }
   // Longest first, so a password inside a longer encoded form goes with it.
-  for (const one of [...hidden].filter((s) => s.length > 0).sort((a, b) => b.length - a.length)) {
+  for (const one of [...forms].filter((s) => s.length > 0).sort((a, b) => b.length - a.length)) {
     out = out.split(one).join('[secret]')
   }
   return out

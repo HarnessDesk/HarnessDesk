@@ -167,6 +167,18 @@ test('a token stored with spaces around it is sent and hidden as the header carr
   assert.equal(answer.body, 'token=[secret]')
 })
 
+test('a Basic credential is sent as entered, and echoed back escaped it is still hidden', async (t) => {
+  const password = ' pw"with\\quote/ ' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/ci': { value: { kind: 'basic', username: ' jane', password }, owner: 'person', role: '' } }))
+  const server = await serve(t, (_, response) => {
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify({ password, query: `p=${encodeURIComponent(password)}`, form: new URLSearchParams({ p: password }).toString() }))
+  })
+  const answer = await fetchVia(hostFor(declare({ name: 'ci', label: 'CI', kind: 'basic' })), `${server.origin}/`, { secret: 'ci' })
+  assert.equal(server.seen[0]?.headers.authorization, `Basic ${Buffer.from(` jane:${password}`).toString('base64')}`)
+  assert.deepEqual(JSON.parse(answer.body), { password: '[secret]', query: 'p=[secret]', form: 'p=[secret]' })
+})
+
 test('an App Store Connect key signs with a fresh ES256 JWT the public key verifies', async (t) => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   use(t, memoryVault({ 'acme-deploy/asc': { value: { kind: 'asc-jwt', issuerId: 'issuer-0000-acme', keyId: 'KEY0ACME01', privateKey: pem(privateKey) }, owner: 'person', role: 'App Manager' } }))

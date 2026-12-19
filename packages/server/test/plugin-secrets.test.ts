@@ -110,6 +110,9 @@ test('the validators read each kind and never repeat a value in a refusal', () =
   // Stored without the spaces around it, as a header sends it.
   const spaced = parse({ ...ok, value: { kind: 'bearer', token: `  ${TOKEN} ` } }) as { params: { value: { token: string } } }
   assert.equal(spaced.params.value.token, TOKEN)
+  // A Basic credential is kept as entered: inside the encoding a space counts.
+  const basic = parse({ ...ok, value: { kind: 'basic', username: ' jane ', password: ` ${PASSWORD} ` } }) as { params: { value: { username: string; password: string } } }
+  assert.deepEqual([basic.params.value.username, basic.params.value.password], [' jane ', ` ${PASSWORD} `])
   for (const value of [{ kind: 'bearer', token: '' }, { kind: 'bearer', token: ' short ' }, { kind: 'basic', username: 'jane', password: 'pw' }, { kind: 'bearer' }, { kind: 'ssh', token: TOKEN }, { kind: 'basic', username: 'jane' }, { kind: 'bearer', token: TOKEN.repeat(1000) }]) {
     assert.throws(() => parse({ ...ok, value }), (error: Error) => !error.message.includes(TOKEN))
   }

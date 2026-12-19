@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   PLUGIN_SECRET_MIN_LENGTH,
+  PLUGIN_SECRET_VERBATIM_FIELDS,
   type PluginInstance,
   type PluginSecretKind,
   type PluginSecretOwner,
@@ -65,16 +66,19 @@ const FIELDS: Record<PluginSecretKind, readonly SecretField[]> = {
 const valueOf = (kind: PluginSecretKind, fields: Readonly<Record<string, string>>): PluginSecretValue | null => {
   const read: Record<string, string> = {}
   for (const field of FIELDS[kind]) {
-    const one = (fields[field.key] ?? '').trim()
-    if (!one || (field.hidden && one.length < PLUGIN_SECRET_MIN_LENGTH)) return null
+    const typed = fields[field.key] ?? ''
+    const one = PLUGIN_SECRET_VERBATIM_FIELDS.has(field.key) ? typed : typed.trim()
+    if (!one.trim() || (field.hidden && one.length < PLUGIN_SECRET_MIN_LENGTH)) return null
     read[field.key] = one
   }
   return { kind, ...read } as PluginSecretValue
 }
 
 /** Why a typed secret cannot be saved yet: it is too short to keep out of what a service echoes. */
-const tooShort = (field: SecretField, text: string | undefined): string | undefined =>
-  field.hidden && text?.trim() && text.trim().length < PLUGIN_SECRET_MIN_LENGTH ? `At least ${PLUGIN_SECRET_MIN_LENGTH} characters.` : undefined
+const tooShort = (field: SecretField, text: string | undefined): string | undefined => {
+  const one = PLUGIN_SECRET_VERBATIM_FIELDS.has(field.key) ? text : text?.trim()
+  return field.hidden && text?.trim() && one && one.length < PLUGIN_SECRET_MIN_LENGTH ? `At least ${PLUGIN_SECRET_MIN_LENGTH} characters.` : undefined
+}
 
 /** The field a file fills: read in the window, shown as the file's name, never as its text. */
 const SecretFileField = ({ field, picked, onValue, disabled }: {
