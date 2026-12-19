@@ -405,6 +405,24 @@ it('on below macOS 14: the reason, with nothing to press', () => {
   expect([...box.querySelectorAll('button')].some(button => button.textContent?.startsWith('Allow '))).toBe(false)
 })
 
+it('a computer that cannot share its apps says why with the switch off, and offers nothing to turn on', () => {
+  const unsupported = { ...screenOff, reason: 'macos', permissions: { screenRecording: false, accessibility: false } } as const
+  const { box, onEnable } = mountScreen(unsupported)
+  expect(box.textContent).toContain('This computer needs macOS 14 or later to share its apps with a phone.')
+  expect(box.querySelector(`[aria-label="${SWITCH}"]`)!.hasAttribute('disabled') || box.querySelector(`[aria-label="${SWITCH}"]`)!.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(box.querySelector('[aria-label^="Let "][aria-label$=" use apps"]')).toBeNull()
+  expect(box.textContent).not.toContain('macOS permissions')
+  toggle(SWITCH, box)
+  expect(onEnable).not.toHaveBeenCalled()
+  // A phone that still holds the permission keeps its row, so it can be turned off there.
+  const held: PhoneLinkState = { ...linked, devices: [{ ...linked.devices[0]!, tiers: ['read', 'screen'] }] }
+  const kept = mountScreen(unsupported, held)
+  const phone = kept.box.querySelector('[aria-label="Let Jane Doe’s phone use apps"]')!
+  expect(phone.getAttribute('aria-checked')).toBe('true')
+  toggle('Let Jane Doe’s phone use apps', kept.box)
+  expect(kept.onUseApps).toHaveBeenCalledWith(held.devices[0], false)
+})
+
 it('on and ready with phones: no grants to show, and Use apps per phone, off unless granted', () => {
   const state: PhoneLinkState = { ...linked, devices: [linked.devices[0]!, { ...linked.devices[0]!, id: 'd3', name: 'Jane Doe’s tablet', tiers: ['read', 'screen'] }] }
   const { box, onUseApps } = mountScreen(ready, state)

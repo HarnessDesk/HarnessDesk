@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { syncDirectory } from '../directory-sync.js'
 
 export interface GitRequester {
   readonly kind: 'lead-goal' | 'session' | 'person'
@@ -225,8 +226,7 @@ export class GitRecord {
       const base = basename(this.#path(entry.repository), '.ndjson')
       segment = { name: count ? join(`${base}.segments`, `${String(count).padStart(6, '0')}.ndjson`) : `${base}.ndjson`, size: 0, signature: '', lines: [] }; count++
     }
-    const parent = await open(this.stateDirectory, 'r')
-    try { await parent.sync() } finally { await parent.close() }
+    await syncDirectory(this.stateDirectory)
     if (count > 1) await mkdir(join(this.directory, `${basename(this.#path(entry.repository), '.ndjson')}.segments`), { recursive: true, mode: 0o700 })
     const handle = await open(join(this.directory, segment.name), 'a', 0o600)
     try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
@@ -235,11 +235,9 @@ export class GitRecord {
     try { await file.writeFile(JSON.stringify({ last: hash(bytes), lines: snapshot.count + 1, segments: count })); await file.sync() } finally { await file.close() }
     await rename(temporary, anchor)
     if (count > 1) {
-      const segments = await open(join(this.directory, `${basename(this.#path(entry.repository), '.ndjson')}.segments`), 'r')
-      try { await segments.sync() } finally { await segments.close() }
+      await syncDirectory(join(this.directory, `${basename(this.#path(entry.repository), '.ndjson')}.segments`))
     }
-    const directory = await open(this.directory, 'r')
-    try { await directory.sync() } finally { await directory.close() }
+    await syncDirectory(this.directory)
     return row
   }
   list(query: GitRecordQuery): Promise<GitRecordEntry[]> {

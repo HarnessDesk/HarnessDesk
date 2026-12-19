@@ -58,6 +58,7 @@ import {
   PERSON_REVIEWER_ID, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
+import { syncDirectory } from './directory-sync.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
@@ -559,8 +560,7 @@ export class ExecutionFiles {
       await unlink(temporary).catch(() => {})
       throw error
     }
-    const folder = await open(this.dir, 'r')
-    try { await folder.sync() } finally { await folder.close() }
+    await syncDirectory(this.dir)
   }
 
   /** Every file as it was read, or why it could not be: a broken file is never skipped silently. */

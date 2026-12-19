@@ -1,0 +1,95 @@
+name: Windows
+
+# Builds the unsigned Windows installer on a Windows runner and runs the
+# packaged smoke against it. It runs on Windows, not as a cross-build from a
+# Mac, for two reasons: pnpm installs only the host platform's copy of each
+# agent SDK's native binary, so a Mac-built installer would carry no Windows
+# one; and the smoke has to start the app it built. The job takes about five
+# minutes, three of them packing the installer, so it runs for changes to what
+# the desk runs on its way to a
+# working window (the shell, the host, its protocol, the agent launches, the
+# Lead and the phone link), not for interface-only or documentation changes.
+on:
+  push:
+    branches: [main, development]
+    paths:
+      - .github/workflows/windows.yml
+      - packages/desktop/package.json
+      - packages/desktop/electron/**
+      - packages/desktop/script/**
+      - packages/server/src/**
+      - packages/protocol/src/**
+      - packages/codex/src/**
+      - packages/transport-acp/src/**
+      - packages/adapter-codex/src/**
+      - packages/adapter-acp/src/**
+      - packages/cordis-host/src/**
+      - packages/plugins/src/**
+      - packages/lead/src/**
+      - packages/phone-link/src/**
+      - pnpm-lock.yaml
+  pull_request:
+    paths:
+      - .github/workflows/windows.yml
+      - packages/desktop/package.json
+      - packages/desktop/electron/**
+      - packages/desktop/script/**
+      - packages/server/src/**
+      - packages/protocol/src/**
+      - packages/codex/src/**
+      - packages/transport-acp/src/**
+      - packages/adapter-codex/src/**
+      - packages/adapter-acp/src/**
+      - packages/cordis-host/src/**
+      - packages/plugins/src/**
+      - packages/lead/src/**
+      - packages/phone-link/src/**
+      - pnpm-lock.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  installer:
+    name: Windows installer (unsigned)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.4.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+
+      - name: Build the installer
+        working-directory: packages/desktop
+        run: pnpm run dist:win
+
+      - name: Smoke-test the packaged app
+        working-directory: packages/desktop
+        timeout-minutes: 25
+        run: node script/smoke-windows.mjs release/win-unpacked/HarnessDesk.exe --record ${{ runner.temp }}/smoke-windows.json
+
+      - name: Upload the installer
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: harnessdesk-windows-x64
+          path: |
+            packages/desktop/release/*-setup.exe
+            ${{ runner.temp }}/smoke-windows.json
+          if-no-files-found: warn
+          retention-days: 14

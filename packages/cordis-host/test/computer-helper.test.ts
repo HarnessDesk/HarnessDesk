@@ -95,6 +95,16 @@ test('locked recovery retains its release flag and never sends the requested ope
   }finally{helper.dispose()}
 })
 
+test('off macOS there is no helper, and computer use names the macOS floor rather than a broken install', async () => {
+  const missing='/nonexistent/hd-mac-control'
+  for(const platform of ['win32','linux']) {
+    const helper=new ComputerHelper({executable:missing,platform,release:'10.0.26100'})
+    try {await assert.rejects(helper.request({operation:'permissions'}),{message:'Computer use needs macOS 14 or later.'})} finally {helper.dispose()}
+  }
+  const mac=new ComputerHelper({executable:missing,platform:'darwin',release:'25.0.0'})
+  try {await assert.rejects(mac.request({operation:'permissions'}),/This Mac needs the bundled native control helper/)} finally {mac.dispose()}
+})
+
 test('below macOS 14 the helper is never started and computer use says why', async () => {
   let spawned=0
   const spawn=(()=>{spawned++;throw new Error('must not spawn')}) as never

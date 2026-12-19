@@ -187,15 +187,29 @@ interface Request {
   params?: Record<string, unknown>
 }
 
+/**
+ * Whether the gateway listens on this platform. Its guard is the socket's
+ * owner-only file mode. Windows takes a listen path as a named pipe, which has
+ * no such mode, so until the gateway has a guard of its own there it does not
+ * listen, and agents run without the desk's tools, as they do when the bridge
+ * is missing.
+ */
+export const toolGatewayListens = (platform: NodeJS.Platform = process.platform): boolean => platform !== 'win32'
+
 export class ToolGateway {
   #server: Server | null = null
+  readonly listens: boolean
 
   constructor(
     private readonly socketPath: string,
     private readonly backend: ToolGatewayBackend,
-  ) {}
+    options: { readonly platform?: NodeJS.Platform } = {},
+  ) {
+    this.listens = toolGatewayListens(options.platform)
+  }
 
   start(): void {
+    if (!this.listens) return
     mkdirSync(dirname(this.socketPath), { recursive: true, mode: 0o700 })
     rmSync(this.socketPath, { force: true })
     this.#server = createServer((socket) => this.#serve(socket))

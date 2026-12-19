@@ -60,6 +60,18 @@ test('checks are for packaged apps, the kill switch wins, a feed opens the dev d
   assert.equal(feedOverride({ HARNESSDESK_UPDATE_FEED: ' http://x ' }), 'http://x')
 })
 
+test('a packaged app checks only where a release publishes its feed; a named feed still opens the door', () => {
+  assert.equal(updatesAllowed({ packaged: true, env: {}, platform: 'darwin' }), true)
+  assert.equal(updatesAllowed({ packaged: true, env: {}, platform: 'win32' }), false, 'no release carries a Windows latest.yml')
+  assert.equal(updatesAllowed({ packaged: true, env: { HARNESSDESK_UPDATE_FEED: 'http://127.0.0.1:9000' }, platform: 'win32' }), true)
+  assert.equal(updatesAllowed({ packaged: true, env: { HARNESSDESK_UPDATE_FEED: 'http://127.0.0.1:9000', HARNESSDESK_NO_UPDATE_CHECK: '1' }, platform: 'win32' }), false)
+  const menus = []
+  const flow = attachAppUpdates({ updater: { on: () => assert.fail('no listener on a platform without a feed') }, env: {}, packaged: true, platform: 'win32',
+    version: '1.0.0', onMenu: item => menus.push(item), showDialog: async () => 0 })
+  assert.deepEqual(menus, [null], 'the menu item is absent, not disabled')
+  assert.equal(flow.menu(), null)
+})
+
 test('disallowed means no menu item and never a network call', () => {
   const { updater, menus, flow } = rig({ packaged: false })
   assert.deepEqual(menus, [null])

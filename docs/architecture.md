@@ -1147,9 +1147,10 @@ version for the host's lifetime.
 
 The desktop offers two candidates, in order (`packages/desktop/electron/lead-runtime.mjs`):
 its own Electron runtime, run as Node, and a Node 26 LTS shipped in
-`Contents/Resources/lead-node` for this child alone. The bundled binary is
-downloaded at pack time from nodejs.org, checked against a pinned SHA-256, and
-signed with the app. The child's read grants cover only its named dependency
+`Contents/Resources/lead-node` (on Windows `resources\lead-node\node.exe`) for
+this child alone. The bundled binary is downloaded at pack time from nodejs.org,
+checked against a pinned SHA-256 per platform and architecture, and signed with
+the app where the app is signed. The child's read grants cover only its named dependency
 packages, both in package-local `node_modules` and enclosing directories where
 packaging hoists them. The packaged smoke also starts the real restricted child
 and asks it to shut down, checking dependency loading beyond the network probe.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import { test } from 'node:test'
 
 import { contributionId, GLOBAL_SCOPE, pluginInstanceId, scopeApplies, sessionId, type CapabilityRegistry, type ScopeQuery, type ToolContribution, type ToolResult } from '@harnessdesk/protocol'
 
-import { invokeForBridge, toolPurposes, ToolGateway } from '../src/tool-gateway.js'
+import { invokeForBridge, toolGatewayListens, toolPurposes, ToolGateway } from '../src/tool-gateway.js'
 
 /**
  * The gateway's half of caller scoping: a `caller` token on `tools/invoke`
@@ -569,5 +569,22 @@ test('toolsChanged coalesces global and caller-only notifications and never push
   } finally {
     await gateway.stop()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('on Windows the gateway does not listen, so the desk still starts and agents run without its tools', async () => {
+  assert.equal(toolGatewayListens('win32'), false)
+  assert.equal(toolGatewayListens('darwin'), true)
+  assert.equal(toolGatewayListens('linux'), true)
+  const home = await mkdtemp(join(tmpdir(), 'hd-gw-win-'))
+  try {
+    const gateway = new ToolGateway(join(home, 'run', 'tools.sock'), { listTools: () => [], invokeByName: async () => ({ ok: false, error: 'unused' }) }, { platform: 'win32' })
+    assert.equal(gateway.listens, false)
+    gateway.start()
+    gateway.toolsChanged()
+    await gateway.stop()
+    assert.deepEqual(await readdir(home), [], 'no run folder and no socket')
+  } finally {
+    await rm(home, { recursive: true, force: true })
   }
 })

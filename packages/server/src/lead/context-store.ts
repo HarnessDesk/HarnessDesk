@@ -10,6 +10,7 @@ import {
 } from '@harnessdesk/lead'
 import { parseLeadContextFacts, type LeadCheckpointPerson, type LeadContextCheckpoint, type LeadContextFacts, type LeadMessage } from '@harnessdesk/protocol'
 import { readBoundedJson, readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
+import { syncDirectory } from '../directory-sync.js'
 
 /**
  * The Lead's stored conversation, owned by the host: provider-shaped turns with their tool pairs, the desk context
@@ -208,8 +209,7 @@ export class LeadContextStore {
 
   async #removeCheckpointStage(): Promise<void> {
     await rm(this.#path(CHECKPOINT_STAGE), { force: true })
-    const directory = await open(this.options.directory, 'r')
-    try { await directory.sync() } finally { await directory.close() }
+    await syncDirectory(this.options.directory)
   }
 
   async #persistWithheldCheckpointView(previous: readonly LeadContextCheckpoint[], next: readonly LeadContextCheckpoint[]): Promise<void> {
@@ -274,8 +274,7 @@ export class LeadContextStore {
     try { for (const entry of prose) await screen!(entry) } catch { throw new Error('lead-context-recovery-required') }
     if (screen !== this.#connections.screen) throw new Error('lead-context-recovery-required')
     if (missing) {
-      const directory = await open(this.options.directory, 'r')
-      try { await directory.sync() } finally { await directory.close() }
+      await syncDirectory(this.options.directory)
       if (screen !== this.#connections.screen || JSON.stringify(stage.checkpoints) !== JSON.stringify(this.#checkpoints))
         throw new Error('lead-context-recovery-required')
       this.#checkpointPending = false
@@ -838,11 +837,7 @@ export class LeadContextStore {
       this.#epoch = epoch
       this.#turns = turns
       await rename(this.#path(NEXT), this.#path(FILE))
-      const directory = await open(this.options.directory, 'r')
-      let syncFailed = false
-      try { await directory.sync() }
-      catch (error) { syncFailed = true; throw error }
-      finally { try { await directory.close() } catch (error) { if (!syncFailed) throw error } }
+      await syncDirectory(this.options.directory)
       this.#fileBytes = Buffer.byteLength(await readFile(this.#path(FILE), 'utf8'))
       this.#measured = null
       if (!stage) this.#needsRecovery = false

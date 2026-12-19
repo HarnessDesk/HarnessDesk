@@ -32,6 +32,7 @@ import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
+import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
 import { isAppNavigation } from './navigation.mjs'
 import { helpLinks } from './help-links.mjs'
 import { createMachines } from './machines.mjs'
@@ -188,17 +189,13 @@ const createWindow = async (url) => {
     minHeight: 520,
     show: false,
     title: 'HarnessDesk',
-    // The renderer reserves space for the traffic lights in its own chrome.
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 12 },
+    // Inset traffic lights and vibrancy on macOS; the system frame on Windows (`window-chrome.mjs`).
+    ...mainWindowChrome(process.platform),
     // The click that brings the window forward is also a click on whatever it
     // landed on. Without this, the first click on an inactive window only
     // focuses it and the button, row or composer under the pointer does
     // nothing — every other Mac app, and Codex, act on that click.
     acceptFirstMouse: true,
-    vibrancy: 'sidebar',
-    visualEffectState: 'followWindow',
-    backgroundColor: '#00000000',
     webPreferences: {
       preload: join(here, 'preload.cjs'),
       contextIsolation: true,
@@ -366,7 +363,7 @@ const showAbout = async () => {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    titleBarStyle: 'hidden',
+    ...aboutWindowChrome(process.platform),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
   aboutWindow.setMenuBarVisibility(false)
@@ -747,6 +744,7 @@ const startAppUpdates = () => {
     updater: electronUpdater.autoUpdater,
     env: process.env,
     packaged: app.isPackaged,
+    platform: process.platform,
     version: app.getVersion(),
     onMenu: (item) => {
       updateMenuItem = item
@@ -1063,6 +1061,9 @@ ipcMain.on('harnessdesk:tray-summary', (_event, summary) => {
 })
 
 if (primaryInstance) app.whenReady().then(start).catch((error) => {
+  // Written down before the box: the box waits for a click, and a machine with no one at it would never say why.
+  try { logger?.error('HarnessDesk could not start', { error: String(error?.stack ?? error) }) } catch { /* The box still says it. */ }
+  process.stderr.write(`HarnessDesk could not start: ${String(error?.stack ?? error)}\n`)
   dialog.showErrorBox('HarnessDesk could not start', String(error?.stack ?? error))
   app.quit()
 })
