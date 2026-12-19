@@ -54,6 +54,8 @@ export type FlowPolicyRole = FlowAgentRole
     readonly outcomes: readonly string[]
     /** Choose a predecessor revision, including at a terminal step. */
     readonly review?: boolean
+    /** This outcome requires a clean, explicitly observed empty diff on the selected attempt. */
+    readonly unchanged?: string
   }
 
 export type FlowEvidenceGuard =
@@ -428,6 +430,12 @@ export interface ReviewCandidate {
    * commit is the head offered.
    */
   readonly unreviewed?: { readonly approved: string }
+  /** A clean, observed empty diff at this candidate’s revision. */
+  readonly unchanged?: true
+  /** Completion actions for this attempt when the card has an unchanged outcome. */
+  readonly outcomes?: readonly string[]
+  /** The attempt picked by the review that opened this decision. */
+  readonly recommended?: true
 }
 
 /** What `record_review` takes: a structured verdict against one observed candidate, never prose. */

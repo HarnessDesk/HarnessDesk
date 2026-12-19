@@ -1087,7 +1087,20 @@ gives a step a checkout of its own. A card whose claim recorded no start is
 measured from where its Seat opened, else against the base branch its branch
 came from. The dry run says "A committed change in
 the checkout since this step began". A diff that turns out empty is an
-explicit failure, not a wait. The last observation of each
+explicit failure, not a wait.
+
+A person role may name one of its declared outcomes with `unchanged: outcome`.
+That answer requires a fresh, explicitly empty diff on the chosen attempt’s
+own checkout and revision. The host uses the review that opened the card, or
+the attempt chosen through the person review dialog. A missing, stale or
+unreadable diff gives no permission to answer. The host checks the checkout
+again when the person answers. Uncommitted or untracked changes prevent
+acceptance, even if those paths were already dirty when the card began. Side
+by side uses `unchanged: accepted`, and accepting completes the run. The
+command line can answer an existing pick. A step that still needs the person
+to choose an attempt opens in the app.
+
+The last observation of each
 question decides; a guard whose fact has not landed yet *waits*, and every
 durable append of a new fact wakes it; one contradicted by a fresh, explicit
 failure is a *no-match* a later fallback rule may still take. Neither is

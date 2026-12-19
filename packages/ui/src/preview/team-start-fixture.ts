@@ -121,7 +121,7 @@ export const TEAM_START_POLICIES = {
   "comparison": {
     "version": 2,
     "name": "Side by side",
-    "description": "One task, two isolated agents; optional checks, then you choose and merge. An optional agent judge may share a vendor with either attempt.",
+    "description": "One task, two isolated agents; optional checks, then you accept an answer or merge a change. An optional agent judge may share a vendor with either attempt.",
     "summary": "Two agents, one task; you choose, or an optional judge picks.",
     "inputs": [
       {
@@ -157,8 +157,10 @@ export const TEAM_START_POLICIES = {
         "id": "referee",
         "kind": "person",
         "outcomes": [
-          "merged"
-        ]
+          "merged",
+          "accepted"
+        ],
+        "unchanged": "accepted"
       }
     ],
     "rules": [
@@ -192,7 +194,8 @@ export const TEAM_START_POLICIES = {
     ],
     "complete": {
       "referee": [
-        "merged"
+        "merged",
+        "accepted"
       ]
     },
     "seed": {

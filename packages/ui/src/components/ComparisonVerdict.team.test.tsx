@@ -139,8 +139,9 @@ it('records completion only after a conflict-free merge and retains the merge re
 })
 
 const confirmMerge = async () => {
-  const dialog = document.querySelector('[role="dialog"]')!
-  await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Merge')!.click())
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find(one => one.getAttribute('aria-label') === 'Merge into main')!
+  const button = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Merge')!
+  await act(async () => button.click())
   return dialog
 }
 
@@ -260,4 +261,66 @@ it('keeps the question open when recording a completed merge fails', async () =>
   await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Merge')!.click())
   expect(dialog.textContent).toContain('The answer could not be saved')
   expect(box.querySelector('[data-slot="comparison-summary"]')).toBeNull()
+})
+
+
+it('accepts the picked answer from the comparison shelf without opening a merge', async () => {
+  const { store, decide } = await mount('accept')
+  const request = vi.spyOn(store.transport, 'request')
+  const decision = box.querySelector('[data-slot="comparison-decision"]')!
+  expect(decision.textContent).toContain('Attempt A made no changes.')
+  expect(decision.textContent).not.toContain('Merge A')
+  expect(decision.textContent).not.toContain('Compare changes')
+  await click('Accept')
+  expect(decide).toHaveBeenCalledWith('run-comparison', 6, 'candidate-1', 'accepted')
+  expect(box.querySelector('[data-slot="comparison-decision"]')?.textContent).toContain('Answer accepted')
+  expect(request.mock.calls.every(([method]) => method !== 'git/merge')).toBe(true)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+
+it('keeps a changed alternative from the shelf when the judge picked an unchanged answer', async () => {
+  const { decide } = await mount('accept-mixed')
+  expect(box.textContent).toContain('Accept the picked answer')
+  await click('Keep B instead')
+  await click('Merge B into main')
+  await confirmMerge()
+  expect(decide).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main', true)
+  expect(box.textContent).toContain('B is in main')
+})
+
+it('keeps and records a different unchanged attempt from the shelf', async () => {
+  const { decide } = await mount('accept')
+  await click('Keep B instead')
+  expect(box.textContent).toContain('Attempt B made no changes.')
+  await click('Accept')
+  expect(decide).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'accepted')
+  expect(box.textContent).toContain('Attempt B made no changes.')
+})
+
+it('opens the Inbox picker with the judge’s attempt selected and accepts a different unchanged attempt', async () => {
+  const { store, decide } = await mount('accept')
+  await act(async () => store.openTeamDecision(PREVIEW_ROOM, 6))
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.getAttribute('aria-label')).toBe('Choose an attempt')
+  const [first, second] = dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+  expect(first?.textContent).toContain('No changes')
+  expect(first?.getAttribute('aria-checked')).toBe('true')
+  await act(async () => second!.click())
+  const accept = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Accept')!
+  await act(async () => accept.click())
+  expect(decide).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'accepted')
+})
+
+it('offers Merge in the Inbox after choosing the changed alternative', async () => {
+  const { store, decide } = await mount('accept-mixed')
+  await act(async () => store.openTeamDecision(PREVIEW_ROOM, 6))
+  const picker = document.querySelector('[role="dialog"]')!
+  const alternative = [...picker.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(one => one.textContent?.includes('Attempt B'))!
+  expect(alternative.textContent).not.toContain('No changes')
+  await act(async () => alternative.click())
+  const merge = [...picker.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Merge Attempt B into main…')!
+  await act(async () => merge.click())
+  await confirmMerge()
+  expect(decide).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main', true)
 })

@@ -3053,13 +3053,14 @@ const COMPARISONDECISION_CATALOG_STATES = ['default', 'disabled'] as const
 const ComparisonDecisionBoard = () => <Specimen measure="wide" caption="Recorded pick and unavailable merge">
   <div className="grid gap-4">
     {COMPARISONDECISION_CATALOG_STATES.map(state => <div key={state} data-catalog-state={state} data-catalog-case={state}>
-      <ComparisonDecision title="The judge picked A" reason="“A keeps the retry inside the client.”" mergeLabel="Merge A into main"
-        mergeRefusal={state === 'disabled' ? 'This Run has no pending person merge step.' : undefined}
-        onMerge={() => {}} onCompare={() => {}} keepLabel="Keep B instead" onKeep={() => {}} />
+      <ComparisonDecision title="The judge picked A" reason="“A keeps the retry inside the client.”" primaryLabel="Merge A into main"
+        primaryRefusal={state === 'disabled' ? 'This Run has no pending person merge step.' : undefined}
+        onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep B instead" onKeep={() => {}} />
     </div>)}
+    <ComparisonDecision title="Accept the picked answer" reason="Attempt A made no changes." primaryLabel="Accept" onPrimary={() => {}} />
     {COMPARISONDECISION_CATALOG_VARIANTS.map(variant => <div key={variant} data-catalog-variant={variant}>
       {COMPARISONDECISION_CATALOG_SIZES.map(size => <div key={size} data-catalog-size={size} data-catalog-case="person-pick">
-        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" mergeLabel="Merge B into main" onMerge={() => {}} onCompare={() => {}} keepLabel="Keep A instead" onKeep={() => {}} />
+        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" primaryLabel="Merge B into main" onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep A instead" onKeep={() => {}} />
       </div>)}
     </div>)}
   </div>

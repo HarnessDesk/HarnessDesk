@@ -430,7 +430,8 @@ export interface TeamFlows {
    * every card that belongs to no run. Synchronous, because it decides
    * whether a completion is written at all.
    */
-  refuseOutcome(room: string, intent: Intent, outcome: string | null): string | null
+  refuseOutcome(room: string, intent: Intent, outcome: string | null, source?: 'agent'): string | null
+  verifyOutcome?(room: string, intent: Intent, outcome: string | null): Promise<string | null> | undefined
   /** A card finished. The engine may open the next round. */
   completed(room: string, intent: Intent): void
   /**
@@ -1649,6 +1650,17 @@ export class Team {
     if (client !== undefined && action === 'done' && !person!.outcomes.includes(outcome?.trim() ?? '')) {
       throw Object.assign(new Error('This outcome is not an answer the person role declares.'), { wireCode: 'refused' })
     }
+    if (action === 'done') {
+      const verify = this.#flows?.verifyOutcome?.(board.id, intent, outcome?.trim() || null)
+      if (verify) {
+        const refusal = await verify
+        const current = this.#mutableBoardById(room)
+        if (current !== board || !current.intents.includes(intent) || writing()) {
+          throw Object.assign(new Error('This card changed while its answer was being checked. Open it again.'), { wireCode: 'refused' })
+        }
+        if (refusal) throw Object.assign(new Error(refusal), { wireCode: 'refused' })
+      }
+    }
     const affected = action === 'done' ? board.intents.filter(one => one.id === id || one.state === 'blocked').map(one => one.id) : [id]
     const undo = this.#undoFor(board, affected)
     const save = async (): Promise<boolean> => {
@@ -1717,13 +1729,13 @@ export class Team {
       // The flow waits for the checkout revision recorded by this card's save.
       await this.awaitStops(board.id)
       // Its flow hears of it once it is saved, and not at all when it is not.
+      this.#port.settled?.(board.id, { ...intent, state: 'done', outcome: said })
       this.#flows?.completed(board.id, {
         ...intent,
         state: 'done',
         outcome: said,
         ...(context?.trim() ? { handoff: context.trim() } : {}),
       })
-      this.#port.settled?.(board.id, { ...intent, state: 'done', outcome: said })
       return
     } else {
       this.#patchIntent(board, id, { state: 'open', claim: null, blockedReason: null, blockedBy: null, blockedByAgent: null })
@@ -2977,7 +2989,7 @@ export class Team {
        will silently never fire, so it is refused here with the vocabulary
        spelled out rather than stored and puzzled over later. */
     const outcome = args.outcome?.trim() || null
-    const refusal = this.#flows?.refuseOutcome(board.id, first.intent, outcome) ?? null
+    const refusal = this.#flows?.refuseOutcome(board.id, first.intent, outcome, 'agent') ?? null
     if (refusal) return refusal
     /* A split is checked as it is recorded, so the agent that agreed it hears
        what is wrong while it can still fix it — not the round it was for. */
@@ -3036,8 +3048,8 @@ export class Team {
        round must not open the next card on a diff that has not
        yet learned where this one stopped. */
     await this.awaitStops(board.id)
-    this.#flows?.completed(board.id, { ...intent, state: 'done', outcome })
     this.#port.settled?.(board.id, { ...intent, state: 'done', outcome })
+    this.#flows?.completed(board.id, { ...intent, state: 'done', outcome })
     const unblocked =
       opened.length > 0
         ? ` That unblocked ${opened.map((id) => `#${id}`).join(', ')}.`

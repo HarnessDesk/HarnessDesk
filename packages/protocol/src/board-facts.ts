@@ -66,6 +66,8 @@ export interface FlowStep {
   readonly live: boolean
   /** Present only when this person's answer is also required to write a review fact. */
   readonly review?: true
+  /** Outcome that requires a fresh observation of an unchanged attempt. */
+  readonly unchanged?: string
   /** The run whose review candidates or check retry this card may choose. */
   readonly run?: string
   /** A completed agent/check obligation; its facts remain readable history. */
@@ -148,6 +150,7 @@ export const flowStepOf = (
       ...(execution.state !== 'running' && execution.end?.kind === 'unrouted' && execution.end.card === intent.id && !endedOnPersonAnswer(execution) &&
         !executions.some((other) => other.goal === execution.goal && other.id !== execution.id && (other.startedAt ?? 0) > (execution.startedAt ?? 0))
         ? { unrouted: execution.end.outcome } : {}),
+      ...(role.kind === 'person' && role.unchanged ? { unchanged: role.unchanged, run: execution.id } : {}),
       ...(role.kind === 'person' && isPersonReviewStep(execution.document.flow, role.id)
         ? { review: true as const, run: execution.id }
         : {}),

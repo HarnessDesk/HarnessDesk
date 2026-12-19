@@ -2230,6 +2230,7 @@ export class Host {
       },
       publicationChanged: (goal) => this.#push({ method: 'finding/changed', params: { goal, revision: Date.now() } }),
       log: (message, details) => this.#logger.warn(message, details ?? {}),
+      settledDiffsFor: (goal) => this.#evidence.settledDiffsFor(goal),
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
         return revision
@@ -5901,7 +5902,8 @@ export class Host {
       if (run.state !== 'running' || run.rounds.some(one => one.n > (round?.n ?? Infinity) && one.cards.length > 0)) routed()
     }) : () => {}
     try {
-      await this.#team.intentAction(params.room, params.id, params.action, params.reason, params.outcome, params.context, client, undefined, undefined, surface)
+      await this.#flows.withPersonAnswer(params.room, params.id, () =>
+        this.#team.intentAction(params.room, params.id, params.action, params.reason, params.outcome, params.context, client, undefined, undefined, surface))
       await this.#team.flush()
       if (params.action === 'done') return null
       if (before) await Promise.race([this.#flows.cardContinuation(before.id), routing])

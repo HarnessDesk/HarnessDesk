@@ -9,20 +9,21 @@ import { ComparisonVerdict } from './ComparisonVerdict'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let box: HTMLDivElement
 let root: Root
-const picked = () => {
+const picked = (title = 'Merge the picked change') => {
   const input = shapeFixture('comparison')
+  input.cards = input.cards.map(card => card.id === 6 ? { ...card, title } : card)
   return comparisonVerdictOf(runTimeline(input), input.execution, input.cards)
 }
 afterEach(() => { if (root) act(() => root.unmount()); box?.remove() })
 const mount = () => { box = document.createElement('div'); document.body.append(box); root = createRoot(box) }
 const names = (seat: string | null) => seat === 'seat-5' ? 'Gamma' : seat === 'seat-1' ? 'Alpha' : 'Beta'
-it('names the judge and picked attempt, gives the recorded reason and opens the next Run step', () => {
+it.each(['Merge the picked change', 'Accept the picked answer'])('names the judge and opens the next Run step (%s)', title => {
   mount()
   const onOpen = vi.fn()
-  act(() => root.render(<ComparisonVerdict verdict={picked()} nameOfSeat={names} onOpenRun={onOpen} onPick={vi.fn()} />))
+  act(() => root.render(<ComparisonVerdict verdict={picked(title)} nameOfSeat={names} onOpenRun={onOpen} onPick={vi.fn()} />))
   expect(box.textContent).toContain('Gamma picked Attempt A')
   expect(box.textContent).toContain('Attempt A preserves the ordering and passes the checks.')
-  const action = [...box.querySelectorAll('button')].find(one => one.textContent === 'Merge the picked change')!
+  const action = [...box.querySelectorAll('button')].find(one => one.textContent === title)!
   act(() => action.click())
   expect(onOpen).toHaveBeenCalledWith('person-4-6')
 })

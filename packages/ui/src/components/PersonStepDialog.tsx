@@ -59,12 +59,17 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const door = opened ? stepDoor(intent, opened) : null
   const effectOf = (outcome: string): string | undefined => door?.kind === 'answer' ? door.answers.find(one => one.outcome === outcome)?.effect ?? undefined : undefined
   const mergeOffered = mode === 'review' && role.outcomes.includes('merged')
-  const mergeAnswer = mode === 'review' && reviewDialog.answer === 'merged'
   const selected = reviewDialog.candidates.find(one => one.id === reviewDialog.selected)
+  const outcomes = mode === 'review' && role.unchanged ? selected?.outcomes ?? role.outcomes.filter(outcome =>
+      outcome === role.unchanged ? selected?.unchanged : outcome !== 'merged' || (selected && !selected.unchanged))
+    : role.outcomes
+  const answer = outcomes.length === 1 && role.unchanged ? outcomes[0]! : reviewDialog.answer
+  const mergeAnswer = mode === 'review' && answer === 'merged'
+  const acceptAnswer = role.unchanged !== undefined && answer === role.unchanged
   // The checked-out branch can itself be the attempt. Resolve the destination only against a known candidate.
   const candidate = selected ?? (reviewDialog.candidates.length === 1 ? reviewDialog.candidates[0] : undefined)
   const destination = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
-  const reading = reviewDialog.loading || (mergeOffered && Boolean(root) && !refs && !gitError)
+  const reading = reviewDialog.loading || (mergeOffered && (!role.unchanged || mergeAnswer) && Boolean(root) && !refs && !gitError)
   const attemptLabel = (card: number): string => {
     const execution = role.run ? snapshot.flowExecutions.get(role.run) : undefined
     const cards = execution?.rounds.find(one => one.cards.includes(card))?.cards ?? reviewDialog.candidates.map(one => one.card).sort((a, b) => a - b)
@@ -97,30 +102,30 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
       const remembered = rememberedAttempts.get(store)
       const selection = remembered?.run === role.run && remembered?.card === intent.id
         ? candidates.find(candidate => sameCandidate(candidate, remembered.attempt)) : undefined
-      setReviewDialog(was => ({ ...was, candidates, selected: selection?.id ?? null, loading: false }))
+      setReviewDialog(was => ({ ...was, candidates, selected: (selection ?? candidates.find(candidate => candidate.recommended))?.id ?? null, loading: false }))
     }).catch((error: unknown) => {
       if (live) setReviewDialog(was => ({ ...was, loading: false, error: error instanceof Error && error.message ? error.message : 'The host could not load review candidates.' }))
     })
     return () => { live = false }
   }, [store, role.run, intent.id, mode])
   const confirmReview = async (merge = false): Promise<void> => {
-    if (saving.current || !reviewDialog.answer || (reviewDialog.mode === 'review' && !reviewDialog.selected) || isRecord(store.getSnapshot().goals.get(room))) return
+    if (saving.current || !answer || !outcomes.includes(answer) || (reviewDialog.mode === 'review' && !reviewDialog.selected) || isRecord(store.getSnapshot().goals.get(room))) return
     if (mergeAnswer && !destination) return
     saving.current = true
     setReviewDialog({ ...reviewDialog, pending: true, error: null })
     try {
       if (reviewDialog.mode === 'answer') {
-        if (feedback.trim()) await store.teamIntent(room, intent.id, 'done', undefined, reviewDialog.answer, feedback.trim())
-        else await store.teamIntent(room, intent.id, 'done', undefined, reviewDialog.answer)
+        if (feedback.trim()) await store.teamIntent(room, intent.id, 'done', undefined, answer, feedback.trim())
+        else await store.teamIntent(room, intent.id, 'done', undefined, answer)
       }
       else if (mergeAnswer) {
         const candidates = await store.flowReviewCandidates(reviewDialog.run, intent.id)
         const fresh = selected && candidates.find(one => sameCandidate(one, selected))
         if (!fresh) throw new Error('This step or its attempt changed. Reopen the question before merging.')
-        if (merge) await store.decideFlowReview(reviewDialog.run, intent.id, fresh.id, reviewDialog.answer, destination!.branch, true)
-        else await store.decideFlowReview(reviewDialog.run, intent.id, fresh.id, reviewDialog.answer, destination!.branch)
+        if (merge) await store.decideFlowReview(reviewDialog.run, intent.id, fresh.id, answer, destination!.branch, true)
+        else await store.decideFlowReview(reviewDialog.run, intent.id, fresh.id, answer, destination!.branch)
       }
-      else await store.decideFlowReview(reviewDialog.run, intent.id, reviewDialog.selected!, reviewDialog.answer)
+      else await store.decideFlowReview(reviewDialog.run, intent.id, reviewDialog.selected!, answer)
       rememberedAttempts.delete(store)
       onClose()
     } catch (error) {
@@ -160,13 +165,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && landsOn !== null && selected?.at === landsOn
   const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : null)
   const showDiff = Boolean(root && selected && diffBase)
-  const title = mode === 'review' && sameCommit ? 'Choose an attempt'
+  const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
     : mergeOffered ? intent.title
       .replace(/^Approve publishing the reviewed change[.!]?$/i, 'Merge the reviewed change')
       .replace(/^(Merge the (?:reviewed|picked) change) into .+$/i, '$1')
     : intent.title
 
-  const disabled = (reviewDialog.mode === 'review' && !selected) || !reviewDialog.answer || reviewDialog.pending || reviewDialog.loading || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
+  const disabled = (reviewDialog.mode === 'review' && !selected) || !answer || !outcomes.includes(answer) || reviewDialog.pending || reviewDialog.loading || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
   // A destination checked out here is merged in its working tree, behind the
   // Git merge question; a base branch that only moves forward needs no tree,
   // so approving merges it at once.
@@ -213,7 +218,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             {!reading && mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
             {!showDiff && <Button variant="quiet" onClick={dismiss}>Cancel</Button>}
             <Button ref={mergeButton} variant="default" disabled={reading || disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
-              {reviewDialog.pending ? 'Saving…' : mergeAnswer ? mergeLabel : 'Record answer'}
+              {reviewDialog.pending ? 'Saving…' : acceptAnswer ? 'Accept' : mergeAnswer ? mergeLabel : 'Record answer'}
             </Button>
           </>
         )}
@@ -229,7 +234,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             <Markdown text={(one.handoff || one.note)!} />
           </Fieldset>
         ))}
-        {!reading && reviewDialog.mode === 'review' && sameCommit && <Note>Every attempt is the same commit, so none changed a file. Choose by what each one answered.</Note>}
+        {!reading && reviewDialog.mode === 'review' && sameCommit && !role.unchanged && <Note>Every attempt is the same commit, so none changed a file. Choose by what each one answered.</Note>}
         {!reading && reviewDialog.mode === 'review' && (reviewDialog.candidates.length === 0
             ? <Note>No attempts are available to pick yet.</Note>
             : (
@@ -258,6 +263,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                         <span className="flex min-w-0 items-center gap-2">
                           <span className="truncate" title={sanitizeText(candidateHolder)}>{attemptLabel(candidate.card)} · {sanitizeText(model ?? candidateHolder)}</span>
                           {model && !oneHolder && <Chip tone="neutral">{sanitizeText(candidateHolder)}</Chip>}
+                          {role.unchanged && candidate.unchanged && <Chip tone="neutral">No changes</Chip>}
                           {checkFacts.map((view) => {
                             if (view.record.fact.kind !== 'check') return null
                             const result = view.record.fact.timedOut ? 'Timed out' : view.record.fact.exit === 0 ? 'Pass' : 'Fail'
@@ -281,7 +287,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                       tabStop={!reviewDialog.selected && index === 0}
                       autoFocus={reviewDialog.selected ? chosen : index === 0}
                       disabled={reviewDialog.pending}
-                      onClick={() => setReviewDialog({ ...reviewDialog, selected: candidate.id, error: null })}
+                      onClick={() => setReviewDialog({ ...reviewDialog, selected: candidate.id, ...(role.unchanged ? { answer: null } : {}), error: null })}
                     />
                   )
                 })}
@@ -298,16 +304,16 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
           performMerge={() => confirmReview(true)}
           onDone={() => setGitDialog(null)} returnFocus={() => mergeButton.current}
         />}
-        {!reading && (reviewDialog.mode === 'answer' || role.outcomes.length > 1) && (
+        {!reading && (role.unchanged ? outcomes.length > 1 : reviewDialog.mode === 'answer' || outcomes.length > 1) && (
           <Rows role="radiogroup" aria-label="Answer">
-            {role.outcomes.map((outcome) => {
+            {outcomes.map((outcome) => {
               const words = personAnswerWords(outcome, reviewDialog.mode === 'review' ? { attempt: selected ? attemptLabel(selected.card) : null, destination } : null)
               return (
               <RowChoice
                 key={outcome}
                 title={words.title}
                 desc={words.desc ?? effectOf(outcome)}
-                selected={reviewDialog.answer === outcome}
+                selected={answer === outcome}
                 onClick={() => setReviewDialog({ ...reviewDialog, answer: outcome, error: null })}
               />
               )

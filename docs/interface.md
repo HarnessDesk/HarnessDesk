@@ -2848,7 +2848,9 @@ the merge step, **Merge Attempt A into main…** opens the merge question and
 **Show diff** compares that commit with the destination. **I merged it** checks
 a manual merge. Neither path records `merged` until the host verifies that
 the selected commit is reachable from the named destination branch; a refusal
-keeps the question open. A recorded person choice says **You picked A**. No
+keeps the question open. When the desk observes an empty committed diff in the
+chosen attempt’s clean checkout, **Accept** records the answer and finishes
+the run. A recorded person choice says **You picked A**. No
 recorded selected attempt means no decision card. When the selected attempt's
 branch moved after the review approved it, a note names both short commits
 ("The review approved 1a2b3c4, but fix/cart has moved to 5d6e7f8 since") and
