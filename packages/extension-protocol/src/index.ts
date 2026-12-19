@@ -323,12 +323,16 @@ export type CapabilityCall =
   | { readonly kind: 'http'; readonly url: string; readonly init?: CapabilityHttpInit }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: { readonly cwd?: string; readonly timeoutMs?: number } }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
+  /** `ctx.secrets`: whether a declared secret is set, or (with the raw-read grant) its value. */
+  | { readonly kind: 'secrets'; readonly method: 'describe' | 'read'; readonly name: string }
 
 export interface CapabilityHttpInit {
   readonly method?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string
   readonly timeoutMs?: number
+  /** Sign with a declared secret; the parent builds the header and makes the request. */
+  readonly auth?: { readonly secret: string; readonly scopes?: readonly string[] }
 }
 
 export interface ChildToHostMethods {

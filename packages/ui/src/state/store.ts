@@ -146,6 +146,7 @@ import {
   type TriggerPreferences,
   type McpStartsView,
   type NewSignIn,
+  type PluginSecretWrite,
   type BrowserSitesChange,
   type BrowserSitesView,
   type TriggerProjectView,
@@ -1017,6 +1018,20 @@ export class AppStore {
 
   removeSignIn(id: string) {
     return this.transport.request('app/signIns/remove', { id })
+  }
+
+  /** A plugin's declared secrets: whether each is set, whose and its role. Never a value. */
+  listPluginSecrets(pluginId: string) {
+    return this.transport.request('plugin/secrets/list', { pluginId })
+  }
+
+  /** Stores one secret for a plugin. The value goes to the host and the answer carries none. */
+  setPluginSecret(input: PluginSecretWrite) {
+    return this.transport.request('plugin/secrets/set', input)
+  }
+
+  removePluginSecret(pluginId: string, name: string) {
+    return this.transport.request('plugin/secrets/remove', { pluginId, name })
   }
 
   /** Settings › Browser › Sites: the local default and the standing rules. `null` when the desk cannot say. */

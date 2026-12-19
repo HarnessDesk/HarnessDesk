@@ -135,6 +135,29 @@ The site's scripts can see typed input. Browser tool text masks filled secrets
 for the conversation. Screenshots follow the existing image path unchanged.
 See [Saved sign-ins](browser-control.md#saved-sign-ins).
 
+### Plugin secrets
+
+A plugin may declare secrets: an API token, a username and password, an App
+Store Connect API key, or a Google service account key. The person enters
+each one on the plugin's page in Plugins. The window sends it once over the
+local connection to the credential broker, which encrypts it with the same
+desktop cipher as saved sign-ins and keeps it in `credentials.json` in the
+state directory, with the plugin, the secret's name and kind, whose it is
+(the person's or the Lead's) and a role the person typed. A host that cannot
+encrypt stores none. Listing returns that metadata only; no answer to the
+window, an agent, a log or a transcript carries the value. Uninstalling the
+plugin removes its secrets.
+
+The host uses a secret only to sign a request the plugin asked for, to a host
+in the plugin's network grant (and in the secret's pinned hosts, when it has
+them); that request goes where the plugin sends it and nowhere else. A Google
+service account key adds one request of the host's own: the host exchanges a
+signed assertion for an access token at the key's token endpoint (by default
+`oauth2.googleapis.com`), sending the account's email, the scopes the plugin
+asked for and the assertion. The token is held in memory and reused until a
+minute before it expires. A plugin sees a secret's value only when its
+manifest asked to read it, which the install sentence names.
+
 ### Optional native computer use
 
 Computer use is off until explicitly enabled. Its bundled helper communicates

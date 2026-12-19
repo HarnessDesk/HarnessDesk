@@ -88,7 +88,7 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   editor: grant({ editor: true }),
   team: grant({ team: true }),
   forge: grant({ forge: true }),
-  secrets: grant({ secrets: ['deploy-token'] }),
+  secrets: grant({ secrets: [{ name: 'deploy-token', label: 'Deploy token', kind: 'bearer' }] }),
 }
 
 test('no grant the manifest type allows goes undescribed', () => {
@@ -116,4 +116,15 @@ test('no grant the manifest type allows goes undescribed', () => {
   // The control: the fallback is reachable, so the assertion above is a
   // statement about these grants and not one the describer can never fail.
   assert.deepEqual(describePermissions(NO_PERMISSIONS), [FALLBACK])
+})
+
+test('a secret is a signing line, and reading it is a line of its own', () => {
+  assert.deepEqual(describePermissions(grant({ secrets: [
+    { name: 'asc', label: 'App Store Connect key', kind: 'asc-jwt', hosts: ['api.appstoreconnect.apple.com'] },
+    { name: 'token', label: 'Deploy token', kind: 'bearer', read: true },
+  ] })), [
+    'Sign requests to api.appstoreconnect.apple.com with the "App Store Connect key" secret you enter for it',
+    'Sign requests with the "Deploy token" secret you enter for it',
+    'Read the value of the "Deploy token" secret itself',
+  ])
 })

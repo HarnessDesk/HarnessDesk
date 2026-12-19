@@ -1,4 +1,4 @@
-import type { JsonSchema, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
+import { readPluginSecretDeclarations, type JsonSchema, type PluginPermissions, type PluginSource } from '@harnessdesk/protocol'
 
 import type { PluginManifest } from './kernel.js'
 import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
@@ -70,7 +70,8 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     team: source['team'] === true,
     forge: source['forge'] === true ? true : isRecord(source['forge']) && (source['forge']['publish'] === true || source['forge']['write'] === true)
       ? { publish: source['forge']['publish'] === true, write: source['forge']['write'] === true } : false,
-    secrets: asStringArray(source['secrets']),
+    // A malformed `secrets` list declares none (`parseManifest` refuses it outright).
+    secrets: readPluginSecretDeclarations(source['secrets']).declarations,
   }
 }
 
@@ -127,6 +128,11 @@ export const parseManifest = (
       engines = { harnessdesk: declared.trim() }
     }
   }
+
+  // Secrets: each names its kind, and a kind this host cannot sign with is
+  // refused here rather than declared and unusable.
+  const secrets = readPluginSecretDeclarations(isRecord(raw['permissions']) ? raw['permissions']['secrets'] : undefined)
+  if (secrets.problem) throw new ManifestError(context.path, secrets.problem)
 
   const manifest: PluginManifest = {
     id,

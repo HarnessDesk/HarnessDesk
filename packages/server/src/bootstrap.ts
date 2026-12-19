@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
-import { SIMULATOR_UDID, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
+import { SIMULATOR_UDID, leadDisplayName, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setPluginSecretVault, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -26,6 +26,7 @@ import { commandName, InstallService } from './installs/service.js'
 import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } from './agent-registry.js'
 import { agentBaseEnvironment, agentEnvSettings, agentSettingsEnv } from './agent-env.js'
 import { CredentialBroker, unavailableCipher } from './credentials.js'
+import { pluginSecretVault } from './plugin-secrets.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
 import { corpusRoot, type CorpusKind, type RemoteEventsSource } from './ledger/index.js'
@@ -859,6 +860,14 @@ export const createDefaultHost = (
   // own process asks its parent, which answers from this same gate.
   setBrowserAccess(host.browserAccess)
   host.onDispose(() => setBrowserAccess(null))
+  // And plugin secrets: the host signs a plugin's request with a secret the
+  // person stored for it, for built-ins here and for a plugin's process in
+  // the parent that serves its calls. The Lead's name is its presentation's.
+  setPluginSecretVault(pluginSecretVault(() => host.credentials, async () => {
+    const name = (await host.call('lead/thread/read', {})).settings?.name
+    return name ? leadDisplayName(name) : null
+  }))
+  host.onDispose(() => setPluginSecretVault(null))
 
   // Codex writes its rollouts where the ledger can read them, and meters
   // itself over its own API — so it needs a corpus and no meter.

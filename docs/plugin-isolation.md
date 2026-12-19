@@ -351,8 +351,19 @@ command the host runs for a plugin is ended when that plugin's process
 exits, is turned off or is uninstalled. It does not finish for a plugin that
 is gone.
 
-`agents.invoke` and `secrets` are already in the manifest schema, but no
-plane serves them yet. Each will be added by the recipe under
+**Secrets are used in the host, not handed over.** A request a plugin asks
+to have signed (`ctx.http.fetch(url, { auth: { secret } })`) is checked,
+signed and made in the host: the secret must be declared, the host must be
+in the network grant and in the secret's pinned hosts if it has any, and only
+then is the stored value read. The header is built there, the request does
+not follow a redirect, and the answer the plugin gets has the credential
+replaced with `[secret]` wherever it appears. `ctx.secrets.describe` answers
+whether a secret is set, whose it is and its role; the value crosses to the
+plugin process only through `ctx.secrets.read`, for a secret whose declaration
+asks for it with `read: true`.
+
+`agents.invoke` is already in the manifest schema, but no plane serves it to
+an installed plugin yet. It will be added by the recipe under
 [Adding a capability](#adding-a-capability).
 
 ### 5. The runtime is confined

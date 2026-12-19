@@ -15,6 +15,7 @@ import {
 } from './capabilities.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import { inShellWorkspace } from './shell-workspace.js'
+import { describeSecret, readHttpAuth, readSecret } from './secrets.js'
 import { ContributionStore } from './store.js'
 
 /**
@@ -52,11 +53,14 @@ const httpInit = (value: unknown): HttpRequestInit => {
   const method = optionalString(value['method'])
   const body = optionalString(value['body'])
   const timeoutMs = optionalNumber(value['timeoutMs'])
+  const auth = value['auth'] === undefined ? undefined : readHttpAuth(value['auth'])
+  if (auth === null) throw malformed()
   return {
     ...(method === undefined ? {} : { method }),
     ...(headers === undefined ? {} : { headers: headers as Record<string, string> }),
     ...(body === undefined ? {} : { body }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(auth === undefined ? {} : { auth }),
   }
 }
 
@@ -104,6 +108,11 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
       if (!Array.isArray(args) || args.length > 3) throw malformed()
       // JSON has no `undefined`: an argument left out in the middle arrives as null.
       return { kind: 'android', method, args: args.map((one: unknown) => (one === null ? undefined : one)) }
+    }
+    case 'secrets': {
+      const method = value['method']
+      if ((method !== 'describe' && method !== 'read') || typeof value['name'] !== 'string' || value['name'].length > 64) throw malformed()
+      return { kind: 'secrets', method, name: value['name'] }
     }
     default:
       throw malformed()
@@ -185,6 +194,8 @@ export class PluginCapabilityHost {
         const verb = this.#devices[request.method as AndroidMethod] as (...args: unknown[]) => Promise<unknown>
         return verb.apply(this.#devices, [...request.args])
       }
+      case 'secrets':
+        return request.method === 'read' ? readSecret(owner, request.name) : describeSecret(owner, request.name)
     }
     throw malformed()
   }

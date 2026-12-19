@@ -31,6 +31,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { FsService, HttpService, ShellService, WorkspaceService } from './capabilities.js'
+import { SecretsService } from './secrets.js'
 import { browserAccess, BrowserService, setBrowserSettings, type BrowserSettings } from './browser.js'
 import { inForgeInvocation } from './forge-invocation.js'
 import { runBrowserInvocation, type BrowserIdentity } from './browser-scopes.js'
@@ -154,7 +155,8 @@ export const mergePermissions = (
   editor: requested?.editor ?? false,
   team: requested?.team ?? false,
   forge: requested?.forge ?? false,
-  secrets: requested?.secrets ?? [],
+  // A built-in written for the first shape lists names: each is a bearer token.
+  secrets: (requested?.secrets ?? []).map((one) => typeof one === 'string' ? { name: one, label: one, kind: 'bearer' as const } : one),
 })
 
 export class ExtensionKernel implements CapabilityRegistry {
@@ -218,6 +220,12 @@ export class ExtensionKernel implements CapabilityRegistry {
       }
     })
     this.#install(class extends ShellService {
+      constructor(ctx: Context) {
+        super(ctx, runtime)
+      }
+    })
+    // A plugin's secrets, used by the host on its behalf (`secrets.ts`).
+    this.#install(class extends SecretsService {
       constructor(ctx: Context) {
         super(ctx, runtime)
       }

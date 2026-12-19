@@ -8,6 +8,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 import { PermissionGate } from './permissions.js'
 import { currentShellWorkspace } from './shell-workspace.js'
+import { signedFetch, type HttpAuth, type SecretsMethod } from './secrets.js'
 
 /**
  * Capability-scoped access to the outside world.
@@ -42,6 +43,7 @@ export type CapabilityRequest =
   | { readonly kind: 'http'; readonly url: string; readonly init?: HttpRequestInit }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: ShellOptions }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
+  | { readonly kind: 'secrets'; readonly method: SecretsMethod; readonly name: string }
 
 export interface CapabilityBroker {
   call(request: CapabilityRequest): Promise<unknown>
@@ -124,6 +126,12 @@ export interface HttpRequestInit {
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string
   readonly timeoutMs?: number
+  /**
+   * Sign this request with one of the plugin's declared secrets. The host
+   * builds the `Authorization` header and makes the request; the plugin never
+   * sees the value or the header. See `secrets.ts`.
+   */
+  readonly auth?: HttpAuth
 }
 
 export interface HttpResponse {
@@ -141,6 +149,7 @@ export interface HttpResponse {
  * not go on after the plugin that made it has gone.
  */
 export const httpFetch = async (owner: RegisteredPlugin, url: string, init: HttpRequestInit = {}, stopped?: AbortSignal): Promise<HttpResponse> => {
+  if (init.auth !== undefined) return signedFetch(owner, url, init, stopped)
   owner.gate.assertNetwork(url)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000)

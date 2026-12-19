@@ -68,7 +68,8 @@ never runs half-wired.
 | `ctx.commands` | Slash commands |
 | `ctx.ui` | Panels, rows, and settings sections |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
-| `ctx.http` | Network access, limited to declared hosts |
+| `ctx.http` | Network access, limited to declared hosts; `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
+| `ctx.secrets` | Whether a declared secret is set, whose it is and its role (`describe`); its value only with the separate read grant (`read`) |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
@@ -100,9 +101,63 @@ permissions: {
   editor: false,
   team: false,
   forge: false,
-  secrets: ['MY_API_KEY'],
+  secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }],
 }
 ```
+
+#### Secrets
+
+A plugin that talks to a service with a credential declares the secret, and
+the person enters it on the plugin's page in Plugins. The value is stored
+encrypted by the host, the way saved sign-ins are, and is never sent back to
+the window, to an agent, or to the plugin.
+
+```ts
+secrets: [
+  { name: 'asc', label: 'App Store Connect', kind: 'asc-jwt', hosts: ['api.appstoreconnect.apple.com'] },
+  { name: 'play', label: 'Google Play', kind: 'google-service-account' },
+  { name: 'ci', label: 'CI login', kind: 'basic', read: true },
+  { name: 'deploy', label: 'Deploy token', kind: 'bearer' },
+]
+```
+
+| `kind` | The person enters | The host sends |
+| --- | --- | --- |
+| `bearer` | a token | `Authorization: Bearer <token>` |
+| `basic` | a username and password | `Authorization: Basic …` |
+| `asc-jwt` | an issuer ID, key ID and `.p8` private key | a fresh ES256 JWT for each request, as App Store Connect expects |
+| `google-service-account` | a service account's JSON key | an OAuth access token, exchanged at the account's token endpoint for the scopes the request names, and reused until a minute before it expires |
+
+The plugin asks the host to sign a request; it never sees the value or the
+header:
+
+```ts
+const answer = await ctx.http.fetch('https://api.appstoreconnect.apple.com/v1/apps', { auth: { secret: 'asc' } })
+await ctx.http.fetch(url, { auth: { secret: 'play', scopes: ['https://www.googleapis.com/auth/androidpublisher'] } })
+```
+
+The check is made when the request is made: the secret must be declared, the
+request's host must be in the `network` grant and, when the declaration pins
+`hosts`, in those as well. A signed request does not follow redirects; the
+plugin gets the redirect back. Any `Authorization` header the plugin set is
+replaced, and if the service echoes the credential, the plugin sees
+`[secret]` in its place.
+
+`ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
+has entered it, whether it is their own key or the Lead's, and the role the
+key holds with the service (free text the person typed). It never carries the
+value. `ctx.secrets.read(name)` returns the value itself, and only for a
+secret declared with `read: true`, which the install sentence names on its own
+line — prefer signing, and ask for this only when the service needs the value
+in a form the host does not build.
+
+The first form of the field, a list of names (`secrets: ['MY_API_KEY']`),
+still loads; each name is read as a `bearer` secret labelled with its name.
+An unknown `kind`, an invalid name or a name declared twice is refused when
+the manifest is read.
+
+Secrets are a proposed API while their shape settles: the host serves them
+only in a build that turns the `secrets` proposal on.
 
 Built-in plugins are held to their manifests exactly like third-party ones. That
 is deliberate: a permission model only stays correct if the code you ship every
