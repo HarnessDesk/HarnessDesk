@@ -157,6 +157,17 @@ export const PLUGIN_SECRET_FIELDS: Readonly<Record<PluginSecretKind, readonly st
 }
 
 /**
+ * The fields that are the secret itself, as against a name for it. Each is
+ * stored without the spaces around it — an HTTP header drops them anyway, so
+ * a value kept with them would not be the value sent — and must be long
+ * enough that the host can take it out of whatever a service echoes back.
+ */
+export const PLUGIN_SECRET_VALUE_FIELDS: ReadonlySet<string> = new Set(['token', 'password', 'privateKey', 'serviceAccount'])
+
+/** The shortest a secret field may be. */
+export const PLUGIN_SECRET_MIN_LENGTH = 8
+
+/**
  * A value read as nothing more than its kind's fields, or why not. The reason
  * names a field and never repeats what was in it: these messages reach logs
  * and the renderer, and the thing being refused is a credential.
@@ -176,7 +187,10 @@ export const readPluginSecretValue = (
     if (typeof one !== 'string' || one.trim() === '') return { problem: `${field} is required` }
     if (one.length > PLUGIN_SECRET_FIELD_LIMIT) return { problem: `${field} is too long` }
     if (/[\uD800-\uDFFF]/u.test(one)) return { problem: `${field} has characters that cannot be stored` }
-    read[field] = one
+    if (PLUGIN_SECRET_VALUE_FIELDS.has(field) && one.trim().length < PLUGIN_SECRET_MIN_LENGTH) {
+      return { problem: `${field} must be at least ${PLUGIN_SECRET_MIN_LENGTH} characters` }
+    }
+    read[field] = one.trim()
   }
   return { value: { kind, ...read } as PluginSecretValue }
 }

@@ -158,6 +158,15 @@ test('a basic secret signs with the username and password, and neither the passw
   assert.ok(!JSON.stringify(answer).includes(encoded) && !JSON.stringify(answer).includes(password))
 })
 
+test('a token stored with spaces around it is sent and hidden as the header carries it', async (t) => {
+  const token = 'tok-spaced-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token: `  ${token}\t ` }, owner: 'person', role: '' } }))
+  const server = await serve(t, (request, response) => { response.end(`token=${String(request.headers.authorization).slice('Bearer '.length)}`) })
+  const answer = await fetchVia(hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer' })), `${server.origin}/`, { secret: 'deploy' })
+  assert.equal(server.seen[0]?.headers.authorization, `Bearer ${token}`)
+  assert.equal(answer.body, 'token=[secret]')
+})
+
 test('an App Store Connect key signs with a fresh ES256 JWT the public key verifies', async (t) => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   use(t, memoryVault({ 'acme-deploy/asc': { value: { kind: 'asc-jwt', issuerId: 'issuer-0000-acme', keyId: 'KEY0ACME01', privateKey: pem(privateKey) }, owner: 'person', role: 'App Manager' } }))

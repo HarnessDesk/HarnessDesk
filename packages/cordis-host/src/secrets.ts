@@ -246,15 +246,20 @@ const authorization = async (
   signal: AbortSignal,
 ): Promise<{ readonly header: string; readonly hidden: readonly string[] }> => {
   switch (value.kind) {
-    case 'bearer':
-      return { header: `Bearer ${value.token}`, hidden: [value.token] }
+    // Each value is used as the header will carry it, without surrounding
+    // spaces, so what is hidden from the answer is exactly what was sent.
+    case 'bearer': {
+      const token = value.token.trim()
+      return { header: `Bearer ${token}`, hidden: [token] }
+    }
     case 'basic': {
-      const encoded = Buffer.from(`${value.username}:${value.password}`).toString('base64')
-      return { header: `Basic ${encoded}`, hidden: [encoded, value.password] }
+      const password = value.password.trim()
+      const encoded = Buffer.from(`${value.username.trim()}:${password}`).toString('base64')
+      return { header: `Basic ${encoded}`, hidden: [encoded, password] }
     }
     case 'asc-jwt': {
-      const jwt = appStoreConnectJwt(value)
-      return { header: `Bearer ${jwt}`, hidden: [jwt, value.privateKey] }
+      const jwt = appStoreConnectJwt({ ...value, issuerId: value.issuerId.trim(), keyId: value.keyId.trim() })
+      return { header: `Bearer ${jwt}`, hidden: [jwt, value.privateKey.trim()] }
     }
     case 'google-service-account': {
       if (!auth.scopes || auth.scopes.length === 0) {
@@ -266,11 +271,16 @@ const authorization = async (
   }
 }
 
-/** Takes every hidden string out of text a plugin is about to see. */
+/**
+ * Takes every hidden string out of text a plugin is about to see, whatever
+ * its length: a value is stored only when it is long enough to tell apart
+ * (`PLUGIN_SECRET_MIN_LENGTH`), so none is so short that this would blank
+ * ordinary text.
+ */
 const redact = (text: string, hidden: readonly string[]): string => {
   let out = text
   // Longest first, so a password inside a longer encoded form goes with it.
-  for (const one of [...hidden].filter((s) => s.length >= 6).sort((a, b) => b.length - a.length)) {
+  for (const one of [...hidden].filter((s) => s.length > 0).sort((a, b) => b.length - a.length)) {
     out = out.split(one).join('[secret]')
   }
   return out

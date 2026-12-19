@@ -105,9 +105,12 @@ test('the validators read each kind and never repeat a value in a refusal', () =
   const parse = (params: unknown) => parseClientMessage({ id: 1, method: 'plugin/secrets/set', params })
   const ok = { pluginId: 'acme-deploy', name: 'deploy', owner: 'person', role: 'Developer' }
   assert.doesNotThrow(() => parse({ ...ok, value: { kind: 'bearer', token: TOKEN } }))
-  assert.doesNotThrow(() => parse({ ...ok, value: { kind: 'asc-jwt', issuerId: 'i', keyId: 'k', privateKey: 'p' } }))
-  assert.doesNotThrow(() => parse({ ...ok, value: { kind: 'google-service-account', serviceAccount: '{}' } }))
-  for (const value of [{ kind: 'bearer', token: '' }, { kind: 'bearer' }, { kind: 'ssh', token: TOKEN }, { kind: 'basic', username: 'jane' }, { kind: 'bearer', token: TOKEN.repeat(1000) }]) {
+  assert.doesNotThrow(() => parse({ ...ok, value: { kind: 'asc-jwt', issuerId: 'i', keyId: 'k', privateKey: 'not-a-real-key' } }))
+  assert.doesNotThrow(() => parse({ ...ok, value: { kind: 'google-service-account', serviceAccount: '{"client_email":"x"}' } }))
+  // Stored without the spaces around it, as a header sends it.
+  const spaced = parse({ ...ok, value: { kind: 'bearer', token: `  ${TOKEN} ` } }) as { params: { value: { token: string } } }
+  assert.equal(spaced.params.value.token, TOKEN)
+  for (const value of [{ kind: 'bearer', token: '' }, { kind: 'bearer', token: ' short ' }, { kind: 'basic', username: 'jane', password: 'pw' }, { kind: 'bearer' }, { kind: 'ssh', token: TOKEN }, { kind: 'basic', username: 'jane' }, { kind: 'bearer', token: TOKEN.repeat(1000) }]) {
     assert.throws(() => parse({ ...ok, value }), (error: Error) => !error.message.includes(TOKEN))
   }
   assert.throws(() => parse({ ...ok, name: '../x', value: { kind: 'bearer', token: TOKEN } }))
