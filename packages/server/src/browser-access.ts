@@ -1,3 +1,7 @@
+import type { PreparedSignIn } from '@harnessdesk/cordis-host'
+import type { CredentialBroker } from './credentials.js'
+import { BrowserSecrets } from './browser-secrets.js'
+import { timeCode } from './time-code.js'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, open, readFile, rename, rm } from 'node:fs/promises'
@@ -15,6 +19,7 @@ import {
   browserAddressRefusal,
   browserSiteFromInput,
   browserSiteOf,
+  signInSite,
   type BrowserAccessKind,
   type BrowserCallKind,
   type BrowserPageSize,
@@ -55,6 +60,7 @@ export interface BrowserCaller {
 
 /** A question about one kind of access on one site. */
 export interface BrowserSiteQuestion {
+  readonly signedIn?: boolean
   readonly kind: BrowserAccessKind
   readonly site: BrowserSite
   /**
@@ -72,6 +78,7 @@ export interface BrowserSiteQuestion {
  * (blind test K13).
  */
 export interface BrowserWholeQuestion {
+  readonly signedIn?: boolean
   readonly kind: 'browser'
   readonly address?: string
   readonly method?: string
@@ -89,6 +96,7 @@ export const shownExpression = (expression: string): string =>
 
 /** What the person is asked. */
 export type BrowserQuestion =
+  | { readonly kind: 'signIn'; readonly site: BrowserSite; readonly username: string }
   | BrowserSiteQuestion
   | BrowserWholeQuestion
   | { readonly kind: 'handoff'; readonly reason: string }
@@ -103,6 +111,7 @@ export type BrowserAsker = (caller: BrowserCaller, question: BrowserQuestion, si
 export interface BrowserAccessOptions {
   /** Where the standing rules are kept. */
   readonly path: string
+  readonly credentials?: CredentialBroker
   readonly ask: BrowserAsker
   /**
    * How long one tool call of this conversation's agent may be held open, in
@@ -144,6 +153,15 @@ interface Pending<T> {
 }
 
 interface Conversation {
+  readonly secrets: BrowserSecrets
+  readonly signedIn: Set<string>
+  /**
+   * Sites whose pages the agent ran its own code in (the empty key for the whole
+   * browser). Code can outlive the grant that let it run, in a listener the
+   * page still holds, so a sign-in there is refused for the conversation.
+   */
+  readonly ranCode: Set<string>
+  signingIn: boolean
   actions: AbortController
   /** Grants and refusals that end with the turn, by grant key. */
   readonly turn: Map<string, 'allow' | 'refuse'>
@@ -166,6 +184,12 @@ interface Conversation {
 type AccessQuestion = BrowserSiteQuestion | BrowserWholeQuestion
 
 const SITE_ASK_WAIT_MS = 10 * 60_000
+/** The `asking`, `turn` and `allowed` key for one saved sign-in; no site grant key starts this way. */
+const SIGN_IN_GRANT = 'signIn\n'
+/** `ranCode` for the whole browser: no site key is empty. */
+const ANY_SITE = ''
+const signingIn = (conversation: Conversation): boolean =>
+  conversation.signingIn || [...conversation.asking.keys()].some(key => key.startsWith(SIGN_IN_GRANT))
 const HANDED_OVER = 'The person has the browser right now. Wait for browser_handoff to return before using the browser again.'
 const HANDOFF_WAIT_MS = 30 * 60_000
 const RULES_CAP = 500
@@ -276,6 +300,16 @@ export const browserQuestionWords = (
   readonly facts: readonly { readonly label: string; readonly value: string }[]
   readonly options: readonly ApprovalOption[]
 } => {
+  if (question.kind === 'signIn') return {
+    summary: `Sign in to ${question.site.label} as ${question.username}?`,
+    reason: 'The browser fills the saved sign-in and submits the form. The site can read what is typed.',
+    facts: [],
+    options: [
+      { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+      { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow for this conversation', intent: 'approveAlways' },
+      { id: BROWSER_REFUSE, label: 'Deny', intent: 'deny' },
+    ],
+  }
   if (question.kind === 'handoff') return { summary: `${agent} needs you`, reason: question.reason, facts: [], options: HANDOFF_OPTIONS }
   if (question.kind === 'browser') {
     const viewport = question.method === 'Emulation.setDeviceMetricsOverride' ? question.viewport : undefined
@@ -287,7 +321,9 @@ export const browserQuestionWords = (
         : question.method ? [{ label: 'Call', value: question.method }] : []
     return {
       summary: `Allow ${agent} full developer access to this conversation's browser?`,
-      reason: 'It can read and change every site open in it, including sign-ins.',
+      reason: question.signedIn
+        ? 'A saved sign-in was used in this conversation. The agent could read what the page holds and change any open site.'
+        : 'It can read and change every site open in it, including sign-ins.',
       facts: [
         ...addressFacts(question.address, cwd, 'Page'),
         ...call,
@@ -315,7 +351,9 @@ export const browserQuestionWords = (
     case 'devtools':
       return {
         summary: `Allow ${agent} developer access on ${site.label}?`,
-        reason: "It will be able to run its own code in this site's pages and read what they hold, including a signed-in session.",
+        reason: question.signedIn
+          ? 'A saved sign-in was used on this site. The agent could run code here and read what the page holds.'
+          : "It will be able to run its own code in this site's pages and read what they hold, including a signed-in session.",
         facts,
         options: siteOptions(site),
       }
@@ -373,6 +411,101 @@ export class BrowserAccessGate {
     })
   }
 
+  redactor(caller: BrowserCaller) {
+    return this.#conversation(caller).secrets.redact
+  }
+
+  async signIn(caller: BrowserCaller, page: PreparedSignIn, username?: string, signal?: AbortSignal) {
+    const site = signInSite(page.url)
+    if (!site) throw new BrowserRefusal('Saved sign-ins require an HTTPS or local site.')
+    const broker = this.#options.credentials
+    if (!broker) throw new BrowserRefusal('Saved sign-ins are unavailable.')
+    const conversation = this.#conversation(caller)
+    const action = AbortSignal.any([conversation.actions.signal, ...(signal ? [signal] : [])])
+    const accounts = (await broker.signIns()).items.filter(item => item.site === site.key)
+    if (!accounts.length) throw new BrowserRefusal(`No saved sign-in for ${site.label}. Ask the person to add one in Settings › Browser › Saved sign-ins, or use browser_handoff.`)
+    const account = username === undefined && accounts.length === 1 ? accounts[0] : accounts.find(item => item.username === username)
+    if (!account) throw new BrowserRefusal(`Choose a username for ${site.label}: ${accounts.map(item => item.username).join(', ')}.`)
+    const dev = { kind: 'devtools', site } as const
+    const whole = { kind: 'browser' } as const
+    const check = () => {
+      action.throwIfAborted()
+      if (conversation.handoff) throw new BrowserRefusal(HANDED_OVER)
+      const rules = this.#stored!
+      if (ruleFor(rules, site.key, 'site') === 'block' || conversation.turn.get(grantKey({ kind: 'site', site })) === 'refuse') {
+        throw new BrowserRefusal('The person blocked this site.')
+      }
+      if (conversation.ranCode.has(site.key) || conversation.ranCode.has(ANY_SITE)) {
+        throw new BrowserRefusal(`Sign-in is refused in this conversation because this agent has run code in ${site.label}'s pages. Start a new conversation to sign in.`)
+      }
+      const standing = ruleFor(rules, site.key, 'devtools')
+      if (granted(conversation, whole) || conversation.asking.has(grantKey(whole)) ||
+          conversation.asking.has(grantKey(dev)) || (standing !== 'block' &&
+          (granted(conversation, dev) || standing === 'allow' || (site.local && rules.allowLocal)))) {
+        throw new BrowserRefusal(`Sign-in is refused while this agent can run code in ${site.label}'s pages. Check developer access in Settings › Browser › Sites or start a new conversation.`)
+      }
+    }
+    await this.#read()
+    check()
+    const grant = SIGN_IN_GRANT + account.id
+    if (conversation.turn.get(grant) === 'refuse') throw new BrowserRefusal('The person did not allow this sign-in.')
+    if (!conversation.allowed.has(grant) && conversation.turn.get(grant) !== 'allow') {
+      // The question outlives one call: a client that gives up on a call
+      // before the person answers calls again and finds the same card, and an
+      // answer that arrives between calls is kept for the next one.
+      let pending = conversation.asking.get(grant)
+      if (!pending) {
+        if (signingIn(conversation)) throw new BrowserRefusal('A sign-in is already in progress.')
+        const controller = new AbortController()
+        const asked = this.#options.ask(caller, { kind: 'signIn', site, username: account.username },
+          AbortSignal.any([conversation.actions.signal, controller.signal]), this.#options.askWaitMs ?? SITE_ASK_WAIT_MS)
+        const settled: Pending<string | null> = {
+          controller,
+          promise: asked.then((answer) => {
+            if (!controller.signal.aborted && this.#conversations.get(conversationKey(caller)) === conversation) {
+              if (answer === BROWSER_ALLOW_CONVERSATION) conversation.allowed.add(grant)
+              else if (answer === BROWSER_ALLOW_TURN) conversation.turn.set(grant, 'allow')
+              else if (answer === BROWSER_REFUSE) conversation.turn.set(grant, 'refuse')
+            }
+            return answer
+          }, () => null),
+        }
+        conversation.asking.set(grant, settled)
+        void settled.promise.finally(() => {
+          if (conversation.asking.get(grant) === settled) conversation.asking.delete(grant)
+        })
+        pending = settled
+      }
+      const answer = await this.#within(caller, pending, signal)
+      if (answer === undefined) {
+        throw new BrowserRefusal(`Still waiting for the person to allow signing in to ${site.label}. Call browser_sign_in again to keep waiting.`)
+      }
+      if (answer !== BROWSER_ALLOW_CONVERSATION && answer !== BROWSER_ALLOW_TURN) throw new BrowserRefusal('The person did not allow this sign-in.')
+    }
+    check()
+    if (conversation.signingIn) throw new BrowserRefusal('A sign-in is already in progress.')
+    // Allow once is used up by the sign-in it allowed.
+    if (conversation.turn.get(grant) === 'allow') conversation.turn.delete(grant)
+    conversation.signingIn = true
+    try {
+      const { password, seed } = await broker.resolveSignIn(account.id)
+      check()
+      const filled = await page.fill({
+        username: account.username, password,
+        ...(seed ? { code: () => timeCode(seed, this.#now()) } : {}),
+        beforeInput: secret => {
+          check()
+          conversation.signedIn.add(site.key)
+          if (secret) conversation.secrets.remember(secret)
+        },
+      })
+      if (filled.length) await broker.usedSignIn(account.id)
+      return { site: site.label, username: account.username, filled }
+    } finally {
+      conversation.signingIn = false
+    }
+  }
+
   // ---------------------------------------------------------------- calls
 
   /**
@@ -384,6 +517,7 @@ export class BrowserAccessGate {
   async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal, details?: Pick<BrowserWholeQuestion, 'method' | 'expression' | 'viewport'>): Promise<void> {
     const conversation = this.#conversation(caller)
     if (conversation.handoff) throw new BrowserRefusal(HANDED_OVER)
+    if (signingIn(conversation)) throw new BrowserRefusal('A sign-in is in progress. Wait for it to finish.')
     let question: AccessQuestion
     if (kind === 'browser') {
       const { method, expression, viewport } = details ?? {}
@@ -417,6 +551,8 @@ export class BrowserAccessGate {
     // rules or for an answer: a parallel call can hand it over meanwhile. An
     // answer still stands for later, but nothing acts while they have it.
     if (this.#conversations.get(conversationKey(caller))?.handoff) throw new BrowserRefusal(HANDED_OVER)
+    if (question.kind === 'browser') conversation.ranCode.add(ANY_SITE)
+    else if (question.kind === 'devtools') conversation.ranCode.add(question.site.key)
   }
 
   /**
@@ -568,7 +704,7 @@ export class BrowserAccessGate {
     const key = conversationKey(caller)
     let conversation = this.#conversations.get(key)
     if (!conversation) {
-      conversation = { actions: new AbortController(), turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null, epoch: 0, withdrawn: null }
+      conversation = { secrets: new BrowserSecrets(), signedIn: new Set(), ranCode: new Set(), signingIn: false, actions: new AbortController(), turn: new Map(), allowed: new Set(), asking: new Map(), handoff: null, epoch: 0, withdrawn: null }
       this.#conversations.set(key, conversation)
     }
     return conversation
@@ -604,7 +740,15 @@ export class BrowserAccessGate {
     const asking = conversation.asking.get(key)
     if (asking) return asking
     const controller = new AbortController()
-    const asked = this.#options.ask(caller, question, controller.signal, this.#options.askWaitMs ?? SITE_ASK_WAIT_MS)
+    if (signingIn(conversation)) throw new BrowserRefusal('A sign-in is in progress. Wait for it to finish.')
+    const signedIn = question.kind === 'browser' ? conversation.signedIn.size > 0 :
+      question.kind === 'devtools' && conversation.signedIn.has(question.site.key)
+    const card = {
+      ...question,
+      ...(signedIn ? { signedIn } : {}),
+      ...(question.address ? { address: conversation.secrets.redact(question.address) } : {}),
+    }
+    const asked = this.#options.ask(caller, card, controller.signal, this.#options.askWaitMs ?? SITE_ASK_WAIT_MS)
     const settled: Pending<string | null> = {
       controller,
       promise: asked.then(

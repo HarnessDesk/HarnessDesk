@@ -50,6 +50,11 @@ export const appMethods = {
 
   'app/mcpStarts/set': (ctx, params) => ctx.mcpStarts.set(params.revision, params),
 
+  'app/signIns/list': ctx => ctx.credentials.signIns(),
+  'app/signIns/add': (ctx, params) => ctx.credentials.addSignIn(params),
+  'app/signIns/replace': (ctx, params) => ctx.credentials.replaceSignIn(params.id, params.password),
+  'app/signIns/remove': (ctx, params) => ctx.credentials.removeSignIn(params.id),
+
   'app/browserSites/get': (ctx) => ctx.browserSites.view(),
 
   'app/browserSites/set': (ctx, params) => ctx.browserSites.change(params),

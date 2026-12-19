@@ -22,6 +22,7 @@ import {
   type BrowserCaller,
   type BrowserQuestion,
 } from '../src/browser-access.js'
+import { CredentialBroker } from '../src/credentials.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -40,7 +41,7 @@ interface Asked {
   answer(option: string | null): void
 }
 
-const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number; readonly turnRunning?: (caller: BrowserCaller) => boolean; readonly file?: string } = {}) => {
+const rig = (options: { readonly credentials?: CredentialBroker; readonly ceilingMs?: number; readonly now?: () => number; readonly turnRunning?: (caller: BrowserCaller) => boolean; readonly file?: string } = {}) => {
   const dir = tempDir('hd-browser-access-')
   const path = join(dir, options.file ?? 'browser-sites.json')
   const asked: Asked[] = []
@@ -48,6 +49,7 @@ const rig = (options: { readonly ceilingMs?: number; readonly now?: () => number
   const waiting: Array<() => void> = []
   const gate = new BrowserAccessGate({
     path,
+    ...(options.credentials ? { credentials: options.credentials } : {}),
     ...(options.ceilingMs !== undefined ? { callCeilingMs: () => options.ceilingMs } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.turnRunning ? { turnRunning: options.turnRunning } : {}),
@@ -74,6 +76,112 @@ const jane: BrowserCaller = { runtime: 'fake', sessionId: 'jane-1' }
 const other: BrowserCaller = { runtime: 'fake', sessionId: 'jane-2' }
 
 const refusal = (pattern: RegExp) => (error: unknown) => error instanceof BrowserRefusal && pattern.test(error.message)
+
+test('saved sign-ins recheck standing access and keep filled secrets private across turns and removal', async () => {
+  const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
+    protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),
+  })
+  const { gate, next, asked } = rig({ credentials, now: () => 59_000 })
+  const site = 'localhost:3000'
+  const password = 'fake password'
+  const account = await credentials.addSignIn({ site, username: 'dev@example.com', password, seed: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' })
+  const use = () => gate.signIn(jane, {
+    url: 'http://' + site,
+    async fill(values) {
+      values.beforeInput(values.password)
+      const code = values.code!()
+      assert.equal(code, '287082')
+      values.beforeInput(code)
+      return ['password', 'one-time code']
+    },
+  })
+  await assert.rejects(use(), refusal(/run code/))
+  assert.equal(asked.length, 0)
+  await gate.change({ allowLocal: false })
+  const pending = use()
+  const question = await next()
+  await gate.change({ add: { site, kind: 'devtools', decision: 'allow' } })
+  question.answer(BROWSER_ALLOW_CONVERSATION)
+  await assert.rejects(pending, refusal(/run code/))
+  // The answer was the person's and stands; the developer-access check is made again on every use.
+  await gate.change({ remove: { site, kind: 'devtools' } })
+  await use()
+  gate.endTurn(jane)
+  await use()
+  assert.equal(asked.length, 1)
+  await credentials.removeSignIn(account.items[0]!.id)
+  const echo = password + ' 287082'
+  assert.equal(gate.redactor(jane)(echo), '•••• ••••')
+  assert.equal(gate.redactor(other)(echo), echo)
+  gate.endConversation(jane)
+  assert.equal(gate.redactor(jane)(echo), echo)
+})
+
+test('a sign-in question outlives a call the client gives up on, and allow once is used once', async () => {
+  const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
+    protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),
+  })
+  const { gate, next, asked } = rig({ credentials, ceilingMs: 20 })
+  await gate.change({ allowLocal: false })
+  const site = 'localhost:3000'
+  await credentials.addSignIn({ site, username: 'dev@example.com', password: 'fake password' })
+  let fills = 0
+  const use = () => gate.signIn(jane, { url: 'http://' + site, async fill(values) { values.beforeInput(values.password); fills++; return ['password'] } })
+  await assert.rejects(use(), refusal(/^Still waiting for the person to allow signing in/))
+  const question = await next()
+  assert.equal(question.signal.aborted, false)
+  // Asking again joins the same card rather than refusing or asking twice.
+  await assert.rejects(use(), refusal(/^Still waiting/))
+  assert.equal(asked.length, 1)
+  // Other access waits for the sign-in.
+  await assert.rejects(gate.admit(jane, 'site', 'http://localhost:3000/'), refusal(/sign-in is in progress/))
+  // Answered between calls: the next call signs in without a second card.
+  question.answer(BROWSER_ALLOW_TURN)
+  await new Promise(resolve => setImmediate(resolve))
+  await use()
+  assert.equal(fills, 1)
+  // Allow once was used: the next sign-in asks again, and a refusal stands for the turn.
+  await assert.rejects(use(), refusal(/^Still waiting/))
+  ;(await next()).answer(BROWSER_REFUSE)
+  await new Promise(resolve => setImmediate(resolve))
+  await assert.rejects(use(), refusal(/did not allow/))
+  assert.equal(asked.length, 2)
+  gate.endTurn(jane)
+  await assert.rejects(use(), refusal(/^Still waiting/))
+  assert.equal(asked.length, 3)
+  assert.equal(fills, 1)
+})
+
+test('code the agent ran in a site keeps a saved sign-in refused after its grant ends', async () => {
+  const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
+    protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),
+  })
+  const { gate, next, asked } = rig({ credentials })
+  await gate.change({ allowLocal: false })
+  for (const site of ['localhost:3000', 'localhost:4000']) await credentials.addSignIn({ site, username: 'dev@example.com', password: 'fake password' })
+  let fills = 0
+  const use = (site: string, caller = jane) => gate.signIn(caller, { url: 'http://' + site, async fill(values) { values.beforeInput(values.password); fills++; return ['password'] } })
+  const ran = gate.admit(jane, 'devtools', 'http://localhost:3000/')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await ran
+  gate.endTurn(jane)
+  await assert.rejects(use('localhost:3000'), refusal(/has run code in localhost:3000/))
+  // Another site is unaffected, and so is another conversation.
+  const elsewhere = use('localhost:4000')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await elsewhere
+  const fresh = use('localhost:3000', other)
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await fresh
+  // The whole browser covers every site.
+  const whole = gate.admit(jane, 'browser', '')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await whole
+  gate.endTurn(jane)
+  await assert.rejects(use('localhost:4000'), refusal(/has run code/))
+  assert.equal(fills, 2)
+  assert.equal(asked.length, 4)
+})
 
 test('a call that waited while the person took the browser does nothing, whatever the answer', async () => {
   const { gate, asked, next } = rig()

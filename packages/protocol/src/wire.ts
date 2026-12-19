@@ -3616,6 +3616,12 @@ export interface HostMethods {
   }
   /** Window only. Which sites an agent's browser tools may use without asking, and which never. */
   'app/browserSites/get': { params: Record<string, never>; result: import('./browser-access.js').BrowserSitesView }
+  /** Window only. Saved sign-ins return public metadata only. */
+  'app/signIns/list': { params: Record<string, never>; result: import('./browser-access.js').SignInsView }
+  'app/signIns/add': { params: import('./browser-access.js').NewSignIn; result: import('./browser-access.js').SignInsView }
+  'app/signIns/replace': { params: { id: string; password: string }; result: import('./browser-access.js').SignInsView }
+  'app/signIns/remove': { params: { id: string }; result: import('./browser-access.js').SignInsView }
+
   /** Window only. One change to Settings › Browser › Sites: the local default, or one rule added or removed. */
   'app/browserSites/set': { params: import('./browser-access.js').BrowserSitesChange; result: import('./browser-access.js').BrowserSitesView }
   /** What a paired phone reads of mention triage: every decision, newest first, read only. */

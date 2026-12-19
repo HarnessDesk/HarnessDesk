@@ -121,6 +121,20 @@ They can include the original request, recent messages, file names, commands
 and their output. The message follows the selected agent’s configured provider
 connection. Switching by itself does not send the packet.
 
+### Saved browser sign-ins
+
+Settings sends a password and optional one-time-code key once over the local
+window connection to the credential broker. The broker encrypts both with the
+desktop cipher. Site, username and usage dates are local metadata. Listing an
+account returns metadata only. The approval names the site and username.
+
+On approval, the built-in browser types the password and any locally generated
+code into the approved site. Only that page submits them. The host sends them
+nowhere else and adds no network request. The key stays on this machine.
+The site's scripts can see typed input. Browser tool text masks filled secrets
+for the conversation. Screenshots follow the existing image path unchanged.
+See [Saved sign-ins](browser-control.md#saved-sign-ins).
+
 ### Optional native computer use
 
 Computer use is off until explicitly enabled. Its bundled helper communicates

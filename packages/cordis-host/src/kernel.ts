@@ -31,7 +31,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { FsService, HttpService, ShellService, WorkspaceService } from './capabilities.js'
-import { BrowserService, setBrowserSettings, type BrowserSettings } from './browser.js'
+import { browserAccess, BrowserService, setBrowserSettings, type BrowserSettings } from './browser.js'
 import { inForgeInvocation } from './forge-invocation.js'
 import { runBrowserInvocation, type BrowserIdentity } from './browser-scopes.js'
 import { EditorService } from './editor.js'
@@ -503,6 +503,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       return { ok: false, error: 'That tool is not available in this scope.' }
     }
     const owner = String(entry.contribution.owner)
+    let redact: ((text: string) => string) | undefined
     this.#invocations.set(owner, (this.#invocations.get(owner) ?? 0) + 1)
     try {
       // Tools are what agents call — nothing else reaches this method — so the
@@ -521,8 +522,15 @@ export class ExtensionKernel implements CapabilityRegistry {
       // another Team's files.
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
         inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () => entry.executor!(args, scope))))), admission.enterCheckout)
-      return identity ? await runBrowserInvocation(identity, execute) : await execute()
+      // Mask the final serialization, including nested steps, protocol JSON and
+      // thrown errors, before either the logger or an adapter receives text.
+      if (identity && owner.startsWith('browser#')) redact = browserAccess()?.redactor?.(identity)
+      const result = identity ? await runBrowserInvocation(identity, execute) : await execute()
+      if (!redact) return result
+      if (!result.ok) return { ok: false, error: redact(result.error) }
+      return { ok: true, content: result.content.map(part => part.type === 'text' ? { ...part, text: redact!(part.text) } : part) }
     } catch (error) {
+      if (redact) return { ok: false, error: redact(error instanceof Error ? error.message : String(error)) }
       if (error instanceof PermissionDenied) {
         return { ok: false, error: error.message }
       }
