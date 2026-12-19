@@ -931,7 +931,7 @@ const IntentCard = ({
   const canRetryCheck = checkOperation?.state === 'finished' || checkOperation?.state === 'uncertain'
 
   const openReviewDialog = (): void => { if (role?.review && role.run) setReviewDialog('review') }
-  const openAnswerDialog = (): void => { if (role && !record) setReviewDialog('answer') }
+  const openAnswerDialog = (): void => { if (role && !record) setReviewDialog(role.unchanged ? 'review' : 'answer') }
 
   const { assignee, holderName, holderSeat, note, dependency } = jobCopy(intent, room, snapshot)
   const record = isRecord(snapshot.goals.get(room))

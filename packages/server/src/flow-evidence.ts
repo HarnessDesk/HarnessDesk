@@ -487,6 +487,7 @@ export interface ReviewBinding {
   /** A `review: true` person step's opening review records — the approvals its round was opened on — for `reviewGap`. */
   readonly reviewed?: readonly EvidenceRecord[]
   readonly unchanged?: string
+  readonly recommended?: number
 }
 
 /** What appending one review record found already durable: a fresh write, an identical repeat, or a genuine conflict. */
@@ -564,6 +565,10 @@ export const unchangedRefusal = (goal: string, subject: FlowSubject, facts: read
   }
   return view.record.fact.files === 0 ? null : 'The attempt has committed changes since its card began.'
 }
+
+/** Accept and Merge are mutually exclusive for a confirmed unchanged attempt. */
+const attemptOutcomes = (binding: ReviewBinding, unchanged: boolean): readonly string[] =>
+  binding.answers.filter(outcome => unchanged ? outcome !== 'merged' : outcome !== binding.unchanged)
 
 const candidateEvidence = (facts: readonly EvidenceView[], subject: FlowSubject, includeChecks = false): readonly string[] =>
   facts
@@ -688,15 +693,34 @@ export class FlowReview implements FlowReviewPort {
     return out
   }
 
-  /** Candidates for an open person card whose outgoing rule requires a review fact. */
+  /** Candidates for an open person card that can choose an attempt. */
   async personCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
     this.#sweep()
+    const choices = await this.#personChoices(run, card)
+    return choices.map(({ bound, subject, choice }) => {
+      const id = mintId()
+      const candidate = { ...choice, id }
+      this.#candidates.set(id, {
+        candidate, checkout: subject.checkout, goal: bound.goal, card, round: bound.round, seat: bound.seat,
+        run, expires: this.#port.now() + CANDIDATE_TTL_MS,
+      })
+      return candidate
+    })
+  }
+
+  async personAttemptOutcomes(run: string, card: number) {
+    return (await this.#personChoices(run, card)).map(({ choice }) => ({
+      card: choice.card, outcomes: choice.outcomes ?? [], ...(choice.recommended ? { recommended: choice.recommended } : {}),
+    }))
+  }
+
+  async #personChoices(run: string, card: number) {
     const bound = await this.#port.personBindingFor?.(run, card)
     if (!bound) return []
     const facts = await this.#port.facts(bound.goal)
     const current = await this.#port.personBindingFor?.(run, card)
     if (!current || current.goal !== bound.goal || current.seat !== bound.seat || current.round !== bound.round) return []
-    const out: ReviewCandidate[] = []
+    const out: { bound: ReviewBinding; subject: FlowSubject; choice: Omit<ReviewCandidate, 'id'> }[] = []
     for (const offered of bound.subjects) {
       const subject = current.subjects.find(one => one.card === offered.card && one.at === offered.at &&
         sameReviewTarget(one.reviewTarget, offered.reviewTarget) &&
@@ -704,19 +728,17 @@ export class FlowReview implements FlowReviewPort {
       if (!subject) continue
       const evidence = candidateEvidence(facts, subject, true)
       const gap = bound.reviewed ? reviewGap(subject, bound.reviewed, facts) : null
-      const id = mintId()
-      const candidate: ReviewCandidate = {
-        id, card: subject.card, at: subject.at, branch: subject.checkout.branch, evidence,
+      const unchanged = !!current.unchanged && !unchangedRefusal(current.goal, subject, facts)
+      const choice: Omit<ReviewCandidate, 'id'> = {
+        card: subject.card, at: subject.at, branch: subject.checkout.branch, evidence,
         ...(subject.reviewTarget ? { reviewTarget: subject.reviewTarget } : {}),
         ...(subject.holder ? { holder: subject.holder } : {}),
         ...(gap ? { unreviewed: gap } : {}),
-        ...(bound.unchanged && !unchangedRefusal(bound.goal, subject, facts) ? { unchanged: true } : {}),
+        ...(unchanged ? { unchanged: true } : {}),
+        ...(current.unchanged ? { outcomes: attemptOutcomes(current, unchanged) } : {}),
+        ...(subject.card === current.recommended ? { recommended: true } : {}),
       }
-      this.#candidates.set(id, {
-        candidate, checkout: subject.checkout, goal: bound.goal, card, round: bound.round, seat: bound.seat,
-        run, expires: this.#port.now() + CANDIDATE_TTL_MS,
-      })
-      out.push(candidate)
+      out.push({ bound, subject, choice })
     }
     return out
   }
@@ -817,6 +839,10 @@ export class FlowReview implements FlowReviewPort {
       existing.record.checkout?.cwd !== held.checkout.cwd || existing.record.checkout?.branch !== held.checkout.branch ||
       !sameReviewTarget(existing.record.fact.reviewTarget, held.candidate.reviewTarget))) {
       throw new Error('A different verdict is already recorded for this card. Reopen it in a new round to change it.')
+    }
+    if (verdict === 'merged' && bound.unchanged) {
+      const subject = bound.subjects.find(one => stillOffered(one, held))!
+      if (!unchangedRefusal(goal, subject, facts)) throw new Error('This attempt made no changes. Accept its answer instead.')
     }
     if (beforeRecord) {
       await beforeRecord(held.candidate)

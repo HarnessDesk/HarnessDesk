@@ -1451,6 +1451,9 @@ async function personDecision(client: Client, team: string, card: number) {
 
 function printPersonDecision(io: CommandIo, decision: NonNullable<Awaited<ReturnType<typeof personDecision>>>): void {
   line(io, ['outcomes', decision.outcomes.join(' | ')])
+  for (const attempt of decision.attempts ?? []) {
+    line(io, [`attempt #${attempt.card}${attempt.recommended ? ' (picked)' : ''}`, attempt.outcomes.join(' | ')])
+  }
   for (const pr of decision.pullRequests) {
     line(io, ['pull request', `#${pr.number}`, pr.url])
     line(io, ['reviewed revision', pr.revision])
@@ -1458,6 +1461,7 @@ function printPersonDecision(io: CommandIo, decision: NonNullable<Awaited<Return
   if (decision.answerCommand) {
     line(io, ['answer', decision.answerCommand])
     if (!decision.answerTierGranted) line(io, ['Enable Let command-line clients answer for me in Settings › Permissions.'])
+    if (decision.attempts?.some(attempt => !attempt.recommended)) line(io, ['Choose a different attempt in the app.'])
   } else if (decision.open && decision.reviewInApp) {
     line(io, ['Choose a revision and answer this review in the app.'])
   }

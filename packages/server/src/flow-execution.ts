@@ -1939,7 +1939,7 @@ export class FlowExecutions {
     return null
   }
 
-  async unchangedAnswer(goal: string, intent: Intent): Promise<string | null> {
+  async verifyAttemptAnswer(goal: string, intent: Intent, outcome: string): Promise<string | null> {
     const id = this.#cardOf(goal, intent.id)?.run.id
     if (!id) return 'This step is no longer waiting for an answer.'
     // The card can reach the Board while its round is still opening.
@@ -1952,34 +1952,54 @@ export class FlowExecutions {
       const role = policyOf(run).roles.find(one => one.id === round.role)
       if (role?.kind !== 'person' || !role.unchanged) return 'This step has no unchanged answer.'
       const facts = await this.#facts?.(goal) ?? []
-      const personPick = isPersonReviewStep(policyOf(run), role.id) ? { card: intent.id, outcome: role.unchanged } : undefined
-      const picked = await this.#unchangedPick(run, round, intent.dependsOn, facts, personPick)
+      const recorded = facts.some(({ record }) => this.#personPicked(record, round.n, intent.id))
+      if (outcome === 'merged' && recorded) return 'Finish recording the selected attempt in the app.'
+      const personPick = recorded || isPersonReviewStep(policyOf(run), role.id) ? intent.id : undefined
+      const picked = outcome === 'merged'
+        ? await this.#pickedSubject(run, round, intent.dependsOn, facts)
+        : await this.#unchangedPick(run, round, intent.dependsOn, facts, personPick)
       if (this.#stopRequests.has(id)) return 'This step is no longer waiting for an answer.'
-      return typeof picked === 'string' ? picked : null
+      if (typeof picked === 'string') return picked
+      return outcome === 'merged' && !unchangedRefusal(goal, picked, facts) ? 'This attempt made no changes. Accept its answer instead.' : null
     })
   }
 
-  async #unchangedPick(
+  #personPicked(record: EvidenceRecord, round: number, card: number): boolean {
+    return record.round === round && record.card?.id === card && record.fact.kind === 'review' && record.fact.by === PERSON_REVIEWER_ID && !record.restored
+  }
+
+  #recordedPick(
+    round: FlowRoundState,
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): { readonly at: string; readonly checkout: NonNullable<EvidenceRecord['checkout']>; readonly verdict: string } | string {
+    const picks = facts.filter(({ record }) => !record.restored && record.fact.kind === 'review' &&
+      (personPick === undefined ? round.evidence.includes(record.id) : this.#personPicked(record, round.n, personPick)))
+    const pick = picks[0]?.record
+    if (pick?.fact.kind !== 'review' || !pick.checkout) return 'Choose an attempt before accepting its answer.'
+    const { fact, checkout } = pick
+    if (picks.some(({ record }) => record.fact.kind !== 'review' || record.fact.at !== fact.at ||
+      record.checkout?.cwd !== checkout.cwd || record.checkout?.branch !== checkout.branch)) {
+      return 'The recorded reviews do not name one attempt.'
+    }
+    return { at: fact.at, checkout, verdict: fact.verdict }
+  }
+
+  async #pickedSubject(
     run: StoredFlowExecution,
     round: FlowRoundState,
     dependsOn: readonly number[],
     facts: readonly EvidenceView[],
-    personPick?: { readonly card: number; readonly outcome: string },
+    personPick?: number,
   ): Promise<FlowSubject | string> {
-    const picks = facts.filter(({ record }) => !record.restored && record.fact.kind === 'review' &&
-      (personPick ? record.round === round.n && record.card?.id === personPick.card &&
-        record.fact.by === PERSON_REVIEWER_ID && record.fact.verdict === personPick.outcome : round.evidence.includes(record.id)))
-    const pick = picks[0]?.record
-    if (pick?.fact.kind !== 'review' || !pick.checkout) return 'Choose an attempt before accepting its answer.'
-    const at = pick.fact.at
-    const pickedCheckout = pick.checkout
+    const pick = this.#recordedPick(round, facts, personPick)
+    if (typeof pick === 'string') return pick
+    const role = policyOf(run).roles.find(one => one.id === round.role)
+    if (personPick !== undefined && (role?.kind !== 'person' || pick.verdict !== role.unchanged)) return 'A different answer is already recorded for this step.'
     const checkoutMatches = (checkout: FlowSubject['checkout'] | undefined) =>
-      checkout?.cwd === pickedCheckout.cwd && checkout.branch === pickedCheckout.branch
-    if (picks.some(({ record }) => record.fact.kind !== 'review' || record.fact.at !== at || !checkoutMatches(record.checkout ?? undefined))) {
-      return 'The recorded reviews do not name one attempt.'
-    }
+      checkout?.cwd === pick.checkout.cwd && checkout.branch === pick.checkout.branch
     const closure = await this.#closure(run, dependsOn)
-    const matching = closure.subjects.filter(one => checkoutMatches(one.checkout) && one.at === at)
+    const matching = closure.subjects.filter(one => checkoutMatches(one.checkout) && one.at === pick.at)
     const subject = matching.length === 1 ? matching[0] : undefined
     if (!subject) {
       if (closure.unsettled.some(one => checkoutMatches(one.checkout) && one.dirty)) {
@@ -1987,6 +2007,18 @@ export class FlowExecutions {
       }
       return 'The picked attempt’s revision or checkout changed. The desk cannot confirm it made no changes.'
     }
+    return subject
+  }
+
+  async #unchangedPick(
+    run: StoredFlowExecution,
+    round: FlowRoundState,
+    dependsOn: readonly number[],
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): Promise<FlowSubject | string> {
+    const subject = await this.#pickedSubject(run, round, dependsOn, facts, personPick)
+    if (typeof subject === 'string') return subject
     const why = unchangedRefusal(run.goal, subject, facts)
     if (why) return why
     const head = await this.#port.headOf(subject.checkout.cwd, subject.checkout.branch)
@@ -2563,32 +2595,33 @@ export class FlowExecutions {
   personReviewAdmitted(goal: string, card: number, round: number): boolean {
     const found = this.#cardOf(goal, card)
     if (!found || found.run.state !== 'running' || found.run.document.format !== 'agents' ||
-        found.round.n !== round || found.round.state !== 'running') return false
+        this.#stopRequests.has(found.run.id) || found.round.n !== round || found.round.state !== 'running') return false
     const role = found.run.document.flow.roles.find(one => one.id === found.round.role)
     const intent = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    return !!role && role.kind === 'person' && isPersonReviewStep(found.run.document.flow, role.id) && intent?.state === 'open' && intent.role === role.id
+    return role?.kind === 'person' && (Boolean(role.unchanged) || isPersonReviewStep(found.run.document.flow, role.id)) &&
+      intent?.state === 'open' && intent.role === role.id
   }
 
   async #personReviewBindingNow(runId: string, card: number): Promise<PersonReviewBinding | null> {
     const run = this.#runs.get(runId)
-    if (!run || run.state !== 'running' || run.document.format !== 'agents') return null
+    if (!run || run.state !== 'running' || run.document.format !== 'agents' || this.#stopRequests.has(runId)) return null
     const found = this.#cardOf(run.goal, card)
     if (!found || found.run.id !== runId || found.round.state !== 'running') return null
     const { round } = found
     const role = run.document.flow.roles.find((one) => one.id === round.role)
-    if (!role || !isPersonReviewStep(run.document.flow, role.id)) return null
+    if (role?.kind !== 'person' || (!role.unchanged && !isPersonReviewStep(run.document.flow, role.id))) return null
     const intent = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
     if (!intent || intent.state !== 'open' || intent.role !== role.id) return null
-    if (role.kind === 'person' && role.unchanged) await this.#port.settledDiffsFor?.(run.goal)
-    const closure = await this.#closure(run, intent.dependsOn, role.kind === 'person' && role.review === true)
+    if (role.unchanged) await this.#port.settledDiffsFor?.(run.goal)
+    const closure = await this.#closure(run, intent.dependsOn, role.review === true)
     const subjects = closure.subjects.map((subject) => {
       const { seat } = this.#seatForCard(run, subject.card)
       return seat?.agent?.name ? { ...subject, holder: seat.agent.name } : subject
     })
     // Only a step that declares itself a review compares the head it offers with what its opening review approved.
     let reviewed: readonly EvidenceRecord[] | undefined
-    if (role.kind === 'person' && role.review === true) {
-      const facts = this.#facts ? await this.#facts(run.goal) : []
+    const facts = role.review || role.unchanged ? await this.#facts?.(run.goal) ?? [] : []
+    if (role.review === true) {
       // A check may sit between the approval and this step. Follow its opening
       // evidence back to the nearest review, rather than losing that approval.
       let opening: FlowRoundState | undefined = round
@@ -2602,11 +2635,16 @@ export class FlowExecutions {
         opening = previous < opening.n ? run.rounds.find((one) => one.n === previous) : undefined
       }
     }
+    const pick = role.unchanged ? this.#recordedPick(round, facts) : null
+    const recommended = pick && typeof pick !== 'string' ? subjects.find(subject => subject.at === pick.at &&
+      subject.checkout.cwd === pick.checkout.cwd && subject.checkout.branch === pick.checkout.branch)?.card : undefined
+    if (!this.personReviewAdmitted(run.goal, card, round.n)) return null
     return {
       goal: run.goal,
       seat: PERSON_REVIEWER_ID,
-      answers: role.kind === 'person' ? role.outcomes : [],
-      ...(role.kind === 'person' && role.unchanged ? { unchanged: role.unchanged } : {}),
+      answers: role.outcomes,
+      ...(role.unchanged ? { unchanged: role.unchanged } : {}),
+      ...(recommended !== undefined ? { recommended } : {}),
       round: round.n,
       subjects,
       unsettled: closure.unsettled,

@@ -2757,6 +2757,8 @@ export interface HostMethods {
       readonly outcomes: readonly string[]
       readonly open: boolean
       readonly reviewInApp: boolean
+      /** The choices in the app, keyed by attempt card. Direct answers use the recommended attempt. */
+      readonly attempts?: readonly { readonly card: number; readonly outcomes: readonly string[]; readonly recommended?: true }[]
       readonly pullRequests: readonly { readonly number: number; readonly url: string | null; readonly revision: string }[]
     } | null
   }

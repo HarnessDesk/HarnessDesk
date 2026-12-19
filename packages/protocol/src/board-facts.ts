@@ -150,7 +150,7 @@ export const flowStepOf = (
       ...(execution.state !== 'running' && execution.end?.kind === 'unrouted' && execution.end.card === intent.id && !endedOnPersonAnswer(execution) &&
         !executions.some((other) => other.goal === execution.goal && other.id !== execution.id && (other.startedAt ?? 0) > (execution.startedAt ?? 0))
         ? { unrouted: execution.end.outcome } : {}),
-      ...(role.kind === 'person' && role.unchanged ? { unchanged: role.unchanged } : {}),
+      ...(role.kind === 'person' && role.unchanged ? { unchanged: role.unchanged, run: execution.id } : {}),
       ...(role.kind === 'person' && isPersonReviewStep(execution.document.flow, role.id)
         ? { review: true as const, run: execution.id }
         : {}),

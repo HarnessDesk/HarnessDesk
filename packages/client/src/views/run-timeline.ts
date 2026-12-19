@@ -253,9 +253,10 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     const personReview = execution.document.format === 'agents' && isPersonReviewStep(execution.document.flow, round.role)
     const role = roleOf(round.role)
     const decision = input.cards.find(card => card.id === id && card.state === 'done')?.outcome
-    const accepted = role?.kind === 'person' && 'unchanged' in role && role.unchanged === decision ? decision : undefined
+    const unchanged = role?.kind === 'person' && 'unchanged' in role ? role.unchanged : undefined
+    const completion = unchanged && (decision === 'merged' || decision === unchanged) ? decision : undefined
     const reviewView = factsOf(input.evidence, id).filter(one => one.record.fact.kind === 'review'
-      && (one.record.fact.verdict === 'picked' || (personReview && (one.record.fact.verdict === 'merged' || one.record.fact.verdict === accepted)))
+      && (one.record.fact.verdict === 'picked' || (personReview && one.record.fact.verdict === 'merged') || one.record.fact.verdict === completion)
       && !one.record.restored).sort(newest)[0]
     const review = reviewView?.record.fact
     if (!attempts.length || review?.kind !== 'review') continue

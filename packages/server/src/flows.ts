@@ -462,13 +462,22 @@ export class Flows implements TeamFlows {
     const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
     if (!intent || step?.kind !== 'person') return null
     const pullRequests = await this.#executions?.pullRequestsForCard(goal, card) ?? []
-    const unchanged = step.unchanged && !step.review && (intent.state === 'open' || intent.state === 'claimed')
-      ? (await this.#executions?.unchangedAnswer(goal, intent)) === null : null
-    const outcomes = unchanged === null ? step.outcomes
-      : step.outcomes.filter(outcome => unchanged ? outcome !== 'merged' : outcome !== step.unchanged)
+    const attempts = step.unchanged && step.run && intent.state === 'open'
+      ? await this.#review?.personAttemptOutcomes(step.run, card) : undefined
+    const recommended = attempts?.find(one => one.recommended)
+    const outcomes = attempts ? step.review || !recommended
+      ? step.outcomes.filter(outcome => attempts.some(one => one.outcomes.includes(outcome)))
+      : recommended.outcomes : step.outcomes
     const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
     return { outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
-      reviewInApp: step.review === true, pullRequests }
+      reviewInApp: step.review === true || (attempts !== undefined && !recommended), pullRequests, ...(attempts ? { attempts } : {}) }
+  }
+
+  /** A direct answer can use the recorded recommendation, under the same lock as a picker decision. */
+  withPersonAnswer<T>(goal: string, card: number, answer: () => Promise<T>): Promise<T> {
+    const intent = this.#team.hasRoom(goal) ? this.#team.stateFor(goal).intents.find(one => one.id === card) : undefined
+    const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+    return step?.unchanged && this.#review ? this.#review.withPersonCard(goal, card, answer) : answer()
   }
 
   watchingPullRequest(goal: string, cwd: string): boolean {
@@ -533,7 +542,7 @@ export class Flows implements TeamFlows {
         this.#verifiedPersonMerges.add(key)
       }
       try {
-        await this.#team.intentAction(stored.goal, card, 'done', undefined, verdict, context)
+        await this.#team.intentAction(stored.goal, card, 'done', undefined, verdict, context, { surface: 'window' })
         if (verdict === 'merged') {
           const saved = this.#team.stateFor(stored.goal).intents.find(one => one.id === card)
           if (saved?.state !== 'done' || saved.outcome !== 'merged' || saved.handoff !== context) {
@@ -1228,8 +1237,9 @@ export class Flows implements TeamFlows {
 
   verifyOutcome(room: string, intent: Intent, outcome: string | null): Promise<string | null> | undefined {
     const step = flowStepOf(intent, undefined, this.executionsFor(room))
-    if (step?.kind === 'person' && step.unchanged && outcome === step.unchanged) {
-      return this.#executions!.unchangedAnswer(room, intent)
+    if (step?.kind === 'person' && step.unchanged && (outcome === step.unchanged ||
+      (outcome === 'merged' && !step.review && !this.#verifiedPersonMerges.has(`${step.run}:${intent.id}`)))) {
+      return this.#executions!.verifyAttemptAnswer(room, intent, outcome)
     }
   }
 

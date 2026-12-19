@@ -40,8 +40,6 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const diffButton = useRef<HTMLButtonElement>(null)
   const mergeButton = useRef<HTMLButtonElement>(null)
   const [feedback, setFeedback] = useState('')
-  const [directOutcomes, setDirectOutcomes] = useState<readonly string[] | null>(null)
-  const guardedDirect = mode === 'answer' && Boolean(role.unchanged)
   const [reviewDialog, setReviewDialog] = useState<{
     readonly run: string
     readonly mode: 'review' | 'answer'
@@ -62,8 +60,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const effectOf = (outcome: string): string | undefined => door?.kind === 'answer' ? door.answers.find(one => one.outcome === outcome)?.effect ?? undefined : undefined
   const mergeOffered = mode === 'review' && role.outcomes.includes('merged')
   const selected = reviewDialog.candidates.find(one => one.id === reviewDialog.selected)
-  const outcomes = guardedDirect ? directOutcomes ?? []
-    : mode === 'review' && role.unchanged ? role.outcomes.filter(outcome =>
+  const outcomes = mode === 'review' && role.unchanged ? selected?.outcomes ?? role.outcomes.filter(outcome =>
       outcome === role.unchanged ? selected?.unchanged : outcome !== 'merged' || (selected && !selected.unchanged))
     : role.outcomes
   const answer = outcomes.length === 1 && role.unchanged ? outcomes[0]! : reviewDialog.answer
@@ -73,18 +70,6 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const candidate = selected ?? (reviewDialog.candidates.length === 1 ? reviewDialog.candidates[0] : undefined)
   const destination = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
   const reading = reviewDialog.loading || (mergeOffered && (!role.unchanged || mergeAnswer) && Boolean(root) && !refs && !gitError)
-  useEffect(() => {
-    if (!guardedDirect) return
-    let live = true
-    void store.transport.request('flow/person-card', { room, card: intent.id }).then(decision => {
-      if (live) setDirectOutcomes(decision?.open ? decision.outcomes : [])
-    }).catch(() => {
-      if (!live) return
-      setDirectOutcomes([])
-      setReviewDialog(was => ({ ...was, error: 'The host could not read which answers are available.' }))
-    })
-    return () => { live = false }
-  }, [guardedDirect, intent.id, room, store])
   const attemptLabel = (card: number): string => {
     const execution = role.run ? snapshot.flowExecutions.get(role.run) : undefined
     const cards = execution?.rounds.find(one => one.cards.includes(card))?.cards ?? reviewDialog.candidates.map(one => one.card).sort((a, b) => a - b)
@@ -117,7 +102,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
       const remembered = rememberedAttempts.get(store)
       const selection = remembered?.run === role.run && remembered?.card === intent.id
         ? candidates.find(candidate => sameCandidate(candidate, remembered.attempt)) : undefined
-      setReviewDialog(was => ({ ...was, candidates, selected: selection?.id ?? null, loading: false }))
+      setReviewDialog(was => ({ ...was, candidates, selected: (selection ?? candidates.find(candidate => candidate.recommended))?.id ?? null, loading: false }))
     }).catch((error: unknown) => {
       if (live) setReviewDialog(was => ({ ...was, loading: false, error: error instanceof Error && error.message ? error.message : 'The host could not load review candidates.' }))
     })
@@ -233,7 +218,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             {!reading && mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
             {!showDiff && <Button variant="quiet" onClick={dismiss}>Cancel</Button>}
             <Button ref={mergeButton} variant="default" disabled={reading || disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
-              {reviewDialog.pending ? 'Saving…' : acceptAnswer ? 'Accept' : mergeAnswer ? mergeLabel : guardedDirect && answer === 'merged' ? 'Merged' : 'Record answer'}
+              {reviewDialog.pending ? 'Saving…' : acceptAnswer ? 'Accept' : mergeAnswer ? mergeLabel : 'Record answer'}
             </Button>
           </>
         )}
@@ -244,8 +229,6 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {reviewDialog.error && <Note tone="bad">{reviewDialog.error}</Note>}
         {reading && <Note role="status">{reviewDialog.loading ? 'Loading attempts…' : 'Reading the merge destination…'}</Note>}
         {!reading && mergeAnswer && <Note tone={refs && candidate && !destination && !gitError ? 'bad' : undefined}>{mergeNote}</Note>}
-        {guardedDirect && directOutcomes === null && <Note role="status">Checking available answers…</Note>}
-        {guardedDirect && acceptAnswer && intent.detail && <Note>{sanitizeText(intent.detail)}</Note>}
         {answering.map(one => (
           <Fieldset key={one.id} legend={answering.length === 1 ? 'What you are answering' : `From #${one.id}`}>
             <Markdown text={(one.handoff || one.note)!} />

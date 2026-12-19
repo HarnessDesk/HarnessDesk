@@ -88,7 +88,7 @@ export const teamMethods = {
   },
 
   'team/intent': async (ctx, params) => {
-    await ctx.team.intentAction(
+    const action = () => ctx.team.intentAction(
       params.room,
       params.id,
       params.action,
@@ -97,6 +97,8 @@ export const teamMethods = {
       params.context,
       { surface: 'window' },
     )
+    if (params.action === 'done' || params.action === 'abandon') await ctx.flows.withPersonAnswer(params.room, params.id, action)
+    else await action()
     await ctx.team.flush()
     return null
   },

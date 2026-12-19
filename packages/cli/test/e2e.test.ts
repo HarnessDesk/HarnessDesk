@@ -1292,6 +1292,9 @@ for (const changed of [false, true]) test(`the CLI shows and checks accepted for
     const shown = launch(t, directory, d.stateDir, args)
     assert.equal(await shown.exit, 0, shown.output().stderr)
     assert.match(shown.output().stdout, changed ? /outcomes\s+merged/ : /outcomes\s+accepted/)
+    assert.match(shown.output().stdout, new RegExp(`attempt #${attempt!.id} \\(picked\\)\\s+${changed ? 'merged' : 'accepted'}`))
+    assert.match(shown.output().stdout, new RegExp(`attempt #${other!.id}\\s+merged`))
+    assert.match(shown.output().stdout, /Choose a different attempt in the app/)
     assert.ok(shown.output().stdout.includes(`card answer ${run.goal} ${number} <outcome>`))
   }
   const answer = launch(t, directory, d.stateDir, ['card', 'answer', run.goal, number, 'accepted'])

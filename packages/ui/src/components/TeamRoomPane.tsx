@@ -1372,7 +1372,7 @@ export const TeamRoomPane = ({
       {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
         room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
       {decidingCard && decidingStep && <PersonStepDialog key={`decide-${decidingCard.id}`}
-        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review ? 'review' : 'answer'} onClose={() => setDeciding(null)} />}
+        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'} onClose={() => setDeciding(null)} />}
       {retryCheck && runs.some(one => one.id === retryCheck.run) && <RetryCheck run={retryCheck.run} card={retryCheck.card} onClose={() => setRetryCheck(null)} />}
 
       {goal ? <GoalHeader view={goal} coveredProblem={flowExecution?.reason ?? timelineRun?.reason} /> : null}

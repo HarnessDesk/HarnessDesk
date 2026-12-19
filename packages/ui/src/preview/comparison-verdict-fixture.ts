@@ -7,7 +7,7 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import { encodeComparisonMerge } from '../lib/comparison-merge'
 import { gitRefs } from './git-fixture'
 
-export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-choice' | 'person-accept' | 'accept' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
+export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-choice' | 'person-accept' | 'accept' | 'accept-mixed' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
 /** Recorded synthetic Run facts drive the real Team pane, chips, Run door and shared attempt dialog. */
 export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppStore => {
   const base = sideBySideStore({ noGoal: true, waiting: scene === 'approval', browsers: scene === 'combined' })
@@ -15,9 +15,9 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const input = shapeFixture('comparison')
   const sample = new URLSearchParams(globalThis.location?.search)
   const longAttempt = sample.has('long-attempt') ? 'Compare the retry checks on a failing request. '.repeat(24).trim() : null
-  const noChange = scene === 'accept' || scene === 'person-accept'
+  const noChange = scene === 'accept' || scene === 'accept-mixed' || scene === 'person-accept'
   const unchanged = (card: number) => noChange && (card === 1 || (scene === 'accept' && card === 2))
-  const picked = ['accept', 'picked', 'approval', 'long-reason', 'merged', 'chosen', 'stopped', 'combined', 'person-merged'].includes(scene)
+  const picked = ['accept', 'accept-mixed', 'picked', 'approval', 'long-reason', 'merged', 'chosen', 'stopped', 'combined', 'person-merged'].includes(scene)
   // `chosen`: attempts that answered in words and changed no file, so the pick merged nothing (sam-54).
   const settledMerge = scene === 'merged' || scene === 'chosen'
   const person = scene === 'person-accept' || scene === 'person' || scene === 'person-choice' || scene === 'person-merged' || scene === 'review-again'
@@ -96,16 +96,30 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
       return input.evidence!.cards.filter(card => card.card <= 2).map(card => {
         const diff = card.facts.find(view => view.record.fact.kind === 'diff')!.record
         return { id: `candidate-${card.card}`, card: card.card, ...(unchanged(card.card) ? { unchanged: true as const } : {}), at: unchanged(card.card) ? 'a'.repeat(40) : diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
+          ...(noChange ? { outcomes: [unchanged(card.card) ? 'accepted' : 'merged'] } : {}),
+          ...(noChange && !person && card.card === 1 ? { recommended: true as const } : {}),
           ...(scene === 'review-again' && card.card === 2 ? { unreviewed: { approved: 'c'.repeat(40) } } : {}) }
       })
     },
-    decideFlowReview: async (_run: string, card: number, _candidate: string, verdict: string) => {
-      if (noChange) await own.teamIntent(PREVIEW_ROOM, card, 'done', undefined, verdict)
+    decideFlowReview: async (_run: string, card: number, candidate: string, verdict: string) => {
+      if (noChange) {
+        const attempt = Number(candidate.replace('candidate-', ''))
+        const change = evidence.cards.find(one => one.card === attempt)?.facts.find(one => one.record.fact.kind === 'diff')
+        const review = input.evidence!.cards.find(one => one.card === 5)?.facts.find(one => one.record.fact.kind === 'review')
+        if (change?.record.fact.kind === 'diff' && review?.record.fact.kind === 'review') {
+          const at = change.record.fact.to
+          const handoff = verdict === 'merged' ? encodeComparisonMerge({ version: 1, run: run.id, card: attempt, revision: at, commit: 'c'.repeat(40), branch: 'main', at: Date.now() }) : undefined
+          await own.teamIntent(PREVIEW_ROOM, card, 'done', undefined, verdict, handoff)
+          const fact = { ...review, record: { ...review.record, id: `person-review-${card}`, card: { board: PREVIEW_ROOM, id: card },
+            checkout: change.record.checkout, fact: { ...review.record.fact, at, verdict } } }
+          const patch = own as unknown as {patch: (snapshot: Partial<AppSnapshot>) => void}
+          patch.patch({ boardEvidence: new Map([[PREVIEW_ROOM, { ...evidence, cards: [...evidence.cards.filter(one => one.card !== card), { card, facts: [fact], running: [] }] }]]) })
+        }
+      }
       return run
     },
     reviewFlowAgain: async () => run,
     transport: { ...own.transport, request: async (method: string, params?: unknown) => {
-      if (method === 'flow/person-card' && noChange) return { outcomes: ['accepted'], open: true, reviewInApp: person, pullRequests: [] }
       if (method === 'git/refs') return {...gitRefs(), headSha:'c'.repeat(40), branch:'main'}
       if (method === 'git/merge') return {summary:'The recorded attempt is merged.', conflicts:[], merged:{branch:'main', commit:'c'.repeat(40)}}
       if (method === 'team/state') return own.getSnapshot().teams.get(PREVIEW_ROOM)
