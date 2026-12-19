@@ -2230,6 +2230,7 @@ export class Host {
       },
       publicationChanged: (goal) => this.#push({ method: 'finding/changed', params: { goal, revision: Date.now() } }),
       log: (message, details) => this.#logger.warn(message, details ?? {}),
+      settledDiffsFor: (goal) => this.#evidence.settledDiffsFor(goal),
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
         return revision

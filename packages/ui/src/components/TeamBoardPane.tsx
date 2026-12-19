@@ -955,6 +955,7 @@ const IntentCard = ({
     danger?: boolean
     outcome?: string
     review?: true
+    answer?: true
   }[] = [
     /* A card a flow addressed to *the person* is a step, not an absence: the
        round opened, the loop is waiting, and what they answer is what the next
@@ -967,6 +968,8 @@ const IntentCard = ({
        with no finishing verb at all. */
     ...(role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? [{ verb: 'done' as const, label: 'Pick an attempt…', review: true as const }]
+      : role?.kind === 'person' && role.unchanged && intent.state !== 'done' && intent.state !== 'abandoned'
+        ? [{ verb: 'done' as const, label: 'Answer…', answer: true as const }]
       : role?.kind === 'person' && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? role.outcomes.map((word) => ({
           verb: 'done' as const,
@@ -1029,7 +1032,7 @@ const IntentCard = ({
   const primary = intent.state === 'done' || intent.state === 'abandoned' || (intent.state === 'blocked' && intent.blockedBy === 'hand')
     ? verbs.find(one => one.verb === 'reopen')
     : intent.state !== 'claimed' && role?.kind === 'person' && role.outcomes.length > 0
-      ? role.review ? verbs.find(one => one.review) : { label: 'Answer…', answer: true as const }
+      ? role.review || role.unchanged ? verbs.find(one => one.review || one.answer) : { label: 'Answer…', answer: true as const }
       // Nobody is working on it: taking it back is the one move, and it is on the card.
       : strandedWords ? verbs.find(one => one.verb === 'release')
       : undefined
@@ -1056,7 +1059,7 @@ const IntentCard = ({
                     label={one.label}
                     disabled={record ? RECORD_REASON : false}
                     danger={one.danger}
-                    onSelect={() => one.review ? void openReviewDialog() : onAct(one.verb, one.outcome)}
+                    onSelect={() => one.review ? openReviewDialog() : one.answer ? openAnswerDialog() : onAct(one.verb, one.outcome)}
                   />
                 ))}
               </Menu>

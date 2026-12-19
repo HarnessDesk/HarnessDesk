@@ -18,13 +18,13 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
-    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true } : one),
+    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true, ...(typeof answer !== 'string' && answer.includes('accepted') ? { unchanged: 'accepted' } : {}) } : one),
   } } }
   const sourceIntent = input.cards.find(one => one.id === 6)!
   const intent = title ? { ...sourceIntent, title } : sourceIntent
   // Attempts that answered in words: each left its answer on its card and committed nothing, so both are main's tip.
   const cards = answered ? input.cards.map(one => one.id === 1 || one.id === 2 ? { ...one, handoff: `Recommendation ${one.id}: pause on Escape.` } : one) : input.cards
-  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
+  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(typeof answer !== 'string' && answer.includes('accepted') && card === 2 ? { unchanged: true as const } : {}), ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
   const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
     // Each attempt's seat, released when it finished: the model is read from the seat the run recorded for its card.
@@ -423,4 +423,17 @@ it('shows the proposal being answered, says what each answer does, and keeps the
   await act(async () => button('Record answer').click())
   expect(teamIntent).toHaveBeenCalledWith('room', 2, 'done', undefined, 'revise', 'Keep the parser separate.')
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('offers Accept for a clean empty attempt and records its answer without merging', async () => {
+  const r = await rig(undefined, ['merged', 'accepted'])
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.includes('Attempt A'))!.click())
+  expect(button('Merge Attempt A into main…')).toBeDefined()
+  expect(button('Accept')).toBeUndefined()
+  await r.choose()
+  expect([...document.querySelectorAll('[role="radio"]')].find(one => one.textContent?.includes('Attempt B'))?.textContent).toContain('No changes')
+  expect(button('I merged it')).toBeUndefined()
+  await act(async () => button('Accept').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'accepted')
+  expect(r.request.mock.calls.every(([method]) => method !== 'git/merge')).toBe(true)
 })

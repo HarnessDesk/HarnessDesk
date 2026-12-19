@@ -462,8 +462,12 @@ export class Flows implements TeamFlows {
     const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
     if (!intent || step?.kind !== 'person') return null
     const pullRequests = await this.#executions?.pullRequestsForCard(goal, card) ?? []
+    const unchanged = step.unchanged && !step.review && (intent.state === 'open' || intent.state === 'claimed')
+      ? (await this.#executions?.unchangedAnswer(goal, intent)) === null : null
+    const outcomes = unchanged === null ? step.outcomes
+      : step.outcomes.filter(outcome => unchanged ? outcome !== 'merged' : outcome !== step.unchanged)
     const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    return { outcomes: step.outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
+    return { outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
       reviewInApp: step.review === true, pullRequests }
   }
 
@@ -1222,8 +1226,18 @@ export class Flows implements TeamFlows {
     return step?.kind === 'person' ? { live: step.live, outcomes: step.outcomes } : null
   }
 
-  refuseOutcome(room: string, intent: Intent, outcome: string | null): string | null {
+  verifyOutcome(room: string, intent: Intent, outcome: string | null): Promise<string | null> | undefined {
     const step = flowStepOf(intent, undefined, this.executionsFor(room))
+    if (step?.kind === 'person' && step.unchanged && outcome === step.unchanged) {
+      return this.#executions!.unchangedAnswer(room, intent)
+    }
+  }
+
+  refuseOutcome(room: string, intent: Intent, outcome: string | null, source?: 'agent'): string | null {
+    const step = flowStepOf(intent, undefined, this.executionsFor(room))
+    if (source === 'agent' && step?.kind === 'person' && step.unchanged === outcome) {
+      return 'Refused: this answer needs a person to accept the picked attempt.'
+    }
     if (step?.kind === 'person' && step.review && outcome === 'merged' && !this.#verifiedPersonMerges.has(`${step.run}:${intent.id}`)) {
       return 'Verify the picked attempt on the destination branch before recording merged.'
     }

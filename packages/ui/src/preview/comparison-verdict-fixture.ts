@@ -7,7 +7,7 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import { encodeComparisonMerge } from '../lib/comparison-merge'
 import { gitRefs } from './git-fixture'
 
-export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-choice' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
+export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-choice' | 'person-accept' | 'accept' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
 /** Recorded synthetic Run facts drive the real Team pane, chips, Run door and shared attempt dialog. */
 export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppStore => {
   const base = sideBySideStore({ noGoal: true, waiting: scene === 'approval', browsers: scene === 'combined' })
@@ -15,10 +15,12 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const input = shapeFixture('comparison')
   const sample = new URLSearchParams(globalThis.location?.search)
   const longAttempt = sample.has('long-attempt') ? 'Compare the retry checks on a failing request. '.repeat(24).trim() : null
-  const picked = ['picked', 'approval', 'long-reason', 'merged', 'chosen', 'stopped', 'combined', 'person-merged'].includes(scene)
+  const noChange = scene === 'accept' || scene === 'person-accept'
+  const unchanged = (card: number) => noChange && (card === 1 || (scene === 'accept' && card === 2))
+  const picked = ['accept', 'picked', 'approval', 'long-reason', 'merged', 'chosen', 'stopped', 'combined', 'person-merged'].includes(scene)
   // `chosen`: attempts that answered in words and changed no file, so the pick merged nothing (sam-54).
   const settledMerge = scene === 'merged' || scene === 'chosen'
-  const person = scene === 'person' || scene === 'person-choice' || scene === 'person-merged' || scene === 'review-again'
+  const person = scene === 'person-accept' || scene === 'person' || scene === 'person-choice' || scene === 'person-merged' || scene === 'review-again'
   const seatIds = ['seat-1', 'seat-2', 'seat-5']
   const members = SIDE_BY_SIDE_MEMBERS.slice(0, 3).map((member, i): SeatRecord => ({
     id: seatIds[i]! as SeatRecord['id'], session: { runtime: member.runtime, sessionId: member.id }, role: i === 2 ? 'judge' : 'competitor', openedAt: 0, closed: null, agent: null, seatLabel: member.nickname,
@@ -32,14 +34,14 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
     layout: { race: 'competitor' },
     roles: run.document.flow.roles.map(role => {
       if (role.id === 'competitor' && role.kind === 'agent') return { ...role, count: 2 }
-      if (role.id === 'merge' && role.kind === 'person') return { ...role, outcomes: ['merged'] }
+      if (role.id === 'merge' && role.kind === 'person') return { ...role, outcomes: noChange ? ['merged', 'accepted'] : ['merged'], ...(noChange ? { unchanged: 'accepted' } : {}) }
       return role
     }),
   } }
   if (scene === 'stopped') { run.state = 'stopped'; run.endedAt = Date.now(); run.end = { kind: 'stopped', by: 'person' } }
   if (settledMerge) { run.state = 'settled'; run.endedAt = Date.now(); run.end = { kind: 'complete' }; run.rounds = run.rounds.map(round => ({ ...round, state: 'closed' })) }
   if (person && run.document.format === 'agents') run.document = { ...run.document, flow: { ...run.document.flow,
-    roles: run.document.flow.roles.map(role => role.id === 'judge' ? { id: 'judge', kind: 'person', outcomes: scene === 'person-merged' || scene === 'person-choice' ? ['merged'] : scene === 'review-again' ? ['merged', 'dropped'] : ['picked'], review: true } : role),
+    roles: run.document.flow.roles.map(role => role.id === 'judge' ? { id: 'judge', kind: 'person', ...(noChange ? { unchanged: 'accepted' } : {}), outcomes: noChange ? ['merged', 'accepted'] : scene === 'person-merged' || scene === 'person-choice' ? ['merged'] : scene === 'review-again' ? ['merged', 'dropped'] : ['picked'], review: true } : role),
     rules: scene === 'person-merged' ? [] : [{ id: 'after-judge', on: 'judge', when: { every: ['picked'], evidence: [{ review: 'picked' }] }, then: { role: 'merge', title: 'Merge the picked change' } }],
   } }
   if (scene === 'person-merged') {
@@ -49,15 +51,21 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const dispatches = new Map(run.rounds.flatMap(round => round.cards.map((id, index) => [id, `${run.id}:${round.n}:${index}`] as const)))
   const cards = input.cards.filter(card => dispatches.has(card.id)).map(card => ({ ...card,
     dispatch: dispatches.get(card.id)!,
+    ...(noChange && card.id <= 2 ? { handoff: card.id === 1 ? 'Retry once for transient gateway errors and keep the original request.' : 'Recommend a fixed retry delay and record why the first request failed.', note: null } : {}),
     ...(longAttempt && card.id <= 2 ? { handoff: longAttempt, note: null } : {}),
-    title: card.id <= 2 ? longAttempt ?? 'Make the client retry a 502 before giving up' : card.id === 5 ? scene === 'person-choice' ? 'Choose and merge an attempt' : 'Pick the better attempt' : card.id === 6 ? 'Merge the picked change' : card.title,
-    ...(card.id === 5 ? { state: picked ? 'done' as const : 'open' as const, outcome: picked ? 'picked' : null, note: picked ? 'Attempt A keeps retries inside the client and passes the checks.' : null } : {}),
+    title: card.id <= 2 ? longAttempt ?? 'Make the client retry a 502 before giving up' : card.id === 5 ? scene === 'person-accept' ? 'Choose an attempt' : scene === 'person-choice' ? 'Choose and merge an attempt' : 'Pick the better attempt' : card.id === 6 ? noChange ? 'Accept the picked answer' : 'Merge the picked change' : card.title,
+    ...(noChange && card.id === 6 ? { detail: 'The picked attempt (#1) made no changes.' } : {}),
+    ...(card.id === 5 ? { state: picked ? 'done' as const : 'open' as const, outcome: picked ? 'picked' : null, note: picked ? noChange ? 'Attempt A explains why the original request should be preserved.' : 'Attempt A keeps retries inside the client and passes the checks.' : null } : {}),
     ...(card.id === 5 && scene === 'person-merged' ? { outcome: 'merged', note: null } : {}),
     ...(card.id === 5 && scene === 'long-reason' ? { note: `Attempt A keeps ${'the retries and ordering inside the client, '.repeat(24)}preserves the original request and passes the checks.` } : {}),
     ...(card.id === 6 && settledMerge ? { state: 'done' as const, outcome: 'merged', handoff:encodeComparisonMerge({version:1, run:run.id, card:1, revision:'a'.repeat(40), commit:(scene === 'chosen' ? 'a' : 'c').repeat(40), branch:'main', at:run.endedAt!}) } : {}),
     ...(scene === 'no-pass' && card.role === 'verify' ? { outcome: 'fail' } : {}),
   }))
   const evidence = { ...input.evidence!, room: PREVIEW_ROOM, cards: input.evidence!.cards.filter(card => picked || card.card !== 5).map(card => ({ ...card, facts: card.facts.filter(view => scene !== 'chosen' || view.record.fact.kind !== 'diff').map(view => {
+    if (unchanged(card.card) && view.record.fact.kind === 'diff') {
+      const at = 'a'.repeat(40)
+      return { ...view, record: { ...view.record, fact: { ...view.record.fact, files: 0, added: 0, removed: 0, from: at, to: at } } }
+    }
     if (scene === 'person-merged' && card.card === 5 && view.record.fact.kind === 'review') return { ...view, record: { ...view.record, fact: { ...view.record.fact, verdict: 'merged' } } }
     if (scene === 'no-pass' && view.record.fact.kind === 'check') return { ...view, record: { ...view.record, fact: { ...view.record.fact, exit: 1 } } }
     return view
@@ -87,16 +95,21 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
       if (sample.has('hold-attempts')) await new Promise<void>(resolve => window.addEventListener('show-fixture-attempts', () => resolve(), { once: true }))
       return input.evidence!.cards.filter(card => card.card <= 2).map(card => {
         const diff = card.facts.find(view => view.record.fact.kind === 'diff')!.record
-        return { id: `candidate-${card.card}`, card: card.card, at: diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
+        return { id: `candidate-${card.card}`, card: card.card, ...(unchanged(card.card) ? { unchanged: true as const } : {}), at: unchanged(card.card) ? 'a'.repeat(40) : diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
           ...(scene === 'review-again' && card.card === 2 ? { unreviewed: { approved: 'c'.repeat(40) } } : {}) }
       })
     },
-    decideFlowReview: async () => {},
+    decideFlowReview: async (_run: string, card: number, _candidate: string, verdict: string) => {
+      if (noChange) await own.teamIntent(PREVIEW_ROOM, card, 'done', undefined, verdict)
+      return run
+    },
     reviewFlowAgain: async () => run,
     transport: { ...own.transport, request: async (method: string, params?: unknown) => {
+      if (method === 'flow/person-card' && noChange) return { outcomes: ['accepted'], open: true, reviewInApp: person, pullRequests: [] }
       if (method === 'git/refs') return {...gitRefs(), headSha:'c'.repeat(40), branch:'main'}
       if (method === 'git/merge') return {summary:'The recorded attempt is merged.', conflicts:[], merged:{branch:'main', commit:'c'.repeat(40)}}
       if (method === 'team/state') return own.getSnapshot().teams.get(PREVIEW_ROOM)
+      if (method === 'git/diffRange' && scene === 'accept') return { diff: '' }
       if (method === 'git/diffRange') return {diff:'diff --git a/src/client.ts b/src/client.ts\n--- a/src/client.ts\n+++ b/src/client.ts\n@@ -1 +1 @@\n-retry(1)\n+retry(2)\n'}
       return request(method as never, params as never)
     } } as AppStore['transport'],

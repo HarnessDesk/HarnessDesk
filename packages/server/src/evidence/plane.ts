@@ -550,6 +550,11 @@ export class EvidencePlane {
     )
   }
 
+  /** Waits for the diff observations already started by completed cards. */
+  async settledDiffsFor(room: string): Promise<void> {
+    await Promise.allSettled(this.#settling.get(room) ?? [])
+  }
+
   /** Drains evidence work already attached to one board; it never starts a look or check. */
   async settledFor(room: string): Promise<void> {
     await this.seats.settled()

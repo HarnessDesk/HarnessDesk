@@ -261,3 +261,33 @@ it('keeps the question open when recording a completed merge fails', async () =>
   expect(dialog.textContent).toContain('The answer could not be saved')
   expect(box.querySelector('[data-slot="comparison-summary"]')).toBeNull()
 })
+
+
+it('accepts the picked answer from the comparison shelf without opening a merge', async () => {
+  const { store } = await mount('accept')
+  const intent = vi.spyOn(store, 'teamIntent')
+  const request = vi.spyOn(store.transport, 'request')
+  const decision = box.querySelector('[data-slot="comparison-decision"]')!
+  expect(decision.textContent).toContain('Attempt A made no changes.')
+  expect(decision.textContent).not.toContain('Merge A')
+  expect(decision.textContent).not.toContain('Compare changes')
+  await click('Accept')
+  expect(intent).toHaveBeenCalledWith(PREVIEW_ROOM, 6, 'done', undefined, 'accepted')
+  expect(decision.textContent).toContain('Answer accepted')
+  expect(request.mock.calls.every(([method]) => method !== 'git/merge')).toBe(true)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+
+it('opens the Inbox decision with only the answer the host currently offers', async () => {
+  const { store } = await mount('accept')
+  const intent = vi.spyOn(store, 'teamIntent')
+  await act(async () => store.openTeamDecision(PREVIEW_ROOM, 6))
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.getAttribute('aria-label')).toBe('Accept the picked answer')
+  expect(dialog.textContent).toContain('The picked attempt (#1) made no changes.')
+  expect(dialog.textContent).not.toContain('Merged')
+  const accept = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Accept')!
+  await act(async () => accept.click())
+  expect(intent).toHaveBeenCalledWith(PREVIEW_ROOM, 6, 'done', undefined, 'accepted')
+})

@@ -55,7 +55,7 @@ import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
   AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
-  PERSON_REVIEWER_ID, WAITING_LEDGER,
+  PERSON_REVIEWER_ID, unchangedRefusal, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
 import { syncDirectory } from './directory-sync.js'
@@ -320,6 +320,7 @@ export const TRIGGER_RUN_ID = /^flow-trigger-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
  * boundary; the rest are the reads and sends a round cannot happen without.
  */
 export interface FlowExecutionPort {
+  settledDiffsFor?(goal: string): Promise<void>
   hasGitHubRemote?(cwd: string): Promise<boolean>
   lookForPullRequest?(goal: string, subject: FlowSubject, current: () => boolean): Promise<void>
   /** Reads a card's named or Team-bound PR; only the host can observe and bind it. */
@@ -972,6 +973,7 @@ export interface PersonReviewBinding {
   readonly refusal?: string
   /** A `review: true` step's opening review records: what the agent review it was opened on approved. */
   readonly reviewed?: readonly EvidenceRecord[]
+  readonly unchanged?: string
 }
 
 /** How many providers a subset of them names. */
@@ -1937,6 +1939,64 @@ export class FlowExecutions {
     return null
   }
 
+  async unchangedAnswer(goal: string, intent: Intent): Promise<string | null> {
+    const id = this.#cardOf(goal, intent.id)?.run.id
+    if (!id) return 'This step is no longer waiting for an answer.'
+    // The card can reach the Board while its round is still opening.
+    return this.#queue.within(id, async () => {
+      const found = this.#cardOf(goal, intent.id)
+      if (!found || found.run.id !== id || found.run.state !== 'running' || found.round.state !== 'running') {
+        return 'This step is no longer waiting for an answer.'
+      }
+      const { run, round } = found
+      const role = policyOf(run).roles.find(one => one.id === round.role)
+      if (role?.kind !== 'person' || !role.unchanged) return 'This step has no unchanged answer.'
+      const facts = await this.#facts?.(goal) ?? []
+      const personPick = isPersonReviewStep(policyOf(run), role.id) ? { card: intent.id, outcome: role.unchanged } : undefined
+      const picked = await this.#unchangedPick(run, round, intent.dependsOn, facts, personPick)
+      if (this.#stopRequests.has(id)) return 'This step is no longer waiting for an answer.'
+      return typeof picked === 'string' ? picked : null
+    })
+  }
+
+  async #unchangedPick(
+    run: StoredFlowExecution,
+    round: FlowRoundState,
+    dependsOn: readonly number[],
+    facts: readonly EvidenceView[],
+    personPick?: { readonly card: number; readonly outcome: string },
+  ): Promise<FlowSubject | string> {
+    const picks = facts.filter(({ record }) => !record.restored && record.fact.kind === 'review' &&
+      (personPick ? record.round === round.n && record.card?.id === personPick.card &&
+        record.fact.by === PERSON_REVIEWER_ID && record.fact.verdict === personPick.outcome : round.evidence.includes(record.id)))
+    const pick = picks[0]?.record
+    if (pick?.fact.kind !== 'review' || !pick.checkout) return 'Choose an attempt before accepting its answer.'
+    const at = pick.fact.at
+    const pickedCheckout = pick.checkout
+    const checkoutMatches = (checkout: FlowSubject['checkout'] | undefined) =>
+      checkout?.cwd === pickedCheckout.cwd && checkout.branch === pickedCheckout.branch
+    if (picks.some(({ record }) => record.fact.kind !== 'review' || record.fact.at !== at || !checkoutMatches(record.checkout ?? undefined))) {
+      return 'The recorded reviews do not name one attempt.'
+    }
+    const closure = await this.#closure(run, dependsOn)
+    const matching = closure.subjects.filter(one => checkoutMatches(one.checkout) && one.at === at)
+    const subject = matching.length === 1 ? matching[0] : undefined
+    if (!subject) {
+      if (closure.unsettled.some(one => checkoutMatches(one.checkout) && one.dirty)) {
+        return 'The picked attempt has uncommitted or untracked changes.'
+      }
+      return 'The picked attempt’s revision or checkout changed. The desk cannot confirm it made no changes.'
+    }
+    const why = unchangedRefusal(run.goal, subject, facts)
+    if (why) return why
+    const head = await this.#port.headOf(subject.checkout.cwd, subject.checkout.branch)
+    if (head.dirty || head.dirtyPaths?.length) return 'The picked attempt has uncommitted or untracked changes.'
+    if (head.at !== subject.at || (head.branch !== undefined && head.branch !== subject.checkout.branch) || head.dirtyPaths?.length !== 0) {
+      return 'The desk could not confirm the picked attempt is still at a clean revision.'
+    }
+    return subject
+  }
+
   /** Whether a card is a writer, whose head is a subject: its binding may change files, and its Agent does not judge. */
   #writer(run: StoredFlowExecution, card: number): boolean {
     const found = this.#cardOf(run.goal, card)
@@ -2063,11 +2123,11 @@ export class FlowExecutions {
         const team = this.#team.stateFor(run.goal)
         const at = personReview && stopped !== null && !head.dirty && sameCanonicalPath(seat.checkout.cwd, team.cwd ?? team.root)
           ? await this.#port.branchHeadOf?.(seat.checkout.cwd, stopped) : null
-        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at })
+        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at, offBranch: true })
         else unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
           checkout: { cwd: seat.checkout.cwd, branch: stopped } })
       }
-      else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout })
+      else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout, dirty: true })
       else subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd,
         branch: head.branch === undefined ? seat.checkout.branch : head.branch }, at: head.at })
     }
@@ -2519,6 +2579,7 @@ export class FlowExecutions {
     if (!role || !isPersonReviewStep(run.document.flow, role.id)) return null
     const intent = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
     if (!intent || intent.state !== 'open' || intent.role !== role.id) return null
+    if (role.kind === 'person' && role.unchanged) await this.#port.settledDiffsFor?.(run.goal)
     const closure = await this.#closure(run, intent.dependsOn, role.kind === 'person' && role.review === true)
     const subjects = closure.subjects.map((subject) => {
       const { seat } = this.#seatForCard(run, subject.card)
@@ -2545,6 +2606,7 @@ export class FlowExecutions {
       goal: run.goal,
       seat: PERSON_REVIEWER_ID,
       answers: role.kind === 'person' ? role.outcomes : [],
+      ...(role.kind === 'person' && role.unchanged ? { unchanged: role.unchanged } : {}),
       round: round.n,
       subjects,
       unsettled: closure.unsettled,
@@ -3774,6 +3836,13 @@ export class FlowExecutions {
       const facts = this.#facts ? await this.#facts(run.goal) : []
       evidence = evidenceValues(facts.filter((view) => ids.has(view.record.id) && view.freshness.state === 'fresh').map((view) => view.record))
     }
+    if (role.kind === 'person' && role.unchanged && !isPersonReviewStep(policy, role.id) && round.evidence.length > 0) {
+      await this.#port.settledDiffsFor?.(run.goal)
+      const picked = await this.#unchangedPick(run, round, dependsOn, await this.#facts?.(run.goal) ?? [])
+      if (typeof picked !== 'string') {
+        then = { ...then, title: 'Accept the picked answer', detail: `The picked attempt (#${picked.card}) made no changes.` }
+      }
+    }
     const board = this.#team.stateFor(run.goal)
     const before = run.rounds.find((one) => one.n === round.n - 1)
     /* `{{findings.open}}`: how many findings are still open, read once for the round's cards. */
@@ -3841,7 +3910,8 @@ export class FlowExecutions {
         said as string | null,
         repairing && !(said as string | null)?.includes(LEAD_REPAIR_INSTRUCTIONS) ? LEAD_REPAIR_INSTRUCTIONS : null,
         repairDetail,
-        answers.length > 0 && role.kind !== 'check' ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
+        answers.length > 0 && role.kind !== 'check' && !(role.kind === 'person' && role.unchanged)
+          ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
         ...asksSplit,
       ].filter((one): one is string => Boolean(one)).join('\n\n')
       const files = parts ? parts[index]! : then.files ?? []

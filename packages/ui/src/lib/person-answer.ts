@@ -32,6 +32,7 @@ export const personAnswerWords = (outcome: string, merge: { readonly attempt: st
       desc: merge.destination ? `Merges ${what} into ${merge.destination.branch}, then records merged.` : 'Records merged once the attempt is on the branch it merges into.',
     }
   }
+  if (outcome === 'accepted') return { title: 'Accept' }
   if (outcome === 'dropped') return { title: 'Drop it', desc: 'Records dropped. Nothing is merged, and the attempt’s branch is left as it is.' }
   if (outcome === 'request-changes') return { title: 'Request changes' }
   // A plan sent back is a decision with a next step, not a refusal: the proposer drafts it again from the feedback.

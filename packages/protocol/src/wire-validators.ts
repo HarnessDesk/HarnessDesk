@@ -855,7 +855,10 @@ const flowPolicyRoleValidator: Validator<FlowPolicyRole> = (value, path = '') =>
   }
   if (kind === 'person') {
     const review = optional(isBoolean)(record['review'], `${path}.review`)
-    return { id, kind: 'person', outcomes: flowWordList(64, atMost(200, isFilled))(record['outcomes'], `${path}.outcomes`), ...(review === undefined ? {} : { review }) } as FlowPolicyRole
+    const outcomes = flowWordList(64, atMost(200, isFilled))(record['outcomes'], `${path}.outcomes`)
+    const unchanged = optional(atMost(200, isFilled))(record['unchanged'], `${path}.unchanged`)
+    if (unchanged !== undefined && !outcomes.includes(unchanged)) throw new ValidationError(`${path}.unchanged`, 'expected a declared outcome')
+    return { id, kind: 'person', outcomes, ...(review === undefined ? {} : { review }), ...(unchanged === undefined ? {} : { unchanged }) }
   }
   throw new ValidationError(`${path}.kind`, 'expected agent, check or person')
 }

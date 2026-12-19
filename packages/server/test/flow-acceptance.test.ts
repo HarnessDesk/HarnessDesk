@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { readdir } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 
-import type { AgentEntry, Session } from '@harnessdesk/protocol'
+import type { AgentEntry, EvidenceRecord, Session } from '@harnessdesk/protocol'
 
 import { evidenceGuard } from '../src/flow-evidence.js'
 import { evidenceDesk } from './fixtures/evidence-desk.js'
@@ -130,6 +130,46 @@ test('UC2 keeps two lanes and carries the chosen revision', async (t) => {
   // keep authorizing a merge once the winning branch has moved on.
   assert.notEqual(guard.state, 'matched')
   assert.equal(guard.state, 'waiting', 'a review whose branch moved on reads as no fresh evidence yet, never a false match')
+})
+
+test('the comparison-person fixture accepts the exact picked answer with an observed empty diff', async t => {
+  const rig = await goalRig(t)
+  const source = await readFile(new URL('./fixtures/comparison-person.yml', import.meta.url), 'utf8')
+  const at = 'a'.repeat(40) as Extract<EvidenceRecord['fact'], { kind: 'diff' }>['to']
+  const lanes = ['/repo/.lanes/1', '/repo/.lanes/2']
+  for (const cwd of lanes) rig.heads.set(cwd, { at, dirty: false })
+  const run = await rig.start(source, [agent('implementer', ['done'], 'alpha')])
+  await rig.flows.flush()
+  const board = () => rig.board(run.goal).intents
+  const attempts = board().filter(one => one.role === 'competitor')
+  for (const [index, attempt] of attempts.entries()) {
+    assert.doesNotMatch(await rig.team.complete(attempt.id, { outcome: 'done' }, rig.sessionOf(`seat-${index + 1}`)), /^Refused/)
+  }
+  await rig.flows.flush()
+  const judge = board().find(one => one.role === 'judge')!
+  const candidates = await rig.flows.personReviewCandidates(run.id, judge.id)
+  assert.equal(candidates.length, 2)
+  const chosen = candidates.find(one => one.card === attempts[1]!.id)!
+  // An empty diff from the other lane at the same commit cannot vouch for the pick.
+  const emptyDiff: EvidenceRecord = {
+    id: 'empty-other', fact: { kind: 'diff', from: at, to: at, files: 0, added: 0, removed: 0 },
+    card: { board: run.goal, id: attempts[0]!.id }, checkout: { cwd: lanes[0]!, branch: null },
+    seat: null, round: null, observedAt: 1, posted: null,
+  }
+  rig.facts.get(run.goal)!.push(emptyDiff)
+  await rig.flows.decidePersonReview(run.id, judge.id, chosen.id, 'picked')
+  await rig.flows.flush()
+  const referee = board().find(one => one.role === 'referee')!
+  await assert.rejects(rig.team.intentAction(run.goal, referee.id, 'done', undefined, 'accepted'), /has not observed/)
+  const chosenDiff = { ...emptyDiff, id: 'empty-chosen', card: { board: run.goal, id: chosen.card }, checkout: { cwd: lanes[1]!, branch: null } }
+  rig.facts.get(run.goal)!.push(chosenDiff)
+  rig.staleFacts.add(chosenDiff.id)
+  await assert.rejects(rig.team.intentAction(run.goal, referee.id, 'done', undefined, 'accepted'), /has not observed/)
+  rig.staleFacts.delete(chosenDiff.id)
+  assert.match(rig.flows.refuseOutcome(run.goal, referee, 'accepted', 'agent') ?? '', /needs a person/)
+  await rig.team.intentAction(run.goal, referee.id, 'done', undefined, 'accepted')
+  await rig.flows.flush()
+  assert.deepEqual(rig.flows.executionOf(run.id)?.end, { kind: 'complete' })
 })
 
 test('plain conversation creates no flow Goal or repository files', async (t) => {
