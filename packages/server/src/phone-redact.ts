@@ -17,8 +17,10 @@ const TEXT_LIMIT = 4000
 
 const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
 const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
-// Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below.
-const PATH = /(?<![\w:/])(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
+// Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below. A path
+// that follows a dot is relative (`./lib/x`, `../src/x`): it says nothing about this machine and is code a person may be
+// approving, so it passes through whole.
+const PATH = /(?<![\w:/.])(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
 const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
 const REGEX = /(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/[dgimsuvy]*(?=[\s,);.\]}]|$)/g
 const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')

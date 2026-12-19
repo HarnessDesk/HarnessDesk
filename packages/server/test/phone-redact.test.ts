@@ -127,3 +127,25 @@ test('the home directory never becomes a project display name', () => {
   assert.equal(folderName(`${homedir()}/`) === null, true)
   assert.equal(folderName('/workspace/alpha'), 'alpha')
 })
+
+test('relative paths in code, diffs and prose pass through whole', () => {
+  // A phone approval that shows different code from what the agent wrote gets the wrong answer.
+  const lines = [
+    "const { health } = require('../src/health');",
+    "import x from './lib/util'",
+    "+const { health } = require('../src/health')",
+    '-import { route } from "../../api/routes/v1"',
+    'Create it again, but require ../src/health instead.',
+    'Edit src/server/index.ts and ./test/health.test.ts.',
+  ]
+  for (const line of lines) {
+    assert.equal(scrubProjectText(line, cwd), line, line)
+    assert.equal(scrubText(line), line, line)
+  }
+})
+
+test('absolute paths are still shortened next to relative ones', () => {
+  const shown = scrubText("require('../src/health') and /Users/jane/proj/secret/notes.md")
+  assert.ok(shown.startsWith("require('../src/health') and "), shown)
+  assert.ok(!shown.includes('/Users/jane'), shown)
+})
