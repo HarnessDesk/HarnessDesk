@@ -34,7 +34,8 @@ async function frames(cdp: CdpSender) {
 }
 
 // Keep the node in an isolated world. No credential is interpolated into script.
-const fieldScript = (kind: Field, phase: 'find' | 'select' | 'submit') => `(() => {
+type Phase = 'has' | 'find' | 'select' | 'submit'
+const fieldScript = (kind: Field, phase: Phase) => `(() => {
   const visible = el => {
     if (!el || el.closest('[inert],[hidden],[aria-hidden="true"],[aria-disabled="true"]')) return false
     for (let node = el; node; node = node.parentElement) {
@@ -47,7 +48,7 @@ const fieldScript = (kind: Field, phase: 'find' | 'select' | 'submit') => `(() =
   const phase = ${JSON.stringify(phase)}
   for (let w = window; w !== w.top; w = w.parent) {
     if (!visible(w.frameElement)) return false
-    if (phase !== 'find' && w.parent.document.activeElement !== w.frameElement) return false
+    if ((phase === 'select' || phase === 'submit') && w.parent.document.activeElement !== w.frameElement) return false
   }
   const usable = el => visible(el) && !el.matches(':disabled') && !el.readOnly &&
     (!el.form || (new URL(el.form.action || location.href, location.href).origin === location.origin &&
@@ -78,6 +79,7 @@ const fieldScript = (kind: Field, phase: 'find' | 'select' | 'submit') => `(() =
       ? secret
       : candidates.find(otp) || candidates.find(code)
   if (!el) return false
+  if (phase === 'has') return true
   if (phase === 'find') return window.lastField = el
   if (window.lastField !== el || document.activeElement !== el) return false
   el.select()
@@ -100,11 +102,28 @@ export async function prepareSignIn(cdp: CdpSender): Promise<PreparedSignIn> {
     url: top.url,
     async fill(values) {
       const filled: Field[] = []
-      for (const frame of allowed) {
-        await check(frame)
+      const world = async (frame: Frame) => {
         const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: frame.id }) as { executionContextId: number }
         if (!Number.isInteger(executionContextId)) throw changed()
-        const field = async (kind: Field, phase: 'find' | 'select' | 'submit') => {
+        return executionContextId
+      }
+      // A frame holding a password field is the sign-in, wherever it sits:
+      // a page with a newsletter box on top and the sign-in form in a frame
+      // must not be taken for a username-only step. Only when no frame has a
+      // password field is the first frame with a matching field used.
+      const holdsPassword = async (frame: Frame) => {
+        const response = await cdp.send('Runtime.evaluate', {
+          contextId: await world(frame), expression: fieldScript('password', 'has'), returnByValue: true,
+        }) as { result?: { value?: boolean }; exceptionDetails?: unknown }
+        if (response.exceptionDetails || !response.result) throw changed()
+        return response.result.value === true
+      }
+      const signIn: Frame[] = []
+      for (const frame of allowed) if (await holdsPassword(frame)) signIn.push(frame)
+      for (const frame of signIn.length ? signIn : allowed) {
+        await check(frame)
+        const executionContextId = await world(frame)
+        const field = async (kind: Field, phase: Phase) => {
           const response = await cdp.send('Runtime.evaluate', {
             contextId: executionContextId, expression: fieldScript(kind, phase), returnByValue: phase !== 'find',
           }) as { result?: { value?: boolean; objectId?: string }; exceptionDetails?: unknown }

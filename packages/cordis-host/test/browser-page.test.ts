@@ -301,7 +301,7 @@ test('waiting for a field to disappear applies the same secret rule as waiting f
 
 test('sign-in targets visible enabled fields, prefers autocomplete, submits and only generates a code on demand', async () => {
   const { prepareSignIn } = await import('../src/browser-sign-in.js')
-  for (const mode of ['normal', 'code', 'changed document', 'changed site', 'changed after username', 'changed focus', 'empty', 'same site frame', 'two forms', 'username only']) {
+  for (const mode of ['normal', 'code', 'changed document', 'changed site', 'changed after username', 'changed focus', 'empty', 'same site frame', 'two forms', 'username only', 'login in frame']) {
     const { context } = page(mode === 'empty' ? '' : mode === 'two forms' ? `
       <form><input type="email" id="news"></form>
       <form><input type="email" id="user"><input type="password" id="pass"></form>` : mode === 'username only' ? `
@@ -309,6 +309,9 @@ test('sign-in targets visible enabled fields, prefers autocomplete, submits and 
       <input type="email"><input autocomplete="username" disabled><input autocomplete="username" id="user">
       <input type="password" style="display:none"><input type="password" id="pass">
       <input name="otp" ${mode === 'code' ? '' : 'hidden'} id="code">`)
+    // The top page's own document, for the frame case: a newsletter box only.
+    const top = mode === 'login in frame' ? page('<form><input type="email" id="news"></form>').context : undefined
+    let typing = context
     const keys: string[] = []
     let codes = 0
     let reads = 0
@@ -323,20 +326,21 @@ test('sign-in targets visible enabled fields, prefers autocomplete, submits and 
       }
       if (method === 'Page.createIsolatedWorld') {
         assert.notEqual(args.frameId, 'other')
-        return { executionContextId: mode === 'same site frame' && args.frameId === 'top' ? 41 : 42 }
+        return { executionContextId: (mode === 'same site frame' || mode === 'login in frame') && args.frameId === 'top' ? 41 : 42 }
       }
       if (method === 'Runtime.evaluate') {
-        if (args.contextId === 41) return { result: { value: false } }
-        assert.equal(args.contextId, 42)
+        if (args.contextId === 41 && !top) return { result: { value: false } }
+        assert.ok(args.contextId === 41 || args.contextId === 42)
         assert.doesNotMatch(String(args.expression), /fake password/)
-        const value = runInContext(String(args.expression), context)
+        typing = args.contextId === 41 ? top! : context
+        const value = runInContext(String(args.expression), typing)
         return { result: typeof value === 'boolean' ? { value } : { objectId: 'field' } }
       }
       if (method === 'DOM.focus') {
         assert.equal(args.objectId, 'field')
-        if (mode !== 'changed focus') runInContext('window.lastField.focus()', context)
+        if (mode !== 'changed focus') runInContext('window.lastField.focus()', typing)
       }
-      if (method === 'Input.insertText') keys.push(runInContext('document.activeElement.id', context) + '=' + args.text)
+      if (method === 'Input.insertText') keys.push(runInContext('document.activeElement.id', typing) + '=' + args.text)
       if (method === 'Input.dispatchKeyEvent' && args.type === 'keyDown') keys.push(String(args.key))
       return {}
     } }

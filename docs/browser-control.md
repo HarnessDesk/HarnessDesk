@@ -757,9 +757,9 @@ there. A later request for developer access warns that the agent could read
 what a signed-in page holds.
 
 The host checks the site and document before typing into visible, enabled
-fields in the page or a same-site frame. When the page has a password field,
-the username comes from that field's own form, never from another form on the
-page; a page without one is a username or code step. It generates a six-digit code only
+fields in the page or a same-site frame. A page or frame holding a password field
+is the sign-in, and the username comes from that field's own form, never from
+another form or frame; only when none has one is it a username or code step. It generates a six-digit code only
 for a code field, then presses Enter on the last field filled. The result
 reports what was filled and shows the page afterward. Check the page to see
 whether sign-in succeeded.
