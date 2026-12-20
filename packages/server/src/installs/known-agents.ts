@@ -1,5 +1,7 @@
 import type { AcpSecretSpec } from '@harnessdesk/adapter-acp'
 
+import type { EmbeddedCli } from './embedded.js'
+
 /**
  * What the desk knows about each agent it can run, beyond what the public
  * ACP registry says.
@@ -83,6 +85,11 @@ export interface KnownAgent {
       /** The variable the bridge reads the CLI's version from, when it gates a feature on it. */
       readonly executableVersionEnv?: string
       readonly minVersion?: string
+      /**
+       * The copy of the CLI the bridge carries, which runs when no installed copy qualifies. Named so the agent's own
+       * sign-in, sign-out and status run it too, rather than a bare name nothing on this computer answers (#2700).
+       */
+      readonly embedded?: EmbeddedCli
     }
   }
   /** Where the vendor publishes it, so an update can be phrased for the road taken. */
@@ -685,7 +692,14 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
       commands: ['claude'],
       paths: ['~/.local/bin/claude', '~/.claude/local/claude'],
     },
-    acp: { args: [], bridge: { command: 'claude-acp', args: [], executableEnv: 'CLAUDE_CODE_EXECUTABLE', executableVersionEnv: 'CLAUDE_ACP_CLI_VERSION' } },
+    acp: {
+      args: [],
+      bridge: {
+        command: 'claude-acp', args: [], executableEnv: 'CLAUDE_CODE_EXECUTABLE', executableVersionEnv: 'CLAUDE_ACP_CLI_VERSION',
+        // The Agent SDK the bridge runs ships Claude Code per platform, and its manifest says which version.
+        embedded: { package: '@anthropic-ai/claude-agent-sdk', binary: 'claude', versionField: 'claudeCodeVersion' },
+      },
+    },
     publish: {
       npm: '@anthropic-ai/claude-code',
       selfUpdate: 'claude update',
