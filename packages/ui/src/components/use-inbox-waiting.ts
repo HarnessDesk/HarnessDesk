@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { runtimeId, sessionId, sessionKey, splitSessionKey, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
+import { isLeadReasonSlug, runtimeId, sessionId, sessionKey, splitSessionKey, workWaitWords, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
 import type { InboxWaiting } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
@@ -13,15 +13,6 @@ type Opens = {
   readonly chat: (runtime: string, session: string) => void
 }
 
-/** Why a chat or a Team waits, from the host's stage reason slug; a slug with no words here says nothing. */
-const WAITS: Readonly<Record<string, string>> = {
-  'worker-approval': 'Waits for your approval',
-  failed: 'Its last turn failed',
-  'queue-paused': 'Queued work is paused',
-  'needs-you': 'Waits for your answer',
-  stopped: 'Its run stopped',
-}
-
 /** The desk's needs-you rows as the bell lists them. Titles are the desk's, drawn as plain text. */
 export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly InboxWaiting[] =>
   (inbox?.items ?? []).filter(item => item.needsYou).map((item: LeadInboxItem) => {
@@ -32,9 +23,10 @@ export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly Inb
       : item.kind === 'chat' && at > 0 ? () => open.chat(target.slice(0, at), target.slice(at + 1))
       : undefined
     const place = item.project ? sanitizeText(item.project) : undefined
-    // A chat's detail is a reason slug; a Team's is the host's scrubbed sentence of why it waits, or its slug.
+    // The host says why a chat or a Team waits in words. An older host sent a chat's stage reason instead: that is
+    // read through the same words, and a reason with none says nothing.
     const detail = (item.kind === 'chat' || item.kind === 'team') && item.detail
-      ? WAITS[item.detail] ?? (item.kind === 'team' ? sanitizeText(item.detail) : undefined) : undefined
+      ? workWaitWords(item.detail) ?? (isLeadReasonSlug(item.detail) ? undefined : sanitizeText(item.detail)) : undefined
     return { id: item.id, title: sanitizeText(item.title), ...(place ? { place } : {}), ...(detail ? { detail } : {}), ...(onOpen ? { onOpen } : {}) }
   })
 

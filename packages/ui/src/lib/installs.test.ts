@@ -76,6 +76,10 @@ describe('copy lines', () => {
     )
     expect(describeFallback(info({ fallback: { command: 'npx x', version: null, managed: false } }))).toBe('npx x')
     expect(describeFallback(info({}))).toBeNull()
+    // The copy a bridge carries is said by what it is, not by a path deep inside the app (#2700).
+    const bundled = { command: '/Applications/HarnessDesk.app/x/claude', version: '2.1.334', managed: false, bundled: true }
+    expect(describeFallback(info({ fallback: bundled }))).toBe('2.1.334 bundled with HarnessDesk')
+    expect(describeFallback(info({ chosen: copy({ path: '/y' }), copies: [copy({ path: '/y' })], fallback: bundled }))).toBeNull()
     // The row's own command, already listed as the copy in use, is not said twice.
     const chosen = copy({ path: '/x' })
     expect(describeFallback(info({ chosen, copies: [chosen], fallback: { command: '/x', version: '1.2.3', managed: false } }))).toBeNull()

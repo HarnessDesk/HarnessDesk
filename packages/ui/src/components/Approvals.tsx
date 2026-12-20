@@ -1,7 +1,7 @@
 import { useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
+import { declinedWithReason, networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -523,7 +523,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       return
     }
     unsentReasons.delete(request)
-    const content = [{ type: 'text' as const, text: `I declined that: ${text}` }]
+    const content = [{ type: 'text' as const, text: declinedWithReason(text) }]
     const delivered = await store.queue(content, key)
     // A message that went nowhere is not lost: it waits to be restored.
     if (!delivered) store.addRecoverableDraft(key, {
