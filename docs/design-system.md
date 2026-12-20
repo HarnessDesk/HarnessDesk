@@ -2354,7 +2354,9 @@ a group for the state that refuses them all and leave it there.
 
 While the group refuses, a row's own reason (`disabled`) is not shown: the
 group's is the one that holds. A group inside a refusing one adds nothing.
-A row the reason does not touch belongs outside the group.
+A row the reason does not touch belongs outside the group; when one comes
+first, the group opens on a rule, so its note does not read as that row's
+second line.
 
 ### `MenuAccountGroup`
 

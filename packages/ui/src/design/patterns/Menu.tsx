@@ -263,7 +263,9 @@ const GroupRefusalContext = createContext<GroupRefusal | null>(null)
  *
  * While the group refuses, a row's own reason (`disabled`) is not shown: the
  * group's is the one that holds. A group inside a refusing one adds nothing.
- * A row the reason does not touch belongs outside the group.
+ * A row the reason does not touch belongs outside the group; when one comes
+ * first, the group opens on a rule, so its note does not read as that row's
+ * second line.
  */
 export const MenuGroup = ({ refusal, children }: { refusal?: string | false | null; children: ReactNode }) => {
   const outer = useContext(GroupRefusalContext)

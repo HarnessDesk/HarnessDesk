@@ -100,6 +100,8 @@
 [data-menu-group][data-inset='false'] { padding-inline: 0; }
 [data-menu-note], [data-menu-footer] { color: var(--hd-secondary-foreground); font-size: var(--hd-text-xs); line-height: var(--hd-line-xs); white-space: normal; overflow-wrap: normal; word-break: normal; }
 [data-menu-separator] { height: var(--hd-border-width); margin: var(--hd-space-1) var(--hd-space-2-5); background: var(--hd-border); }
+/* A refused group that follows a row opens on a rule, so its note cannot read as that row's second line. */
+[data-menu-row] + [data-menu-refused]::before { content: ''; display: block; height: var(--hd-border-width); margin: var(--hd-space-1) var(--hd-space-2-5); background: var(--hd-border); }
 [data-menu-search] { margin: 0 var(--hd-space-2-5) var(--hd-space-1); }
 [data-menu-search] [data-slot='search'], [data-menu-search] input { box-sizing: border-box; height: var(--hd-menu-search-h); min-height: var(--hd-menu-search-h); }
 [data-menu-search] { min-width: 0; }

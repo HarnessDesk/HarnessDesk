@@ -795,8 +795,9 @@ it works said so in a note and again under every model. Those rows go in a
 its hover, and, through the note, its accessible description — so the arrows
 still stop on a refused row and a screen reader still says why. A row the reason
 does not touch stays outside the group (a wrapped Team's **Open pull request**
-leads its menu; a stopped Seat's **Open conversation** sits above the note), and
-a reason only one row has stays on that row. The room composer says a member
+leads its menu; a stopped Seat's **Open conversation** sits above the note, and
+the group opens on a rule after it so the note does not read as that row's
+second line), and a reason only one row has stays on that row. The room composer says a member
 refusal once too when every member shares it, in words written for all of them
 ("No member has a mode setting.").
 
