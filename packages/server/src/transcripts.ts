@@ -1288,7 +1288,10 @@ export class TranscriptStore {
       // follows it, and says it completed. The host watched it end — or
       // watched it start and never end, which a crash leaves — and that
       // account of how it ended stands, with the time the host measured.
-      const ended = !moved && turn.status === 'completed' ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id))
+      // A backend that marks such a turn interrupted instead (Codex, after its process died with the desk) is the
+      // same case: without the host's account it had no end, and its "Stopped after" counted on from now (#2701).
+      const unended = turn.status === 'completed' || (turn.status === 'interrupted' && (kept.status === 'inProgress' || isCutOff(kept)))
+      const ended = !moved && unended ? cutOverlay(kept, savedAt, this.hasRunningTurn(session.runtime, session.id))
         : !moved && turn.status === 'interrupted' && kept.status === 'interrupted' && kept.interruptedItems?.length && !turn.interruptedItems?.length
           ? { interruptedItems: kept.interruptedItems } : null
       const overlaid = ended ? { ...enriched, ...ended } : enriched
