@@ -3829,11 +3829,18 @@ row's second line ("Dex proposes Act.") with Apply and No beside the menu; it
 changes nothing until Apply. A note under the table says Act's rule once.
 
 A step set to Ask is a card in its conversation titled **Approve this step?**:
-the plugin's sentence, the facts the call named, whether it can be undone and
-when no answer becomes a no, with Allow once, Refuse and, where the step allows
-it, From now on, whose line under it says it sets the project's row to Act. A
-paired phone titles the same card Approve a step and puts the facts under the
-sentence; it never offers From now on.
+the plugin's sentence, each value the call filled in set in the code face so it
+never reads as the plugin's words; every argument the call carries as a labelled
+fact, in the order the sentence and the tool name them, nested values as compact
+JSON and any past twelve under "+N more"; whether it can be undone and when no
+answer becomes a no, with Allow once, Refuse and, where the step allows it, From
+now on, whose line under it says it sets the project's row to Act. A
+conversation whose project the desk cannot name gets a card with a line saying
+so and no From now on. The card goes when the call that asked is gone — the
+agent cancelled it, it timed out, or its turn ended — and the same step asked
+again in that conversation reuses the card showing. A paired phone titles the
+same card Approve a step and puts the facts under the sentence; it never offers
+From now on.
 
 Settings › Lead › Memory says the Lead reads Core at the start of each conversation and searches Archive when it needs to. Its header holds Export (the notes as JSON) and Forget all, whose confirmation says it also empties the conversation copy the Lead searches and that the Lead's journal keeps its record. A switch, Keep the Lead's notes without asking, lets facts and lessons skip To review; an Add a note field adds the person's own note. To review lists waiting proposals with Keep, Edit and No; Core shows how much of its 6 KB is used, with a warning tone past 90%; Archive follows; each note offers Edit, Archive or Move to Core, and Forget, whose confirmation says what goes (the note, every saved version, passages that quote it) and what stays (the conversation it came from, the Lead's journal), since it cannot be undone, with a chip when the Lead wrote it or when the current plan cites it. History lists the last eight changes, and Undo on any change that can be undone. A Forget is its own row (You · 1 forgotten); a change whose words it took out keeps its counts under a Forgotten chip and can no longer be undone, so the list never reads only no change. When the desk could not hand the latest change to the Lead, an error banner at the top says the Lead still reads the version before it. In the Lead's thread, the same proposals sit under the reply they came with.
 

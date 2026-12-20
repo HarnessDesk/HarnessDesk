@@ -145,24 +145,38 @@ const gateway = (): Socket => {
  * outlast it; a gateway that goes away still fails the call at once.
  */
 const PERSON_WAIT_MS = 35 * 60_000
-const waitsOnPerson = (tool: { readonly namespace: string; readonly name: string }): boolean =>
-  tool.namespace === 'browser' || tool.name.startsWith('browser_')
+const waitsOnPerson = (tool: { readonly namespace: string; readonly name: string; readonly waitsOnPerson?: true }): boolean =>
+  tool.waitsOnPerson === true || tool.namespace === 'browser' || tool.name.startsWith('browser_')
 
-const call = <T>(method: string, params: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> => {
+/** Gateway calls in flight for the agent's own requests, by the agent's request id: what `notifications/cancelled` ends. */
+const agentCalls = new Map<unknown, number>()
+
+/** Tells the gateway a call is over here, so a question it is still asking the person is withdrawn. */
+const cancel = (id: number): void => {
+  if (socket && !socket.destroyed) socket.write(`${JSON.stringify({ id: ++nextId, method: 'tools/cancel', params: { id } })}\n`)
+}
+
+const call = <T>(method: string, params: Record<string, unknown> = {}, timeoutMs = 120_000, agentRequest?: unknown): Promise<T> => {
   const id = ++nextId
   gateway().write(`${JSON.stringify({ id, method, params })}\n`)
+  if (agentRequest !== undefined) agentCalls.set(agentRequest, id)
+  const done = () => { if (agentRequest !== undefined && agentCalls.get(agentRequest) === id) agentCalls.delete(agentRequest) }
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id)
+      done()
+      if (method === 'tools/invoke') cancel(id)
       reject(new Error(`${method} timed out.`))
     }, timeoutMs)
     pending.set(id, {
       resolve: (value) => {
         clearTimeout(timer)
+        done()
         resolve(value as T)
       },
       reject: (error) => {
         clearTimeout(timer)
+        done()
         reject(error)
       },
     })
@@ -254,8 +268,12 @@ const handleLine = async (line: string): Promise<void> => {
       case 'notifications/initialized':
         initialized = true
         return // notifications take no reply
-      case 'notifications/cancelled':
+      case 'notifications/cancelled': {
+        // The agent stopped waiting for one of its calls: the gateway hears it, so nothing runs for nobody.
+        const gatewayId = agentCalls.get(params?.['requestId'])
+        if (gatewayId !== undefined) cancel(gatewayId)
         return
+      }
       case 'ping':
         respond(id, {})
         return
@@ -305,7 +323,7 @@ const handleLine = async (line: string): Promise<void> => {
           ...(tool.owner !== undefined ? { owner: tool.owner } : {}),
           args: params?.['arguments'] ?? {},
           ...(CALLER ? { caller: CALLER } : {}),
-        }, waitsOnPerson(tool) ? PERSON_WAIT_MS : undefined)
+        }, waitsOnPerson(tool) ? PERSON_WAIT_MS : undefined, id)
         respond(id, toMcpContent(result))
         return
       }

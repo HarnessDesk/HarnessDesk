@@ -1,5 +1,18 @@
 import { useMemo } from 'react'
-import { runtimeId, sessionKey, type AgentItem, type Approval, type Session, type SessionId, type SessionKey, type Turn } from '@harnessdesk/protocol'
+import {
+  actionPlaceholders,
+  actionSentenceText,
+  consentDetails,
+  fillActionSentenceParts,
+  runtimeId,
+  sessionKey,
+  type AgentItem,
+  type Approval,
+  type Session,
+  type SessionId,
+  type SessionKey,
+  type Turn,
+} from '@harnessdesk/protocol'
 
 import { Approvals } from '../components/Approvals'
 import { Conversation } from '../components/Conversation'
@@ -30,14 +43,21 @@ const step = (id: string, tool: string, args: Record<string, string>): AgentItem
 const turn = (id: string, items: AgentItem[]): Turn => ({ id: id as never, status: 'inProgress', items })
 
 const DEADLINE = 'No answer by Fri, Dec 20, 9:00 AM is a no.'
+
+/** The card's sentence and facts as the host builds them from a declared sentence and the call's values. */
+const asked = (template: string, values: Record<string, string>) => {
+  const parts = fillActionSentenceParts(template, values)
+  return { summary: actionSentenceText(parts), facts: consentDetails(values, actionPlaceholders(template)), parts }
+}
+const UPLOAD = asked('Upload build {build} of {app} to testing', { build: '42', app: 'Storefront', group: 'Internal testers' })
+const RELEASE = asked('Release build {build} of {app} to everyone', { build: '42', app: 'Storefront' })
 const APPROVALS: { key: SessionKey; approval: Approval }[] = [{
   key: KEYS.upload,
   approval: {
     id: 'plugin-step-upload-ask' as never, sessionId: 'plugin-step-upload' as SessionId, turnId: 'ps-upload' as never, requestedAt: 0, type: 'permission',
-    asks: 'action', summary: 'Upload build 42 of Storefront to testing',
-    facts: [{ label: 'Build', value: '42' }, { label: 'App', value: 'Storefront' }, { label: 'Group', value: 'Internal testers' }],
+    asks: 'action', summary: UPLOAD.summary, facts: UPLOAD.facts,
     reason: `Shipper waits for your say before this step. It can be undone. ${DEADLINE}`,
-    step: { plugin: 'Shipper', undoable: true, deadlineAt: Date.UTC(2026, 11, 20, 17) },
+    step: { plugin: 'Shipper', undoable: true, deadlineAt: Date.UTC(2026, 11, 20, 17), parts: UPLOAD.parts },
     options: [
       { id: 'allow', label: 'Allow once', intent: 'approve' },
       { id: 'standing', label: 'From now on', intent: 'approveAlways', description: 'Goes ahead without asking in this project from now on. Change it in Settings › Lead.' },
@@ -48,10 +68,9 @@ const APPROVALS: { key: SessionKey; approval: Approval }[] = [{
   key: KEYS.release,
   approval: {
     id: 'plugin-step-release-ask' as never, sessionId: 'plugin-step-release' as SessionId, turnId: 'ps-release' as never, requestedAt: 0, type: 'permission',
-    asks: 'action', summary: 'Release build 42 of Storefront to everyone',
-    facts: [{ label: 'Build', value: '42' }, { label: 'App', value: 'Storefront' }],
+    asks: 'action', summary: RELEASE.summary, facts: RELEASE.facts,
     reason: `Shipper waits for your say before this step. It cannot be undone. ${DEADLINE}`,
-    step: { plugin: 'Shipper', undoable: false, deadlineAt: Date.UTC(2026, 11, 20, 17) },
+    step: { plugin: 'Shipper', undoable: false, deadlineAt: Date.UTC(2026, 11, 20, 17), parts: RELEASE.parts },
     options: [
       { id: 'allow', label: 'Allow once', intent: 'approve' },
       { id: 'refuse', label: 'Refuse', intent: 'deny' },

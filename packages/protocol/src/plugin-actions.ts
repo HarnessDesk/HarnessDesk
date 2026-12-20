@@ -34,6 +34,8 @@ export const PLUGIN_ACTION_LIMITS = Object.freeze({
   detailLabelChars: 40,
   detailValueChars: 200,
   details: 12,
+  /** An action name a plugin uses without declaring it: longer is refused, never shown. */
+  namedChars: 80,
   /** How long an unanswered ask waits when the step names no deadline. */
   defaultWaitMs: 24 * 60 * 60 * 1000,
   /** The latest deadline a step may name. Later ones are held to this. */
@@ -83,8 +85,14 @@ export const consentModeAllowed = (action: Pick<PluginAction, 'fromNowOn'>, mode
 
 const ACTION_ID = /^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$/
 const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g
+/**
+ * Characters a sentence may not carry: controls and line breaks, and the invisible ones that change how text reads
+ * without showing — zero-width marks and joiners, bidirectional embeddings, overrides and isolates, and the BOM.
+ */
 // eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
+// eslint-disable-next-line no-control-regex
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g
 const ACTION_KEYS = ['id', 'sentence', 'undoable', 'audience', 'default', 'fromNowOn'] as const
 
 /**
@@ -127,57 +135,139 @@ export const readPluginActions = (value: unknown): { readonly actions: readonly 
       sentence: sentence.trim(),
       undoable,
       audience: audience as ActionAudience,
-      // A default of Act is a lasting yes the person never gave: held to Ask where a lasting yes is not allowed.
-      defaultMode: declaredDefault === 'act' && !fromNowOn ? 'ask' : declaredDefault as ConsentMode,
+      // A default of Act is a lasting yes the person never gave: held to Ask where a lasting yes is not allowed. A
+      // default of Observe leaves the step to the plugin's own dry run, which the host cannot check: held to Ask for a
+      // step that cannot be undone.
+      defaultMode: (declaredDefault === 'act' && !fromNowOn) || (declaredDefault === 'observe' && !undoable) ? 'ask' : declaredDefault as ConsentMode,
       fromNowOn,
     }))
   }
   return { actions: Object.freeze(actions) }
 }
 
+/** Text on one line, with nothing invisible in it; cut to `limit`, saying how much was cut. */
 const oneLine = (text: string, limit: number): string => {
-  // eslint-disable-next-line no-control-regex
-  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return flat.length > limit ? `${flat.slice(0, limit - 1).trimEnd()}…` : flat
+  const flat = text.replace(CONTROLS, ' ').replace(/\s+/g, ' ').trim()
+  if (flat.length <= limit) return flat
+  const more = (count: number): string => ` (+${count} more characters)`
+  const head = flat.slice(0, Math.max(1, limit - 1 - more(flat.length).length)).trimEnd()
+  return `${head}…${more(flat.length - head.length)}`
 }
 
 const scalar = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : typeof value === 'boolean' ? String(value) : undefined
 
-/**
- * The sentence the person reads: each `{name}` filled from the call's values, on one line. A value the call did not
- * give stays visibly unfilled (‹name›) rather than reading as something it is not.
- */
-export const fillActionSentence = (template: string, values: unknown): string => {
-  const source = typeof values === 'object' && values !== null && !Array.isArray(values) ? values as Record<string, unknown> : {}
-  const filled = template.replace(PLACEHOLDER, (_, name: string) => {
-    const value = Object.hasOwn(source, name) ? scalar(source[name]) : undefined
-    return value === undefined || !value.trim() ? `‹${name}›` : oneLine(value, PLUGIN_ACTION_LIMITS.placeholderChars)
-  })
-  return oneLine(filled, PLUGIN_ACTION_LIMITS.sentenceChars + PLUGIN_ACTION_LIMITS.placeholderChars)
+/** Any value as the person reads it: a scalar as itself, anything else as compact JSON. Undefined only for what JSON cannot say. */
+const shown = (value: unknown): string | undefined => {
+  const plain = scalar(value)
+  if (plain !== undefined) return plain
+  try {
+    return JSON.stringify(value) ?? undefined
+  } catch {
+    return '[a value that cannot be shown]'
+  }
 }
+
+/** The placeholders a sentence names, in the order it names them, each once. */
+export const actionPlaceholders = (template: string): readonly string[] =>
+  [...new Set([...template.matchAll(PLACEHOLDER)].map(match => match[1]!))]
+
+/**
+ * One piece of a step's sentence: the plugin's own words, or a value filled in from the call — the agent's arguments,
+ * or what the plugin handed over — which a card shows as a value rather than as part of the sentence. A placeholder the
+ * call did not fill is a value too, shown as ‹name›.
+ */
+export type ActionSentencePart =
+  | { readonly text: string }
+  | { readonly name: string; readonly value: string; readonly missing?: true }
+
+/** The sentence as pieces: the template's words, and each `{name}` filled from the call's values. */
+export const fillActionSentenceParts = (template: string, values: unknown): readonly ActionSentencePart[] => {
+  const source = typeof values === 'object' && values !== null && !Array.isArray(values) ? values as Record<string, unknown> : {}
+  const parts: ActionSentencePart[] = []
+  let at = 0
+  // The plugin's words keep their own spacing, flattened to one line; only the whole sentence is trimmed.
+  const words = (text: string): string => text.replace(CONTROLS, ' ').replace(/\s+/g, ' ')
+  for (const match of template.matchAll(PLACEHOLDER)) {
+    if (match.index > at) parts.push({ text: words(template.slice(at, match.index)) })
+    const name = match[1]!
+    const value = Object.hasOwn(source, name) ? shown(source[name]) : undefined
+    parts.push(value === undefined || !value.trim()
+      ? { name, value: `‹${name}›`, missing: true }
+      : { name, value: oneLine(value, PLUGIN_ACTION_LIMITS.placeholderChars) })
+    at = match.index + match[0].length
+  }
+  if (at < template.length) parts.push({ text: words(template.slice(at)) })
+  return parts.filter(part => !('text' in part) || part.text !== '')
+}
+
+/**
+ * The sentence as one line of text, for every surface that has no other way to mark a value: each filled value in
+ * quotation marks (any it carries itself are made plain), an unfilled one as ‹name›.
+ */
+export const actionSentenceText = (parts: readonly ActionSentencePart[]): string =>
+  oneLine(parts.map(part => 'text' in part ? part.text : part.missing ? part.value : `“${part.value.replace(/[“”]/g, '"')}”`).join(''),
+    PLUGIN_ACTION_LIMITS.sentenceChars + PLUGIN_ACTION_LIMITS.placeholderChars * 2)
+
+/**
+ * The sentence the person reads: each `{name}` filled from the call's values, on one line, values in quotation marks.
+ * A value the call did not give stays visibly unfilled (‹name›) rather than reading as something it is not.
+ */
+export const fillActionSentence = (template: string, values: unknown): string =>
+  actionSentenceText(fillActionSentenceParts(template, values))
 
 /** The sentence with its placeholders named rather than filled, for a row that stands for every call: "Upload build of app for testing". */
 export const actionLabel = (template: string): string =>
   oneLine(template.replace(PLACEHOLDER, (_, name: string) => name.replace(/_/g, ' ')), PLUGIN_ACTION_LIMITS.sentenceChars)
 
-/** One fact shown under the sentence. */
-export interface ConsentDetail { readonly label: string; readonly value: string }
+/**
+ * One fact shown under the sentence. `key` is the argument's own name, unique within a step, so two names that read
+ * alike (`build_id`, `build-id`) are still two facts; `label` is how it reads.
+ */
+export interface ConsentDetail { readonly key: string; readonly label: string; readonly value: string }
+
+/** A value as a fact: a scalar as itself, anything else as compact JSON, on one line and cut to length. */
+const factValue = (raw: unknown): string => {
+  const value = shown(raw)
+  if (value === undefined) return '(no value)'
+  return value.trim() ? oneLine(value, PLUGIN_ACTION_LIMITS.detailValueChars) : JSON.stringify(value)
+}
 
 /**
- * The details a step shows, from what the plugin or the call handed over: scalar values only, each on one line and
- * cut to length, at most `details` of them, in the order given.
+ * The details a step shows, from what the plugin or the call handed over: every value, a scalar as itself and anything
+ * nested as compact JSON, each on one line and cut to length. The names in `order` come first, in that order — the
+ * sentence's placeholders, then the parameters the tool declares — and any others after them, sorted, so the agent's
+ * own key order never decides what reads first. Past `details`, the last fact says how many more there are and shows
+ * them, rather than any being left off.
  */
-export const consentDetails = (values: unknown): readonly ConsentDetail[] => {
-  if (typeof values !== 'object' || values === null || Array.isArray(values)) return []
+export const consentDetails = (values: unknown, order: readonly string[] = []): readonly ConsentDetail[] => {
+  if (typeof values !== 'object' || values === null || Array.isArray(values)) {
+    return values === undefined || values === null ? [] : [{ key: '', label: 'Value', value: factValue(values) }]
+  }
+  const source = values as Record<string, unknown>
+  const present = Object.keys(source)
+  const first = [...new Set(order)].filter(key => Object.hasOwn(source, key))
+  const named = new Set(first)
+  const keys = [...first, ...present.filter(key => !named.has(key)).sort()]
+  const room = keys.length > PLUGIN_ACTION_LIMITS.details ? PLUGIN_ACTION_LIMITS.details - 1 : keys.length
+  const labels = new Set<string>()
   const out: ConsentDetail[] = []
-  for (const [key, raw] of Object.entries(values as Record<string, unknown>)) {
-    if (out.length >= PLUGIN_ACTION_LIMITS.details) break
-    const value = scalar(raw)
-    if (value === undefined || !value.trim()) continue
-    const label = oneLine(key.replace(/[_-]+/g, ' '), PLUGIN_ACTION_LIMITS.detailLabelChars)
-    if (!label) continue
-    out.push({ label: label[0]!.toUpperCase() + label.slice(1), value: oneLine(value, PLUGIN_ACTION_LIMITS.detailValueChars) })
+  for (const key of keys.slice(0, room)) {
+    const plain = oneLine(key.replace(/[_-]+/g, ' '), PLUGIN_ACTION_LIMITS.detailLabelChars)
+    let label = plain ? plain[0]!.toUpperCase() + plain.slice(1) : oneLine(JSON.stringify(key), PLUGIN_ACTION_LIMITS.detailLabelChars)
+    // Two names that read the same are told apart by their own spelling, and failing that by their place.
+    if (labels.has(label)) label = oneLine(JSON.stringify(key), PLUGIN_ACTION_LIMITS.detailLabelChars)
+    if (labels.has(label)) label = `${label} (${out.length + 1})`
+    labels.add(label)
+    out.push({ key, label, value: factValue(source[key]) })
+  }
+  const rest = keys.slice(room)
+  if (rest.length > 0) {
+    out.push({
+      key: '',
+      label: `+${rest.length} more`,
+      value: factValue(Object.fromEntries(rest.map(key => [key, source[key]]))),
+    })
   }
   return out
 }
@@ -222,7 +312,8 @@ export interface ConsentPolicyPropose { readonly project: string; readonly plugi
 export interface ConsentPolicyDecline { readonly project: string; readonly plugin: string; readonly action: string }
 export interface ConsentProposeResult {
   readonly outcome: 'created' | 'same' | 'refused'
-  readonly reason?: 'unknown' | 'not-allowed'
+  /** `unreadable`: the project's table could not be read, and only the person's own choice of a row starts a new one. */
+  readonly reason?: 'unknown' | 'not-allowed' | 'unreadable'
   /** The one sentence the Lead relays. */
   readonly note: string
 }
@@ -242,7 +333,12 @@ export interface ConsentRecordEntry {
   readonly sentence: string
   readonly details: readonly ConsentDetail[]
   readonly mode: ConsentMode
-  readonly answer: 'yes' | 'no' | 'observe'
+  /**
+   * What came of the ask: a yes, a no, a dry run — or `withdrawn` when the call that asked was gone (cancelled,
+   * interrupted, timed out, its turn over) before an answer it could act on. `spent` is not an answer but the line
+   * that says where a plugin used the yes it was given (`ctx.consent.use`).
+   */
+  readonly answer: 'yes' | 'no' | 'observe' | 'withdrawn' | 'spent'
   readonly by: ConsentAnsweredBy
   /** The person's yes set the row to Act for this project. */
   readonly fromNowOn?: true

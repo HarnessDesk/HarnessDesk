@@ -115,7 +115,7 @@ export class ToolsService extends Service {
       // for this very call, spent here, once (`consent.ts`).
       let consent: ToolConsent | undefined
       if (gated) {
-        const grant = id === undefined ? null : consentLedger.redeem(currentConsentToken(), String(owner.instanceId), String(id))
+        const grant = id === undefined ? null : consentLedger.redeem(currentConsentToken(), String(owner.instanceId), { target: String(id), scope })
         if (!grant) return { ok: false, error: CONSENT_MISSING }
         consent = Object.freeze({ mode: grant.answer === 'observe' ? 'observe' : 'act', action: grant.action, sentence: grant.sentence, details: grant.details })
       }

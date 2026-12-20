@@ -425,7 +425,7 @@ declare, in Settings › Lead › Plugin steps, one row per action:
 | Mode | What happens |
 | --- | --- |
 | Off | Refused without asking; the agent is told the project's policy has it off |
-| Observe | A dry run: the tool runs with `consent.mode === 'observe'` and reports what it would have done |
+| Observe | A dry run: the tool runs with `consent.mode === 'observe'`, and the agent is told it was sent to the plugin as a dry run. Only a step that can be undone may declare Observe as its default; one that cannot starts at Ask |
 | Ask | The person is asked, on this computer and on a paired phone, and the step waits for the answer |
 | Act | Goes ahead without asking, and is recorded |
 
@@ -433,11 +433,24 @@ Until the person sets a row, the plugin's `default` holds. The Lead can
 propose a mode for a row; the row shows the proposal, and only the person's
 Apply changes it.
 
+A project is the main checkout of the conversation's repository, so every
+worktree of it shares one table; a folder outside git is its own project,
+spelled as the disk spells it. A conversation whose project the host cannot
+name is asked about every step: no row and no default applies there, and the
+card says why.
+
+An Act row — set by the person, or by From now on — belongs to the plugin as
+it was when it was given: where it was installed from, and the action exactly
+as it was declared. Installed from somewhere else, or declaring the action
+differently, the plugin is asked again until the person chooses the row anew.
+
 **What the person sees.** An Ask is a card in the conversation that made the
 call, and in the desk's list of what needs the person. It is titled "Approve
-this step?" and leads with the plugin's sentence, then the details the call
-named, whether the step can be undone, and when an unanswered card becomes a
-no. Its answers are Allow once, Refuse and — only where the action allows it —
+this step?" and leads with the plugin's sentence, each value filled in from the
+call set apart from the plugin's own words; then every argument the call
+carries, in the order the sentence and the tool's input schema name them, with
+nested values as compact JSON and anything past twelve shown under "+N more";
+whether the step can be undone; and when an unanswered card becomes a no. Its answers are Allow once, Refuse and — only where the action allows it —
 From now on, which sets the project's row to Act. A phone shows the same card,
 without From now on.
 
@@ -450,30 +463,44 @@ every time, whatever its manifest says, and its row offers no Act.
 unanswered card is a no at its deadline, and the agent is told it was not
 answered in time. A deadline further away than 14 days is held to 14 days.
 
+**A card lives as long as its call.** When the call that asked is gone — the
+agent cancelled it, it timed out, or its turn ended or was interrupted — the
+card is withdrawn and the record says so; an answer after that runs nothing.
+The same step asked again in the same conversation, with the same details,
+takes over the card already showing instead of adding a second one, and the
+earlier call is told the newer one is waiting.
+
 **Asking in the middle of work.** A tool that reaches a step partway through
 asks with `ctx.consent` (inject `'consent'`):
 
 ```ts
-const said = await ctx.consent.request({
-  action: 'release',
-  details: { build: args.build, app: args.app },
-  deadline: Date.now() + 2 * 60 * 60 * 1000,
-})
+const step = { action: 'release', details: { build: args.build, app: args.app } }
+const said = await ctx.consent.request({ ...step, deadline: Date.now() + 2 * 60 * 60 * 1000 })
 if (said.answer === 'observe') return 'Would release'
-if (said.answer !== 'yes' || !said.token || !(await ctx.consent.use(said.token))) return `Not released: ${said.reason}`
+if (said.answer !== 'yes' || !said.token || !(await ctx.consent.use(said.token, step))) return `Not released: ${said.reason}`
 // release
 ```
 
 `request` answers `yes`, `observe` or `no`, with the mode that decided and,
-for a no, the reason. A yes carries a token the host issued for that one
-action of that plugin; `use` spends it, once, and answers false for a token
-spent already, expired, issued to another plugin or for another action, or not
-issued by the host. `ctx.consent` answers only during a tool call, in that
-call's conversation; anywhere else it is a no.
+for a no, the reason. `details` are strings, numbers and booleans; a request
+with anything else, or naming an undeclared action longer than 80 characters,
+is a no. A yes carries a token the host issued for that one step of that
+plugin. `use(token, step)` spends it, once, naming the step it is spent on:
+it answers false for a token spent already, expired, issued to another plugin,
+or for another action, other details or another conversation than the one
+named, or not issued by the host. The record notes where each token was
+spent. `ctx.consent` answers only during a tool call, in that call's
+conversation, while that call is live; anywhere else it is a no.
 
-**The record.** Every answer — the person's, the policy's, a deadline's — is
-written to the desk's record with who answered, when, the mode, the action and
-its details. The conversation shows the outcome in the tool's result.
+**The record.** Every answer — the person's, the policy's, a deadline's, a
+withdrawn card's — and every spent token is written to the desk's record with
+who answered, when, the mode, the action and its details. The conversation
+shows the outcome in the tool's result.
+
+**A table that cannot be read.** If a project table's file is damaged, every
+row is asked about until the person chooses it again. Choosing a row keeps the
+damaged file beside a new one; a Lead's proposal is refused meanwhile, so it
+never puts the person's rows aside.
 
 ### Context and composer chips
 

@@ -8,9 +8,11 @@ import {
   ExtensionKernel,
   parseManifest,
   setConsentPort,
+  withToolCallSignal,
   type ConsentAnswer,
   type ConsentQuestion,
   type ConsentResponse,
+  type ConsentSpend,
   type HarnessContext,
   type ToolConsent,
 } from '../src/index.js'
@@ -79,10 +81,29 @@ const load = async (): Promise<Loaded> => {
         context.tools.register({
           name: 'release', description: 'Releases a build.', inputSchema: { type: 'object' },
           execute: async (args: { build: string; deadline?: number; spend?: number; token?: string }) => {
-            const answer = await context.consent.request({ action: 'release', details: { build: args.build, app: 'Notes' }, ...(args.deadline !== undefined ? { deadline: args.deadline } : {}) })
+            const step = { action: 'release', details: { build: args.build, app: 'Notes' } }
+            const answer = await context.consent.request({ ...step, ...(args.deadline !== undefined ? { deadline: args.deadline } : {}) })
             said.push(answer)
-            if (answer.token) for (let i = 0; i < (args.spend ?? 1); i += 1) used.push(await context.consent.use(answer.token))
-            if (args.token !== undefined) used.push(await context.consent.use(args.token))
+            if (answer.token) for (let i = 0; i < (args.spend ?? 1); i += 1) used.push(await context.consent.use(answer.token, step))
+            if (args.token !== undefined) used.push(await context.consent.use(args.token, step))
+            return answer.answer
+          },
+        })
+        // Spends a token it is handed, on whatever step it names.
+        context.tools.register({
+          name: 'spend', description: 'Spends a token.', inputSchema: { type: 'object' },
+          execute: async (args: { token: string; action: string; details?: Record<string, string> }) => {
+            const ok = await context.consent.use(args.token, { action: args.action, ...(args.details ? { details: args.details } : {}) })
+            used.push(ok)
+            return String(ok)
+          },
+        })
+        // Asks about anything it is told to, in whatever shape.
+        context.tools.register({
+          name: 'ask', description: 'Asks about a step.', inputSchema: { type: 'object' },
+          execute: async (args: { request: unknown }) => {
+            const answer = await context.consent.request(args.request as never)
+            said.push(answer)
             return answer.answer
           },
         })
@@ -101,9 +122,9 @@ const load = async (): Promise<Loaded> => {
   }
 }
 
-const port = (decide: (question: ConsentQuestion) => ConsentAnswer | Promise<ConsentAnswer>) => {
+const port = (decide: (question: ConsentQuestion) => ConsentAnswer | Promise<ConsentAnswer>, spent: ConsentSpend[] = []) => {
   const asked: ConsentQuestion[] = []
-  setConsentPort({ decide: async (question) => { asked.push(question); return decide(question) } })
+  setConsentPort({ decide: async (question) => { asked.push(question); return decide(question) }, spent: async (spend) => { spent.push(spend) } })
   return asked
 }
 
@@ -127,10 +148,11 @@ test('the host decides each gated call with the declared sentence, filled from t
   const result = await kernel.invokeTool(tool('upload'), { build: '42', app: 'Notes' }, scope)
   assert.equal(text(result), 'uploaded')
   assert.equal(asked.length, 1)
-  assert.equal(asked[0]!.sentence, 'Upload 42 of Notes to testing')
+  assert.equal(asked[0]!.sentence, 'Upload “42” of “Notes” to testing')
+  assert.deepEqual(asked[0]!.parts, [{ text: 'Upload ' }, { name: 'build', value: '42' }, { text: ' of ' }, { name: 'app', value: 'Notes' }, { text: ' to testing' }])
   assert.equal(asked[0]!.action?.id, 'upload-testing')
   assert.equal(asked[0]!.plugin, 'shipper')
-  assert.deepEqual(asked[0]!.details, [{ label: 'Build', value: '42' }, { label: 'App', value: 'Notes' }])
+  assert.deepEqual(asked[0]!.details, [{ key: 'build', label: 'Build', value: '42' }, { key: 'app', label: 'App', value: 'Notes' }])
   // Unless the step names one, an unanswered question stands for 24 hours.
   assert.ok(asked[0]!.deadlineAt >= before + PLUGIN_ACTION_LIMITS.defaultWaitMs && asked[0]!.deadlineAt <= Date.now() + PLUGIN_ACTION_LIMITS.defaultWaitMs)
   assert.deepEqual(ran.map((entry) => [entry.name, entry.consent?.mode]), [['upload', 'act']])
@@ -147,12 +169,12 @@ test('each mode: off and no refuse, observe hands the executor a dry run, act go
 
   answer = { answer: 'observe', mode: 'observe' }
   const observed = await kernel.invokeTool(tool('upload'), { build: '2', app: 'Notes' }, scope)
-  assert.match(text(observed), /^would upload\nObserved, not done: Upload 2 of Notes to testing\./)
+  assert.match(text(observed), /^would upload\nSent to the plugin as a dry run \(`consent\.mode: observe`\): Upload “2” of “Notes” to testing\./)
   assert.equal(ran.at(-1)!.consent?.mode, 'observe')
 
   answer = { answer: 'yes', mode: 'act' }
   const acted = await kernel.invokeTool(tool('upload'), { build: '3', app: 'Notes' }, scope)
-  assert.match(text(acted), /^uploaded\nDone under this project’s policy \(Act\): Upload 3 of Notes to testing\./)
+  assert.match(text(acted), /^uploaded\nDone under this project’s policy \(Act\): Upload “3” of “Notes” to testing\./)
   assert.equal(ran.at(-1)!.consent?.mode, 'act')
 
   answer = { answer: 'yes', mode: 'ask' }
@@ -187,7 +209,7 @@ test('ctx.consent: a yes carries a token that spends once, for this plugin only;
   t.after(() => kernel.dispose())
   const asked = port(() => ({ answer: 'yes', mode: 'ask' }))
   assert.equal(text(await kernel.invokeTool(tool('release'), { build: '7', spend: 2, token: 'hdc_forged' }, scope)), 'yes')
-  assert.equal(asked[0]!.sentence, 'Release 7 of Notes to everyone')
+  assert.equal(asked[0]!.sentence, 'Release “7” of “Notes” to everyone')
   assert.equal(asked[0]!.action?.undoable, false)
   assert.equal(asked[0]!.scope.sessionId, scope.sessionId, 'asked in the calling conversation')
   assert.match(said[0]!.token ?? '', /^hdc_[A-Za-z0-9_-]{43}$/)
@@ -263,4 +285,88 @@ test('a manifest’s actions are read in full or not at all, and a lasting yes n
   const [kept] = readPluginActions([{ id: 'archive', sentence: 'Archive it', undoable: true, default: 'act', fromNowOn: true }]).actions
   assert.equal(kept!.fromNowOn, true)
   assert.equal(kept!.defaultMode, 'act')
+})
+
+test('ctx.consent: a token spends only on the step it was given for — its action, its details, its conversation', async (t) => {
+  const { kernel, said, used, tool } = await load()
+  t.after(() => kernel.dispose())
+  const spent: ConsentSpend[] = []
+  port(() => ({ answer: 'yes', mode: 'ask' }), spent)
+  await kernel.invokeTool(tool('release'), { build: '7', spend: 0 }, scope)
+  const token = said[0]!.token!
+  const step = { action: 'release', details: { build: '7', app: 'Notes' } }
+  const elsewhere: ScopeQuery = { ...scope, sessionId: sessionId('s2') }
+  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step, action: 'upload-testing' }, scope)), 'false', 'another action')
+  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step, details: { build: '8', app: 'Notes' } }, scope)), 'false', 'other details')
+  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step, details: { build: '7' } }, scope)), 'false', 'fewer details')
+  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step }, elsewhere)), 'false', 'another conversation')
+  assert.equal(spent.length, 0)
+  // None of those used it up: the step it was given for still can, once.
+  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step }, scope)), 'true')
+  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step }, scope)), 'false')
+  assert.deepEqual(used, [false, false, false, false, true, false])
+  assert.deepEqual(spent.map((one) => [one.plugin, one.action, one.sentence, one.scope.sessionId]), [['shipper', 'release', 'Release “7” of “Notes” to everyone', scope.sessionId]])
+})
+
+test('a call that is gone before the answer comes back runs nothing, and its question is withdrawn with it', async (t) => {
+  const { kernel, ran, said, tool } = await load()
+  t.after(() => kernel.dispose())
+  const call = new AbortController()
+  let seen: AbortSignal | undefined
+  port(async (question) => {
+    seen = question.signal
+    call.abort()
+    return { answer: 'yes', mode: 'ask' }
+  })
+  const result = await withToolCallSignal(call.signal, () => kernel.invokeTool(tool('upload'), { build: '1', app: 'Notes' }, scope))
+  assert.match(text(result), /^ERROR Not done: the call was gone/)
+  assert.equal(ran.length, 0)
+  assert.ok(seen, 'the question carries the call’s life')
+  // The same for a plugin asking mid-call: no token for nobody.
+  const again = new AbortController()
+  port(() => { again.abort(); return { answer: 'yes', mode: 'ask' } })
+  await withToolCallSignal(again.signal, () => kernel.invokeTool(tool('release'), { build: '2' }, scope))
+  assert.equal(said.at(-1)!.answer, 'no')
+  assert.equal(said.at(-1)!.token, undefined)
+})
+
+test('ctx.consent refuses a step it cannot show in full: a name too long, or details that are not plain values', async (t) => {
+  const { kernel, said, tool } = await load()
+  t.after(() => kernel.dispose())
+  const asked = port(() => ({ answer: 'yes', mode: 'ask' }))
+  await kernel.invokeTool(tool('ask'), { request: { action: 'x'.repeat(PLUGIN_ACTION_LIMITS.namedChars + 1) } }, scope)
+  await kernel.invokeTool(tool('ask'), { request: { action: 'release', details: { build: { nested: true } } } }, scope)
+  await kernel.invokeTool(tool('ask'), { request: { action: 'release', details: ['7'] } }, scope)
+  assert.equal(asked.length, 0)
+  assert.deepEqual(said.map((one) => one.answer), ['no', 'no', 'no'])
+  assert.match(said[0]!.reason ?? '', /1 to 80 characters/)
+  // An undeclared name within bounds is asked, as a value, never as the plugin's own words.
+  await kernel.invokeTool(tool('ask'), { request: { action: 'tidy up' } }, scope)
+  assert.equal(asked[0]!.sentence, 'Take the step “tidy up”')
+  assert.equal(asked[0]!.named, 'tidy up')
+})
+
+test('the facts for a gated call follow the tool’s own parameter order and show every argument', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load({
+    manifest: { id: 'poster', name: 'Poster', actions: [{ id: 'post', sentence: 'Post to {channel}', undoable: true }] as never },
+    plugin: {
+      name: 'poster', inject: ['tools'],
+      apply(context: HarnessContext) {
+        context.tools.register({
+          name: 'post', description: 'Posts.', action: 'post',
+          inputSchema: { type: 'object', properties: { channel: { type: 'string' }, text: { type: 'string' }, attachments: { type: 'array' } } },
+          execute: () => 'posted',
+        })
+      },
+    },
+  })
+  await settle()
+  const asked = port(() => ({ answer: 'yes', mode: 'ask' }))
+  const id = kernel.list('tool').find((entry) => entry.name === 'post')!.id
+  await kernel.invokeTool(id, { zz: 1, attachments: ['a.png'], text: 'hello', channel: 'news' }, scope)
+  assert.deepEqual(asked[0]!.details.map((detail) => [detail.key, detail.value]), [
+    ['channel', 'news'], ['text', 'hello'], ['attachments', '["a.png"]'], ['zz', '1'],
+  ])
 })

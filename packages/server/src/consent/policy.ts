@@ -1,4 +1,6 @@
-import { realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { lstat, realpath } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 import {
   actionLabel,
@@ -16,7 +18,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { repositoryRoot } from '../worktree.js'
-import type { ConsentPolicyStore } from './store.js'
+import { cellMode, UnreadablePolicyError, type ConsentBinding, type ConsentPolicyStore } from './store.js'
 
 /**
  * Settings › Lead's table of plugin actions for one project: a row for every
@@ -26,12 +28,55 @@ import type { ConsentPolicyStore } from './store.js'
  * beside it until the person applies or declines it.
  */
 
-/** The key a project is kept under: the main checkout of a repository, so every worktree of it shares one table. */
-export const consentProject = async (folder: string): Promise<string> => {
-  const root = await repositoryRoot(folder).catch(() => null)
-  if (root) return root
-  return realpath(folder).catch(() => folder)
+/** Whether a folder sits in a git checkout: a `.git` in it or in a folder above it. Read from disk, not from git. */
+const inCheckout = async (folder: string): Promise<boolean> => {
+  for (let at = folder; ; at = dirname(at)) {
+    if (await lstat(join(at, '.git')).then(() => true, () => false)) return true
+    if (dirname(at) === at) return false
+  }
 }
+
+/**
+ * The key a project is kept under: the main checkout of a repository, so every worktree of it shares one table; for a
+ * folder outside git, the folder as the disk spells it, so two spellings of one folder share one table too. Null when
+ * there is no telling: a folder that is not there, or a checkout git could not read twice running — never the folder
+ * the conversation happened to be in, which would start a second table for the same project.
+ */
+export const consentProject = async (folder: string): Promise<string | null> => {
+  // The disk's own spelling — `realpath` asks the file system, which answers with each name as stored.
+  const real = await realpath(folder).catch(() => null)
+  if (real === null) return null
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const root = await repositoryRoot(real).catch(() => null)
+    if (root) return root
+  }
+  return (await inCheckout(real)) ? null : real
+}
+
+const NO_PROJECT = 'The host could not tell which project this folder belongs to, so it has no table of steps.'
+
+/** A project's key, or the reason there is none. */
+const requireProject = async (folder: string): Promise<string> => {
+  const project = await consentProject(folder)
+  if (project === null) throw new Error(NO_PROJECT)
+  return project
+}
+
+/** Stable JSON: keys sorted at every level, so the same value always reads the same. */
+const stable = (value: unknown): string =>
+  Array.isArray(value) ? `[${value.map(stable).join(',')}]`
+    : typeof value === 'object' && value !== null
+      ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(',')}}`
+      : JSON.stringify(value) ?? 'null'
+
+/** What a lasting yes for one action is tied to: the plugin's source, and the action exactly as it declares it. */
+export const consentBinding = (plugin: PluginInstance, action: PluginAction): ConsentBinding => ({
+  source: stable(plugin.identity.source),
+  digest: createHash('sha256').update(stable({
+    id: action.id, sentence: action.sentence, undoable: action.undoable, audience: action.audience,
+    defaultMode: action.defaultMode, fromNowOn: action.fromNowOn,
+  })).digest('base64url'),
+})
 
 export class ConsentPolicy {
   readonly #store: ConsentPolicyStore
@@ -43,12 +88,14 @@ export class ConsentPolicy {
   }
 
   async view(folder: string): Promise<ConsentPolicyView> {
-    const project = await consentProject(folder)
+    const project = await requireProject(folder)
     const { chosen, proposals, askUnchosen } = await this.#store.project(project)
     const rows: ConsentPolicyRow[] = []
     for (const plugin of this.#plugins()) {
       for (const action of plugin.actions ?? []) {
-        const picked = chosen[plugin.identity.id]?.[action.id]
+        const cell = chosen[plugin.identity.id]?.[action.id]
+        // An Act given to the plugin as it was then reads as Ask once it is installed from elsewhere or says otherwise.
+        const picked = cell === undefined ? undefined : cellMode(cell, consentBinding(plugin, action))
         // After a table that could not be read, a row the person has not chosen since is asked about.
         const mode: ConsentMode = picked === undefined ? (askUnchosen ? 'ask' : action.defaultMode) : consentModeAllowed(action, picked) ? picked : 'ask'
         const proposed = proposals[plugin.identity.id]?.[action.id]
@@ -67,20 +114,34 @@ export class ConsentPolicy {
   }
 
   async set(input: ConsentPolicySet): Promise<ConsentPolicyView> {
-    const project = await consentProject(input.project)
-    const action = this.#action(input.plugin, input.action)
-    if (!action) throw new Error('No installed plugin declares that action.')
+    const project = await requireProject(input.project)
+    const found = this.#find(input.plugin, input.action)
+    if (!found) throw new Error('No installed plugin declares that action.')
+    const { plugin, action } = found
     if (input.mode !== null && !consentModeAllowed(action, input.mode)) {
       throw new Error(`“${actionLabel(action.sentence)}” is asked about every time: its plugin does not allow a lasting yes for it.`)
     }
-    await this.#store.set(project, input.plugin, input.action, input.mode)
+    await this.#store.set(project, input.plugin, input.action, input.mode, consentBinding(plugin, action))
     return this.view(project)
+  }
+
+  /** The mode the gate applies: the person's choice for the row, an Act only while it matches the plugin as it is now. */
+  async modeFor(project: string, plugin: string, action: PluginAction): Promise<ConsentMode | undefined> {
+    const instance = this.#plugins().find((candidate) => candidate.identity.id === plugin)
+    return this.#store.modeFor(project, plugin, action.id, instance ? consentBinding(instance, action) : null)
+  }
+
+  /** The person's "from now on" on a card: Act for this row, tied to the plugin as it is now. */
+  async standing(project: string, plugin: string, action: PluginAction): Promise<void> {
+    const instance = this.#plugins().find((candidate) => candidate.identity.id === plugin)
+    if (!instance) throw new Error('The plugin that asked is not installed any more.')
+    await this.#store.set(project, plugin, action.id, 'act', consentBinding(instance, action))
   }
 
   /** A Lead's suggestion. It changes no mode: the row shows it until the person applies or declines it. */
   async propose(input: ConsentPolicyPropose): Promise<ConsentProposeResult> {
-    const project = await consentProject(input.project)
-    const action = this.#action(input.plugin, input.action)
+    const project = await requireProject(input.project)
+    const action = this.#find(input.plugin, input.action)?.action
     if (!action) return { outcome: 'refused', reason: 'unknown', note: 'No installed plugin declares that action.' }
     if (!consentModeAllowed(action, input.mode)) {
       return { outcome: 'refused', reason: 'not-allowed', note: `“${actionLabel(action.sentence)}” is asked about every time; Act cannot be proposed for it.` }
@@ -88,18 +149,25 @@ export class ConsentPolicy {
     const view = await this.view(project)
     const row = view.rows.find((candidate) => candidate.plugin === input.plugin && candidate.action.id === input.action)
     if (row?.mode === input.mode) return { outcome: 'same', note: `“${actionLabel(action.sentence)}” is already ${modeWord(input.mode)} in this project.` }
-    await this.#store.propose(project, input.plugin, input.action, input.mode)
+    try {
+      await this.#store.propose(project, input.plugin, input.action, input.mode)
+    } catch (error) {
+      if (error instanceof UnreadablePolicyError) return { outcome: 'refused', reason: 'unreadable', note: error.message }
+      throw error
+    }
     return { outcome: 'created', note: `Proposed ${modeWord(input.mode)} for “${actionLabel(action.sentence)}”. The person decides in Settings › Lead.` }
   }
 
   async decline(input: ConsentPolicyDecline): Promise<ConsentPolicyView> {
-    const project = await consentProject(input.project)
+    const project = await requireProject(input.project)
     await this.#store.decline(project, input.plugin, input.action)
     return this.view(project)
   }
 
-  #action(plugin: string, action: string): PluginAction | undefined {
-    return this.#plugins().find((candidate) => candidate.identity.id === plugin)?.actions?.find((candidate) => candidate.id === action)
+  #find(plugin: string, action: string): { readonly plugin: PluginInstance; readonly action: PluginAction } | undefined {
+    const instance = this.#plugins().find((candidate) => candidate.identity.id === plugin)
+    const declared = instance?.actions?.find((candidate) => candidate.id === action)
+    return instance && declared ? { plugin: instance, action: declared } : undefined
   }
 }
 

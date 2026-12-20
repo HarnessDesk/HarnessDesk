@@ -396,9 +396,9 @@ setConsentEngine({
     const lease = capabilityLease.getStore()
     return askHost('consent/request', { ...(lease === undefined ? {} : { lease }), ...input })
   },
-  use: (token) => {
+  use: (token, spend) => {
     const lease = capabilityLease.getStore()
-    return askHost('consent/use', { ...(lease === undefined ? {} : { lease }), token })
+    return askHost('consent/use', { ...(lease === undefined ? {} : { lease }), token, ...spend })
   },
 })
 

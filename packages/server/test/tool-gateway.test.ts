@@ -588,3 +588,55 @@ test('on Windows the gateway does not listen, so the desk still starts and agent
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('a bridge call carries its own life: tools/cancel ends it, and so does its socket closing', async () => {
+  const dir = await mkdtemp(join(socketHome(), 'hd-gateway-'))
+  const socketPath = join(dir, 'tools.sock')
+  const signals: AbortSignal[] = []
+  const gateway = new ToolGateway(socketPath, {
+    listTools: () => [],
+    invokeByName: (_namespace, _name, _args, _caller, _owner, signal) => new Promise<ToolResult>((resolve) => {
+      signals.push(signal!)
+      signal!.addEventListener('abort', () => resolve({ ok: false, error: 'withdrawn' }), { once: true })
+    }),
+  })
+  gateway.start()
+  const open = () => new Promise<import('node:net').Socket>((resolve, reject) => {
+    const socket = connect(socketPath, () => resolve(socket))
+    socket.on('error', reject)
+  })
+  const until = async (count: number) => {
+    for (let i = 0; i < 200 && signals.length < count; i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(signals.length, count)
+  }
+  try {
+    const first = await open()
+    const replies: unknown[] = []
+    let buffer = ''
+    first.on('data', (chunk) => {
+      buffer += chunk.toString()
+      for (let at = buffer.indexOf('\n'); at !== -1; at = buffer.indexOf('\n')) {
+        replies.push(JSON.parse(buffer.slice(0, at)))
+        buffer = buffer.slice(at + 1)
+      }
+    })
+    first.write(`${JSON.stringify({ id: 7, method: 'tools/invoke', params: { namespace: 'shipper', name: 'release', args: {} } })}\n`)
+    await until(1)
+    assert.equal(signals[0]!.aborted, false)
+    first.write(`${JSON.stringify({ id: 8, method: 'tools/cancel', params: { id: 7 } })}\n`)
+    for (let i = 0; i < 200 && replies.length < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(signals[0]!.aborted, true)
+    assert.deepEqual(replies.find((reply) => (reply as { id: number }).id === 7), { id: 7, result: { ok: false, error: 'withdrawn' } })
+    first.end()
+
+    const second = await open()
+    second.write(`${JSON.stringify({ id: 1, method: 'tools/invoke', params: { namespace: 'shipper', name: 'release', args: {} } })}\n`)
+    await until(2)
+    second.destroy()
+    for (let i = 0; i < 200 && !signals[1]!.aborted; i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(signals[1]!.aborted, true, 'a closed socket ends the call')
+  } finally {
+    await gateway.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

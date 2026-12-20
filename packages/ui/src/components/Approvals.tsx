@@ -1,7 +1,7 @@
 import { useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
+import { networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type ActionSentencePart, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -22,6 +22,7 @@ import {
   ApprovalQuestionText,
   ApprovalReason,
   Button,
+  CodeText,
   ComposerChip,
   ComposerChips,
   ImageAttachmentDropHint,
@@ -178,6 +179,18 @@ const FileChangeBody = ({ approval }: { approval: Extract<Approval, { type: 'fil
   </>
 )
 
+/**
+ * A plugin step's sentence as the host built it: the plugin's own words as text, and each value filled in from the
+ * call — what the agent asked for — set apart as a value, so an argument can never read as part of the plugin's words.
+ */
+const StepSentence = ({ parts }: { parts: readonly ActionSentencePart[] }) => <>
+  {parts.map((part, index) => 'text' in part
+    ? <span key={index}>{sanitizeText(part.text)}</span>
+    : part.missing
+      ? <span key={index} data-step-value="missing">{sanitizeText(part.value)}</span>
+      : <CodeText key={index} data-step-value={sanitizeText(part.name)} title={sanitizeText(part.name)}>{sanitizeText(part.value)}</CodeText>)}
+</>
+
 const PermissionBody = ({ approval, hideSummary = false, sentences, home, project }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
@@ -195,7 +208,9 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
   return <>
     {/* A browser site question's summary is its title already (`docs/browser-control.md`). */}
     {/* A plugin's step leads with its sentence, filled from the plugin's own words, above the facts it names. */}
-    {approval.asks === 'action' && <ApprovalReason className={styles.reason}>{sanitizeText(approval.summary)}</ApprovalReason>}
+    {approval.asks === 'action' && <ApprovalReason className={styles.reason}>
+      {approval.step?.parts?.length ? <StepSentence parts={approval.step.parts} /> : sanitizeText(approval.summary)}
+    </ApprovalReason>}
     {!hideSummary && approval.asks !== 'action' && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
       <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {line !== undefined && <PermissionCommand line={line} />}
@@ -204,14 +219,16 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
     {approval.facts?.map(fact => {
-      const value = sanitizeText(fact.value)
-      if (fact.label === 'Command') return <ApprovalCode key={fact.label}>{value}</ApprovalCode>
+      const value = sanitizeText(fact.value), label = sanitizeText(fact.label)
+      // A plugin step's fact is keyed by its argument's own name: two that read alike are still two.
+      const key = fact.key ? `key:${fact.key}` : `label:${fact.label}`
+      if (approval.asks !== 'action' && fact.label === 'Command') return <ApprovalCode key={key}>{value}</ApprovalCode>
       if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
-        return <div key={fact.label}><ApprovalReason>{fact.label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
+        return <div key={key}><ApprovalReason>{label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
       }
-      return <ApprovalMeta key={fact.label} label={fact.label} title={value} wrap>{value}</ApprovalMeta>
+      return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
-    {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
+    {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}
     {(approval.filesystem?.length ?? 0) > 0 && (
       <>
         <Text role="muted" as="div">Filesystem</Text>

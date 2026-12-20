@@ -44,11 +44,13 @@ export interface HarnessContext {
    * Observe answers `observe` for a dry run, Ask puts it to the person, Act
    * goes ahead — by the project's policy. Answers only during one of the
    * plugin's own tool calls. A yes carries a single-use token to spend with
-   * `use` right before the part that cannot be taken back.
+   * `use` right before the part that cannot be taken back, naming the same
+   * action and details it asked about; it is good in that call's
+   * conversation only.
    */
   readonly consent: {
     request(input: import('./consent.js').ConsentRequest): Promise<import('./consent.js').ConsentResponse>
-    use(token: string): Promise<boolean>
+    use(token: string, spend: import('./consent.js').ConsentSpendRequest): Promise<boolean>
   }
   /** Tools any agent can call. */
   readonly tools: { register(spec: ToolSpec): () => void }

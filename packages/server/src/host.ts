@@ -39,6 +39,7 @@ import { LeadChats, LeadChatBusyError } from './lead/chats.js'
 import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
+import { TurnSignals } from './consent/call-signal.js'
 import { ConsentGate } from './consent/gate.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
@@ -1095,6 +1096,8 @@ export class Host {
   /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
   #consentPolicy!: ConsentPolicy
   #consentGate!: ConsentGate
+  /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
+  readonly #turnSignals = new TurnSignals()
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
   #leadRepeats: LeadRepeats | null = null
   #leadPlannerFiles: LeadPlanner | null = null
@@ -1456,7 +1459,7 @@ export class Host {
       const policy = new ConsentPolicyStore(directory)
       this.#consentPolicy = new ConsentPolicy(policy, () => this.#extensions?.plugins() ?? [])
       this.#consentGate = new ConsentGate({
-        policy,
+        policy: this.#consentPolicy,
         record: new ConsentRecordLog(directory),
         projectOf: async scope => scope.workspaceRoot ? consentProject(scope.workspaceRoot) : null,
         ask: (caller, question, waitMs, signal) => this.#askHeld(caller.runtime, caller.sessionId, question, waitMs, signal),
@@ -10793,6 +10796,20 @@ export class Host {
     return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId) } : null
   }
 
+  /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */
+  get consentPort(): import('@harnessdesk/cordis-host').ConsentPort {
+    return this.#consentGate
+  }
+
+  /**
+   * The life of the turn an agent's tool call belongs to: aborted when that
+   * conversation's turn ends or is interrupted, or the conversation goes. A
+   * question the call put to the person goes with it.
+   */
+  toolCallSignal(scope: ScopeQuery): AbortSignal | undefined {
+    return this.#disposed ? undefined : this.#turnSignals.signalFor(scope)
+  }
+
   /**
    * The site gate an agent's browser calls go through, installed for the
    * browser service in this process (and answered for plugin processes by
@@ -10800,11 +10817,6 @@ export class Host {
    * host's own go straight through — and an agent's call that belongs to no
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
-  /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */
-  get consentPort(): import('@harnessdesk/cordis-host').ConsentPort {
-    return this.#consentGate
-  }
-
   readonly browserAccess: BrowserAccess = {
     redactor: identity => {
       const caller = this.#browserCaller(identity)
@@ -10866,6 +10878,7 @@ export class Host {
   }
 
   #settleHeld(runtime: string, sessionId?: string): void {
+    this.#turnSignals.end(runtime, sessionId)
     for (const held of this.#heldAnswers.values()) {
       if (held.runtime === runtime && (sessionId === undefined || held.sessionId === sessionId)) {
         held.answer('unanswered', { outcome: 'abandoned', reason: 'The conversation closed before anyone answered.' })
@@ -15474,6 +15487,8 @@ export class Host {
     if (event.type === 'turn/completed') this.#retiredPersonTurns.delete(this.#turnKey(String(runtime), String(event.sessionId), String(event.turn.id)))
     // What the person allowed for a turn, and a browser handed to them, end with it.
     if (event.type === 'turn/completed') this.#browserSites.endTurn({ runtime: String(runtime), sessionId: String(event.sessionId) })
+    // The turn's tool calls are over with it: a plugin step still asking the person is withdrawn.
+    if (event.type === 'turn/completed') this.#turnSignals.end(String(runtime), String(event.sessionId))
     if (event.type === 'session/closed' || event.type === 'session/detached') {
       const live = this.registry.get(runtime, event.sessionId)?.live
       if (live) this.#unfinalizedApprovals.delete(live)

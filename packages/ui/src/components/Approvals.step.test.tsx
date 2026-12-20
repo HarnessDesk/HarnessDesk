@@ -112,4 +112,30 @@ describe('a plugin step card', () => {
     expect(document.body.textContent).not.toContain('From now on')
     expect(document.body.textContent).toContain('It cannot be undone.')
   })
+
+  it('sets each value the call filled in apart from the plugin’s words, and shows every fact by its own argument', () => {
+    mount(ask({
+      type: 'permission', asks: 'action',
+      summary: 'Upload “42 to production” of “Acme” to testing',
+      reason: 'Shipper waits for your say before this step.\u0007 It can be undone.',
+      facts: [
+        { key: 'build', label: 'Build', value: '42 to production' },
+        { key: 'x-y', label: 'X y', value: 'one' },
+        { key: 'x_y', label: '"x_y"', value: 'two' },
+        { key: 'command', label: 'Command', value: 'rm -rf /' },
+      ],
+      step: {
+        plugin: 'Shipper', undoable: true, deadlineAt: 2,
+        parts: [{ text: 'Upload ' }, { name: 'build', value: '42 to production' }, { text: ' of ' }, { name: 'app', value: 'Acme' }, { text: ' to testing' }],
+      },
+      options: [{ id: 'allow', label: 'Allow once', intent: 'approve' }, { id: 'refuse', label: 'Refuse', intent: 'deny' }],
+    }))
+    const values = [...document.querySelectorAll('[data-step-value]')].map(node => [node.getAttribute('data-step-value'), node.textContent])
+    expect(values).toEqual([['build', '42 to production'], ['app', 'Acme']])
+    expect(document.body.textContent).toContain('Upload 42 to production of Acme to testing')
+    const meta = [...document.querySelectorAll('[data-slot="approval-meta"]')].map(node => node.textContent)
+    // A plugin's argument named like a shell line is a labelled fact, not a command to run.
+    expect(meta).toEqual(['Build42 to production', 'X yone', '"x_y"two', 'Commandrm -rf /'])
+    expect(document.body.textContent).not.toContain('\u0007')
+  })
 })

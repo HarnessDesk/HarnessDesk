@@ -20,6 +20,8 @@ export interface GatewayTool {
    * to the right verb on the gateway socket.
    */
   mcp?: { readonly server: string }
+  /** Set for a plugin step that may wait for the person's say before it runs. */
+  waitsOnPerson?: true
 }
 
 export type GatewayResult =

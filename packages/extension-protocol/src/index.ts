@@ -103,8 +103,10 @@ import type {
 // 21 adds `consent` to `tool/invoke` — the parent's decision on a step that
 //    waits for a person, which the child's kernel needs before it runs the
 //    tool — and `consent/request` — `{ lease, action, details?, deadline? }` —
-//    and `consent/use` — `{ lease, token }` — for `ctx.consent`. The parent
-//    decides and keeps the tokens; the child only carries them.
+//    and `consent/use` — `{ lease, token, action, details? }`, which spends
+//    a token only on the action and details it was asked about — for
+//    `ctx.consent`. The parent decides and keeps the tokens; the child only
+//    carries them.
 export const EXTENSION_PROTOCOL_VERSION = 21
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
@@ -493,8 +495,19 @@ export interface ChildToHostMethods {
       readonly reason?: string
     }
   }
-  /** `ctx.consent.use` — spends a token the parent issued to this plugin. True once. */
-  'consent/use': { params: { readonly lease?: string; readonly token: string }; result: boolean }
+  /**
+   * `ctx.consent.use` — spends a token the parent issued to this plugin, naming the action and details it was asked
+   * about. True once, for that step, during the call the token was asked for.
+   */
+  'consent/use': {
+    params: {
+      readonly lease?: string
+      readonly token: string
+      readonly action: string
+      readonly details?: Readonly<Record<string, string | number | boolean>>
+    }
+    result: boolean
+  }
   'team/board': { params: { readonly scope: TeamCallScope }; result: string }
   'team/addIntent': {
     params: {

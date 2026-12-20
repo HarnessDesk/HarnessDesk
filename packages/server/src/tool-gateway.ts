@@ -32,11 +32,20 @@ export interface ToolGatewayBackend {
   steerGit?(caller: string | undefined, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>
   listTools(caller?: string): readonly ToolContribution[]
   /**
+   * Whether a call to this tool may wait for the person's say — a declared
+   * step, or a plugin that asks partway through — so the bridge waits for it
+   * as long as for the person's other questions. Without it, a tool that
+   * declares a step or asks before every call.
+   */
+  waitsOnPerson?(tool: ToolContribution): boolean
+  /**
    * `caller` is the correlation token from the invoking bridge's
    * environment, when it has one — the backend resolves it to the session
    * that spawned the bridge, which is how an MCP tool call gets a scope.
+   * `signal` is the bridge's call: aborted when the bridge cancels it or its
+   * socket closes, so a question it is waiting on is withdrawn.
    */
-  invokeByName(namespace: string, name: string, args: unknown, caller?: string, owner?: string): Promise<ToolResult>
+  invokeByName(namespace: string, name: string, args: unknown, caller?: string, owner?: string, signal?: AbortSignal): Promise<ToolResult>
   /**
    * The standing instruction for the agent behind a bridge, or nothing. MCP
    * lets a server say a sentence about itself at `initialize`, and the
@@ -226,6 +235,8 @@ export class ToolGateway {
   readonly #sockets = new Set<Socket>()
   /** The connected sockets that have made a bridge call, the only ones `toolsChanged` writes to. */
   readonly #bridges = new WeakMap<Socket, string | undefined>()
+  /** The `tools/invoke` calls in flight on each socket, by request id: `tools/cancel` and a closed socket end them. */
+  readonly #calls = new WeakMap<Socket, Map<unknown, AbortController>>()
   #changedCallers = new Set<string>()
   #allToolsChanged = false
 
@@ -326,6 +337,8 @@ export class ToolGateway {
             owner: tool.owner,
             description: tool.description,
             inputSchema: tool.inputSchema,
+            // A call that may wait for the person's say: the bridge waits as long as the person's other questions.
+            ...((this.backend.waitsOnPerson?.(tool) ?? (tool.requiresApproval === true || tool.action !== undefined)) ? { waitsOnPerson: true } : {}),
           }))
           reply({ result: { tools } })
           return
@@ -343,14 +356,31 @@ export class ToolGateway {
         }
         case 'tools/invoke': {
           const params = request.params ?? {}
-          const result = await this.backend.invokeByName(
-            String(params['namespace'] ?? ''),
-            String(params['name'] ?? ''),
-            params['args'],
-            caller,
-            typeof params['owner'] === 'string' ? params['owner'] : undefined,
-          )
-          reply({ result })
+          const controller = new AbortController(), abort = () => controller.abort()
+          const calls = this.#calls.get(socket) ?? new Map<unknown, AbortController>()
+          this.#calls.set(socket, calls)
+          if (request.id !== undefined) calls.set(request.id, controller)
+          socket.once('close', abort)
+          try {
+            const result = await this.backend.invokeByName(
+              String(params['namespace'] ?? ''),
+              String(params['name'] ?? ''),
+              params['args'],
+              caller,
+              typeof params['owner'] === 'string' ? params['owner'] : undefined,
+              controller.signal,
+            )
+            reply({ result })
+          } finally {
+            socket.removeListener('close', abort)
+            if (calls.get(request.id) === controller) calls.delete(request.id)
+          }
+          return
+        }
+        case 'tools/cancel': {
+          // The bridge gave up on a call — the agent cancelled it, or its own wait ran out.
+          this.#calls.get(socket)?.get(request.params?.['id'])?.abort()
+          reply({ result: {} })
           return
         }
         case 'git/steer': {

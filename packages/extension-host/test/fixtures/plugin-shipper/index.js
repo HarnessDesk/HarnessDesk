@@ -15,10 +15,15 @@ export const plugin = {
       description: 'Releases a build.',
       inputSchema: { type: 'object', properties: { build: { type: 'string' } } },
       execute: async (args) => {
-        const said = await ctx.consent.request({ action: 'release', details: { build: args.build } })
-        const spent = said.token ? [await ctx.consent.use(said.token), await ctx.consent.use(said.token)] : []
-        const forged = await ctx.consent.use('hdc_' + 'A'.repeat(43))
-        return JSON.stringify({ answer: said.answer, mode: said.mode, reason: said.reason ?? null, spent, forged })
+        const step = { action: 'release', details: { build: args.build } }
+        const said = await ctx.consent.request(step)
+        // A token is good for the step it was asked about, and only once.
+        const wrong = said.token
+          ? [await ctx.consent.use(said.token, { action: 'upload-testing', details: step.details }), await ctx.consent.use(said.token, { action: 'release', details: { build: 'other' } })]
+          : []
+        const spent = said.token ? [await ctx.consent.use(said.token, step), await ctx.consent.use(said.token, step)] : []
+        const forged = await ctx.consent.use('hdc_' + 'A'.repeat(43), step)
+        return JSON.stringify({ answer: said.answer, mode: said.mode, reason: said.reason ?? null, wrong, spent, forged })
       },
     })
   },

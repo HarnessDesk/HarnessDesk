@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { CONSENT_MODES, type ConsentMode, type ConsentRecordEntry } from '@harnessdesk/protocol'
@@ -12,15 +12,28 @@ import { readBoundedJsonResult, writeAtomicJson } from '../lead/bounded-json.js'
  * The table holds only what the person chose: a row they never touched is
  * absent, and the plugin's declared default applies. A Lead's proposal is
  * kept beside it, never in it: only `set` writes a mode.
+ *
+ * An Act is kept with what it was given to — the plugin's source and the
+ * action as it was declared then (`ConsentBinding`) — and reads as Ask once
+ * either differs: a plugin installed from somewhere else, or one that changed
+ * what the step says, has not been given that yes.
  */
 
 const POLICY_MAX_BYTES = 1 << 20
 const RECORD_ROTATE_BYTES = 4 << 20
 
-type Rows = Record<string, Record<string, ConsentMode>>
+/** What a lasting yes was given to: where the plugin came from, and the action as it declared it. */
+export interface ConsentBinding {
+  readonly source: string
+  readonly digest: string
+}
+
+/** One row the person chose: a mode, or an Act with what it was given to. */
+export type ConsentCell = ConsentMode | ({ readonly mode: 'act' } & ConsentBinding)
+type Rows<Cell = ConsentMode> = Record<string, Record<string, Cell>>
 interface PolicyFile {
   readonly version: 1
-  readonly projects: Record<string, Rows>
+  readonly projects: Record<string, Rows<ConsentCell>>
   readonly proposals: Record<string, Rows>
   /**
    * Written once a table that could not be read has been set aside: every row
@@ -32,19 +45,21 @@ interface PolicyFile {
 
 const isMode = (value: unknown): value is ConsentMode => typeof value === 'string' && (CONSENT_MODES as readonly string[]).includes(value)
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isCell = (value: unknown): value is ConsentCell => isMode(value) || (isObject(value) && value.mode === 'act' &&
+  typeof value.source === 'string' && typeof value.digest === 'string' && Object.keys(value).length === 3)
 
 /** A table as written, or null when any part of it is not: one bad row makes the whole table unreadable, never absent. */
-const readRows = (value: unknown): Record<string, Rows> | null => {
+const readRows = <Cell>(value: unknown, isCellOf: (cell: unknown) => cell is Cell): Record<string, Rows<Cell>> | null => {
   if (!isObject(value)) return null
-  const out: Record<string, Rows> = {}
+  const out: Record<string, Rows<Cell>> = {}
   for (const [project, plugins] of Object.entries(value)) {
     if (!isObject(plugins)) return null
-    const rows: Rows = {}
+    const rows: Rows<Cell> = {}
     for (const [plugin, actions] of Object.entries(plugins)) {
       if (!isObject(actions)) return null
-      const modes: Record<string, ConsentMode> = {}
+      const modes: Record<string, Cell> = {}
       for (const [action, mode] of Object.entries(actions)) {
-        if (!isMode(mode)) return null
+        if (!isCellOf(mode)) return null
         modes[action] = mode
       }
       rows[plugin] = modes
@@ -58,16 +73,32 @@ const readRows = (value: unknown): Record<string, Rows> | null => {
 const readPolicy = (value: unknown): PolicyFile | null => {
   if (!isObject(value) || value.version !== 1) return null
   if (value.askUnchosen !== undefined && value.askUnchosen !== true) return null
-  const projects = readRows(value.projects), proposals = readRows(value.proposals)
+  const projects = readRows(value.projects, isCell), proposals = readRows(value.proposals, isMode)
   if (!projects || !proposals) return null
   return { version: 1, projects, proposals, ...(value.askUnchosen ? { askUnchosen: true } : {}) }
 }
 
 const empty = (): PolicyFile => ({ version: 1, projects: {}, proposals: {} })
 
-const setIn = (table: Record<string, Rows>, project: string, plugin: string, action: string, mode: ConsentMode | null): Record<string, Rows> => {
-  const rows: Rows = { ...(table[project] ?? {}) }
-  const modes: Record<string, ConsentMode> = { ...(rows[plugin] ?? {}) }
+/**
+ * A chosen row as the mode in force: an Act only while it is tied to the plugin as it is now (`binding`), Ask
+ * otherwise — an Act kept with nothing to tie it to included.
+ */
+export const cellMode = (cell: ConsentCell, binding: ConsentBinding | null): ConsentMode => {
+  if (typeof cell === 'string') return cell === 'act' ? 'ask' : cell
+  return binding !== null && cell.source === binding.source && cell.digest === binding.digest ? 'act' : 'ask'
+}
+
+/** The table could not be read and the change is not the person's own choice of a row, so nothing is written. */
+export class UnreadablePolicyError extends Error {
+  constructor() {
+    super('The table of plugin steps could not be read. Choose a row in Settings › Lead to start a new one.')
+  }
+}
+
+const setIn = <Cell>(table: Record<string, Rows<Cell>>, project: string, plugin: string, action: string, mode: Cell | null): Record<string, Rows<Cell>> => {
+  const rows: Rows<Cell> = { ...(table[project] ?? {}) }
+  const modes: Record<string, Cell> = { ...(rows[plugin] ?? {}) }
   if (mode === null) delete modes[action]
   else modes[action] = mode
   if (Object.keys(modes).length) rows[plugin] = modes
@@ -89,9 +120,11 @@ export class ConsentPolicyStore {
    */
   #damaged = false
   #writes: Promise<void> = Promise.resolve()
+  readonly #write: typeof writeAtomicJson
 
-  constructor(directory: string) {
+  constructor(directory: string, options: { readonly write?: typeof writeAtomicJson } = {}) {
     this.#file = join(directory, 'policy.json')
+    this.#write = options.write ?? writeAtomicJson
   }
 
   get file(): string {
@@ -121,10 +154,11 @@ export class ConsentPolicyStore {
    * a table could not be read; undefined where they chose none, so the
    * plugin's default holds.
    */
-  async modeFor(project: string, plugin: string, action: string): Promise<ConsentMode | undefined> {
+  async modeFor(project: string, plugin: string, action: string, binding: ConsentBinding | null): Promise<ConsentMode | undefined> {
     await this.#load()
     if (this.#damaged) return 'ask'
-    return this.#data.projects[project]?.[plugin]?.[action] ?? (this.#data.askUnchosen ? 'ask' : undefined)
+    const cell = this.#data.projects[project]?.[plugin]?.[action]
+    return cell !== undefined ? cellMode(cell, binding) : this.#data.askUnchosen ? 'ask' : undefined
   }
 
   /**
@@ -132,7 +166,7 @@ export class ConsentPolicyStore {
    * and whether a row they have not chosen is asked about rather than left to
    * its plugin's default (a table that could not be read).
    */
-  async project(project: string): Promise<{ readonly chosen: Rows; readonly proposals: Rows; readonly askUnchosen: boolean }> {
+  async project(project: string): Promise<{ readonly chosen: Rows<ConsentCell>; readonly proposals: Rows; readonly askUnchosen: boolean }> {
     await this.#load()
     if (this.#damaged) return { chosen: {}, proposals: {}, askUnchosen: true }
     return { chosen: this.#data.projects[project] ?? {}, proposals: this.#data.proposals[project] ?? {}, askUnchosen: this.#data.askUnchosen === true }
@@ -143,38 +177,45 @@ export class ConsentPolicyStore {
    * default (or to Ask, after a table that could not be read). Settles any
    * proposal for that row.
    */
-  async set(project: string, plugin: string, action: string, mode: ConsentMode | null): Promise<void> {
+  async set(project: string, plugin: string, action: string, mode: ConsentMode | null, binding?: ConsentBinding): Promise<void> {
+    // An Act is kept only with what it was given to; one with nothing to tie it to would read as Ask anyway.
+    if (mode === 'act' && !binding) throw new Error('A lasting yes is kept only with the plugin it was given to.')
+    const cell: ConsentCell | null = mode === 'act' && binding ? { mode: 'act', source: binding.source, digest: binding.digest } : mode
     await this.#change((data) => ({
       ...data,
-      projects: setIn(data.projects, project, plugin, action, mode),
+      projects: setIn(data.projects, project, plugin, action, cell),
       proposals: setIn(data.proposals, project, plugin, action, null),
-    }))
+    }), 'person')
   }
 
-  /** A mode someone proposes for a row, waiting for the person. */
+  /** A mode someone proposes for a row, waiting for the person. Refused while the table cannot be read. */
   async propose(project: string, plugin: string, action: string, mode: ConsentMode): Promise<void> {
-    await this.#change((data) => ({ ...data, proposals: setIn(data.proposals, project, plugin, action, mode) }))
+    await this.#change((data) => ({ ...data, proposals: setIn(data.proposals, project, plugin, action, mode) }), 'proposal')
   }
 
-  /** The person said no to a proposal; the row keeps its mode. */
+  /** The person said no to a proposal; the row keeps its mode. Nothing to do while the table cannot be read. */
   async decline(project: string, plugin: string, action: string): Promise<void> {
-    await this.#change((data) => ({ ...data, proposals: setIn(data.proposals, project, plugin, action, null) }))
+    await this.#change((data) => ({ ...data, proposals: setIn(data.proposals, project, plugin, action, null) }), 'decline')
   }
 
-  async #change(next: (data: PolicyFile) => PolicyFile): Promise<void> {
+  async #change(next: (data: PolicyFile) => PolicyFile, by: 'person' | 'proposal' | 'decline'): Promise<void> {
     const run = this.#writes.then(async () => {
       await this.#load()
+      let base = this.#data
       if (this.#damaged) {
-        // The unreadable file is kept beside the new one, never overwritten, and
-        // the new one goes on asking about every row the person has not chosen
-        // since: no write — a proposal, a declined one, one row's choice — puts
-        // a plugin's looser default back in force for the rest.
-        await rename(this.#file, `${this.#file}.damaged-${Date.now()}`).catch(() => {})
-        this.#damaged = false
-        this.#data = { ...empty(), askUnchosen: true }
+        // Only the person's own choice of a row starts a new table: a proposal never puts aside the rows they chose,
+        // and there is no proposal to decline in a table that cannot be read.
+        if (by === 'decline') return
+        if (by === 'proposal') throw new UnreadablePolicyError()
+        // The unreadable file is copied aside first and replaced only once the new one is written, which goes on
+        // asking about every row the person has not chosen since. A write that fails leaves the damaged file where
+        // it was, so the next start finds it damaged still: a plugin's looser default never comes back by a crash.
+        await copyFile(this.#file, `${this.#file}.damaged-${Date.now()}`)
+        base = { ...empty(), askUnchosen: true }
       }
-      const value = next(this.#data)
-      await writeAtomicJson(this.#file, value, async () => {})
+      const value = next(base)
+      await this.#write(this.#file, value, async () => {})
+      this.#damaged = false
       this.#data = value
     })
     this.#writes = run.catch(() => {})

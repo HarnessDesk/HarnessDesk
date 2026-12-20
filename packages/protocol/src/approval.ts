@@ -77,7 +77,7 @@ export interface PermissionApproval extends ApprovalBase {
   readonly summary: string
   readonly cwd?: string
   /** Display facts the dialog shows as label and value: a held gateway write's, or a skill's shell command (its skill and the command), which a bridge HarnessDesk ships claims. */
-  readonly facts?: readonly { readonly label: string; readonly value: string }[]
+  readonly facts?: readonly { readonly label: string; readonly value: string; /** Set on a plugin step's fact: the argument's own name, unique within the step. */ readonly key?: string }[]
   /** Structured provenance added by the desk's Claude bridge for its board server. */
   readonly flowBoardTool?: { readonly server: 'harnessdesk'; readonly tool: string }
   /**
@@ -120,6 +120,11 @@ export interface ApprovalStep {
   readonly undoable: boolean | null
   /** When an unanswered question is read as no, in epoch milliseconds. */
   readonly deadlineAt: number
+  /**
+   * The sentence in pieces — the plugin's words, and each value filled in from the call — so a card can show the
+   * values as values. Absent on a step the plugin did not declare; `summary` is the same sentence as one line.
+   */
+  readonly parts?: readonly import('./plugin-actions.js').ActionSentencePart[]
 }
 
 /** Board tools whose permission titles may be named by ACP clients. */
