@@ -9,7 +9,7 @@
 export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
-export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginManifest } from './kernel.js'
+export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { ContributionStore } from './store.js'
 export { canonicalRoot, canonicalScopeQuery } from './workspace-scope.js'
@@ -17,6 +17,7 @@ export {
   MANIFEST_FILENAME,
   ManifestError,
   describePermissions,
+  isPluginId,
   manifestActionsProblem,
   parseManifest,
   readPermissions,
@@ -42,6 +43,7 @@ export {
   loadInstalled,
   npmPackResult,
   pluginsRoot,
+  readDeclaredScreen,
   readInstalledManifest,
   redactCredentials,
   sanitise,
@@ -114,6 +116,7 @@ export {
   type WaitOptions,
 } from './browser.js'
 export { EditorService, setEditorEngine, type EditorEngine } from './editor.js'
+export { APP_MESSAGE_LIMIT, answerAppCall, asAppJson, assertAppEventFits, createAppApi, isAppName, namesAppProposal, screenWithoutProposalSentence, setAppEngine, type AppApi, type AppCall, type AppEngine, type AppHandler, type AppJson } from './app.js'
 export { TeamService, setTeamEngine, type TeamEngine, type TeamScope } from './team.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'
 export {

@@ -26,14 +26,16 @@ const main = [
   read('prompt-link.mjs'),
   read('browser-engine.mjs'),
   read('browser-scopes.mjs').replaceAll('ipc.on(', 'ipcMain.on('),
+  read('app-pages.mjs'),
 ].join('\n')
-const preload = read('preload.cjs')
+// A plugin's page has a preload of its own; its channels are part of the same wire.
+const preload = [read('preload.cjs'), read('app-preload.cjs')].join('\n')
 
 const found = (source, pattern) => [...source.matchAll(pattern)].map((match) => match[1]).sort()
 const unique = (list) => [...new Set(list)]
 
 const mainReceives = unique(found(main, /ipcMain\.(?:on|handle)\('([^']+)'/g))
-const mainSends = unique(found(main, /webContents\.send\('([^']+)'/g))
+const mainSends = unique(found(main, /(?:webContents\.send|guest\.postMessage)\('([^']+)'/g))
 const preloadSends = unique(found(preload, /ipcRenderer\.(?:send|invoke)\('([^']+)'/g))
 const preloadReceives = unique(found(preload, /ipcRenderer\.on\('([^']+)'/g))
 

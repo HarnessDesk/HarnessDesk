@@ -33,8 +33,11 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
   const state = new StateStore(join(dir, 'state.json')); await state.load()
   const opened: string[] = []; const changes: unknown[] = []; const calls: {path: string; body: Record<string, string>}[] = []
   const timers: (() => Promise<void>)[] = []
+  /** Every timer the account sets, with when it is due on the test's clock, until it runs or is cleared. */
+  const scheduled: { fn: () => Promise<void>; at: number; ms: number }[] = []
   let now = 1_000_000
   const faults = new Map<string, number | 'offline'>()
+  const faultHeaders = new Map<string, Record<string, string>>()
   let pollDeskId: string | undefined
   let lostDeleteReply: 'offline' | 500 | undefined
   let cloudRevoked = false
@@ -49,7 +52,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     if (url.pathname === waitPath && requestWait) { const waiting = requestWait; requestWait = null; await waiting }
     const fault = faults.get(url.pathname)
     if (fault === 'offline') throw new Error('offline')
-    if (fault) return Response.json({ error: { code: 'fake_failure' } }, { status: fault })
+    if (fault) return Response.json({ error: { code: 'fake_failure' } }, { status: fault, headers: faultHeaders.get(url.pathname) })
     if (url.pathname === '/v1/desk/challenge') return Response.json({ challenge: 'A'.repeat(43), expiresAt: 99999 })
     if (url.pathname === '/v1/desk-link/start') {
       deskId = await idFromPub(fromB64u(body.deskPub!))
@@ -89,9 +92,25 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     if (url.pathname === '/v1/desks/revoke') { assert.equal(body.deskId, deskId); cloudRevoked = true; return Response.json({ ok: true }) }
     throw new Error('unexpected fake route')
   }
-  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now, setTimer: (fn: () => Promise<void>) => { timers.push(fn); return fn }, clearTimer: () => {} })
+  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now,
+    setTimer: (fn: () => Promise<void>, ms: number) => { timers.push(fn); scheduled.push({ fn, at: now + ms, ms }); return fn },
+    clearTimer: (timer: unknown) => { const at = scheduled.findIndex(one => one.fn === timer); if (at >= 0) scheduled.splice(at, 1) } })
+  /** Moves the test's clock on by `ms`, running each timer that falls due on the way, in order, as it comes due. */
+  const advance = async (ms: number) => {
+    const end = now + ms
+    for (;;) {
+      const next = scheduled.filter(one => one.at <= end).sort((a, b) => a.at - b.at)[0]
+      if (!next) break
+      scheduled.splice(scheduled.indexOf(next), 1)
+      const ran = timers.indexOf(next.fn)
+      if (ran >= 0) timers.splice(ran, 1)
+      now = Math.max(now, next.at)
+      await next.fn()
+    }
+    now = end
+  }
   if (options.watchPhones !== false) service.watchPhones(true)
-  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => faults.delete('/v1' + path), loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline') => faults.set('/v1' + path, status), wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
+  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline', headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
 test('browser sign-in shows matching code, proves key, polls, and persists only encrypted secrets', async () => {
@@ -113,21 +132,90 @@ test('browser sign-in shows matching code, proves key, polls, and persists only 
   assert.equal(JSON.stringify(signedIn).includes('fake-desk-session'), false)
   assert.ok(r.changes.length >= 2); r.service.close()
 })
-test('an open desk polls its phone list only while Mobile is on', async () => {
+test('turning Mobile on reads the account once, within a second, and sets nothing to read it again', async () => {
   const r = await rig({ watchPhones: false })
   try {
-    await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    await r.service.signIn(); r.approve(); await r.advance(3000)
     assert.equal((await r.service.status()).status, 'signedIn')
-    assert.equal(r.timers.length, 0, 'with Mobile off, sign-in schedules no account poll')
+    assert.equal(r.scheduled.length, 0, 'with Mobile off, sign-in schedules no account read')
     const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
     assert.equal(reads(), 1)
     r.service.watchPhones(true)
-    assert.equal(r.timers.length, 1, 'turning Mobile on starts the poll')
-    await r.timers.shift()!(); assert.equal(reads(), 2)
-    assert.equal(r.timers.length, 1, 'the poll keeps itself going while Mobile is on')
+    assert.deepEqual(r.scheduled.map(one => one.ms), [1000], 'turning Mobile on reads the account within a second')
+    await r.advance(1000); assert.equal(reads(), 2)
+    assert.equal(r.scheduled.length, 0, 'nothing reads it again on a timer')
+    r.service.watchPhones(false); r.service.watchPhones(true)
+    await r.advance(1000); assert.equal(reads(), 3, 'each time Mobile is turned on, one read')
+    assert.equal(r.scheduled.length, 0)
+  } finally { r.service.close() }
+})
+test('an idle signed-in desk with Mobile on asks the account nothing for an hour after its first read', async () => {
+  const r = await rig()
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    assert.equal((await r.service.status()).status, 'signedIn')
+    const requests = r.calls.length
+    assert.equal(r.calls.filter(c => c.path === '/v1/desk/account').length, 1)
+    // Mobile was already on; the poll it used to start read the account 60 times an hour and woke its database each time.
+    await r.advance(60 * 60_000)
+    assert.equal(r.calls.length, requests, 'no request at all')
+    assert.equal(r.scheduled.length, 0)
+    assert.equal((await r.service.status()).status, 'signedIn')
+  } finally { r.service.close() }
+})
+test('asks for a read made before it starts share it, and an ask made while it runs gets its own', async () => {
+  const r = await rig()
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    assert.equal(reads(), 1)
+    const together = [r.service.refreshPhones(), r.service.refreshPhones(), r.service.refreshPhones()]
+    assert.equal(together[0], together[1]); assert.equal(together[1], together[2])
+    await Promise.all(together)
+    assert.equal(reads(), 2, 'three asks made together, one read')
+    const release = r.holdRequest('/v1/desk/account')
+    const first = r.service.refreshPhones()
+    await until(() => reads() === 3)
+    const second = r.service.refreshPhones()
+    assert.notEqual(first, second)
+    release(); await first; await second
+    assert.equal(reads(), 4, 'a read under way may predate the reason for the next ask')
+    assert.equal(r.scheduled.length, 0)
+  } finally { r.service.close() }
+})
+test('a failed background read tries again after growing waits up to fifteen minutes, and starts over once it succeeds', async () => {
+  const r = await rig({ watchPhones: false })
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    r.fault('/desk/account', 'offline')
+    r.service.watchPhones(true)
+    const waits: number[] = []
+    for (let i = 0; i < 8; i++) {
+      const [next] = r.scheduled
+      assert.ok(next, 'a failed read is tried again while Mobile is on')
+      waits.push(next.ms / 1000)
+      await r.advance(next.ms)
+    }
+    assert.deepEqual(waits, [1, 30, 60, 120, 240, 480, 900, 900])
+    assert.equal(reads(), 9)
+    r.clearFault('/desk/account')
+    await r.advance(r.scheduled[0]!.ms)
+    assert.equal(reads(), 10)
+    assert.equal(r.scheduled.length, 0, 'a read that reaches the account sets no further read')
+    // A read asked for after that fails too: the waits start again from the shortest.
+    r.fault('/desk/account', 'offline')
+    await assert.rejects(r.service.refreshPhones())
+    assert.deepEqual(r.scheduled.map(one => one.ms), [30_000])
+    // A read asked for while a retry waits, which succeeds, leaves nothing waiting.
+    r.clearFault('/desk/account')
+    await r.service.refreshPhones()
+    assert.equal(r.scheduled.length, 0)
+    // With Mobile off, a failed read is not tried again.
     r.service.watchPhones(false)
-    await r.timers.shift()!(); assert.equal(reads(), 3)
-    assert.equal(r.timers.length, 0, 'after Mobile is turned off, the next check is the last')
+    r.fault('/desk/account', 'offline')
+    await assert.rejects(r.service.refreshPhones())
+    assert.equal(r.scheduled.length, 0)
   } finally { r.service.close() }
 })
 test('reading the phones again reads the account at once while signed in, and nothing while signed out', async () => {
@@ -145,9 +233,10 @@ test('reading the phones again reads the account at once while signed in, and no
   } finally { r.service.close() }
 })
 test('a check that fails after Mobile is turned off does not keep retrying', async () => {
-  const r = await rig()
+  const r = await rig({ watchPhones: false })
   try {
     await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    r.service.watchPhones(true)
     assert.equal(r.timers.length, 1)
     r.service.watchPhones(false)
     r.fault('/desk/account', 'offline')
@@ -183,6 +272,25 @@ for (const path of ['/desk/challenge', '/desk-link/start']) test(`sign-in explai
     r.clearFault(path)
     assert.equal((await r.service.signIn()).status, 'pending')
     assert.equal(r.opened.length, 1)
+  } finally { r.service.close() }
+})
+test('turning Reachable from your phone on reads the account within a second, since nothing was listening on the relay', async () => {
+  const r = await rig()
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    assert.equal((await r.service.status()).status, 'signedIn')
+    await r.advance(5000)
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    const before = reads()
+    assert.equal(r.scheduled.length, 0)
+    await r.service.setReachable(true)
+    assert.deepEqual(r.scheduled.map(one => one.ms), [1000])
+    await r.advance(1000); assert.equal(reads(), before + 1)
+    // Saying on again, or turning it off, reads nothing.
+    await r.service.setReachable(true)
+    await r.service.setReachable(false)
+    assert.equal(r.scheduled.length, 0)
+    await r.advance(60_000); assert.equal(reads(), before + 1)
   } finally { r.service.close() }
 })
 test('rename, reachable preference, unlink, and sign out use this desk scope', async () => {
@@ -228,7 +336,7 @@ test('cancel during session creation never restores a canceled account on restar
 })
 test('revocation detected on metadata refresh clears the stored session', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
-  r.refuse(); await r.timers.shift()!()
+  r.refuse(); await assert.rejects(r.service.refreshPhones())
   assert.equal((await r.service.status()).status, 'signedOut'); r.service.close()
 })
 test('saved desk preferences are visible before any sign-in', async () => {
@@ -252,10 +360,13 @@ test('cancel fences a sign-in that has only been queued', async () => {
 })
 test('an encrypted signed-in account survives an offline restart with a retry', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
-  const retries: unknown[] = []
-  const service = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', fetch: async () => { throw new Error('offline') }, setTimer: fn => { retries.push(fn); return fn }, changed: () => {} })
+  const retries: (() => Promise<void>)[] = []; const waits: number[] = []
+  const service = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', fetch: async () => { throw new Error('offline') }, setTimer: (fn, ms) => { retries.push(fn); waits.push(ms); return fn }, changed: () => {} })
   const restored = await service.status()
-  assert.equal(restored.status, 'signedIn'); assert.deepEqual(restored.account, account); assert.equal(retries.length, 1); service.close()
+  assert.equal(restored.status, 'signedIn'); assert.deepEqual(restored.account, account); assert.equal(retries.length, 1)
+  // With Mobile off it still tries until it first reaches the account, waiting longer each time.
+  await retries.shift()!(); await retries.shift()!()
+  assert.deepEqual(waits, [30_000, 60_000, 120_000]); service.close()
 })
 
 test('account pictures reach the renderer as host-validated raster data and survive encrypted cache', async () => {
@@ -266,13 +377,13 @@ test('account pictures reach the renderer as host-validated raster data and surv
   await r.service.signIn(); r.approve(); await r.timers.shift()!()
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl)
   assert.equal((await r.service.status()).account?.pictureDataUrl, pictureDataUrl); assert.equal(reads, 1)
-  await r.timers.shift()!(); assert.equal(reads, 1); r.service.close()
+  await r.service.refreshPhones(); assert.equal(reads, 1); r.service.close()
   const reopened = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', fetch: async () => { throw new Error('offline') }, changed: () => {} })
   assert.equal((await reopened.status()).account?.pictureDataUrl, pictureDataUrl); reopened.close()
 })
 test('background account refresh and rename cannot overwrite each other out of order', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
-  const release = r.holdRequest('/v1/desk/account'); const refreshing = r.timers.shift()!()
+  const release = r.holdRequest('/v1/desk/account'); const refreshing = r.service.refreshPhones()
   await new Promise(resolve => setImmediate(resolve))
   const renaming = r.service.renameDesk('Office Mac'); release(); await refreshing; await renaming
   assert.equal((await r.service.status()).desk.name, 'Office Mac'); r.service.close()
@@ -283,7 +394,7 @@ test('a transient picture failure retries on the next account refresh', async ()
   const r = await rig({ pictureUrl: 'https://images.example.com/jane.png', readPicture: async () => ++reads === 1 ? undefined : pictureDataUrl })
   await r.service.signIn(); r.approve(); await r.timers.shift()!(); await new Promise(resolve => setImmediate(resolve))
   assert.equal(reads, 1); assert.equal((await r.service.status()).account?.pictureDataUrl, undefined)
-  await r.timers.shift()!()
+  await r.service.refreshPhones()
   assert.equal(reads, 2)
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl)
   r.service.close()
@@ -297,7 +408,7 @@ test('expired codes stop polling and require a new explicit sign-in', async () =
 })
 test('desk sessions renew with a fresh signed challenge before expiry', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
-  r.setNow(99_950_000); await r.timers.shift()!()
+  r.setNow(99_950_000); await r.service.refreshPhones()
   assert.equal(r.calls.filter(c => c.path === '/v1/desk/session').length, 2)
   assert.equal((await r.service.status()).status, 'signedIn'); r.service.close()
 })
@@ -309,9 +420,9 @@ test('an account picture is fetched again after its URL is removed and restored'
   const r = await rig({ pictureUrl: url, readPicture: async () => { reads++; return pictureDataUrl } })
   await r.service.signIn(); r.approve(); await r.timers.shift()!()
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl)
-  r.setPictureUrl(undefined); await r.timers.shift()!()
+  r.setPictureUrl(undefined); await r.service.refreshPhones()
   assert.equal((await r.service.status()).account?.pictureDataUrl, undefined)
-  r.setPictureUrl(url); await r.timers.shift()!()
+  r.setPictureUrl(url); await r.service.refreshPhones()
   assert.equal(reads, 2)
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl); r.service.close()
 })
@@ -328,7 +439,7 @@ test('a profile save that removes the picture allows the same URL to be loaded a
   assert.equal(updated.account?.pictureUrl, null)
   assert.equal(updated.account?.pictureDataUrl, undefined)
   // The provider restores the original URL in the next metadata response.
-  await r.timers.shift()!()
+  await r.service.refreshPhones()
   assert.equal(reads, 2)
   await until(async () => (await r.service.status()).account?.pictureDataUrl === pictureDataUrl)
 })
@@ -469,6 +580,52 @@ for (const unavailable of [undefined, { protection: 'file permissions only', enc
     }
   })
 }
+// The desktop's own fallback when the OS keystore cannot be used (a Linux keyring that is locked or missing): file
+// permissions only, and a sentence that names what is missing. Sign in says that sentence, never that the person is
+// not in the desktop app.
+const keyring = 'Signing in needs an unlocked keyring (GNOME Keyring or KWallet). Unlock it, or sign in to the desktop session with one, then open HarnessDesk again.'
+const withoutKeystore = { protection: 'file permissions only', unavailable: keyring, encrypt: (value: string) => Buffer.from(value), decrypt: (value: Buffer) => value.toString() }
+test('a desk whose keystore cannot be used names the keyring when it refuses Sign in', async () => {
+  const r = await rig(); r.service.close()
+  const refused = new HarnessDeskAccount({ state: r.state, cipher: withoutKeystore, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  assert.equal((await refused.status()).status, 'signedOut')
+  assert.equal((await refused.status()).error, undefined, 'nothing is said until Sign in is pressed')
+  await assert.rejects(refused.signIn(), (error: Error) => error.message === keyring)
+  assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), [], 'nothing was written')
+  refused.close()
+  // The sentence for a host with no keystore and no reason stays as it was.
+  const plain = new HarnessDeskAccount({ state: r.state, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  await assert.rejects(plain.signIn(), /Sign in requires secure encrypted storage from the desktop app\./)
+  plain.close()
+})
+test('a saved account on a desk whose keyring is locked is kept, and the reason names the keyring', async () => {
+  const r = await rig(); await r.service.signIn(); r.service.close()
+  const file = (await readdir(r.dir)).find(file => file.endsWith('.sealed'))!
+  const blob = await readFile(join(r.dir, file))
+  const reopened = new HarnessDeskAccount({ state: r.state, cipher: withoutKeystore, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  const status = await reopened.status()
+  assert.equal(status.status, 'signedOut')
+  assert.match(status.error ?? '', /could not be opened, and the saved file was kept\. Signing in needs an unlocked keyring/)
+  await assert.rejects(reopened.signIn(), /unlocked keyring \(GNOME Keyring or KWallet\)/)
+  assert.deepEqual(await readFile(join(r.dir, file)), blob)
+  reopened.close()
+})
+test('a keyring unlocked after start changes what Sign in says without a restart of the service', async () => {
+  const reopen = 'The keyring is unlocked now, but HarnessDesk started without it. Open HarnessDesk again to sign in.'
+  let opened = false
+  const late = { protection: 'file permissions only', get unavailable() { return opened ? reopen : keyring }, encrypt: (value: string) => Buffer.from(value), decrypt: (value: Buffer) => value.toString() }
+  const r = await rig(); await r.service.signIn(); r.service.close()
+  const kept = new HarnessDeskAccount({ state: r.state, cipher: late, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  assert.match((await kept.status()).error ?? '', /Signing in needs an unlocked keyring/)
+  await assert.rejects(kept.signIn(), (error: Error) => error.message.endsWith(keyring))
+  opened = true
+  await assert.rejects(kept.signIn(), (error: Error) => error.message.endsWith(reopen))
+  kept.close()
+  const fresh = await rig(); fresh.service.close()
+  const refused = new HarnessDeskAccount({ state: fresh.state, cipher: late, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  await assert.rejects(refused.signIn(), (error: Error) => error.message === reopen)
+  refused.close()
+})
 test('an unreadable legacy blob is kept and blocks silently minting a replacement identity', async () => {
   const r = await rig(); r.service.close()
   const blob = Buffer.from('opaque synthetic legacy data'); await writeFile(join(r.dir, 'account.sealed'), blob)
@@ -590,6 +747,61 @@ test('the relay gets its own token and a proof only while signed in and reachabl
   await assert.rejects(access.prove(challenge), /signed out/)
   r.service.close()
 })
+/** What an account that cannot answer now sends: a paused database's 503 with Retry-After, a limit, an outage, no network. */
+const unreachable = [[503, { 'retry-after': '30' }], [429, { 'retry-after': '60' }], [500, undefined], ['offline', undefined]] as const
+test('a renewal the account cannot answer now leaves the desk signed in, and the next one goes through', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  await r.service.relayAccess()
+  const heard = r.changes.length
+  for (const [status, headers] of unreachable) {
+    r.fault('/desk/session', status, headers)
+    await assert.rejects(r.service.relayAccess(true), `a ${status} renewal for the relay fails, and the relay link tries again later`)
+    assert.equal((await r.service.status()).status, 'signedIn', `a ${status} is not a refusal`)
+  }
+  assert.equal(r.changes.length, heard, 'nothing was said to the phone link, so the relay is not stopped')
+  r.clearFault('/desk/session')
+  assert.equal((await r.service.relayAccess(true)).token, 'fake-relay-session')
+  r.service.close()
+})
+test('a push that renews the session through a paused database is not sent, and the desk stays signed in', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  r.setNow(200_000_000)
+  const push = { deviceId, kid: 1, nonce: 'n'.repeat(16), ciphertext: 'c'.repeat(64), priority: 'high' as const, collapse: 'abc_-1' }
+  for (const [status, headers] of unreachable) {
+    r.fault('/desk/session', status, headers)
+    await assert.rejects(r.service.sendPush(push))
+    assert.equal((await r.service.status()).status, 'signedIn', `a ${status} is not a refusal`)
+  }
+  assert.equal(r.calls.some(c => c.path === '/v1/push/send'), false)
+  r.clearFault('/desk/session')
+  assert.equal(await r.service.sendPush(push), 'sent')
+  r.service.close()
+})
+test('a desk signed out elsewhere is signed out here when the relay renews its session', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  await r.service.relayAccess()
+  r.fault('/desk/session', 401)
+  await assert.rejects(r.service.relayAccess(true))
+  const status = await r.service.status()
+  assert.equal(status.status, 'signedOut')
+  assert.match(status.error ?? '', /signed out/)
+  assert.equal(r.changes.at(-1), status, 'the phone link hears it, and stops the relay')
+  await assert.rejects(r.service.relayAccess(), /Sign in/)
+  r.service.close()
+})
+test('a push that has to renew the session follows a refusal the same way, and sends nothing', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  r.setNow(200_000_000)
+  r.fault('/desk/session', 401)
+  await assert.rejects(r.service.sendPush({ deviceId, kid: 1, nonce: 'n'.repeat(16), ciphertext: 'c'.repeat(64), priority: 'high', collapse: 'abc_-1' }))
+  assert.equal((await r.service.status()).status, 'signedOut')
+  assert.equal(r.calls.some(c => c.path === '/v1/push/send'), false)
+  r.service.close()
+})
 test('a cloud that names no relay token leaves the relay off rather than sending it the account token', async () => {
   const r = await rig({ relayToken: null }); await r.service.setReachable(true)
   await r.service.signIn(); r.approve(); await r.timers.shift()!()
@@ -648,7 +860,7 @@ test('nickname refuses signed-out edits and preserves previous identity on failu
 })
 test('older queued metadata refresh cannot overwrite a nickname save', async () => {
   const r = await rig({ approved: true }); await r.service.signIn(); await r.timers.shift()!()
-  const release = r.holdRequest('/v1/desk/account'); const refresh = r.timers.shift()!()
+  const release = r.holdRequest('/v1/desk/account'); const refresh = r.service.refreshPhones()
   await until(() => r.calls.filter(call => call.path === '/v1/desk/account').length === 2)
   const saving = r.service.updateProfile('Current Jane'); release(); await refresh; await saving
   assert.equal((await r.service.status()).account?.nickname, 'Current Jane')
@@ -674,9 +886,9 @@ test('the desktop system name supplies the initial desk label and saved rename w
   next.close(); r.service.close()
 })
 
-test('the existing metadata timer observes another client nickname without a new polling mechanism', async () => {
+test('the next read of the account observes another client nickname without a polling mechanism', async () => {
   const r = await rig({ approved: true }); await r.service.signIn(); await r.timers.shift()!()
-  r.setRemoteNickname('Mobile Jane'); await r.timers.shift()!()
+  r.setRemoteNickname('Mobile Jane'); await r.service.refreshPhones()
   assert.equal((await r.service.status()).account?.nickname, 'Mobile Jane')
   r.service.close()
 })

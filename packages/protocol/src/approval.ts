@@ -166,6 +166,12 @@ export interface UserInputApproval extends ApprovalBase {
 export const TYPED_ANSWER_MAX = 10_000
 
 /**
+ * The person's reason for a refusal, as the agent receives it. No runtime takes words with a deny, so the reason
+ * follows as the person's next message, from the desk's card and the phone's alike (#2702).
+ */
+export const declinedWithReason = (reason: string): string => `I declined that: ${reason.trim()}`
+
+/**
  * The most typed answers one decision carries, and so the most questions
  * taking one that a single card may ask. An adapter bounds what it asks to
  * this, so a card shown as answerable is never refused when it is sent.

@@ -1385,7 +1385,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     id: phoneText(120), session: phoneText(300),
     answers: arrayOf(phoneShape({ choices: arrayOf(phoneText(4)), text: optional(phoneText(10_000)) })),
   }),
-  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)) }),
+  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)), reason: optional(phoneText(TYPED_ANSWER_MAX)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {
     if (value === undefined) return undefined
@@ -2104,6 +2104,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/inspect': shape({ specifier: isString }),
   'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
   'plugin/uninstall': shape({ pluginId: isString }),
+  'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/proposedApi/read': isObject,
   'plugin/proposedApi/set': shape({ allowed: isBoolean }),
   'capability/list': shape({

@@ -67,7 +67,7 @@ import { AndroidService } from './android.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
-import { notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
+import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
 import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import {
   CommandsService,
@@ -119,6 +119,8 @@ export interface PluginManifest {
   /** Anything not declared is denied. */
   readonly permissions?: Partial<PluginPermissions>
   readonly configSchema?: JsonSchema
+  /** The screen it declares, under the `app` grant (`app.ts`). */
+  readonly app?: PluginAppManifest
   /**
    * The steps the plugin can take that wait for a person's say
    * (`plugin-actions.ts`). Read with `readPluginActions` wherever the host
@@ -127,6 +129,14 @@ export interface PluginManifest {
   readonly actions?: readonly PluginActionDeclaration[]
   /** Proposed APIs the plugin uses, by name; see `proposals.ts`. */
   readonly proposedApi?: readonly string[]
+}
+
+/** A plugin's own screen: paths inside its folder, checked by `parseManifest`. */
+export interface PluginAppManifest {
+  /** The page, an `.html` file; its folder is everything the page's origin serves. */
+  readonly entry: string
+  /** An SVG or PNG the desk draws on the sidebar row in its own ink. */
+  readonly icon?: string
 }
 
 /** A Cordis plugin plus the manifest that governs what it may do. */
@@ -194,6 +204,7 @@ export const mergePermissions = (
   team: requested?.team ?? false,
   forge: requested?.forge ?? false,
   secrets: requested?.secrets ?? [],
+  app: requested?.app ?? false,
 })
 
 export class ExtensionKernel implements CapabilityRegistry {
@@ -406,7 +417,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   async #start(entry: Loaded): Promise<void> {
     // A plugin that names proposed APIs this host may not run is refused
     // before anything of it runs, and listed as failed with the reason.
-    entry.refused = this.#proposalRefusal(entry.definition.manifest)
+    entry.refused = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin)
     if (entry.refused) {
       this.#logger.warn?.('plugin not started', { plugin: entry.identity.id, error: entry.refused })
       return
@@ -496,7 +507,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     for (const entry of [...this.#plugins.values()]) {
       if (this.#plugins.get(entry.identity.id) !== entry) continue
       if (!entry.enabled || !entry.definition.manifest.proposedApi?.length) continue
-      const allowed = this.#proposalRefusal(entry.definition.manifest) === null
+      const allowed = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin) === null
       if (allowed === !entry.refused) continue
       await this.#stop(entry)
       // Turned off or removed while it stopped: left as that left it.
@@ -507,7 +518,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   /** Why a plugin may not run for the proposed APIs it names, or null. */
-  #proposalRefusal(manifest: PluginManifest): string | null {
+  #proposalRefusal(manifest: PluginManifest, plugin: unknown): string | null {
+    // A proposed API is on `ctx` from the start, not a service Cordis can
+    // wait for: one listed in `inject` would leave the plugin pending for good.
+    const injected = normaliseInject(plugin).filter((name) => proposal(name) !== undefined)
+    if (injected.length) return injectedProposalSentence(manifest.name, injected)
     const named = manifest.proposedApi ?? []
     if (named.length === 0) return null
     // Checked here too: a built-in's manifest is never parsed from a file.

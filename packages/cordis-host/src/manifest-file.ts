@@ -37,6 +37,12 @@ export interface PluginManifestFile {
    */
   readonly proposedApi?: readonly string[]
   /**
+   * The plugin's own screen, under `permissions.app`: the page, an `.html`
+   * file inside the plugin's folder, and an `.svg` or `.png` for its sidebar
+   * row. Its process answers the page through the proposed `ctx.app`.
+   */
+  readonly app?: { readonly entry: string; readonly icon?: string }
+  /**
    * The steps the plugin takes that wait for a person's say, each with the
    * sentence the person reads (`plugin-actions.ts` in the protocol). A list
    * the host cannot read in full gives the plugin none.
@@ -59,4 +65,6 @@ export interface PluginManifestPermissions {
   readonly team?: boolean
   readonly forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
   readonly secrets?: readonly string[]
+  /** Show its own screen: the grant `app` needs, agreed to at install. */
+  readonly app?: boolean
 }

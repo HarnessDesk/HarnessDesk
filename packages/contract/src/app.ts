@@ -13,13 +13,21 @@ export type FirstPhoneMessage = z.infer<typeof FirstPhoneMessage>
 
 const Position = { epoch: z.string().min(1).max(64), seq: z.number().int().nonnegative() }
 
+/**
+ * What the desk runs on, so a phone can call it a Mac or a PC. Left out on any other platform and by an older desk, and
+ * then the phone says "computer".
+ */
+export const DeskPlatform = z.enum(['mac', 'windows', 'linux'])
+export type DeskPlatform = z.infer<typeof DeskPlatform>
+
 /** `pushKey` and `kid` repeat the ones `enroll.ok` gave, so a phone that did not keep them has them again. Optional: an older desk leaves them out. */
-export const AuthOk = z.object({ t: z.literal('auth.ok'), pushKey: Secret32.optional(), kid: z.number().int().min(1).optional(), ...Position })
+export const AuthOk = z.object({ t: z.literal('auth.ok'), pushKey: Secret32.optional(), kid: z.number().int().min(1).optional(), platform: DeskPlatform.optional(), ...Position })
 export const EnrollOk = z.object({
   t: z.literal('enroll.ok'),
   deviceId: DeviceId,
   pushKey: Secret32,
   kid: z.number().int().min(1),
+  platform: DeskPlatform.optional(),
   ...Position,
 })
 /**

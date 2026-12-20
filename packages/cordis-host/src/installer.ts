@@ -13,10 +13,12 @@ import { pathWithin } from './permissions.js'
 import {
   MANIFEST_FILENAME,
   ManifestError,
+  declaredScreen,
   isPluginId,
   parseManifest,
   type PluginPackage,
 } from './manifest.js'
+import type { PluginAppManifest } from './kernel.js'
 import { manifestDigest } from './plugin-consent.js'
 
 /**
@@ -432,6 +434,22 @@ export const readInstalledManifest = async (directory: string): Promise<Installe
   // the permissions are parsed from, so nothing can change in between.
   const bytes = await readManifestBytes(directory)
   return { package: parseManifestBytes(bytes, directory, await recordedSource(directory)), bytes }
+}
+
+/**
+ * The name and screen an installed plugin's manifest declares, when the
+ * manifest as a whole is refused; null when it declares none, or cannot be
+ * read at all. See `declaredScreen`.
+ */
+export const readDeclaredScreen = async (
+  directory: string,
+  id: string,
+): Promise<{ readonly name: string; readonly app: PluginAppManifest } | null> => {
+  try {
+    return declaredScreen(JSON.parse((await readManifestBytes(directory)).toString('utf8')), id, join(directory, MANIFEST_FILENAME))
+  } catch {
+    return null
+  }
 }
 
 /** An installed plugin's manifest, parsed, with the exact bytes it was parsed from. */

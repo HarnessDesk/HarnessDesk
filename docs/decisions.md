@@ -9244,6 +9244,82 @@ compatibility with versions that did not exist when it was written. A
 manifest without the field loads as before, because every plugin installed
 today predates it.
 
+## A bridge's own copy of its CLI is named, not only defaulted to — 2026-12-19
+
+The Claude bridge runs the Claude Code its Agent SDK ships whenever no
+installed copy qualifies, so a desk without the CLI listed Claude as
+available. The agent's sign-in, sign-out and status, though, ran the bare
+name `claude`, which nothing on such a computer answers (#2700). The
+install service now names the carried copy as the CLI the bridge drives
+when nothing installed qualifies. It finds that copy from the bridge's
+entry, the way the SDK itself finds it: the SDK package, then its
+per-platform sibling. The adapter already runs the agent's account
+commands with the copy it drives, so they reach the same program the
+sessions use, and Settings lists it as the fallback in use, "bundled with
+HarnessDesk". An installed copy that qualifies still wins, as before.
+
+**Rejected:** reading `CLAUDE_CODE_EXECUTABLE` in the executable lookup.
+It helps only someone who already knows the variable and the path inside
+the app. A copy installed beside the app on the desk's PATH works too, but
+it asks for a second install of something the app already ships.
+
+## A Windows command is shown as typed, and PowerShell's reads are reads — 2026-12-19
+
+Codex reports each command as one string, its words joined with POSIX shell
+quoting, on Windows too. There every quoted backslash is doubled, so a phone
+test on a Windows desk saw `"C:\\Windows\\…\\powershell.exe" -Command Get-Date`
+on every card (#2699). The Codex adapter reads such a string back into its
+words and joins them the way Windows quotes them, but only when the command
+runs in a Windows folder, and only when the string is nothing but quoted
+words. A pipe, a variable or a bare backslash means Codex did not write it
+that way, and it is shown as sent. Doing this once in the adapter puts the
+same text on the desk's card, in its history and on the phone.
+
+The phone's harmless reading reads a `powershell`/`pwsh -Command` wrapper
+apart from shell words. Its script must be one cmdlet from a short list of
+PowerShell's own reads, with only listed parameters by their whole names,
+and paths that stay inside the project by Windows' rules (`path.win32`,
+whatever system reads it). No provider (`Env:`, `HKLM:`), share, other drive,
+`..` or credential file is accepted, and nothing that pipes, substitutes or
+calls passes. Anything else PowerShell is handed keeps the warning mark, as
+a shell's script would. The program must be PowerShell's plain name or the
+folder Windows keeps it in, the same rule a shell gets.
+
+Workspace write on Windows says when the agent's own sandbox is not ready
+(`windowsSandbox/readiness`). Without it the agent asks before each edit,
+which is what the test saw. The label stays, because the choice is still
+the one made. The description changes, because what the choice does on this
+computer is the fact that varies.
+
+**Rejected:** answering PowerShell reads on the desk without asking. The
+agent owns its approvals, and a read the desk waved through would be a rule
+the agent never saw. Setting up the sandbox from the desk is left for later:
+it can raise an administrator prompt, and that deserves its own flow.
+
+## A deny's reason follows as the person's next message, from the phone too — 2026-12-19
+
+A refusal on its own tells the agent only that a step was refused. The desk's
+card already let a deny carry a reason; the phone could only refuse, so a
+person who wanted the agent to do something else had to send a second
+message (#2702). The phone now sends `reason` with a deny in
+`workspace/approval/decide`, and a desk that takes one says so with
+`capabilities.denyWithReason`.
+
+No runtime the desk drives takes words with a deny: the Codex app-server's
+v2 approval answer is a bare `decline`, and an ACP permission answer carries
+only the chosen option. So the reason is not squeezed into the decision. The host answers the request first and then queues the
+reason as the person's next message, `I declined that: <reason>`
+(`declinedWithReason`), the same text the desk's card sends, through the same
+queue a phone reply uses. It lands in the transcript, where both the desk and
+the phone show it right under the denied step and where it survives a restart.
+
+The refusal comes first and stands on its own. If the reason cannot be sent
+(earlier replies are paused, say) or the request left before the answer
+arrived, the answer says `unsentReason` and the phone keeps the words for the
+person to send, rather than losing them or reporting the whole answer as
+failed. A Team seat's request takes no reason from a phone, because a seat
+takes its messages from its Team; a reason with an allow is refused.
+
 ## The plugin API is read from the sources, and new services start as proposals — 2026-12-19
 
 A version is only a promise if something checks it. `PLUGIN_API_VERSION`
@@ -9295,7 +9371,120 @@ Rule: a change to what a plugin can reach runs `pnpm plugin-api` and takes
 the step it names; a new service starts as a proposal unless its shape is
 already settled.
 
----
+## A plugin may draw its own screen, sealed — 2026-12-19
+
+Plugin panels are data, drawn by the desk's own components, so no plugin
+code runs where the desk's interface does. That holds for nearly everything a
+plugin shows, and it stays the rule. It does not hold for work whose
+interface is the work itself, such as a video timeline, a canvas or a form
+that changes as you type: nine blocks cannot draw those, and a plugin that
+needed one had nowhere to put it. So a plugin may declare a screen of its own
+(`app` in its manifest, under the `app` grant the person agrees to at
+install), and for that declared tier its own code draws.
+
+What makes that acceptable is where the code runs. The page never runs in
+the desk's renderer. It runs in a web view of its own, on an origin of its
+own, in a session that keeps nothing on disk, with no Node, context
+isolation, the Chromium sandbox and a content policy that admits only its
+own origin; its session refuses every other request. Its one way out is a
+message port the desk hands it. JSON crosses that port, each message naming
+a method of its own plugin process, and the desk forwards it to that process
+and no other. The bridge adds no authority: the plugin answers with the
+grants it already has, checked at the point of use. A page can therefore
+make its plugin do only what the plugin could do without a page. A plugin
+with no `app` gets no web view at all.
+
+The port is read in a process of its own for each plugin, not in the desk's
+main process. A message is copied into whichever process holds the port
+before any check of its size can run, so the process that reads a page's
+port is the one that pays for what the page sends; that cost belongs to a
+process that does nothing else, and the desk reads only what passed the
+port's rules there.
+
+The desk keeps its own chrome around the page, and that is part of the
+decision. The top bar, the sidebar row's state, the states shown in the
+page's place (refused, stopped, starting, not answering, offline) and every
+question the desk puts to the person are drawn by the desk, outside the page,
+so the person can trust them: a page cannot set its own badge or colour, and
+cannot draw or imitate an ask. The desk lends its look instead, as its tokens
+and a small kit of controls versioned with the plugin API, with no dialogs or
+overlays in it.
+
+The page and its grant are manifest fields under the plugin API version
+(1.2). The plugin's side, `ctx.app`, starts as a proposed API: how a handler
+is told to stop and what a page may send are the parts most likely to change
+once plugins use them, and a proposal can change without a major step. A
+plugin that names it runs in a released build only while Allow proposed APIs
+is on. A screen whose plugin does not name it is not shown at all: a page
+that nothing can answer is not a screen.
+
+An app page exists only in the desktop app. The same interface in a plain
+browser has no sandbox to give a page and says so, and the phone shows no
+app pages. Rule: a plugin's own code draws only in its sealed page, under a
+grant the person agreed to; everything outside the page is the desk's.
+
+## The desk reads its account when something happened — 2026-12-19
+
+While Mobile was on, the desk read `GET /v1/desk/account` once a minute, so a
+phone unlinked from another device would leave this desk's list. Each read is
+a query on the account service's database, which sleeps when nothing asks it
+anything and is billed for the time it is awake. A read every minute meant it
+never slept: with one person testing on one desk, these reads alone kept it
+awake all month, for a list that changes a few times a year. Nothing on the
+desk reads the account on a timer now.
+
+The desk reads it when Mobile or Reachable from your phone is turned on, and
+then when something says the list may have moved. The relay lets a connected phone go with the revoked
+code, or names a phone whose link was revoked (`revoked`, sent whether or not
+that phone is connected), which is how an unlink from another device reaches
+it; one revocation told both ways is one read, and a phone the list no longer
+names, such as one this desk unlinked itself, reads nothing. The relay refuses
+the desk itself; if the account ended this desk, the read finds that and signs
+it out here. The relay comes back after a drop, such as the computer sleeping,
+or first connects more than a minute after it was turned on, and whatever the
+account did meanwhile left no other trace. Those reads are at least ten
+minutes apart however often the socket returns: a return sooner than that is
+read when the ten minutes end, one read for every return inside them, and none
+if something else read the account first. A first connect within a minute of
+the relay being turned on reads nothing, since turning it on followed a read
+(Mobile on, a sign-in, Reachable turned on). The service
+refuses a push because the phone is not linked to this desk. A paired phone
+the last read did not name asks about alerts or signs in through the relay, as
+before. Reasons that arrive before a read starts share it, and one that
+arrives while a read is under way gets the next, so a burst of them, such as
+every phone let go at once, costs one or two reads rather than one each. Reads
+for what the relay or the service said (a phone revoked, this desk refused, a
+push refused) are at least a minute apart however often it is said, and one
+asked for sooner happens when the minute ends, so a relay that keeps saying it
+cannot keep the database awake and the last thing said is still read. A
+failed read is tried again after 30 seconds, then twice as long each time up
+to 15 minutes, and the waits start over once a read succeeds. The desk session
+is still renewed only when something uses it. A renewal for the relay, an
+invite or a push that the account refuses is treated as a refused read: the
+desk was signed out elsewhere, and it is signed out here. Without the poll,
+that refusal may be the first the desk hears of it, such as when the desk was
+ended while its relay was down.
+
+What this gives up: a phone unlinked elsewhere while this desk is not on the
+relay stays on this desk's list until the next of those reasons or a restart
+when Reachable is off, and for up to ten minutes when the desk dropped off and
+came back soon after the last read for a return. Until the relay sends
+`revoked`, so does a phone unlinked while it is not connected. The list only decides whom a push is
+addressed to and what a phone's row in Settings › Mobile says. The service
+refuses the push and the relay refuses the phone on their own records, so a
+stale entry authorizes nothing.
+
+Rejected: a slower poll. Any interval shorter than the time the database takes
+to fall asleep keeps it awake as the one-minute poll did, and a longer one
+still wakes it many times a day on every desk to learn, almost always, that
+nothing changed. Also rejected: a channel from the service to the desk that
+announces account changes. The relay socket already carries the one change
+that matters, a revoked phone, and a second long-lived connection per desk
+would cost the service more than the reads it saves, with a new protocol to
+secure.
+
+A timer on the desk never reads the account service; every read has a reason a
+reviewer can name.
 
 ## A plugin's step waits for the person, and the host keeps the answer — 2026-12-19
 

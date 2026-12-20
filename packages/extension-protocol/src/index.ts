@@ -100,7 +100,14 @@ import type {
 //    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
 //    `browser/handoff` to the same say itself, so any of them may wait on
 //    the person.
-// 21 adds `consent` to `tool/invoke` — the parent's decision on a step that
+// 21 adds a plugin's own screen: `app/call` — `{ call, method, params }`,
+//    the page's call, answered by the bound plugin's `ctx.app` handler;
+//    `app/cancel` — `{ call }`, which aborts that handler once the page has
+//    stopped waiting — and, from the child, `app/post` — `{ name, data }`,
+//    an event for the plugin's open pages, answered `{ delivered }`. They
+//    carry JSON only and are refused to a process whose plugin was not
+//    granted `app`.
+// 22 adds `consent` to `tool/invoke` — the parent's decision on a step that
 //    waits for a person, which the child's kernel needs before it runs the
 //    tool — and `consent/request` — `{ lease, action, details?, deadline? }` —
 //    and `consent/use` — `{ lease, token, action, details? }`, which spends
@@ -108,7 +115,7 @@ import type {
 //    `ctx.consent`. The parent decides and keeps the tokens; the child only
 //    carries them. Both are refused for a plugin whose manifest does not name
 //    the `consent` proposal.
-export const EXTENSION_PROTOCOL_VERSION = 21
+export const EXTENSION_PROTOCOL_VERSION = 22
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -281,6 +288,14 @@ export interface PluginHostMethods {
     params: { readonly computerInvocations?: Readonly<Record<string, string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly forgeLease?: string; readonly id: string; readonly query: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly ContextSuggestion[] | null
   }
+  /**
+   * A call from the plugin's own page, answered by its `ctx.app` handler
+   * (`cordis-host/app.ts`). `call` is the host's name for it, so `app/cancel`
+   * can abort the handler once the page has stopped waiting.
+   */
+  'app/call': { params: { readonly capabilityLease?: string; readonly call?: string; readonly method: string; readonly params: unknown }; result: unknown }
+  /** Aborts an `app/call`'s handler, by the host's name for it; the process runs on. */
+  'app/cancel': { params: { readonly call: string }; result: null }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
     params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }
@@ -431,6 +446,8 @@ export interface ChildToHostMethods {
     result: null
   }
   'editor/close': { params: { readonly path: string }; result: null }
+  /** An event for the plugin's open pages; `delivered` is how many it reached. */
+  'app/post': { params: { readonly name: string; readonly data: unknown }; result: { readonly delivered: number } }
   /**
    * Everything the person has done since *this plugin* last drained — per
    * caller, unlike `browser/events`, so two plugins watching the editor do

@@ -276,6 +276,12 @@ export class PermissionGate {
     this.assertWorkspaceWrite(path)
   }
 
+  assertApp(): void {
+    if (this.permissions.app !== true) {
+      throw new PermissionDenied('app', 'this plugin was not granted a screen of its own')
+    }
+  }
+
   assertTeam(): void {
     if (!this.permissions.team) {
       throw new PermissionDenied('team', 'this plugin cannot reach the team board or message other conversations')

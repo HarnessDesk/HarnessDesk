@@ -200,6 +200,72 @@ describe('the relay link', () => {
     assert.equal((await phone.closedWith()).code, CloseCode.REVOKED)
   })
 
+  test('a phone the account unlinks elsewhere is said once; one this desk removes itself is not', async () => {
+    const revoked: string[] = []
+    startLink({ onPhoneRevoked: dev => { revoked.push(dev) } })
+    await until(() => link!.state === 'connected', 'connected')
+    const removedHere = await pairThroughRelay()
+    await service.revoke(removedHere.id)
+    assert.equal((await removedHere.closedWith()).code, CloseCode.REVOKED)
+    await until(() => link!.phones === 0, 'the removed phone to leave')
+    await new Promise(r => setTimeout(r, 50))
+    assert.deepEqual(revoked, [], 'a phone the desk let go itself is already known here')
+    const unlinked = await pairThroughRelay()
+    relay.revoke(unlinked.id)
+    assert.equal((await unlinked.closedWith()).code, CloseCode.REVOKED)
+    await until(() => revoked.length > 0, 'the revoked phone to be said')
+    await new Promise(r => setTimeout(r, 50))
+    assert.deepEqual(revoked, [unlinked.id])
+    assert.equal(link!.state, 'connected', 'one phone unlinked leaves the desk on the relay')
+  })
+
+  test('the relay naming a revoked phone that is not connected is said, and the desk stays on the relay', async () => {
+    const revoked: string[] = []
+    startLink({ onPhoneRevoked: dev => { revoked.push(dev) } })
+    await until(() => link!.state === 'connected', 'connected')
+    const away = await PhoneSim.create()
+    relay.notifyRevoked(away.id)
+    await until(() => revoked.length > 0, 'the revoked phone to be said')
+    assert.deepEqual(revoked, [away.id])
+    assert.equal(link!.state, 'connected')
+    assert.equal(link!.phones, 0)
+  })
+
+  test('one revocation told both ways, in either order, is said once; another phone, or the same one later, is said again', async () => {
+    let clock = 1_000_000
+    const revoked: string[] = []
+    startLink({ onPhoneRevoked: dev => { revoked.push(dev) }, now: () => clock })
+    await until(() => link!.state === 'connected', 'connected')
+    const first = await pairThroughRelay()
+    relay.revoke(first.id)
+    relay.notifyRevoked(first.id)
+    await until(() => revoked.length > 0, 'the first revocation')
+    await new Promise(r => setTimeout(r, 100))
+    assert.deepEqual(revoked, [first.id], 'the phone let go and then named counts once')
+    clock += 1_000
+    const second = await pairThroughRelay()
+    relay.notifyRevoked(second.id)
+    relay.revoke(second.id)
+    await until(() => revoked.length > 1, 'the second revocation')
+    await new Promise(r => setTimeout(r, 100))
+    assert.deepEqual(revoked, [first.id, second.id], 'named and then let go counts once too')
+    clock += 60_000
+    relay.notifyRevoked(first.id)
+    await until(() => revoked.length > 2, 'a later revocation of the first phone')
+    assert.deepEqual(revoked, [first.id, second.id, first.id])
+  })
+
+  test('a control message this desk does not know is logged and ignored', async () => {
+    const revoked: string[] = []
+    const logged: string[] = []
+    startLink({ onPhoneRevoked: dev => { revoked.push(dev) }, log: message => logged.push(message) })
+    await until(() => link!.state === 'connected', 'connected')
+    relay.desk!.send(JSON.stringify({ t: 'renamed', dev: (await PhoneSim.create()).id }))
+    await until(() => logged.includes('relay sent a message this desk does not know'), 'the unknown message')
+    assert.deepEqual(revoked, [])
+    assert.equal(link!.state, 'connected')
+  })
+
   test('another copy of this desk taking the room stops this one, and it does not fight back', async () => {
     startLink()
     await until(() => link!.state === 'connected', 'connected')
@@ -353,6 +419,17 @@ describe('the relay link', () => {
     startLink({ credentials: credentials(() => 'bad\ntoken'), maxBackoffMs: 20 })
     await until(() => link!.state === 'unreachable', 'unreachable')
     assert.ok(asked.length > 3, `tried ${asked.length} times`)
+  })
+
+  test('credentials the account cannot give now are asked for again, and the link connects once it can', async () => {
+    // The account answering 503 while its database sleeps, or no network: the desk is still signed in and backs off.
+    let fails = 3
+    const give = credentials()
+    startLink({ credentials: async fresh => { if (fails-- > 0) throw new Error('account unreachable'); return give(fresh) }, maxBackoffMs: 20 })
+    await until(() => link!.state === 'connected', 'connected after the account answered')
+    assert.equal(fails, -1, 'asked three times before it could, then once more')
+    assert.equal(states.includes('refused'), false)
+    assert.equal(states.includes('off'), false)
   })
 
   test('an account that names no relay leaves the link off instead of asking again and again', async () => {
