@@ -15,6 +15,7 @@ import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBod
 import { PhoneDone, type PhoneDoneSession } from '../src/phone-done.js'
 import { sourceDigest } from '../src/flow-execution.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
+import { until } from './fixtures/harness.js'
 
 const device = (name: string, extra: Partial<Device> = {}): Device => ({
   id: b64u(randomBytes(16)), pub: b64u(randomBytes(32)), name, tiers: ['read', 'run', 'answer'], pushKey: b64u(generatePushKey()), kid: 1,
@@ -544,13 +545,14 @@ test('the phone link pushes through the account when the Inbox changes', async t
   let broadcast: (notification: WireNotification) => void = () => {}
   const host = {
     call: async (method: string) => {
-      if (method === 'lead/inbox/read') return inbox
+      if (method === 'lead/inbox/read') { inboxReads++; return inbox }
       if (method === 'lead/thread/read') return { settings: { name: 'dex' } }
       return {}
     },
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
     attachPhoneLink: (_control: PhoneLinkControl) => {},
   }
+  let inboxReads = 0
   const done = new PhoneDone({
     enabled: () => true,
     runs: () => flow.executions.phoneDoneRuns(), take: (id, at) => flow.executions.takePhoneDone(id, at),
@@ -559,11 +561,16 @@ test('the phone link pushes through the account when the Inbox changes', async t
   })
   const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account, done, pushDelayMs: 5 })
   try {
+    // What must happen is waited for, not timed: on a loaded runner a fixed pause was sometimes too short. A fixed pause
+    // stays only where the test checks that nothing more was sent.
     const settle = () => new Promise(resolve => setTimeout(resolve, 60))
     broadcast({ method: 'lead/changed', params: {} } as never)
+    // The first read is the baseline: the ask below is new only against it.
+    await until(() => inboxReads >= 1, 5_000, 'the first Inbox read')
     await settle()
     inbox = inboxOf(waiting('ask:m9', 'ask', 'Merge it now?'))
     broadcast({ method: 'lead/changed', params: {} } as never)
+    await until(() => pushes.length >= 1, 5_000, 'the push for the new ask')
     await settle()
     assert.equal(pushes.length, 1)
     assert.equal(pushes[0]!.deviceId, linked.id)
@@ -576,6 +583,7 @@ test('the phone link pushes through the account when the Inbox changes', async t
     assert.equal(pushes.length, 1)
     session = quiet()
     broadcast({ method: 'event', params: { runtime: runtimeId(seat.runtime), event: { type: 'session/tasks', sessionId: sessionId(seat.sessionId), tasks: [] } } })
+    await until(() => pushes.length >= 2, 5_000, 'the push for the finished run')
     await settle()
     assert.equal(pushes.length, 2)
     assert.deepEqual(await open(linked, pushes[1]!), { v: 1, kind: 'done', title: 'Finish the change', body: 'The run finished and is ready to wrap.', deep: `team:${run.goal}` })

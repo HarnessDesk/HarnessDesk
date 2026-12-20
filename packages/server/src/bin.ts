@@ -85,6 +85,8 @@ const main = async (): Promise<number> => {
       phoneLink: { port: Number(values['phone-port'] ?? process.env['HARNESSDESK_PHONE_PORT'] ?? 0),
         includeLoopback: values['phone-loopback'] === true || process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1' },
       syntheticScreen: !managed && process.env['HD_SCREEN_SYNTHETIC'] === '1',
+      // The installed host service is a release; a run from a checkout is not.
+      packaged: managed,
       // A host run out of a checkout signs in to staging; one installed from the archive, to production.
       accountCloudUrl: accountCloudUrl({ source: runsFromCheckout(here), env: process.env }),
     })
