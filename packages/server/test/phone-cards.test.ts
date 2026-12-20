@@ -120,6 +120,8 @@ test('a phone panel of a plugin with the grant is listed, and read as the phone 
   assert.deepEqual(card.blocks.map(block => block.type), ['keyValue', 'chart', 'table', 'media', 'actions'])
   const table = card.blocks[2] as Extract<typeof card.blocks[number], { type: 'table' }>
   assert.deepEqual(table.columns.map(column => column.label), ['Entrant', 'Profit', 'Trades'])
+  assert.deepEqual(table.columns.map(column => column.key), ['c0', 'c1', 'c2'], 'the desk keys the columns')
+  assert.deepEqual(table.rows, [{ c0: 'Jane Doe', c1: '+6.1%', c2: '41' }])
   assert.equal(table.moreColumns, 1)
   assert.equal(JSON.stringify(table.rows).includes('hidden'), false, 'a column past the third is not sent')
   const actions = card.blocks[4] as Extract<typeof card.blocks[number], { type: 'actions' }>
@@ -187,6 +189,18 @@ test('a field the phone does not know is never sent, and words are scrubbed as t
   const sent = JSON.stringify(card)
   for (const leak of ['script', 'alert', 'onClick', 'style', '/home/dev', 'dev@example.com', 'sk-1234']) assert.equal(sent.includes(leak), false, leak)
   assert.deepEqual(card.blocks[1], { type: 'list', items: [{ label: 'Open the books', done: true }, { label: 'Settle trades', done: false }, { label: 'A note' }] }, 'an open task stays one')
+})
+
+test('column keys the scrub would make alike stay apart: each cell stays under its own column', async () => {
+  const f = fake([plugin('acme-arena', owner => [panel(owner, 'Arena today', { blocks: [
+    { type: 'table', columns: [{ key: 'first@example.com', label: 'Revenue' }, { key: 'second@example.com', label: 'Cost' }, { key: '__proto__', label: 'Odd' }],
+      rows: [{ 'first@example.com': '100', 'second@example.com': '20' }, { 'second@example.com': '7' }] },
+  ] })], { name: 'Arena' })])
+  const card = await f.cards.read({ plugin: 'acme-arena', card: 'arena-today' })
+  const table = card.blocks[0] as Extract<typeof card.blocks[number], { type: 'table' }>
+  assert.deepEqual(table.columns.map(column => [column.key, column.label]), [['c0', 'Revenue'], ['c1', 'Cost'], ['c2', 'Odd']])
+  assert.deepEqual(table.rows, [{ c0: '100', c1: '20' }, { c1: '7' }])
+  assert.equal(JSON.stringify(card).includes('example.com'), false, 'no key leaves the desk')
 })
 
 test('a phone that draws a newer set is sent the desk\'s own; one that says nothing draws the first', async () => {

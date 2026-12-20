@@ -124,7 +124,7 @@ A card is a `title` and a list of blocks. Each block is one of the shapes below 
 | `markdown` | 1 | `{ text }` | A paragraph. Links are shown, never fetched; images are not drawn. |
 | `keyValue` | 1 | `{ entries: [{ label, value }] }` | Facts in two columns. |
 | `list` | 1 | `{ items: [{ label, hint?, done? }] }` | Rows: ticked where `done` is `true`, an open task where it is `false`, a plain bullet where it is absent. |
-| `table` | 1 | `{ columns: [{ key, label, align? }], rows: [{ [key]: text }], caption?, moreColumns? }` | Columns that line up. At most three columns are sent; `moreColumns` says how many more the desk has. A cell a row does not carry is empty. `align` is `start` or `end`. |
+| `table` | 1 | `{ columns: [{ key, label, align? }], rows: [{ [key]: text }], caption?, moreColumns? }` | Columns that line up. At most three columns are sent; `moreColumns` says how many more the desk has. The desk keys the columns itself, `c0`, `c1` and `c2`, never with the plugin's keys. A cell a row does not carry is empty. `align` is `start` or `end`. |
 | `actions` | 1 | `{ actions: [{ label, button, asks }] }` | Buttons. |
 | `progress` | 1 | `{ label, fraction, value? }` | A bar with its label and figure. `fraction` is 0 to 1, or `null` for work whose length is not known yet. |
 | `chart` | 1 | `{ kind: 'line' \| 'bar', label, points: [{ value, label? }], value? }` | One series as a line or as bars, with its label and figure. Points are finite numbers and may be below zero: bars then stand on a zero line, losses below it, to one scale. A bar chart labels its bars when every point has a label. |
@@ -135,7 +135,7 @@ Examples:
 ```json
 { "type": "markdown", "text": "Day 3 of 5. **Momentum** leads." }
 { "type": "list", "items": [{ "label": "Open the books", "done": true }, { "label": "Settle trades", "hint": "after the close" }] }
-{ "type": "table", "columns": [{ "key": "who", "label": "Entrant" }, { "key": "profit", "label": "Profit", "align": "end" }], "rows": [{ "who": "Jane Doe", "profit": "+6.1%" }], "moreColumns": 1 }
+{ "type": "table", "columns": [{ "key": "c0", "label": "Entrant" }, { "key": "c1", "label": "Profit", "align": "end" }], "rows": [{ "c0": "Jane Doe", "c1": "+6.1%" }], "moreColumns": 1 }
 { "type": "progress", "label": "Settling trades", "fraction": null }
 { "type": "chart", "kind": "bar", "label": "Trades a day", "value": "38", "points": [{ "value": 9, "label": "Mon" }, { "value": 12, "label": "Tue" }] }
 { "type": "media", "kind": "video", "artifact": "artifact:7c2e…", "caption": "Launch cut" }

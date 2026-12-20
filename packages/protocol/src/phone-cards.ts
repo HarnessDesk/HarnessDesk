@@ -69,7 +69,7 @@ export type PhoneBlock =
   | { readonly type: 'list'; readonly items: readonly { readonly label: string; readonly hint?: string; readonly done?: boolean }[] }
   | {
       readonly type: 'table'
-      /** At most `PHONE_TABLE_COLUMNS`, in the panel's order. */
+      /** At most `PHONE_TABLE_COLUMNS`, in the panel's order. What a phone reads, the desk keys `c0` onward. */
       readonly columns: readonly { readonly key: string; readonly label: string; readonly align?: 'start' | 'end' }[]
       /** Each row keyed by column; a cell a row does not carry is empty. */
       readonly rows: readonly Readonly<Record<string, string>>[]

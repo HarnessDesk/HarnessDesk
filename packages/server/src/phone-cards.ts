@@ -300,13 +300,20 @@ export class PhoneCards {
       case 'markdown': return { type: block.type, text: words(block.text) }
       case 'keyValue': return { type: block.type, entries: block.entries.map(entry => ({ label: words(entry.label), value: words(entry.value) })) }
       case 'list': return { type: block.type, items: block.items.map(item => defined({ label: words(item.label), hint: maybe(item.hint), done: item.done })) }
-      case 'table': return defined({
-        type: block.type,
-        columns: block.columns.map(column => defined({ key: words(column.key), label: words(column.label), align: column.align })),
-        rows: block.rows.map(row => Object.fromEntries(Object.entries(row).map(([key, cell]) => [words(key), words(cell)]))),
-        caption: maybe(block.caption),
-        moreColumns: block.moreColumns,
-      })
+      case 'table': {
+        // Columns are keyed by the desk, `c0` onward: a plugin's key is never sent, and keys the scrub would make alike stay apart.
+        const keys = block.columns.map((_, index) => `c${index}`)
+        return defined({
+          type: block.type,
+          columns: block.columns.map((column, index) => defined({ key: keys[index]!, label: words(column.label), align: column.align })),
+          rows: block.rows.map(row => Object.fromEntries(block.columns.flatMap((column, index) => {
+            const cell = Object.hasOwn(row, column.key) ? row[column.key] : undefined
+            return typeof cell === 'string' ? [[keys[index]!, words(cell)]] : []
+          }))),
+          caption: maybe(block.caption),
+          moreColumns: block.moreColumns,
+        })
+      }
       case 'actions': return {
         type: block.type,
         actions: block.actions.map(button => ({
