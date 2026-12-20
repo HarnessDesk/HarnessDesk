@@ -53,24 +53,24 @@ export const checkExtraResources = ({ entries, arch, base = DESKTOP_DIR, fs = { 
 
 /**
  * The resources one platform's app carries: the shared `build.extraResources`
- * and then its own `build.mac` or `build.win` list, the two electron-builder
- * merges. The Swift helpers and the macOS Node live in `build.mac`; the
- * Windows Node in `build.win`.
+ * and then its own `build.mac`, `build.win` or `build.linux` list, the two
+ * electron-builder merges. The Swift helpers and the macOS Node live in
+ * `build.mac`; the Windows Node in `build.win`; the Linux Node in `build.linux`.
  */
 export const extraResourcesFor = (build, platform) => [
   ...(build?.extraResources ?? []),
-  ...((platform === 'darwin' ? build?.mac?.extraResources : platform === 'win32' ? build?.win?.extraResources : undefined) ?? []),
+  ...(build?.[{ darwin: 'mac', win32: 'win', linux: 'linux' }[platform]]?.extraResources ?? []),
 ]
 
-/** The two platforms the app is packed for, and the architectures each ships. */
-const PACKED = { darwin: new Set(['arm64', 'x64']), win32: new Set(['x64']) }
+/** The platforms the app is packed for, and the architectures each ships. */
+const PACKED = { darwin: new Set(['arm64', 'x64']), win32: new Set(['x64']), linux: new Set(['x64']) }
 
 /** All nested executables must exist before electron-builder copies and signs resources. */
 export const beforePack = async (context) => {
   const arch = { 1: 'x64', 3: 'arm64' }[context.arch]
   const platform = context.electronPlatformName
-  if (!PACKED[platform]?.has(arch)) throw new Error(`HarnessDesk is packed for macOS (arm64, x64) and Windows (x64), not ${platform} ${arch ?? context.arch}.`)
-  // The iOS and Mac helpers are Swift built against macOS frameworks: a Windows app has neither.
+  if (!PACKED[platform]?.has(arch)) throw new Error(`HarnessDesk is packed for macOS (arm64, x64), Windows (x64) and Linux (x64), not ${platform} ${arch ?? context.arch}.`)
+  // The iOS and Mac helpers are Swift built against macOS frameworks: a Windows or Linux app has neither.
   if (platform === 'darwin') {
     await buildIosControl({ arch, required: true })
     await buildMacControl({ arch, required: true })
