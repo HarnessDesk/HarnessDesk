@@ -138,10 +138,12 @@ await ctx.http.fetch(url, { auth: { secret: 'play', scopes: ['https://www.google
 
 The check is made when the request is made: the secret must be declared, the
 request's host must be in the `network` grant and, when the declaration pins
-`hosts`, in those as well. A signed request does not follow redirects; the
+`hosts`, in those as well. A signed request goes over `https:`, or plain `http:`
+only to `localhost`, `127.0.0.1` or `[::1]` for a dev server on the same
+machine; anything else is refused before it is sent. It does not follow redirects; the
 plugin gets the redirect back. Any `Authorization` header the plugin set is
-replaced, and if the service echoes the credential, the plugin sees
-`[secret]` in its place.
+replaced, and if the service echoes the credential (as it is, escaped or
+base64-encoded), the plugin sees `[secret]` in its place.
 
 `ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
 has entered it, whether it is their own key or the Lead's, and the role the

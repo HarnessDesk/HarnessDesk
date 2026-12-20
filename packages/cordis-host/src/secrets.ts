@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
-import type { PluginSecretDeclaration, PluginSecretOwner, PluginSecretValue } from '@harnessdesk/protocol'
+import { PLUGIN_SECRET_MIN_LENGTH, type PluginSecretDeclaration, type PluginSecretOwner, type PluginSecretValue } from '@harnessdesk/protocol'
 
 import { capabilityBroker, type HttpRequestInit, type HttpResponse } from './capabilities.js'
 import { PermissionDenied } from './permissions.js'
@@ -255,7 +255,11 @@ const authorization = async (
     case 'basic': {
       // Kept as entered: inside the encoding, a space is part of the credential.
       const encoded = Buffer.from(`${value.username}:${value.password}`).toString('base64')
-      return { header: `Basic ${encoded}`, hidden: [encoded, value.password] }
+      // The username too, when it is long enough to tell apart from ordinary
+      // text (`PLUGIN_SECRET_MIN_LENGTH`); a short one would blank the answer.
+      const pair = `${value.username}:${value.password}`
+      const username = value.username.length >= PLUGIN_SECRET_MIN_LENGTH ? [value.username] : []
+      return { header: `Basic ${encoded}`, hidden: [encoded, pair, value.password, ...username] }
     }
     case 'asc-jwt': {
       const jwt = appStoreConnectJwt({ ...value, issuerId: value.issuerId.trim(), keyId: value.keyId.trim() })
@@ -277,6 +281,8 @@ const authorization = async (
  * (`PLUGIN_SECRET_MIN_LENGTH`), so none is so short that this would blank
  * ordinary text.
  */
+// It runs on the whole answer, read to its end before the plugin sees any of
+// it, so a value the network split across chunks is whole again here.
 const redact = (text: string, hidden: readonly string[]): string => {
   let out = text
   // Each value as it is, and as a service would write it back inside a JSON
@@ -288,12 +294,37 @@ const redact = (text: string, hidden: readonly string[]): string => {
     forms.add(JSON.stringify(one).slice(1, -1))
     forms.add(encodeURIComponent(one))
     forms.add(new URLSearchParams({ v: one }).toString().slice(2))
+    // And as a service would echo it encoded: base64, plain and URL-safe.
+    const encoded = Buffer.from(one).toString('base64')
+    forms.add(encoded)
+    forms.add(encoded.replace(/=+$/, ''))
+    forms.add(Buffer.from(one).toString('base64url'))
   }
   // Longest first, so a password inside a longer encoded form goes with it.
   for (const one of [...forms].filter((s) => s.length > 0).sort((a, b) => b.length - a.length)) {
     out = out.split(one).join('[secret]')
   }
   return out
+}
+
+/** Names a local dev server answers on; a request to one never leaves the machine. */
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/**
+ * A request that carries a secret goes over https, so the header is never
+ * readable on the way. A loopback address is the one exception, for a dev
+ * server on this machine. Refused before the value is read or anything sent.
+ */
+const assertCarriesSafely = (url: string): void => {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`${url} is not an address.`)
+  }
+  if (parsed.protocol === 'https:') return
+  if (parsed.protocol === 'http:' && LOOPBACK.has(parsed.hostname)) return
+  throw new Error(`A request that carries a secret goes over https: ${parsed.protocol}//${parsed.host} was not sent.`)
 }
 
 /** The stored value for a declaration, or a refusal saying what to do. */
@@ -312,7 +343,7 @@ const storedValue = async (pluginId: string, declared: PluginSecretDeclaration):
  *
  * In this order, so nothing is read before every check has passed: the
  * proposed API, the secret's declaration, the network grant, the secret's own
- * hosts. Redirects are returned to the plugin rather than followed, so the
+ * hosts, https (or loopback). Redirects are returned to the plugin rather than followed, so the
  * header goes to the host that was checked and to no other.
  */
 export const signedFetch = async (
@@ -326,6 +357,7 @@ export const signedFetch = async (
   const pluginId = pluginIdOf(owner)
   assertProposedSecrets(pluginId)
   const declared = owner.gate.assertSecretHost(auth.secret, url)
+  assertCarriesSafely(url)
   const value = await storedValue(pluginId, declared)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000)

@@ -354,8 +354,9 @@ is gone.
 **Secrets are used in the host, not handed over.** A request a plugin asks
 to have signed (`ctx.http.fetch(url, { auth: { secret } })`) is checked,
 signed and made in the host: the secret must be declared, the host must be
-in the network grant and in the secret's pinned hosts if it has any, and only
-then is the stored value read. The header is built there, the request does
+in the network grant and in the secret's pinned hosts if it has any, the
+request must go over `https:` (or to a loopback address), and only then is the
+stored value read. The header is built there, the request does
 not follow a redirect, and the answer the plugin gets has the credential
 replaced with `[secret]` wherever it appears. `ctx.secrets.describe` answers
 whether a secret is set, whose it is and its role; the value crosses to the

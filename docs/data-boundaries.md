@@ -150,7 +150,8 @@ plugin removes its secrets.
 
 The host uses a secret only to sign a request the plugin asked for, to a host
 in the plugin's network grant (and in the secret's pinned hosts, when it has
-them); that request goes where the plugin sends it and nowhere else. A Google
+them), over `https:` unless it is to this machine's loopback address; that
+request goes where the plugin sends it and nowhere else. A Google
 service account key adds one request of the host's own: the host exchanges a
 signed assertion for an access token at the key's token endpoint (by default
 `oauth2.googleapis.com`), sending the account's email, the scopes the plugin

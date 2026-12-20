@@ -179,6 +179,66 @@ test('a Basic credential is sent as entered, and echoed back escaped it is still
   assert.deepEqual(JSON.parse(answer.body), { password: '[secret]', query: 'p=[secret]', form: 'p=[secret]' })
 })
 
+test('a value echoed back in base64, or its Basic username, is hidden too', async (t) => {
+  const token = 'tok-base64-echo-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  const password = 'pw-base64-echo-98765' // hd-secrets-ok: a stand-in generated for this test
+  const username = 'deploy-robot@acme.dev'
+  use(t, memoryVault({
+    'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' },
+    'acme-deploy/ci': { value: { kind: 'basic', username, password }, owner: 'person', role: '' },
+  }))
+  const b64 = (text: string) => Buffer.from(text).toString('base64')
+  const server = await serve(t, (_, response) => {
+    response.end([
+      b64(token), b64(token).replace(/=+$/, ''), Buffer.from(token).toString('base64url'),
+      b64(password), b64(`${username}:${password}`), `${username}:${password}`, `signed in as ${username}`,
+    ].join('\n'))
+  })
+  const host = hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer' }, { name: 'ci', label: 'CI', kind: 'basic' }))
+  for (const secret of ['deploy', 'ci']) {
+    const answer = await fetchVia(host, `${server.origin}/`, { secret })
+    const hidden = secret === 'deploy' ? [token, b64(token), Buffer.from(token).toString('base64url')] : [password, username, b64(password), b64(`${username}:${password}`)]
+    for (const one of hidden) assert.ok(!answer.body.includes(one), `${secret}: ${one.slice(0, 6)}… is hidden`)
+  }
+})
+
+test('a short Basic username is kept, so ordinary text is not blanked', async (t) => {
+  const password = 'pw-short-user-98765' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/ci': { value: { kind: 'basic', username: 'ci', password }, owner: 'person', role: '' } }))
+  const server = await serve(t, (_, response) => { response.end('ci passed') })
+  const answer = await fetchVia(hostFor(declare({ name: 'ci', label: 'CI', kind: 'basic' })), `${server.origin}/`, { secret: 'ci' })
+  assert.equal(answer.body, 'ci passed')
+})
+
+test('a value the server sends in pieces is still hidden, since the whole answer is read first', async (t) => {
+  const token = 'tok-split-across-chunks-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+  const server = await serve(t, (_, response) => {
+    response.write(`start ${token.slice(0, 10)}`)
+    setTimeout(() => { response.write(token.slice(10, 20)) }, 20)
+    setTimeout(() => { response.end(`${token.slice(20)} end`) }, 40)
+  })
+  const answer = await fetchVia(hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer' })), `${server.origin}/`, { secret: 'deploy' })
+  assert.equal(answer.body, 'start [secret] end')
+})
+
+test('a request that carries a secret goes over https, or to this machine only', async (t) => {
+  const token = 'tok-https-only-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  const vault = memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } })
+  use(t, vault)
+  const server = await serve(t)
+  const host = hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer' }), ['127.0.0.1', 'localhost', 'api.acme.dev'])
+  const error = await fetchVia(host, 'http://api.acme.dev/v1/apps', { secret: 'deploy' }).then(() => null, (reason: unknown) => reason as Error)
+  assert.ok(error, 'plain http to another host is refused')
+  assert.match(error.message, /A request that carries a secret goes over https/)
+  assert.deepEqual(vault.reads, [], 'refused before the value is read')
+  const local = await fetchVia(host, `${server.origin}/`, { secret: 'deploy' })
+  assert.equal(local.status, 200, 'a loopback dev server is the one exception')
+  assert.equal(server.seen[0]?.headers.authorization, `Bearer ${token}`)
+  const named = await fetchVia(host, `http://localhost:${server.port}/`, { secret: 'deploy' })
+  assert.equal(named.status, 200, 'localhost counts as loopback')
+})
+
 test('an App Store Connect key signs with a fresh ES256 JWT the public key verifies', async (t) => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   use(t, memoryVault({ 'acme-deploy/asc': { value: { kind: 'asc-jwt', issuerId: 'issuer-0000-acme', keyId: 'KEY0ACME01', privateKey: pem(privateKey) }, owner: 'person', role: 'App Manager' } }))
