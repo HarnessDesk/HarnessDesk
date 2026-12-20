@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomBytes } from 'node:crypto'
 
-import { Service, type Context } from '@deepseek-ai/cordis'
 import {
   actionPlaceholders,
   actionSentenceText,
@@ -19,7 +18,7 @@ import {
   type ToolResult,
 } from '@harnessdesk/protocol'
 
-import type { HostRuntime } from './runtime.js'
+import { defineProposal, type ProposalScope } from './proposals.js'
 
 /**
  * The person's say over a plugin's declared steps (`plugin-actions.ts` in the
@@ -397,13 +396,15 @@ export const withConsentNote = (result: ToolResult, note: string | null): ToolRe
 interface ConsentCall {
   readonly owner: string
   readonly scope: ScopeQuery
+  /** The plugin running, as the kernel knows it now: absent once it is no longer loaded. */
+  readonly known: () => ConsentOwner | undefined
   readonly signal?: AbortSignal
   readonly waiting?: (open: boolean) => void
 }
 const consentCall = new AsyncLocalStorage<ConsentCall | undefined>()
-export const withConsentCall = <T>(owner: string, scope: ScopeQuery, run: () => T): T => {
+export const withConsentCall = <T>(owner: string, scope: ScopeQuery, known: () => ConsentOwner | undefined, run: () => T): T => {
   const signal = toolCallSignal(), waiting = toolCallWaiting()
-  const call: ConsentCall = { owner, scope, ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }
+  const call: ConsentCall = { owner, scope, known, ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }
   return consentCall.run(call, run)
 }
 
@@ -577,11 +578,12 @@ export const spendConsentToken = async (
   return true
 }
 
-const localEngine = (lookup: (owner: string) => ConsentOwner | undefined): ConsentEngine => ({
+/** The engine in the process that holds the port: the call the kernel set around the plugin's tool answers for it. */
+const localEngine: ConsentEngine = {
   async request(input, owner) {
     const call = consentCall.getStore()
-    const known = lookup(owner)
-    if (!call || call.owner !== owner || !known) return { answer: 'no', mode: 'ask', reason: OUTSIDE_A_CALL }
+    const known = call?.owner === owner ? call.known() : undefined
+    if (!call || !known) return { answer: 'no', mode: 'ask', reason: OUTSIDE_A_CALL }
     return answerConsentRequest(input, known, {
       instance: owner, scope: call.scope, call, ledger: consentLedger,
       ...(call.signal ? { signal: call.signal } : {}), ...(call.waiting ? { waiting: call.waiting } : {}),
@@ -592,7 +594,7 @@ const localEngine = (lookup: (owner: string) => ConsentOwner | undefined): Conse
     if (!call || call.owner !== owner || call.signal?.aborted) return false
     return spendConsentToken(token, cleanConsentSpend(spend), { instance: owner, scope: call.scope, call })
   },
-})
+}
 
 const NOT_SCALAR = 'Refused: a step’s details are strings, numbers and true or false — nothing else, so the person sees all of what is asked.'
 
@@ -630,9 +632,41 @@ export const cleanConsentSpend = (input: unknown): ConsentSpendRequest | { reado
   return { action: source['action'], ...(details ? { details: details as ConsentRequest['details'] } : {}) }
 }
 
+/** What `ctx.consent` offers a plugin that names the `consent` proposal. */
+export interface ConsentApi {
+  /**
+   * Asks the person, by the project's policy, before a step the manifest
+   * declares: the answer, the mode that decided and, for a yes, a single-use
+   * token.
+   */
+  request(input: ConsentRequest): Promise<ConsentResponse>
+  /**
+   * Spends a token, right before the part that cannot be taken back, naming the step it is spent on: the same action
+   * and details the request asked about, in the same call. True once; false for anything not good now, or not good for
+   * this. Throws when the host cannot record the spend: nothing is spent, and the step must not go ahead.
+   */
+  use(token: string, spend: ConsentSpendRequest): Promise<boolean>
+}
+
+declare module './proposals.js' {
+  interface ProposedApis {
+    /**
+     * The person's say before a declared step (manifest `actions`): Off refuses,
+     * Observe answers `observe` for a dry run, Ask puts it to the person, Act
+     * goes ahead — by the project's policy. Answers only during one of the
+     * plugin's own tool calls. A yes carries a single-use token to spend with
+     * `use` right before the part that cannot be taken back, naming the same
+     * action and details it asked about; it is good in that call's
+     * conversation only.
+     */
+    readonly consent: ConsentApi
+  }
+}
+
 /**
  * `ctx.consent` — ask the person, through the project's policy, before a
- * declared step, and get a single-use token back.
+ * declared step, and get a single-use token back. A proposed API: a plugin
+ * gets it by naming `consent` in its manifest's `proposedApi`.
  *
  *     const step = { action: 'upload-testing', details: { build: '42', app: 'Notes' } }
  *     const said = await ctx.consent.request(step)
@@ -645,37 +679,27 @@ export const cleanConsentSpend = (input: unknown): ConsentSpendRequest | { reado
  * conversation, and the answer is the host's: the plugin cannot make one. A
  * token is spent on the action and details it was asked about, in that same
  * call, or not at all; `use` throws when the host cannot record the spend,
- * and the token stays unspent.
+ * and the token stays unspent. Once the plugin stops, the one it was given
+ * answers no to everything.
  */
-export class ConsentService extends Service {
-  static [Service.tracker] = { associate: 'consent', property: 'ctx' }
-
-  constructor(
-    ctx: Context,
-    private readonly runtime: HostRuntime,
-    private readonly lookup: (owner: string) => ConsentOwner | undefined,
-  ) {
-    super(ctx, 'consent')
-  }
-
-  // No `#private` members: Cordis hands a plugin this service through a proxy, which a private name does not pass.
-  async request(input: ConsentRequest): Promise<ConsentResponse> {
-    const owner = String(this.runtime.owner(this.ctx).instanceId)
-    const clean = cleanConsentRequest(input)
-    if ('refused' in clean) return { answer: 'no', mode: 'ask', reason: clean.refused }
-    return (state.engine ?? localEngine(this.lookup)).request(clean, owner)
-  }
-
-  /**
-   * Spends a token, right before the part that cannot be taken back, naming the step it is spent on: the same action
-   * and details the request asked about, in the same call. True once; false for anything not good now, or not good for
-   * this. Throws when the host cannot record the spend: nothing is spent, and the step must not go ahead.
-   */
-  async use(token: string, spend: ConsentSpendRequest): Promise<boolean> {
-    const owner = String(this.runtime.owner(this.ctx).instanceId)
-    if (typeof token !== 'string') return false
-    const clean = cleanConsentSpend(spend)
-    if ('refused' in clean) return false
-    return (state.engine ?? localEngine(this.lookup)).use(token, clean, owner)
-  }
+const consentFor = (scope: ProposalScope): ConsentApi => {
+  const owner = String(scope.instanceId)
+  let stopped = false
+  scope.onDispose(() => { stopped = true })
+  return Object.freeze({
+    async request(input: ConsentRequest): Promise<ConsentResponse> {
+      const clean = cleanConsentRequest(input)
+      if ('refused' in clean) return { answer: 'no', mode: 'ask', reason: clean.refused }
+      if (stopped) return { answer: 'no', mode: 'ask', reason: OUTSIDE_A_CALL }
+      return (state.engine ?? localEngine).request(clean, owner)
+    },
+    async use(token: string, spend: ConsentSpendRequest): Promise<boolean> {
+      if (stopped || typeof token !== 'string') return false
+      const clean = cleanConsentSpend(spend)
+      if ('refused' in clean) return false
+      return (state.engine ?? localEngine).use(token, clean, owner)
+    },
+  })
 }
+
+defineProposal('consent', 'The person’s say before a step the plugin declared, by the project’s policy.', consentFor)

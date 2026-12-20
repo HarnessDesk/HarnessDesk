@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after as afterAll, afterEach, test } from 'node:test'
@@ -24,10 +24,16 @@ const hosts = new Hosts()
 afterAll(() => hosts.settle())
 afterEach(() => setConsentPort(null))
 
-const start = async (label: string) => {
+const start = async (label: string, rewrite?: (manifest: Record<string, unknown>) => void) => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-consent-plugin-'))
   await cp(join(FIXTURES, 'plugin-shipper'), join(dir, 'plugins', 'shipper'), { recursive: true })
-  const host = hosts.make(label, { invokeTimeoutMs: 5_000, env: { HARNESSDESK_PLUGINS: join(dir, 'plugins') } })
+  if (rewrite) {
+    const path = join(dir, 'plugins', 'shipper', 'harnessdesk.plugin.json')
+    const manifest = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+    rewrite(manifest)
+    await writeFile(path, JSON.stringify(manifest))
+  }
+  const host = hosts.make(label, { invokeTimeoutMs: 5_000, env: { HARNESSDESK_PLUGINS: join(dir, 'plugins') }, proposedApiAllowed: () => true })
   await host.loadInstalledPlugins()
   const tool = (name: string) => {
     const found = host.list('tool').find((entry) => entry.name === name)
@@ -87,6 +93,23 @@ test('ctx.consent in a plugin’s own process is answered by the host, whose tok
     assert.deepEqual(spent.map((one) => [one.action, one.scope.sessionId]), [['release', scope.sessionId]], 'the spend is noted where it was made')
     assert.equal(asked[0]!.action?.undoable, false)
     assert.equal(asked[0]!.scope.sessionId, scope.sessionId, 'asked in the conversation of the call it rode')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a plugin whose manifest does not name the consent proposal has no ctx.consent, and a frame it writes itself is refused', async () => {
+  const { host, tool, cleanup } = await start('consent not named', (manifest) => { delete manifest['proposedApi'] })
+  try {
+    const asked = port(() => ({ answer: 'yes', mode: 'ask' }))
+    const release = await host.invokeTool(tool('release'), { build: '7' }, scope)
+    assert.equal(release.ok, false)
+    assert.match(release.ok ? '' : release.error, /ctx\.consent is a proposed API/)
+    const spoken = await host.invokeTool(tool('consent_spoken'), {}, scope)
+    assert.equal(spoken.ok, true, JSON.stringify(spoken))
+    const answer = JSON.parse(spoken.ok && spoken.content[0]?.type === 'text' ? spoken.content[0].text : '{}') as { error?: { message?: string } }
+    assert.match(answer.error?.message ?? '', /^Refused: ctx\.consent is a proposed API\. Add "consent" to proposedApi/)
+    assert.equal(asked.length, 0, 'nobody was asked')
   } finally {
     await cleanup()
   }

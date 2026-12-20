@@ -1,0 +1,62 @@
+import type { JsonSchema, PluginActionDeclaration } from '@harnessdesk/protocol'
+
+/**
+ * `harnessdesk.plugin.json`, as a plugin author writes it.
+ *
+ * `parseManifest` and `readPermissions` (`manifest.ts`) read exactly these
+ * fields and nothing else; `test/manifest-file.test.ts` holds the two
+ * together, so a field the parser starts reading has to be declared here as
+ * well. That matters because this is the half of the plugin API that is not
+ * code: `script/plugin-api-report.mjs` reports it beside `HarnessContext`, and
+ * a change to it needs the same version step as a change to `ctx`.
+ *
+ * Everything is optional except `id`. A field of the wrong shape is ignored
+ * (or, for permissions, read as denied) rather than guessed at.
+ */
+export interface PluginManifestFile {
+  /** Lowercase letters, digits and hyphens; the plugin's directory and tool namespace. */
+  readonly id: string
+  /** What a person sees. The id, when absent or blank. */
+  readonly name?: string
+  /** The module to import, relative to the plugin's directory. `./index.js` when absent. */
+  readonly main?: string
+  /** The plugin API the plugin was made for, as a caret range (`^1.0`). */
+  readonly engines?: { readonly harnessdesk?: string | null }
+  readonly description?: string
+  /** What the plugin's tools are for, said once to the agent. */
+  readonly toolsDescription?: string
+  readonly version?: string
+  /** What the plugin may reach. Anything not declared is denied. */
+  readonly permissions?: PluginManifestPermissions
+  /** The JSON Schema of the plugin's settings. */
+  readonly configSchema?: JsonSchema
+  /**
+   * The proposed APIs the plugin uses, by name (`proposals.ts`). A name the
+   * host does not offer refuses the manifest; a released build runs a plugin
+   * that names any only with Allow proposed APIs turned on.
+   */
+  readonly proposedApi?: readonly string[]
+  /**
+   * The steps the plugin takes that wait for a person's say, each with the
+   * sentence the person reads (`plugin-actions.ts` in the protocol). A list
+   * the host cannot read in full gives the plugin none.
+   */
+  readonly actions?: readonly PluginActionDeclaration[]
+}
+
+/** The `permissions` block of `harnessdesk.plugin.json`. */
+export interface PluginManifestPermissions {
+  readonly workspace?: { readonly read?: boolean; readonly write?: boolean }
+  readonly shell?: boolean
+  readonly network?: { readonly hosts?: readonly string[] }
+  readonly agents?: { readonly invoke?: boolean }
+  readonly ui?: { readonly contribute?: boolean }
+  readonly browser?: boolean
+  readonly computer?: boolean
+  readonly ios?: boolean
+  readonly android?: boolean
+  readonly editor?: boolean
+  readonly team?: boolean
+  readonly forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
+  readonly secrets?: readonly string[]
+}

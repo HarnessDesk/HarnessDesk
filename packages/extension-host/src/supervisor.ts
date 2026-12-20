@@ -20,6 +20,7 @@ import {
   listInstalled,
   mergePermissions,
   pluginsRoot,
+  proposalsRefusedSentence,
   readInstalledManifest,
   withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
@@ -175,6 +176,8 @@ export interface BoundPlugin {
   readonly permissions: PluginPermissions
   /** The steps that wait for a person, as the host read them from the agreed manifest. */
   readonly actions?: readonly PluginAction[]
+  /** The proposed APIs its manifest names, given only where the host allows them. */
+  readonly proposedApi?: readonly string[]
 }
 
 export interface PluginHostOptions {
@@ -369,7 +372,7 @@ export class PluginHostProcess {
       ? new PluginCapabilityHost(plugin.id, plugin.permissions, () => ({
           env: pluginEnvironment(this.#options.env),
           signal: this.#capabilityRuns.signal,
-        }))
+        }), plugin.proposedApi)
       : null
   }
 
@@ -640,6 +643,7 @@ export class PluginHostProcess {
               id: this.#options.plugin.id,
               directory: this.#confined ? real(this.#options.plugin.directory) : this.#options.plugin.directory,
               permissions: this.#options.plugin.permissions,
+              ...(this.#options.plugin.proposedApi?.length ? { proposedApi: true } : {}),
             },
           }
         : {}),
@@ -1661,9 +1665,13 @@ export class PluginHostProcess {
    * conversation, holds the call's deadline while the person decides, and
    * keeps the token it issues, so `consent/use` is answered here too. A
    * request without a live tool call behind it is a no.
+   *
+   * `ctx.consent` is a proposed API, so a plugin whose manifest does not name
+   * it is refused before anything is asked or spent.
    */
   async #serveConsent(method: 'consent/request' | 'consent/use', raw: unknown): Promise<unknown> {
     const plugin = this.#options.plugin
+    this.#capabilities?.assertProposal('consent')
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
     const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
     const owner = plugin ? String(installedInstanceId(plugin.id)) : ''
@@ -2143,6 +2151,12 @@ export interface SupervisedExtensionHostOptions {
   readonly confine?: boolean
   /** Replaces the probe, for tests. */
   readonly probeRuntime?: PluginRuntimeProber
+  /**
+   * Whether an installed plugin that names proposed APIs may start, asked at
+   * each start. Absent, none may. The kernel holds built-ins to its own
+   * option, which the host sets to the same answer.
+   */
+  readonly proposedApiAllowed?: () => boolean
 }
 
 /**
@@ -2309,6 +2323,14 @@ export class SupervisedExtensionHost {
       }
       member.permissions = mergePermissions(pkg.manifest.permissions)
       member.actions = this.#readActions(pkg.manifest)
+      // Proposed APIs: where the host does not allow them, no process starts,
+      // and the reason is the plugin's failure.
+      const proposedApi = pkg.manifest.proposedApi ?? []
+      member.proposedApi = proposedApi
+      member.proposalsAllowed = this.#proposalsAllowed()
+      if (proposedApi.length && !member.proposalsAllowed) {
+        throw new Error(proposalsRefusedSentence(member.identity.name, proposedApi))
+      }
       if (!current()) return
       proc = new PluginHostProcess({
         plugin: {
@@ -2317,6 +2339,7 @@ export class SupervisedExtensionHost {
           identity: member.identity,
           permissions: mergePermissions(pkg.manifest.permissions),
           actions: member.actions,
+          ...(proposedApi.length ? { proposedApi } : {}),
         },
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
@@ -2678,6 +2701,29 @@ export class SupervisedExtensionHost {
     return this.#serially(pluginId, () => this.#setEnabled(member, enabled))
   }
 
+  /**
+   * Asks again whether plugins that name proposed APIs may run: built-ins
+   * through the kernel, and each installed plugin that is on and last started
+   * under the other answer by starting it over, which either starts it or
+   * lists it as refused. A plugin whose answer is unchanged, or that names
+   * none, is not touched, so asking with nothing changed starts nothing over.
+   */
+  async reconsiderProposedApis(): Promise<void> {
+    await this.#kernel.reconsiderProposedApis()
+    const changed = (member: Member): boolean =>
+      member.enabled && !member.uninstalling && this.#members.get(member.id) === member &&
+      Boolean(member.proposedApi?.length) && member.proposalsAllowed !== this.#proposalsAllowed()
+    await Promise.all([...this.#members.values()]
+      .filter(changed)
+      .map((member) => this.#serially(member.id, async () => {
+        if (changed(member)) await this.#start(member)
+      })))
+  }
+
+  #proposalsAllowed(): boolean {
+    return this.#options.proposedApiAllowed?.() ?? false
+  }
+
   async #setEnabled(member: Member, enabled: boolean): Promise<void> {
     if (member.uninstalling || this.#members.get(member.id) !== member) {
       throw new Error(`${member.identity?.name ?? member.id} is being uninstalled.`)
@@ -2993,6 +3039,10 @@ interface Member {
   generation: number
   /** The steps that wait for a person, from the agreed manifest; empty until one has matched. */
   actions: readonly PluginAction[]
+  /** The proposed APIs its manifest named when it last started. */
+  proposedApi?: readonly string[]
+  /** Whether proposed APIs were allowed when it last started. */
+  proposalsAllowed?: boolean
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> & object =>

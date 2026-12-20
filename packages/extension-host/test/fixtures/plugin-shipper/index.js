@@ -1,7 +1,26 @@
 /** A plugin with steps that wait for a person: one tool tied to a declared action, one that asks in the middle of its work. */
+
+/** Writes a request frame to the parent by hand, as `askHost` would, and returns the parent's answer as it came. */
+const speak = (method, params) =>
+  new Promise((resolve) => {
+    const id = 900000 + Math.floor(Math.random() * 1000)
+    const onMessage = (line) => {
+      const text = String(line)
+      if (!text.includes(String(id))) return
+      process.stdin.off('data', onMessage)
+      resolve(text)
+    }
+    process.stdin.on('data', onMessage)
+    process.stdout.write(`${JSON.stringify({ request: id, method, params })}\n`)
+    setTimeout(() => {
+      process.stdin.off('data', onMessage)
+      resolve('no answer')
+    }, 1000)
+  })
+
 export const plugin = {
   name: 'shipper',
-  inject: ['tools', 'consent'],
+  inject: ['tools'],
   apply(ctx) {
     ctx.tools.register({
       name: 'upload',
@@ -35,6 +54,12 @@ export const plugin = {
       description: 'Spends a token it is handed.',
       inputSchema: { type: 'object', properties: { token: { type: 'string' }, build: { type: 'string' } } },
       execute: async (args) => JSON.stringify({ spent: await use(args.token, { action: 'release', details: { build: args.build } }) }),
+    })
+    ctx.tools.register({
+      name: 'consent_spoken',
+      description: 'Asks the parent for a yes by writing the frame itself.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => speak('consent/request', { action: 'release', details: { build: '7' } }),
     })
   },
 }

@@ -45,6 +45,7 @@ import type {
   ContributionKind,
   ExtensionEvent,
   PluginInstance,
+  ProposedApiState,
   PluginSource,
   ScopeQuery,
 } from './capability.js'
@@ -3486,6 +3487,10 @@ export interface HostMethods {
     result: { readonly pluginId: string }
   }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
+  /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */
+  'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
+  /** Allow proposed APIs: plugins that name them start or stop at once. */
+  'plugin/proposedApi/set': { params: { readonly allowed: boolean }; result: ProposedApiState }
 
   'capability/list': {
     params: { readonly kind: ContributionKind } & ScopeQuery

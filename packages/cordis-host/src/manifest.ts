@@ -3,6 +3,7 @@ import { readPluginActions } from '@harnessdesk/protocol'
 
 import type { PluginManifest } from './kernel.js'
 import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+import { proposedApiProblem } from './proposals.js'
 
 /**
  * Reading a plugin manifest off disk.
@@ -157,6 +158,14 @@ export const parseManifest = (
     }
   }
 
+  // Proposed APIs: every name must be one this host offers (`proposals.ts`).
+  let proposedApi: readonly string[] | undefined
+  if (raw['proposedApi'] !== undefined) {
+    const problem = proposedApiProblem(raw['proposedApi'])
+    if (problem) throw new ManifestError(context.path, problem)
+    proposedApi = [...new Set(raw['proposedApi'] as string[])].sort()
+  }
+
   const manifest: PluginManifest = {
     id,
     name,
@@ -171,6 +180,7 @@ export const parseManifest = (
     ...(isRecord(raw['configSchema'])
       ? { configSchema: raw['configSchema'] as JsonSchema }
       : {}),
+    ...(proposedApi?.length ? { proposedApi } : {}),
     ...readActions(raw['actions']),
   }
 

@@ -106,7 +106,8 @@ import type {
 //    and `consent/use` — `{ lease, token, action, details? }`, which spends
 //    a token only on the action and details it was asked about — for
 //    `ctx.consent`. The parent decides and keeps the tokens; the child only
-//    carries them.
+//    carries them. Both are refused for a plugin whose manifest does not name
+//    the `consent` proposal.
 export const EXTENSION_PROTOCOL_VERSION = 21
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
@@ -204,7 +205,16 @@ export interface PluginHostMethods {
        * the plugin to; the process applies them rather than re-reading the
        * manifest, which may have changed since the host checked it.
        */
-      readonly plugin?: { readonly id: string; readonly directory: string; readonly permissions?: PluginPermissions }
+      readonly plugin?: {
+        readonly id: string
+        readonly directory: string
+        readonly permissions?: PluginPermissions
+        /**
+         * True when the host lets the plugin use the proposed APIs its
+         * manifest names. Absent, the process refuses a plugin that names any.
+         */
+        readonly proposedApi?: boolean
+      }
     }
     result: { readonly protocolVersion: number; readonly pid: number }
   }

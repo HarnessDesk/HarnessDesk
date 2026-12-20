@@ -13,6 +13,7 @@ import {
   type ShellHost,
   type ShellOptions,
 } from './capabilities.js'
+import { notNamedSentence, proposal } from './proposals.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import { inShellWorkspace } from './shell-workspace.js'
 import { ContributionStore } from './store.js'
@@ -140,14 +141,28 @@ export class PluginCapabilityHost {
   readonly #runtime = new HostRuntime(new ContributionStore())
   readonly #owner: RegisteredPlugin
   readonly #devices: AndroidDevices
+  readonly #proposedApi: ReadonlySet<string>
 
+  /** `proposedApi`: the proposed APIs the host gave this plugin; none when it gave it none. */
   constructor(
     pluginId: string,
     permissions: PluginPermissions,
     private readonly shellHost: () => ShellHost = () => ({}),
+    proposedApi: readonly string[] = [],
   ) {
     this.#owner = this.#runtime.register(pluginInstanceId(`${pluginId}#installed`), permissions).entry
     this.#devices = new AndroidDevices(() => this.#owner.gate.assertAndroid(), () => this.shellHost().signal)
+    this.#proposedApi = new Set(proposedApi)
+  }
+
+  /**
+   * Refuses a request on behalf of a proposed API the host did not give this
+   * plugin. A proposal whose service the parent serves checks here first: the
+   * child's own refusal is the plugin's process, and the parent believes
+   * none of it.
+   */
+  assertProposal(name: string): void {
+    if (!this.#proposedApi.has(name) || !proposal(name)) throw new Error(`Refused: ${notNamedSentence(name)}`)
   }
 
   setWorkspace(state: WorkspaceState): void {

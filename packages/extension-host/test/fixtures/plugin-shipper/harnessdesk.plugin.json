@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "main": "./index.js",
   "permissions": {},
+  "proposedApi": ["consent"],
   "actions": [
     { "id": "upload-testing", "sentence": "Upload {build} to testing", "undoable": true, "audience": "private", "fromNowOn": true },
     { "id": "release", "sentence": "Release {build} to everyone", "undoable": false }

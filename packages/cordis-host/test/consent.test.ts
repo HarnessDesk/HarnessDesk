@@ -47,16 +47,16 @@ interface Loaded {
 }
 
 const load = async (): Promise<Loaded> => {
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   const ran: Loaded['ran'] = []
   const said: ConsentResponse[] = []
   const used: (boolean | string)[] = []
   let ctx: HarnessContext | undefined
   await kernel.load({
-    manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never },
+    manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never, proposedApi: ['consent'] },
     plugin: {
       name: 'shipper',
-      inject: ['tools', 'consent'],
+      inject: ['tools'],
       apply(context: HarnessContext) {
         ctx = context
         context.tools.register({
@@ -246,6 +246,40 @@ test('ctx.consent asks only during one of the plugin’s own tool calls', async 
   const answer = await context().consent.request({ action: 'release' })
   assert.equal(answer.answer, 'no')
   assert.equal(asked.length, 0)
+})
+
+test('ctx.consent is a proposed API: only a plugin that names it gets it, and a stopped plugin’s answers no', async (t) => {
+  const unnamed = new ExtensionKernel({ proposedApiAllowed: () => true })
+  t.after(() => unnamed.dispose())
+  let touched = ''
+  await unnamed.load({
+    manifest: { id: 'quiet', name: 'Quiet', actions: ACTIONS as never },
+    plugin: {
+      name: 'quiet',
+      apply(context: HarnessContext) {
+        try { void context.consent } catch (error) { touched = error instanceof Error ? error.message : String(error) }
+      },
+    } as never,
+  })
+  assert.equal(touched, 'ctx.consent is a proposed API. Add "consent" to proposedApi in harnessdesk.plugin.json to use it.')
+
+  const refused = new ExtensionKernel()
+  t.after(() => refused.dispose())
+  await refused.load({ manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never, proposedApi: ['consent'] }, plugin: { name: 'shipper', apply() {} } as never })
+  assert.match((refused.plugins()[0]!.state as { message?: string }).message ?? '', /Allow proposed APIs/, 'a host that allows no proposals runs no plugin naming one')
+
+  const { kernel, context, tool, said } = await load()
+  t.after(() => kernel.dispose())
+  const asked = port(() => ({ answer: 'yes', mode: 'ask' }))
+  const kept = context().consent
+  await kernel.setEnabled('shipper', false)
+  assert.equal((await kept.request({ action: 'release' })).answer, 'no', 'the service it was given before it stopped')
+  assert.equal(await kept.use('token', { action: 'release' }), false)
+  await kernel.setEnabled('shipper', true)
+  await settle()
+  await kernel.invokeTool(tool('release'), { build: '7' }, scope)
+  assert.equal(said.at(-1)?.answer, 'yes', 'started again, it is given a fresh one')
+  assert.equal(asked.length, 1)
 })
 
 test('the ledger redeems a token once, for its owner and target, before it expires', () => {

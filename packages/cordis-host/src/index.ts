@@ -23,6 +23,16 @@ export {
 } from './manifest.js'
 export { PLUGIN_API_VERSION, pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
 export {
+  defineProposal,
+  proposal,
+  proposals,
+  proposalsRefusedSentence,
+  type Proposal,
+  type ProposalScope,
+  type ProposedApis,
+} from './proposals.js'
+export type { PluginManifestFile, PluginManifestPermissions } from './manifest-file.js'
+export {
   InstallError,
   install,
   inspect,
@@ -117,7 +127,6 @@ export {
   consentLedger,
   consentPort,
   consentRequestDigest,
-  ConsentService,
   decideConsent,
   setConsentEngine,
   setConsentPort,
@@ -132,6 +141,7 @@ export {
   withToolCallSignal,
   withUpstreamConsent,
   type ConsentAnswer,
+  type ConsentApi,
   type ConsentEngine,
   type ConsentGrant,
   type ConsentOwner,

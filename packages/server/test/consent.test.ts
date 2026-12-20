@@ -497,7 +497,7 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
   const stateDir = await realpath(tempDir('hd-consent-host-'))
   const repo = await makeRepo('hd-consent-repo-')
   const work = await realpath(repo.dir)
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-consent-builtins-'), catalogRefreshMs: 0, extensions: kernel, ...options })
   kernel.setBrowserResolver(() => 'default')
   const runtime = new FakeRuntime()
@@ -507,9 +507,9 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
   setConsentPort(host.consentPort)
   const ran: { build: string; consent: ToolConsent | undefined }[] = []
   await kernel.load({
-    manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never },
+    manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never, proposedApi: ['consent'] },
     plugin: {
-      name: 'shipper', inject: ['tools', 'consent'],
+      name: 'shipper', inject: ['tools'],
       apply(ctx: HarnessContext) {
         ctx.tools.register({
           name: 'upload', description: 'Uploads a build.', inputSchema: { type: 'object' }, action: 'upload-testing',
