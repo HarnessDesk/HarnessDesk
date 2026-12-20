@@ -317,8 +317,13 @@ interface DefinedKind {
   readonly spec: JobKindSpec
 }
 
-/** The job a call runs in, so `ctx.artifacts.put` inside one is recorded as that job's. */
-const currentJob = new AsyncLocalStorage<string>()
+/**
+ * The job a call runs in, so `ctx.artifacts.put` inside one is recorded as
+ * that job's, and a job its code starts belongs to the same conversation and
+ * project. The scope is the one the host admitted for the run, never one the
+ * plugin named.
+ */
+const currentJob = new AsyncLocalStorage<{ readonly id: string; readonly plugin: string; readonly scope: ScopeQuery }>()
 
 /**
  * The kernel's part: the kinds defined in this process, the host's
@@ -379,7 +384,8 @@ export class JobWiring {
     })
     const input = (typeof request.input === 'object' && request.input !== null ? request.input : {}) as Record<string, unknown>
     if (signal.aborted) throw new Error('Stopped before it started.')
-    return enter(project ?? undefined, () => currentJob.run(request.jobId, () => inJobSignal(signal, () => defined.spec.run(input, handle))))
+    const running = { id: request.jobId, plugin: request.plugin, scope: request.scope }
+    return enter(project ?? undefined, () => currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handle))))
   }
 }
 
@@ -571,8 +577,11 @@ export class JobsService extends Service {
   /** Starts one of this plugin's own kinds. Answers at once. */
   start(kind: string, input: Record<string, unknown> = {}): Promise<PluginJob> {
     const owner = this.runtime.owner(this.ctx)
-    const scope = liveInvocationScope(String(owner.instanceId))
-    return this.wiring.host().startJob(refOf(owner), { kind, input, ...(scope ? { scope } : {}), startedBy: starterNow() })
+    const ref = refOf(owner)
+    // A call's own scope first; inside this plugin's running job, whose call has ended, the job's.
+    const running = currentJob.getStore()
+    const scope = liveInvocationScope(String(owner.instanceId)) ?? (running?.plugin === ref.id ? running.scope : undefined)
+    return this.wiring.host().startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy: starterNow() })
   }
 
   status(jobId: string): Promise<PluginJobStatus> {
@@ -607,7 +616,7 @@ export class ArtifactsService extends Service {
    */
   put(spec: ArtifactPutSpec): Promise<ArtifactFacts> {
     const owner = this.runtime.owner(this.ctx)
-    const job = currentJob.getStore()
+    const job = currentJob.getStore()?.id
     return this.wiring.host().putArtifact(refOf(owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, this.runtime.workspace.root ?? undefined)
   }
 

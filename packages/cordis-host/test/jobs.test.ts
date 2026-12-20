@@ -542,6 +542,33 @@ test('ctx.jobs: a job that waited its turn runs in the project it was started in
   assert.deepEqual(ran, [there.id], 'its code never ran in the other project')
 })
 
+test('ctx.jobs: a job its code starts belongs to the same conversation and project', async (t) => {
+  const { board, store, project } = await workHost(t)
+  const kernel = new ExtensionKernel()
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: (_plugin, kind) => ({ title: kind }) }))
+  kernel.setShellWorkspaceResolver(async (scope) => scope.workspaceRoot === undefined ? undefined : { root: scope.workspaceRoot, enterCheckout: false })
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  let child: PluginJob | undefined
+  await kernel.load({
+    manifest: { id: 'acme.release', name: 'Release' },
+    plugin: {
+      name: 'acme-release',
+      inject: ['jobs'],
+      apply(ctx: HarnessContext) {
+        ctx.jobs.define('notes', { title: 'Write the notes', run: async () => null })
+        ctx.jobs.define('release', { title: 'Release', run: async () => { child = await ctx.jobs.start('notes'); return null } })
+      },
+    },
+  })
+  const parent = board.start({ plugin: 'acme.release', kind: 'release', title: 'Release', startedBy: 'agent', scope: { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: project } })
+  assert.equal((await board.settled(parent.id)).state, 'succeeded')
+  assert.ok(child)
+  assert.deepEqual(child.conversation, { runtime: 'fixture', sessionId: 's1' })
+  assert.equal(child.project, project)
+  assert.equal((await board.settled(child.id)).state, 'succeeded')
+})
+
 test('ctx.jobs refuses before the host is there, and refuses a kind with a bad name', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
