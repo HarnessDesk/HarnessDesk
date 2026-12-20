@@ -1321,7 +1321,15 @@ phone can show. The native client follows those pages and refreshes them on
 workspace changes. `workspace/session/start`, `workspace/session/send` and
 `workspace/stop` require Run and reach the ordinary session creation, turn
 dispatch and interrupt paths. They do not change a conversation's permissions
-or model. `workspace/session/option` {`id`, `optionId`, `value`} also needs
+or model. A phone reply into a held queue releases it and waits behind the
+held replies (`PhoneWorkPorts.queue`'s `releases`, set only for the person's
+own reply, never the Lead's). `workspace/thread/read` carries an ordinary
+session's queue (`PhoneWorkThread.queue`, built by `phoneQueue` in
+`phone-thread.ts`), and `workspace/session/queue` {`id`, `action`:
+`continue` | `discard`, `reply`?} at Run continues it, or discards all of it or
+one reply, through the registry's own queue mutators; a desk with both says
+`capabilities.queue`. The conversation's `session/queue` event pokes the
+workspace feed and the open thread, so the phone follows the strip. `workspace/session/option` {`id`, `optionId`, `value`} also needs
 Run, and moves one of a session's permission controls only toward more
 careful (`phonePermissionValues` in `packages/protocol/src/phone.ts`). The
 control must be a select in the composer's Permissions slot (`_permissions`)

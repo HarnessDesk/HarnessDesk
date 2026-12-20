@@ -306,9 +306,14 @@ ambiguous alias or legacy ID is refused. A deny may carry the person's typed
 reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
 to that session as the person's next message, the way a deny with a reason on
 the desk's own card does, and refuses one on a Team seat's request.
+A thread read of an ordinary session carries the replies waiting in its queue:
+each one's id, its words scrubbed like transcript text and cut to 600
+characters (a photo is counted, never sent), its send time and whether it is
+on its way, at most twenty of them, and the reason the queue holds, if it does.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
-turn. Session starts and replies may include up to four JPEGs for an agent
+turn. It can also continue a held queue or discard waiting replies, all or one
+by id (`workspace/session/queue`), through the desk's own queue. Session starts and replies may include up to four JPEGs for an agent
 that accepts images. The phone redraws them without original metadata and
 sends at most 560,000 base64 characters in total. The work thread returns
 attachment names and may include the session token count. A phone with Read

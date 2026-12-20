@@ -74,6 +74,12 @@ const queueSendAt: Validator<number> = (value, path = '') => {
   return at
 }
 
+/** A flag that is either set or absent: `true`, never `false`. */
+const onlyTrue: Validator<true> = (value, path = '') => {
+  if (value !== true) throw new ValidationError(path, `expected true, got ${JSON.stringify(value)}`)
+  return true
+}
+
 /** Exact native application identities; these are never shell text or launch paths. */
 const simulatorUdid: Validator<string> = (value, path = '') => {
   const id = isString(value, path)
@@ -1376,6 +1382,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
+  'workspace/session/queue': (value, path = '') => {
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard'), reply: optional(phoneText(120)) })(value, path)
+    // Continue releases the whole queue; only a discard can be about one reply.
+    if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
+    return params
+  },
   'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
@@ -1677,7 +1689,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/send': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
   'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
   'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
-  'turn/queue': shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt) }),
+  'turn/queue': (value, path = '') => {
+    const params = shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt), afterDeny: optional(onlyTrue) })(value, path)
+    // A refusal's reason goes next; a time for later would contradict it.
+    if (params.afterDeny && params.sendAt !== undefined) throw new ValidationError(`${path}.sendAt`, 'a reason for a refusal is sent next, never at a time')
+    return params
+  },
   'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),

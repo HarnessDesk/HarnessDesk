@@ -75,6 +75,8 @@ export const PHONE_POLICY: PhonePolicy = {
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
     'workspace/session/option': 'run',
     'workspace/stop': 'run',
+    // Continue or discard the replies waiting in a session's queue: Run, as sending one is.
+    'workspace/session/queue': 'run',
     'workspace/session/rename': 'run',
     'workspace/session/archive': 'run',
     'workspace/session/pin': 'run',
@@ -203,11 +205,12 @@ export interface RunningPhoneLink {
 
 /**
  * What may have changed the phone's snapshot: a session or Team starting, finishing, being renamed or removed, an
- * approval asked or answered. Token and cost updates are left out on purpose: they arrive many times a second.
+ * approval asked or answered, its waiting replies held, released or cleared (a held queue is something that needs the
+ * person). Token and cost updates are left out on purpose: they arrive many times a second.
  */
 const WORKSPACE_EVENTS = new Set([
   'session/started', 'session/status', 'session/title', 'session/closed', 'turn/started', 'turn/completed',
-  'approval/requested', 'approval/resolved',
+  'approval/requested', 'approval/resolved', 'session/queue',
 ])
 /**
  * What moves inside a conversation without moving the snapshot: a step starting or ending, a command printing, an
@@ -215,7 +218,7 @@ const WORKSPACE_EVENTS = new Set([
  * working conversation saw it stand still between the turn's start and its end (or its next approval). They say only
  * that the conversation moved, at most once per `threadIntervalMs` for each: the phone that has it open reads it again.
  */
-const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff'])
+const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff', 'session/queue'])
 const THREAD_INTERVAL_MS = 1000
 export const changesPhoneUsage = (event: WireNotification): boolean =>
   event.method === 'usage/updated' || event.method === 'usage/removed' ||
