@@ -49,9 +49,18 @@ test('a packaged Windows app offers the node.exe it bundles beside its own runti
   assert.equal(leadNodeLayout('win32', 'x64').resource, 'lead-node/node.exe')
 })
 
+test('a packaged Linux app offers the bin/node it bundles beside its own runtime', () => {
+  const [own, bundled] = leadRuntimes({ execPath: '/opt/HarnessDesk/harnessdesk', versions, resourcesPath: '/opt/HarnessDesk/resources', packaged: true, platform: 'linux', arch: 'x64' })
+  assert.equal(own.binary, '/opt/HarnessDesk/harnessdesk')
+  assert.equal(bundled.label, 'the bundled runtime')
+  assert.equal(bundled.binary, '/opt/HarnessDesk/resources/lead-node/bin/node')
+  assert.deepEqual(leadNodeLayout('linux', 'x64'), { sha256: LEAD_NODE.linux.x64, folder: 'linux-x64', binary: 'bin/node', resource: 'lead-node/bin/node', archive: `node-v${LEAD_NODE.version}-linux-x64`, extension: 'tar.gz' })
+})
+
 test('a platform or architecture with no pinned Node offers only the app runtime', () => {
-  assert.equal(leadNodeLayout('linux', 'x64'), null)
+  assert.equal(leadNodeLayout('linux', 'arm64'), null)
   assert.equal(leadNodeLayout('win32', 'arm64'), null)
-  assert.deepEqual(leadRuntimes({ execPath: '/usr/bin/harnessdesk', versions, resourcesPath: '/opt/resources', packaged: true, platform: 'linux', arch: 'x64' }),
+  assert.equal(leadNodeLayout('freebsd', 'x64'), null)
+  assert.deepEqual(leadRuntimes({ execPath: '/usr/bin/harnessdesk', versions, resourcesPath: '/opt/resources', packaged: true, platform: 'linux', arch: 'arm64' }),
     [{ binary: '/usr/bin/harnessdesk', version: '24.19.0', electron: true, label: "this app's runtime" }])
 })
