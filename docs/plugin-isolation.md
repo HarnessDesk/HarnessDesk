@@ -11,9 +11,10 @@ This page is for three readers:
 The [authoring guide](extending.md) explains what a plugin can contribute.
 This page explains the boundary the plugin runs behind.
 
-> **Status.** All five layers are built. An operating-system sandbox per
-> plugin process is the step planned after them. The [Delivery](#delivery)
-> table says which parts are in place.
+> **Status.** All six layers are built. The sixth, an operating-system
+> sandbox around each plugin process, is in place on macOS and not yet on
+> Linux or Windows. The [Delivery](#delivery) table says which parts are in
+> place.
 
 ## Words used here
 
@@ -49,7 +50,9 @@ A plugin uses the machine through the capabilities the host serves it:
 each one against that plugin's recorded permissions, at the moment of use.
 Once the runtime is confined ([layer 5](#5-the-runtime-is-confined)), the
 plugin process has no file, network or process access of its own, so those
-capabilities are the only way in.
+capabilities are the only way in. On macOS the operating system holds it to
+the same answer from outside the process
+([layer 6](#6-the-operating-system-holds-the-process)).
 
 **Built-in plugins** run in the host process on the same API, and are held to
 their manifests the same way. They ship with the app and are reviewed with
@@ -74,6 +77,7 @@ it, which is a different kind of trust from code a person installs.
                       │ no fs, net or │  │ no fs, net or │  │ no fs, net or │
                       │ spawn)        │  │ spawn)        │  │ spawn)        │
                       └───────────────┘  └───────────────┘  └───────────────┘
+                       each inside the operating system's sandbox, on macOS
 ```
 
 ## What it promises, and what it does not
@@ -112,7 +116,9 @@ The promises come in two kinds:
 6. **A confined plugin cannot reach the machine except through the host.**
    Under [layer 5](#5-the-runtime-is-confined), the plugin process cannot
    open files, connect to the network, start programs or load native code on
-   its own.
+   its own. On macOS, [layer 6](#6-the-operating-system-holds-the-process)
+   has the operating system refuse the same things, so the promise does not
+   rest on the runtime alone.
 
 ### What it does not protect
 
@@ -132,8 +138,18 @@ The promises come in two kinds:
   - it can change files the host does not check.
 
   Promises 1–4 still hold, because they concern what the host does, but
-  promise 6 does not. An operating-system sandbox around each plugin process
-  is the planned layer that closes this (see [Delivery](#delivery)).
+  promise 6 does not. On macOS, layer 6 holds a confined process from
+  outside it, so this applies there only to a plugin whose runtime cannot
+  run under the sandbox, and its stats say so. On Linux and Windows there is
+  no such layer yet (see [Delivery](#delivery)).
+- **The sandbox starts from the system's own base.** Layer 6 builds on the
+  base profile macOS gives every sandboxed process: the system's libraries,
+  settings files and the system services they talk to. It narrows files,
+  the network, programs and signals; it does not narrow that base. It also
+  lets the process see that the folders above its grants exist, without
+  listing them, and lets Node's module loader read the `package.json` files
+  in the folders above the plugin's directory, which the loader reads to
+  decide how to load the plugin's files.
 - **The consent record is out of a confined plugin's reach, not out of
   yours.** It lives beside the plugins directory, not in any plugin's own
   files, and it catches a manifest that changed without the person agreeing:
@@ -144,7 +160,9 @@ The promises come in two kinds:
   is outside Node's permission model. So before any plugin code loads, a
   confined process locks it down to signal only itself (asking whether a
   process exists, signal 0, still works). This holds only while the
-  permission model holds, like the rest of layer 5.
+  permission model holds, like the rest of layer 5. Under layer 6 the
+  operating system refuses a signal to any other process, signal 0
+  included.
 - **Links inside a package.** Node follows a symbolic link wherever it
   leads, even past the paths a process may read. So the installer refuses a
   package with a link that leads outside it; a link that stays inside is
@@ -164,8 +182,9 @@ The promises come in two kinds:
 
 ## The layers
 
-Layers 1–4 decide what the host will do. Layer 5 limits what a plugin can do
-without asking.
+Layers 1–4 decide what the host will do. Layers 5 and 6 limit what a plugin
+can do without asking: layer 5 from inside the process, layer 6 from the
+operating system.
 
 ### 1. One process per plugin
 
@@ -385,7 +404,7 @@ runs on, and nothing else:
 **Signals.** Node's permission model does not cover `process.kill`. So the
 plugin process guards it itself, before any plugin code loads: it may
 signal only its own process. Asking whether another process exists
-(signal 0) changes nothing and stays allowed. The guard cannot be
+(signal 0) changes nothing and stays allowed here; layer 6 refuses it. The guard cannot be
 reassigned or redefined, and the permission model already refuses
 `process.binding`, the other way to the system call.
 
@@ -423,6 +442,52 @@ unconfined plugin from using Node's own modules directly. The plugin host's
 stats record, for each plugin process, whether it is confined and on which
 runtime, or why it is not, and the host logs a warning when a plugin starts
 unconfined.
+
+### 6. The operating system holds the process
+
+On macOS a confined plugin process also runs inside a sandbox the kernel
+enforces. The host starts it through the system's sandbox launcher with a
+profile written for that process, so the profile holds from the runtime's
+first instruction, and nothing the process does can lift it.
+
+The profile denies everything, then allows:
+- **reading** the system's own libraries and files, from the base profile
+  every sandboxed macOS process gets; the runtime's own folder; and exactly
+  what layer 5 grants: the plugin process's own code and its plugin's
+  directory;
+- **starting** the runtime itself, which is how the launcher becomes it, and
+  nothing after that;
+- **signals** to its own process only.
+
+It allows no file writes (the null device aside), no network, loopback
+included, no new processes and no signal to any other process. The home
+folder, other plugins, the temporary folders and the consent record are out
+of its reach. Every path in the profile is the one the file resolves to,
+since that is the path the kernel checks: `/tmp` is granted as
+`/private/tmp`, and a plugin directory behind a link as its target.
+
+**Which runtime runs under it.** A second probe, run once per runtime for
+the life of the host, starts the runtime under the profile a plugin would
+get, without the permission model, so every refusal it sees comes from the
+kernel. It tries six things: a read and a listing outside its grants, a
+write, a loopback connection to a listener the host owns, starting a
+program, and a signal to the host. Only a runtime the kernel refuses all
+six is run under the sandbox. The Node the app bundles is self-contained
+and passes; a runtime that loads its libraries from outside its own folder,
+as some package managers' builds of Node do, does not start under the
+profile and fails the probe.
+
+**When the sandbox cannot be applied,** because a runtime fails that probe,
+the plugin runs confined without it, as layer 5 alone. This follows layer
+5's own rule for a runtime that cannot confine: the plugin still works, and
+the gap is reported rather than hidden. The plugin host's stats record, for
+each confined process, whether it runs inside the sandbox or why not, and
+the host logs a warning the first time a plugin starts outside it. A plugin
+that runs unconfined gets no sandbox either, since the profile mirrors
+layer 5's grants.
+
+**Linux and Windows** have no such layer yet. The stats say so for every
+confined process there.
 
 ## A call, end to end
 
@@ -646,6 +711,7 @@ context is additive.
 | A plugin's page | Reload brings it back; its process keeps running. |
 | A plugin process with a page, twice within five minutes | It stays stopped, and its page offers Restart and its log. |
 | A plugin process over its memory limit, or silent with nothing to do | It is stopped and restarted, and its page says why. Any call or job in flight fails with that reason. |
+| A runtime that cannot run under the operating system's sandbox | Its plugins run confined without it. The stats say why, and the host logs a warning. |
 
 None of these affects any other plugin.
 
@@ -656,7 +722,11 @@ None of these affects any other plugin.
   that runs it. The plugin host reports each process's memory, so the cost
   of a heavy plugin is visible and attributed, and holds each to its limit.
 - **Start-up.** Plugin processes start in parallel. A slow plugin delays its
-  own tools, not the others' and not the host's.
+  own tools, not the others' and not the host's. The sandbox probe runs once
+  per runtime, the first time a confined plugin starts on it; measured on a
+  current Mac it takes about 0.2 s. The sandbox launcher hands its process
+  over to the runtime, so a sandboxed plugin costs no extra process or
+  memory.
 - **Brokered work crosses a pipe.** A file read or an HTTP request costs one
   round trip more than an in-process call. Plugin work is paced by agent
   turns, not tight loops, so the trade is worth it.
@@ -754,7 +824,7 @@ side of the pipe is what makes that possible.
 | 4. Capabilities are served, not handed over | built |
 | 5. The runtime is confined | built |
 | Limits per plugin process: memory and an answer heartbeat | built |
-| An operating-system sandbox per plugin process | planned |
+| 6. An operating-system sandbox per plugin process | built on macOS; not in place on Linux or Windows |
 
 The record of this choice, its costs and its alternatives is in
 [decisions.md](decisions.md#installed-plugins-run-one-to-a-process).

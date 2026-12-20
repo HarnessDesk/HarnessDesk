@@ -130,8 +130,11 @@ answer denies. Where the runtime allows it, the process is also confined: it
 cannot read outside its own directory, write any file, open a connection or
 start a program on its own, so `ctx.fs`, `ctx.http`, `ctx.shell` and
 `ctx.android` are the only way to reach them, and the host serves each call.
-A plugin package may not contain a symbolic link that leads outside it, and
-an installed plugin with one does not start.
+On macOS the operating system also holds a confined process to the same
+answer, from outside it. Code that uses the capabilities sees no difference;
+the one call it adds a refusal to is `process.kill(pid, 0)` on another
+process, which fails there with `EPERM`. A plugin package may not contain a symbolic
+link that leads outside it, and an installed plugin with one does not start.
 
 An installed plugin's process is held to 1 GB of memory, and its runtime's
 heap limit is set to the same figure, so a plugin that holds large files in

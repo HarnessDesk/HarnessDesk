@@ -156,8 +156,12 @@ export interface PluginHostStats {
     /**
      * Whether the process runs under the Node permission model, and on which
      * runtime; or why it does not (no runtime refused what the probe tried).
+     * A confined one says whether it also runs inside the operating system's
+     * sandbox, or why not.
      */
-    readonly confinement?: { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
+    readonly confinement?:
+      | { readonly confined: true; readonly runtime: string; readonly sandbox?: { readonly applied: true } | { readonly applied: false; readonly reason: string } }
+      | { readonly confined: false; readonly reason: string }
   }[]
 }
 

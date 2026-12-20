@@ -6230,7 +6230,8 @@ not a defence against code written to escape it. A plugin that escapes it, or
 runs where no confining runtime passed the probe, has the user account's own
 access. The host says so in the plugin host's status rather than implying
 otherwise, and an operating-system sandbox per plugin process is the layer
-planned after it.
+planned after it (built on macOS since; see "A confined plugin process runs
+inside the operating system's sandbox, where one applies — 2026-12-20").
 
 **Confinement, as built.** A confined process reads its own code and its
 plugin's directory and nothing else, so everything it once did for itself
@@ -9692,3 +9693,59 @@ them off, through the supervisor's options.
 **The rule:** a plugin process is stopped only for what the host itself
 measured, never for a guess at how long work should take, and a change to the
 default limit comes with new measurements recorded here.
+
+## A confined plugin process runs inside the operating system's sandbox, where one applies — 2026-12-20
+
+On macOS a confined plugin process is started through `/usr/bin/sandbox-exec`
+with a Seatbelt profile written for that process: deny by default, the
+system's base profile, the runtime's own folder, and exactly the reads layer
+5 grants (the plugin process's code and its plugin's directory). It allows no
+writes, no network, no new processes and no signal to another process. The
+profile is applied before the runtime's first instruction, and the launcher
+hands its process over to the runtime, so the host watches, measures and
+stops the same pid as before. `packages/extension-host/src/sandbox.ts` builds
+the profile.
+
+**The same grants as layer 5, canonical.** The kernel checks the path a file
+resolves to, so every grant is the real path, and the path as the host names
+it is kept only so it can be resolved through (`/tmp` is `/private/tmp`; a
+pnpm link is its target). Two reads beyond layer 5's grants are allowed
+because the runtime's loader needs them and the permission model lets the
+loader make them: seeing that the folders above a grant exist, without
+listing them, and reading the `package.json` in each folder above the
+plugin's directory, which Node reads to decide how to load a file.
+
+**Applied when a probe says it holds, otherwise reported.** A probe starts
+each runtime under the profile a plugin would get, without the permission
+model, and has it try a read and a listing outside the grants, a write, a
+loopback connection to a listener the host owns, a program, and a signal to
+the host. Only a runtime the kernel refuses all six runs under the sandbox.
+The probe runs once per runtime for the host's life (about 0.2 s measured).
+The Node the desktop bundles passes, both in the signed app and as a source
+build fetches it; a Node that loads its libraries from outside its folder
+does not start under the profile and fails the probe.
+
+**When it cannot be applied, the plugin runs confined without it.** This is
+the rule layer 5 already follows for a runtime that cannot confine: the
+plugin the person installed still runs, and the gap is said out loud rather
+than hidden. The process's confinement record in the plugin host's stats
+carries `sandbox: { applied: false, reason }`, and the host logs a warning
+the first time a plugin starts outside it. Refusing to start the plugin was
+the alternative; it would make a plugin stop working because of which Node a
+person's machine found, which is not something they chose or can see, and it
+would leave layer 5 doing the same work either way. An unconfined process
+gets no sandbox, since the profile mirrors layer 5's grants and layer 5 is
+what decided the process could not be confined.
+
+**macOS first, then the others.** Linux and Windows report the sandbox as not
+in place. On Linux the kernel's own file-access restriction (Landlock) and a
+seccomp filter for the network and new processes are the natural layer, but
+applying them needs native code or a launcher binary, and the desktop ships
+neither for Linux today, so it is not a small step. Windows would need an
+AppContainer or a restricted token, with the same need for a native
+launcher.
+
+**The rule:** the sandbox mirrors layer 5's grants and never widens them, a
+read added to the profile names why the runtime needs it, and a platform
+reports the sandbox as applied only after its probe has seen the kernel
+refuse each thing the profile denies.

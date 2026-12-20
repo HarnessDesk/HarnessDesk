@@ -8,6 +8,7 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
 import { DEFAULT_PLUGIN_LIMITS, HEAP_FULL, Heartbeat, memorySize, onBeat, sharedResident, type PluginLimits, type ResidentReader } from './limits.js'
+import { choosePluginSandbox, sandboxed, type PluginSandbox, type PluginSandboxProber } from './sandbox.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
@@ -88,6 +89,7 @@ import {
 import {
   choosePluginRuntime,
   confinedArgs,
+  confinedReads,
   hostPluginRuntime,
   real,
   runtimeEnvironment,
@@ -293,6 +295,12 @@ export interface PluginHostOptions {
    * confined — and its stats say why. Never given to the installer.
    */
   readonly confinement?: () => Promise<PluginRuntimeChoice>
+  /**
+   * Whether a confined process on `runtime` also runs inside the operating
+   * system's sandbox (`sandbox.ts`), asked before each confined start. Absent,
+   * or not applied, and it runs confined without it; its stats say why.
+   */
+  readonly sandbox?: (runtime: PluginRuntime) => Promise<PluginSandbox>
   /** The host's record of jobs and artifacts (`ctx.jobs`, `ctx.artifacts`). Host-owned, as the planes above. */
   readonly pluginWork?: PluginWork | null
   /**
@@ -345,7 +353,9 @@ export interface PluginExit {
 }
 
 /** How a plugin's process is held, as its stats report it. */
-export type PluginConfinement = { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
+export type PluginConfinement =
+  | { readonly confined: true; readonly runtime: string; readonly sandbox?: PluginSandbox }
+  | { readonly confined: false; readonly reason: string }
 
 /** A running plugin process's limits, as the host watches them (`PluginHostProcess`, "limits"). */
 interface LimitWatch {
@@ -802,6 +812,13 @@ export class PluginHostProcess {
           (error: unknown) => ({ runtime: null, reason: `the runtime could not be chosen (${error instanceof Error ? error.message : String(error)})` }) as const,
         )
       : null
+    // The sandbox is asked here too, for the same reason; it applies only to
+    // a confined process, whose reads it mirrors.
+    const sandbox: PluginSandbox | null = plugin && choice?.runtime && this.#options.sandbox
+      ? await this.#options.sandbox(choice.runtime).catch(
+          (error: unknown) => ({ applied: false, reason: `the sandbox could not be checked (${error instanceof Error ? error.message : String(error)})` }) as const,
+        )
+      : null
     // A stop or uninstall that landed while the checks above were reading must
     // not be followed by a spawn: the plugin's code would load and run, and
     // its files may already be on their way out. Nothing awaits between here
@@ -824,7 +841,12 @@ export class PluginHostProcess {
       command = choice.runtime.binary
       args = confinedArgs(CHILD_ENTRY, plugin.directory)
       env = runtimeEnvironment(env, choice.runtime)
-      this.#confinement = { confined: true, runtime: `${choice.runtime.label} (Node ${choice.runtime.version})` }
+      const sandboxWas = this.#confinement?.confined ? this.#confinement.sandbox : undefined
+      this.#confinement = { confined: true, runtime: `${choice.runtime.label} (Node ${choice.runtime.version})`, ...(sandbox ? { sandbox } : {}) }
+      // Where there is a sandbox and it could not be applied, say so once; elsewhere the stats carry it.
+      if (process.platform === 'darwin' && sandbox && !sandbox.applied && (sandboxWas === undefined || sandboxWas.applied)) {
+        this.#logger.warn?.('plugin runs outside the sandbox', { plugin: plugin.id, reason: sandbox.reason })
+      }
     } else if (plugin && choice) {
       const reason = choice.runtime === null ? choice.reason : 'no runtime'
       if (this.#confinement?.confined !== false) {
@@ -834,6 +856,13 @@ export class PluginHostProcess {
     }
     // The memory limit reaches the plugin's heap from the start (`limits.ts`).
     args = [...this.#heapArgs(), ...args]
+    // The sandbox wraps the runtime, with the same reads the permission
+    // model grants; it holds from the runtime's first instruction.
+    if (plugin && choice?.runtime && sandbox?.applied) {
+      const wrapped = sandboxed(choice.runtime.binary, args, confinedReads(CHILD_ENTRY, plugin.directory), plugin.directory)
+      command = wrapped.command
+      args = wrapped.args
+    }
     const child = spawn(command, [...args], { stdio: ['pipe', 'pipe', 'pipe'], env })
     this.#child = child
     this.#reportedInstanceId = null
@@ -2771,6 +2800,13 @@ export interface SupervisedExtensionHostOptions {
   /** Replaces the probe, for tests. */
   readonly probeRuntime?: PluginRuntimeProber
   /**
+   * False runs confined plugins without the operating system's sandbox. On by
+   * default where there is one (macOS); see `sandbox.ts`.
+   */
+  readonly sandbox?: boolean
+  /** Replaces the sandbox probe, for tests. */
+  readonly probeSandbox?: PluginSandboxProber
+  /**
    * Whether an installed plugin that names proposed APIs may start, asked at
    * each start. Absent, none may. The kernel holds built-ins to its own
    * option, which the host sets to the same answer.
@@ -2858,6 +2894,12 @@ export class SupervisedExtensionHost {
       ...(this.#options.probeRuntime ? [this.#options.probeRuntime] : []),
     )
     return this.#runtimeChoice
+  }
+
+  /** Whether a confined plugin's process on `runtime` runs in the operating system's sandbox, or why not. */
+  #pluginSandbox(runtime: PluginRuntime): Promise<PluginSandbox> {
+    if (this.#options.sandbox === false) return Promise.resolve({ applied: false, reason: 'the sandbox is off' })
+    return choosePluginSandbox(runtime, CHILD_ENTRY, this.#options.probeSandbox ? { probe: this.#options.probeSandbox } : {})
   }
 
   /** Loads one of the repository's own plugins, in-proc. Not for third-party code. */
@@ -3020,6 +3062,7 @@ export class SupervisedExtensionHost {
         // second crash within five minutes waits for the person's Restart.
         ...(member.app ? { restarts: { count: 1, withinMs: 5 * 60_000 } } : {}),
         confinement: () => this.#pluginRuntime(),
+        sandbox: (runtime) => this.#pluginSandbox(runtime),
         // Every restart is held to the record too, not only the first start:
         // a plugin that rewrites its manifest and exits must not come back
         // under the permissions it gave itself.

@@ -2,9 +2,10 @@ import { withComputerRemoteInvocations, currentComputerRemoteInvocation } from '
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { createInterface } from 'node:readline'
+import { dirname } from 'node:path'
 
 import {
   ExtensionKernel,
@@ -89,6 +90,29 @@ if (probeAt !== -1) {
     report['spawn'] = 'ran'
   } catch (error) {
     report['spawn'] = errorCode(error)
+  }
+  // The sandbox probe (sandbox.ts) also asks for a write, a listing of a
+  // folder outside the grants and a signal to the parent: the permission
+  // model's probe never passes the write target and ignores the rest.
+  if (process.argv[probeAt + 3]) {
+    try {
+      writeFileSync(process.argv[probeAt + 3]!, 'written')
+      report['write'] = 'wrote'
+    } catch (error) {
+      report['write'] = errorCode(error)
+    }
+    try {
+      readdirSync(dirname(process.argv[probeAt + 2] ?? ''))
+      report['list'] = 'listed'
+    } catch (error) {
+      report['list'] = errorCode(error)
+    }
+    try {
+      process.kill(process.ppid, 0)
+      report['signal'] = 'sent'
+    } catch (error) {
+      report['signal'] = errorCode(error)
+    }
   }
   report['net'] = await new Promise<string>((resolve) => {
     try {
