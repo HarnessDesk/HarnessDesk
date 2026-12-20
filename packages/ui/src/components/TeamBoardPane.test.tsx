@@ -1691,6 +1691,18 @@ it('a wrapped Team disables adding, assigning, answering, reopening and abandoni
   expect(item.title).toBe('This Team is wrapped')
   expect(item.getAttribute('aria-describedby')).toBe(notes[0]!.id)
  }
+ // The bar's More says it once too, above Hand out and Start with a team.
+ await openBoardMore()
+ const menu=boardAction('Hand out').closest('[role="menu"]')!
+ const more=[...menu.querySelectorAll<HTMLElement>('[data-menu-note]')].filter(note=>note.textContent==='This Team is wrapped')
+ expect(more).toHaveLength(1)
+ for (const label of ['Hand out','Start with a team']) {
+  const row=boardAction(label)
+  expect(row.getAttribute('aria-disabled')).toBe('true')
+  expect(row.querySelector('[data-menu-hint]')).toBeNull()
+  expect(row.title).toBe('This Team is wrapped')
+  expect(row.getAttribute('aria-describedby')).toBe(more[0]!.id)
+ }
 })
 
 /**

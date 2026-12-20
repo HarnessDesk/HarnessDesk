@@ -799,7 +799,10 @@ leads its menu; a stopped Seat's **Open conversation** sits above the note, and
 the group opens on a rule after it so the note does not read as that row's
 second line), and a reason only one row has stays on that row. The room composer says a member
 refusal once too when every member shares it, in words written for all of them
-("No member has a mode setting.").
+("No member has a mode setting."). The top bar's More draws the rows a page adds
+as data, so it takes the reason as data too: a page's `moreRefusal`
+(`extraMoreRefusal` on `TopBar`) puts those rows in the group, which is how a
+wrapped Team's board says it once above **Hand out** and **Start with a team**.
 
 ### An earned line has to arrive whole
 

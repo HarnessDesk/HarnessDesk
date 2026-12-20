@@ -9707,7 +9707,10 @@ note as its accessible description, so a keyboard user still lands on the dim
 row and hears why. Without a refusal the group draws nothing, so a screen wraps
 the rows a state can refuse and leaves them wrapped. A row's own reason waits
 while the group refuses, and a nested group adds nothing, so the outer reason
-is the one said.
+is the one said. The top bar's More, whose page rows arrive as data rather
+than as children, takes the same reason as `extraMoreRefusal` (a page's
+`moreRefusal`) and draws those rows inside a `MenuGroup`, so a wrapped Team's
+Hand out and Start with a team say it once too.
 
 Rejected: a refusal on `Menu` itself. Most of these menus have a row the reason
 does not touch — a wrapped Team's pull request, a stopped Seat's conversation,

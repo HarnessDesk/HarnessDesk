@@ -637,9 +637,11 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       <MenuItem label="Board" disabled={layout.compact && 'Board needs at least 600px of content width'} onSelect={() => { setView('board'); close() }} />
       <MenuItem label="List" onSelect={() => { setView('list'); close() }} />
     </Menu> },
+    // A wrapped Team refuses both for one reason, which More says once above them.
+    moreRefusal: record && RECORD_REASON,
     more: [
-      { label: 'Hand out', disabled: record ? RECORD_REASON : openCards === 0 ? 'There are no open cards' : !(peers?.some(peer => !peer.busy)) ? 'No member is idle' : false, run: () => setHanding(true) },
-      { label: 'Start with a team', disabled: record ? RECORD_REASON : !emptyGoal || intents.length > 0 ? 'This Team already has work' : false, run: () => setStartingTeam(true) },
+      { label: 'Hand out', disabled: openCards === 0 ? 'There are no open cards' : !(peers?.some(peer => !peer.busy)) ? 'No member is idle' : false, run: () => setHanding(true) },
+      { label: 'Start with a team', disabled: !emptyGoal || intents.length > 0 ? 'This Team already has work' : false, run: () => setStartingTeam(true) },
     ],
   }, Boolean(owner))
 

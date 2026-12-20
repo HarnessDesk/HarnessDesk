@@ -165,7 +165,7 @@ const FIRST_ROW =
 export const hasMenuContent = (content: ReactNode): boolean => {
   if (content === null || content === undefined || typeof content === 'boolean') return false
   if (Array.isArray(content)) return content.some(hasMenuContent)
-  if (isValidElement<{children?:ReactNode}>(content) && content.type === Fragment) return hasMenuContent(content.props.children)
+  if (isValidElement<{children?:ReactNode}>(content) && (content.type === Fragment || content.type === MenuGroup)) return hasMenuContent(content.props.children)
   return true
 }
 
@@ -271,7 +271,8 @@ export const MenuGroup = ({ refusal, children }: { refusal?: string | false | nu
   const outer = useContext(GroupRefusalContext)
   const id = useId()
   const value = useMemo(() => (refusal ? { reason: refusal, id } : null), [refusal, id])
-  if (outer || !value) return <>{children}</>
+  // A group with no rows says nothing: a note with nothing under it refuses nothing.
+  if (outer || !value || !hasMenuContent(children)) return <>{children}</>
   return (
     <div data-menu-refused="">
       <MenuNote id={id}>{value.reason}</MenuNote>
