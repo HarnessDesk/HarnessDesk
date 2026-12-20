@@ -9244,6 +9244,25 @@ compatibility with versions that did not exist when it was written. A
 manifest without the field loads as before, because every plugin installed
 today predates it.
 
+## A bridge's own copy of its CLI is named, not only defaulted to — 2026-12-19
+
+The Claude bridge runs the Claude Code its Agent SDK ships whenever no
+installed copy qualifies, so a desk without the CLI listed Claude as
+available. The agent's sign-in, sign-out and status, though, ran the bare
+name `claude`, which nothing on such a computer answers (#2700). The
+install service now names the carried copy as the CLI the bridge drives
+when nothing installed qualifies. It finds that copy from the bridge's
+entry, the way the SDK itself finds it: the SDK package, then its
+per-platform sibling. The adapter already runs the agent's account
+commands with the copy it drives, so they reach the same program the
+sessions use, and Settings lists it as the fallback in use, "bundled with
+HarnessDesk". An installed copy that qualifies still wins, as before.
+
+**Rejected:** reading `CLAUDE_CODE_EXECUTABLE` in the executable lookup.
+It helps only someone who already knows the variable and the path inside
+the app. A copy installed beside the app on the desk's PATH works too, but
+it asks for a second install of something the app already ships.
+
 ## A Windows command is shown as typed, and PowerShell's reads are reads — 2026-12-19
 
 Codex reports each command as one string, its words joined with POSIX shell
