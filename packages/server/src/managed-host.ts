@@ -96,10 +96,23 @@ const serveDetached = async (options: Options, file: string): Promise<number> =>
   // SQLite's OS write lock is per home and releases even after SIGKILL. The
   // status file can be replaced under that lock without PID or unlink races.
   const lease = new DatabaseSync(join(options.home, 'managed-host.lock.sqlite'))
-  try { lease.exec('BEGIN EXCLUSIVE') }
-  catch (error) {
+  // A start racing on a fresh home can see SQLITE_BUSY while the file is still
+  // being created, so busy is retried briefly before it is read as "already
+  // running". The bound keeps a second start prompt while the first holds the
+  // lock for its whole life.
+  const until = Date.now() + 1000
+  let failure: unknown
+  for (;;) {
+    try { lease.exec('BEGIN EXCLUSIVE'); failure = undefined; break }
+    catch (error) {
+      failure = error
+      if ((error as { errcode?: number }).errcode !== 5 || Date.now() >= until) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+  if (failure !== undefined) {
     lease.close()
-    const busy = (error as { errcode?: number }).errcode === 5
+    const busy = (failure as { errcode?: number }).errcode === 5
     if (process.connected) process.send?.(busy ? alreadyRunning : startFailed)
     return 1
   }
