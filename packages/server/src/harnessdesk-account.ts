@@ -386,21 +386,28 @@ export class HarnessDeskAccount {
       if (!this.#current(generation)) return this.#snapshot
       this.#emit({ status: 'pending', desk: this.#desk(), phones: [], pending: { userCode: started.userCode, verifyUrl: page.href, expiresAt: started.expiresAt } })
       this.#schedule(() => this.#poll(generation), Math.min(30, Math.max(1, started.intervalSeconds)))
-      try { await this.#options.openExternal(page.href) }
-      catch { if (this.#current(generation)) this.#openFailed(true) }
+      this.#open(page.href, generation)
       return this.#snapshot
     })
   }
   openSignIn() { return this.#serialize(async () => {
-    if (this.#pending && this.#options.openExternal) {
-      const generation = this.#generation
-      let failed = false
-      try { await this.#options.openExternal(this.#pending.verifyUrl) }
-      catch { failed = true }
-      if (this.#current(generation)) this.#openFailed(failed)
-    }
+    if (this.#pending) this.#open(this.#pending.verifyUrl, this.#generation)
     return this.#snapshot
   }) }
+  #opening = 0
+  /**
+   * Opens the sign-in page without holding the queue. Saying no browser opened can take the system a while (an
+   * opener can wait on its own error dialog until the person closes it), and Cancel or a poll must not wait behind
+   * it. A new attempt clears the mark while it runs; only the latest attempt's answer counts.
+   */
+  #open(url: string, generation: number) {
+    const open = this.#options.openExternal
+    if (!open) return
+    const attempt = ++this.#opening
+    this.#openFailed(false)
+    const settle = (failed: boolean) => { if (attempt === this.#opening && this.#current(generation)) this.#openFailed(failed) }
+    void Promise.resolve().then(() => open(url)).then(() => settle(false), () => settle(true))
+  }
   /** Whether the page could be opened here. When it could not, the card offers its link to open on another device. */
   #openFailed(failed: boolean) {
     const pending = this.#snapshot.pending

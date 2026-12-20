@@ -9665,10 +9665,12 @@ Two things were wrong, and both are fixed. The card did not know, because on
 Linux Electron starts `xdg-open` and reports success whether or not a browser
 opened. The desktop now runs `xdg-open` itself for sign-in and decides by its
 exit: a non-zero exit, a signal or no `xdg-open` at all is a page that did not
-open. One still running after a few seconds counts as opened, because some
-setups keep it until the browser closes. The host then marks the pending
-sign-in (`openFailed`), and the card says **Couldn’t open a browser** and leads
-with **Copy link**. And the card offered no other way to the page, so it now
+open. No timer guesses sooner, because an opener can stay running while the
+desktop's own error dialog is up and only fail once it is closed. So the host
+never waits on the open: Cancel and the poll go on, a new attempt clears the
+mark while it runs, and only the latest attempt's answer counts. A failure
+marks the pending sign-in (`openFailed`), and the card says
+**Couldn’t open a browser** and leads with **Copy link**. And the card offered no other way to the page, so it now
 always names the page, host and path, and always offers **Copy link**. The
 desk cannot tell whether a page that opened is in front of anyone: a desk
 reached through a remote session may open it on a screen nobody is looking at.

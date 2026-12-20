@@ -15,10 +15,11 @@ const fakeSpawn = () => {
   }
   return { spawn, calls }
 }
-/** Timers the test runs by hand. */
-const fakeTimers = () => {
-  const due = []
-  return { due, setTimer: fn => { due.push(fn); return fn }, clearTimer: fn => { const at = due.indexOf(fn); if (at >= 0) due.splice(at, 1) } }
+const pending = async promise => {
+  let state = 'pending'
+  promise.then(() => { state = 'resolved' }, () => { state = 'rejected' })
+  await new Promise(resolve => setImmediate(resolve))
+  return state
 }
 
 test('macOS and Windows open the page with the system call, and its failure is the opener’s', async () => {
@@ -34,35 +35,29 @@ test('macOS and Windows open the page with the system call, and its failure is t
 
 test('Linux runs xdg-open on the page alone, apart from the desk, and counts a clean exit as opened', async () => {
   const { spawn, calls } = fakeSpawn()
-  const timers = fakeTimers()
-  const open = createBrowserOpener({ platform: 'linux', openExternal: () => assert.fail('Electron cannot tell'), spawn, ...timers })
-  const opening = open(url)
+  const opening = createBrowserOpener({ platform: 'linux', openExternal: () => assert.fail('Electron cannot tell'), spawn })(url)
   assert.deepEqual(calls.map(({ command, args, options }) => ({ command, args, options })), [{ command: 'xdg-open', args: [url], options: { stdio: 'ignore', detached: true } }])
+  // It never keeps the desk from quitting.
+  assert.equal(calls[0].child.unrefed, true)
   calls[0].child.emit('exit', 0, null)
   await opening
-  assert.equal(timers.due.length, 0)
 })
 
 test('Linux fails when no browser opened: xdg-open missing, exiting non-zero, or stopped', async () => {
   for (const end of [child => child.emit('error', Object.assign(new Error('spawn xdg-open ENOENT'), { code: 'ENOENT' })), child => child.emit('exit', 3, null), child => child.emit('exit', null, 'SIGTERM')]) {
     const { spawn, calls } = fakeSpawn()
-    const timers = fakeTimers()
-    const opening = createBrowserOpener({ platform: 'linux', openExternal: () => assert.fail('unused'), spawn, ...timers })(url)
+    const opening = createBrowserOpener({ platform: 'linux', openExternal: () => assert.fail('unused'), spawn })(url)
     end(calls[0].child)
     await assert.rejects(opening, /xdg-open/)
-    assert.equal(timers.due.length, 0)
   }
   const thrown = createBrowserOpener({ platform: 'linux', openExternal: () => assert.fail('unused'), spawn: () => { throw new Error('spawn refused') } })
   await assert.rejects(thrown(url), /spawn refused/)
 })
 
-test('Linux counts an xdg-open still running after a few seconds as opened, and lets it run on its own', async () => {
+test('Linux waits for xdg-open however long it runs, so a failure after the desktop’s own error dialog still counts', async () => {
   const { spawn, calls } = fakeSpawn()
-  const timers = fakeTimers()
-  const opening = createBrowserOpener({ platform: 'linux', openExternal: () => assert.fail('unused'), spawn, ...timers })(url)
-  timers.due.shift()()
-  await opening
-  assert.equal(calls[0].child.unrefed, true)
-  // A late exit, even a failing one, changes nothing once the page counted as opened.
+  const opening = createBrowserOpener({ platform: 'linux', openExternal: () => assert.fail('unused'), spawn })(url)
+  assert.equal(await pending(opening), 'pending')
   calls[0].child.emit('exit', 1, null)
+  await assert.rejects(opening, /exited with 1/)
 })
