@@ -1,4 +1,4 @@
-import { isWaitingOnYou, LEAD_INBOX_LIMIT, leadDisplayName, leadNeedsYou, type LeadDeskSummary, type LeadDeskWaiting, type LeadDeskWaitingItem, type LeadInbox, type LeadInboxItem, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { isWaitingOnYou, LEAD_INBOX_LIMIT, leadDisplayName, leadNeedsYou, workWaitWords, type LeadDeskSummary, type LeadDeskWaiting, type LeadDeskWaitingItem, type LeadInbox, type LeadInboxItem, type LeadWindowProjection } from '@harnessdesk/protocol'
 
 import { scrub } from '../phone-redact.js'
 
@@ -44,10 +44,13 @@ export const leadInbox = (input: {
   /** The Lead's question that is open now, or null when none is. */
   readonly ask?: LeadInboxAsk | null
 }): LeadInbox => {
-  const work: LeadInboxItem[] = (input.desk?.needsYou ?? []).map(item => ({
-    id: `${item.kind}:${item.id}`, kind: item.kind, title: scrub(item.title ?? '', 160) || 'Untitled', ...(item.project ? { project: item.project } : {}),
-    ...(item.detail ? { detail: scrub(item.detail, 300) } : item.reason ? { detail: item.reason } : {}), at: item.updatedAt, needsYou: true, target: item.id,
-  }))
+  const work: LeadInboxItem[] = (input.desk?.needsYou ?? []).map(item => {
+    // Why it waits, in words: a Team's own sentence, else the words for its stage reason. A reason is a host slug and is
+    // never sent as text; one with no words is left unsaid, and the row falls back to its project.
+    const detail = item.detail ? scrub(item.detail, 300) : workWaitWords(item.reason)
+    return { id: `${item.kind}:${item.id}`, kind: item.kind, title: scrub(item.title ?? '', 160) || 'Untitled', ...(item.project ? { project: item.project } : {}),
+      ...(detail ? { detail } : {}), at: item.updatedAt, needsYou: true, target: item.id }
+  })
   const lead = leadItems(input.window, input.now, input.ask, input.askSeenAt)
   const waiting = [...lead, ...work.sort((a, b) => b.at - a.at)].slice(0, LEAD_INBOX_LIMIT)
   // The keys a kept notice opens the same work by: `session:<runtime>:<session>` for a chat, `team:<id>` for a Team.

@@ -13,6 +13,7 @@ export {
 export { serve, type RunningServer, type ServeOptions } from './server.js'
 export { SessionRegistry, type SessionRecord } from './registry.js'
 export { StateStore, defaultStateDir, type AppState, type WorkspaceRecord } from './state.js'
+export { ProposedApiSwitch } from './proposed-api.js'
 export { Logger, type LogLevel, type LogRecord, type LoggerOptions } from './log.js'
 export { LocalFiles, asText, browseDirectories, confine, describeWorkspace, fuzzyScore, searchFiles } from './workspace.js'
 export * as git from './git.js'

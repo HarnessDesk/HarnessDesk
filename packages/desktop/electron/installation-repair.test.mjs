@@ -47,13 +47,14 @@ test('no action or new dialog occurs after quit begins while the dialog is pendi
   assert.equal(await r.repair, 'stopped'); assert.equal(r.opens.length, 0); assert.equal(r.dialogs.length, 1)
 })
 
-test('the actual startup routes packaged missing UI to repair before Host construction', async () => {
+test('the actual startup routes packaged missing UI to repair before the keystore is asked and the Host is built', async () => {
   const { readFile } = await import('node:fs/promises')
   const source = await readFile(new URL('./main.mjs', import.meta.url), 'utf8')
   const start = source.indexOf('const start = async () => {')
+  const keystore = source.indexOf('  const keystore = await openKeystore(', start)
   const bootstrap = source.indexOf('  const bootstrap = createDefaultHost(', start)
-  assert.ok(start >= 0 && bootstrap > start)
-  const section = source.slice(start + 'const start = async () => {'.length, bootstrap)
+  assert.ok(start >= 0 && keystore > start && bootstrap > keystore)
+  const section = source.slice(start + 'const start = async () => {'.length, keystore)
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const run = new AsyncFunction('app', 'existsSync', 'uiRoot', 'openInstallationRepair', `${section}\nreturn 'normal'`)
   let repairs = 0

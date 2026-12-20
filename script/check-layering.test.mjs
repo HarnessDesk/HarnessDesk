@@ -375,6 +375,12 @@ test('cli import boundary permits client entries and protocol while refusing bac
     "await import(dependency)", "require(dependency)",
   ]) assert.equal(rule.offenders(source, 'packages/cli/src/bin.ts').length, 1, source)
   assert.deepEqual(rule.offenders("const description = '@harnessdesk/server'; // require('ws')", 'packages/cli/src/bin.ts'), [])
+  // The plugin-author module alone works on the person's own folder, with the host's reading code.
+  for (const source of ["import { stat } from 'node:fs/promises'", "await import('@harnessdesk/cordis-host')"]) {
+    assert.deepEqual(rule.offenders(source, 'packages/cli/src/plugin-author.ts'), [], source)
+    assert.equal(rule.offenders(source, 'packages/cli/src/cli.ts').length, 1, source)
+  }
+  assert.equal(rule.offenders("import '@harnessdesk/server'", 'packages/cli/src/plugin-author.ts').length, 1)
 })
 
 test('relative import boundaries refuse URL suffixes and encoded paths', () => {
