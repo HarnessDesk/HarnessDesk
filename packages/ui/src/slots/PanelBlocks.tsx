@@ -36,6 +36,7 @@ import { Suspense, useContext, useEffect, useMemo, useState, type ReactNode, typ
 
 import { actionLabel, type PluginAction, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
+import { commandScope, contributionsHere } from '../lib/contributions'
 import { useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CodeView, editorLook, DiffView } from '../editor'
@@ -79,11 +80,13 @@ const isPanelData = (value: unknown): value is UiPanelData =>
 interface DeclaredStep { readonly action: PluginAction; readonly plugin: string }
 
 const useDeclaredAction = (): ((command: string) => DeclaredStep | null) => {
-  const { contributions, plugins } = useSnapshot()
+  const { contributions, plugins, activeSessionKey } = useSnapshot()
   const owner = useContext(PanelOwner)
   return (command) => {
     if (!owner) return null
-    const found = contributions.find((entry) => entry.kind === 'command' && String(entry.owner) === owner && entry.name === command)
+    // The command that will run: the plugin's first of that name whose scope applies where the desk runs it.
+    const found = contributionsHere(contributions, commandScope(activeSessionKey))
+      .find((entry) => entry.kind === 'command' && String(entry.owner) === owner && entry.name === command)
     const id = found?.kind === 'command' ? found.action : undefined
     if (!id) return null
     const plugin = plugins.find((one) => String(one.instanceId) === owner)

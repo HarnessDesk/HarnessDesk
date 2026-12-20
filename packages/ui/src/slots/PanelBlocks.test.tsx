@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CapabilityContribution, UiBlock } from '@harnessdesk/protocol'
+import { sessionKey, type CapabilityContribution, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -534,6 +534,17 @@ describe('a button whose command is a declared action', () => {
     expect(asked()).toBe(true)
     click(yesButton('Stop the bot')!)
     expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'acme')
+  })
+
+  it('asks about the command that will run: one scoped to another conversation is not it', () => {
+    const before = declared()
+    const elsewhere = { kind: 'command', id: 'c0', owner: 'acme', scope: { kind: 'session', sessionId: 'other-chat' }, name: 'stop-all', description: 'Stop there' }
+    const here = { ...(before.contributions![0] as object), scope: { kind: 'session', sessionId: 'this-chat' } }
+    const snapshot = { ...before, contributions: [elsewhere, here] as unknown as AppSnapshot['contributions'], activeSessionKey: sessionKey('codex' as RuntimeId, 'this-chat' as SessionId) }
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot })
+    click(container.querySelector('button')!)
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(asked()).toBe(true)
   })
 
   it('runs a tree row\'s command that declares no step at once, as before', () => {
