@@ -18,6 +18,7 @@ import { LeadMemorySection } from './LeadMemory'
 import { LeadAutonomySection } from './LeadAutonomySettings'
 import { LeadMentionBudget } from './LeadMentionBudget'
 import { LeadRulesSection } from './LeadRulesSettings'
+import { PluginStepSettings } from './PluginStepSettings'
 
 const modes = { plan: 0, default: 1, manage: 2 }
 const effects = { deny: 0, ask: 1, allow: 2 }
@@ -139,10 +140,10 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
 
 /**
  * A door into one row of this page, from a digest item or anywhere else that names it: a kept note (`memory:m4`), an
- * autonomy kind (`autonomy:brief`) or a rule section (`rules:done`). Each section reads its own view, so the row may
+ * autonomy kind (`autonomy:brief`), a rule section (`rules:done`) or a plugin step (`steps:shipper.release`). Each section reads its own view, so the row may
  * arrive after the page does: the page waits for it (a few seconds at most), then brings it into view and focus once.
  */
-const SETTINGS_ROW_FOCUS = /^(memory|autonomy|rules):([\w.:-]{1,200})$/
+const SETTINGS_ROW_FOCUS = /^(memory|autonomy|rules|steps):([\w.:-]{1,200})$/
 const useSettingsRowFocus = (focus: string | null | undefined, nonce?: number): void => {
   const store = useStore(), done = useRef<string | null>(null)
   useEffect(() => {
@@ -185,5 +186,7 @@ export const LeadSettingsSection = (props: { readonly focus?: string | null; rea
   const { features } = useSnapshot()
   return <><FeatureSettings feature="lead" />
     {features && !features.problem && (features.lead ? <EnabledLeadSettingsSection {...props} /> : null)}
+    {/* A plugin's steps wait for the person whether or not the Lead is on, so their table is here either way. */}
+    <PluginStepSettings />
   </>
 }

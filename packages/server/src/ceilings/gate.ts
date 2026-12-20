@@ -67,6 +67,9 @@ export interface HeldQuestion {
   readonly reason: string
   readonly facts?: readonly { readonly label: string; readonly value: string }[]
   readonly options?: readonly import('@harnessdesk/protocol').ApprovalOption[]
+  /** A plugin's step waiting for the person (`consent/gate.ts`): the card asks "Approve this step?". */
+  readonly asks?: 'action'
+  readonly step?: import('@harnessdesk/protocol').ApprovalStep
 }
 
 export interface GatedCall {

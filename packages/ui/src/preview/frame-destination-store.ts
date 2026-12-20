@@ -64,6 +64,12 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       const { path } = params as HostParams<'workspace/open'>
       return { path, realPath: path, name: path.split('/').at(-1) || path, lastOpenedAt: 1 }
     }
+    // What the scene holds is what the desk keeps: a frame that sets a conversation's
+    // tasks answers a read of them with those, whatever its agent keeps itself.
+    if (method === 'tasks/list') {
+      const query = params as HostParams<'tasks/list'>
+      return store.getSnapshot().tasks.get(sessionKey(query.runtime, query.sessionId)) ?? []
+    }
     if (method === 'session/read' || method === 'session/resume') {
       const query = params as { runtime: RuntimeId; sessionId: SessionId }
       const session = store.getSnapshot().sessions.get(sessionKey(query.runtime, query.sessionId))

@@ -1,4 +1,4 @@
-import { leadRequestFailure, leadStage, leadWorkGroup, type LeadPresenceView, NO_CAPABILITIES, type LeadWorkBoard, type LeadWorkCard, type LeadWorkStage, runtimeId, type LeadAcceptanceContract, type LeadStageFacts, type LeadCard, type LeadContextFacts, type LeadMemory, type LeadMemoryView, type LeadSettingsProposal, LEAD_RULE_DEFAULTS, type LeadSchedule, type LeadWindowProjection, type RuntimeInfo } from '@harnessdesk/protocol'
+import { leadRequestFailure, leadStage, leadWorkGroup, type LeadPresenceView, NO_CAPABILITIES, type LeadWorkBoard, type LeadWorkCard, type LeadWorkStage, runtimeId, type LeadAcceptanceContract, type LeadStageFacts, type LeadCard, type LeadContextFacts, type LeadMemory, type LeadMemoryView, type LeadSettingsProposal, LEAD_RULE_DEFAULTS, type LeadSchedule, type LeadWindowProjection, type RuntimeInfo, readPluginActions, type ConsentPolicyRow, type PluginAction } from '@harnessdesk/protocol'
 
 /** Synthetic data only. No desktop, key store, transport connection or provider. */
 export const leadRuntime: RuntimeInfo = { id: runtimeId('fixture'), name: 'Fixture', capabilities: NO_CAPABILITIES, presentation: { name: 'Demo runtime' } }
@@ -61,7 +61,7 @@ export const leadMemoryView: LeadMemoryView = { version: 1, revision: 7, auto: f
     { version: 7, at: Date.parse('2026-11-09T03:00:00Z'), by: 'tidy', added: 1, removed: 2, changed: 1, tidy: { merged: 2, replaced: 0, archived: 1 }, undoable: true },
     { version: 6, at: Date.parse('2026-11-08T17:20:00Z'), by: 'person', added: 1, removed: 0, changed: 0, undoable: true },
     { version: 5, at: Date.parse('2026-11-08T16:05:00Z'), by: 'lead', added: 1, removed: 0, changed: 0, undoable: false, erased: true }] }
-export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'wake-ledger', 'first-name', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'rate-limited'] as const
+export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'wake-ledger', 'first-name', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'rate-limited', 'settings-plugin-steps'] as const
 export type LeadScene = typeof LEAD_SCENES[number]
 export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
   const base = leadProjection(), thread = { ...base.thread }
@@ -286,3 +286,23 @@ export const leadPresenceFixture = (now = Date.now()): LeadPresenceView => ({ ve
     { kind: 'done', about: 'setting', id: `setting:autonomy:brief:${now - 1_800_000}`, title: 'Morning brief, Act', fact: 'Applied in Settings', ref: { kind: 'setting', id: 'autonomy:brief' }, at: now - 1_800_000 }] },
   asks: [{ id: 'ask-answered', status: 'answered', answer: { option: 'Fix focus only', by: 'iPhone', at: now - 3_600_000 } }, { id: 'ask-expired', status: 'expired', expiresAt: now - 600_000 },
     { id: 'ask-replaced', status: 'expired', replacedBy: 'ask-live' }, { id: 'ask-live', status: 'open' }] })
+
+/** The steps two installed plugins declare, as one project's table shows them: a default, a choice, a proposal and a step asked every time. */
+export const pluginStepRows: ConsentPolicyRow[] = (() => {
+  const shipper = readPluginActions([
+    { id: 'archive', sentence: 'Archive {build}', undoable: true, audience: 'private', default: 'act', fromNowOn: true },
+    { id: 'upload-testing', sentence: 'Upload {build} to testing', undoable: true, audience: 'private', fromNowOn: true },
+    { id: 'submit-review', sentence: 'Submit {build} for review', undoable: true, fromNowOn: true },
+    { id: 'release', sentence: 'Release {build} to everyone', undoable: false },
+  ]).actions
+  const poster = readPluginActions([{ id: 'post', sentence: 'Publish {post} in public', undoable: false }]).actions
+  const row = (plugin: string, pluginName: string, action: PluginAction, extra: Partial<ConsentPolicyRow> = {}): ConsentPolicyRow =>
+    ({ plugin, pluginName, action, mode: action.defaultMode, chosen: false, ...extra })
+  return [
+    row('poster', 'Poster', poster[0]!, { mode: 'off', chosen: true }),
+    row('shipper', 'Shipper', shipper[0]!),
+    row('shipper', 'Shipper', shipper[3]!),
+    row('shipper', 'Shipper', shipper[2]!, { mode: 'observe', chosen: true }),
+    row('shipper', 'Shipper', shipper[1]!, { proposed: 'act' }),
+  ]
+})()

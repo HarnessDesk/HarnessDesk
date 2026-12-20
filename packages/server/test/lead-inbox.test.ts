@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { isWaitingOnYou, LEAD_UNSENT_WAITS, leadNeedsYou, leadPersonNeeds, leadStage, type LeadDeskSummary, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { isLeadReasonSlug, isWaitingOnYou, LEAD_UNSENT_WAITS, leadNeedsYou, leadPersonNeeds, leadStage, type LeadDeskSummary, type LeadWindowProjection } from '@harnessdesk/protocol'
 
 import { leadInbox, leadInboxWaiting } from '../src/lead/inbox.js'
 
@@ -22,6 +22,22 @@ test('the bell and the phone list one inbox: the Lead waiting, the Team that nee
   ])
   assert.equal(inbox.needsYou, 2, 'a notice is kept to read, never counted')
   assert.equal(inbox.items[0]!.detail, 'lead-request-interrupted', 'the Lead line carries the host slug, never model text')
+})
+
+test('a chat or a Team that needs the person says why in words, never its stage reason, and a reason with no words says nothing', () => {
+  const at = NOW - 60_000
+  const chat = (id: string, reason?: string) => ({ id: `codex:${id}`, title: `Chat ${id}`, project: 'HarnessDesk', kind: 'chat' as const, state: 'needs-you' as const, updatedAt: at, ...(reason ? { reason } : {}) })
+  const inbox = leadInbox({ window: null, kept: [], now: NOW, desk: desk([
+    chat('s1', 'worker-approval'), chat('s2', 'failed'), chat('s3', 'queue-paused'), chat('s4', 'something-new'), chat('s5'),
+    { ...team, id: 'goal-a', reason: 'needs-you' },
+    { ...team, id: 'goal-b', reason: 'needs-you', detail: 'Jane Doe asks which branch to use' },
+  ]) })
+  assert.deepEqual(inbox.items.map(item => [item.id, item.detail]), [
+    ['chat:codex:s1', 'Waits for your approval'], ['chat:codex:s2', 'Its last turn failed'], ['chat:codex:s3', 'Queued work is paused'],
+    ['chat:codex:s4', undefined], ['chat:codex:s5', undefined],
+    ['team:goal-a', 'Waits for your answer'], ['team:goal-b', 'Jane Doe asks which branch to use'],
+  ])
+  for (const item of inbox.items) if (item.detail !== undefined) assert.ok(!isLeadReasonSlug(item.detail), `${item.id} sends a bare reason: ${item.detail}`)
 })
 
 test('an open question from the Lead is an inbox row of its own, whatever the Lead\'s stage, and leaves once it is not open', () => {

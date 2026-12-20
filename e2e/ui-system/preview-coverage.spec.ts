@@ -787,7 +787,7 @@ test.describe('preview coverage', () => {
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
 
-    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow', '?frame-wall=team&frame-play=1', '?walkthrough']).entries()) test(`coverage page 1: query ${item}`, async () => {
+    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow', '?frame-wall=team&frame-play=1', '?walkthrough', '?app-tier']).entries()) test(`coverage page 1: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto(`/preview.html${query}`)
       if (query === '?board-list') {
@@ -808,6 +808,7 @@ test.describe('preview coverage', () => {
       await settleCoveragePage(page)
       const result = await collectCoverage(page)
       if (query === '?frame-wall=team&frame-play=1') expect(result.covered).toContain('components/PlayFindings.tsx#PlayFindings')
+      if (query === '?app-tier') expect(result.covered).toEqual(expect.arrayContaining(['components/AppPage.tsx#AppPage', 'components/SidebarApps.tsx#SidebarApps']))
       allComponents = result.allComponents
       for (const file of result.covered) covered.add(file)
     })
@@ -872,7 +873,7 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
-    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
+    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=settings-plugin-steps', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
       // These app scenes own timers and subscriptions, so each gets its own context.
       // Use the configured base URL: the inventory page starts on about:blank.
@@ -887,6 +888,7 @@ test.describe('preview coverage', () => {
           expect((await collectCoverage(page)).covered).toContain('components/LeadPullRequestStatus.tsx#LeadPullRequestStatus')
         }
         if (query === 'lead-synthetic=settings-configured') await expect(page.getByRole('combobox', { name: 'Permission mode', exact: true })).toBeVisible()
+        if (query === 'lead-synthetic=settings-plugin-steps') await expect(page.getByRole('combobox', { name: 'Release build to everyone (Shipper)', exact: true })).toBeVisible()
         // The Lead's offered note sits under the reply it came with, with Keep, Edit and No.
         if (query === 'lead-synthetic=memory-proposal') await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible()
         // The Lead's proposed settings changes sit under the reply that proposes them, each with Apply and No.

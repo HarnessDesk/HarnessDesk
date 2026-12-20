@@ -606,6 +606,33 @@ remains a reading. A plan card with one window names it beside the headline
 reading and draws its meter once. Multiple windows keep their named meter rows.
 A row fills when its destination window is open.
 
+**Apps** follows those five rows once a plugin with a screen of its own is
+installed, and is absent until then. Each app is a row, sorted by name, with
+the name and icon its manifest gives; the desk tints the icon and draws the
+row's state itself, so a page cannot set a badge, a count or a colour. A
+plugin that was refused at start or stopped after crashing reads **Stopped**
+beside its name. The row's marks follow the conversation rows' order, ready
+for plugins that ask the person and run jobs: **Needs you** first, then a
+failed job, then a running one, with a spinner whose hover names the job, its
+progress and the time left. Right-click (or **⋯**) offers
+Open, Plugin settings…, Hide from sidebar and Uninstall…. A hidden app stays
+installed, in Customize › Plugins and in ⌘K (**Open Video Studio**), and its
+page's **⋯** offers Show in sidebar; uninstalling it forgets the choice. An app's
+page keeps the desk's top bar (the app's icon and name, a chip saying where it
+was installed from — **Built in**, **From npm** or **From a folder**, with the
+package or folder on hover — Reload, and **⋯** with Restart, Show its log,
+Plugin settings… and Uninstall…) and fills the main area below it. The desk
+draws every state in the page's place: **Starting…** after half a second,
+**Not answering** with Restart after fifteen, refused with the reason
+(**Review and allow** when it changed since it was installed), stopped with
+the time it quit, its exit code, Restart and Show its log, **page was closed**
+with why and Reload when the desk closed the page, and an offline notice
+above the page. The desk shows
+any question it asks for the app in its own chrome above the page, with the
+page dimmed. In a plain browser an app's page says it opens in the HarnessDesk
+app, and the phone shows no app pages. [Extending](extending.md#a-screen-of-its-own) is the
+author's side.
+
 The magnifier beside the brand says **Search everything (⌘K)** and opens the
 search palette across sessions, files, agents and commands. The funnel beside
 **Projects** filters the conversation list by title. Its field is named **Filter
@@ -1355,6 +1382,26 @@ lines between turns. While something is running, every
 door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab, and
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).
+
+**A plugin's job is one of those cards, and Activity lists them all.** A job
+an agent or a panel button started — a build, a render, an export a plugin
+runs for minutes ([jobs and artifacts](extending.md#jobs-and-artifacts)) —
+is a card among its conversation's background tasks: *Job*, its state in
+words (Waiting, Running, Done, Failed, Stopped, Interrupted), how far along
+it is as a figure, what it is doing on the line under its name, its log, and
+Stop while it runs. Once it is done that line names the files it made; a job
+that did not succeed says why, whole. Activity heads its tasks with the
+desk's **Jobs** card: every job on the desk, whoever started it and from
+wherever, each with its plugin's name, Stop on the live ones and **Log**,
+which reads the end of the job's log and the names of what it made when
+asked. The card is absent while there are none, and opens itself while a job
+runs or one needs a look. A job the desk's restart cut short reads
+**Interrupted**, with that reason, rather than running forever.
+
+A plugin's panel can show a picture or a video it keeps as an artifact. The
+window reads it from the desk on that plugin's behalf; a picture opens larger
+on a click, a video plays in place with the platform's controls, and one past
+16 MB waits for **Show the video** rather than loading unasked.
 
 An agent’s named development server appears under **Servers** with its name,
 loopback address, **Copy URL** and **Stop**. The address opens in the Browser
@@ -2303,6 +2350,11 @@ full description on hover; the plugin page keeps the full description visible.
 Tools that reach the active runtime through the session request say so once above
 the group. Tools available only through the runtime's own configuration keep
 that exception beside their title.
+The Plugins list ends with a **Developer** section holding one switch, **Allow
+proposed APIs**. A released build offers it off, with the sentence that such
+APIs can change or be removed in any update; a plugin that names one is listed
+as failed until it is on. A build run from source shows it on and disabled,
+saying so. The section is hidden while the list is filtered.
 
 Model efforts are words beside the description, and endpoint, key and preset
 removals live in their row’s actions menu. Keyboard shortcuts show one keycap
@@ -3815,6 +3867,37 @@ added a line or wrote the whole section. These pages and the cards call the Lead
 by its chosen name (Dex or Lex), as the phone does. A paired phone receives each
 saved section's newest five versions with their words and the shipped words, so
 it can show earlier wording and a diff; restoring stays at the desk.
+
+Settings › Lead › Plugin steps is there whether or not the Lead is on, and
+only when an installed plugin declares a step that waits for the person
+([extending.md](extending.md#steps-that-wait-for-a-person)). A Project picker,
+shown when the desk has opened more than one, chooses whose table it is; a
+worktree's table is its repository's. Each row is one step, titled with the
+plugin's sentence (its fields shown by name), with the plugin's name as a chip
+and a Cannot be undone chip where that is so, and a mode menu of Off, Observe,
+Ask and Act, the plugin's default marked (default). Act is greyed out for a
+step that may not be allowed from now on, and Observe for a step that cannot be
+undone; each greyed choice says why on hover. A mode the Lead proposed is the
+row's second line ("Dex proposes Act.") with Apply and No beside the menu; it
+changes nothing until Apply. A note under the table says Act's and Observe's
+rules once.
+
+A step set to Ask is a card in its conversation titled **Approve this step?**:
+the plugin's sentence, each value the call filled in set in the code face so it
+never reads as the plugin's words; every argument the call carries as a labelled
+fact, in the order the sentence and the tool name them, nested values as compact
+JSON and any past twelve under "+N more"; a value cut short, or folded onto one
+line, has a Show the full value control under it that opens every character of
+it in the code face, invisible ones written out as escapes; whether it can be undone and when no
+answer becomes a no, with Allow once, Refuse and, where the step allows it, From
+now on, whose line under it says it sets the project's row to Act. A
+conversation whose project the desk cannot name gets a card with a line saying
+so and no From now on. The card goes when the call that asked is gone — the
+agent cancelled it, it timed out, or its turn ended — and the same step asked
+again in that conversation reuses the card showing. A paired phone titles the
+same card Approve a step and puts the facts under the sentence; it never offers
+From now on, and a step with a value it would cut short says to review it on the
+desk.
 
 Settings › Lead › Memory says the Lead reads Core at the start of each conversation and searches Archive when it needs to. Its header holds Export (the notes as JSON) and Forget all, whose confirmation says it also empties the conversation copy the Lead searches and that the Lead's journal keeps its record. A switch, Keep the Lead's notes without asking, lets facts and lessons skip To review; an Add a note field adds the person's own note. To review lists waiting proposals with Keep, Edit and No; Core shows how much of its 6 KB is used, with a warning tone past 90%; Archive follows; each note offers Edit, Archive or Move to Core, and Forget, whose confirmation says what goes (the note, every saved version, passages that quote it) and what stays (the conversation it came from, the Lead's journal), since it cannot be undone, with a chip when the Lead wrote it or when the current plan cites it. History lists the last eight changes, and Undo on any change that can be undone. A Forget is its own row (You · 1 forgotten); a change whose words it took out keeps its counts under a Forgotten chip and can no longer be undone, so the list never reads only no change. When the desk could not hand the latest change to the Lead, an error banner at the top says the Lead still reads the version before it. In the Lead's thread, the same proposals sit under the reply they came with.
 

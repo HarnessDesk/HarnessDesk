@@ -28,7 +28,26 @@ import {
   type ScopeQuery,
   type WorkspaceAdmission,
   type ToolResult,
+  readPluginActions,
+  type PluginAction,
+  type PluginActionDeclaration,
 } from '@harnessdesk/protocol'
+import {
+  consentLedger,
+  consentResultNote,
+  decideConsent,
+  takeUpstreamConsent,
+  toolCallSignal,
+  toolCallWaiting,
+  toolConsentQuestion,
+  toolIsGated,
+  CONSENT_WITHDRAWN,
+  withConsentCall,
+  withConsentNote,
+  withConsentToken,
+  type ConsentGrant,
+  type ConsentOwner,
+} from './consent.js'
 
 import { FsService, HttpService, ShellService, WorkspaceService } from './capabilities.js'
 import { browserAccess, BrowserService, setBrowserSettings, type BrowserSettings } from './browser.js'
@@ -45,10 +64,12 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
+import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
-import { describePermissions } from './manifest.js'
+import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
-import { ALL_PERMISSIONS, HostRuntime, type WorkspaceState } from './runtime.js'
+import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
+import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import {
   CommandsService,
   ContextService,
@@ -99,6 +120,24 @@ export interface PluginManifest {
   /** Anything not declared is denied. */
   readonly permissions?: Partial<PluginPermissions>
   readonly configSchema?: JsonSchema
+  /** The screen it declares, under the `app` grant (`app.ts`). */
+  readonly app?: PluginAppManifest
+  /**
+   * The steps the plugin can take that wait for a person's say
+   * (`plugin-actions.ts`). Read with `readPluginActions` wherever the host
+   * needs them; a list it cannot read in full gives the plugin none.
+   */
+  readonly actions?: readonly PluginActionDeclaration[]
+  /** Proposed APIs the plugin uses, by name; see `proposals.ts`. */
+  readonly proposedApi?: readonly string[]
+}
+
+/** A plugin's own screen: paths inside its folder, checked by `parseManifest`. */
+export interface PluginAppManifest {
+  /** The page, an `.html` file; its folder is everything the page's origin serves. */
+  readonly entry: string
+  /** An SVG or PNG the desk draws on the sidebar row in its own ink. */
+  readonly icon?: string
 }
 
 /** A Cordis plugin plus the manifest that governs what it may do. */
@@ -122,6 +161,11 @@ export interface KernelOptions {
   readonly logger?: KernelLogger
   /** Plugins listed here run fully trusted. Reserved for HarnessDesk's own features. */
   readonly trusted?: readonly string[]
+  /**
+   * Whether a plugin that names proposed APIs may run (`proposals.ts`), asked
+   * at each start. Absent, none may: the host has to say so.
+   */
+  readonly proposedApiAllowed?: () => boolean
 }
 
 interface Loaded {
@@ -137,6 +181,12 @@ interface Loaded {
   enabled: boolean
   injects: string[]
   provides: string[]
+  /** The manifest's actions as the host read them; empty when it declares none, or none the host could read. */
+  readonly actions: readonly PluginAction[]
+  /** Why the kernel did not start it, listed as its failure; set at each start. */
+  refused?: string | null
+  /** What the proposed APIs it was given asked to run when it stops. */
+  proposalDisposers?: (() => void | Promise<void>)[]
 }
 
 export const mergePermissions = (
@@ -155,6 +205,7 @@ export const mergePermissions = (
   team: requested?.team ?? false,
   forge: requested?.forge ?? false,
   secrets: requested?.secrets ?? [],
+  app: requested?.app ?? false,
 })
 
 export class ExtensionKernel implements CapabilityRegistry {
@@ -167,6 +218,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   readonly #services: any[] = []
   readonly #logger: KernelLogger
   readonly #trusted: Set<string>
+  readonly #proposedApiAllowed: () => boolean
   #counter = 0
 
   /** One host service on the root, kept so that `dispose` can stop it. */
@@ -177,6 +229,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   constructor(options: KernelOptions = {}) {
     this.#logger = options.logger ?? {}
     this.#trusted = new Set(options.trusted ?? [])
+    this.#proposedApiAllowed = options.proposedApiAllowed ?? (() => false)
     this.#root = new Context()
     this.#runtime = new HostRuntime(this.#store)
 
@@ -281,6 +334,21 @@ export class ExtensionKernel implements CapabilityRegistry {
         super(ctx, runtime)
       }
     })
+    // Plugin jobs and artifacts: the host's record behind `setPluginWork`,
+    // which the `jobs` and `artifacts` proposals reach through this runtime.
+    attachJobWiring(runtime, this.#jobs)
+    this.#jobs.openProject = async () => {
+      const { workspaceRoot } = (await this.#shellScope({})).scope
+      return workspaceRoot === undefined ? undefined : { workspaceRoot }
+    }
+
+    // Proposed APIs. One a plugin named is an own property of its scope
+    // (`#grantProposals`), so reading it never gets here; one it did not name
+    // is absent, and reading it says how to ask for it.
+    this.#root.on('internal/get', (_ctx, name, _error, next) => {
+      if (proposal(name)) throw new Error(notNamedSentence(name))
+      return next()
+    })
   }
 
   /** The Cordis root. Exposed for tests and for hosting sub-kernels. */
@@ -337,6 +405,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       enabled: true,
       injects: normaliseInject(definition.plugin),
       provides: normaliseProvide(definition.plugin),
+      actions: this.#readActions(manifest),
     }
     this.#plugins.set(manifest.id, entry)
 
@@ -345,14 +414,41 @@ export class ExtensionKernel implements CapabilityRegistry {
     return instanceId
   }
 
+  /** A built-in's actions are read by the same rule as an installed plugin's: one it cannot read in full gives none. */
+  #readActions(manifest: PluginManifest): readonly PluginAction[] {
+    const read = readPluginActions(manifest.actions)
+    const problem = manifestActionsProblem(manifest) ?? read.problem
+    if (problem) this.#logger.warn?.('a plugin declares actions the host cannot read, so it has none', { plugin: manifest.id, problem })
+    return read.actions
+  }
+
   async #start(entry: Loaded): Promise<void> {
+    // A plugin that names proposed APIs this host may not run is refused
+    // before anything of it runs, and listed as failed with the reason.
+    entry.refused = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin)
+    if (entry.refused) {
+      this.#logger.warn?.('plugin not started', { plugin: entry.identity.id, error: entry.refused })
+      return
+    }
+
     this.#store.beginRevision(entry.instanceId)
 
     // Ownership is planted on the plugin's own context before it is loaded, so
     // the first thing `apply()` registers is already attributed correctly.
     // Every child context the plugin creates inherits it.
-    const { meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
-    const scope = this.#root.extend(meta)
+    const { entry: registered, meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
+    // The proposed APIs it named are planted beside the owner, the same way.
+    let granted: Record<string, unknown>
+    try {
+      granted = this.#grantProposals(entry, registered)
+    } catch (error) {
+      entry.refused = `A proposed API it names did not start: ${error instanceof Error ? error.message : String(error)}`
+      await this.#disposeProposals(entry)
+      this.#runtime.forget(entry.instanceId)
+      this.#store.commit(entry.instanceId)
+      return
+    }
+    const scope = this.#root.extend({ ...meta, ...granted })
 
     try {
       const fiber = scope.plugin(entry.definition.plugin, entry.config as never)
@@ -388,10 +484,90 @@ export class ExtensionKernel implements CapabilityRegistry {
         })
       }
     }
+    await this.#disposeProposals(entry)
     // Cordis withdraws effect-bound registrations on its own; this catches
     // anything a plugin registered outside an effect.
     this.#store.removeOwner(entry.instanceId)
     this.#runtime.forget(entry.instanceId)
+  }
+
+  // ------------------------------------------------------------ proposed APIs
+
+  /** The reconsideration under way, which the next one waits for. */
+  #reconsidering: Promise<void> = Promise.resolve()
+
+  /**
+   * Asks again, for every plugin that names proposed APIs, whether it may
+   * run: called when the answer `proposedApiAllowed` gives has changed. One
+   * that now may is started, one that no longer may is stopped, and each is
+   * listed as it now stands. Plugins that name none are not touched.
+   *
+   * One runs at a time, each looking at the plugins as the one before left
+   * them, so two overlapping asks never start the same plugin twice.
+   */
+  reconsiderProposedApis(): Promise<void> {
+    const run = this.#reconsidering.then(() => this.#reconsiderProposedApis())
+    this.#reconsidering = run.catch(() => {})
+    return run
+  }
+
+  async #reconsiderProposedApis(): Promise<void> {
+    for (const entry of [...this.#plugins.values()]) {
+      if (this.#plugins.get(entry.identity.id) !== entry) continue
+      if (!entry.enabled || !entry.definition.manifest.proposedApi?.length) continue
+      const allowed = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin) === null
+      if (allowed === !entry.refused) continue
+      await this.#stop(entry)
+      // Turned off or removed while it stopped: left as that left it.
+      if (this.#plugins.get(entry.identity.id) !== entry || !entry.enabled) continue
+      await this.#start(entry)
+      this.#store.emit({ type: 'plugin/updated', plugin: this.#describe(entry) })
+    }
+  }
+
+  /** Why a plugin may not run for the proposed APIs it names, or null. */
+  #proposalRefusal(manifest: PluginManifest, plugin: unknown): string | null {
+    // A proposed API is on `ctx` from the start, not a service Cordis can
+    // wait for: one listed in `inject` would leave the plugin pending for good.
+    const injected = normaliseInject(plugin).filter((name) => proposal(name) !== undefined)
+    if (injected.length) return injectedProposalSentence(manifest.name, injected)
+    const named = manifest.proposedApi ?? []
+    if (named.length === 0) return null
+    // Checked here too: a built-in's manifest is never parsed from a file.
+    const problem = proposedApiProblem(named)
+    if (problem) return problem
+    return this.#proposedApiAllowed() ? null : proposalsRefusedSentence(manifest.name, named)
+  }
+
+  /** Each named proposal's service for this start of the plugin, by member name. */
+  #grantProposals(entry: Loaded, registered: RegisteredPlugin): Record<string, unknown> {
+    const disposers: (() => void | Promise<void>)[] = []
+    entry.proposalDisposers = disposers
+    const granted: Record<string, unknown> = {}
+    for (const name of entry.definition.manifest.proposedApi ?? []) {
+      const offered = proposal(name)
+      if (!offered) throw new Error(`${name} is not offered.`)
+      granted[name] = offered.create({
+        pluginId: entry.identity.id,
+        instanceId: entry.instanceId,
+        permissions: entry.permissions,
+        gate: registered.gate,
+        onDispose: (dispose) => { disposers.push(dispose) },
+        runtime: this.#runtime,
+        registered,
+      })
+    }
+    return granted
+  }
+
+  async #disposeProposals(entry: Loaded): Promise<void> {
+    for (const dispose of (entry.proposalDisposers ?? []).splice(0).reverse()) {
+      try {
+        await dispose()
+      } catch (error) {
+        this.#logger.warn?.('proposed API disposal threw', { plugin: entry.identity.id, error: String(error) })
+      }
+    }
   }
 
   /** Disabling stops the fiber but keeps the plugin listed, so it can come back. */
@@ -451,6 +627,31 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   setServerEngine(engine: ServerEngine): void { this.#serverEngine = engine }
 
+  // ------------------------------------------------------------ plugin jobs
+
+  readonly #jobs = new JobWiring()
+
+  /** The host's record of jobs and artifacts. Until it is set, `ctx.jobs` and `ctx.artifacts` refuse. */
+  setPluginWork(work: PluginWork | null): void { this.#jobs.work = work }
+
+  /** True when a plugin loaded here defines the kind: the host asks before it runs a job here. */
+  definesJob(plugin: string, kind: string): boolean {
+    return this.#jobs.kinds.has(JobWiring.key(plugin, kind))
+  }
+
+  /**
+   * Runs a job's code, for a job the host started. It runs where the plugin's
+   * tool calls run — the checkout the host admits for the job's scope — as
+   * the person or the agent that started it, and only until its signal.
+   */
+  async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
+    const admission = await this.#shellScope(request.scope)
+    sameJobProject(request.scope, admission.scope)
+    const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
+    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) =>
+      this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined))), admission.enterCheckout))
+  }
+
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
 
@@ -503,6 +704,15 @@ export class ExtensionKernel implements CapabilityRegistry {
       return { ok: false, error: 'That tool is not available in this scope.' }
     }
     const owner = String(entry.contribution.owner)
+    // A step that waits for a person is decided before the plugin sees it:
+    // with the say its parent sent, in a plugin's own process, or by the
+    // host's port here. No yes, no call (`consent.ts`).
+    let consent: { readonly token: string; readonly grant: ConsentGrant } | undefined
+    if (entry.contribution.kind === 'tool' && toolIsGated(entry.contribution)) {
+      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, scope)
+      if ('error' in decided) return { ok: false, error: decided.error }
+      consent = decided
+    }
     let redact: ((text: string) => string) | undefined
     this.#invocations.set(owner, (this.#invocations.get(owner) ?? 0) + 1)
     try {
@@ -521,11 +731,13 @@ export class ExtensionKernel implements CapabilityRegistry {
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read
       // another Team's files.
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
-        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () => entry.executor!(args, scope))))), admission.enterCheckout)
+        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () =>
+          withConsentCall(owner, scope, () => this.#consentOwner(owner), () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), admission.enterCheckout)
       // Mask the final serialization, including nested steps, protocol JSON and
       // thrown errors, before either the logger or an adapter receives text.
       if (identity && owner.startsWith('browser#')) redact = browserAccess()?.redactor?.(identity)
-      const result = identity ? await runBrowserInvocation(identity, execute) : await execute()
+      const ran = identity ? await runBrowserInvocation(identity, execute) : await execute()
+      const result = consent ? withConsentNote(ran, consentResultNote(consent.grant)) : ran
       if (!redact) return result
       if (!result.ok) return { ok: false, error: redact(result.error) }
       return { ok: true, content: result.content.map(part => part.type === 'text' ? { ...part, text: redact!(part.text) } : part) }
@@ -777,6 +989,45 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   // ------------------------------------------------------------------ private
 
+  /** The plugin an instance id names, as `ctx.consent` and the gate need it: its id, its name and its actions. */
+  #consentOwner(owner: string): ConsentOwner | undefined {
+    const entry = [...this.#plugins.values()].find((loaded) => String(loaded.instanceId) === owner)
+    return entry ? { plugin: entry.identity.id, pluginName: entry.identity.name, actions: entry.actions } : undefined
+  }
+
+  /**
+   * One gated call's decision and the token for it. In a plugin's own
+   * process the parent decided and sent its say with the frame; here, where
+   * there is no parent, the host's port decides. Either way the token is this
+   * process's own, issued for this contribution and spent by its executor.
+   */
+  async #decideToolConsent(
+    owner: string,
+    tool: Extract<CapabilityContribution, { kind: 'tool' }>,
+    id: ContributionId,
+    args: unknown,
+    scope: ScopeQuery,
+  ): Promise<{ readonly token: string; readonly grant: ConsentGrant } | { readonly error: string }> {
+    const upstream = takeUpstreamConsent()
+    let decided: Omit<ConsentGrant, 'owner' | 'target'>
+    if (upstream) {
+      decided = upstream
+    } else {
+      const known = this.#consentOwner(owner)
+      if (!known) return { error: 'Refused: the plugin that owns this step is not loaded.' }
+      const signal = toolCallSignal(), waiting = toolCallWaiting()
+      const question = toolConsentQuestion({ ...known, tool, args, scope, now: Date.now(), ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) })
+      if ('refused' in question) return { error: question.refused }
+      const answer = await decideConsent(question)
+      if (answer.answer === 'no') return { error: answer.reason ?? 'Refused.' }
+      // A yes that came after its call was gone runs nothing: nobody is waiting for the step.
+      if (signal?.aborted) return { error: CONSENT_WITHDRAWN }
+      decided = { answer: answer.answer, mode: answer.mode, action: question.action?.id ?? null, sentence: question.sentence, details: question.details }
+    }
+    const grant: ConsentGrant = { ...decided, owner, target: String(id), scope }
+    return { token: consentLedger.issue(grant), grant }
+  }
+
   #describe(entry: Loaded): PluginInstance {
     return {
       instanceId: entry.instanceId,
@@ -790,11 +1041,13 @@ export class ExtensionKernel implements CapabilityRegistry {
       enabled: entry.enabled,
       ...(entry.configSchema ? { configSchema: entry.configSchema } : {}),
       config: entry.config,
+      ...(entry.actions.length ? { actions: entry.actions } : {}),
     }
   }
 
   #stateOf(entry: Loaded): PluginState {
     if (!entry.enabled) return { type: 'disposed' }
+    if (entry.refused) return { type: 'failed', message: entry.refused }
     const fiber = entry.fiber
     if (!fiber) return { type: 'disposed' }
     switch (fiber.state) {

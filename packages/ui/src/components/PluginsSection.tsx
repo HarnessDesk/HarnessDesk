@@ -28,6 +28,7 @@ import {
   PlanIcon,
   PluginIcon,
   ResourceIcon,
+  JobIcon,
   ResponsiveIcon,
   RetryIcon,
   SearchIcon,
@@ -86,6 +87,8 @@ export const contributionIcon = (kind: CapabilityContribution['kind'], size = 14
       return <AgentIcon size={size} />
     case 'resource':
       return <ResourceIcon size={size} />
+    case 'job':
+      return <JobIcon size={size} />
   }
 }
 
@@ -106,6 +109,8 @@ export const describeContribution = (contribution: CapabilityContribution): stri
       return contribution.displayName
     case 'resource':
       return contribution.label
+    case 'job':
+      return contribution.title
   }
 }
 
@@ -146,6 +151,7 @@ const KIND_LABEL: Record<CapabilityContribution['kind'], [string, string]> = {
   ui: ['panel', 'panels'],
   agent: ['agent', 'agents'],
   resource: ['resource', 'resources'],
+  job: ['job', 'jobs'],
 }
 
 const kindLabel = (kind: CapabilityContribution['kind'], count: number): string =>
@@ -160,6 +166,7 @@ const KIND_HEADING: Record<CapabilityContribution['kind'], string> = {
   ui: 'Panels',
   agent: 'Agents',
   resource: 'Resources',
+  job: 'Jobs it can run',
 }
 
 export const stateLabel = (state: PluginState): string => {
@@ -235,6 +242,38 @@ const PluginToggle = ({ plugin }: { plugin: PluginInstance }) => {
         onCheckedChange={(next) => void store.setPluginEnabled(plugin.identity.id, next)}
       />
     </span>
+  )
+}
+
+/**
+ * Allow proposed APIs: whether plugins that ask for APIs still being worked
+ * out may run. A released build asks the person; a build run from source
+ * always lets them, and says so rather than offering a switch that does
+ * nothing.
+ */
+const ProposedApiSection = () => {
+  const store = useStore()
+  const state = useSnapshot().proposedApi
+  if (!state) return null
+  return (
+    <Section title="Developer" level="heading" data-plugin-section="developer">
+      <Rows>
+        <Row
+          title="Allow proposed APIs"
+          desc={state.packaged
+            ? 'Plugins that ask for them may use APIs that can change or be removed in any update.'
+            : 'Always on in a build run from source.'}
+          control={
+            <Switch
+              aria-label="Allow proposed APIs"
+              checked={state.allowed}
+              disabled={!state.packaged}
+              onCheckedChange={(next) => void store.setProposedApi(next)}
+            />
+          }
+        />
+      </Rows>
+    </Section>
   )
 }
 
@@ -645,6 +684,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
           {superseded.length > 0 && (
             <Rows>{superseded.map((plugin) => <SupersededRow key={plugin.instanceId} plugin={plugin} marked={marked} />)}</Rows>
           )}
+          {!query && <ProposedApiSection />}
         </>
       ) : (
         <>

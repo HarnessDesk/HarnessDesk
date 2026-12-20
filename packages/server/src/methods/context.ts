@@ -209,6 +209,8 @@ export interface HostContext {
   readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
   readonly servers: import('../servers.js').DevelopmentServers
+  /** Plugin jobs and the artifacts they made: the desk's record, the Jobs list, a panel's starts and reads. */
+  readonly jobs: import('../plugin-jobs.js').PluginJobs
   allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<boolean>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
@@ -255,6 +257,8 @@ export interface HostContext {
   }
   /** Seen marks, the away digest, the morning brief and the state of each ask; refuses while no Lead runs here. */
   readonly leadPresence: Pick<import('../lead/presence.js').LeadPresenceStore, 'read' | 'dismiss' | 'brief' | 'updateBrief'>
+  /** Each project's table of modes for the steps installed plugins declare; a proposal changes no mode. */
+  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'set' | 'propose' | 'decline'>
   /** Autonomy modes, the three rule sections with their versions, and goal deadlines; refuses while no Lead runs here. */
   readonly leadAutonomy: Pick<import('../lead/autonomy.js').LeadAutonomyStore, 'view' | 'set' | 'rules' | 'updateRules' | 'setDeadline' | 'proposeMode' | 'proposeRules' | 'decide'>
   leadWakesRead(): Promise<HostResult<'lead/wakes/read'>>
@@ -439,6 +443,8 @@ export interface HostContext {
 
   /** The extension kernel, or a refusal that names the build. */
   extensions(): ExtensionHost
+  /** Allow proposed APIs (Customize › Plugins): whether plugins that name proposed APIs may run. */
+  readonly proposedApi: Pick<import('../proposed-api.js').ProposedApiSwitch, 'read' | 'set'>
   suggestContext(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null>
 
   /** Fans a notification out to every connected client. */

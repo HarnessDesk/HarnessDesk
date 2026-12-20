@@ -9243,3 +9243,369 @@ this minor version. Arbitrary npm ranges would let a manifest claim
 compatibility with versions that did not exist when it was written. A
 manifest without the field loads as before, because every plugin installed
 today predates it.
+
+## A bridge's own copy of its CLI is named, not only defaulted to — 2026-12-19
+
+The Claude bridge runs the Claude Code its Agent SDK ships whenever no
+installed copy qualifies, so a desk without the CLI listed Claude as
+available. The agent's sign-in, sign-out and status, though, ran the bare
+name `claude`, which nothing on such a computer answers (#2700). The
+install service now names the carried copy as the CLI the bridge drives
+when nothing installed qualifies. It finds that copy from the bridge's
+entry, the way the SDK itself finds it: the SDK package, then its
+per-platform sibling. The adapter already runs the agent's account
+commands with the copy it drives, so they reach the same program the
+sessions use, and Settings lists it as the fallback in use, "bundled with
+HarnessDesk". An installed copy that qualifies still wins, as before.
+
+**Rejected:** reading `CLAUDE_CODE_EXECUTABLE` in the executable lookup.
+It helps only someone who already knows the variable and the path inside
+the app. A copy installed beside the app on the desk's PATH works too, but
+it asks for a second install of something the app already ships.
+
+## A Windows command is shown as typed, and PowerShell's reads are reads — 2026-12-19
+
+Codex reports each command as one string, its words joined with POSIX shell
+quoting, on Windows too. There every quoted backslash is doubled, so a phone
+test on a Windows desk saw `"C:\\Windows\\…\\powershell.exe" -Command Get-Date`
+on every card (#2699). The Codex adapter reads such a string back into its
+words and joins them the way Windows quotes them, but only when the command
+runs in a Windows folder, and only when the string is nothing but quoted
+words. A pipe, a variable or a bare backslash means Codex did not write it
+that way, and it is shown as sent. Doing this once in the adapter puts the
+same text on the desk's card, in its history and on the phone.
+
+The phone's harmless reading reads a `powershell`/`pwsh -Command` wrapper
+apart from shell words. Its script must be one cmdlet from a short list of
+PowerShell's own reads, with only listed parameters by their whole names,
+and paths that stay inside the project by Windows' rules (`path.win32`,
+whatever system reads it). No provider (`Env:`, `HKLM:`), share, other drive,
+`..` or credential file is accepted, and nothing that pipes, substitutes or
+calls passes. Anything else PowerShell is handed keeps the warning mark, as
+a shell's script would. The program must be PowerShell's plain name or the
+folder Windows keeps it in, the same rule a shell gets.
+
+Workspace write on Windows says when the agent's own sandbox is not ready
+(`windowsSandbox/readiness`). Without it the agent asks before each edit,
+which is what the test saw. The label stays, because the choice is still
+the one made. The description changes, because what the choice does on this
+computer is the fact that varies.
+
+**Rejected:** answering PowerShell reads on the desk without asking. The
+agent owns its approvals, and a read the desk waved through would be a rule
+the agent never saw. Setting up the sandbox from the desk is left for later:
+it can raise an administrator prompt, and that deserves its own flow.
+
+## A deny's reason follows as the person's next message, from the phone too — 2026-12-19
+
+A refusal on its own tells the agent only that a step was refused. The desk's
+card already let a deny carry a reason; the phone could only refuse, so a
+person who wanted the agent to do something else had to send a second
+message (#2702). The phone now sends `reason` with a deny in
+`workspace/approval/decide`, and a desk that takes one says so with
+`capabilities.denyWithReason`.
+
+No runtime the desk drives takes words with a deny: the Codex app-server's
+v2 approval answer is a bare `decline`, and an ACP permission answer carries
+only the chosen option. So the reason is not squeezed into the decision. The host answers the request first and then queues the
+reason as the person's next message, `I declined that: <reason>`
+(`declinedWithReason`), the same text the desk's card sends, through the same
+queue a phone reply uses. It lands in the transcript, where both the desk and
+the phone show it right under the denied step and where it survives a restart.
+
+The refusal comes first and stands on its own. If the reason cannot be sent
+(earlier replies are paused, say) or the request left before the answer
+arrived, the answer says `unsentReason` and the phone keeps the words for the
+person to send, rather than losing them or reporting the whole answer as
+failed. A Team seat's request takes no reason from a phone, because a seat
+takes its messages from its Team; a reason with an allow is refused.
+
+## The plugin API is read from the sources, and new services start as proposals — 2026-12-19
+
+A version is only a promise if something checks it. `PLUGIN_API_VERSION`
+was kept by memory: nothing noticed when a change to `ctx`, to a type a
+service takes, or to a manifest field moved the surface a plugin was built
+against. `script/plugin-api-report.mjs` now reads that surface with the
+TypeScript compiler — `HarnessContext`, the plugin definition and
+`PluginManifestFile`, following every named type in `cordis-host` and
+`protocol` — and writes one line per member into
+`packages/cordis-host/plugin-api.md`. `plugin-api-history.json` records each
+version's surface as a hash per line, so the step between two versions is
+computed rather than argued: a line removed or changed is major, lines only
+added are at least minor. The gate refuses a changed surface under an
+unchanged version, and a step too small for what changed, and says which
+version to set.
+
+The manifest is half the API and nothing in the compiler ties it to the
+parser, which reads JSON by key. `PluginManifestFile` declares the file as an
+author writes it, and a test hands `parseManifest` a manifest that records
+every key read, so a field the parser starts reading has to be declared and
+therefore reported.
+
+Parameter names are left out of the hash; a plugin never sees them, and
+renaming one would otherwise read as a break. A `@deprecated` tag is an
+addition: the member is still there, and a plugin is told one more thing
+about it.
+
+A new service is hard to get right before plugins use it, and once it is
+under the version it cannot change without a major step that refuses every
+installed plugin. So a service can start as a proposal: defined with
+`defineProposal`, declared on `ProposedApis`, reported in its own section
+and left out of the version. A plugin reaches one only by naming it in
+`proposedApi`; for any other plugin the member is absent, and touching it
+says which name to add. A name the host does not offer is a manifest error.
+A released build runs a plugin that names any proposal only while **Allow
+proposed APIs** is on in Customize › Plugins, because a proposal can change
+under the plugin in any update and the person should have chosen that. A
+build run from source always allows them: that is where they are written.
+The switch is machine-local and left out of backups, so restoring a backup
+cannot turn it on. Built-ins are held to the same rule; a built-in that
+needs a proposal on a released build is a reason to settle the proposal.
+
+- **Rejected:** a per-plugin allow list (the risk is the same for every
+  plugin that names a proposal, and the plugin list already says which ones
+  do); hiding a proposal's member without an error (a plugin would read
+  `undefined` and fail later, far from the cause).
+
+Rule: a change to what a plugin can reach runs `pnpm plugin-api` and takes
+the step it names; a new service starts as a proposal unless its shape is
+already settled.
+
+## A plugin may draw its own screen, sealed — 2026-12-19
+
+Plugin panels are data, drawn by the desk's own components, so no plugin
+code runs where the desk's interface does. That holds for nearly everything a
+plugin shows, and it stays the rule. It does not hold for work whose
+interface is the work itself, such as a video timeline, a canvas or a form
+that changes as you type: nine blocks cannot draw those, and a plugin that
+needed one had nowhere to put it. So a plugin may declare a screen of its own
+(`app` in its manifest, under the `app` grant the person agrees to at
+install), and for that declared tier its own code draws.
+
+What makes that acceptable is where the code runs. The page never runs in
+the desk's renderer. It runs in a web view of its own, on an origin of its
+own, in a session that keeps nothing on disk, with no Node, context
+isolation, the Chromium sandbox and a content policy that admits only its
+own origin; its session refuses every other request. Its one way out is a
+message port the desk hands it. JSON crosses that port, each message naming
+a method of its own plugin process, and the desk forwards it to that process
+and no other. The bridge adds no authority: the plugin answers with the
+grants it already has, checked at the point of use. A page can therefore
+make its plugin do only what the plugin could do without a page. A plugin
+with no `app` gets no web view at all.
+
+The port is read in a process of its own for each plugin, not in the desk's
+main process. A message is copied into whichever process holds the port
+before any check of its size can run, so the process that reads a page's
+port is the one that pays for what the page sends; that cost belongs to a
+process that does nothing else, and the desk reads only what passed the
+port's rules there.
+
+The desk keeps its own chrome around the page, and that is part of the
+decision. The top bar, the sidebar row's state, the states shown in the
+page's place (refused, stopped, starting, not answering, offline) and every
+question the desk puts to the person are drawn by the desk, outside the page,
+so the person can trust them: a page cannot set its own badge or colour, and
+cannot draw or imitate an ask. The desk lends its look instead, as its tokens
+and a small kit of controls versioned with the plugin API, with no dialogs or
+overlays in it.
+
+The page and its grant are manifest fields under the plugin API version
+(1.2). The plugin's side, `ctx.app`, starts as a proposed API: how a handler
+is told to stop and what a page may send are the parts most likely to change
+once plugins use them, and a proposal can change without a major step. A
+plugin that names it runs in a released build only while Allow proposed APIs
+is on. A screen whose plugin does not name it is not shown at all: a page
+that nothing can answer is not a screen.
+
+An app page exists only in the desktop app. The same interface in a plain
+browser has no sandbox to give a page and says so, and the phone shows no
+app pages. Rule: a plugin's own code draws only in its sealed page, under a
+grant the person agreed to; everything outside the page is the desk's.
+
+## The desk reads its account when something happened — 2026-12-19
+
+While Mobile was on, the desk read `GET /v1/desk/account` once a minute, so a
+phone unlinked from another device would leave this desk's list. Each read is
+a query on the account service's database, which sleeps when nothing asks it
+anything and is billed for the time it is awake. A read every minute meant it
+never slept: with one person testing on one desk, these reads alone kept it
+awake all month, for a list that changes a few times a year. Nothing on the
+desk reads the account on a timer now.
+
+The desk reads it when Mobile or Reachable from your phone is turned on, and
+then when something says the list may have moved. The relay lets a connected phone go with the revoked
+code, or names a phone whose link was revoked (`revoked`, sent whether or not
+that phone is connected), which is how an unlink from another device reaches
+it; one revocation told both ways is one read, and a phone the list no longer
+names, such as one this desk unlinked itself, reads nothing. The relay refuses
+the desk itself; if the account ended this desk, the read finds that and signs
+it out here. The relay comes back after a drop, such as the computer sleeping,
+or first connects more than a minute after it was turned on, and whatever the
+account did meanwhile left no other trace. Those reads are at least ten
+minutes apart however often the socket returns: a return sooner than that is
+read when the ten minutes end, one read for every return inside them, and none
+if something else read the account first. A first connect within a minute of
+the relay being turned on reads nothing, since turning it on followed a read
+(Mobile on, a sign-in, Reachable turned on). The service
+refuses a push because the phone is not linked to this desk. A paired phone
+the last read did not name asks about alerts or signs in through the relay, as
+before. Reasons that arrive before a read starts share it, and one that
+arrives while a read is under way gets the next, so a burst of them, such as
+every phone let go at once, costs one or two reads rather than one each. Reads
+for what the relay or the service said (a phone revoked, this desk refused, a
+push refused) are at least a minute apart however often it is said, and one
+asked for sooner happens when the minute ends, so a relay that keeps saying it
+cannot keep the database awake and the last thing said is still read. A
+failed read is tried again after 30 seconds, then twice as long each time up
+to 15 minutes, and the waits start over once a read succeeds. The desk session
+is still renewed only when something uses it. A renewal for the relay, an
+invite or a push that the account refuses is treated as a refused read: the
+desk was signed out elsewhere, and it is signed out here. Without the poll,
+that refusal may be the first the desk hears of it, such as when the desk was
+ended while its relay was down.
+
+What this gives up: a phone unlinked elsewhere while this desk is not on the
+relay stays on this desk's list until the next of those reasons or a restart
+when Reachable is off, and for up to ten minutes when the desk dropped off and
+came back soon after the last read for a return. Until the relay sends
+`revoked`, so does a phone unlinked while it is not connected. The list only decides whom a push is
+addressed to and what a phone's row in Settings › Mobile says. The service
+refuses the push and the relay refuses the phone on their own records, so a
+stale entry authorizes nothing.
+
+Rejected: a slower poll. Any interval shorter than the time the database takes
+to fall asleep keeps it awake as the one-minute poll did, and a longer one
+still wakes it many times a day on every desk to learn, almost always, that
+nothing changed. Also rejected: a channel from the service to the desk that
+announces account changes. The relay socket already carries the one change
+that matters, a revoked phone, and a second long-lived connection per desk
+would cost the service more than the reads it saves, with a new protocol to
+secure.
+
+A timer on the desk never reads the account service; every read has a reason a
+reviewer can name.
+
+## A change that breaks no plugin is a minor plugin API step — 2026-12-20
+
+The plugin API gate called every changed line a major step, and two kinds of
+change break no plugin. An object type that gains optional properties, or a
+function that gains optional parameters after its last one, still fits every
+plugin made for it. That holds on both sides: a plugin building the object
+need not set the property, and one reading it may find the property missing.
+A plugin calling the function passes the old arguments, and one implementing
+it ignores the new ones. A type a plugin only writes and the host only reads
+may also come to accept more, such as a union gaining a member or a field
+that may now be left out, and every manifest or argument the plugin wrote is
+still accepted. Both now count as minor steps, each named by its rule:
+**optional addition** and **wider input**. Anything else that changes stays
+major.
+
+To read a change, the history has to keep what each line said, not only a
+hash of it. `plugin-api-history.json` is now format 2: every line's text, and
+a digest computed exactly as before. The 1.0.0, 1.1.0 and 1.2.0 records were
+rewritten from the sources whose hashes they matched, and they kept their
+digests. The gate refuses any other format, and any entry that is not the
+text of its member.
+
+Which way a value goes is worked out from the recorded lines, not from a list
+someone keeps. Each root has a known side: a plugin reads `ctx`, and writes its
+definition and its manifest. An argument goes the other way from its function.
+A named type takes the way of every place a line names it. A type named on
+both sides counts as read. A generic whose arguments could go either way, such
+as one of our own, keeps its arguments as they are. So a field in the manifest
+may widen, as may an argument a plugin passes to `ctx`. A value `ctx` returns
+may not, and neither may an argument the host passes to a method a plugin
+implements. Narrowing is always a change.
+
+Some positions need a type's exact shape. A record's keys are each a property
+it must have, so widening them adds a property every writer has to supply. A
+generic type of our own may use its argument in a way a line cannot see.
+These positions are fixed: any change there is major, and so is any change to
+a named type used there.
+
+Knowing the direction also closes an older gap. A line that is only added
+used to be a minor step even when it was a required member of a type a plugin
+writes, and every manifest or spec written before then lacked it. That is now
+a major step. So is any member added under a fixed type. Under a type only
+read, any member may still be added as a minor step.
+
+- **Rejected:** a fixed list of manifest types that may widen. It misses the
+  arguments of every method a plugin calls, and nothing stops it going stale
+  when a manifest type is later also returned to a plugin. Also rejected:
+  recording, for each manifest line, the hash of every narrower type it
+  accepts. That covers widening only, grows with the number of union members,
+  and cannot read an optional addition.
+- **Known limit:** parameter names are not in a line. An optional parameter
+  inserted before another, where its type accepts the argument it displaced,
+  therefore reads as one added at the end. The guide says to add parameters
+  only at the end.
+
+Rule: `--check` and `pnpm plugin-api` print each line they counted as minor,
+with its rule and what it gained, so a reviewer reads the claim rather than
+trusting it.
+
+## A plugin's step waits for the person, and the host keeps the answer — 2026-12-19
+
+A plugin that archives builds, uploads them for testing, submits them for
+review, releases them or posts in public is doing something the person has
+to own. The host now holds those steps. A plugin declares each one as an
+action in its manifest, with the sentence the person reads, whether it can be
+undone and who sees the result; a tool names the action it performs. Before
+the plugin's code runs, the host reads the project's mode for that action and
+either refuses it (Off), runs it as a dry run the tool is told about
+(Observe), asks the person (Ask) or lets it go ahead (Act). A tool marked
+`requiresApproval` without a declared action is asked about every time, with
+a generic sentence. The answer reaches the plugin as a token the host issued
+for that one call; a plugin asking mid-task through `ctx.consent` gets a
+token it spends once, and neither the plugin nor the agent can make one.
+The declared actions and a tool's `action` are stable surface; `ctx.consent`
+starts as a proposed API, since how a plugin asks mid-task is the part most
+likely to change once plugins use it.
+
+The table is per project and lives with the person. Its rows come from the
+actions installed plugins declare, not from a list the app keeps, so a new
+plugin brings its own rows. Until the person sets a row the plugin's default
+holds; a malformed `actions` block declares nothing, and an unreadable table
+reads every row as Ask and goes on asking about each row until the person
+chooses it — a proposal or a declined one never puts a plugin's default back,
+and no row gets a looser setting than the one written down.
+The Lead may propose a mode for a row and the row shows it, but only the
+person's Apply changes one.
+
+An Ask uses the card and the phone the desk already has for a conversation's
+questions, so there is one place where the person says yes. It waits for the
+step's own deadline, or 24 hours, and an unanswered card is a no at that
+deadline: a release that nobody approved does not happen later by default.
+Every answer is recorded with who gave it, the mode and the step's details,
+and a yes that cannot be recorded is not given.
+
+A lasting yes ("From now on") is offered only where the action allows it and
+the step can be taken back or is seen only by the people working on it. A
+public step that cannot be undone is asked about every time; a manifest
+cannot turn that on, and the table offers no Act for it.
+
+A yes is tied to what was asked. A token is good for the action and the
+details it was asked about, in the call, conversation and checkout it was
+asked in, and the plugin names the step when it spends it; the spend is
+recorded before the plugin hears it may go ahead, and a spend that cannot be
+recorded is refused. The person sees every character of what runs: a card
+cuts a long value short but opens to all of it, a step too large to show is
+refused, and a card is only reused for exactly the same values. A card lives
+as long as the call that asked: when the call is cancelled, times out or its
+turn ends, the card is withdrawn, and an answer after that runs nothing; a
+call made outside any turn has its own clock rather than waiting on a later
+turn. The same step asked again takes over the card already showing, so one
+answer goes to one call. The bridge's clock for a call stands still only
+while that call's card is open, rather than giving every tool of such a
+plugin a long wait. A lasting yes belongs to the plugin as it was given — its
+source, its version (and, from npm, the installed version and integrity), the
+action as declared and the tools that claim it — and any change asks again.
+A conversation whose project cannot be named gets no table: every step there
+is asked. Observe is a dry run the plugin is trusted to honour, so the agent
+is told only that the step was sent as one, and a step that cannot be undone
+is never offered Observe or held to one.
+
+Rule: a plugin step that changes something outside the conversation is a
+declared action, and a public step that cannot be undone is never answered
+once for all.

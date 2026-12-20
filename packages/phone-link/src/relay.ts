@@ -42,9 +42,17 @@ export interface RelayLinkOptions {
   /** Opens one phone's encrypted session over the relay. `dev` is the device the account linked; the phone must be it. */
   attach(conn: number, dev: string, transport: EndpointTransport): RelayAttachment
   onState?(state: RelayState): void
+  /**
+   * The account ended phone `dev`'s link: unlinked from another device, or its account gone. The relay says so by
+   * letting a connected phone go with `REVOKED`, by naming the phone (`revoked`, connected or not), or both; this is
+   * said once for each revocation however many of those arrive. Nothing tells the desk otherwise, so this is when the
+   * account's list of phones is worth reading again.
+   */
+  onPhoneRevoked?(dev: string): void
   log?(message: string, fields?: Record<string, unknown>): void
   /** For tests. */
   readonly fetch?: typeof fetch
+  readonly now?: () => number
   readonly random?: () => number
   readonly heartbeatMs?: number
   readonly maxBackoffMs?: number
@@ -61,6 +69,8 @@ const MISSED_HEARTBEATS = 3
 const BASE_BACKOFF_MS = 1000
 /** How long a socket has to stay up before its drop counts as a fresh start rather than one more failure. */
 const STABLE_MS = 30_000
+/** How long a second word that one phone was revoked is taken for the same revocation, told another way. */
+const REVOKED_ECHO_MS = 10_000
 /** How long an open socket has to say `ready` before it is taken for a room that will never let this desk in. */
 const READY_MS = 15_000
 /** Frames waiting for the relay's rate before the phone whose frame does not fit is let go. */
@@ -89,6 +99,8 @@ export class RelayLink {
   #failures = 0
   #refusals = 0
   #generation = 0
+  /** Phones said to be revoked lately, and when: the relay may tell one revocation twice. */
+  readonly #revoked = new Map<string, number>()
 
   constructor(options: RelayLinkOptions) { this.#options = options }
 
@@ -250,10 +262,18 @@ export class RelayLink {
     }
     if (message.t === 'gone') {
       const phone = live.phones.get(message.conn)
+      const dev = live.devices.get(message.conn)
       live.phones.delete(message.conn)
+      live.devices.delete(message.conn)
       live.forget(message.conn)
-      return phone?.gone()
+      phone?.gone()
+      // Only a phone still attached counts: one this desk let go itself, such as a phone removed here and refused with
+      // the same code, went because of something the desk already knows.
+      if (phone && dev !== undefined && message.code === CloseCode.REVOKED) this.#phoneRevoked(dev)
+      return
     }
+    // A phone's link ended, whether or not it is connected; the relay lets a connected one go on its own.
+    if (message.t === 'revoked') return this.#phoneRevoked(message.dev)
     const conn = message.conn
     if (live.phones.has(conn)) return
     if (live.phones.size >= live.maxPhones) return live.closePhone(conn, CloseCode.RATE_LIMITED, 'too many phones')
@@ -266,6 +286,7 @@ export class RelayLink {
       closed = true
       const phone = live.phones.get(conn)
       live.phones.delete(conn)
+      live.devices.delete(conn)
       if (dropQueued) live.forget(conn)
       live.closePhoneAfterSends(conn, code, reason)
       phone?.gone()
@@ -283,7 +304,16 @@ export class RelayLink {
       maxFrameBytes: () => live.maxFrame - 4,
     }
     const attachment = this.#options.attach(conn, message.dev, transport)
-    if (!closed) live.phones.set(conn, attachment)
+    if (!closed) { live.phones.set(conn, attachment); live.devices.set(conn, message.dev) }
+  }
+
+  /** Says once that phone `dev`'s link was revoked, however many ways the relay tells it. */
+  #phoneRevoked(dev: string): void {
+    const now = (this.#options.now ?? Date.now)()
+    for (const [seen, at] of this.#revoked) if (now - at >= REVOKED_ECHO_MS || now < at) this.#revoked.delete(seen)
+    if (this.#revoked.has(dev)) return
+    this.#revoked.set(dev, now)
+    this.#options.onPhoneRevoked?.(dev)
   }
 
   #frame(live: Live, bytes: Uint8Array): void {
@@ -330,6 +360,8 @@ export class RelayLink {
 /** One relay socket: its phones, its heartbeat, its limits and its send pacing, all ended together. */
 class Live {
   readonly phones = new Map<number, RelayAttachment>()
+  /** The device each attached phone signed in as. */
+  readonly devices = new Map<number, string>()
   heartbeat: ReturnType<typeof setInterval> | null = null
   readyTimer: ReturnType<typeof setTimeout> | null = null
   missed = 0
@@ -415,6 +447,7 @@ class Live {
     this.#phoneBudget.clear()
     const phones = [...this.phones.values()]
     this.phones.clear()
+    this.devices.clear()
     for (const phone of phones) phone.gone()
   }
 

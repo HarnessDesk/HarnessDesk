@@ -15,6 +15,7 @@ import type { InstallCopy, InstallInfo } from '@harnessdesk/protocol'
 import { isEnv } from '../acp-registry.js'
 import { bundledBridgePath, type AgentRegistryStore } from '../agent-registry.js'
 import { channelLabel } from './channels.js'
+import { embeddedCopy, type EmbeddedCli } from './embedded.js'
 import { KNOWN_AGENTS, knownAgent, knownAgentByCommand, isUnifiedGrokVersion, unifiedGrokSignIn, type CommandSpec, type KnownAgent } from './known-agents.js'
 import { expandHome, findInstalls, judgeInstalls, realpathOrSelf, type JudgedInstall, type LocateOptions } from './locate.js'
 
@@ -70,6 +71,8 @@ export interface InstallServiceOptions {
   readonly check?: (spec: CommandSpec) => Promise<{ ok: boolean; output: string }>
   readonly now?: () => number
   readonly log?: Log
+  /** The copy of a CLI a bridge carries, by the bridge's command; injectable for tests. */
+  readonly embeddedCopy?: (bridge: string, embedded: EmbeddedCli) => ResolvedExecutable | null
 }
 
 const runCheck = async (spec: CommandSpec): Promise<{ ok: boolean; output: string }> => {
@@ -107,6 +110,8 @@ export class InstallService {
   readonly #last = new Map<string, { info: InstallInfo; pin: string | null }>()
   readonly #registrations = new Map<string, { owner: object; launchBaseEnv: AcpAgentConfig['env'] }>()
   readonly #descriptions = new Map<string, { read: Promise<InstallInfo | null>; selecting: boolean }>()
+  /** The copy each bridge carries, by the bridge's command; null when this build has none for this computer. */
+  readonly #embedded = new Map<string, ResolvedExecutable | null>()
   readonly #managedDir: string
 
   constructor(private readonly options: InstallServiceOptions) {
@@ -258,7 +263,7 @@ export class InstallService {
     if (pin !== this.#pinOf(config.id) || !isDeepStrictEqual(managed, this.options.store.managedLaunch(config.id))) return this.#describe(config, undefined, owner)
     const row = this.options.store.entry(config.id) ?? {}
     const provenance = row['registry'] as { id?: string; version?: string } | undefined
-    const fallback = managed ? this.#managedFallback(managed, copies) : this.#fallbackOf(config, copies)
+    const fallback = managed ? this.#managedFallback(managed, copies) : this.#bundledFallback(known) ?? this.#fallbackOf(config, copies)
     const advisory = this.last(config.id)?.registryUpdate
     // Settings reads today's registry row. A runtime registered while its
     // download was deferred still launches with its original home override.
@@ -329,6 +334,15 @@ export class InstallService {
     // Settings matches an archive to its listed copy. A package runner is identified by its arguments.
     const command = isPathAbsolute(launch.command) ? this.#copyOf(launch.command, copies)?.path ?? launch.command : [launch.command, ...launch.args].join(' ')
     return { command, version: launch.version, managed: true }
+  }
+
+  /**
+   * The copy a bridge carries, as what runs when no installed copy is chosen: the program that answers, not the
+   * bridge in front of it, so Settings names the same copy that signs in (#2700).
+   */
+  #bundledFallback(known: KnownAgent | undefined): InstallInfo['fallback'] {
+    const copy = known && !known.cli.unifiedAlias ? this.#embeddedOf(known) : null
+    return copy ? { command: copy.path, version: copy.version, managed: false, bundled: true } : null
   }
 
   /**
@@ -563,7 +577,26 @@ export class InstallService {
     })
     // The same scan, described rather than repeated.
     if (known) void this.#describe(config, judged, owner)
-    return judged.chosen ? { path: judged.chosen.path, version: judged.chosen.version } : null
+    if (judged.chosen) return { path: judged.chosen.path, version: judged.chosen.version }
+    // Nothing installed qualifies, so the bridge runs the copy it carries: named here, so the agent's own sign-in,
+    // sign-out and status run that copy too, rather than a bare name nothing on this computer answers (#2700).
+    return known && matchesCommand(spec.command, known.cli.commands) ? this.#embeddedOf(known) : null
+  }
+
+  /**
+   * The copy of the agent's CLI its bridge carries, when this build has one for this computer. Looked up once: it
+   * ships with the build, so it cannot change while the desk runs.
+   */
+  #embeddedOf(known: KnownAgent): ResolvedExecutable | null {
+    const bridge = known.acp.bridge
+    if (!bridge?.embedded) return null
+    if (!this.#embedded.has(bridge.command)) {
+      const entry = this.options.embeddedCopy ? null : bundledBridgePath(bridge.command)
+      this.#embedded.set(bridge.command, this.options.embeddedCopy
+        ? this.options.embeddedCopy(bridge.command, bridge.embedded)
+        : entry ? embeddedCopy(entry, bridge.embedded) : null)
+    }
+    return this.#embedded.get(bridge.command) ?? null
   }
 
   /**

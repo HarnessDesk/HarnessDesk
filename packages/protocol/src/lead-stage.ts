@@ -75,6 +75,21 @@ export const LEAD_STAGE_TABLE: readonly Row[] = [
   { kind: 'team', when: () => true, stage: 'idle', reason: 'idle' },
 ]
 
+/** Why a chat or a Team waits on the person, as its row says it under the title, by the stage reason the host gave it. */
+const WAIT_WORDS: ReadonlyMap<string, string> = new Map([
+  ['worker-approval', 'Waits for your approval'],
+  ['failed', 'Its last turn failed'],
+  ['queue-paused', 'Queued work is paused'],
+  ['needs-you', 'Waits for your answer'],
+  ['stopped', 'Its run stopped'],
+])
+
+/** The words for a chat's or a Team's stage reason, or undefined for a reason with none, which is then left unsaid. */
+export const workWaitWords = (reason: string | null | undefined): string | undefined => reason ? WAIT_WORDS.get(reason) : undefined
+
+/** A bare stage reason (`worker-approval`), never words: what an older host sent as a chat's detail. */
+export const isLeadReasonSlug = (text: string): boolean => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text)
+
 export const leadStage = (facts: LeadStageFacts): { stage: LeadStage; reason: string } => {
   const row = LEAD_STAGE_TABLE.find(row => row.kind === facts.kind && row.when(facts))!
   return { stage: row.stage, reason: row.reason }

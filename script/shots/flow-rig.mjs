@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 import { ExtensionKernel, setTeamEngine } from '../../packages/cordis-host/dist/src/index.js'
 import { teamPlugin } from '../../packages/plugins/dist/src/index.js'
-import { Host, Logger, StateStore } from '../../packages/server/dist/src/index.js'
+import { Host, Logger, STAGING_CLOUD_URL, StateStore } from '../../packages/server/dist/src/index.js'
 import { GatedRegistry } from '../../packages/server/dist/src/ceilings/gate.js'
 import { CodexRuntime } from '../../packages/adapter-codex/dist/src/index.js'
 
@@ -30,7 +30,9 @@ export async function createFlowRig({ home, work, delayMs = 0, scriptedTurns = t
   writeFileSync(state, JSON.stringify({ passes: {}, done: [] }))
   const logger = new Logger('shots-flow', { level: 'error', console: false })
   const extensions = new ExtensionKernel()
+  // A rig runs from a checkout: should anyone press Sign in, it goes to the staging service, never production.
   const host = new Host({
+    accountCloudUrl: STAGING_CLOUD_URL,
     logger, state: new StateStore(join(home, 'state.json')), extensions, catalogRefreshMs: 0, libraryHome: join(home, 'person'),
     evidence: { gh: async () => ({ stdout: '', stderr: 'This rig has no forge.', exitCode: 1 }), ...(evidenceNow ? { now: evidenceNow } : {}) },
   })

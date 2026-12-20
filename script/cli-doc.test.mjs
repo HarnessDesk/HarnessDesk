@@ -28,6 +28,7 @@ const sample = () => ({
     {
       name: 'ping',
       tier: 'read',
+      methods: ['client/hello'],
       usage: 'ping [--count N]',
       description: 'Pings the desk once. It waits for one answer and prints it.',
       arguments: [],
@@ -38,6 +39,7 @@ const sample = () => ({
     {
       name: 'pour out',
       tier: 'answer',
+      methods: ['team/intent'],
       usage: 'pour out <cup> [--yes]',
       description: 'Pours a cup out. Mind the floor.',
       arguments: [{ name: 'cup', description: 'Which cup | the one to pour.' }],
@@ -179,7 +181,8 @@ test('every command in the real table has its section, its usage and its tier in
   for (const command of COMMANDS) {
     assert.ok(text.includes(`### \`harnessdesk ${command.name}\`\n`), `${command.name}: a section`)
     assert.ok(text.includes(`harnessdesk ${command.usage}\n`), `${command.name}: its usage`)
-    assert.ok(text.includes(`Needs the **${command.tier}** tier.`), `${command.name}: its tier`)
+    if (command.methods.length > 0) assert.ok(text.includes(`Needs the **${command.tier}** tier.`), `${command.name}: its tier`)
+    else assert.ok(text.includes('never reaches a desk, so it needs no tier'), `${command.name}: says it needs no desk`)
     assert.ok(text.includes(command.description), `${command.name}: its description`)
     for (const code of Object.keys(command.exits)) assert.ok(text.includes(`- \`${code}\`: ${command.exits[code]}`), `${command.name}: exit ${code}`)
   }

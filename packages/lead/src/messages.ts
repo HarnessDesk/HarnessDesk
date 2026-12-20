@@ -15,7 +15,7 @@ import type { LeadMessagesClient, LeadMessagesOptions, LeadMessagesResult, Messa
 
 /** Lead methods that write to the desk though a read tier lets them through: their result changes what the work ledger,
  * memory or settings say, so the step after them reads those again. */
-const LEAD_DESK_WRITES: ReadonlySet<string> = new Set(['lead/work/note', 'lead/memory/propose', 'lead/reminder/set', 'lead/reminder/cancel', 'lead/autonomy/propose', 'lead/rules/propose'])
+const LEAD_DESK_WRITES: ReadonlySet<string> = new Set(['lead/work/note', 'lead/memory/propose', 'lead/reminder/set', 'lead/reminder/cancel', 'lead/autonomy/propose', 'lead/rules/propose', 'consent/policy/propose'])
 
 /** Configuration defaults only; model choice never changes permissions or behavior. */
 export const LEAD_MESSAGES_DEFAULTS = Object.freeze({ model: 'claude-sonnet-5-5', observerModel: 'claude-haiku-5-5', hardPlanModel: 'claude-opus-5-5' })

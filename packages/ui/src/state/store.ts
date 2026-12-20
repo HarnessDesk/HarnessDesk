@@ -177,6 +177,7 @@ import {
   type GoalSeatRequest,
   type GoalView,
   type HostParams,
+  type HostResult,
   type Lane,
   type LanePreferences,
   type SessionPointer,
@@ -360,6 +361,7 @@ import {
 import { defaultArea, permits } from '../panels/views'
 import { applyLoginAwaitsCode, applyLoginCompleted, startedLogin, type LoginState } from './login'
 import { readCustomPresets, type AgentPreset } from './presets'
+import { readHiddenApps } from './app-pages'
 import { Transport, transportUrl } from '../lib/transport'
 import { requestChangesReveal } from '../lib/changes-reveal'
 import { HostClockController } from './host-clock'
@@ -2127,6 +2129,10 @@ export class AppStore {
             void this.loadAccounts({ background: true })
           }
         }
+        if (notification.method === 'jobs/changed') {
+          // The whole list, as `jobs/list` answers it: replaced, never merged.
+          this.#patch({ pluginJobs: notification.params.jobs })
+        }
         if (notification.method === 'runtime/infoChanged') {
           // Replace, never merge: the host sends the whole description, and
           // a field that went away (an update that was installed) must go.
@@ -2488,6 +2494,9 @@ export class AppStore {
           // Chat and seat questions alike: a seat already waiting on a person, or one a dropped link took away, comes back.
           if (previous !== 'open') void this.loadCarryOn()
           if (previous === 'reconnecting' && this.#harnessDeskAccountRequested) void this.loadHarnessDeskAccount()
+          // A job that ended while the link was down sent its `jobs/changed` to no one, and a restarted desk has
+          // marked what it left running as interrupted: a Jobs list already read is read again.
+          if (previous !== 'open' && this.#snapshot.pluginJobs !== null) void this.refreshJobs()
         }
       },
     })
@@ -10988,7 +10997,8 @@ export class AppStore {
     if (!key) return 'unsupported'
     const owner = address(key).runtime
     const runtime = this.#snapshot.runtimes.find(entry => entry.id === owner)
-    if (runtime ? !runtime.capabilities.backgroundTasks : this.#runtimeAbsent(owner)) return 'unsupported'
+    // An agent that keeps no list of its own still has the desk's: the plugin jobs and servers the host runs for it.
+    if (!runtime && this.#runtimeAbsent(owner)) return 'unsupported'
     try {
       // As with seat metadata, do not interrupt an already-running restore or
       // start one just to read the task list.
@@ -11327,6 +11337,7 @@ export class AppStore {
         profile,
         appIcon,
         customPresets: readCustomPresets(preferences['customPresets']),
+        hiddenApps: readHiddenApps(preferences['hiddenApps']),
         planEdits,
         listPrefs,
         teamsPrefs: readTeamsPrefs(preferences['teamsPrefs']),
@@ -12733,6 +12744,21 @@ export class AppStore {
     } catch {
       // A build with no extension kernel is a valid configuration.
     }
+    try {
+      this.#patch({ proposedApi: await this.transport.request('plugin/proposedApi/read', {}) ?? null })
+    } catch {
+      // An older host has no such switch; the row stays away.
+    }
+  }
+
+  /** Allow proposed APIs: the host starts or stops the plugins that name them before it answers. */
+  async setProposedApi(allowed: boolean): Promise<void> {
+    try {
+      this.#patch({ proposedApi: await this.transport.request('plugin/proposedApi/set', { allowed }) })
+      await this.loadPlugins()
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
   }
 
   async setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
@@ -12744,10 +12770,41 @@ export class AppStore {
     }
   }
 
+  /** Hides a plugin's own screen from the sidebar, or shows it again; it stays in Customize › Plugins either way. */
+  async setAppHidden(pluginId: string, hidden: boolean): Promise<void> {
+    const rest = this.#snapshot.hiddenApps.filter(id => id !== pluginId)
+    const hiddenApps = hidden ? [...rest, pluginId] : rest
+    this.#patch({ hiddenApps })
+    try {
+      await this.transport.request('app/state/set', { patch: { hiddenApps } })
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /** Starts a plugin's process again: off and on, which also clears a crash the desk stopped restarting. */
+  async restartPlugin(pluginId: string): Promise<void> {
+    try {
+      await this.transport.request('plugin/setEnabled', { pluginId, enabled: false })
+      await this.transport.request('plugin/setEnabled', { pluginId, enabled: true })
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    } finally {
+      await this.loadPlugins()
+    }
+  }
+
+  /** What a plugin's process wrote to stderr lately, and how it ended. */
+  async readPluginLog(pluginId: string): Promise<readonly string[]> {
+    return (await this.transport.request('plugin/log', { pluginId })).lines
+  }
+
   async uninstallPlugin(pluginId: string): Promise<void> {
     try {
       await this.transport.request('plugin/uninstall', { pluginId })
       await this.loadPlugins()
+      // Hiding an app is a choice about this copy: one installed again starts shown.
+      if (this.#snapshot.hiddenApps.includes(pluginId)) await this.setAppHidden(pluginId, false)
       this.resultNotice('info', 'Plugin uninstalled.')
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -12784,6 +12841,58 @@ export class AppStore {
       this.resultNotice('error', describe(error))
       return true
     }
+  }
+
+  // ------------------------------------------------------------ plugin jobs
+
+  /** Reads the desk's plugin jobs, for the Jobs list's first paint. `jobs/changed` keeps it current after. */
+  async refreshJobs(): Promise<void> {
+    try {
+      this.#patch({ pluginJobs: await this.transport.request('jobs/list', {}) })
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /**
+   * Starts a job from a plugin's panel: `owner` is the panel's plugin. The
+   * job belongs to the conversation in front, when there is one.
+   */
+  async startJob(owner: string, kind: string, input?: Readonly<Record<string, unknown>>): Promise<void> {
+    try {
+      const key = this.#snapshot.activeSessionKey
+      const job = await this.transport.request('jobs/start', {
+        owner,
+        kind,
+        ...(input ? { input } : {}),
+        ...(key ? address(key) : {}),
+      })
+      this.resultNotice('info', `${job.title} started. It runs in the background.`)
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  async stopJob(jobId: string): Promise<void> {
+    try {
+      const { stopped } = await this.transport.request('jobs/stop', { jobId })
+      if (!stopped) {
+        this.resultNotice('info', 'That job had already finished.')
+        void this.refreshJobs()
+      }
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /** One job's log and the facts of what it made. */
+  readJob(jobId: string): Promise<HostResult<'jobs/read'>> {
+    return this.transport.request('jobs/read', { jobId })
+  }
+
+  /** A piece of an artifact a panel shows; `owner` is the panel's plugin. */
+  readArtifact(owner: string, reference: string, offset: number, length: number): Promise<HostResult<'artifacts/read'>> {
+    return this.transport.request('artifacts/read', { owner, reference, offset, length })
   }
 
   // ------------------------------------------------------------------ private

@@ -39,6 +39,10 @@ import { LeadChats, LeadChatBusyError } from './lead/chats.js'
 import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
+import { TurnSignals } from './consent/call-signal.js'
+import { ConsentGate } from './consent/gate.js'
+import { ConsentPolicy, consentProject } from './consent/policy.js'
+import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
 import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead/presence.js'
 import { createLeadDigestObserver } from './lead/digest-observer.js'
@@ -297,6 +301,7 @@ import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type Se
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
+import { ProposedApiSwitch } from './proposed-api.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
@@ -314,6 +319,7 @@ import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './e
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
+import { PluginJobs } from './plugin-jobs.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -429,7 +435,13 @@ export interface ExtensionHost extends CapabilityRegistry {
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
   setPictureEngine?(engine: import('@harnessdesk/cordis-host').PictureEngine): void
   setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
+  /** The desk's record of plugin jobs and artifacts, to every plugin. */
+  setPluginWork?(work: import('@harnessdesk/cordis-host').PluginWork | null): void
+  /** Runs a job where its plugin runs. */
+  runJob?(request: import('@harnessdesk/cordis-host').JobRunRequest, signal: AbortSignal): Promise<unknown>
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
+  /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
+  reconsiderProposedApis?(): Promise<void>
   /** Reads a manifest for the consent dialog; imports nothing. */
   inspectPlugin(specifier: string): Promise<{
     id: string
@@ -444,6 +456,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Installs what `inspectPlugin` showed, held to the digest it reported. */
   installPlugin(specifier: string, manifestDigest: string): Promise<string>
   uninstallPlugin(pluginId: string): Promise<void>
+  /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
+  pluginLog?(pluginId: string): readonly string[]
 }
 
 /**
@@ -684,12 +698,17 @@ export interface HostOptions {
   readonly credentialCipher?: CredentialCipher
   /** Opens the host-validated account approval page in the system browser. */
   readonly accountOpenExternal?: (url: string) => Promise<void>
-  /** HTTPS cloud origin; defaults to HARNESSDESK_CLOUD_URL or the production app. */
+  /**
+   * HTTPS cloud origin, which a launcher picks with `accountCloudUrl` (staging for a build run from source); absent,
+   * HARNESSDESK_CLOUD_URL or the production app.
+   */
   readonly accountCloudUrl?: string
   /** Desktop system ComputerName; headless hosts use the hostname. */
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
   readonly extensions?: ExtensionHost
+  /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
+  readonly proposedApi?: ProposedApiSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
@@ -758,6 +777,8 @@ export interface HostOptions {
   readonly seatReadDeadlineMs?: number
   /** How long a desk-tool action held for the person waits for an answer. */
   readonly heldWaitMs?: number
+  /** The longest an agent's tool call made outside any turn lives, for tests. See `OUTSIDE_TURN_CALL_MS`. */
+  readonly outsideTurnCallMs?: number
   /**
    * The timers an unattended Seat's question deadline runs on, for tests
    * only: a suite fires the deadline when it says rather than when this
@@ -1058,6 +1079,7 @@ export class Host {
   readonly #logger: Logger
 
   readonly #extensions: ExtensionHost | null
+  readonly #proposedApi: ProposedApiSwitch
   readonly #worktrees: Worktrees
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
@@ -1089,6 +1111,11 @@ export class Host {
   #leadPresence: LeadPresenceStore | null = null
   #leadPacing: ReturnType<typeof pacingPort> | null = null
   #leadAutonomy: LeadAutonomyStore | null = null
+  /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
+  #consentPolicy!: ConsentPolicy
+  #consentGate!: ConsentGate
+  /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
+  readonly #turnSignals: TurnSignals
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
   #leadRepeats: LeadRepeats | null = null
   #leadPlannerFiles: LeadPlanner | null = null
@@ -1335,6 +1362,7 @@ export class Host {
    */
   readonly #topLevels = new Map<string, Promise<string | null>>()
   readonly #servers = new DevelopmentServers(() => this.#context)
+  readonly #jobs: PluginJobs
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -1414,6 +1442,7 @@ export class Host {
   }
 
   constructor(private readonly options: HostOptions) {
+    this.#turnSignals = new TurnSignals(options.outsideTurnCallMs)
     this.#quietRuns = new QuietRuns((key, since) => {
       const { runtime, id } = splitSessionKey(key)
       if (!this.registry.get(runtime, id) && !this.#sessionIndex.isOwn(runtime, id, true) && !this.#indexTeamOf(runtime, id)) return
@@ -1445,6 +1474,18 @@ export class Host {
     this.#logger = options.logger.child('host')
     this.#state = options.state ?? new StateStore()
     this.#walkthroughs = new Walkthroughs(join(this.#state.directory, 'walkthroughs'))
+    {
+      const directory = join(this.#state.directory, 'consent')
+      const policy = new ConsentPolicyStore(directory)
+      this.#consentPolicy = new ConsentPolicy(policy, () => this.#extensions?.plugins() ?? [])
+      this.#consentGate = new ConsentGate({
+        policy: this.#consentPolicy,
+        record: new ConsentRecordLog(directory),
+        projectOf: async scope => scope.workspaceRoot ? consentProject(scope.workspaceRoot) : null,
+        ask: (caller, question, waitMs, signal) => this.#askHeld(caller.runtime, caller.sessionId, question, waitMs, signal),
+        logger: this.#logger,
+      })
+    }
     this.#mentionBudget = new MentionObserverBudget({ file: join(this.#state.directory, 'lead', 'mention-observer-budget.json') })
     try { this.#consultAuthority = new ConsultAuthorityStore(join(this.#state.directory, 'consult-authority'), { afterCommit: options.consultAuthorityAfterCommit }) }
     catch (error) { this.#consultAuthorityFailed = true; this.#logger.warn('consult authority unavailable', { error: String(error) }) }
@@ -2898,8 +2939,22 @@ export class Host {
       },
     })
     this.#extensions = options.extensions ?? null
+    this.#proposedApi = options.proposedApi ?? new ProposedApiSwitch({
+      preferences: () => this.#state.state.preferences,
+      save: (patch) => this.#state.setPreferences(patch),
+      reconsider: async () => { await this.#extensions?.reconsiderProposedApis?.() },
+    })
     this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
+    this.#jobs = new PluginJobs(() => this.#context, {
+      directory: this.#state.directory,
+      extensions: () => this.#extensions,
+      admit: async (scope) => {
+        const admitted = await this.#shellWorkspace(scope)
+        return typeof admitted === 'string' ? admitted : admitted?.root
+      },
+    })
+    this.#extensions?.setPluginWork?.(this.#jobs.work)
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -3695,6 +3750,9 @@ export class Host {
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
     await this.#state.load()
+    if (this.#disposed) return
+    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
+    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
     if (this.#disposed) return
     // Chat folders removed from disk leave the record that every window reads and scans (#1752).
     await pruneChatFolders(this.#state).then(count => {
@@ -4610,6 +4668,7 @@ export class Host {
     // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
+    const jobsGone = this.#jobs.dispose()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -4716,6 +4775,7 @@ export class Host {
     for (const list of this.#runtimeSubscriptions.values()) for (const off of list) off()
     this.#runtimeSubscriptions.clear()
     await serversGone
+    await jobsGone.catch((error: unknown) => this.#logger.warn('the plugin jobs record was not closed', { error: String(error) }))
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -4843,8 +4903,8 @@ export class Host {
   async #setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     if (this.#disposed) throw new Error('The desk is closing.')
     if (feature === 'mobile') {
-      // The account's phone list is polled only while Mobile is on: each poll reads the account database.
-      // Off goes first, so a phone link that fails to close cannot leave the poll running.
+      // Mobile on reads the account's phone list once; after that the phone link reads it when something happened, and
+      // never on a timer. Off goes first, so a phone link that fails to close cannot leave a failed read retrying.
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
@@ -7952,6 +8012,7 @@ export class Host {
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       servers: this.#servers,
+      jobs: this.#jobs,
       allowServersOutsideSandbox: async (runtime, id, command, signal) => {
         const record = this.registry.get(runtime, id)
         if (!record?.live || this.#disposed || signal.aborted) return false
@@ -8003,6 +8064,8 @@ export class Host {
       leadAutonomy: { view: () => this.leadAutonomy.view(), set: set => this.leadAutonomy.set(set), rules: () => this.leadAutonomy.rules(),
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
+      consent: { view: project => this.#consentPolicy.view(project), set: input => this.#consentPolicy.set(input),
+        propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
         brief: () => this.leadPresence.brief(), updateBrief: update => this.leadPresence.updateBrief(update) },
       // A read of the board is current: a stop that landed a moment ago is on it, named, before the debounced refresh
@@ -8190,6 +8253,7 @@ export class Host {
       },
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
+      proposedApi: this.#proposedApi,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
@@ -9145,7 +9209,8 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      preferences: this.#state.state.preferences,
+      // Allow proposed APIs is a choice about this machine, and never travels.
+      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE)),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
@@ -9277,8 +9342,9 @@ export class Host {
     }
 
     let preferences = featurePreferences
-    const patch =
-      typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {}
+    const patch = Object.fromEntries(Object.entries(
+      typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
+    ).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
@@ -10568,6 +10634,8 @@ export class Host {
       reason: question.reason,
       ...(question.facts ? { facts: question.facts } : {}),
       ...(question.gateway ? { gateway: true } : {}),
+      ...(question.asks ? { asks: question.asks } : {}),
+      ...(question.step ? { step: question.step } : {}),
       options: question.options ?? [
         { id: HELD_ALLOW, label: 'Allow it once', intent: 'approve' },
         { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
@@ -10771,6 +10839,21 @@ export class Host {
     return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId) } : null
   }
 
+  /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */
+  get consentPort(): import('@harnessdesk/cordis-host').ConsentPort {
+    return this.#consentGate
+  }
+
+  /**
+   * The life of the turn an agent's tool call belongs to: aborted when that
+   * conversation's turn ends or is interrupted, or the conversation goes. A
+   * call made while no turn runs has its own, capped at `outsideTurnCallMs`.
+   * A question the call put to the person goes with it.
+   */
+  toolCallSignal(scope: ScopeQuery): AbortSignal | undefined {
+    return this.#disposed ? undefined : this.#turnSignals.signalFor(scope)
+  }
+
   /**
    * The site gate an agent's browser calls go through, installed for the
    * browser service in this process (and answered for plugin processes by
@@ -10839,6 +10922,7 @@ export class Host {
   }
 
   #settleHeld(runtime: string, sessionId?: string): void {
+    this.#turnSignals.end(runtime, sessionId)
     for (const held of this.#heldAnswers.values()) {
       if (held.runtime === runtime && (sessionId === undefined || held.sessionId === sessionId)) {
         held.answer('unanswered', { outcome: 'abandoned', reason: 'The conversation closed before anyone answered.' })
@@ -15422,6 +15506,8 @@ export class Host {
     }
     if (event.type === 'session/title') this.#sessionIndex.setTitle(runtime, event.sessionId, event.title)
     this.#noteDelegation(runtime, event)
+    // The turn's tool calls share its life from here until it completes.
+    if (event.type === 'turn/started') this.#turnSignals.begin(String(runtime), String(event.sessionId))
     if (event.type === 'turn/started') {
       const owner = this.registry.get(runtime, event.sessionId)
       if (owner) {
@@ -15447,6 +15533,8 @@ export class Host {
     if (event.type === 'turn/completed') this.#retiredPersonTurns.delete(this.#turnKey(String(runtime), String(event.sessionId), String(event.turn.id)))
     // What the person allowed for a turn, and a browser handed to them, end with it.
     if (event.type === 'turn/completed') this.#browserSites.endTurn({ runtime: String(runtime), sessionId: String(event.sessionId) })
+    // The turn's tool calls are over with it: a plugin step still asking the person is withdrawn.
+    if (event.type === 'turn/completed') this.#turnSignals.end(String(runtime), String(event.sessionId))
     if (event.type === 'session/closed' || event.type === 'session/detached') {
       const live = this.registry.get(runtime, event.sessionId)?.live
       if (live) this.#unfinalizedApprovals.delete(live)
@@ -15680,7 +15768,8 @@ export class Host {
     }
     // A native task snapshot replaces only the native part of the list.
     if (record && event.type === 'session/tasks') {
-      record.tasks = this.#servers.merge({ runtime: record.runtime, sessionId: event.sessionId }, event.tasks)
+      const owner = { runtime: record.runtime, sessionId: event.sessionId }
+      record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, event.tasks))
       outgoing = { ...event, tasks: record.tasks }
     }
     // What the host just folded in is what a read tomorrow will be missing.

@@ -1,6 +1,7 @@
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protocol'
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
+import type { ArtifactFacts, ArtifactKind, ArtifactRetention, PluginJob, PluginJobProgress, PluginJobStarter, PluginJobStatus } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
   ContextSuggestion,
@@ -100,7 +101,28 @@ import type {
 //    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
 //    `browser/handoff` to the same say itself, so any of them may wait on
 //    the person.
-export const EXTENSION_PROTOCOL_VERSION = 20
+// 21 adds a plugin's own screen: `app/call` — `{ call, method, params }`,
+//    the page's call, answered by the bound plugin's `ctx.app` handler;
+//    `app/cancel` — `{ call }`, which aborts that handler once the page has
+//    stopped waiting — and, from the child, `app/post` — `{ name, data }`,
+//    an event for the plugin's open pages, answered `{ delivered }`. They
+//    carry JSON only and are refused to a process whose plugin was not
+//    granted `app`.
+// 22 adds plugin jobs and artifacts: the parent's `job/run` and `job/cancel`
+//    (a job's code runs in its plugin's process, under a lease whose
+//    deadline waits for the job, and stops on its signal), and the child's
+//    `jobs/*` and `artifacts/*`, answered from the host's record for the
+//    process's own plugin; a start or a put names its lease, and the parent
+//    takes the conversation, the checkout and who started it from there.
+// 23 adds `consent` to `tool/invoke` — the parent's decision on a step that
+//    waits for a person, which the child's kernel needs before it runs the
+//    tool — and `consent/request` — `{ lease, action, details?, deadline? }` —
+//    and `consent/use` — `{ lease, token, action, details? }`, which spends
+//    a token only on the action and details it was asked about — for
+//    `ctx.consent`. The parent decides and keeps the tokens; the child only
+//    carries them. Both are refused for a plugin whose manifest does not name
+//    the `consent` proposal.
+export const EXTENSION_PROTOCOL_VERSION = 23
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -156,6 +178,18 @@ export interface BrowserSettingsWire {
   readonly profileDir?: string | undefined
 }
 
+/**
+ * The parent's decision on one call to a tool that waits for a person, as it
+ * crosses to the child: structurally `UpstreamConsent` in `cordis-host`.
+ */
+export interface ConsentWire {
+  readonly answer: 'yes' | 'observe'
+  readonly mode: import('@harnessdesk/protocol').ConsentMode
+  readonly action: string | null
+  readonly sentence: string
+  readonly details: readonly import('@harnessdesk/protocol').ConsentDetail[]
+}
+
 export interface PluginHostMethods {
   /** First message, both directions. A version mismatch is a refusal, not a warning. */
   'host/hello': {
@@ -185,7 +219,16 @@ export interface PluginHostMethods {
        * the plugin to; the process applies them rather than re-reading the
        * manifest, which may have changed since the host checked it.
        */
-      readonly plugin?: { readonly id: string; readonly directory: string; readonly permissions?: PluginPermissions }
+      readonly plugin?: {
+        readonly id: string
+        readonly directory: string
+        readonly permissions?: PluginPermissions
+        /**
+         * True when the host lets the plugin use the proposed APIs its
+         * manifest names. Absent, the process refuses a plugin that names any.
+         */
+        readonly proposedApi?: boolean
+      }
     }
     result: { readonly protocolVersion: number; readonly pid: number }
   }
@@ -226,6 +269,8 @@ export interface PluginHostMethods {
       readonly args: unknown
       readonly scope: ScopeQuery
       readonly browser?: { readonly invocation: string; readonly profile: string }
+      /** The parent's yes or dry run for a tool that waits for a person. Absent, such a tool is refused. */
+      readonly consent?: ConsentWire
     }
     result: ToolResult
   }
@@ -250,6 +295,14 @@ export interface PluginHostMethods {
     params: { readonly computerInvocations?: Readonly<Record<string, string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly forgeLease?: string; readonly id: string; readonly query: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly ContextSuggestion[] | null
   }
+  /**
+   * A call from the plugin's own page, answered by its `ctx.app` handler
+   * (`cordis-host/app.ts`). `call` is the host's name for it, so `app/cancel`
+   * can abort the handler once the page has stopped waiting.
+   */
+  'app/call': { params: { readonly capabilityLease?: string; readonly call?: string; readonly method: string; readonly params: unknown }; result: unknown }
+  /** Aborts an `app/call`'s handler, by the host's name for it; the process runs on. */
+  'app/cancel': { params: { readonly call: string }; result: null }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
     params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }
@@ -266,6 +319,24 @@ export interface PluginHostMethods {
     result: null
   }
   'host/stats': { params: Record<string, never>; result: PluginHostStats }
+  /**
+   * Runs a job of a kind this process's plugin defined, for a job the host
+   * started. Answered when the job's code returns, however long that is.
+   */
+  'job/run': {
+    params: {
+      readonly capabilityLease?: string
+      readonly kind: string
+      readonly jobId: string
+      readonly input: unknown
+      readonly scope: ScopeQuery
+      readonly workDir: string
+      readonly startedBy: PluginJobStarter
+    }
+    result: { readonly value?: unknown }
+  }
+  /** Aborts a running job's signal. A job this process is not running is ignored. */
+  'job/cancel': { params: { readonly jobId: string }; result: null }
 }
 
 export type PluginHostMethodName = keyof PluginHostMethods
@@ -331,8 +402,35 @@ export interface CapabilityHttpInit {
   readonly timeoutMs?: number
 }
 
+/** An artifact put over the pipe: bytes travel as base64. */
+export interface ArtifactPutWire {
+  readonly name: string
+  readonly path?: string
+  readonly bytes?: string
+  readonly kind?: ArtifactKind
+  readonly mimeType?: string
+  readonly build?: string
+  readonly retention?: ArtifactRetention
+  readonly job?: string
+}
+
 export interface ChildToHostMethods {
   'capability/call': { params: { readonly lease?: string; readonly call: CapabilityCall }; result: unknown }
+  /**
+   * Plugin jobs and artifacts, for this process's own plugin. A start and a
+   * put name the lease of the call they belong to, if any: the parent takes
+   * the conversation, the checkout and the starter from it.
+   */
+  'jobs/start': { params: { readonly lease?: string; readonly kind: string; readonly input?: unknown }; result: PluginJob }
+  'jobs/status': { params: { readonly jobId: string }; result: PluginJobStatus }
+  'jobs/list': { params: Record<string, never>; result: readonly PluginJob[] }
+  'jobs/stop': { params: { readonly jobId: string }; result: boolean }
+  'jobs/progress': { params: { readonly jobId: string; readonly progress: PluginJobProgress }; result: null }
+  'jobs/log': { params: { readonly jobId: string; readonly line: string }; result: null }
+  'artifacts/put': { params: { readonly lease?: string; readonly spec: ArtifactPutWire }; result: ArtifactFacts }
+  'artifacts/list': { params: { readonly kind?: ArtifactKind; readonly job?: string }; result: readonly ArtifactFacts[] }
+  /** Base64 of the bytes asked for. */
+  'artifacts/open': { params: { readonly reference: string; readonly offset?: number; readonly length?: number }; result: string }
   'computer/call': { params: { readonly invocation: string; readonly call: ComputerCall }; result: unknown }
   'ios/call': { params: { readonly invocation: string; readonly call: IosCall }; result: unknown }
   'browser/ensure': { params: { readonly invocation: string }; result: null }
@@ -400,6 +498,8 @@ export interface ChildToHostMethods {
     result: null
   }
   'editor/close': { params: { readonly path: string }; result: null }
+  /** An event for the plugin's open pages; `delivered` is how many it reached. */
+  'app/post': { params: { readonly name: string; readonly data: unknown }; result: { readonly delivered: number } }
   /**
    * Everything the person has done since *this plugin* last drained — per
    * caller, unlike `browser/events`, so two plugins watching the editor do
@@ -453,6 +553,39 @@ export interface ChildToHostMethods {
   'agents/ask': {
     params: { readonly scope: TeamCallScope; readonly agent: string; readonly question: string; readonly context: string | null }
     result: { readonly text: string; readonly agentName: string; readonly truncated: boolean }
+  }
+  /**
+   * `ctx.consent.request` — the person's say on a declared step, by the
+   * project's policy. Answered for the tool call the lease names, by the
+   * parent, which keeps the token it issues. May wait on the person until the
+   * step's deadline.
+   */
+  'consent/request': {
+    params: {
+      readonly lease?: string
+      readonly action: string
+      readonly details?: Readonly<Record<string, string | number | boolean>>
+      readonly deadline?: number | string
+    }
+    result: {
+      readonly answer: 'yes' | 'no' | 'observe'
+      readonly mode: import('@harnessdesk/protocol').ConsentMode
+      readonly token?: string
+      readonly reason?: string
+    }
+  }
+  /**
+   * `ctx.consent.use` — spends a token the parent issued to this plugin, naming the action and details it was asked
+   * about. True once, for that step, during the call the token was asked for.
+   */
+  'consent/use': {
+    params: {
+      readonly lease?: string
+      readonly token: string
+      readonly action: string
+      readonly details?: Readonly<Record<string, string | number | boolean>>
+    }
+    result: boolean
   }
   'team/board': { params: { readonly scope: TeamCallScope }; result: string }
   'team/addIntent': {

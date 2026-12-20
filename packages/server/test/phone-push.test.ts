@@ -15,6 +15,7 @@ import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBod
 import { PhoneDone, type PhoneDoneSession } from '../src/phone-done.js'
 import { sourceDigest } from '../src/flow-execution.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
+import { until } from './fixtures/harness.js'
 
 const device = (name: string, extra: Partial<Device> = {}): Device => ({
   id: b64u(randomBytes(16)), pub: b64u(randomBytes(32)), name, tiers: ['read', 'run', 'answer'], pushKey: b64u(generatePushKey()), kid: 1,
@@ -373,6 +374,76 @@ test('an item is pushed once: not again while it waits, nor when it comes back s
   assert.equal(account.sent.length, 1)
 })
 
+const asks = (id: string, command: string, session = 's1'): AgentEvent => ({
+  type: 'approval/requested',
+  approval: { type: 'command', id, sessionId: session, requestedAt: 1, command, cwd: '/tmp/project', actions: [], options: [] },
+} as unknown as AgentEvent)
+const settles = (id: string, outcome: 'decided' | 'timedOut' | 'expired', session = 's1'): AgentEvent => ({
+  type: 'approval/resolved', sessionId: session, approvalId: id,
+  resolution: outcome === 'decided' ? { outcome, decision: { type: 'accept' } } : { outcome },
+} as unknown as AgentEvent)
+
+test('a new request after the person answered the last one is pushed, while a wait that flaps unanswered is not', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf())
+  const chat = waiting('chat:codex:s1', 'chat', 'Fix the health check', { target: 'codex:s1' })
+  sender.noteEvent('codex', asks('a1', 'node --test'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 1)
+  // Answered on the desk; the chat leaves Needs you, and a minute later asks for something else.
+  sender.noteEvent('codex', settles('a1', 'decided'))
+  await round(inboxOf())
+  sender.noteEvent('codex', asks('a2', 'npm run lint'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  const second = await open(linked, account.sent[1]!.push) as { body: string; card?: string }
+  assert.equal(second.body, 'Asks to run npm run lint')
+  assert.equal(second.card, phoneApprovalId('a2'))
+  // A request that timed out is no answer: the chat coming back soon after is the same wait, and stays quiet.
+  sender.noteEvent('codex', settles('a2', 'timedOut'))
+  await round(inboxOf())
+  sender.noteEvent('codex', asks('a3', 'npm run lint'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  // Nor does a chat that drops out of the list and returns with nothing answered.
+  await round(inboxOf())
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+})
+
+test('an answer followed at once by a new request is pushed before a read sees the chat stop waiting, and only the last answer counts', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf())
+  const chat = waiting('chat:codex:s1', 'chat', 'Fix the health check', { target: 'codex:s1' })
+  sender.noteEvent('codex', asks('a1', 'node --test'))
+  await round(inboxOf(chat))
+  // The answer and the next request land between two reads, which both list the chat.
+  sender.noteEvent('codex', settles('a1', 'decided'))
+  sender.noteEvent('codex', asks('a2', 'npm run lint'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  // An answer the Inbox has not caught up with yet, and no new request: nothing to push.
+  sender.noteEvent('codex', settles('a2', 'decided'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  await round(inboxOf())
+  // Two requests at once; answering one leaves the chat waiting on the other, which is not news.
+  sender.noteEvent('codex', asks('b1', 'git status'))
+  sender.noteEvent('codex', asks('b2', 'git diff'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 3)
+  sender.noteEvent('codex', settles('b1', 'decided'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 3)
+  // Another session's answer does nothing for this one.
+  sender.noteEvent('codex', settles('x1', 'decided', 's9'))
+  await round(inboxOf())
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 3)
+})
+
 test('a chat that waits on an approval says what it asks for, trimmed to one line', async () => {
   const linked = device('Linked phone')
   const { account, round, sender } = rig([linked], [linked])
@@ -418,9 +489,10 @@ test('a 403 leaves that phone alone until the account changes, and a 429 holds e
   const account = new FakeAccount(signedIn([linked, other]))
   let inbox = inboxOf()
   let clock = 1_000_000
+  const unlinked: string[] = []
   const sender = new PhonePushSender({
     account, devices: () => [linked, other], inbox: async () => inbox, leadName: async () => 'Dex', log: () => {}, delayMs: 1,
-    now: () => clock, refusalStatus: error => (error as { status?: number }).status,
+    now: () => clock, refusalStatus: error => (error as { status?: number }).status, onUnlinked: id => { unlinked.push(id) },
   })
   const round = async (next: LeadInbox) => { inbox = next; sender.poke(); await new Promise(resolve => setTimeout(resolve, 10)); await sender.settled() }
   const refuse = (status: number) => Object.assign(new Error('refused'), { status })
@@ -430,23 +502,67 @@ test('a 403 leaves that phone alone until the account changes, and a 429 holds e
   account.answer = async push => { if (push.deviceId === linked.id) throw refuse(403); return 'sent' }
   await round(add('team:a'))
   assert.equal(account.sent.length, 2)
-  // Refused as not linked: that phone is left alone, the other still hears.
+  // Refused as not linked: the account's list is out of date, which is said once so it can be read again.
+  assert.deepEqual(unlinked, [linked.id])
+  // That phone is left alone, the other still hears.
   await round(add('team:b'))
   assert.deepEqual(account.sent.slice(2).map(one => one.push.deviceId), [other.id])
+  assert.deepEqual(unlinked, [linked.id], 'a phone left alone is not refused again')
   // The account says something new: the refused phone is tried again.
   account.answer = async () => 'sent'
   sender.accountChanged()
   await round(add('team:c'))
   assert.deepEqual(account.sent.slice(3).map(one => one.push.deviceId).sort(), [linked.id, other.id].sort())
-  // Too many: nothing more goes out for a minute, then pushes resume.
+  // Too many: nothing more goes out for a minute, then pushes resume. That is not a phone unlinked.
   account.answer = async () => { throw refuse(429) }
   await round(add('team:d'))
+  assert.deepEqual(unlinked, [linked.id])
   const before = account.sent.length
   account.answer = async () => 'sent'
   await round(add('team:e'))
   assert.equal(account.sent.length, before)
   clock += 61_000
   await round(add('team:f'))
+  assert.equal(account.sent.length, before + 2)
+  sender.dispose()
+})
+
+test('a 401 for this desk\'s own session holds every push back and asks for the account to be read, which a 429 does not', async () => {
+  const linked = device('Linked phone')
+  const other = device('Other phone')
+  const account = new FakeAccount(signedIn([linked, other]))
+  let inbox = inboxOf()
+  let clock = 1_000_000
+  let deskRefused = 0
+  const unlinked: string[] = []
+  const sender = new PhonePushSender({
+    account, devices: () => [linked, other], inbox: async () => inbox, leadName: async () => 'Dex', log: () => {}, delayMs: 1,
+    now: () => clock, refusalStatus: error => (error as { status?: number }).status,
+    onUnlinked: id => { unlinked.push(id) }, onDeskRefused: () => { deskRefused++ },
+  })
+  const round = async (next: LeadInbox) => { inbox = next; sender.poke(); await new Promise(resolve => setTimeout(resolve, 10)); await sender.settled() }
+  const refuse = (status: number) => Object.assign(new Error('refused'), { status })
+  const items: LeadInboxItem[] = []
+  const add = (id: string) => { items.push(waiting(id, 'team', id)); return inboxOf(...items) }
+  await round(inboxOf())
+  account.answer = async () => { throw refuse(429) }
+  await round(add('team:a'))
+  assert.equal(deskRefused, 0, 'too many is not a refused desk')
+  clock += 61_000
+  // The account no longer accepts this desk's session: it may have been signed out elsewhere, which a read finds.
+  account.answer = async () => { throw refuse(401) }
+  await round(add('team:b'))
+  assert.ok(deskRefused >= 1)
+  assert.deepEqual(unlinked, [], 'a refused desk is not an unlinked phone')
+  // Pushes wait a minute either way, and so do the reads they would ask for.
+  const asked = deskRefused
+  const before = account.sent.length
+  account.answer = async () => 'sent'
+  await round(add('team:c'))
+  assert.equal(account.sent.length, before)
+  assert.equal(deskRefused, asked)
+  clock += 61_000
+  await round(add('team:d'))
   assert.equal(account.sent.length, before + 2)
   sender.dispose()
 })
@@ -539,13 +655,14 @@ test('the phone link pushes through the account when the Inbox changes', async t
   let broadcast: (notification: WireNotification) => void = () => {}
   const host = {
     call: async (method: string) => {
-      if (method === 'lead/inbox/read') return inbox
+      if (method === 'lead/inbox/read') { inboxReads++; return inbox }
       if (method === 'lead/thread/read') return { settings: { name: 'dex' } }
       return {}
     },
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
     attachPhoneLink: (_control: PhoneLinkControl) => {},
   }
+  let inboxReads = 0
   const done = new PhoneDone({
     enabled: () => true,
     runs: () => flow.executions.phoneDoneRuns(), take: (id, at) => flow.executions.takePhoneDone(id, at),
@@ -554,11 +671,16 @@ test('the phone link pushes through the account when the Inbox changes', async t
   })
   const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account, done, pushDelayMs: 5 })
   try {
+    // What must happen is waited for, not timed: on a loaded runner a fixed pause was sometimes too short. A fixed pause
+    // stays only where the test checks that nothing more was sent.
     const settle = () => new Promise(resolve => setTimeout(resolve, 60))
     broadcast({ method: 'lead/changed', params: {} } as never)
+    // The first read is the baseline: the ask below is new only against it.
+    await until(() => inboxReads >= 1, 5_000, 'the first Inbox read')
     await settle()
     inbox = inboxOf(waiting('ask:m9', 'ask', 'Merge it now?'))
     broadcast({ method: 'lead/changed', params: {} } as never)
+    await until(() => pushes.length >= 1, 5_000, 'the push for the new ask')
     await settle()
     assert.equal(pushes.length, 1)
     assert.equal(pushes[0]!.deviceId, linked.id)
@@ -571,6 +693,7 @@ test('the phone link pushes through the account when the Inbox changes', async t
     assert.equal(pushes.length, 1)
     session = quiet()
     broadcast({ method: 'event', params: { runtime: runtimeId(seat.runtime), event: { type: 'session/tasks', sessionId: sessionId(seat.sessionId), tasks: [] } } })
+    await until(() => pushes.length >= 2, 5_000, 'the push for the finished run')
     await settle()
     assert.equal(pushes.length, 2)
     assert.deepEqual(await open(linked, pushes[1]!), { v: 1, kind: 'done', title: 'Finish the change', body: 'The run finished and is ready to wrap.', deep: `team:${run.goal}` })

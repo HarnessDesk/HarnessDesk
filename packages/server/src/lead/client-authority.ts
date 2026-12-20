@@ -151,6 +151,10 @@ export const createLeadClientAuthority = async (options: LeadClientAuthorityOpti
             return request.params.cwd !== undefined && await inProject(request.params.cwd) ? null : 'leadScope'
           case 'library/definition':
             return request.params.cwd !== undefined && await inProject(request.params.cwd) ? null : 'leadScope'
+          // The project's table of plugin steps: read, and a proposal that waits beside a row until the person applies
+          // or declines it. Neither changes a mode; only the person's own Settings › Lead does.
+          case 'consent/policy/read': case 'consent/policy/propose':
+            return await inProject(request.params.project) ? null : 'leadScope'
           default: return 'leadScope'
         }
       } catch { return 'leadScope' }

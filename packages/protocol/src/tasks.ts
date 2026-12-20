@@ -62,6 +62,19 @@ export interface BackgroundTask {
   readonly command?: string
   /** The host keeps the ready address even after it scrolls out of the log. */
   readonly server?: { readonly name: string; readonly url: string | null }
+  /**
+   * A plugin's job this conversation started (`plugin-jobs.ts`). The host
+   * owns it, as it owns a server, and lists it among the conversation's
+   * background tasks with what only a job has: its own state word, how far
+   * along it is, and the artifacts it made.
+   */
+  readonly job?: {
+    readonly plugin: string
+    readonly kind: string
+    readonly state: import('./plugin-jobs.js').PluginJobState
+    readonly progress?: import('./plugin-jobs.js').PluginJobProgress
+    readonly artifacts?: readonly { readonly reference: string; readonly name: string; readonly kind: import('./plugin-jobs.js').ArtifactKind }[]
+  }
   readonly cwd?: string
   /** Unix epoch milliseconds. Absent when the runtime never said. */
   readonly startedAt?: number

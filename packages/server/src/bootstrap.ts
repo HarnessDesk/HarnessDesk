@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -42,11 +42,13 @@ import { OpenRouterMeter } from './usage/openrouter.js'
 import type { UsageMeter } from './usage/meter.js'
 import { Logger } from './log.js'
 import { StateStore, defaultStateDir } from './state.js'
+import { ProposedApiSwitch } from './proposed-api.js'
 import { UpdateChecker } from './updates.js'
 import { ComputerControl } from './computer-control.js'
 import { ComputerSettingsStore } from './computer-settings.js'
 import { PhoneScreen } from './phone-screen.js'
 import { ComputerRegistry } from './computer-registry.js'
+import { CallSignalRegistry } from './consent/call-signal.js'
 
 /**
  * The standard wiring: a host with the Codex runtime registered.
@@ -252,6 +254,12 @@ export interface BootstrapOptions {
   /** The window numbers of the shell's computer-control indicator as shown now, for the phone screen's cover check. */
   readonly computerIndicatorWindows?: () => readonly number[]
   readonly browserEngine?: BrowserEngine
+  /**
+   * False for a build run from source, which always lets plugins use proposed
+   * APIs; a released build does only with Allow proposed APIs on. Absent is a
+   * released build.
+   */
+  readonly packaged?: boolean
 }
 
 export const createDefaultHost = (
@@ -335,10 +343,19 @@ export const createDefaultHost = (
     ...(options.computerIndicatorWindows ? { indicatorWindows: options.computerIndicatorWindows } : {}),
     logger: logger.child('phone-screen'),
   })
+  // One answer for built-ins and installed plugins alike.
+  const proposedApi = new ProposedApiSwitch({
+    ...(options.packaged === false ? { packaged: false } : {}),
+    preferences: () => state.state.preferences,
+    save: (patch) => state.setPreferences(patch),
+    reconsider: () => extensions.reconsiderProposedApis(),
+  })
+  const proposedApiAllowed = () => proposedApi.allowed()
   const extensions = new SupervisedExtensionHost(
-    new ExtensionKernel({ logger: logger.child('extensions'), ...(native ? { iosEngine, computerEngine } : {}) }),
+    new ExtensionKernel({ logger: logger.child('extensions'), proposedApiAllowed, ...(native ? { iosEngine, computerEngine } : {}) }),
     {
       logger: logger.child('plugin-host'),
+      proposedApiAllowed,
       ...(native ? { iosEngine, computerEngine } : {}),
       // Installed plugins' browser tools reach the same page the built-ins do.
       ...(options.browserEngine ? { browserEngine: options.browserEngine } : {}),
@@ -349,7 +366,10 @@ export const createDefaultHost = (
   )
   // Every runtime sees the same capability surface; the gate consults the
   // host only when a tool is invoked, after the host below exists.
-  const gated = new GatedRegistry(new ComputerRegistry(extensions, scope => host.computerInvocation(scope)), () => host.ceilingGate)
+  const gated = new GatedRegistry(new ComputerRegistry(
+    // Each tool call carries its turn's life, so a question it asks is withdrawn when the turn is over.
+    new CallSignalRegistry(extensions, scope => host.toolCallSignal(scope)),
+    scope => host.computerInvocation(scope)), () => host.ceilingGate)
 
   // Whether a newer build of an agent is published: one registry read a day
   // per package, cached here, and off entirely with HARNESSDESK_NO_UPDATE_CHECK.
@@ -644,12 +664,14 @@ export const createDefaultHost = (
       logger.warn('a tool bridge started from an agent configuration, not a conversation', { agent })
       runtime.emit({ type: 'notice', class: 'info', kind: 'runtime:warning', level: 'warning', message: TOKENLESS_BRIDGE_NOTICE })
     },
-    invokeByName: (namespace, name, args, caller, owner) => caller && steeringCallers.has(caller)
+    invokeByName: (namespace, name, args, caller, owner, signal, waiting) => caller && steeringCallers.has(caller)
       ? Promise.resolve({ ok: false, error: 'A steering-only caller cannot invoke general tools.' })
-      : invokeForBridge(gated, callers, { namespace, name, args, caller, owner }, {
+      // The bridge's own call: gone when the agent cancels it, the bridge gives up, or its socket closes; and told
+      // while a card of the person's for it is open, so the bridge's clock waits only for that.
+      : withToolCall({ ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }, () => invokeForBridge(gated, callers, { namespace, name, args, caller, owner }, {
         withheldTools: (scope) => host.withheldTools(scope),
         log: (message, details) => logger.debug(message, details),
-      }),
+      })),
     ...mcpBackend,
   })
   const bridgeEntry = toolBridgeEntry()
@@ -822,6 +844,7 @@ export const createDefaultHost = (
     state,
     version: options.version ?? '0.1.0',
     extensions,
+    proposedApi,
     startToolGateway: () => gateway.start(),
     ...(updates ? { updates } : {}),
     // Minutes between re-asking each agent what it offers; 0 turns the timer
@@ -859,6 +882,9 @@ export const createDefaultHost = (
   // own process asks its parent, which answers from this same gate.
   setBrowserAccess(host.browserAccess)
   host.onDispose(() => setBrowserAccess(null))
+  // A plugin step that waits for a person is decided by the host's gate, in this process and for every plugin's own.
+  setConsentPort(host.consentPort)
+  host.onDispose(() => setConsentPort(null))
 
   // Codex writes its rollouts where the ledger can read them, and meters
   // itself over its own API — so it needs a corpus and no meter.

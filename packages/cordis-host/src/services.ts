@@ -14,6 +14,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import type { HostRuntime } from './runtime.js'
+import { CONSENT_MISSING, consentLedger, currentConsentToken, withConsentToken, type ToolConsent } from './consent.js'
 import type {
   CommandHandler,
   ContextResolver,
@@ -85,7 +86,13 @@ export interface ToolSpec {
   readonly scope?: CapabilityScope
   /** Ask the user before every call, whatever the plugin's granted permissions. */
   readonly requiresApproval?: boolean
-  execute(args: never, scope: ScopeQuery): unknown
+  /**
+   * The declared action (manifest `actions`) this tool performs. Every call is
+   * decided by the project's mode for it before `execute` runs, and `execute`
+   * is told whether to do the step or rehearse it (`consent`).
+   */
+  readonly action?: string
+  execute(args: never, scope: ScopeQuery, consent?: ToolConsent): unknown
 }
 
 export class ToolsService extends Service {
@@ -101,8 +108,20 @@ export class ToolsService extends Service {
   /** Registers a tool every agent can call. Disposed with the calling plugin. */
   register(spec: ToolSpec): () => void {
     const owner = this.runtime.owner(this.ctx)
-    const executor: ToolExecutor = async (args, scope) =>
-      normaliseResult(await (spec.execute as (a: unknown, s: ScopeQuery) => unknown)(args, scope))
+    const gated = spec.requiresApproval === true || typeof spec.action === 'string'
+    let id: ContributionId | undefined
+    const executor: ToolExecutor = async (args, scope) => {
+      // A gated step reaches the plugin only with the token the host issued
+      // for this very call, spent here, once (`consent.ts`).
+      let consent: ToolConsent | undefined
+      if (gated) {
+        const grant = id === undefined ? null : consentLedger.redeem(currentConsentToken(), String(owner.instanceId), { target: String(id), scope })
+        if (!grant) return { ok: false, error: CONSENT_MISSING }
+        consent = Object.freeze({ mode: grant.answer === 'observe' ? 'observe' : 'act', action: grant.action, sentence: grant.sentence, details: grant.details })
+      }
+      return normaliseResult(await withConsentToken(undefined, () =>
+        (spec.execute as (a: unknown, s: ScopeQuery, c?: ToolConsent) => unknown)(args, scope, consent)))
+    }
 
     const added = this.runtime.store.add(
       {
@@ -116,9 +135,11 @@ export class ToolsService extends Service {
         description: spec.description,
         inputSchema: spec.inputSchema,
         ...(spec.requiresApproval ? { requiresApproval: true } : {}),
+        ...(typeof spec.action === 'string' ? { action: spec.action } : {}),
       },
       { executor },
     )
+    id = added.id
     return this.ctx.effect(() => () => added.dispose(), `tool:${spec.name}`) as unknown as () => void
   }
 }

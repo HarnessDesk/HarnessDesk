@@ -104,6 +104,11 @@ export interface ToolContribution extends ContributionBase {
   readonly inputSchema: JsonSchema
   /** Ask the user before every call, regardless of the plugin's granted permissions. */
   readonly requiresApproval?: boolean
+  /**
+   * The declared action this tool performs (`PluginAction.id`). The host decides every call by the project's mode
+   * for that action before the plugin sees it; a name the plugin did not declare is asked about every time.
+   */
+  readonly action?: string
 }
 
 /** Points in the agent's loop a plugin can observe or veto. */
@@ -174,6 +179,21 @@ export interface CommandContribution extends ContributionBase {
   readonly name: string
   readonly description: string
   readonly argumentHint?: string
+}
+
+/**
+ * A kind of long work a plugin can run in the background (`ctx.jobs.define`).
+ * The host owns each job started from it: its record, its log and its Stop.
+ * An agent starts one through the start tool the host registers beside it,
+ * and is answered with the job's id at once. See `plugin-jobs.ts`.
+ */
+export interface JobContribution extends ContributionBase {
+  readonly kind: 'job'
+  /** The kind's name; the start tool is named after it. */
+  readonly name: string
+  readonly title: string
+  readonly description?: string
+  readonly inputSchema: JsonSchema
 }
 
 /**
@@ -293,12 +313,24 @@ export type UiBlock =
     }
   | {
       readonly type: 'actions'
-      readonly actions: readonly {
-        readonly label: string
-        /** The name of a command contribution; runs in the plugin host. */
-        readonly command: string
-        readonly argument?: string
-      }[]
+      readonly actions: readonly (
+        | {
+            readonly label: string
+            /** The name of a command contribution; runs in the plugin host. */
+            readonly command: string
+            readonly argument?: string
+          }
+        | {
+            readonly label: string
+            /**
+             * A job kind this plugin defined (`ctx.jobs.define`). The button
+             * starts the job as the person's; it runs in the background and
+             * shows on Activity's Jobs card.
+             */
+            readonly job: string
+            readonly input?: Readonly<Record<string, unknown>>
+          }
+      )[]
     }
   /**
    * Source, highlighted by the same editor the file panes use.
@@ -372,6 +404,15 @@ export type UiBlock =
       readonly path?: string
       readonly wholeFile?: boolean
     }
+  /**
+   * A picture this plugin keeps as an artifact (`ctx.artifacts.put`), by its
+   * `artifact:<id>` reference. The desk's window reads the bytes over its own
+   * channel; a plugin never hands the window a URL, and a reference to an
+   * artifact another plugin made shows nothing.
+   */
+  | { readonly type: 'image'; readonly artifact: string; readonly alt?: string; readonly caption?: string }
+  /** A video artifact, played in place with the platform's controls. As `image`. */
+  | { readonly type: 'video'; readonly artifact: string; readonly caption?: string }
 
 /** What a `hd.panel` component renders, carried on the contribution as data. */
 export interface UiPanelData {
@@ -432,6 +473,7 @@ export type CapabilityContribution =
   | UiContribution
   | AgentContribution
   | ResourceContribution
+  | JobContribution
 
 export type ContributionKind = CapabilityContribution['kind']
 
@@ -453,7 +495,11 @@ export type PluginSource =
   /** Ships with HarnessDesk. */
   | { readonly kind: 'builtin' }
   | { readonly kind: 'local'; readonly path: string }
-  | { readonly kind: 'npm'; readonly specifier: string }
+  /**
+   * From npm. `version` and `integrity` are what was installed, as `npm pack` reported them: a lasting yes is tied to
+   * them, so a different copy of the package is asked about again.
+   */
+  | { readonly kind: 'npm'; readonly specifier: string; readonly version?: string; readonly integrity?: string }
   /** A DeepSeek Harness plugin running under the compatibility layer. */
 
 export interface PluginIdentity {
@@ -505,6 +551,13 @@ export interface PluginPermissions {
    */
   readonly forge: boolean | { readonly publish?: boolean; readonly write?: boolean }
   readonly secrets: readonly string[]
+  /**
+   * Show a screen of its own: the page its manifest's `app.entry` names, in a
+   * sealed web view with its own origin, no network and no view of the desk.
+   * The page reaches only its own plugin process, through `ctx.app`, and that
+   * process reaches nothing beyond the grants above. Absent is false.
+   */
+  readonly app?: boolean
 }
 
 export const NO_PERMISSIONS: PluginPermissions = {
@@ -521,6 +574,7 @@ export const NO_PERMISSIONS: PluginPermissions = {
   team: false,
   forge: false,
   secrets: [],
+  app: false,
 }
 
 export interface PluginInstance {
@@ -538,7 +592,46 @@ export interface PluginInstance {
   /** Schema for the plugin's own configuration, rendered as a settings form. */
   readonly configSchema?: JsonSchema
   readonly config?: Readonly<Record<string, unknown>>
+  /** The actions its manifest declares, as the host read them (`plugin-actions.ts`). */
+  readonly actions?: readonly import('./plugin-actions.js').PluginAction[]
+  /**
+   * The screen its manifest declares, for the sidebar's Apps group. Present
+   * whether or not the screen was agreed to, so a refused plugin's row can
+   * say why it did not start; the desk serves the page only under the grant.
+   */
+  readonly app?: PluginAppInfo
 }
+
+/** What the desk draws for a plugin's screen: the rest of the row is the desk's own. */
+export interface PluginAppInfo {
+  /** The manifest's icon as a `data:` image, drawn by the desk as a mask in its own ink; null when it has none. */
+  readonly icon: string | null
+  /**
+   * Its process quit on its own and the desk has stopped starting it again:
+   * when (ms since the epoch) and how. A first crash is restarted by itself;
+   * a second within five minutes waits for the person. `cause` is
+   * `would-not-stop` when it was stopped instead because calls from its page
+   * went on past their stop, again and again.
+   */
+  readonly stopped?: { readonly at: number; readonly code: number | null; readonly signal: string | null; readonly cause?: 'would-not-stop' }
+}
+
+/**
+ * Whether plugins that name proposed APIs may run here. A build run from
+ * source always lets them (`packaged` false); a released build only while
+ * the person's switch, `saved`, is on.
+ */
+export interface ProposedApiState {
+  readonly packaged: boolean
+  readonly saved: boolean
+  readonly allowed: boolean
+}
+
+/**
+ * The host preference that keeps the switch. Only `plugin/proposedApi/set`
+ * writes it, because that is what starts and stops the plugins it decides.
+ */
+export const PROPOSED_API_PREFERENCE = 'allowProposedApi'
 
 // -------------------------------------------------------------------- events
 

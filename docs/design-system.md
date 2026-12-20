@@ -1274,6 +1274,39 @@ start to now (or the last end). A working bar reaches the right edge and
 breathes; a finished one is its outcome's colour. Lanes are data geometry —
 their offsets are the measured times, not a layout.
 
+### `AppMark`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+An app's icon, drawn as a mask in the desk's own ink: a plugin names the
+shape, never the colour, so it sits in the sidebar like every other row and
+follows the theme. Without a drawable icon it draws `fallback`.
+
+### `AppStage`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The whole main area under the desk's own top bar. `notice` is the desk's
+own line above the page, such as being offline, never the page's; the page
+fills the place below it, and a state the desk draws there covers the page
+and never the notice.
+
+### `AppGuest`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The page itself, in Electron's guest tag (JSX has no type for it, so it is
+made by name, as `ToolPaneGuest` makes the browser pane's). `ref` reaches
+the tag, for the screen to learn which guest it is.
+
+### `AppCover`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+A state the desk draws in the page's place: refused, stopped, starting, not
+answering, not available here. The page under it is not drawn
+(`AppGuest` with `under="cover"`), so nothing it paints sits beside it.
+
 ### `ApprovalReason`
 
 `packages/ui/src/design/patterns/ApprovalDialog.tsx`
@@ -3433,6 +3466,7 @@ before anyone edits the source.
 | `plugins-capabilities` | 14 | 1 | 0 |
 | `plugins-detail` | 5 | 1 | 0 |
 | `plugins-failed` | 4 | 1 | 0 |
+| `plugins-from-source` | 2 | 0 | 0 |
 | `dashboard-overview` | 17 | 2 | 0 |
 | `dashboard-plans` | 9 | 5 | 0 |
 | `dashboard-spend` | 6 | 2 | 1 |
@@ -3474,4 +3508,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 727 | 162 | 11 |
+| **total** | 729 | 162 | 11 |

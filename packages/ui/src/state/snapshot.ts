@@ -9,9 +9,11 @@ import type {
   AccountStatus,
   CapabilityContribution,
   PluginInstance,
+  ProposedApiState,
   AgentEntry,
   AgentError,
   BackgroundTask,
+  PluginJob,
   Approval,
   BoardEvidence,
   ConfigOption,
@@ -528,6 +530,11 @@ export interface AppSnapshot {
    * nothing rather than an empty array that has to be length-checked.
    */
   readonly tasks: ReadonlyMap<SessionKey, readonly BackgroundTask[]>
+  /**
+   * Every plugin job on the desk, running and queued ones first. Null until
+   * the Jobs list first asks; `jobs/changed` keeps it current after that.
+   */
+  readonly pluginJobs: readonly PluginJob[] | null
 
   readonly approvals: readonly PendingApproval[]
   readonly notices: readonly Notice[]
@@ -735,6 +742,10 @@ export interface AppSnapshot {
   /** User-defined agent presets, persisted in app state. */
   readonly customPresets: readonly AgentPreset[]
   readonly plugins: readonly PluginInstance[]
+  /** Plugins whose own screen is hidden from the sidebar's Apps group; still in Customize › Plugins. */
+  readonly hiddenApps: readonly string[]
+  /** Allow proposed APIs (Customize › Plugins); null until the host has answered, or where it has no plugins. */
+  readonly proposedApi: ProposedApiState | null
   readonly contributions: readonly CapabilityContribution[]
 
   /**
@@ -1113,6 +1124,7 @@ const EMPTY: AppSnapshot = {
   queues: new Map(),
   recoverableDrafts: new Map(),
   tasks: new Map(),
+  pluginJobs: null,
   historyImports: {},
   historyRevision: 0,
   previewSessions: new Set(),
@@ -1182,6 +1194,8 @@ const EMPTY: AppSnapshot = {
   skills: [],
   customPresets: [],
   plugins: [],
+  hiddenApps: [],
+  proposedApi: null,
   contributions: [],
   detailsTab: null,
   navCanBack: false,
@@ -1261,6 +1275,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   queues: new Map(),
   recoverableDrafts: new Map(),
   tasks: new Map(),
+  pluginJobs: null,
   foldersGone: new Map(),
   boundFolderStates: new Map(),
   retainedFolderSessions: new Set(),
