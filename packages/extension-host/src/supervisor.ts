@@ -20,6 +20,7 @@ import {
   listInstalled,
   mergePermissions,
   pluginsRoot,
+  proposalsRefusedSentence,
   readInstalledManifest,
   withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
@@ -158,6 +159,8 @@ export interface BoundPlugin {
   readonly directory: string
   readonly identity: PluginIdentity
   readonly permissions: PluginPermissions
+  /** The proposed APIs its manifest names, given only where the host allows them. */
+  readonly proposedApi?: readonly string[]
 }
 
 export interface PluginHostOptions {
@@ -343,7 +346,7 @@ export class PluginHostProcess {
       ? new PluginCapabilityHost(plugin.id, plugin.permissions, () => ({
           env: pluginEnvironment(this.#options.env),
           signal: this.#capabilityRuns.signal,
-        }))
+        }), plugin.proposedApi)
       : null
   }
 
@@ -614,6 +617,7 @@ export class PluginHostProcess {
               id: this.#options.plugin.id,
               directory: this.#confined ? real(this.#options.plugin.directory) : this.#options.plugin.directory,
               permissions: this.#options.plugin.permissions,
+              ...(this.#options.plugin.proposedApi?.length ? { proposedApi: true } : {}),
             },
           }
         : {}),
@@ -2064,6 +2068,12 @@ export interface SupervisedExtensionHostOptions {
   readonly confine?: boolean
   /** Replaces the probe, for tests. */
   readonly probeRuntime?: PluginRuntimeProber
+  /**
+   * Whether an installed plugin that names proposed APIs may start, asked at
+   * each start. Absent, none may. The kernel holds built-ins to its own
+   * option, which the host sets to the same answer.
+   */
+  readonly proposedApiAllowed?: () => boolean
 }
 
 /**
@@ -2228,6 +2238,13 @@ export class SupervisedExtensionHost {
         throw new Error(MANIFEST_CHANGED)
       }
       member.permissions = mergePermissions(pkg.manifest.permissions)
+      // Proposed APIs: where the host does not allow them, no process starts,
+      // and the reason is the plugin's failure.
+      const proposedApi = pkg.manifest.proposedApi ?? []
+      member.proposedApi = proposedApi
+      if (proposedApi.length && !(this.#options.proposedApiAllowed?.() ?? false)) {
+        throw new Error(proposalsRefusedSentence(member.identity.name, proposedApi))
+      }
       if (!current()) return
       proc = new PluginHostProcess({
         plugin: {
@@ -2235,6 +2252,7 @@ export class SupervisedExtensionHost {
           directory: member.directory,
           identity: member.identity,
           permissions: mergePermissions(pkg.manifest.permissions),
+          ...(proposedApi.length ? { proposedApi } : {}),
         },
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
@@ -2564,6 +2582,21 @@ export class SupervisedExtensionHost {
     return this.#serially(pluginId, () => this.#setEnabled(member, enabled))
   }
 
+  /**
+   * Asks again whether plugins that name proposed APIs may run, after the
+   * answer to `proposedApiAllowed` changed: built-ins through the kernel, and
+   * each installed plugin that is on by starting it over, which either
+   * starts it or lists it as refused. Plugins that name none are not touched.
+   */
+  async reconsiderProposedApis(): Promise<void> {
+    await this.#kernel.reconsiderProposedApis()
+    await Promise.all([...this.#members.values()]
+      .filter((member) => member.enabled && !member.uninstalling && member.proposedApi?.length)
+      .map((member) => this.#serially(member.id, async () => {
+        if (member.enabled && !member.uninstalling && this.#members.get(member.id) === member) await this.#start(member)
+      })))
+  }
+
   async #setEnabled(member: Member, enabled: boolean): Promise<void> {
     if (member.uninstalling || this.#members.get(member.id) !== member) {
       throw new Error(`${member.identity?.name ?? member.id} is being uninstalled.`)
@@ -2869,6 +2902,8 @@ interface Member {
   uninstalling: boolean
   /** Moves on with every start and stop; a start that finds it moved was overtaken. */
   generation: number
+  /** The proposed APIs its manifest named when it last started. */
+  proposedApi?: readonly string[]
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> & object =>

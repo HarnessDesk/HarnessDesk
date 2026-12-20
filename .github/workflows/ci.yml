@@ -466,6 +466,11 @@ jobs:
       - name: CLI reference
         run: node script/cli-doc.mjs --check
 
+      # What a plugin can reach, read from the sources, against the version
+      # `PLUGIN_API_VERSION` promises and the surface recorded for it.
+      - name: Plugin API
+        run: node script/plugin-api-report.mjs --check
+
       - name: Gate matches CI
         run: node script/check-verify-drift.mjs
 
