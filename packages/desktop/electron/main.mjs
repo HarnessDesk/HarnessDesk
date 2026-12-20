@@ -652,12 +652,12 @@ const sendShortcut = (name) => {
 
 /**
  * A zoom key. A page in the browser pane that has focus zooms itself, by the
- * step Electron's own zoom roles take; anywhere else it is the app's Text
- * size, which the renderer remembers.
+ * step Electron's own zoom roles take; anywhere else, a plugin's own screen
+ * included, it is the app's Text size, which the renderer remembers.
  */
 const zoomShortcut = (name) => {
   const focused = webContents.getFocusedWebContents()
-  sendShortcut(focused?.getType() === 'webview' ? `browser-${name}:${focused.id}` : name)
+  sendShortcut(focused?.getType() === 'webview' && !appPages.owns(focused) ? `browser-${name}:${focused.id}` : name)
 }
 
 /**

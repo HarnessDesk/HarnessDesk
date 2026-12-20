@@ -123,5 +123,8 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, BrowserWi
     if (Object.keys(next).length > 0) bridge.setDesk(next)
   })
 
-  return { attach, adopt, bridge }
+  /** Whether a guest is an app page: its zoom keys are the desk's Text size, not a browser tab's. */
+  const owns = (guest) => guests.has(guest.id)
+
+  return { attach, adopt, owns, bridge }
 }
