@@ -469,6 +469,36 @@ for (const unavailable of [undefined, { protection: 'file permissions only', enc
     }
   })
 }
+// The desktop's own fallback when the OS keystore cannot be used (a Linux keyring that is locked or missing): file
+// permissions only, and a sentence that names what is missing. Sign in says that sentence, never that the person is
+// not in the desktop app.
+const keyring = 'Signing in needs an unlocked keyring (GNOME Keyring or KWallet). Unlock it, or sign in to the desktop session with one, then open HarnessDesk again.'
+const withoutKeystore = { protection: 'file permissions only', unavailable: keyring, encrypt: (value: string) => Buffer.from(value), decrypt: (value: Buffer) => value.toString() }
+test('a desk whose keystore cannot be used names the keyring when it refuses Sign in', async () => {
+  const r = await rig(); r.service.close()
+  const refused = new HarnessDeskAccount({ state: r.state, cipher: withoutKeystore, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  assert.equal((await refused.status()).status, 'signedOut')
+  assert.equal((await refused.status()).error, undefined, 'nothing is said until Sign in is pressed')
+  await assert.rejects(refused.signIn(), (error: Error) => error.message === keyring)
+  assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), [], 'nothing was written')
+  refused.close()
+  // The sentence for a host with no keystore and no reason stays as it was.
+  const plain = new HarnessDeskAccount({ state: r.state, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  await assert.rejects(plain.signIn(), /Sign in requires secure encrypted storage from the desktop app\./)
+  plain.close()
+})
+test('a saved account on a desk whose keyring is locked is kept, and the reason names the keyring', async () => {
+  const r = await rig(); await r.service.signIn(); r.service.close()
+  const file = (await readdir(r.dir)).find(file => file.endsWith('.sealed'))!
+  const blob = await readFile(join(r.dir, file))
+  const reopened = new HarnessDeskAccount({ state: r.state, cipher: withoutKeystore, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  const status = await reopened.status()
+  assert.equal(status.status, 'signedOut')
+  assert.match(status.error ?? '', /could not be opened, and the saved file was kept\. Signing in needs an unlocked keyring/)
+  await assert.rejects(reopened.signIn(), /unlocked keyring \(GNOME Keyring or KWallet\)/)
+  assert.deepEqual(await readFile(join(r.dir, file)), blob)
+  reopened.close()
+})
 test('an unreadable legacy blob is kept and blocks silently minting a replacement identity', async () => {
   const r = await rig(); r.service.close()
   const blob = Buffer.from('opaque synthetic legacy data'); await writeFile(join(r.dir, 'account.sealed'), blob)

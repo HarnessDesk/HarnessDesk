@@ -152,7 +152,7 @@ export class HarnessDeskAccount {
   #now() { return Math.floor((this.#options.now?.() ?? Date.now()) / 1000) }
   #encrypted() {
     const cipher = this.#options.cipher
-    if (!cipher || cipher.protection === 'file permissions only') throw new Error('Sign in requires secure encrypted storage from the desktop app.')
+    if (!cipher || cipher.protection === 'file permissions only') throw new Error(cipher?.unavailable ?? 'Sign in requires secure encrypted storage from the desktop app.')
     return cipher
   }
   async #persist() {
@@ -251,7 +251,10 @@ export class HarnessDeskAccount {
     if (data?.version === 1 && data.origin === this.#base.origin && data.key === this.#secrets.key) await unlink(file).catch(() => {})
   }
   #blockStorage() {
-    this.#storageBlocked = 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
+    const unavailable = this.#options.cipher?.unavailable
+    this.#storageBlocked = unavailable
+      ? `Your encrypted account could not be opened, and the saved file was kept. ${unavailable}`
+      : 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
     this.#emit(this.#signedOut(this.#storageBlocked))
   }
   async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); return this.#snapshot }

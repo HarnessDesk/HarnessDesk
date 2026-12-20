@@ -26,6 +26,7 @@ import { createDockIconSetter, defaultIconPath } from './dock-icon.mjs'
 import { menuBarItemDecision, readMenuBarPreference, writeMenuBarPreference } from './menu-bar-policy.mjs'
 import { trayMenuTemplate } from './tray-menu.mjs'
 import { systemDeskName } from './desk-name.mjs'
+import { openKeystore } from './keystore.mjs'
 import { leadEnabled } from './lead-feature.mjs'
 import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
@@ -793,6 +794,9 @@ const start = async () => {
     await openInstallationRepair()
     return
   }
+  // Asked before the host, which reads stored credentials as it starts. On Linux this waits a few seconds at most
+  // for a keyring that cannot answer, where the synchronous question would wait 20 to 28; see keystore.mjs.
+  const keystore = await openKeystore({ safeStorage, platform: process.platform })
   const bootstrap = createDefaultHost({
     leadEnabled: leadEnabled(process.env),
     mobileEnabled: process.env['HARNESSDESK_PHONE_LINK'] === '1',
@@ -818,16 +822,10 @@ const start = async () => {
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),
     deskName: systemDeskName(),
-    // At-rest protection for stored credentials comes from the OS —
-    // safeStorage keys live in the macOS Keychain. This is the only file in
-    // the repository allowed to touch a keystore API; CI enforces that.
-    credentialCipher: safeStorage.isEncryptionAvailable()
-      ? {
-          protection: process.platform === 'darwin' ? 'macOS Keychain' : 'OS keystore',
-          encrypt: (plaintext) => safeStorage.encryptString(plaintext),
-          decrypt: (blob) => safeStorage.decryptString(blob),
-        }
-      : undefined,
+    // At-rest protection for stored credentials comes from the OS: the
+    // macOS Keychain, or the keystore Windows or Linux provides. Only the
+    // Electron main process may touch a keystore API; CI enforces that.
+    credentialCipher: keystore.cipher,
     logLevel: process.env['HARNESSDESK_LOG_LEVEL'] ?? 'info',
     // Packaged apps have no terminal to write to, and the NDJSON file is what
     // the diagnostics bundle ships anyway.
@@ -839,6 +837,12 @@ const start = async () => {
   host = bootstrap.host
   logger = bootstrap.logger
   extensions = bootstrap.extensions
+  // Settings says it where Sign in is refused; this puts it in the diagnostics bundle.
+  if (keystore.problem) {
+    logger.warn('The keyring cannot be used: stored credentials have file permissions only, and Sign in is refused', {
+      reason: keystore.problem, desktop: process.env['XDG_CURRENT_DESKTOP'] ?? null,
+    })
+  }
 
   // The built-in plugins are what give every agent its tools — browser,
   // simulators, tests, search. The standalone host loads them in bin.ts;
