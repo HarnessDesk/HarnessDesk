@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { PluginActionDeclaration } from '@harnessdesk/protocol'
+
 import { parseManifest, type PluginManifestFile, type PluginManifestPermissions, type PluginManifestSecret } from '../src/index.js'
 
 /**
@@ -38,6 +40,7 @@ const NESTED = {
 /** The fields of one entry of a list, read as `list[].field`. */
 const LISTS = {
   'permissions.secrets': { name: true, label: true, kind: true, hosts: true, read: true } satisfies Fields<PluginManifestSecret>,
+  actions: { id: true, sentence: true, undoable: true, audience: true, default: true, fromNowOn: true } satisfies Fields<PluginActionDeclaration>,
 } as const
 
 const declared = [
