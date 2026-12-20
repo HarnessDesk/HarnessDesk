@@ -71,6 +71,7 @@ export * from './client-surface.js'
 export * from './lead.js'
 export * from './lead-recovery.js'
 export * from './phone.js'
+export * from './phone-cards.js'
 export * from './screen.js'
 export {
   bareToolName, toolWords, wireNameOf, toolSentences, isPlanTool, toolSentence,

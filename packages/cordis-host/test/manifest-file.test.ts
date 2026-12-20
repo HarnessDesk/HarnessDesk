@@ -32,7 +32,7 @@ const NESTED = {
   workspace: { read: true, write: true } satisfies Fields<Block<PluginManifestPermissions['workspace']>>,
   network: { hosts: true } satisfies Fields<Block<PluginManifestPermissions['network']>>,
   agents: { invoke: true } satisfies Fields<Block<PluginManifestPermissions['agents']>>,
-  ui: { contribute: true } satisfies Fields<Block<PluginManifestPermissions['ui']>>,
+  ui: { contribute: true, phone: true } satisfies Fields<Block<PluginManifestPermissions['ui']>>,
   forge: { publish: true, write: true } satisfies Fields<Block<PluginManifestPermissions['forge']>>,
 } as const
 

@@ -66,7 +66,7 @@ never runs half-wired.
 | `ctx.hooks` | Observe or veto points in the agent's loop |
 | `ctx.context` | Instructions and reference material folded into each turn |
 | `ctx.commands` | Slash commands |
-| `ctx.ui` | Panels, rows, and settings sections |
+| `ctx.ui` | Panels, rows, and settings sections; `ctx.ui.blocks` writes a panel's blocks, and a panel can also be a card in the phone app |
 | `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
 | `ctx.http` | Network access, limited to declared hosts |
@@ -97,7 +97,7 @@ permissions: {
   shell: false,
   network: { hosts: ['api.example.com'] },   // '*.example.com' also works
   agents: { invoke: false },
-  ui: { contribute: false },
+  ui: { contribute: false },   // phone: true also shows panels as phone cards
   browser: false,
   ios: false,
   android: false,
@@ -749,6 +749,23 @@ ctx.commands.register({
 `argumentHint` describes the optional argument in the composer's autocomplete
 list.
 
+`action` names one of the manifest's declared `actions` (see [steps that wait
+for a person](#steps-that-wait-for-a-person)). A panel button that runs the
+command then asks the person first, in the action's own sentence, on the desk
+and in the phone app alike, and the command runs only after a yes. A button on
+a phone card is the only way a phone reaches a plugin, so a command that moves
+money, publishes or deletes should carry one. A press is the person's own act,
+so it is asked every time and leaves no lasting yes behind.
+
+```ts
+ctx.commands.register({
+  name: 'stop-all',
+  description: 'Close every open position.',
+  action: 'stop-trading',
+  run: async () => { /* … */ },
+})
+```
+
 #### Configuration
 
 Declare a JSON Schema in `manifest.configSchema` and HarnessDesk renders a
@@ -775,7 +792,7 @@ plugin needing more should ship its own panel through `ctx.ui`.
 `ctx.ui` contributes interface, and what travels is **data**, not components.
 Reference the published `hd.panel` component and hand it `UiPanelData` — blocks
 of `markdown`, `keyValue`, `list`, `actions`, `code`, `document`, `table`,
-`tree`, `diff`, `image`, and `video`:
+`tree`, `diff`, `image`, `video`, `progress` and `chart`:
 
 ```ts
 let dispose = null
@@ -848,7 +865,7 @@ the plugin loads.
 Why the plugin declares the set rather than the app choosing a place — and what
 Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-where-its-ui-may-dock).
 
-#### The eleven blocks
+#### The thirteen blocks
 
 | Block | For | Notes |
 | --- | --- | --- |
@@ -863,6 +880,35 @@ Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-
 | `diff` | A patch | `wholeFile: true` when the payload is content rather than a diff |
 | `image` | A picture you keep as an artifact | `artifact: 'artifact:<id>'`, `alt`, `caption`; a click shows it larger |
 | `video` | A video you keep as an artifact | `artifact`, `caption`; played in place with the platform's controls |
+| `progress` | How far one piece of work has got | `label`, `fraction` from 0 to 1 or `null` when it cannot be told, and `value`, your own figure for it (`42%`, `3 of 8`) |
+| `chart` | A short series of numbers | `kind: 'line' \| 'bar'`, `label`, `points: [{ value, label? }]`, and `value`, the figure that leads it; drawn by the desk, in its colours |
+
+`ctx.ui.blocks` writes each block for you, so a panel reads as what it shows
+rather than as JSON:
+
+```ts
+const { keyValue, chart, table, actions } = ctx.ui.blocks
+ctx.ui.register({
+  slot: 'sidebar.panel',
+  label: 'Arena today',
+  component: 'hd.panel',
+  data: {
+    title: 'Arena · day 3 of 5',
+    blocks: [
+      keyValue({ Profit: '+4.2%', 'Open positions': 12 }),
+      chart({ kind: 'line', label: 'Profit', points: [0, 1.5, 4.2] }),
+      table({ columns: ['Entrant', 'Profit'], rows: [['Jane Doe', '+6.1%']] }),
+      actions([{ label: 'Stop all trading', command: 'stop-all' }]),
+    ],
+  },
+})
+```
+
+`markdown(text)`, `keyValue(object or entries)`, `list(labels or items)`,
+`table({ columns, rows })` with rows as arrays or keyed objects, `actions`,
+`progress`, `chart({ points })` with numbers or `{ value, label }`, and
+`media({ artifact, kind })`, which writes an `image` or `video` block. Each
+returns plain JSON; writing the blocks by hand stays just as good.
 
 A `code` block's decorations are `{ fromLine, toLine?, severity, message? }` —
 1-based, inclusive, the way every compiler and stack trace you are reading from
@@ -874,6 +920,45 @@ An `editable` block reports what was typed by running its `onSave` command with
 the whole text as the argument — the same mechanism a button uses, because there
 is no second one. An `editable` block with no `onSave` renders read-only rather
 than taking someone's typing and dropping it.
+
+#### On the phone too
+
+A panel can also be a card in the phone app. The manifest asks for
+`"ui": { "contribute": true, "phone": true }`, which the install sheet says as
+*Show cards on your phone*, and the panel lists both places:
+
+```ts
+ctx.ui.register({
+  slot: 'sidebar.panel',
+  label: 'Arena today',
+  component: 'hd.panel',
+  surfaces: ['desk', 'phone'],
+  card: 'arena-today',             // optional; the label, written this way, when absent
+  data: { title: 'Arena · day 3 of 5', blocks: [/* … */] },
+})
+```
+
+The phone draws the card itself, with its own components, from the same data.
+It runs nothing of yours and fetches nothing for you, so a card is the blocks
+and nothing else:
+
+- A card holds `markdown`, `keyValue`, `list`, `table`, `actions`, `progress`,
+  `chart`, `image` and `video`. `code`, `document`, `tree` and `diff` are
+  drawn on the desk only, and a panel that lists the phone cannot hold one.
+- A table shows its first three columns on a phone; the rest stay on the desk.
+- A card weighs at most 64 KB, holds at most 64 blocks, and a list or table at
+  most 500 rows.
+- Every button names one of your own commands. A button that starts a job
+  cannot be on a phone card: give it a command that starts the job. Buttons are
+  all a phone offers; nothing is typed.
+- `image` and `video` reach the phone from your artifacts, through the desk.
+
+`register` refuses a panel a phone could not draw, and says why: a block the
+phone does not know, a desk-only block, a card that is too large, `surfaces`
+without `'desk'`, or a manifest without `ui.phone`. Update a card the way you
+update a panel, by registering it again; the phone hears at most one change a
+second. When your plugin stops or is removed, its cards leave the phone with
+it.
 
 ### Jobs and artifacts
 

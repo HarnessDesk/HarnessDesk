@@ -1,8 +1,14 @@
 import { useMount } from '../panels/mount'
 import {
   DisclosureChevron,
+  Bars,
   Button,
   Card,
+  ChartCard,
+  ChartFrame,
+  ChartHead,
+  ChartTitle,
+  ConfirmDialog,
   ToolSection,
   ToolProse,
   CardViewport,
@@ -11,9 +17,11 @@ import {
   KeyValueRow,
   PatchHeader,
   PopoverGroupLabel,
+  Progress,
   Section,
   SectionBody,
   Separator,
+  Sparkline,
   Table,
   TableBody,
   TableCaption,
@@ -26,7 +34,7 @@ import {
 } from '../design'
 import { Suspense, useContext, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
 
-import type { UiAction, UiBlock, UiPanelData, UiTreeNode } from '@harnessdesk/protocol'
+import { actionLabel, type PluginAction, type UiAction, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
 import { useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -84,9 +92,68 @@ const useActionButton = (): ((action: ActionButton) => void) => {
   const run = useRunner()
   const owner = useContext(PanelOwner)
   return (action) => {
-    if ('command' in action) { run(action); return }
+    // A panel's button runs its own plugin's command, never another's of the same name.
+    if ('command' in action) { if (owner) void store.runCommand(action.command, action.argument ?? '', owner); else run(action); return }
     if (owner) void store.startJob(owner, action.job, action.input)
   }
+}
+
+/**
+ * The declared action a panel button's command performs, when it has one:
+ * the desk asks the person first, with the action's own sentence, and the
+ * command runs only after a yes. The phone app asks the same question.
+ */
+const useDeclaredAction = (): ((command: string) => { readonly action: PluginAction; readonly plugin: string } | null) => {
+  const { contributions, plugins } = useSnapshot()
+  const owner = useContext(PanelOwner)
+  return (command) => {
+    if (!owner) return null
+    const found = contributions.find((entry) => entry.kind === 'command' && String(entry.owner) === owner && entry.name === command)
+    const id = found?.kind === 'command' ? found.action : undefined
+    if (!id) return null
+    const plugin = plugins.find((one) => String(one.instanceId) === owner)
+    const declared = plugin?.actions?.find((one) => one.id === id)
+    // An action the manifest does not declare still asks, in the desk's own words.
+    return {
+      plugin: plugin?.identity.name ?? 'This plugin',
+      action: declared ?? { id, sentence: `Run /${command}`, undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+    }
+  }
+}
+
+const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> }) => {
+  const press = useActionButton()
+  const declared = useDeclaredAction()
+  const [asking, setAsking] = useState<{ readonly button: ActionButton; readonly action: PluginAction; readonly plugin: string } | null>(null)
+  return (
+    <RowEdge><div className={styles.actions}>
+      {block.actions.map((action, index) => (
+        <Button
+          key={index}
+          type="button"
+          variant="ghost" size="sm"
+          onClick={() => {
+            const asks = 'command' in action ? declared(action.command) : null
+            if (asks) setAsking({ button: action, ...asks })
+            else press(action)
+          }}
+        >
+          {action.label}
+        </Button>
+      ))}
+      {asking && (
+        <ConfirmDialog
+          title={`${actionLabel(asking.action.sentence)}?`}
+          confirmLabel={asking.button.label}
+          cancelLabel="Don't"
+          onConfirm={() => { const button = asking.button; setAsking(null); press(button) }}
+          onCancel={() => setAsking(null)}
+        >
+          {`Asked by ${asking.plugin}, from its panel. ${asking.action.undoable ? 'It can be undone.' : 'It cannot be undone.'}`}
+        </ConfirmDialog>
+      )}
+    </div></RowEdge>
+  )
 }
 
 // --------------------------------------------------------------------- code
@@ -98,6 +165,56 @@ const FlatBlock = ({ children, ...props }: ComponentProps<typeof Card>) => {
 
 /** In a rail card a block with no edge of its own stands on the card's row edge, as the card's rows do. */
 const RowEdge = ({ children }: { children: ReactNode }) => useMount()?.area === 'right' ? <SectionBody spacing="inline" className="min-w-0">{children}</SectionBody> : <>{children}</>
+
+/** A finite number, or null for anything a plugin sent that is not one. */
+const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+
+const ProgressBlock = ({ block }: { block: Extract<UiBlock, { type: 'progress' }> }) => {
+  const fraction = finite(block.fraction)
+  const share = fraction === null ? null : Math.min(1, Math.max(0, fraction))
+  return (
+    <div>
+      <Text as="div" role="navigation" truncate>{block.label}</Text>
+      <Progress
+        value={share === null ? null : share * 100}
+        size="sm"
+        aria-label={block.label}
+        {...(typeof block.value === 'string' && block.value ? { label: block.value } : {})}
+      />
+    </div>
+  )
+}
+
+/**
+ * One series, drawn by the design system's own marks: a line by `Sparkline`,
+ * bars by `Bars`. Data geometry in the series tint, never a picture a plugin
+ * supplies; a point that is not a number is left out.
+ */
+const ChartBlock = ({ block }: { block: Extract<UiBlock, { type: 'chart' }> }) => {
+  const points = (Array.isArray(block.points) ? block.points : []).flatMap((point) => {
+    const value = finite((point as { value?: unknown } | null)?.value)
+    return value === null ? [] : [{ value, label: typeof point.label === 'string' ? point.label : undefined }]
+  })
+  const values = points.map((point) => point.value)
+  const said = values.length === 0 ? 'no points'
+    : `${values.length} ${values.length === 1 ? 'point' : 'points'}, from ${values[0]} to ${values[values.length - 1]}`
+  const labels = points.every((point) => point.label !== undefined) ? points.map((point) => point.label as string) : undefined
+  return (
+    <ChartFrame surface="plain">
+      <ChartCard>
+        <ChartHead>
+          <ChartTitle>{block.label}</ChartTitle>
+          {typeof block.value === 'string' && block.value && <Text role="value" numeric>{block.value}</Text>}
+        </ChartHead>
+      </ChartCard>
+      <ChartCard>
+        {block.kind === 'bar'
+          ? <Bars values={values.map((value) => Math.max(0, value))} {...(labels ? { labels } : {})} height={64} role="img" aria-label={`${block.label}: ${said}`} />
+          : <Sparkline values={values} height={48} aria-label={`${block.label}: ${said}`} />}
+      </ChartCard>
+    </ChartFrame>
+  )
+}
 
 const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => {
   const theme = useTheme()
@@ -252,7 +369,6 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
 // -------------------------------------------------------------------- block
 
 export const Block = ({ block }: { block: UiBlock }) => {
-  const press = useActionButton()
   const inTool = useMount()?.area === 'right'
   switch (block.type) {
     case 'markdown':
@@ -293,20 +409,7 @@ export const Block = ({ block }: { block: UiBlock }) => {
         </ul></RowEdge>
       )
     case 'actions':
-      return (
-        <RowEdge><div className={styles.actions}>
-          {block.actions.map((action, index) => (
-<Button
-              key={index}
-              type="button"
-              variant="ghost" size="sm"
-              onClick={() => press(action)}
-            >
-              {action.label}
-            </Button>
-          ))}
-        </div></RowEdge>
-      )
+      return <ActionsBlock block={block} />
     case 'code':
       return <CodeBlock block={block} />
     case 'document':
@@ -385,6 +488,10 @@ export const Block = ({ block }: { block: UiBlock }) => {
       return <RowEdge><ImageBlock block={block} /></RowEdge>
     case 'video':
       return <RowEdge><VideoBlock block={block} /></RowEdge>
+    case 'progress':
+      return <RowEdge><ProgressBlock block={block} /></RowEdge>
+    case 'chart':
+      return <RowEdge><ChartBlock block={block} /></RowEdge>
     default:
       return null
   }

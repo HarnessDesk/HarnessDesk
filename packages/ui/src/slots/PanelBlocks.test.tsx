@@ -64,11 +64,12 @@ const setListPrefs = vi.fn()
 const mount = (
   blocks: readonly UiBlock[],
   title?: string,
-  options: { owner?: string; label?: string; id?: string; collapsed?: string[]; inTool?: boolean } = {},
+  options: { owner?: string; label?: string; id?: string; collapsed?: string[]; inTool?: boolean; snapshot?: Partial<AppSnapshot> } = {},
 ): void => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     listPrefs: { ...emptySnapshot().listPrefs, panelsCollapsed: options.collapsed ?? [] },
+    ...options.snapshot,
   }
   const store = {
     subscribe: () => () => {},
@@ -318,7 +319,7 @@ describe('the panel as a whole', () => {
   it('runs an action button as a command in the plugin host', () => {
     mount([{ type: 'actions', actions: [{ label: 'Go', command: 'go' }] }], undefined)
     click(container.querySelector('button')!)
-    expect(runCommand).toHaveBeenCalledWith('go', '')
+    expect(runCommand).toHaveBeenCalledWith('go', '', 'test')
   })
 })
 
@@ -368,7 +369,7 @@ it('renders contributed code and diff as flat right-tool sections while retainin
   expect(container.textContent).toContain('const recorded = true')
   const button = [...container.querySelectorAll('button')].find(one => one.textContent === 'Run recorded check')!
   click(button)
-  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-argument')
+  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-argument', 'test')
 })
 
 
@@ -383,8 +384,92 @@ it('composes contributed Markdown as canonical tool prose while preserving its p
   expect(prose.querySelector('strong')?.textContent).toBe('work')
   expect(prose.querySelector('a')?.getAttribute('href')).toBe('https://example.com/source')
   click([...container.querySelectorAll('button')].find(one => one.textContent === 'Check recorded work')!)
-  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-work')
+  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-work', 'test')
   mount(blocks, 'Recorded work')
   expect(container.querySelector('[data-slot="tool-prose"]')).toBeNull()
   expect(container.querySelector('strong')?.textContent).toBe('work')
+})
+
+describe('progress', () => {
+  it('draws a bar at its fraction, with the label and the plugin\'s own figure', () => {
+    mount([{ type: 'progress', label: 'Launch cut', fraction: 0.42, value: '42%' }])
+    const bar = container.querySelector('[role="progressbar"]')!
+    expect(bar.getAttribute('aria-valuenow')).toBe('42')
+    expect(bar.getAttribute('aria-label')).toBe('Launch cut')
+    expect(text()).toContain('Launch cut')
+    expect(text()).toContain('42%')
+  })
+
+  it('says it cannot tell when the fraction is null, or not a number at all', () => {
+    mount([
+      { type: 'progress', label: 'Waiting', fraction: null },
+      { type: 'progress', label: 'Odd', fraction: 'half' as unknown as number },
+    ])
+    const bars = [...container.querySelectorAll('[role="progressbar"]')]
+    expect(bars.map((bar) => bar.getAttribute('aria-valuetext'))).toEqual(['not reported', 'not reported'])
+  })
+
+  it('holds a fraction past either end to the bar', () => {
+    mount([{ type: 'progress', label: 'Over', fraction: 3 }])
+    expect(container.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('100')
+  })
+})
+
+describe('chart', () => {
+  it('draws a line from the design system, and says the series in words', () => {
+    mount([{ type: 'chart', kind: 'line', label: 'Profit', value: '+4.2%', points: [{ value: 0 }, { value: 1.5 }, { value: 4.2 }] }])
+    const line = container.querySelector('[data-slot="sparkline"]')!
+    expect(line.getAttribute('aria-label')).toBe('Profit: 3 points, from 0 to 4.2')
+    expect(text()).toContain('+4.2%')
+    // Data geometry in a token, never a colour the plugin chose.
+    expect(line.querySelector('path[stroke]')!.getAttribute('stroke')).toMatch(/^var\(--hd-tint-/)
+  })
+
+  it('draws bars with their labels, and leaves out a point that is not a number', () => {
+    mount([{ type: 'chart', kind: 'bar', label: 'Renders', points: [
+      { value: 2, label: 'Mon' }, { value: Number.NaN, label: 'Tue' }, { value: 5, label: 'Wed' },
+      'seven' as unknown as { value: number },
+    ] }])
+    const bars = container.querySelector('[data-slot="bars"]')!
+    expect(bars.getAttribute('aria-label')).toBe('Renders: 2 points, from 2 to 5')
+    expect(bars.textContent).toBe('MonWed')
+  })
+
+  it('draws an empty frame for a series with no points rather than throwing', () => {
+    mount([{ type: 'chart', kind: 'line', label: 'Nothing', points: 'none' as unknown as [] }])
+    expect(container.querySelector('[data-slot="sparkline"]')!.getAttribute('aria-label')).toBe('Nothing: no points')
+  })
+})
+
+describe('a button whose command is a declared action', () => {
+  const declared = (): Partial<AppSnapshot> => ({
+    contributions: [{ kind: 'command', id: 'c1', owner: 'acme', scope: { kind: 'global' }, name: 'stop-all', description: 'Stop', action: 'stop-trading' }] as unknown as AppSnapshot['contributions'],
+    plugins: [{ instanceId: 'acme', identity: { id: 'acme-arena', name: 'Arena', source: { kind: 'installed' } }, actions: [
+      { id: 'stop-trading', sentence: 'Close every open position', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+    ] }] as unknown as AppSnapshot['plugins'],
+  })
+
+  it('asks first, with the action\'s sentence, and runs only after a yes', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Close every open position?')
+    expect(document.body.textContent).toContain('It cannot be undone.')
+    const yes = [...document.body.querySelectorAll('button')].find((button) => button.textContent === 'Stop all trading' && !container.contains(button))!
+    click(yes)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'acme')
+  })
+
+  it('runs nothing when the person says no', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    click([...document.body.querySelectorAll('button')].find((button) => button.textContent === "Don't")!)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('runs its own plugin\'s command, never another\'s of the same name', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'other', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'other')
+  })
 })

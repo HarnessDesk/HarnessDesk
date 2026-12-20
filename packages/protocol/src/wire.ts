@@ -3555,6 +3555,8 @@ export interface HostMethods {
       readonly argument: string
       readonly runtime?: RuntimeId
       readonly sessionId?: SessionId
+      /** The plugin whose command it is, by instance id: a panel's button runs its own plugin's command and no other. */
+      readonly owner?: string
     }
     result: { readonly handled: boolean }
   }
