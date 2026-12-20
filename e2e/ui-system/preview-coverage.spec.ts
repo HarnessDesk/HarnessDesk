@@ -787,7 +787,7 @@ test.describe('preview coverage', () => {
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
 
-    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow', '?frame-wall=team&frame-play=1', '?walkthrough']).entries()) test(`coverage page 1: query ${item}`, async () => {
+    for (const [item, query] of (['', '?composer', '?empty', '?board-tool-approvals', '?notice-placement', '?compact-panels', '?board-list', '?team-frame=controls', '?tile-browsers', '?flows-page=catalogue', '?flows-page=editor', '?frame-wall=library&frame-detail=skill&frame-name=code-review', '?frame-wall=agents&frame-account-name=dialog', '?subagent-flow', '?frame-wall=team&frame-play=1', '?walkthrough', '?app-tier']).entries()) test(`coverage page 1: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto(`/preview.html${query}`)
       if (query === '?board-list') {
@@ -808,6 +808,7 @@ test.describe('preview coverage', () => {
       await settleCoveragePage(page)
       const result = await collectCoverage(page)
       if (query === '?frame-wall=team&frame-play=1') expect(result.covered).toContain('components/PlayFindings.tsx#PlayFindings')
+      if (query === '?app-tier') expect(result.covered).toEqual(expect.arrayContaining(['components/AppPage.tsx#AppPage', 'components/SidebarApps.tsx#SidebarApps']))
       allComponents = result.allComponents
       for (const file of result.covered) covered.add(file)
     })
