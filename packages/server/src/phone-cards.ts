@@ -227,6 +227,13 @@ export class PhoneCards {
     }
     // Recorded before it runs: a yes that cannot be written down is not acted on.
     await this.#answered(held, 'yes', 'person')
+    // Writing the answer down takes time in which the plugin may change, so the card, its button and the step are read
+    // once more right before the command runs; a yes to a step that is no longer there is recorded as withdrawn.
+    const after = this.#shown(held, this.#served())
+    if (!after || !sameStep(held, this.#step(after, held.command))) {
+      await this.#answered(held, 'withdrawn', 'host', 'the card, its button or its step changed while the answer was recorded').catch(() => {})
+      throw refuse('askGone', 'That button changed while your answer was saved; press it again to be asked about it.')
+    }
     if (!await this.#ports.runCommand(held.command, held.argument, held.owner)) throw refuse('buttonGone', 'That button no longer does anything; read the card again.')
     return { status: 'ran' }
   }

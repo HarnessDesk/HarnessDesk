@@ -72,6 +72,8 @@ interface Fake {
   records: ConsentRecordEntry[]
   now: number
   recordFails: boolean
+  /** While set, writing an answer down waits for it. */
+  recordHold: Promise<void> | null
   artifacts: Map<string, { mimeType: string; bytes: Uint8Array; plugin: string }>
   cards: PhoneCards
 }
@@ -96,7 +98,7 @@ const fake = (plugins: PluginInstance[] = [arena()]): Fake => {
         offset, data: Buffer.from(piece).toString('base64'),
       }
     },
-    record: async entry => { if (f.recordFails) throw new Error('disk full'); f.records.push(entry) },
+    record: async entry => { if (f.recordHold) await f.recordHold; if (f.recordFails) throw new Error('disk full'); f.records.push(entry) },
     now: () => f.now,
   })
   return f
@@ -296,6 +298,28 @@ test('a button is the command a press runs: the first of its name with no conver
     { ...command(owner, 'refresh'), scope: { kind: 'session', sessionId: 'chat-a' } },
   ], { name: 'Arena' })])
   assert.deepEqual((await g.cards.list({})).plugins, [])
+})
+
+test('a yes is checked again once it is written down: a step or button that changed meanwhile runs nothing', async () => {
+  for (const change of ['step', 'button'] as const) {
+    const f = fake()
+    const button = phoneButtonName('stop-all', '')
+    const pressed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+    if (pressed.status !== 'ask') return assert.fail('asked')
+    let release = () => {}
+    f.recordHold = new Promise<void>(resolve => { release = resolve })
+    const answering = f.cards.answer({ ask: pressed.ask.ask, yes: true })
+    await new Promise(resolve => setImmediate(resolve))
+    // While the yes is being written down, the plugin changes the step, or takes the button off the card.
+    f.plugins = change === 'step'
+      ? [plugin('acme-arena', owner => arena().contributions.map(one => ({ ...one, owner })) as never, { name: 'Arena', actions: [{ ...STOP, sentence: 'Close every position and withdraw the funds' }] })]
+      : [arena({ data: { blocks: [{ type: 'actions', actions: [{ label: 'Refresh', command: 'refresh' }] }] } })]
+    f.recordHold = null
+    release()
+    assert.equal(await codeOf(answering), 'askGone', change)
+    assert.deepEqual(f.ran, [], `nothing runs after the ${change} changed`)
+    assert.deepEqual(f.records.map(entry => entry.answer), ['yes', 'withdrawn'], change)
+  }
 })
 
 test('a question nobody answers in time is a no, and a yes that cannot be recorded is not acted on', async () => {
