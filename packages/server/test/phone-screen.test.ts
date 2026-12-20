@@ -298,7 +298,7 @@ test('transport pressure and a missing connection hold credit; the session waits
   assert.equal(r.link.ended().length, 0)
   assert.ok((await r.screen.state()).session)
 
-  // Back within the minute: it asks for a keyframe and its viewport, and the picture resumes from a keyframe.
+  // Back within the five minutes: it asks for a keyframe and its viewport, and the picture resumes from a keyframe.
   r.link.connections.set(PHONE, { route: 'account', pressure: 0 })
   await r.screen.viewport({ device: ref(), stream: started.stream, viewport: { ...viewport, width: 400 } })
   r.screen.keyframe({ device: ref(), stream: started.stream })
@@ -307,12 +307,36 @@ test('transport pressure and a missing connection hold credit; the session waits
   assert.equal(flagsOf(r.link.media[before]!), 1)
   assert.equal(r.screen.flow()!.bitrate <= SCREEN_FLOW.relayCeiling, true)
 
-  // A minute with no stats ends it as phoneAway.
+  // Five minutes with no stats ends it as phoneAway.
   r.clock.now += SCREEN_FLOW.awayMs
   r.screen.tick()
   await until(() => r.link.ended().length === 1, 5000, 'the end')
   assert.deepEqual(r.link.ended()[0], { kind: 'ended', device: PHONE, stream: started.stream, reason: 'phoneAway' })
   assert.equal(r.engine.holder(), null)
+})
+
+test('a phone in the background keeps its session and the computer for five minutes: agents are busy, the desk still shows it, and Esc ends it at once', async t => {
+  assert.equal(SCREEN_FLOW.awayMs, 5 * 60_000)
+  const r = await rig(t, { config: { frameMs: 1000 } })
+  const started = await r.start()
+  // The phone goes to the background: no connection and no stats, well past the minute that used to end it.
+  r.link.connections.delete(PHONE)
+  r.clock.now += SCREEN_FLOW.awayMs - 1000
+  r.screen.tick()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(r.link.ended().length, 0)
+  // It still holds the lease: an agent that wants the computer is busy, the indicator stays up, and the desk's
+  // Settings › Mobile names the phone holding it.
+  assert.equal(r.engine.holder()?.conversationId, `phone:${PHONE}`)
+  await assert.rejects(r.engine.claimExternal({ conversationId: JSON.stringify(['fixture', 'session-1']), agentName: 'An agent' }, () => {}), (error: unknown) => (error as { wireCode?: string }).wireCode === 'busy')
+  assert.deepEqual(r.controls.at(-1), { conversationId: `phone:${PHONE}`, agentName: 'Jane’s iPhone' })
+  assert.equal((await r.screen.state()).session?.deviceName, 'Jane’s iPhone')
+  // Esc at the desk ends it at once, away or not, and takes the indicator down.
+  assert.equal(r.engine.stopOwner(`phone:${PHONE}`), true)
+  await until(() => r.link.ended().length === 1, 5000, 'the end')
+  assert.deepEqual(r.link.ended()[0], { kind: 'ended', device: PHONE, stream: started.stream, reason: 'stoppedAtDesk' })
+  assert.equal(r.engine.holder(), null)
+  assert.equal(r.controls.at(-1), null)
 })
 
 test('the bitrate halves after a two-second stall down to the floor, and rises by a quarter after two calm seconds up to the route’s ceiling', async t => {
@@ -432,7 +456,7 @@ test('the running session is told to the desk, to its phone and to a phone that 
 test('a start while the same phone’s last session is still ending waits for it, and keeps its own lease', async t => {
   const r = await rig(t, { config: { frameMs: 1000, stopDelayMs: 300 } })
   await r.start()
-  // A minute without stats: the end runs in the background while the phone, back in front, opens a window again.
+  // Five minutes without stats: the end runs in the background while the phone, back in front, opens a window again.
   r.clock.now += SCREEN_FLOW.awayMs
   r.screen.tick()
   const second = await r.start({ window: 12 })
@@ -453,7 +477,7 @@ const endings: [string, string, (r: Live) => Promise<void>][] = [
   ['Use apps taken back', 'revoked', async r => { r.link.phones.set(PHONE, { id: PHONE, name: 'Jane’s iPhone', tiers: ['read'] }); r.link.changed() }],
   ['the phone unpaired', 'revoked', async r => { r.link.phones.delete(PHONE); r.link.changed() }],
   ['the switch turned off', 'turnedOff', async r => { await r.screen.setEnabled(false) }],
-  ['a minute without stats', 'phoneAway', async r => { r.clock.now += SCREEN_FLOW.awayMs; r.screen.tick() }],
+  ['five minutes without stats', 'phoneAway', async r => { r.clock.now += SCREEN_FLOW.awayMs; r.screen.tick() }],
   ['the helper reporting an error', 'failed', async r => { await r.helper().request('simulate', { error: 'captureFailed' }) }],
   ['a followed window of a never-allowed app', 'failed', async r => { await r.helper().request('simulate', { follow: 13 }) }],
   ['the screen locking', 'stoppedAtDesk', async r => { await r.helper().request('simulate', { locked: true }) }],

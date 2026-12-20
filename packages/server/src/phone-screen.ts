@@ -69,7 +69,12 @@ export const SCREEN_FLOW = Object.freeze({
   unacknowledged: 8,
   stallMs: 2000,
   calmMs: 2000,
-  awayMs: 60_000,
+  /**
+   * How long a phone may send no `screen/stats` before its session ends (`phoneAway`): five minutes, long enough to
+   * fetch a code from another app or answer a message and come back. The phone keeps the computer-use lease all that
+   * time, with the desk's indicator up and Esc there ending it at once.
+   */
+  awayMs: 5 * 60_000,
   tickMs: 250,
   /** How often one phone may ask for icons: 64 apps a call, so a list of 500 twice over. */
   iconCallsPerMinute: 30,
