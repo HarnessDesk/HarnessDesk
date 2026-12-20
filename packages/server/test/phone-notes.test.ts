@@ -119,6 +119,25 @@ test('past three in an hour, notes are folded into one summary sent when the hou
   assert.deepEqual(await r.notes.send('acme-studio#1', { title: 'Render 7 done' }), { status: 'folded' })
 })
 
+test('staggered notes reach a phone at most three times and once as a summary in any hour', async t => {
+  const r = await rig(t)
+  // Minutes 0, 20 and 40 send; each later pair finds the hour full, then frees a slot as the oldest note leaves it.
+  for (const minute of [0, 20, 40, 41, 60, 61, 80, 81, 100, 101, 140, 200]) {
+    await r.advance(minute * 60_000 - (r.state.now - Date.UTC(2026, 11, 20, 12)))
+    await r.notes.send('acme-studio#1', { title: `Minute ${minute}` })
+  }
+  await r.advance(3 * HOUR)
+  const at = r.notesOf(r.state.delivered).map(note => ({ minute: (note.at - Date.UTC(2026, 11, 20, 12)) / 60_000, summary: note.folded !== undefined }))
+  for (const { minute: start } of at) {
+    const hour = at.filter(one => one.minute >= start && one.minute < start + 60)
+    assert.ok(hour.filter(one => !one.summary).length <= PHONE_NOTES_PER_HOUR, JSON.stringify(at))
+    assert.ok(hour.filter(one => one.summary).length <= 1, `more than one summary in the hour from minute ${start}: ${JSON.stringify(at)}`)
+  }
+  // Nothing is lost: every note that did not go on its own is counted in a summary.
+  const counted = r.notesOf(r.state.delivered).reduce((sum, note) => sum + (note.folded ?? 1), 0)
+  assert.equal(counted, 12)
+})
+
 test('a note\'s words are scrubbed before any phone reads them, in a note and a summary alike', async t => {
   const leaky: PhonePlugin = { ...studio, name: 'Studio for dev@example.com' }
   const r = await rig(t, { plugins: [leaky, arena] })

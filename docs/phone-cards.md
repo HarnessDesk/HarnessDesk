@@ -124,7 +124,7 @@ It carries no words of any card. It comes at most once a second however often th
 
 A plugin sends a note with `ctx.notify({ title, card? })`. The desk sends it under the plugin's name; the plugin never reaches a phone on its own.
 
-- Three of a plugin's notes reach the phone in any hour (`PHONE_NOTES_PER_HOUR`). The rest are counted, and when the hour that held them is up the desk sends one **summary** of them: a note whose `folded` says how many it stands for and whose `title` is the last one's. A summary is the desk's and does not count against the next hour.
+- Three of a plugin's notes reach the phone in any hour (`PHONE_NOTES_PER_HOUR`). The rest are counted, and when the hour that held them is up the desk sends one **summary** of them: a note whose `folded` says how many it stands for and whose `title` is the last one's. A summary is the desk's and does not count against the next hour, but a plugin gets at most one summary an hour: one that would go sooner waits until an hour after the last, still gathering what comes meanwhile.
 - A note's title is one line of at most 120 characters (`PHONE_NOTE_TITLE_CHARS`), scrubbed as card text is. `card` names one of the plugin's phone cards at the time it was sent.
 - Each phone can mute a plugin. A muted plugin's notes reach neither that phone's list nor its pushes. Muting is about notes only: an ask is the desk's (a session's request, a Lead's question, the question a card's button brings) and still arrives.
 - Notes are kept on the desk in memory, the newest 50 across all plugins (`PHONE_NOTES_KEPT`). They do not survive a restart of the desk. Mutes are kept on disk, by phone, and a phone that is removed loses them.

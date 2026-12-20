@@ -77,6 +77,8 @@ export class PhoneNotes {
   /** When each plugin's notes of the last hour were sent, by plugin id. Kept across a restart of the plugin. */
   readonly #sent = new Map<string, number[]>()
   readonly #folds = new Map<string, Fold>()
+  /** When each plugin's last summary went, by plugin id: one summary an hour, whatever the notes' own hour does. */
+  readonly #summarised = new Map<string, number>()
   readonly #today = new Map<string, { day: string; sent: number; folded: number }>()
   #mutes: Map<string, Set<string>> | null = null
   #loading: Promise<Map<string, Set<string>>> | null = null
@@ -110,8 +112,11 @@ export class PhoneNotes {
         fold.card = note.card ?? null
       } else {
         if (fold) this.#clearTimer(fold.timer)
-        // The summary goes when the oldest of the hour's three leaves it, which is when the hour that held these is up.
-        const timer = this.#setTimer(() => this.#summarise(plugin.plugin), Math.max(1, recent[0]! + HOUR - now))
+        // The summary goes when the oldest of the hour's three leaves it, which is when the hour that held these is up,
+        // and never within an hour of the plugin's last summary: three notes and one summary an hour, however they fall.
+        const last = this.#summarised.get(plugin.plugin)
+        const due = Math.max(recent[0]! + HOUR, last === undefined ? 0 : last + HOUR)
+        const timer = this.#setTimer(() => this.#summarise(plugin.plugin), Math.max(1, due - now))
         this.#folds.set(plugin.plugin, { owner, count: 1, title: said(note.title), card: note.card ?? null, timer })
       }
       return { status: 'folded' }
@@ -210,6 +215,7 @@ export class PhoneNotes {
     if (!present) return
     const card = fold.card !== null && present.cards.includes(fold.card) ? fold.card : null
     const note: PhoneCardNote = { id: noteId(), plugin, name: said(present.name), title: fold.title, card, at: this.#now(), folded: fold.count }
+    this.#summarised.set(plugin, note.at)
     void this.#load().then(mutes => { if (!this.#closed) this.#keep(note, mutes) }, error => {
       this.#ports.log?.('phone note mutes could not be read', { error: error instanceof Error ? error.name : 'error' })
     })

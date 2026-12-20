@@ -989,7 +989,7 @@ The desk sends it under your plugin's name, and a tap opens the card it names
 is one line of at most 120 characters, scrubbed as card text is. Three of your
 notes reach the phone in any hour; past that `status` is `'folded'`, and when
 the hour is up the desk sends one summary of them: how many, and the last
-one's title. The person can mute your plugin on each phone, which stops your
+one's title. Your plugin gets at most one summary an hour. The person can mute your plugin on each phone, which stops your
 notes there and nothing else: the desk's own asks, your declared steps' among
 them, still come. Notes are not kept past a restart of the desk, and when your
 plugin stops or is removed its notes and a summary still waiting leave with it.
