@@ -958,16 +958,16 @@ phone still waits for **Allow this phone?** on the desk.
 The relay is also how the desk hears of account changes, since nothing reads the
 account on a timer. When the account ends a phone's link, the relay closes that
 phone's connection and names the phone (`revoked`), whether or not it is
-connected. `revoked` is a later addition, which an older relay never sends, so
-there an unlinked phone that is not connected waits for the desk's next account
-read. When the account ends this desk, from another device or by deleting the
-account, the relay closes the desk's connection for good, and the account read
-that follows signs the desk out here. With Reachable from your phone off, or no
-relay connection, the desk hears of an account change at its next session
-renewal (for the relay, an invite or a push), sign-in or restart. A renewal
-refused with 401 signs the desk out here. A 503 with Retry-After (the service's
-database paused), a 429, another 5xx or no network leaves it signed in, and the
-renewal is tried again later.
+connected. `revoked` is a later addition that older relays do not send: with one
+of those, a phone unlinked while it was disconnected is noticed at the desk's
+next account read. When the account ends this desk, from another device or by
+deleting the account, the relay closes the desk's connection for good, and the
+account read that follows signs the desk out here. With Reachable from your
+phone off, or no relay connection, the desk hears of an account change at its
+next session renewal (for the relay, an invite or a push), sign-in or restart. A
+renewal refused with 401 signs the desk out here. A 503 with Retry-After (the
+service's database paused), a 429, another 5xx or no network leaves it signed
+in, and the renewal is tried again later.
 
 After initial load, reading ordinary account status returns host state. The
 initial load refreshes an existing sign-in or cleans up an unfinished one.
