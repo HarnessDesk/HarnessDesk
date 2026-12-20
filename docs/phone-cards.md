@@ -263,7 +263,7 @@ The phone says the newest set it draws as `blockSet` on `phone/cards/list` and `
 
 **An older phone, or a block it does not know.** The phone draws every block it knows and puts one line where the others would go: *Part of this card needs a newer app*, with **Open on your desk**. It guesses nothing and fetches nothing to fill the gap. A card whose blocks are all unknown is that line and that button. `omitted` greater than 0 means the same.
 
-**The plugin stops.** The `cards` topic names it; its cards leave the phone, a read is refused with `cardGone`, and a question waiting on one of them is withdrawn. Its notes leave the list (the `notes` topic says so), a summary still waiting is not sent, and its job rows leave the Live Activity. Its finished jobs stay in the desk's history.
+**The plugin stops.** The `cards` topic names it; its cards leave the phone, a read is refused with `cardGone`, and a question waiting on one of them is withdrawn. Its notes leave the list (the `notes` topic says so), a summary still waiting is not sent, a note it was sending as it stopped is refused, and its job rows leave the Live Activity at once (the `workspace` topic says so without waiting for a job to move). Its finished jobs stay in the desk's history.
 
 **A card is taken away while its question waits.** The question goes with its own card: it is withdrawn when the card or its button leaves, though the plugin goes on showing other cards, and a card that comes back does not bring the old question with it. The answer is refused with `askGone`.
 

@@ -92,13 +92,10 @@ export class PhoneNotes {
 
   /** A note from the plugin `owner` (its instance id), already checked by the kernel for its grant and its shape. */
   async send(owner: string, note: PluginNote): Promise<PluginNoteResult> {
-    if (this.#closed) throw new Error('This desk sends no notes to a phone now.')
-    const plugin = this.#ports.plugins().find(one => one.owner === owner)
-    if (!plugin) throw new Error('This plugin cannot send notes now: it must be running and allowed to show cards on your phone.')
-    if (note.card !== undefined && !plugin.cards.includes(note.card)) {
-      throw new Error(`This plugin shows no phone card named "${note.card}".`)
-    }
+    this.#sender(owner, note)
     const mutes = await this.#load()
+    // Asked again once the mutes are read: a plugin that stopped, or a card that went, while the desk read them sends nothing.
+    const plugin = this.#sender(owner, note)
     const now = this.#now()
     const today = this.#count(plugin.plugin, now)
     today.sent += 1
@@ -123,6 +120,17 @@ export class PhoneNotes {
     this.#sent.set(plugin.plugin, recent)
     this.#keep({ id: noteId(), plugin: plugin.plugin, name: said(plugin.name), title: said(note.title), card: note.card ?? null, at: now }, mutes)
     return { status: 'sent' }
+  }
+
+  /** The plugin that may send this note now, or a refusal saying why it may not. */
+  #sender(owner: string, note: PluginNote): PhonePlugin {
+    if (this.#closed) throw new Error('This desk sends no notes to a phone now.')
+    const plugin = this.#ports.plugins().find(one => one.owner === owner)
+    if (!plugin) throw new Error('This plugin cannot send notes now: it must be running and allowed to show cards on your phone.')
+    if (note.card !== undefined && !plugin.cards.includes(note.card)) {
+      throw new Error(`This plugin shows no phone card named "${note.card}".`)
+    }
+    return plugin
   }
 
   /** The notes this phone may read, newest first, and every plugin that may send it one. */

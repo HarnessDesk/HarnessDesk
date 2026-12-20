@@ -157,6 +157,25 @@ test('a plugin removed takes its notes and its waiting summary with it, and open
   assert.equal(r.notesOf(r.state.delivered.slice(before)).length, 0)
 })
 
+test('a plugin that stops while the desk reads its mutes sends nothing', async t => {
+  const r = await rig(t)
+  // The first note reads the mutes file; the plugin is removed, and the desk settles, before that read is done.
+  const sending = r.notes.send('acme-studio#1', { title: 'Launch cut is ready', card: 'renders' })
+  r.state.plugins = [arena]
+  r.notes.settle()
+  assert.match((await refusal(sending)).message, /cannot send notes now/)
+  assert.equal(r.notesOf(r.state.delivered).length, 0, 'nothing reaches the phone link')
+  assert.deepEqual((await r.notes.notes({ phone: 'phone-a' })).notes, [])
+  // A card that goes while the mutes are read is refused the same way.
+  const fresh = r.make()
+  t.after(() => fresh.close())
+  r.state.plugins = [studio, arena]
+  const naming = fresh.send('acme-studio#1', { title: 'Launch cut is ready', card: 'renders' })
+  r.state.plugins = [{ ...studio, cards: [] }, arena]
+  assert.match((await refusal(naming)).message, /no phone card named "renders"/)
+  assert.equal(r.notesOf(r.state.delivered).length, 0)
+})
+
 test('a summary whose plugin stopped by the time it is due is dropped, and a card it named that went is left out', async t => {
   const r = await rig(t)
   for (let i = 0; i < PHONE_NOTES_PER_HOUR; i++) await r.notes.send('acme-studio#1', { title: `Note ${i}` })
@@ -371,6 +390,40 @@ test('plugin jobs are the Live Activity\'s rows: two at most, running first and 
 })
 
 // ------------------------------------------------------------ through the phone link
+
+test('over the link: a plugin that stops takes its Live Activity row with it, without waiting for a job to move', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-phone-rows-link-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  let broadcast: ((notification: WireNotification) => void) | null = null
+  const row = { plugin: 'acme-studio', name: 'Video Studio', job: 'job-1', title: 'Render the launch cut', state: 'running', fraction: 0.4 }
+  let pluginJobs = { rows: [row], more: 0 }
+  const host = {
+    call: async (method: string) => {
+      if (method === 'workspace/read') return { v: 1, pluginJobs }
+      if (method === 'phone/cards/list') return { v: 1, blockSet: 1, plugins: [] }
+      throw new Error(`no ${method} here`)
+    },
+    addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => { broadcast = null } },
+    attachPhoneLink: () => {},
+  }
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', workspaceDelayMs: 20, cardsIntervalMs: 20 })
+  t.after(() => running.close())
+  const code = await running.control.pairing()
+  const phone = await PhoneSim.fromCode(code.url)
+  await phone.open(running.service.port, phone.offer!.deskPub)
+  await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+  for (let i = 0; i < 200 && running.control.state().pending.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+  running.control.allow(running.control.state().pending[0]!.id, ['read'])
+  await phone.next(m => m.t === 'enroll.ok')
+  t.after(() => phone.close())
+  const isWorkspace = (m: { t: string; topic?: string }) => m.t === 'evt' && m.topic === 'workspace'
+  broadcast!({ method: 'jobs/changed', params: { jobs: [] } } as never)
+  assert.deepEqual((await phone.next(isWorkspace)).data.pluginJobs.rows.map((one: { job: string }) => one.job), ['job-1'])
+  // The plugin stops: no job event follows, only the plugin's own change.
+  pluginJobs = { rows: [], more: 0 }
+  broadcast!({ method: 'extension', params: { event: { type: 'plugin/removed', instanceId: 'acme-studio#1' } } } as never)
+  assert.deepEqual((await phone.next(isWorkspace)).data.pluginJobs, { rows: [], more: 0 })
+})
 
 test('the policy gives reading notes and muting a plugin on the phone that asks the read tier', () => {
   assert.equal(PHONE_POLICY.methods['phone/cards/notes'], 'read')

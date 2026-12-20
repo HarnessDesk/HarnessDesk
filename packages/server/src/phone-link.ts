@@ -456,7 +456,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     threadMoves.set(id, { timer: arm(), again: false, visible })
   }
   const detach = host.addBroadcaster((notification: WireNotification) => {
-    if (notification.method === 'extension') cards.poke()
+    // A plugin starting, stopping, going or changing its grant moves its cards, and whether its jobs are Live Activity
+    // rows, which the workspace snapshot carries; the feed publishes only when the snapshot differs.
+    if (notification.method === 'extension') { cards.poke(); feed.poke() }
     // A plugin job started, moved or ended: the Live Activity's rows are in the workspace snapshot.
     if (notification.method === 'jobs/changed') feed.poke()
     if (notification.method === 'event' && THREAD_EVENTS.has(notification.params.event.type)) {
