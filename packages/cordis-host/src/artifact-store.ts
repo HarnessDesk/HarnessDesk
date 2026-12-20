@@ -207,7 +207,6 @@ export class ArtifactStore {
         sha256 = hash.digest('hex')
         size = seen
       }
-      await rename(temporary, join(blobs, sha256))
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined)
       throw error
@@ -229,7 +228,15 @@ export class ArtifactStore {
       createdAt: this.#now,
       retention,
     }
+    // The bytes take their name and the record names them in one turn of the
+    // queue a cleanup also waits in, so no sweep sees the one without the other.
     await this.#serially(async () => {
+      try {
+        await rename(temporary, join(blobs, sha256))
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => undefined)
+        throw error
+      }
       project.artifacts.set(id, facts)
       await this.#write(project)
     })

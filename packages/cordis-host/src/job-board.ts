@@ -85,6 +85,11 @@ const plainLine = (value: string, limit: number): string =>
 
 interface Live {
   readonly controller: AbortController
+  /**
+   * Whose slot this is. Held here rather than read from the record, which a
+   * Clear can forget while a stopped job's code is still returning.
+   */
+  readonly plugin: string
   /** Settles when the plugin's `run` returns or throws, or the stop grace ends. */
   released: boolean
 }
@@ -349,7 +354,7 @@ export class JobBoard {
 
   #running(plugin: string): number {
     let count = 0
-    for (const [id, live] of this.#live) if (!live.released && this.#jobs.get(id)?.plugin === plugin) count++
+    for (const live of this.#live.values()) if (!live.released && live.plugin === plugin) count++
     return count
   }
 
@@ -368,7 +373,7 @@ export class JobBoard {
     const job = this.#jobs.get(id)
     const held = this.#inputs.get(id)
     if (!runner || !job || !held || job.state !== 'queued') return
-    const live: Live = { controller: new AbortController(), released: false }
+    const live: Live = { controller: new AbortController(), plugin: job.plugin, released: false }
     this.#live.set(id, live)
     const workDir = this.#workDir(id)
     let outcome: { state: PluginJobState; result?: unknown; error?: string }
@@ -396,8 +401,7 @@ export class JobBoard {
     if (!live || live.released) return
     live.released = true
     this.#live.delete(id)
-    const plugin = this.#jobs.get(id)?.plugin
-    if (plugin) this.#pump(plugin)
+    this.#pump(live.plugin)
   }
 
   #settle(id: string, outcome: { state: PluginJobState; result?: unknown; error?: string }): void {

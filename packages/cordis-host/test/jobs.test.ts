@@ -156,6 +156,26 @@ test('a plugin runs at most its limit at once; the rest wait their turn in order
   await board.dispose()
 })
 
+test('a Clear that forgets a stopped job still hands its slot to the next one when its code returns', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory, concurrency: 1, stopGraceMs: 60_000 })
+  await board.load()
+  const returns = new Map<string, () => void>()
+  // Code that does not listen for Stop: it returns in its own time.
+  board.setRunner(({ job }) => new Promise((resolve) => { returns.set(job.id, () => resolve(null)) }))
+  const first = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  const next = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  await until(() => returns.has(first.id))
+  assert.equal(board.stop(first.id), true)
+  assert.equal(board.get(next.id)?.state, 'queued', 'the stopped job’s code still holds the slot')
+  assert.equal(board.forget([first.id]), 1)
+  returns.get(first.id)!()
+  await until(() => board.get(next.id)?.state === 'running')
+  returns.get(next.id)!()
+  assert.equal((await board.settled(next.id)).state, 'succeeded')
+  await board.dispose()
+})
+
 test('a desk that restarts says the job was interrupted', async (t) => {
   const directory = await temporary(t, 'hd-jobs-')
   const first = new JobBoard({ directory, concurrency: 1 })
@@ -221,6 +241,23 @@ test('retention keeps the newest N of a kind, or a number of days, and removes t
   assert.equal(await store.cleanup(), 1, 'the day-kept artifact expires at the next cleanup')
   assert.equal(store.get(audio.id), undefined)
   await assert.rejects(store.put({ plugin: 'p', name: 'x.bin', retention: { keep: 0 }, source: { bytes: Buffer.from('') } }), /Retention/)
+})
+
+test('a put racing a cleanup never leaves a record whose bytes were swept', async (t) => {
+  const directory = await temporary(t, 'hd-artifacts-')
+  const store = new ArtifactStore({ directory })
+  const puts: Promise<unknown>[] = []
+  for (let index = 0; index < 40; index++) {
+    // Keep one: every put after the first removes another's record and sweeps the folder.
+    puts.push(store.put({ plugin: 'acme.render', project: '/p', name: `v${index}.mp4`, retention: { keep: 1 }, source: { bytes: Buffer.from(`video ${index}`) } }))
+    puts.push(store.cleanup())
+  }
+  await Promise.all(puts)
+  const kept = store.list({ plugin: 'acme.render' })
+  assert.equal(kept.length, 1)
+  for (const facts of kept) assert.equal(Buffer.from(await store.read(facts.id)).toString().startsWith('video '), true, `${facts.name} can be read`)
+  const blobs = (await readdir(join(directory, ArtifactStore.projectKey('/p'), 'blobs'))).filter((entry) => !entry.startsWith('.incoming-'))
+  assert.deepEqual(blobs, kept.map((facts) => facts.sha256))
 })
 
 // ------------------------------------------------------- the policy between
