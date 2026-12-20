@@ -13,6 +13,7 @@ import {
 } from '@harnessdesk/crypto'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { accountUserActor, type HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import { accountCloudUrl } from './cloud-origin.js'
 import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
@@ -59,6 +60,7 @@ interface Options {
   deskName?: string
   readPicture?: (url: string) => Promise<string | undefined>
   cipher?: CredentialCipher
+  /** The service's origin, as the launcher chose it (`accountCloudUrl`); absent, `HARNESSDESK_CLOUD_URL` or production. */
   cloudUrl?: string
   openExternal?: (url: string) => Promise<void>
   changed: (status: HarnessDeskAccountStatus) => void
@@ -69,6 +71,9 @@ interface Options {
 }
 /** What a relay token may be: visible ASCII, so it fits an Authorization header as it is. */
 const RELAY_TOKEN = /^[\x21-\x7e]{1,4096}$/
+/** The wait before a failed background read of the account is tried again; each failure in a row doubles it, up to the cap. */
+const RETRY_SECONDS = 30
+const RETRY_MAX_SECONDS = 15 * 60
 
 class CloudUnreachableError extends Error {
   readonly wireCode = 'accountCloudUnreachable'
@@ -109,10 +114,17 @@ export class HarnessDeskAccount {
   #pictureSource: string | undefined
   #pending: Pending | undefined
   #snapshot: HarnessDeskAccountStatus
+  /** The sign-in's next check on whether the browser approved it. */
   #timer: unknown
+  /** A background read of the account waiting to run: Mobile's first read, or a failed read tried again. */
+  #readTimer: unknown
   #watchPhones = false
   /** A restored sign-in whose first refresh failed keeps retrying until it reaches the account, whatever Mobile is. */
   #retryUntilConnected = false
+  /** Background reads that failed in a row since the last one that reached the account: how long the next retry waits. */
+  #failures = 0
+  /** A read of the phones asked for and not started yet, which every later ask shares until it starts. */
+  #nextRead: Promise<HarnessDeskAccountStatus> | undefined
   #generation = 0
   #closed = false
   #writes: Promise<void> = Promise.resolve()
@@ -121,7 +133,7 @@ export class HarnessDeskAccount {
 
   constructor(options: Options) {
     this.#options = options
-    this.#base = new URL(options.cloudUrl ?? process.env['HARNESSDESK_CLOUD_URL'] ?? 'https://app.harnessdesk.app')
+    this.#base = new URL(options.cloudUrl ?? accountCloudUrl({ source: false, env: process.env }))
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(this.#base.hostname)
     if ((this.#base.protocol !== 'https:' && !(loopback && this.#base.protocol === 'http:')) || this.#base.username || this.#base.password || this.#base.pathname !== '/' || this.#base.search || this.#base.hash) {
       throw new Error('HARNESSDESK_CLOUD_URL must be an HTTPS origin (HTTP loopback is allowed for local development).')
@@ -227,7 +239,7 @@ export class HarnessDeskAccount {
           if (this.#current(generation) && this.#secrets?.session) {
             this.#emit({ ...this.#snapshot, error: 'Your account is unavailable. Retrying when connected.' })
             this.#retryUntilConnected = true
-            this.#schedule(() => this.#refreshQuietly(generation), 30)
+            this.#retryLater(generation)
           }
         }
       } else if (this.#identity && remote) {
@@ -263,14 +275,24 @@ export class HarnessDeskAccount {
       : 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
   }
   async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); return this.#snapshot }
-  /** Keeps an open desk's phone list current, once a minute, while Mobile is on. Turning it off lets the next check be the last. */
+  /**
+   * Mobile on reads the account once, within a second, so the phone list starts current, and lets a failed read try
+   * again. Nothing reads it on a timer after that: each read wakes the account's database, so the phone link asks for
+   * a read when something says the list may have moved (`refreshPhones`). Turning Mobile off lets a retry already
+   * waiting be the last.
+   */
   watchPhones(on: boolean) {
     if (this.#watchPhones === on) return
     this.#watchPhones = on
-    if (on && !this.#closed && this.#secrets?.session && this.#timer === undefined) {
-      const generation = this.#generation
-      this.#schedule(() => this.#refreshQuietly(generation), 1)
-    }
+    if (on) this.#readPhonesSoon()
+  }
+  /** Reads the account within a second, while phones are watched and the desk is signed in. */
+  #readPhonesSoon() {
+    if (!this.#watchPhones || this.#closed || !this.#secrets?.session || this.#pending) return
+    const generation = this.#generation
+    // A retry already waiting, perhaps for many minutes, gives way to this read, and the waits start again.
+    this.#failures = 0
+    this.#scheduleRead(generation, 1)
   }
   #serialize<T>(fn: () => Promise<T>, remote = true): Promise<T> {
     const next = this.#mutations.catch(() => {}).then(async () => {
@@ -301,24 +323,33 @@ export class HarnessDeskAccount {
     catch { throw new Error('HarnessDesk received an invalid account response.') }
   }
   #current(generation: number) { return !this.#closed && generation === this.#generation }
-  #stopTimer() {
-    if (this.#timer !== undefined) {
-      if (this.#options.clearTimer) this.#options.clearTimer(this.#timer)
-      else clearTimeout(this.#timer as ReturnType<typeof setTimeout>)
-      this.#timer = undefined
-    }
+  #clear(timer: unknown): undefined {
+    if (timer === undefined) return undefined
+    if (this.#options.clearTimer) this.#options.clearTimer(timer)
+    else clearTimeout(timer as ReturnType<typeof setTimeout>)
+    return undefined
   }
-  #schedule(fn: () => Promise<void>, seconds: number) {
-    this.#stopTimer()
-    if (this.#closed) return
+  #stopTimer() { this.#timer = this.#clear(this.#timer) }
+  #stopRead() { this.#readTimer = this.#clear(this.#readTimer) }
+  /** Runs `fn` in `seconds`, after `fired` has said the timer is spent; undefined once the service is closed. */
+  #start(fn: () => Promise<void>, seconds: number, fired: () => void): unknown {
+    if (this.#closed) return undefined
     const safe = async () => {
-      this.#timer = undefined
+      fired()
       if (this.#closed) return
       // Background metadata cannot overtake rename, unlink or sign out.
       await this.#serialize(fn).catch(() => {})
     }
-    this.#timer = this.#options.setTimer ? this.#options.setTimer(safe, seconds * 1000) : setTimeout(() => { void safe() }, seconds * 1000)
-    if (!this.#options.setTimer) (this.#timer as ReturnType<typeof setTimeout>).unref()
+    if (this.#options.setTimer) return this.#options.setTimer(safe, seconds * 1000)
+    return setTimeout(() => { void safe() }, seconds * 1000).unref()
+  }
+  #schedule(fn: () => Promise<void>, seconds: number) {
+    this.#stopTimer()
+    this.#timer = this.#start(fn, seconds, () => { this.#timer = undefined })
+  }
+  #scheduleRead(generation: number, seconds: number) {
+    this.#stopRead()
+    this.#readTimer = this.#start(() => this.#refreshQuietly(generation), seconds, () => { this.#readTimer = undefined })
   }
   async #key() {
     if (this.#storageBlocked) throw new Error(this.#blocked())
@@ -392,6 +423,10 @@ export class HarnessDeskAccount {
       if (!this.#current(generation)) return
       this.#secrets = { ...this.#secrets!, session, cached: response }
       this.#retryUntilConnected = false
+      // The account was reached: a retry waiting for it is not needed, and the next failure waits the shortest time.
+      // A sign-in's own check on the browser is a different timer, and goes on.
+      this.#failures = 0
+      this.#stopRead()
       delete this.#secrets.pending
       if (this.#secrets.picture?.source !== response.account.pictureUrl) delete this.#secrets.picture
       if (this.#pictureSource !== response.account.pictureUrl) this.#pictureSource = undefined
@@ -399,20 +434,30 @@ export class HarnessDeskAccount {
       if (!this.#current(generation)) return
       this.#emit({ status: 'signedIn', account: this.#withPicture(response.account), desk: this.#desk(), phones: response.phones })
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
-      // While Mobile is on, poll account metadata as well as token expiry, so a phone-side revocation reaches an open desk.
-      // Each poll reads the account database, so with Mobile off the desk reads it only at start and sign-in, and renews its
-      // session when something uses it.
-      if (this.#watchPhones) this.#schedule(async () => {
-        if (!this.#current(generation)) return
-        try { await this.#refresh(generation) }
-        catch { if (this.#retrying(generation)) this.#schedule(() => this.#refreshQuietly(generation), 30) }
-      }, Math.max(1, Math.min(60, session.expiresAt - this.#now() - 60)))
+      // Nothing schedules the next read: the session is renewed when something uses it, and the phone list is read
+      // again when something says it may have moved (docs/decisions.md, "The desk reads its account when something happened").
     } catch (error) {
-      if (this.#current(generation) && error instanceof CloudError && error.status === 401) {
-        if (this.#secrets) { delete this.#secrets.session; delete this.#secrets.cached; delete this.#secrets.picture; this.#pictureSource = undefined; await this.#persist() }
-        if (!this.#current(generation)) return
-        this.#emit(this.#signedOut('This desk was signed out. Sign in again.'))
-      }
+      if (this.#current(generation) && error instanceof CloudError && error.status === 401) await this.#refusedHere(generation)
+      throw error
+    }
+  }
+  /**
+   * The account refused this desk: it was signed out elsewhere, from the website, a phone or another desk. The saved
+   * session goes and the desk says it is signed out, which stops whatever was using the session.
+   */
+  async #refusedHere(generation: number) {
+    if (this.#secrets) { delete this.#secrets.session; delete this.#secrets.cached; delete this.#secrets.picture; this.#pictureSource = undefined; await this.#persist() }
+    if (!this.#current(generation)) return
+    this.#emit(this.#signedOut('This desk was signed out. Sign in again.'))
+  }
+  /**
+   * A session renewed for the relay, an invite or a push. Nothing reads the account on a timer, so a refusal here may
+   * be the first the desk hears of being signed out elsewhere, and it is followed the way a refused read is.
+   */
+  async #renew(generation: number, fresh: boolean): Promise<Session | undefined> {
+    try { return await this.#session(generation, fresh) }
+    catch (error) {
+      if (this.#current(generation) && error instanceof CloudError && error.status === 401) await this.#refusedHere(generation)
       throw error
     }
   }
@@ -436,11 +481,24 @@ export class HarnessDeskAccount {
       if (this.#current(generation) && this.#snapshot.account?.pictureUrl === source) this.#emit({ ...this.#snapshot, account: this.#withPicture(this.#snapshot.account) })
     }).catch(() => {})
   }
-  /** Whether a failed background refresh tries again: while Mobile is on, or until a restored sign-in first connects. */
+  /**
+   * Whether a failed background refresh tries again: while Mobile is on, or until a restored sign-in first connects.
+   * Only failures set this timer, so a desk whose account answers, or whose Mobile is off, waits on nothing.
+   */
   #retrying(generation: number) { return this.#current(generation) && !!this.#secrets?.session && (this.#watchPhones || this.#retryUntilConnected) }
+  /**
+   * 30 seconds after the first failure in a row, doubling with each one after it, and never more than 15 minutes: the
+   * 15-minute read runs only while the account cannot be reached and Mobile is on (or a restored sign-in waits to
+   * connect), and the first read that succeeds stops it.
+   */
+  #retryLater(generation: number) {
+    const seconds = Math.min(RETRY_MAX_SECONDS, RETRY_SECONDS * 2 ** Math.min(this.#failures, 10))
+    this.#failures++
+    this.#scheduleRead(generation, seconds)
+  }
   async #refreshQuietly(generation: number) {
     try { await this.#refresh(generation) }
-    catch { if (this.#retrying(generation)) this.#schedule(() => this.#refreshQuietly(generation), 30) }
+    catch { if (this.#retrying(generation)) this.#retryLater(generation) }
   }
   async #poll(generation: number) {
     const pending = this.#pending
@@ -504,7 +562,7 @@ export class HarnessDeskAccount {
     if (this.#snapshot.status === 'signedIn' && !this.#pending) return Promise.resolve(this.#snapshot)
     const generation = ++this.#generation
     const pending = this.#pending
-    this.#pending = undefined; this.#stopTimer()
+    this.#pending = undefined; this.#stopTimer(); this.#stopRead()
     return this.#serialize(async () => {
       if (!this.#current(generation)) return this.#snapshot
       const cleaned = await this.#cleanupUnfinished(pending ?? this.#secrets?.pending, generation)
@@ -561,8 +619,13 @@ export class HarnessDeskAccount {
     this.#emit({ ...this.#snapshot, desk: this.#desk() }); return this.#snapshot
   }) }
   setReachable(reachable: boolean) { return this.#serialize(async () => {
+    const was = this.#desk().reachable
     await this.#options.state.setPreferences({ accountReachable: reachable })
-    this.#emit({ ...this.#snapshot, desk: this.#desk() }); return this.#snapshot
+    this.#emit({ ...this.#snapshot, desk: this.#desk() })
+    // Turned on, the relay starts listening again: what the account did while it was not, such as unlink a phone that
+    // was not connected, is read now, as turning Mobile on does. The relay's first connect counts on this read.
+    if (reachable && !was) this.#readPhonesSoon()
+    return this.#snapshot
   }) }
   /**
    * The relay socket's credentials, while this desk is signed in and Reachable from your phone is on. `fresh` renews
@@ -585,14 +648,30 @@ export class HarnessDeskAccount {
   }, false) }
 
   /**
-   * Reads the account again, for the phones it links to this desk: a phone that has just been linked (or unlinked)
-   * is known here at once rather than at the next scheduled read. Nothing while signed out.
+   * Reads the account again, for the phones it links to this desk, when something says they may have moved: a phone
+   * linked a moment ago, one the account unlinked elsewhere, a relay that refused this desk or came back after a drop.
+   * Nothing else reads it. Asks made before a read starts share it, so a burst of reasons costs one request; an ask
+   * made while a read is under way gets a read of its own, since that one may have started before what it is about.
+   * A read that fails is tried again as a background read is. Nothing while signed out.
    */
-  refreshPhones(): Promise<HarnessDeskAccountStatus> { return this.#serialize(async () => {
-    if (this.#snapshot.status !== 'signedIn' || !this.#secrets?.session) return this.#snapshot
-    await this.#refresh(this.#generation)
-    return this.#snapshot
-  }, false) }
+  refreshPhones(): Promise<HarnessDeskAccountStatus> {
+    if (this.#nextRead) return this.#nextRead
+    const read: Promise<HarnessDeskAccountStatus> = this.#serialize(async () => {
+      if (this.#nextRead === read) this.#nextRead = undefined
+      if (this.#snapshot.status !== 'signedIn' || !this.#secrets?.session) return this.#snapshot
+      const generation = this.#generation
+      try { await this.#refresh(generation) }
+      catch (error) {
+        if (this.#readTimer === undefined && this.#retrying(generation)) this.#retryLater(generation)
+        throw error
+      }
+      return this.#snapshot
+    }, false)
+    this.#nextRead = read
+    const started = () => { if (this.#nextRead === read) this.#nextRead = undefined }
+    void read.then(started, started)
+    return read
+  }
 
   /** A one-time invite for the next pairing code. The phone redeems it with its own account, and the code still has to be allowed. */
   createPhoneInvite(): Promise<PhoneInvite> { return this.#serialize(async () => {
@@ -608,7 +687,7 @@ export class HarnessDeskAccount {
   async #relaySession(generation: number, fresh: boolean): Promise<Session & { relayUrl: string; relayToken: string }> {
     if (!this.#secrets?.session || this.#snapshot.status !== 'signedIn') throw new Error('Sign in to HarnessDesk first.')
     const saved = this.#secrets.session
-    const session = await this.#session(generation, fresh || !saved.relayUrl || !saved.relayToken)
+    const session = await this.#renew(generation, fresh || !saved.relayUrl || !saved.relayToken)
     if (!session || !this.#current(generation)) throw new Error('This desk signed out.')
     // A token that is not plain header text could never be sent, and one equal to the account token must never be.
     if (!session.relayUrl || !session.relayToken || !RELAY_TOKEN.test(session.relayToken) || session.relayToken === session.token) {
@@ -629,7 +708,7 @@ export class HarnessDeskAccount {
     const body = SendPushRequest.parse(push)
     const generation = this.#generation
     const saved = this.#secrets.session
-    const session = saved.expiresAt > this.#now() + 60 ? saved : await this.#serialize(() => this.#session(generation), false)
+    const session = saved.expiresAt > this.#now() + 60 ? saved : await this.#serialize(() => this.#renew(generation, false), false)
     if (!session || !this.#current(generation)) throw new Error('This desk signed out.')
     // Renewal waits behind other account changes; Reachable may have been turned off meanwhile.
     if (!this.#desk().reachable) throw new Error('Reachable from your phone is off.')
@@ -645,7 +724,7 @@ export class HarnessDeskAccount {
     await this.#refresh(this.#generation); return this.#snapshot
   }) }
   async #clearLocal() {
-    ++this.#generation; this.#stopTimer(); this.#pending = undefined
+    ++this.#generation; this.#stopTimer(); this.#stopRead(); this.#pending = undefined
     await this.#writes.catch(() => {})
     // An opaque file cannot safely be interpreted or replaced, even by a new sign-in.
     if (!this.#storageBlocked && this.#options.cipher && this.#options.cipher.protection !== 'file permissions only') {
@@ -690,5 +769,5 @@ export class HarnessDeskAccount {
     }
     return this.#clearLocal()
   }, !localOnly) }
-  close() { this.#closed = true; ++this.#generation; this.#stopTimer() }
+  close() { this.#closed = true; ++this.#generation; this.#stopTimer(); this.#stopRead() }
 }
