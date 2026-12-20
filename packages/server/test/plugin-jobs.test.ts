@@ -186,4 +186,8 @@ test('a desk that restarts while a job runs records it as interrupted, with the 
   const job = (await second.host.call('jobs/list', {})).find((one) => one.id === id)
   assert.equal(job?.state, 'interrupted')
   assert.equal(job?.error, RESTARTED_WHILE_RUNNING)
+  // Its conversation's card comes back with what it logged, though nothing has changed since to read it for.
+  const card = (await second.host.call('tasks/list', first.owner)).find((task) => task.id === id)
+  assert.equal(card?.job?.state, 'interrupted')
+  assert.match(card?.output ?? '', /encoding/)
 })

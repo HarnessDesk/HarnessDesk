@@ -177,6 +177,22 @@ test('a Clear that forgets a stopped job still hands its slot to the next one wh
   await board.dispose()
 })
 
+test('a finished job the record no longer keeps is told to the listener, as a Clear is', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const forgotten: string[] = []
+  let clock = 1_000
+  const board = new JobBoard({ directory, keepFinished: 1, now: () => clock++, onForget: (jobs) => forgotten.push(...jobs.map((job) => job.id)) })
+  await board.load()
+  board.setRunner(async () => null)
+  const older = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'agent', scope: { runtime: runtimeId('fixture'), sessionId: sessionId('a') } })
+  await board.settled(older.id)
+  const newer = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'agent', scope: { runtime: runtimeId('fixture'), sessionId: sessionId('b') } })
+  await board.settled(newer.id)
+  assert.equal(board.get(older.id), undefined)
+  assert.deepEqual(forgotten, [older.id], 'the older conversation’s card can go with it')
+  await board.dispose()
+})
+
 test('a desk that restarts says the job was interrupted', async (t) => {
   const directory = await temporary(t, 'hd-jobs-')
   const first = new JobBoard({ directory, concurrency: 1 })

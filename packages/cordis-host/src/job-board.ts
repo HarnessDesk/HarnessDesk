@@ -259,11 +259,7 @@ export class JobBoard {
       gone.push(job)
     }
     if (gone.length > 0) {
-      try {
-        this.#options.onForget?.(gone)
-      } catch {
-        // As with `onChange`: the record is kept whatever a listener does.
-      }
+      this.#forgotten(gone)
       this.#scheduleWrite(true)
     }
     return gone.length
@@ -472,10 +468,21 @@ export class JobBoard {
     const keep = Math.max(1, this.#options.keepFinished ?? 200)
     const finished = [...this.#jobs.values()].filter((job) => isFinishedJobState(job.state))
       .sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0))
-    for (const job of finished.slice(keep)) {
+    const old = finished.slice(keep)
+    for (const job of old) {
       this.#jobs.delete(job.id)
       this.#logSizes.delete(job.id)
       void rm(this.#logPath(job.id), { force: true }).catch(() => undefined)
+    }
+    // Another conversation's card may be the one that went.
+    if (old.length > 0) this.#forgotten(old)
+  }
+
+  #forgotten(jobs: readonly PluginJob[]): void {
+    try {
+      this.#options.onForget?.(jobs)
+    } catch {
+      // As with `onChange`: the record is kept whatever a listener does.
     }
   }
 

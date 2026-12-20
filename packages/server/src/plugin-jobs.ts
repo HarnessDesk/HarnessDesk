@@ -90,7 +90,7 @@ export class PluginJobs {
       onChange: (job) => this.#changed(job),
       // A log line changes no record, so the desk's list stays as it is; the conversation's card shows the log's end.
       onLog: (job) => this.#changed(job, false),
-      onForget: (jobs) => { for (const job of jobs) this.#changed(job) },
+      onForget: (jobs) => { for (const job of jobs) { this.#tails.delete(job.id); this.#changed(job) } },
     })
     this.store = new ArtifactStore({ directory: join(options.directory, 'artifacts') })
     this.work = new PluginWorkHost({
@@ -202,6 +202,20 @@ export class PluginJobs {
       ...(tail && tail.text ? { output: tail.text, outputTruncated: tail.truncated } : {}),
       stoppable: live,
     }
+  }
+
+  /**
+   * Reads the log's end of each of a conversation's jobs it has not read yet:
+   * after a restart the board has its jobs back, but nothing has changed to
+   * read their logs for, and a card would say nothing was logged. Before a
+   * `merge` that answers a read of the list.
+   */
+  async readTails(owner: Owner): Promise<void> {
+    const missing = this.board.list({ runtime: owner.runtime, sessionId: owner.sessionId }).filter((job) => !this.#tails.has(job.id))
+    await Promise.all(missing.map(async (job) => {
+      const tail = await this.board.readLog(job.id, CARD_LOG_BYTES).catch(() => null)
+      if (tail && !this.#tails.has(job.id) && this.board.get(job.id)) this.#tails.set(job.id, tail)
+    }))
   }
 
   /** A conversation's task list with its jobs in it, replacing the ones it held. */

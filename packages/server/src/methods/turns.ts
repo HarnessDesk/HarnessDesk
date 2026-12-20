@@ -172,7 +172,9 @@ export const turnMethods = {
    */
   'tasks/list': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
-    const tasks = ctx.jobs.merge(params, ctx.servers.merge(params, await runtime.tasks?.list(makeSessionId(params.sessionId)) ?? []))
+    const native = await runtime.tasks?.list(makeSessionId(params.sessionId)) ?? []
+    await ctx.jobs.readTails(params)
+    const tasks = ctx.jobs.merge(params, ctx.servers.merge(params, native))
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
     if (record) record.tasks = tasks
     return tasks
