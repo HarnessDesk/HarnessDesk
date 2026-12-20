@@ -94,7 +94,7 @@ test('root help reports an output failure through the normal error boundary', as
 })
 
 test('the executable command table covers exactly the public client surface', () => {
-  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting'])
+  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   const methods = new Set<string>(COMMANDS.flatMap(command => [...command.methods]))
   for (const command of COMMANDS) for (const method of command.methods) { const tier = clientTierFor(method, 'action' in command ? { action: command.action } : undefined); assert.ok(tier === 'read' || tier === command.tier, `${command.name}: ${method}`) }
   for (const method of methods) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
@@ -254,7 +254,9 @@ test('the usage line of every command, and each option it documents, is accepted
       const without = required.filter((_, at) => required[at] !== entry.flag && required[at - 1] !== entry.flag)
       assert.throws(() => parseArgs([...words, ...given, ...without]), /usage/i, `${command.name}: ${entry.flag} is required`)
     }
-    if (given.length > 0) assert.throws(() => parseArgs([...words, ...required]), /usage/i, `${command.name}: its arguments are required`)
+    // An argument usage puts in brackets, such as a folder that defaults to the current one, may be left out.
+    if (placeholders(command.usage.replace(/\[[^\]]*\]/g, ' ')).length > 0) assert.throws(() => parseArgs([...words, ...required]), /usage/i, `${command.name}: its arguments are required`)
+    else assert.equal(parseArgs([...words, ...required]).command, command.name, `${command.name}: its optional arguments may be left out`)
   }
 })
 
