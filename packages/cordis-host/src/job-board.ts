@@ -30,7 +30,12 @@ import {
  *   its signal aborts. A plugin that ignores the signal keeps its slot until
  *   its work returns or ten seconds pass, whichever is first.
  * - **The log is a file**, one per job, in the board's directory, capped, so a
- *   chatty job cannot fill the disk, and read back as a tail.
+ *   chatty job cannot fill the disk, and read back as a tail — or, for an
+ *   agent, from where that agent's last read ended (`readFor`).
+ * - **An agent that started a job is owed word of its end.** Such a job is
+ *   kept on a list of the untold until whoever tells the agent says it has
+ *   (`told`), and the list is written with the record: a desk that stops
+ *   before the word went out still owes it after a restart.
  */
 
 /** What the board needs from whoever runs a plugin's code. */
@@ -55,6 +60,9 @@ export interface JobStart {
   readonly startedBy: PluginJobStarter
 }
 
+/** Who ended a job that did not end on its own: a Stop's author, or the desk going away. */
+export type JobStopper = 'person' | 'plugin' | 'agent' | 'desk'
+
 export interface JobBoardOptions {
   readonly directory: string
   /** Jobs one plugin may run at once. */
@@ -65,6 +73,12 @@ export interface JobBoardOptions {
   readonly onChange?: (job: PluginJob) => void
   /** A running job wrote to its log. Its record did not change, so `onChange` is not told. */
   readonly onLog?: (job: PluginJob) => void
+  /**
+   * A job ended here, whichever way: after `onChange` has heard the record.
+   * `stoppedBy` is set when a Stop or the desk ended it, rather than its own
+   * work. A job `load` finds interrupted ended on another desk, and is not told.
+   */
+  readonly onSettled?: (job: PluginJob, stoppedBy?: JobStopper) => void
   /** Finished jobs were forgotten: the list is shorter, and no job is left to tell `onChange`. */
   readonly onForget?: (jobs: readonly PluginJob[]) => void
   /** Something went wrong that nobody waits on: a write of the record, or a record that could not be read. */
@@ -81,6 +95,20 @@ const MESSAGE_LIMIT = 200
 export const RESTARTED_WHILE_RUNNING = 'The desk restarted while this job ran.'
 export const RESTARTED_WHILE_QUEUED = 'The desk restarted before this job started.'
 export const SHUT_DOWN_WHILE_RUNNING = 'The desk shut down while this job ran.'
+
+/** One read of a log: its text, whether earlier lines were left out, and the byte the next read starts from. */
+export interface LogRead {
+  readonly text: string
+  readonly truncated: boolean
+  /** Where this read ended, in bytes: always at the end of a whole line. */
+  readonly end: number
+}
+
+/** An agent's read, from where its last one ended: `since` says whether it did. */
+export interface ReaderLogRead extends LogRead {
+  /** True when the text starts where this reader's last read ended, rather than at the log's end. */
+  readonly since: boolean
+}
 
 /** Control characters out, one line, at most `limit` characters. */
 const plainLine = (value: string, limit: number): string =>
@@ -107,6 +135,10 @@ export class JobBoard {
   readonly #waiters = new Map<string, Array<(job: PluginJob) => void>>()
   readonly #logs = new Map<string, Promise<void>>()
   readonly #logSizes = new Map<string, number>()
+  /** Each reader's place in each job's log, in bytes: kept in memory, so a restart reads the whole end again. */
+  readonly #positions = new Map<string, Map<string, number>>()
+  /** Jobs an agent started whose end it has not been told yet; written with the record. */
+  readonly #untold = new Set<string>()
   #runner: JobRunner | null = null
   #writing: Promise<void> = Promise.resolve()
   #dirty: ReturnType<typeof setTimeout> | null = null
@@ -153,6 +185,7 @@ export class JobBoard {
     // A job in it that cannot be read is damage too: the record is kept as it was, and so are the logs.
     const unread = read.filter((job) => job === null).length
     if (damaged === null && unread > 0) damaged = new Error(`${unread} of its jobs could not be read.`)
+    const untold = (stored as { untold?: unknown } | null)?.untold
     let keptAsIs = false
     if (damaged !== null) {
       // Kept aside before anything writes over it; and its logs are kept too, since nothing here can say whose they are.
@@ -167,16 +200,21 @@ export class JobBoard {
       if (!job || this.#jobs.has(job.id)) continue
       if (!isFinishedJobState(job.state)) {
         changed = true
-        this.#jobs.set(job.id, {
+        const ended: PluginJob = {
           ...job,
           state: 'interrupted',
           endedAt: this.#now,
           error: job.state === 'queued' ? RESTARTED_WHILE_QUEUED : RESTARTED_WHILE_RUNNING,
-        })
+        }
+        this.#jobs.set(job.id, ended)
+        // Ended here, by the restart: its agent is owed word of it like any other end.
+        if (owesWord(ended)) this.#untold.add(ended.id)
       } else {
         this.#jobs.set(job.id, job)
       }
     }
+    // What the last desk still owed, for jobs it still has.
+    if (Array.isArray(untold)) for (const id of untold) if (typeof id === 'string' && this.#jobs.has(id)) this.#untold.add(id)
     // Work folders are a job's alone; none outlives the desk that made it.
     await rm(join(this.#options.directory, 'work'), { recursive: true, force: true }).catch(() => undefined)
     // A log no job names is one a forgotten job left behind — unless a record
@@ -258,14 +296,14 @@ export class JobBoard {
    * plugin's queue, never more of the desk than its limit. False when there
    * was nothing to stop — an unknown id, or a job already over.
    */
-  stop(id: string, reason = 'Stopped by the person.'): boolean {
+  stop(id: string, reason = 'Stopped by the person.', by: JobStopper = 'person'): boolean {
     const job = this.#jobs.get(id)
     if (!job || isFinishedJobState(job.state)) return false
     const queued = this.#queue.indexOf(id)
     if (queued >= 0) this.#queue.splice(queued, 1)
     // A job that never ran never needs its input: the record keeps the rest.
     if (!this.#live.has(id)) this.#inputs.delete(id)
-    this.#settle(id, { state: 'cancelled', error: reason })
+    this.#settle(id, { state: 'cancelled', error: reason }, by)
     this.#live.get(id)?.controller.abort(new Error(reason))
     return true
   }
@@ -320,29 +358,97 @@ export class JobBoard {
     this.#update(id, { artifacts: [...job.artifacts, reference] })
   }
 
-  /** The end of a job's log, at most `bytes` of it, cut at a line. */
-  async readLog(id: string, bytes = 64 * 1024): Promise<{ readonly text: string; readonly truncated: boolean }> {
+  /**
+   * A job's log, at most `bytes` of it, cut at lines: its end, or what came
+   * after byte `from`. When more than `bytes` came after it, the earliest of
+   * it is left out and `truncated` says so. A line still being written is left
+   * for the next read, so `end` is always at a line's end.
+   */
+  async readLog(id: string, bytes = 64 * 1024, from?: number): Promise<LogRead> {
     await this.#logs.get(id)
     let handle
     try {
       handle = await open(this.#logPath(id), 'r')
     } catch {
-      return { text: '', truncated: false }
+      return { text: '', truncated: false, end: 0 }
     }
     try {
       const size = (await handle.stat()).size
-      const length = Math.min(size, Math.max(0, bytes))
-      const buffer = Buffer.alloc(length)
-      await handle.read(buffer, 0, length, size - length)
-      let text = buffer.toString('utf8')
-      if (length < size) {
-        const newline = text.indexOf('\n')
-        text = newline >= 0 ? text.slice(newline + 1) : text
-      }
-      return { text, truncated: length < size }
+      const after = Math.min(size, Math.max(0, Math.trunc(from ?? 0)))
+      const start = Math.max(after, size - Math.max(0, bytes))
+      const buffer = Buffer.alloc(size - start)
+      if (buffer.length > 0) await handle.read(buffer, 0, buffer.length, start)
+      const truncated = start > after
+      // A cut in the middle of a line starts at the next whole one; a line not
+      // yet ended stays for the next read. Both are found in bytes, so `end` is exact.
+      const newline = truncated ? buffer.indexOf(0x0a) : -1
+      const low = truncated ? (newline < 0 ? buffer.length : newline + 1) : 0
+      const high = Math.max(low, buffer.lastIndexOf(0x0a) + 1)
+      return { text: buffer.subarray(low, high).toString('utf8'), truncated, end: start + high }
     } finally {
       await handle.close()
     }
+  }
+
+  /**
+   * A reader's read of a job's log: what came after its last read, and its
+   * place moved to the end of what it got. The first read, a read with
+   * `whole`, and any read after a restart are of the log's end. A read with
+   * no reader moves nothing and is always of the end.
+   */
+  async readFor(id: string, reader: string | undefined, bytes: number, whole = false): Promise<ReaderLogRead> {
+    const places = reader === undefined ? undefined : this.#positions.get(id)
+    const from = whole || reader === undefined ? undefined : places?.get(reader)
+    const read = await this.readLog(id, bytes, from)
+    // A job forgotten while it was read keeps no place.
+    if (reader !== undefined && this.#jobs.has(id)) {
+      const held = this.#positions.get(id) ?? new Map<string, number>()
+      held.set(reader, Math.max(held.get(reader) ?? 0, read.end))
+      this.#positions.set(id, held)
+    }
+    return { ...read, since: from !== undefined }
+  }
+
+  /** Jobs whose agent has not been told yet that they ended, oldest end first. */
+  untold(): PluginJob[] {
+    return [...this.#untold].flatMap((id) => {
+      const job = this.#jobs.get(id)
+      return job ? [job] : []
+    }).sort((left, right) => (left.endedAt ?? 0) - (right.endedAt ?? 0))
+  }
+
+  /** The agent has been told these jobs ended, or never will be: they are owed nothing more. */
+  told(ids: readonly string[]): void {
+    let changed = false
+    for (const id of ids) changed = this.#untold.delete(id) || changed
+    if (changed) this.#scheduleWrite(true)
+  }
+
+  /**
+   * The job's record once it has ended, or as it is after `ms`, whichever is
+   * first. A wait that runs out leaves nothing behind.
+   */
+  waitFor(id: string, ms: number): Promise<PluginJob> {
+    const job = this.#jobs.get(id)
+    if (!job) return Promise.reject(new Error(`No job ${id}.`))
+    if (isFinishedJobState(job.state) || !(ms > 0)) return Promise.resolve(job)
+    return new Promise((resolve) => {
+      const done = (ended: PluginJob): void => {
+        clearTimeout(timer)
+        resolve(ended)
+      }
+      const timer = setTimeout(() => {
+        const list = this.#waiters.get(id)
+        const left = list?.filter((one) => one !== done) ?? []
+        if (left.length) this.#waiters.set(id, left)
+        else this.#waiters.delete(id)
+        resolve(this.#jobs.get(id) ?? job)
+      }, ms)
+      timer.unref?.()
+      const list = this.#waiters.get(id) ?? []
+      list.push(done)
+      this.#waiters.set(id, list)
+    })
   }
 
   /**
@@ -383,7 +489,7 @@ export class JobBoard {
     this.#queue.length = 0
     for (const job of this.#jobs.values()) {
       if (isFinishedJobState(job.state)) continue
-      this.#settle(job.id, { state: 'interrupted', error: job.state === 'queued' ? RESTARTED_WHILE_QUEUED : SHUT_DOWN_WHILE_RUNNING })
+      this.#settle(job.id, { state: 'interrupted', error: job.state === 'queued' ? RESTARTED_WHILE_QUEUED : SHUT_DOWN_WHILE_RUNNING }, 'desk')
       this.#live.get(job.id)?.controller.abort(new Error(SHUT_DOWN_WHILE_RUNNING))
     }
     await this.flush(true)
@@ -446,7 +552,7 @@ export class JobBoard {
     this.#pump(live.plugin)
   }
 
-  #settle(id: string, outcome: { state: PluginJobState; result?: unknown; error?: string }): void {
+  #settle(id: string, outcome: { state: PluginJobState; result?: unknown; error?: string }, stoppedBy?: JobStopper): void {
     const job = this.#jobs.get(id)
     if (!job) return
     const { progress: _progress, ...rest } = job
@@ -460,11 +566,17 @@ export class JobBoard {
       ...(outcome.error !== undefined ? { error: outcome.error } : {}),
     }
     this.#jobs.set(id, next)
+    if (owesWord(next)) this.#untold.add(id)
     if (outcome.state !== 'succeeded' && outcome.error) this.#append(id, `${outcome.error}\n`, true)
     this.#forgetOld()
     this.#changed(next, true)
     for (const resolve of this.#waiters.get(id) ?? []) resolve(next)
     this.#waiters.delete(id)
+    try {
+      this.#options.onSettled?.(next, stoppedBy)
+    } catch {
+      // As with `onChange`.
+    }
   }
 
   #update(id: string, patch: Partial<PluginJob>): void {
@@ -516,6 +628,8 @@ export class JobBoard {
   /** Removes a forgotten job's log once the lines already on their way have landed; later ones are dropped. */
   #dropLog(id: string): void {
     this.#logSizes.delete(id)
+    this.#positions.delete(id)
+    this.#untold.delete(id)
     const pending = this.#logs.get(id) ?? Promise.resolve()
     void pending.then(() => rm(this.#logPath(id), { force: true })).catch(() => undefined)
   }
@@ -562,10 +676,13 @@ export class JobBoard {
   async #write(): Promise<void> {
     await mkdir(this.#options.directory, { recursive: true })
     const temporary = `${this.#file}.${process.pid}.tmp`
-    await writeFile(temporary, JSON.stringify({ version: FILE_VERSION, jobs: [...this.#jobs.values()] }))
+    await writeFile(temporary, JSON.stringify({ version: FILE_VERSION, jobs: [...this.#jobs.values()], untold: [...this.#untold] }))
     await rename(temporary, this.#file)
   }
 }
+
+/** An agent started it in a conversation: that agent is owed word of its end. */
+const owesWord = (job: PluginJob): boolean => job.startedBy === 'agent' && job.conversation !== undefined
 
 /** A result is kept when it is JSON and at most 64 KB of it; otherwise the job still succeeded, and says why it is missing. */
 const keptResult = (value: unknown): { result?: unknown; error?: string } => {

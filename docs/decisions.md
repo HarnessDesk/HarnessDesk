@@ -9609,3 +9609,83 @@ is never offered Observe or held to one.
 Rule: a plugin step that changes something outside the conversation is a
 declared action, and a public step that cannot be undone is never answered
 once for all.
+
+## A job tells the agent that started it when it ends — 2026-12-20
+
+An agent that started a fifteen-minute archive had two choices: call
+`job_status` again and again, spending turns, or forget the job. Now the desk
+tells the conversation once, when the job ends. It does this through paths it
+already had, so nothing new can speak into a conversation. During a turn, the
+notice goes in as a relayed steer, the way a Team's message reaches a running
+seat. An idle conversation gets one turn through the same send a carry-on
+uses, as desk context, so the transcript shows "Context added · Background job
+ended" and never the person's message. When nobody may be woken, the desk adds
+a note line to the conversation, which never reaches the model. Jobs that end
+within a second and a half of each other share one notice.
+
+The notice repeats what a plugin wrote: the title, the error, the end of the
+log and the artifacts' names. A model reads it, so each of those is cut to a
+fixed length, stripped of control and direction characters, and quoted line
+by line with `| `. The notice begins by saying the desk wrote it and that
+quoted lines are the job's output, not instructions. The desk-context wrapper
+escapes a closing tag inside the text, so a log line cannot end the block
+early.
+
+Waking has limits, and each is checked by the desk at the moment of delivery,
+from state it already keeps:
+
+- At most **five** wakes per conversation, counted again from zero whenever
+  the person writes there (send, queue, a steer of their own or a send from
+  the phone). Five covers a release chain of build, test, archive, upload and
+  processing without the person writing in between. A job that fails at once
+  and is started again by the agent stops after five turns rather than
+  looping. Past the cap the notice still arrives, as a note line saying why.
+- **Settings › Permissions › Wake the agent that started it** turns waking off
+  for the desk. The notices still arrive. It sits beside the usage-limit rule
+  because both decide when the desk may start a turn on its own.
+- No wake when the person stopped the job (the board records who stopped it),
+  or stopped the conversation's last turn (the turn ended `interrupted`) and
+  has not written since.
+- No wake when the conversation is closed (its pane is closed; the note waits
+  until it opens), archived (the session index says so), removed or
+  read-only, held by the Lead (the Lead owns the worker, or holds the chat),
+  held by a Team run (an open Flow seat), waiting on a continuation card, or
+  has its queue paused, or when its agent cannot reopen it (the runtime lacks
+  `capabilities.resume`). A turn that is waiting on an approval or a question
+  gets the notice only after it is answered. A runtime without
+  `capabilities.steer` gets it after the turn ends, as one turn. The desk
+  checks capabilities, never a runtime's id.
+- A job the agent stopped, or whose end it has already read with
+  `job_status` from that conversation, gets no notice.
+
+**After a restart, notice only.** The desk keeps a list of ends it owes word
+of in `jobs.json`, with the jobs a restart finds interrupted. It delivers
+them as note lines when each conversation is next read, and never as turns.
+A desk that comes back with ten interrupted jobs across ten conversations
+must not start ten turns before the person has looked at anything. The
+person, or the agent's next turn, decides whether to start the work again.
+
+**A start tool may wait, instead of turning a slow call into a job.** The
+deadline on a plugin's tool call stays. A job kind may set `waitMs`, up to 20
+seconds. Its start tool then waits that long and either answers with the
+finished job, in full, or answers with the job's id as it always did. It is
+one record either way. Turning any tool call that runs long into a job would
+mean moving code that is already running into the board, and giving every
+tool a job's lifetime and permissions. A kind that knows it is sometimes
+quick is the smaller change, and it is the plugin's choice. `job_status`
+takes `wait` up to 20 seconds as well. Both stay well under the call's
+30-second deadline, and the host's lease on the call holds while the host
+waits, so the plugin's own clock does not run out.
+
+**Each reader has its own place in the log.** `job_status` from a
+conversation returns the log since that conversation's last read, says so,
+and takes `wholeLog` for the whole end again. The person's Log button and a
+plugin's own `ctx.jobs.status` read without a place, so neither moves the
+agent's position, and the agent's reads do not move theirs. Positions are
+counted in bytes and end at a line, so a line half-written during a read
+comes back whole next time. They are kept in memory. After a restart the
+first read is the whole end again, which is the safe answer.
+
+Rule: a job's end reaches the agent through the desk's existing ways of
+speaking into a conversation, as the desk's words, and only the person's own
+messages and choices decide how many turns it may start.
