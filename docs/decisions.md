@@ -9243,3 +9243,78 @@ this minor version. Arbitrary npm ranges would let a manifest claim
 compatibility with versions that did not exist when it was written. A
 manifest without the field loads as before, because every plugin installed
 today predates it.
+
+## A deny's reason follows as the person's next message, from the phone too — 2026-12-19
+
+A refusal on its own tells the agent only that a step was refused. The desk's
+card already let a deny carry a reason; the phone could only refuse, so a
+person who wanted the agent to do something else had to send a second
+message (#2702). The phone now sends `reason` with a deny in
+`workspace/approval/decide`, and a desk that takes one says so with
+`capabilities.denyWithReason`.
+
+No runtime the desk drives takes words with a deny: the Codex app-server's
+v2 approval answer is a bare `decline`, and an ACP permission answer carries
+only the chosen option. So the reason is not squeezed into the decision. The host answers the request first and then queues the
+reason as the person's next message, `I declined that: <reason>`
+(`declinedWithReason`), the same text the desk's card sends, through the same
+queue a phone reply uses. It lands in the transcript, where both the desk and
+the phone show it right under the denied step and where it survives a restart.
+
+The refusal comes first and stands on its own. If the reason cannot be sent
+(earlier replies are paused, say) or the request left before the answer
+arrived, the answer says `unsentReason` and the phone keeps the words for the
+person to send, rather than losing them or reporting the whole answer as
+failed. A Team seat's request takes no reason from a phone, because a seat
+takes its messages from its Team; a reason with an allow is refused.
+
+## The plugin API is read from the sources, and new services start as proposals — 2026-12-19
+
+A version is only a promise if something checks it. `PLUGIN_API_VERSION`
+was kept by memory: nothing noticed when a change to `ctx`, to a type a
+service takes, or to a manifest field moved the surface a plugin was built
+against. `script/plugin-api-report.mjs` now reads that surface with the
+TypeScript compiler — `HarnessContext`, the plugin definition and
+`PluginManifestFile`, following every named type in `cordis-host` and
+`protocol` — and writes one line per member into
+`packages/cordis-host/plugin-api.md`. `plugin-api-history.json` records each
+version's surface as a hash per line, so the step between two versions is
+computed rather than argued: a line removed or changed is major, lines only
+added are at least minor. The gate refuses a changed surface under an
+unchanged version, and a step too small for what changed, and says which
+version to set.
+
+The manifest is half the API and nothing in the compiler ties it to the
+parser, which reads JSON by key. `PluginManifestFile` declares the file as an
+author writes it, and a test hands `parseManifest` a manifest that records
+every key read, so a field the parser starts reading has to be declared and
+therefore reported.
+
+Parameter names are left out of the hash; a plugin never sees them, and
+renaming one would otherwise read as a break. A `@deprecated` tag is an
+addition: the member is still there, and a plugin is told one more thing
+about it.
+
+A new service is hard to get right before plugins use it, and once it is
+under the version it cannot change without a major step that refuses every
+installed plugin. So a service can start as a proposal: defined with
+`defineProposal`, declared on `ProposedApis`, reported in its own section
+and left out of the version. A plugin reaches one only by naming it in
+`proposedApi`; for any other plugin the member is absent, and touching it
+says which name to add. A name the host does not offer is a manifest error.
+A released build runs a plugin that names any proposal only while **Allow
+proposed APIs** is on in Customize › Plugins, because a proposal can change
+under the plugin in any update and the person should have chosen that. A
+build run from source always allows them: that is where they are written.
+The switch is machine-local and left out of backups, so restoring a backup
+cannot turn it on. Built-ins are held to the same rule; a built-in that
+needs a proposal on a released build is a reason to settle the proposal.
+
+- **Rejected:** a per-plugin allow list (the risk is the same for every
+  plugin that names a proposal, and the plugin list already says which ones
+  do); hiding a proposal's member without an error (a plugin would read
+  `undefined` and fail later, far from the cause).
+
+Rule: a change to what a plugin can reach runs `pnpm plugin-api` and takes
+the step it names; a new service starts as a proposal unless its shape is
+already settled.

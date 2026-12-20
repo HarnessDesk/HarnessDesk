@@ -202,6 +202,8 @@ const importBoundary = (pkg, source, fileName) => {
     }
     if (specifier === '@harnessdesk/protocol') return false
     if (pkg === 'cli' && (specifier === '@harnessdesk/client' || specifier.startsWith('@harnessdesk/client/'))) return false
+    // The plugin-author commands read a manifest and a package with the host's own code, so what `check` says is what an install says.
+    if (pkg === 'cli' && file === join(src, 'plugin-author.ts') && (specifier === '@harnessdesk/cordis-host' || specifier.startsWith('node:'))) return false
     if (pkg === 'lead' && specifier === '@harnessdesk/client') return false
     if (isLeadEntry && (specifier === '@harnessdesk/client/node' || LEAD_ENTRIES.get(file).has(specifier))) return false
     if (isNodeEntry && (specifier === 'ws' || specifier.startsWith('node:'))) return false
@@ -336,7 +338,7 @@ export const RULES = [
     label: 'cli import boundary',
     packages: ['cli'],
     offenders: (source, file) => importBoundary('cli', source, file),
-    remedy: 'cli imports @harnessdesk/client, @harnessdesk/protocol and its own command modules.',
+    remedy: 'cli imports @harnessdesk/client, @harnessdesk/protocol and its own command modules; only src/plugin-author.ts also imports @harnessdesk/cordis-host and node builtins, because it works on a plugin folder and never reaches a desk.',
   },
   {
     // The spin-off seam (PLAN 35.2): the scanner must run without the desk.

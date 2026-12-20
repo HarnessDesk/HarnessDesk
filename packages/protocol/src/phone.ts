@@ -657,6 +657,8 @@ export interface PhoneWorkCapabilities {
   readonly attach: boolean
   readonly undo: boolean
   readonly decide: boolean
+  /** A phone's deny can carry a reason (`workspace/approval/decide` `reason`). Absent on a desk that takes none. */
+  readonly denyWithReason?: boolean
 }
 
 export interface PhoneModelChoice {
