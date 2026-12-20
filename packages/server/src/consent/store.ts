@@ -22,25 +22,45 @@ interface PolicyFile {
   readonly version: 1
   readonly projects: Record<string, Rows>
   readonly proposals: Record<string, Rows>
+  /**
+   * Written once a table that could not be read has been set aside: every row
+   * the person has not chosen since is asked about, whatever the plugin's
+   * default. Only the person's own choice for a row lifts it, row by row.
+   */
+  readonly askUnchosen?: true
 }
 
 const isMode = (value: unknown): value is ConsentMode => typeof value === 'string' && (CONSENT_MODES as readonly string[]).includes(value)
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const readRows = (value: unknown): Record<string, Rows> => {
+/** A table as written, or null when any part of it is not: one bad row makes the whole table unreadable, never absent. */
+const readRows = (value: unknown): Record<string, Rows> | null => {
+  if (!isObject(value)) return null
   const out: Record<string, Rows> = {}
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return out
-  for (const [project, plugins] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof plugins !== 'object' || plugins === null || Array.isArray(plugins)) continue
+  for (const [project, plugins] of Object.entries(value)) {
+    if (!isObject(plugins)) return null
     const rows: Rows = {}
-    for (const [plugin, actions] of Object.entries(plugins as Record<string, unknown>)) {
-      if (typeof actions !== 'object' || actions === null || Array.isArray(actions)) continue
+    for (const [plugin, actions] of Object.entries(plugins)) {
+      if (!isObject(actions)) return null
       const modes: Record<string, ConsentMode> = {}
-      for (const [action, mode] of Object.entries(actions as Record<string, unknown>)) if (isMode(mode)) modes[action] = mode
-      if (Object.keys(modes).length) rows[plugin] = modes
+      for (const [action, mode] of Object.entries(actions)) {
+        if (!isMode(mode)) return null
+        modes[action] = mode
+      }
+      rows[plugin] = modes
     }
-    if (Object.keys(rows).length) out[project] = rows
+    out[project] = rows
   }
   return out
+}
+
+/** The whole file, or null when it is not one this host wrote. */
+const readPolicy = (value: unknown): PolicyFile | null => {
+  if (!isObject(value) || value.version !== 1) return null
+  if (value.askUnchosen !== undefined && value.askUnchosen !== true) return null
+  const projects = readRows(value.projects), proposals = readRows(value.proposals)
+  if (!projects || !proposals) return null
+  return { version: 1, projects, proposals, ...(value.askUnchosen ? { askUnchosen: true } : {}) }
 }
 
 const empty = (): PolicyFile => ({ version: 1, projects: {}, proposals: {} })
@@ -86,33 +106,46 @@ export class ConsentPolicyStore {
         this.#damaged = true
         return
       }
-      const value = read.value as Partial<PolicyFile> | null
-      if (typeof value !== 'object' || value === null || value.version !== 1) {
+      const value = readPolicy(read.value)
+      if (!value) {
         this.#damaged = true
         return
       }
-      this.#data = { version: 1, projects: readRows(value.projects), proposals: readRows(value.proposals) }
+      this.#data = value
     })()
     return this.#loading
   }
 
-  /** The person's mode for one row, `ask` for every row while the file cannot be read, or undefined where they chose none. */
+  /**
+   * The person's mode for one row; `ask` for a row they have not chosen since
+   * a table could not be read; undefined where they chose none, so the
+   * plugin's default holds.
+   */
   async modeFor(project: string, plugin: string, action: string): Promise<ConsentMode | undefined> {
     await this.#load()
     if (this.#damaged) return 'ask'
-    return this.#data.projects[project]?.[plugin]?.[action]
+    return this.#data.projects[project]?.[plugin]?.[action] ?? (this.#data.askUnchosen ? 'ask' : undefined)
   }
 
-  /** Every mode the person chose for a project, and every proposal waiting there. */
-  async project(project: string): Promise<{ readonly chosen: Rows; readonly proposals: Rows; readonly damaged: boolean }> {
+  /**
+   * Every mode the person chose for a project, every proposal waiting there,
+   * and whether a row they have not chosen is asked about rather than left to
+   * its plugin's default (a table that could not be read).
+   */
+  async project(project: string): Promise<{ readonly chosen: Rows; readonly proposals: Rows; readonly askUnchosen: boolean }> {
     await this.#load()
-    return { chosen: this.#data.projects[project] ?? {}, proposals: this.#data.proposals[project] ?? {}, damaged: this.#damaged }
+    if (this.#damaged) return { chosen: {}, proposals: {}, askUnchosen: true }
+    return { chosen: this.#data.projects[project] ?? {}, proposals: this.#data.proposals[project] ?? {}, askUnchosen: this.#data.askUnchosen === true }
   }
 
-  /** The person's choice for one row; null goes back to the plugin's default. Settles any proposal for that row. */
+  /**
+   * The person's choice for one row; null clears it, back to the plugin's
+   * default (or to Ask, after a table that could not be read). Settles any
+   * proposal for that row.
+   */
   async set(project: string, plugin: string, action: string, mode: ConsentMode | null): Promise<void> {
     await this.#change((data) => ({
-      version: 1,
+      ...data,
       projects: setIn(data.projects, project, plugin, action, mode),
       proposals: setIn(data.proposals, project, plugin, action, null),
     }))
@@ -132,10 +165,13 @@ export class ConsentPolicyStore {
     const run = this.#writes.then(async () => {
       await this.#load()
       if (this.#damaged) {
-        // The unreadable file is kept beside the new one, never overwritten.
+        // The unreadable file is kept beside the new one, never overwritten, and
+        // the new one goes on asking about every row the person has not chosen
+        // since: no write — a proposal, a declined one, one row's choice — puts
+        // a plugin's looser default back in force for the rest.
         await rename(this.#file, `${this.#file}.damaged-${Date.now()}`).catch(() => {})
         this.#damaged = false
-        this.#data = empty()
+        this.#data = { ...empty(), askUnchosen: true }
       }
       const value = next(this.#data)
       await writeAtomicJson(this.#file, value, async () => {})

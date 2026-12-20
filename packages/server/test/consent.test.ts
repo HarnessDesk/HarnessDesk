@@ -164,15 +164,44 @@ test('a step the plugin did not declare is always asked, with no lasting yes, an
   assert.equal(g.asked.length, 1, 'nobody to ask, so nobody is asked')
 })
 
-test('an unreadable table asks about every row, and the person’s next choice keeps the damaged file beside the new one', async () => {
+test('an unreadable table asks about every row, and goes on asking about each row until the person chooses it', async () => {
   const directory = tempDir('hd-consent-damaged-')
   await writeFile(join(directory, 'policy.json'), '{"version": 1, "projects": ')
   const policy = new ConsentPolicyStore(directory)
   assert.equal(await policy.modeFor('/work/acme', 'shipper', 'upload-testing'), 'ask')
+  // A proposal and a declined one change no mode, so neither may put a plugin's default back.
+  await policy.propose('/work/acme', 'shipper', 'archive', 'act')
+  assert.equal(await policy.modeFor('/work/acme', 'shipper', 'archive'), 'ask')
+  await policy.decline('/work/acme', 'shipper', 'archive')
+  assert.equal(await policy.modeFor('/work/acme', 'shipper', 'archive'), 'ask')
+  const kept = (await import('node:fs/promises')).readdir(directory)
+  assert.ok((await kept).some(name => name.startsWith('policy.json.damaged-')), 'the unreadable file is kept beside the new one')
+  // One row's choice is that row's; every other row is still asked about, and a fresh read of the new file agrees.
   await policy.set('/work/acme', 'shipper', 'upload-testing', 'observe')
   assert.equal(await policy.modeFor('/work/acme', 'shipper', 'upload-testing'), 'observe')
-  const kept = (await import('node:fs/promises')).readdir(directory)
-  assert.ok((await kept).some(name => name.startsWith('policy.json.damaged-')))
+  assert.equal(await policy.modeFor('/work/acme', 'shipper', 'archive'), 'ask')
+  const reread = new ConsentPolicyStore(directory)
+  assert.equal(await reread.modeFor('/work/acme', 'shipper', 'upload-testing'), 'observe')
+  assert.equal(await reread.modeFor('/work/acme', 'shipper', 'archive'), 'ask')
+  assert.equal(await reread.modeFor('/work/docs', 'poster', 'post'), 'ask')
+  assert.deepEqual(await reread.project('/work/acme'), { chosen: { shipper: { 'upload-testing': 'observe' } }, proposals: {}, askUnchosen: true })
+})
+
+test('a table that parses but is not one the host wrote is unreadable, not empty', async () => {
+  for (const [name, text] of [
+    ['null projects', '{"version": 1, "projects": null, "proposals": {}}'],
+    ['a mode that is not one', '{"version": 1, "projects": {"/work/acme": {"shipper": {"release": "act", "upload-testing": "sometimes"}}}, "proposals": {}}'],
+    ['a row that is not a table', '{"version": 1, "projects": {"/work/acme": {"shipper": ["act"]}}, "proposals": {}}'],
+    ['missing proposals', '{"version": 1, "projects": {}}'],
+    ['another version', '{"version": 2, "projects": {}, "proposals": {}}'],
+  ] as const) {
+    const directory = tempDir('hd-consent-malformed-')
+    await writeFile(join(directory, 'policy.json'), text)
+    const policy = new ConsentPolicyStore(directory)
+    assert.equal(await policy.modeFor('/work/acme', 'shipper', 'archive'), 'ask', name)
+    assert.equal(await policy.modeFor('/work/acme', 'shipper', 'release'), 'ask', name)
+    assert.equal((await policy.project('/work/acme')).askUnchosen, true, name)
+  }
 })
 
 test('a yes that cannot be recorded is not given', async () => {

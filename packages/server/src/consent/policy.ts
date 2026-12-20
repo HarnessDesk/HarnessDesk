@@ -44,12 +44,13 @@ export class ConsentPolicy {
 
   async view(folder: string): Promise<ConsentPolicyView> {
     const project = await consentProject(folder)
-    const { chosen, proposals, damaged } = await this.#store.project(project)
+    const { chosen, proposals, askUnchosen } = await this.#store.project(project)
     const rows: ConsentPolicyRow[] = []
     for (const plugin of this.#plugins()) {
       for (const action of plugin.actions ?? []) {
-        const picked = damaged ? undefined : chosen[plugin.identity.id]?.[action.id]
-        const mode: ConsentMode = damaged ? 'ask' : picked === undefined ? action.defaultMode : consentModeAllowed(action, picked) ? picked : 'ask'
+        const picked = chosen[plugin.identity.id]?.[action.id]
+        // After a table that could not be read, a row the person has not chosen since is asked about.
+        const mode: ConsentMode = picked === undefined ? (askUnchosen ? 'ask' : action.defaultMode) : consentModeAllowed(action, picked) ? picked : 'ask'
         const proposed = proposals[plugin.identity.id]?.[action.id]
         rows.push({
           plugin: plugin.identity.id,

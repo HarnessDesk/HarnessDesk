@@ -9265,7 +9265,9 @@ The table is per project and lives with the person. Its rows come from the
 actions installed plugins declare, not from a list the app keeps, so a new
 plugin brings its own rows. Until the person sets a row the plugin's default
 holds; a malformed `actions` block declares nothing, and an unreadable table
-reads every row as Ask — never a looser setting than the one written down.
+reads every row as Ask and goes on asking about each row until the person
+chooses it — a proposal or a declined one never puts a plugin's default back,
+and no row gets a looser setting than the one written down.
 The Lead may propose a mode for a row and the row shows it, but only the
 person's Apply changes one.
 

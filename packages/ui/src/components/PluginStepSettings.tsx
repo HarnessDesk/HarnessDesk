@@ -39,21 +39,23 @@ export const PluginStepSettings = () => {
   const current = projectGroupRootOf(snapshot.workspace)
   const [picked, setPicked] = useState<string | null>(null)
   const project = picked && projects.some(one => one.path === picked) ? picked : current ?? projects[0]?.path ?? null
-  const [view, setView] = useState<ConsentPolicyView | null>(null)
+  // Each answer is kept with the folder it was asked for: the host names the table by the repository it belongs to,
+  // which for a folder inside one is not the folder this page asked about.
+  const [answer, setAnswer] = useState<{ readonly project: string; readonly view: ConsentPolicyView } | null>(null)
   const [pending, setPending] = useState<string | null>(null), [error, setError] = useState<string | null>(null)
   useEffect(() => {
     if (!active || !project) return
     let live = true
     setError(null)
-    void store.transport.request('consent/policy/read', { project }).then(next => { if (live) setView(next) }, failure => { if (live) setError(failureText(failure)) })
+    void store.transport.request('consent/policy/read', { project }).then(view => { if (live) setAnswer({ project, view }) }, failure => { if (live) setError(failureText(failure)) })
     return () => { live = false }
   }, [active, project, store])
-  const shown = view && view.project === project ? view : null
+  const shown = answer && answer.project === project ? answer.view : null
   // No installed plugin declares a step: there is nothing to set, so the page says nothing about it.
   if (!project || !error && (!shown || shown.rows.length === 0)) return null
   const change = async (row: ConsentPolicyRow, run: () => Promise<ConsentPolicyView>) => {
     setPending(rowKey(row)); setError(null)
-    try { setView(await run()) } catch (failure) { setError(failureText(failure)) } finally { setPending(null) }
+    try { setAnswer({ project, view: await run() }) } catch (failure) { setError(failureText(failure)) } finally { setPending(null) }
   }
   const set = (row: ConsentPolicyRow, mode: ConsentMode) =>
     change(row, () => store.transport.request('consent/policy/set', { project, plugin: row.plugin, action: row.action.id, mode }))

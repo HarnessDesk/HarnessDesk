@@ -9,11 +9,16 @@ import { PluginStepSettings, pluginStepProjects } from './PluginStepSettings'
 const clean: (() => void)[] = []
 afterEach(() => clean.splice(0).forEach(fn => fn()))
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-const mount = async (scene: Parameters<typeof createLeadFixtureStore>[0] = 'settings-plugin-steps') => {
+const mount = async (scene: Parameters<typeof createLeadFixtureStore>[0] = 'settings-plugin-steps', hostProject?: string) => {
   const store = createLeadFixtureStore(scene), box = document.createElement('div'); document.body.append(box)
   const calls: { method: string; params: any }[] = []
   const request = store.transport.request.bind(store.transport)
-  store.transport.request = (async (method: string, params: unknown) => { calls.push({ method, params }); return request(method as never, params as never) }) as typeof store.transport.request
+  store.transport.request = (async (method: string, params: unknown) => {
+    calls.push({ method, params })
+    const answer: any = await request(method as never, params as never)
+    // The host names a table by the repository its folder belongs to, which need not be the folder asked about.
+    return hostProject && method.startsWith('consent/policy/') ? { ...answer, project: hostProject } : answer
+  }) as typeof store.transport.request
   await store.lead.readSettings()
   const root = createRoot(box)
   await act(async () => root.render(<StoreProvider store={store}><PluginStepSettings /></StoreProvider>))
@@ -71,6 +76,14 @@ it('a second project has its own table, read when it is picked', async () => {
   const { box, calls } = await mount()
   await choose(select(box, 'Project'), '/workspace/docs')
   expect(calls.filter(call => call.method === 'consent/policy/read').map(call => call.params.project)).toEqual(['/workspace/storefront', '/workspace/docs'])
+})
+
+it('shows the table the host answers with when it names the project by its repository', async () => {
+  const { box, calls } = await mount('settings-plugin-steps', '/workspace/storefront-repo')
+  expect(select(box, 'Archive build (Shipper)').value).toBe('act')
+  await choose(select(box, 'Archive build (Shipper)'), 'ask')
+  expect(calls.filter(call => call.method === 'consent/policy/set').map(call => call.params.project)).toEqual(['/workspace/storefront'])
+  expect(select(box, 'Archive build (Shipper)').value).toBe('ask')
 })
 
 it('draws nothing where no installed plugin declares a step', async () => {
