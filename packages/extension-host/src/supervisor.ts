@@ -1828,6 +1828,19 @@ export class PluginHostProcess {
         params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
       }
     }
+    if (method === 'app/call') {
+      // A page's call is the plugin's own background work: its capability
+      // calls run in the open workspace and act for no conversation. Its
+      // lease carries no more than that; it lets the call's deadline wait
+      // while the host does work the plugin asked for, as a tool call's does.
+      const { capabilityLease: _forged, ...plain } = params as { capabilityLease?: unknown }
+      params = plain as PluginHostMethods[M]['params']
+      if (this.#capabilities) {
+        capabilityLease = randomUUID()
+        this.#capabilityLeases.set(capabilityLease, { lease: { enterCheckout: false }, hold: () => lifetime.hold() })
+        params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
+      }
+    }
     if (method === 'workspace/set') {
       const state = params as PluginHostMethods['workspace/set']['params']
       this.#capabilities?.setWorkspace({ root: state.root, branch: state.branch, ...(state.admitted ? { admitted: state.admitted } : {}) })

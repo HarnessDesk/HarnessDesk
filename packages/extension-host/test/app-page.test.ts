@@ -150,6 +150,29 @@ test('an app refused for its manifest is still listed as the app it is, refused,
   assert.match(page.ok ? '' : page.reason, /plugin API/)
 })
 
+test('a page call waits on the host\'s work for its plugin, not past it, without the plugin being restarted', async (t) => {
+  // The call may take 1.5 s of the plugin's own time; the program the host
+  // runs for it takes 3 s, inside the 10 s it asked for.
+  const root = await mkdtemp(join(tmpdir(), 'hd-app-slow-'))
+  const store = join(root, 'plugins')
+  await install(store, 'slow', { permissions: { app: true, shell: true }, app: { entry: 'app/index.html' } }, `
+export const plugin = { name: 'slow', inject: ['app', 'shell'], apply(ctx) {
+  ctx.app.onMessage('slow', async ({ node }) =>
+    (await ctx.shell.run(node, ['-e', 'setTimeout(() => process.stdout.write("waited"), 3000)'], { timeoutMs: 10000 })).stdout)
+} }
+`)
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 1_500, env: { HARNESSDESK_PLUGINS: store } })
+  t.after(async () => {
+    await host.dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  await host.loadInstalledPlugins()
+  const page = host.connectApp('slow', () => {})
+  t.after(() => page.close())
+  assert.equal(await page.call('slow', { node: process.execPath }), 'waited')
+  assert.equal(host.plugins().find((plugin) => plugin.identity.id === 'slow')?.app?.stopped, undefined, 'it was not stopped for waiting')
+})
+
 test('a screen\'s process is restarted once by itself; a second crash soon after waits, and says when and how', async (t) => {
   const { host } = await harness(t)
   const studio = () => host.plugins().find((plugin) => plugin.identity.id === 'studio')

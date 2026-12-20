@@ -542,7 +542,7 @@ says it opens in the HarnessDesk app.
 | Slash commands | — | plugin process | pipe | lease (actor *person*) |
 | Panels and UI blocks | `ui.contribute` | renderer, as data | pipe | — |
 | The plugin's own page | `app` | a sealed web view on the plugin's own origin ([below](#a-plugins-own-screen)) | the page's port, bound to its plugin by the desk | — |
-| `ctx.app` | `app` | plugin process, answering its own page | pipe | — |
+| `ctx.app` | `app` | plugin process, answering its own page | pipe | none: its capability calls run in the open workspace, for no conversation |
 | `ctx.workspace` | — | host, as data | pipe | lease's checkout, else the open workspace |
 | `ctx.fs` | `workspace.read` / `write` | host | pipe | lease's checkout, else the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |

@@ -256,7 +256,7 @@ export interface PluginHostMethods {
     result: readonly ContextSuggestion[] | null
   }
   /** A call from the plugin's own page, answered by its `ctx.app` handler (`cordis-host/app.ts`). */
-  'app/call': { params: { readonly method: string; readonly params: unknown }; result: unknown }
+  'app/call': { params: { readonly capabilityLease?: string; readonly method: string; readonly params: unknown }; result: unknown }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
     params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }

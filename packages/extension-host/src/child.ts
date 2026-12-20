@@ -553,7 +553,7 @@ const handlers: Handlers = {
       withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope)))))),
   // A page's call. The parent sends only calls from this plugin's own page;
   // the process answers only with the plugin it is bound to.
-  'app/call': (params) => answerAppCall(onlyBound().id, params.method, params.params),
+  'app/call': (params) => withCapabilityLease(params.capabilityLease, () => answerAppCall(onlyBound().id, params.method, params.params)),
   'workspace/set': (params) => {
     kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
     return null
