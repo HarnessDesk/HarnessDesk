@@ -39,6 +39,8 @@ const PLUGIN = `export const plugin = {
     ctx.tools.register({ name: 'pid', description: 'Its process.', inputSchema: { type: 'object', properties: {} }, execute: () => String(process.pid) })
     ctx.tools.register({ name: 'wander', description: 'Answers, then never yields again.', inputSchema: { type: 'object', properties: {} },
       execute: () => { setTimeout(() => { for (;;) { /* lost */ } }, 50); return 'later' } })
+    ctx.tools.register({ name: 'quit', description: 'Answers, then exits.', inputSchema: { type: 'object', properties: {} },
+      execute: () => { setTimeout(() => process.exit(1), 20); return 'quitting' } })
     ctx.tools.register({ name: 'crunch', description: 'Works without yielding, then answers.', inputSchema: { type: 'object', properties: { ms: { type: 'number' } } },
       execute: (input) => { busy(input.ms); return 'crunched' } })
     ctx.tools.register({ name: 'pulse', description: 'Works in short pieces after it answers.', inputSchema: { type: 'object', properties: { ms: { type: 'number' } } },
@@ -247,6 +249,34 @@ test('a process that goes silent each time it starts runs out of restarts, howev
   await until(() => strain()?.state.type === 'failed', 20_000)
   const state = strain()?.state
   assert.match(state?.type === 'failed' ? state.message : '', /^Strain stopped answering for 2 seconds .* It happened again after it was restarted, so it waits for you\./)
+})
+
+test('a run that lasted clears the limit stops before it, however it ended', async (t) => {
+  const { strain, call } = await setup(t, { heartbeatMs: 100, missedHeartbeats: 15 }, { healthyRunMs: 1_000 })
+  const silence = async () => {
+    await until(() => strain()?.state.type === 'active', 10_000)
+    const before = strain()?.lastStop?.at
+    assert.equal(await call('wander'), 'later')
+    await until(() => strain()?.state.type === 'failed' || (strain()?.lastStop !== undefined && strain()?.lastStop?.at !== before), 10_000)
+  }
+  await silence()
+  await silence()
+  // A run that lasts, then an ordinary crash: a fresh start for both counts.
+  await until(() => strain()?.state.type === 'active', 10_000)
+  const pid = await call('pid')
+  await new Promise((resolve) => setTimeout(resolve, 1_300))
+  assert.equal(await call('pid'), pid)
+  assert.equal(await call('quit'), 'quitting')
+  for (let tries = 0; ; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const now = strain()?.state.type === 'active' ? await call('pid') : ''
+    if (/^\d+$/.test(now) && now !== pid) break
+    assert.ok(tries < 100, 'it comes back after the crash')
+  }
+  await silence()
+  await silence()
+  await until(() => strain()?.state.type === 'active', 10_000)
+  assert.equal(strain()?.state.type, 'active', 'two limit stops after a run that lasted are two, not four')
 })
 
 test('the process’s own report of its memory counts once, so one high reading and a busy loop do not stop it', async (t) => {

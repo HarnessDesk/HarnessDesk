@@ -930,9 +930,10 @@ export class PluginHostProcess {
       this.#crashes += 1
       // A process stopped for a limit comes back looking healthy — it loads,
       // and its plugin's events clear the ladder — so its limit stops are
-      // counted apart, and only a run that lasted clears them.
+      // counted apart, and only a run that lasted clears them, however it ended.
+      if (lasted) this.#limitStops = 0
       if (limit) {
-        this.#limitStops = lasted ? 1 : this.#limitStops + 1
+        this.#limitStops += 1
         this.#crashes = Math.max(this.#crashes, this.#limitStops)
       }
       this.#logger.warn?.('plugin host exited', { code, signal, crashes: this.#crashes })
