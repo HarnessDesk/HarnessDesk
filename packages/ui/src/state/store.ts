@@ -12733,6 +12733,21 @@ export class AppStore {
     } catch {
       // A build with no extension kernel is a valid configuration.
     }
+    try {
+      this.#patch({ proposedApi: await this.transport.request('plugin/proposedApi/read', {}) ?? null })
+    } catch {
+      // An older host has no such switch; the row stays away.
+    }
+  }
+
+  /** Allow proposed APIs: the host starts or stops the plugins that name them before it answers. */
+  async setProposedApi(allowed: boolean): Promise<void> {
+    try {
+      this.#patch({ proposedApi: await this.transport.request('plugin/proposedApi/set', { allowed }) })
+      await this.loadPlugins()
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
   }
 
   async setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
