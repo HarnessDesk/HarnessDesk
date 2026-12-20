@@ -541,10 +541,14 @@ const powerShellWords = (script: string): PowerShellWord[] | null => {
  * A place given to a PowerShell read, by Windows' rules whatever system reads it: inside the project and named
  * whole, never the home folder, a share, the top of a drive, another drive's folder, a provider (`Env:`, `HKLM:`)
  * or anything `..` climbs to, and never a place that holds a credential.
+ *
+ * Named whole, because Windows reaches one file by more than one spelling: PowerShell expands `[…]` as it does `*`
+ * and `?`, so `'[.]env'` reads `.env`; Windows drops a name's trailing dots and spaces, so `.env.` does too; and a
+ * short name (`ENV~1`) is another file's second name. Each is refused, so the name checked is the file read.
  */
 const windowsPlace = (word: string, cwd: string | null | undefined, wildcards: boolean): boolean => {
-  if (!wildcards && /[*?]/.test(word)) return false
-  if (/^[~\\/]/.test(word)) return false
+  if (/[[\]~]/.test(word) || (!wildcards && WILDCARD.test(word))) return false
+  if (/^[\\/]/.test(word)) return false
   const drive = /^[A-Za-z]:[\\/]/.test(word)
   if (word.slice(drive ? 2 : 0).includes(':')) return false
   let inside = word
@@ -553,8 +557,10 @@ const windowsPlace = (word: string, cwd: string | null | undefined, wildcards: b
     inside = win32.relative(cwd, word)
     if (inside === '' || inside.startsWith('..') || win32.isAbsolute(inside)) return false
   }
-  const bare = inside.split(/[\\/]/).join('/')
-  return !bare.split('/').includes('..') && !SENSITIVE_PATH.test(bare) && !namesSecret(bare)
+  const parts = inside.split(/[\\/]/)
+  if (parts.some(part => part === '..' || (part !== '.' && /[. ]$/.test(part)))) return false
+  const bare = parts.join('/')
+  return !SENSITIVE_PATH.test(bare) && !namesSecret(bare)
 }
 
 const powerShellFits = (word: PowerShellWord, kind: PowerShellKind, cwd: string | null | undefined): boolean => {

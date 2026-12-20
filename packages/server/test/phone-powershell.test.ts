@@ -56,7 +56,18 @@ test('everything else PowerShell is handed stays for the closer look', () => {
     run('Get-ChildItem Env:'),
     run('Get-ChildItem HKLM:\\Software'),
     run('Get-Content .env'),
+    run('Get-Content .ENV'),
     run('Get-Content certs\\site.pem'),
+    // Other spellings Windows reads as a secret file: a bracket wildcard, trailing dots or spaces, a short name.
+    run(`"Get-Content '[.]env'"`),
+    run(`"Get-Content -Path 'certs\\site.[p]em'"`),
+    run(`"Get-Content -LiteralPath '[.]env'"`),
+    run(`"Get-ChildItem -Filter '[.]env*'"`),
+    run('Get-Content .env.'),
+    run(`"Get-Content '.env '"`),
+    run(`"Get-Content 'certs\\site.pem. .'"`),
+    run('"Get-Content \'ENV~1\'"'),
+    run(`"Get-Content 'docs\\SECRET~1.TXT'"`),
     run(`Get-Item ${HOME}\\other`),
     // A wildcard where a file is named, a parameter not listed, an abbreviated one, a value joined with a colon.
     run('Get-Content *.ts'),
