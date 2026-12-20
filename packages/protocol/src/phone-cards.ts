@@ -49,6 +49,12 @@ export const PHONE_TABLE_COLUMNS = 3
 /** At most this many blocks on one card, and this many rows, entries, items, buttons or points in one block. */
 export const PHONE_CARD_MAX_BLOCKS = 64
 export const PHONE_BLOCK_MAX_ROWS = 500
+/** A card's label and its plugin's name, as a phone is sent them, in characters: longer is cut. */
+export const PHONE_CARD_LABEL_CHARS = 80
+/** A card's title, as a phone is sent it, in characters: longer is cut. */
+export const PHONE_CARD_TITLE_CHARS = 120
+/** The cards one plugin may show on a phone: its phone panels past these, in their order, stay on the desk. */
+export const PHONE_CARDS_PER_PLUGIN = 16
 /** A card's name: what a note names to open it. Lower-case letters, digits and hyphens. */
 export const PHONE_CARD_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/
 

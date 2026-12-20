@@ -147,14 +147,17 @@ On the desk, and in the plugin API, `media` is two blocks, `image` and `video`, 
 
 | | Limit |
 | --- | --- |
-| A card, as JSON | 64 KB (`PHONE_CARD_MAX_BYTES`) |
+| A card, as JSON | 64 KB (`PHONE_CARD_MAX_BYTES`), weighed as the phone is sent it: buttons as names, with the card's label, name and title |
+| A card's label, and its plugin's name | 80 characters; longer is cut |
+| A card's title | 120 characters; longer is cut |
+| Cards from one plugin | 16; its phone panels past these, in their order, stay on the desk |
 | Blocks on a card | 64 |
 | Rows, entries, items, buttons or points in one block | 500 |
 | Table columns sent | 3 |
 | A card's name | 48 characters: lower-case letters, digits, hyphens |
 | A media piece | 512 KB before base64 |
 
-The plugin hears of any of these when it shows the panel, with the reason, and the desk checks them again before it serves the card, so a phone never receives a card past them.
+The plugin hears of most of these when it shows the panel, with the reason, and the desk checks them again before it serves the card, so a phone never receives a card past them. A card whose data passes but that weighs more than 64 KB as it is sent is left off the phone and stays on the desk.
 
 ## Versions
 
@@ -178,6 +181,8 @@ The phone says the newest set it draws as `blockSet` on `phone/cards/list` and `
 **An older phone, or a block it does not know.** The phone draws every block it knows and puts one line where the others would go: *Part of this card needs a newer app*, with **Open on your desk**. It guesses nothing and fetches nothing to fill the gap. A card whose blocks are all unknown is that line and that button. `omitted` greater than 0 means the same.
 
 **The plugin stops.** The `cards` topic names it; its cards leave the phone, a read is refused with `cardGone`, and a question waiting on one of them is withdrawn. Its finished jobs stay in the desk's history.
+
+**A card is taken away while its question waits.** The question goes with its own card: it is withdrawn when the card or its button leaves, though the plugin goes on showing other cards, and a card that comes back does not bring the old question with it. The answer is refused with `askGone`.
 
 **The plugin is uninstalled.** Nothing of it is left on any phone.
 

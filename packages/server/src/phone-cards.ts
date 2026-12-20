@@ -2,9 +2,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   actionLabel,
   PHONE_BLOCK_SET,
+  jsonBytes,
   PHONE_CARD_ASK_MS,
+  PHONE_CARD_LABEL_CHARS,
+  PHONE_CARD_MAX_BYTES,
   PHONE_CARD_MEDIA_PIECE_BYTES,
   PHONE_CARD_NAME,
+  PHONE_CARD_TITLE_CHARS,
+  PHONE_CARDS_PER_PLUGIN,
   PHONE_CARDS_TOPIC_MS,
   phoneCardForSet,
   phoneCardNameOf,
@@ -131,7 +136,7 @@ export class PhoneCards {
       const summary = this.#summary(one)
       const last = plugins.at(-1)
       if (last?.plugin === one.plugin) plugins[plugins.length - 1] = { ...last, cards: [...last.cards, summary] }
-      else plugins.push({ plugin: one.plugin, name: words(one.name), cards: [summary] })
+      else plugins.push({ plugin: one.plugin, name: scrubText(one.name, PHONE_CARD_LABEL_CHARS), cards: [summary] })
     }
     return { v: 1, blockSet, plugins }
   }
@@ -139,10 +144,13 @@ export class PhoneCards {
   async read(params: { readonly plugin: string; readonly card: string; readonly blockSet?: number }): Promise<PhoneCard> {
     const served = this.#served()
     await this.#settle(served)
-    const one = this.#find(served, params.plugin, params.card)
-    const blockSet = this.#blockSet(params.blockSet)
+    return this.#card(this.#find(served, params.plugin, params.card), this.#blockSet(params.blockSet))
+  }
+
+  /** A card as a phone is sent it. */
+  #card(one: Served, blockSet: number, summary = this.#summary(one)): PhoneCard {
     const { blocks, omitted } = phoneCardForSet(one.body, blockSet)
-    return { v: 1, ...this.#summary(one), plugin: one.plugin, name: words(one.name), blockSet, blocks: blocks.map(block => this.#block(one, block)), omitted }
+    return { v: 1, ...summary, plugin: one.plugin, name: scrubText(one.name, PHONE_CARD_LABEL_CHARS), blockSet, blocks: blocks.map(block => this.#block(one, block)), omitted }
   }
 
   async media(params: { readonly plugin: string; readonly card: string; readonly artifact: string; readonly offset?: number; readonly length?: number }): Promise<PhoneCardMedia> {
@@ -182,7 +190,7 @@ export class PhoneCards {
       ask: randomUUID(),
       sentence: step.sentence,
       plugin: one.plugin,
-      name: words(one.name),
+      name: scrubText(one.name, PHONE_CARD_LABEL_CHARS),
       undoable: step.undoable,
       expiresAt: this.#now() + PHONE_CARD_ASK_MS,
     }
@@ -201,9 +209,8 @@ export class PhoneCards {
     if (!held) throw refuse('askGone', 'That question is no longer waiting.')
     this.#asks.delete(params.ask)
     // The answer is to the button as it was shown: a card that changed under it, or a plugin that stopped, withdraws it.
-    const one = this.#served().find(served => served.plugin === held.view.plugin && served.card === held.card && served.owner === held.owner)
-    const still = one ? this.#buttons(one).find(button => button.name === held.button) : undefined
-    if (!one || !still || still.command !== held.command || still.argument !== held.argument) {
+    const one = this.#shown(held, this.#served())
+    if (!one) {
       await this.#answered(held, 'withdrawn', 'host', 'the card or its button was gone before the answer')
       throw refuse('askGone', 'That button is no longer on the card.')
     }
@@ -230,14 +237,27 @@ export class PhoneCards {
     return { action, sentence: words(declared ? actionLabel(declared.sentence) : `Run /${command}`), undoable: declared?.undoable === true }
   }
 
-  /** Withdraws the questions of plugins that are gone: the list is read again whenever a plugin changes. */
+  /** The card a question's button is still on, with the same command and argument behind it, or nothing. */
+  #shown(held: Ask, served: readonly Served[]): Served | undefined {
+    const one = served.find(each => each.plugin === held.view.plugin && each.card === held.card && each.owner === held.owner)
+    const still = one ? this.#buttons(one).find(button => button.name === held.button) : undefined
+    return one && still && still.command === held.command && still.argument === held.argument ? one : undefined
+  }
+
+  /**
+   * Withdraws each question whose button is no longer shown: its plugin stopped, its card was taken away, or the
+   * button left the card. The list is read again whenever a plugin or its panels change, so a card that comes back
+   * does not bring an old question with it.
+   */
   async #withdraw(served: readonly Served[]): Promise<void> {
     await this.#expire()
     const owners = new Set(served.map(one => one.owner))
     for (const held of [...this.#asks.values()]) {
-      if (owners.has(held.owner)) continue
+      if (this.#shown(held, served)) continue
       this.#asks.delete(held.view.ask)
-      await this.#answered(held, 'withdrawn', 'host', 'the plugin stopped').catch(() => {})
+      const reason = !owners.has(held.owner) ? 'the plugin stopped'
+        : served.some(each => each.owner === held.owner && each.card === held.card) ? 'the button left the card' : 'the card was taken away'
+      await this.#answered(held, 'withdrawn', 'host', reason).catch(() => {})
     }
   }
 
@@ -247,8 +267,9 @@ export class PhoneCards {
    * Every card the desk can serve now: from a plugin that is turned on and
    * running and holds `ui.phone`, a panel that lists the desk and the phone,
    * whose data is a card by the phone's reading with buttons that name the
-   * plugin's own commands. A plugin's second panel with a card name it already
-   * used is left out.
+   * plugin's own commands, and that weighs no more than a card may as it is
+   * sent. A plugin's second panel with a card name it already used is left
+   * out, and so are its phone panels past `PHONE_CARDS_PER_PLUGIN`.
    */
   #served(): readonly Served[] {
     const served: Served[] = []
@@ -262,6 +283,7 @@ export class PhoneCards {
         .sort((a, b) => a.order - b.order)
       const names = new Set<string>()
       for (const panel of panels) {
+        if (names.size >= PHONE_CARDS_PER_PLUGIN) break
         const card = typeof panel.card === 'string' ? panel.card : phoneCardNameOf(panel.label)
         if (!PHONE_CARD_NAME.test(card) || names.has(card)) continue
         const check = phoneCardOf(panel.data, { commands: new Set(commands.keys()) })
@@ -269,8 +291,16 @@ export class PhoneCards {
           this.#ports.log?.('a phone card was left out', { plugin: plugin.identity.id, card, reason: check.reason.slice(0, 200) })
           continue
         }
+        const one: Served = { plugin: plugin.identity.id, name: plugin.identity.name, owner, card, label: panel.label, body: check.body, commands, actions: plugin.actions }
+        // Weighed as it is sent, at its largest: buttons become names that say whether they ask, and the card's label,
+        // name and title ride along. The plugin's data passing its own weighing does not make the card pass this one.
+        const bytes = jsonBytes(this.#card(one, PHONE_BLOCK_SET, this.#summary(one, { revision: digest(''), at: Number.MAX_SAFE_INTEGER })))
+        if (bytes > PHONE_CARD_MAX_BYTES) {
+          this.#ports.log?.('a phone card was left out', { plugin: plugin.identity.id, card, reason: `${Math.ceil(bytes / 1024)} KB as sent` })
+          continue
+        }
         names.add(card)
-        served.push({ plugin: plugin.identity.id, name: plugin.identity.name, owner, card, label: panel.label, body: check.body, commands, actions: plugin.actions })
+        served.push(one)
       }
     }
     return served
@@ -332,9 +362,14 @@ export class PhoneCards {
     }
   }
 
-  #summary(one: Served): { readonly card: string; readonly label: string; readonly title: string | null; readonly revision: string; readonly changedAt: number } {
-    const seen = this.#seen.get(`${one.plugin}/${one.card}`)
-    return { card: one.card, label: words(one.label), title: one.body.title === null ? null : words(one.body.title), revision: seen?.revision ?? '', changedAt: seen?.at ?? this.#now() }
+  #summary(one: Served, seen = this.#seen.get(`${one.plugin}/${one.card}`)): { readonly card: string; readonly label: string; readonly title: string | null; readonly revision: string; readonly changedAt: number } {
+    return {
+      card: one.card,
+      label: scrubText(one.label, PHONE_CARD_LABEL_CHARS),
+      title: one.body.title === null ? null : scrubText(one.body.title, PHONE_CARD_TITLE_CHARS),
+      revision: seen?.revision ?? '',
+      changedAt: seen?.at ?? this.#now(),
+    }
   }
 
   /** Notes when each card changed, and forgets the cards that are gone. */

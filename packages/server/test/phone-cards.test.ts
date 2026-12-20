@@ -317,6 +317,58 @@ test('the list withdraws the questions of a plugin that stopped', async () => {
   assert.deepEqual(f.records.map(entry => [entry.answer, entry.by, entry.reason]), [['withdrawn', 'host', 'the plugin stopped']])
 })
 
+test('a question goes with its own card: taking that card away withdraws it, though the plugin shows another', async () => {
+  const withCards = (cards: readonly string[]) => plugin('acme-arena', owner => [
+    ...cards.map(label => panel(owner, label, { blocks: [{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }] })),
+    command(owner, 'stop-all', 'stop-trading'),
+  ], { name: 'Arena', actions: [STOP] })
+  const f = fake([withCards(['Arena today', 'Arena week'])])
+  const button = phoneButtonName('stop-all', '')
+  const pressed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  if (pressed.status !== 'ask') return assert.fail('asked')
+  // The card goes and comes back: the plugin still shows its other card the whole time.
+  f.plugins = [withCards(['Arena week'])]
+  await f.cards.list({})
+  f.plugins = [withCards(['Arena today', 'Arena week'])]
+  assert.equal(await codeOf(f.cards.answer({ ask: pressed.ask.ask, yes: true })), 'askGone')
+  assert.deepEqual(f.ran, [], 'a card that came back does not bring the old question with it')
+  assert.deepEqual(f.records.map(entry => [entry.answer, entry.by, entry.reason]), [['withdrawn', 'host', 'the card was taken away']])
+  // A button that leaves its card withdraws its question the same way, with the card still shown.
+  const again = await f.cards.press({ plugin: 'acme-arena', card: 'arena-week', button })
+  if (again.status !== 'ask') return assert.fail('asked again')
+  f.plugins = [plugin('acme-arena', owner => [
+    panel(owner, 'Arena today', { blocks: [{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }] }),
+    panel(owner, 'Arena week', { blocks: [{ type: 'markdown', text: 'Closed for the week.' }] }),
+    command(owner, 'stop-all', 'stop-trading'),
+  ], { name: 'Arena', actions: [STOP] })]
+  await f.cards.list({})
+  assert.deepEqual(f.records.at(-1) && [f.records.at(-1)!.answer, f.records.at(-1)!.reason], ['withdrawn', 'the button left the card'])
+})
+
+test('a card is weighed as it is sent: button names, labels and titles count, and long words are cut', async () => {
+  // Fifteen hundred short buttons: the plugin's data is under the limit, but each button sent as a name that says
+  // whether it asks is heavier than the command it stands for.
+  const buttons = Array.from({ length: 500 }, (_, index) => ({ label: `Button ${String(index).padStart(3, '0')}`, command: 'r' }))
+  const heavy = plugin('acme-heavy', owner => [
+    panel(owner, 'Heavy', { blocks: [0, 1, 2].map(() => ({ type: 'actions', actions: buttons })) }),
+    command(owner, 'r'),
+  ])
+  const long = plugin('acme-long', owner => [
+    panel(owner, 'L'.repeat(5000), { title: 'T'.repeat(5000), blocks: [{ type: 'markdown', text: 'Fine.' }] }, { card: 'long' }),
+  ], { name: 'N'.repeat(5000) })
+  const many = plugin('acme-many', owner => Array.from({ length: 20 }, (_, index) => panel(owner, `Card ${index}`, { blocks: [{ type: 'markdown', text: 'One.' }] }, { order: index })))
+  const f = fake([heavy, long, many])
+  const list = await f.cards.list({})
+  assert.deepEqual(list.plugins.map(one => one.plugin), ['acme-long', 'acme-many'], 'the heavy card is left out')
+  assert.equal(await codeOf(f.cards.read({ plugin: 'acme-heavy', card: 'heavy' })), 'cardGone')
+  const shown = list.plugins[0]!
+  assert.ok(shown.name.length <= 80 && shown.cards[0]!.label.length <= 80 && (shown.cards[0]!.title ?? '').length <= 120)
+  const card = await f.cards.read({ plugin: 'acme-long', card: 'long' })
+  assert.ok(card.name.length <= 80 && card.label.length <= 80 && (card.title ?? '').length <= 120)
+  assert.deepEqual(list.plugins[1]!.cards.map(one => one.card), Array.from({ length: 16 }, (_, index) => `card-${index}`), 'a plugin shows its first sixteen')
+  assert.ok(JSON.stringify(list).length < 64 * 1024)
+})
+
 test('media comes from the card\'s own artifacts, in bounded pieces, and only as the kind its block names', async () => {
   const f = fake()
   const facts = await f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123' })
