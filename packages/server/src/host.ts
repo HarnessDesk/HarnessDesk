@@ -319,6 +319,7 @@ import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './e
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
+import { PluginJobs } from './plugin-jobs.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -434,6 +435,10 @@ export interface ExtensionHost extends CapabilityRegistry {
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
   setPictureEngine?(engine: import('@harnessdesk/cordis-host').PictureEngine): void
   setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
+  /** The desk's record of plugin jobs and artifacts, to every plugin. */
+  setPluginWork?(work: import('@harnessdesk/cordis-host').PluginWork | null): void
+  /** Runs a job where its plugin runs. */
+  runJob?(request: import('@harnessdesk/cordis-host').JobRunRequest, signal: AbortSignal): Promise<unknown>
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
   reconsiderProposedApis?(): Promise<void>
@@ -1357,6 +1362,7 @@ export class Host {
    */
   readonly #topLevels = new Map<string, Promise<string | null>>()
   readonly #servers = new DevelopmentServers(() => this.#context)
+  readonly #jobs: PluginJobs
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -2940,6 +2946,15 @@ export class Host {
     })
     this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
+    this.#jobs = new PluginJobs(() => this.#context, {
+      directory: this.#state.directory,
+      extensions: () => this.#extensions,
+      admit: async (scope) => {
+        const admitted = await this.#shellWorkspace(scope)
+        return typeof admitted === 'string' ? admitted : admitted?.root
+      },
+    })
+    this.#extensions?.setPluginWork?.(this.#jobs.work)
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -3735,6 +3750,9 @@ export class Host {
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
     await this.#state.load()
+    if (this.#disposed) return
+    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
+    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
     if (this.#disposed) return
     // Chat folders removed from disk leave the record that every window reads and scans (#1752).
     await pruneChatFolders(this.#state).then(count => {
@@ -4650,6 +4668,7 @@ export class Host {
     // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
+    const jobsGone = this.#jobs.dispose()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -4756,6 +4775,7 @@ export class Host {
     for (const list of this.#runtimeSubscriptions.values()) for (const off of list) off()
     this.#runtimeSubscriptions.clear()
     await serversGone
+    await jobsGone.catch((error: unknown) => this.#logger.warn('the plugin jobs record was not closed', { error: String(error) }))
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -7992,6 +8012,7 @@ export class Host {
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       servers: this.#servers,
+      jobs: this.#jobs,
       allowServersOutsideSandbox: async (runtime, id, command, signal) => {
         const record = this.registry.get(runtime, id)
         if (!record?.live || this.#disposed || signal.aborted) return false
@@ -15747,7 +15768,8 @@ export class Host {
     }
     // A native task snapshot replaces only the native part of the list.
     if (record && event.type === 'session/tasks') {
-      record.tasks = this.#servers.merge({ runtime: record.runtime, sessionId: event.sessionId }, event.tasks)
+      const owner = { runtime: record.runtime, sessionId: event.sessionId }
+      record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, event.tasks))
       outgoing = { ...event, tasks: record.tasks }
     }
     // What the host just folded in is what a read tomorrow will be missing.

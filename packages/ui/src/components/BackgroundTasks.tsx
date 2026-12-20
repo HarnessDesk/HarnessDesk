@@ -1,12 +1,12 @@
 import { ToolBodyControls, ToolProse } from '../design'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { isFinishedTask, type BackgroundTask } from '@harnessdesk/protocol'
 
 import { namedServerUrl } from '../lib/conversation-servers'
 import { sanitizeText } from '../lib/sanitize'
 import { ActionError, Button, Chip, CodeBlock, EmptyState, SectionBody, Spinner, Text, ToolSection } from '../design'
-import { attentionTitle, splitTasks, taskElapsed, taskKindWord, tasksCount, taskStateWord, taskTooltip } from '../lib/tasks'
+import { attentionTitle, jobPercent, jobReason, jobSub, splitTasks, taskElapsed, taskKindWord, tasksCount, taskStateWord, taskTooltip } from '../lib/tasks'
 import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { ServerAddress } from './ConversationServers'
 import { AlertIcon, BackgroundIcon, CheckIcon, StopIcon } from './Icons'
@@ -36,7 +36,22 @@ import { PanelBody, PanelFrame, PanelRow } from './Panel'
 
 const EMPTY: readonly BackgroundTask[] = []
 
-export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
+/** The column a list of task cards stands in; the Jobs card on Activity uses the same one. */
+export const TaskStack = ({ children }: { readonly children: ReactNode }) => <div className="flex flex-col gap-3">{children}</div>
+
+/** One task's card: its row, then what it printed. */
+export const TaskFrame = ({ slot, state, children }: { readonly slot: string; readonly state: string; readonly children: ReactNode }) => (
+  <article data-slot={slot} data-state={state} className="flex flex-col gap-1">{children}</article>
+)
+
+/** A line about a log rather than in it, such as that only its end is shown. */
+export const TaskLogNote = ({ children }: { readonly children: ReactNode }) => <Text role="meta" className="mt-2 block">{children}</Text>
+
+/**
+ * `jobs={false}` leaves plugin jobs out, for a view that lists them already:
+ * Activity has the desk's Jobs card above the conversations' tasks.
+ */
+export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: boolean; jobs?: boolean }) => {
   const store = useStore()
   const key = useSessionKey()
   const session = useActiveSession()
@@ -46,7 +61,8 @@ export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
   // what *this* conversation runs, and the two can differ while a new session
   // is being drafted for another agent.
   const runtime = snapshot.runtimes.find((entry) => entry.id === session?.runtime) ?? active
-  const registeredTasks = key ? (snapshot.tasks.get(key) ?? EMPTY) : EMPTY
+  const heldTasks = key ? (snapshot.tasks.get(key) ?? EMPTY) : EMPTY
+  const registeredTasks = useMemo(() => jobs ? heldTasks : heldTasks.filter((task) => !task.job), [heldTasks, jobs])
   const tasks = useMemo(() => {
     if (!session || !registeredTasks.some(task => task.kind === 'command' && task.output === undefined)) return registeredTasks
     const byItem = new Map<string, string>()
@@ -77,10 +93,12 @@ export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
 
   // Opening the panel is the moment the held list is most likely to be out
   // of date: a job running since before this window opened has had no reason
-  // to be announced, because nothing about it has changed.
+  // to be announced, because nothing about it has changed. An agent that keeps
+  // no list of its own is read too: the desk keeps its plugin jobs, and a
+  // restarted desk has no other way to put them back here.
   useEffect(() => {
     let held = true
-    if (!key || !runtime.capabilities.backgroundTasks) {
+    if (!key) {
       setRead({ key, state: 'unsupported' })
       return
     }
@@ -89,7 +107,7 @@ export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
       if (held) setRead({ key, state: result ?? 'failed' })
     }, () => { if (held) setRead({ key, state: 'failed' }) })
     return () => { held = false }
-  }, [key, store, runtime.capabilities.backgroundTasks, readAgain])
+  }, [key, store, readAgain])
 
   // Only tick while something is actually running — the reason an idle app
   // has no timer at all.
@@ -135,7 +153,7 @@ export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
             />
       )
     ) : (
-          <div className="flex flex-col gap-3">
+          <TaskStack>
             {running.map((task) => (
               <TaskCard
                 key={task.id}
@@ -148,7 +166,7 @@ export const BackgroundTasksView = ({ card = false }: { card?: boolean }) => {
             {finished.map((task) => (
               <TaskCard key={task.id} task={task} now={now} card={card} />
             ))}
-          </div>
+          </TaskStack>
     )}
   </>
   const readState = !key || !runtime.capabilities.backgroundTasks ? 'unsupported' : read.key === key ? read.state : 'reading'
@@ -204,10 +222,13 @@ const TaskCard = ({
   const key = useSessionKey()
   const url = namedServerUrl(task)
   if (task.server) task = { ...task, label: sanitizeText(task.server.name), command: sanitizeText(task.command ?? ''), output: sanitizeText(task.output ?? '') }
+  // A plugin's job: every word in it is the plugin's, and is read as such.
+  if (task.job) task = { ...task, label: sanitizeText(task.label), ...(task.output !== undefined ? { output: sanitizeText(task.output) } : {}) }
   const elapsed = taskElapsed(task, now)
   const done = isFinishedTask(task)
-  const meta = [taskKindWord(task), taskStateWord(task), elapsed].filter(Boolean).join(' · ')
-  const hasBlock = Boolean(task.command) || task.output !== undefined || !done
+  const meta = [taskKindWord(task), taskStateWord(task), task.job && !done ? jobPercent(task.job.progress) : '', elapsed].filter(Boolean).join(' · ')
+  // A finished job with nothing logged has nothing to fetch: no plate at all.
+  const hasBlock = Boolean(task.command) || task.output !== undefined || (!done && !task.job) || (!done && task.job?.state === 'running')
 
   const plate = hasBlock ? (
     <CodeBlock
@@ -222,26 +243,25 @@ const TaskCard = ({
            last, which left a person unable to tell a race from a loss. */
         <Text role="meta">
           {!done
-            ? 'No output received from the task yet.'
+            ? task.job ? 'Nothing logged yet.' : 'No output received from the task yet.'
             : task.outputMissing
               ? 'Its output was never found.'
               : 'Fetching what it printed…'}
         </Text>
       )}
-      {task.outputTruncated && (
-        <Text role="meta" className="mt-2 block">Showing the end of a longer log.</Text>
-      )}
+      {task.outputTruncated && <TaskLogNote>Showing the end of a longer log.</TaskLogNote>}
     </CodeBlock>
   ) : null
 
   return (
-    <article data-slot="task-card" data-state={task.state} className="flex flex-col gap-1">
+    <TaskFrame slot="task-card" state={task.state}>
       <PanelRow
         mark={<StateMark task={task} />}
         wrapTitle
         title={<Text role="row" title={task.server ? task.command : task.label} {...(done ? { ink: 'secondary' as const } : {})}>{task.label}</Text>}
         chip={task.server ? <Text role="meta" numeric>{meta}</Text> : undefined}
-        sub={url && key ? <ServerAddress owner={key} url={url} /> : undefined}
+        sub={url && key ? <ServerAddress owner={key} url={url} /> : task.job ? jobSub(task.job, done) : undefined}
+        {...(task.job ? { ask: jobReason(task.job, done, task.summary), askLines: 'all' as const } : {})}
         meta={task.server ? undefined : meta}
         tooltip={task.server ? task.command : taskTooltip(task)}
         trail={
@@ -259,6 +279,6 @@ const TaskCard = ({
         }
       />
       {plate && (card ? <SectionBody spacing="inline">{plate}</SectionBody> : plate)}
-    </article>
+    </TaskFrame>
   )
 }

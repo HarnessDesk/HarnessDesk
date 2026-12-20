@@ -209,6 +209,8 @@ export interface HostContext {
   readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
   readonly servers: import('../servers.js').DevelopmentServers
+  /** Plugin jobs and the artifacts they made: the desk's record, the Jobs list, a panel's starts and reads. */
+  readonly jobs: import('../plugin-jobs.js').PluginJobs
   allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<boolean>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees

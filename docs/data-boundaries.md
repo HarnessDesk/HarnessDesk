@@ -36,6 +36,30 @@ checkout can read the log. Tool results enter the conversation like other
 command output. Clearing finished tasks, replacing an exited server, archiving
 or deleting its conversation, or quitting the host releases that buffer.
 
+## Plugin jobs and artifacts
+
+A plugin's job is recorded in the `jobs` folder of the desk's state folder:
+its plugin, kind, title, the input it was started with (up to 64 KB), its
+state, progress, times, the conversation and project it ran for, its result
+(up to 64 KB) and the references of what it made. Its log is a file beside
+the record, cut at 4 MB, and the job has its own working folder there,
+removed when it ends. The newest 200 finished jobs are kept; a conversation's
+Clear forgets the finished jobs it started. Files a job keeps go to
+`artifacts/` in the same state folder, never into the checkout, stored once
+by their SHA-256 with a record of name, kind, size, plugin, job, project,
+commit and build. Each plugin's artifacts are kept by kind until the newest
+ten, or for the number of days the plugin chose; the bytes go with the last
+record that names them. A record that is there but cannot be read is copied
+aside beside it, and nothing in that project's folder is removed until that
+copy is gone. An agent is told an artifact's reference and facts,
+never its bytes. The desk reads bytes to its own window over the same
+token-gated loopback connection as everything else, for the plugin that made
+them. `jobs/start` and `artifacts/read` act as the person who holds that
+connection's token, for any installed plugin that is turned on, naming it as
+the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
+the network only through the plugin's granted `ctx.http`, as any plugin call
+does.
+
 ## Insight observations
 
 Insight reads agent-owned transcript corpora and foreign database snapshots;

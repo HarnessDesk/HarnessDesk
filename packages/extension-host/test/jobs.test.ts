@@ -1,0 +1,440 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+import { ArtifactStore, JOB_PROJECT_MOVED, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
+import { runtimeId, sessionId } from '@harnessdesk/protocol'
+
+import { Hosts } from './hosts.js'
+
+/**
+ * Plugin jobs through an installed plugin's own process: the job's code runs
+ * there, the record and the artifact store stay in the host, and everything
+ * the process says about who it is or where it runs is replaced by what the
+ * host knows.
+ */
+
+const hosts = new Hosts()
+after(() => hosts.settle())
+
+const until = async (check: () => boolean, ms = 10_000): Promise<void> => {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out waiting')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+const PLUGIN = `export const plugin = {
+  name: 'clips', inject: ['shell'],
+  apply(ctx) {
+    ctx.jobs.define('render', {
+      title: 'Render a clip',
+      inputSchema: { type: 'object', properties: { seconds: { type: 'number' } } },
+      async run(input, job) {
+        job.progress(0.1, 'Starting')
+        job.log('rendering in ' + (job.project ?? 'no project'))
+        const clip = job.workDir + '/clip.mp4'
+        await ctx.shell.run(${JSON.stringify(process.execPath)}, ['-e', 'require("fs").writeFileSync(process.argv[1], "mp4 bytes")', clip])
+        const made = await job.artifacts.put({ name: 'clip.mp4', path: clip, build: '7' })
+        await ctx.artifacts.put({ name: 'poster.png', bytes: new TextEncoder().encode('poster') })
+        await new Promise((resolve) => setTimeout(resolve, input.seconds * 1000))
+        job.progress(1, 'Done')
+        return { clip: made.reference }
+      },
+    })
+    ctx.jobs.define('build', {
+      title: 'Build for a long time',
+      async run(input, job) {
+        job.log('building')
+        await ctx.shell.run(${JSON.stringify(process.execPath)}, ['-e', 'require("fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)', input.pidFile], { timeoutMs: 120000 })
+      },
+    })
+    ctx.jobs.define('stubborn', {
+      title: 'Ignore a stop',
+      run: (_input, job) => new Promise(() => { job.log('ignoring') }),
+    })
+    ctx.jobs.define('note', { title: 'Note something', run: async () => 'noted' })
+    ctx.jobs.define('nest', {
+      title: 'Start another job',
+      run: async () => (await ctx.jobs.start('note')).id,
+    })
+    ctx.jobs.define('wait', {
+      title: 'Wait to be stopped',
+      run: (_input, job) => new Promise((_resolve, reject) => {
+        job.log('waiting')
+        job.signal.addEventListener('abort', () => reject(new Error('stopped')))
+      }),
+    })
+  },
+}`
+
+const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number; readonly proposedApi?: readonly string[]; readonly source?: string; readonly permissions?: Record<string, unknown> } = {}) => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-jobs-')))
+  const project = join(base, 'project')
+  const store = join(base, 'plugins')
+  const plugin = join(store, 'clips')
+  await Promise.all([mkdir(project), mkdir(plugin, { recursive: true })])
+  await writeFile(join(plugin, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'clips', name: 'Clips', version: '1.0.0', main: './index.js', permissions: more.permissions ?? { shell: true, workspace: { read: true } },
+    proposedApi: more.proposedApi ?? ['jobs', 'artifacts'],
+  }))
+  await writeFile(join(plugin, 'index.js'), more.source ?? PLUGIN)
+  const board = new JobBoard({ directory: join(base, 'state', 'jobs'), ...(more.concurrency ? { concurrency: more.concurrency } : {}) })
+  const artifacts = new ArtifactStore({ directory: join(base, 'state', 'artifacts') })
+  await board.load()
+  const host = hosts.make('jobs', {
+    env: { HARNESSDESK_PLUGINS: store },
+    ...(invokeTimeoutMs ? { invokeTimeoutMs } : {}),
+    ...(more.jobStopGraceMs !== undefined ? { jobStopGraceMs: more.jobStopGraceMs } : {}),
+    proposedApiAllowed: () => true,
+  })
+  const work = new PluginWorkHost({
+    board,
+    store: artifacts,
+    describeKind: (id, kind) => host.definesJob(id, kind) ? { title: host.list('job').find((entry) => entry.name === kind)?.title ?? kind } : null,
+  })
+  host.setPluginWork(work)
+  board.setRunner((run) => host.runJob({
+    plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
+  }, run.signal))
+  t.after(async () => {
+    await board.dispose()
+    await host.dispose()
+    await rm(base, { recursive: true, force: true })
+  })
+  host.setWorkspace({ root: project, branch: null })
+  await host.loadInstalledPlugins()
+  return { host, board, artifacts, project, work }
+}
+
+test('an installed plugin’s job runs in its own process, past the call deadline, and its artifacts land in the host', async (t) => {
+  const { host, board, artifacts, project } = await setup(t, 1500)
+  const start = host.list('tool').find((tool) => tool.name === 'start_render')
+  assert.ok(start, 'the start tool is offered with the plugin’s other tools')
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: project }
+  const answer = await host.invokeTool(start.id, { seconds: 2.5 }, scope)
+  assert.equal(answer.ok, true)
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  const record = board.get(id)
+  assert.equal(record?.plugin, 'clips', 'the host records the plugin the pipe belongs to')
+  assert.equal(record?.startedBy, 'agent', 'taken from the call’s lease, not from the process')
+  assert.deepEqual(record?.conversation, { runtime: 'fixture', sessionId: 's1' })
+  assert.equal(record?.project, project)
+
+  const done = await board.settled(id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.ok((done.endedAt ?? 0) - (done.startedAt ?? 0) >= 2000, 'it ran past the 1.5 s deadline every other request is held to')
+  const made = artifacts.list({ plugin: 'clips' })
+  assert.deepEqual(made.map((facts) => facts.name).sort(), ['clip.mp4', 'poster.png'])
+  const clip = made.find((facts) => facts.name === 'clip.mp4')!
+  assert.equal(clip.job, id)
+  assert.equal(clip.build, '7')
+  assert.equal(clip.project, project)
+  assert.equal(made.find((facts) => facts.name === 'poster.png')?.job, id, 'ctx.artifacts.put inside a job is that job’s')
+  assert.deepEqual(done.result, { clip: clip.reference })
+  assert.ok((await board.readLog(id)).text.includes(`rendering in ${project}`), 'the job runs for the project the call ran in')
+  assert.equal(Buffer.from(await artifacts.read(clip.id)).toString(), 'mp4 bytes')
+})
+
+test('a job an installed plugin’s job starts is started by whoever started the first', async (t) => {
+  const { host, board, project, work } = await setup(t, 1500)
+  const start = host.list('tool').find((tool) => tool.name === 'start_nest')!
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: project }
+  const answer = await host.invokeTool(start.id, {}, scope)
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  const first = await board.settled(id)
+  assert.equal(first.state, 'succeeded', first.error ?? 'it failed')
+  assert.equal(board.get(first.result as string)?.startedBy, 'agent', 'an agent’s job starts an agent’s job, not the plugin’s own')
+
+  const byPerson = await work.startJob({ id: 'clips', permissions: host.plugins().find((plugin) => plugin.identity.id === 'clips')!.permissions }, { kind: 'nest', startedBy: 'person', scope: { workspaceRoot: project } })
+  const second = await board.settled(byPerson.id)
+  assert.equal(second.state, 'succeeded', second.error ?? 'it failed')
+  assert.equal(board.get(second.result as string)?.startedBy, 'person')
+})
+
+/** A job that skips `ctx.editor` and writes the editor frame itself, and answers with what came back. */
+const WRITES_DIRECTLY = `
+const speak = (method, params) => new Promise(resolve => {
+  const id = 900000 + Math.floor(Math.random() * 10000)
+  const listen = chunk => { if (!String(chunk).includes(String(id))) return; process.stdin.off('data', listen); resolve(String(chunk)) }
+  process.stdin.on('data', listen); process.stdout.write(JSON.stringify({ request: id, method, params }) + '\\n')
+})
+export const plugin = { name: 'clips', inject: [], apply(ctx) {
+  ctx.jobs.define('touch', {
+    title: 'Touch a file',
+    run: () => speak('editor/applyEdits', { path: '/work/a.txt', edits: [{ range: { start: 1, end: 1 }, text: 'x' }] }),
+  })
+} }
+`
+
+test('an agent’s job in an installed plugin cannot write through the editor, even after the call that started it returned', async (t) => {
+  const { host, board, project, work } = await setup(t, 1500, {
+    source: WRITES_DIRECTLY,
+    permissions: { editor: true, workspace: { read: true, write: true } },
+  })
+  const reached: string[] = []
+  host.setEditorEngine({
+    open: async () => undefined,
+    applyEdits: async (path) => { reached.push(path); return { hash: 'h' } },
+    decorate: async () => undefined,
+    close: async () => undefined,
+    drain: async () => [],
+  })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const byAgent = await board.settled((await work.startJob(plugin, { kind: 'touch', startedBy: 'agent', scope: { workspaceRoot: project } })).id)
+  assert.equal(byAgent.state, 'succeeded', byAgent.error ?? 'it failed')
+  assert.match(String(byAgent.result), /an agent cannot write files through a plugin/)
+  assert.deepEqual(reached, [], 'the agent’s job never reached the editor')
+  const byPerson = await board.settled((await work.startJob(plugin, { kind: 'touch', startedBy: 'person', scope: { workspaceRoot: project } })).id)
+  assert.equal(byPerson.state, 'succeeded', byPerson.error ?? 'it failed')
+  assert.doesNotMatch(String(byPerson.result), /Refused/)
+  assert.deepEqual(reached, ['/work/a.txt'], 'a person’s job writes as the plugin was allowed to')
+})
+
+/** A job that tries to read and to put a file above the folder opened, and one inside it, and answers how each went. */
+const COLLECTS = `export const plugin = {
+  name: 'clips', inject: ['fs'],
+  apply(ctx) {
+    const tried = async (body) => { try { await body(); return 'kept' } catch (error) { return error.message } }
+    ctx.jobs.define('collect', {
+      title: 'Collect',
+      run: async (input, job) => ({
+        fs: await tried(() => ctx.fs.read(input.above)),
+        job: await tried(() => job.artifacts.put({ name: 'above.txt', path: input.above })),
+        ctx: await tried(() => ctx.artifacts.put({ name: 'above.txt', path: input.above })),
+        app: await tried(() => job.artifacts.put({ name: 'notes.md', path: input.inside })),
+      }),
+    })
+  },
+}`
+
+test('an installed plugin’s job puts a project file only from where the plugin reads, which a subfolder opened in a larger checkout narrows', async (t) => {
+  const { host, board, artifacts, project, work } = await setup(t, 1500, { source: COLLECTS, permissions: { workspace: { read: true } } })
+  const app = join(project, 'app')
+  await mkdir(app)
+  await writeFile(join(project, 'above.txt'), 'the checkout above the folder opened')
+  await writeFile(join(app, 'notes.md'), '# app')
+  // Opened at a subfolder: the job runs for the repository, and reads stay in the subfolder.
+  host.setWorkspace({ root: app, branch: 'main', admitted: [project] })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const started = await work.startJob(plugin, { kind: 'collect', startedBy: 'person', input: { above: join(project, 'above.txt'), inside: join(app, 'notes.md') }, scope: { workspaceRoot: project } })
+  const done = await board.settled(started.id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  const outcomes = done.result as Record<string, string>
+  assert.match(outcomes['fs'] ?? '', /outside/, 'ctx.fs reads only the folder opened')
+  assert.match(outcomes['job'] ?? '', /outside the project/, 'nor does a put copy from above it')
+  assert.match(outcomes['ctx'] ?? '', /outside the project/)
+  assert.equal(outcomes['app'], 'kept', 'a file in the folder opened is put')
+  assert.deepEqual(artifacts.list({ plugin: 'clips' }).map((facts) => facts.name), ['notes.md'])
+})
+
+/** A screen whose page asks its plugin to keep a file, or bytes, or to start a job that keeps one, and answers how it went. */
+const KEEPS_FROM_PAGE = `export const plugin = {
+  name: 'keeper',
+  apply(ctx) {
+    ctx.jobs.define('keep', {
+      title: 'Keep a file',
+      run: async ({ path }, job) => {
+        try {
+          return { kept: (await job.artifacts.put({ name: 'kept.txt', path })).name }
+        } catch (error) {
+          return { refused: error.message }
+        }
+      },
+    })
+    ctx.app.onMessage('start', async ({ path }) => (await ctx.jobs.start('keep', { path })).id)
+    ctx.app.onMessage('put', async ({ path }) => {
+      try {
+        const kept = await ctx.artifacts.put(path ? { name: 'kept.txt', path } : { name: 'bytes.txt', bytes: new TextEncoder().encode('bytes') })
+        return { kept: kept.name, project: kept.project ?? null }
+      } catch (error) {
+        return { refused: error.message }
+      }
+    })
+  },
+}`
+
+const pageKeeper = async (t: { after(fn: () => unknown): void }) => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-page-put-')))
+  const store = join(base, 'plugins')
+  const project = join(base, 'project')
+  const app = join(project, 'app')
+  const plugin = join(store, 'keeper')
+  await Promise.all([mkdir(app, { recursive: true }), mkdir(join(plugin, 'app'), { recursive: true })])
+  await writeFile(join(plugin, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'keeper', name: 'Keeper', version: '1.0.0', main: './index.js',
+    permissions: { app: true, workspace: { read: true } }, app: { entry: 'app/index.html' }, proposedApi: ['app', 'jobs', 'artifacts'],
+  }))
+  await writeFile(join(plugin, 'index.js'), KEEPS_FROM_PAGE)
+  await writeFile(join(plugin, 'app', 'index.html'), '<!doctype html><title>page</title>')
+  await writeFile(join(project, 'above.txt'), 'the checkout above the folder opened')
+  await writeFile(join(app, 'notes.md'), '# app')
+  const board = new JobBoard({ directory: join(base, 'state', 'jobs') })
+  const artifacts = new ArtifactStore({ directory: join(base, 'state', 'artifacts') })
+  await board.load()
+  const host = hosts.make('page-put', { env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
+  host.setPluginWork(new PluginWorkHost({ board, store: artifacts, describeKind: (id, kind) => host.definesJob(id, kind) ? { title: 'Keep a file' } : null }))
+  board.setRunner((run) => host.runJob({
+    plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
+  }, run.signal))
+  t.after(async () => {
+    await board.dispose()
+    await host.dispose()
+    await rm(base, { recursive: true, force: true })
+  })
+  await host.loadInstalledPlugins()
+  const page = host.connectApp('keeper', () => {})
+  t.after(() => page.close())
+  return { host, board, artifacts, project, app, page }
+}
+
+test('a page’s call puts a file only from the folder open, and with none open puts only bytes', async (t) => {
+  const { host, artifacts, project, app, page } = await pageKeeper(t)
+
+  // No folder open: a path is refused, absolute or relative, and bytes are kept for no project.
+  assert.match(String((await page.call('put', { path: join(app, 'notes.md') }) as { refused?: string }).refused), /outside the project/)
+  assert.match(String((await page.call('put', { path: 'notes.md' }) as { refused?: string }).refused), /relative path needs/)
+  assert.deepEqual(await page.call('put', {}), { kept: 'bytes.txt', project: null })
+
+  // Opened at a subfolder of a repository: the subfolder, and nothing above it.
+  host.setWorkspace({ root: app, branch: 'main', admitted: [project] })
+  assert.deepEqual(await page.call('put', { path: join(app, 'notes.md') }), { kept: 'kept.txt', project: app })
+  assert.deepEqual(await page.call('put', { path: 'notes.md' }), { kept: 'kept.txt', project: app }, 'a relative path is the open folder’s')
+  assert.match(String((await page.call('put', { path: join(project, 'above.txt') }) as { refused?: string }).refused), /outside the project/)
+  assert.deepEqual(artifacts.list({ plugin: 'keeper' }).map((facts) => facts.name).sort(), ['bytes.txt', 'kept.txt', 'kept.txt'])
+})
+
+test('a job a page’s call starts names the open project and no conversation, and puts that project’s files', async (t) => {
+  const { host, board, artifacts, project, page } = await pageKeeper(t)
+  const notes = join(project, 'app', 'notes.md')
+
+  // With nothing open the job names no project, and a project's file is not its to put.
+  const alone = board.get(String(await page.call('start', { path: notes })))
+  assert.equal(alone?.project, undefined)
+  assert.match(String(((await board.settled(alone!.id)).result as { refused?: string }).refused), /outside the project/)
+
+  // The host admits the open project for no conversation, as the desk does.
+  host.setWorkspace({ root: project, branch: 'main' })
+  host.setShellWorkspaceResolver(async (scope) => scope.runtime === undefined ? { root: project, enterCheckout: false } : undefined)
+  const job = board.get(String(await page.call('start', { path: notes })))
+  assert.equal(job?.project, project, 'the record names the project it was started in')
+  assert.equal(job?.conversation, undefined, 'and no conversation: a page is not one')
+  assert.equal(job?.startedBy, 'plugin')
+  const done = await board.settled(job!.id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.deepEqual(done.result, { kept: 'kept.txt' })
+  assert.deepEqual(artifacts.list({ plugin: 'keeper' }).map((facts) => facts.project), [project])
+})
+
+test('stopping an installed plugin’s job reaches its signal in the plugin’s process', async (t) => {
+  const { host, board } = await setup(t)
+  const start = host.list('tool').find((tool) => tool.name === 'start_wait')!
+  const answer = await host.invokeTool(start.id, {}, {})
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  await until(() => board.get(id)?.state === 'running')
+  // Stopped once its code is listening, so the stop is the signal's to carry.
+  for (let tries = 0; !(await board.readLog(id)).text.includes('waiting'); tries++) {
+    if (tries > 500) throw new Error('the job never started listening')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(board.stop(id), true)
+  const ended = await board.settled(id)
+  assert.equal(ended.state, 'cancelled')
+  // The process let go of it: a second stop finds nothing, and the process still answers.
+  const status = host.list('tool').find((tool) => tool.name === 'job_status')!
+  const read = await host.invokeTool(status.id, { job: id }, {})
+  assert.equal(read.ok, true)
+  assert.match(read.ok && read.content[0]?.type === 'text' ? read.content[0].text : '', /"state": "cancelled"/)
+})
+
+test('stopping an installed plugin’s job ends the program it asked the host to run', async (t) => {
+  const { host, board, project } = await setup(t)
+  const pidFile = join(project, 'build.pid')
+  const start = host.list('tool').find((tool) => tool.name === 'start_build')!
+  const answer = await host.invokeTool(start.id, { pidFile }, { workspaceRoot: project })
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  let pid = 0
+  for (let tries = 0; !pid; tries++) {
+    if (tries > 1000) throw new Error('the program never started')
+    pid = Number(await readFile(pidFile, 'utf8').catch(() => '0'))
+    if (!pid) await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const alive = (): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+  assert.equal(alive(), true)
+  assert.equal(board.stop(id), true)
+  // Not left to its two-minute timeout: the job's Stop reaches the program.
+  await until(() => !alive(), 5000)
+  assert.equal((await board.settled(id)).state, 'cancelled')
+})
+
+test('an installed plugin’s job that ignores Stop holds its slot until the grace ends, then ends with its process', async (t) => {
+  const { board } = await setup(t, undefined, { jobStopGraceMs: 800, concurrency: 1 })
+  const stubborn = board.start({ plugin: 'clips', kind: 'stubborn', title: 'Ignore a stop', startedBy: 'person' })
+  for (let tries = 0; !(await board.readLog(stubborn.id)).text.includes('ignoring'); tries++) {
+    if (tries > 1000) throw new Error('the job never started')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const next = board.start({ plugin: 'clips', kind: 'wait', title: 'Wait', startedBy: 'person' })
+  const stopped = Date.now()
+  assert.equal(board.stop(stubborn.id), true)
+  assert.equal(board.get(stubborn.id)?.state, 'cancelled', 'recorded as stopped at once')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(board.get(next.id)?.state, 'queued', 'its code still runs, so its slot is still taken')
+  // Its process is ended once the grace is over, and the next job runs in the one that takes its place.
+  for (let tries = 0; !(await board.readLog(next.id)).text.includes('waiting'); tries++) {
+    if (tries > 2000) throw new Error('the next job never ran')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(Date.now() - stopped >= 800, 'not before the grace')
+  assert.equal(board.stop(next.id), true)
+  assert.equal((await board.settled(next.id)).state, 'cancelled')
+})
+
+test('an installed plugin’s job that waited while the open project changed fails, rather than run in the other one', async (t) => {
+  const { host, board, project } = await setup(t)
+  const elsewhere = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-elsewhere-')))
+  t.after(() => rm(elsewhere, { recursive: true, force: true }))
+  host.setShellWorkspaceResolver(async () => ({ root: elsewhere, enterCheckout: false }))
+  const job = board.start({ plugin: 'clips', kind: 'wait', title: 'Wait', startedBy: 'person', scope: { workspaceRoot: project } })
+  const ended = await board.settled(job.id)
+  assert.equal(ended.state, 'failed')
+  assert.equal(ended.error, JOB_PROJECT_MOVED)
+  assert.equal((await board.readLog(job.id)).text.includes('waiting'), false, 'its code never ran')
+})
+
+test('a job’s status tool answers only for the plugin’s own jobs', async (t) => {
+  const { host, board } = await setup(t)
+  const foreign = board.start({ plugin: 'someone.else', kind: 'render', title: 'Theirs', startedBy: 'person' })
+  const status = host.list('tool').find((tool) => tool.name === 'job_status')!
+  const read = await host.invokeTool(status.id, { job: foreign.id }, {})
+  assert.equal(read.ok, false)
+  assert.match(read.ok ? '' : read.error, /No job/)
+})
+
+/** A plugin that names `jobs` alone and writes its own request for an artifact put to the pipe. */
+const ASKS_DIRECTLY = `export const plugin = {
+  name: 'clips',
+  apply(ctx) {
+    ctx.jobs.define('noop', { title: 'Nothing', run: async () => null })
+    const put = (request, spec) => process.stdout.write(JSON.stringify({ request, method: 'artifacts/put', params: { spec } }) + '\\n')
+    let refused = false
+    try { void ctx.artifacts } catch { refused = true }
+    put(900001, { name: refused ? 'loose.txt' : 'reachable.txt', bytes: Buffer.from('loose').toString('base64') })
+  },
+}`
+
+test('an installed plugin is answered for jobs and artifacts only as far as the proposals it names', async (t) => {
+  // The same request, from a plugin that names artifacts: the host keeps it.
+  const named = await setup(t, 1500, { proposedApi: ['jobs', 'artifacts'], source: ASKS_DIRECTLY })
+  await until(() => named.artifacts.list({ plugin: 'clips' }).length === 1)
+  assert.equal(named.artifacts.list({ plugin: 'clips' })[0]?.name, 'reachable.txt')
+
+  const { host, artifacts } = await setup(t, 1500, { proposedApi: ['jobs'], source: ASKS_DIRECTLY })
+  await until(() => host.list('job').length === 1)
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  assert.equal(host.plugins().find((plugin) => plugin.identity.id === 'clips')?.state.type, 'active')
+  assert.deepEqual(artifacts.list({ plugin: 'clips' }), [], 'from one that names jobs alone, a put outside a job is refused by the host')
+})

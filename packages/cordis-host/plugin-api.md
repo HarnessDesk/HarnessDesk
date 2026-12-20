@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.2.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.3.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -68,6 +68,11 @@ ComputerModifier: type = "command" | "control" | "option" | "shift"
 ComputerPoint: interface
 readonly ComputerPoint.x: number
 readonly ComputerPoint.y: number
+ConsentDetail: interface
+readonly ConsentDetail.full?: string
+readonly ConsentDetail.key: string
+readonly ConsentDetail.label: string
+readonly ConsentDetail.value: string
 ConsoleEntry: interface
 readonly ConsoleEntry.level: string
 readonly ConsoleEntry.line?: number
@@ -605,10 +610,18 @@ readonly PlayReport.tester: string
 readonly PlayReport.title: string
 readonly PlayReport.turn: string
 readonly PlayReport.where: string
+PluginActionDeclaration: interface
+readonly PluginActionDeclaration.audience?: "private" | "public"
+readonly PluginActionDeclaration.default?: "act" | "ask" | "observe" | "off"
+readonly PluginActionDeclaration.fromNowOn?: boolean
+readonly PluginActionDeclaration.id: string
+readonly PluginActionDeclaration.sentence: string
+readonly PluginActionDeclaration.undoable: boolean
 PluginAppManifest: interface
 readonly PluginAppManifest.entry: string
 readonly PluginAppManifest.icon?: string
 PluginManifest: interface
+readonly PluginManifest.actions?: readonly PluginActionDeclaration[]
 readonly PluginManifest.app?: PluginAppManifest
 readonly PluginManifest.configSchema?: Readonly<Record<string, unknown>>
 readonly PluginManifest.description?: string
@@ -641,6 +654,7 @@ readonly PluginManifest.source?: PluginSource
 readonly PluginManifest.toolsDescription?: string
 readonly PluginManifest.version?: string
 PluginManifestFile: interface
+readonly PluginManifestFile.actions?: readonly PluginActionDeclaration[]
 readonly PluginManifestFile.app?: {…}
 readonly PluginManifestFile.app.entry: string
 readonly PluginManifestFile.app.icon?: string
@@ -675,7 +689,7 @@ readonly PluginManifestPermissions.ui.contribute?: boolean
 readonly PluginManifestPermissions.workspace?: {…}
 readonly PluginManifestPermissions.workspace.read?: boolean
 readonly PluginManifestPermissions.workspace.write?: boolean
-PluginSource: type = { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string } | { readonly kind: "npm"; readonly specifier: string }
+PluginSource: type = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 PointerOptions: interface
 readonly PointerOptions.button?: "left" | "middle" | "right"
 readonly PointerOptions.count?: number
@@ -760,11 +774,17 @@ TimedPoint: type = {…}
 TimedPoint.tMs: number
 TimedPoint.x: number
 TimedPoint.y: number
+ToolConsent: interface
+readonly ToolConsent.action: null | string
+readonly ToolConsent.details: readonly ConsentDetail[]
+readonly ToolConsent.mode: "act" | "observe"
+readonly ToolConsent.sentence: string
 ToolResult: type = { readonly content: readonly ToolResultPart[]; readonly ok: true } | { readonly error: string; readonly ok: false }
 ToolResultPart: type = { readonly mimeType?: string; readonly type: "image"; readonly url: string } | { readonly text: string; readonly type: "text" }
 ToolSpec: interface
+readonly ToolSpec.action?: string
 readonly ToolSpec.description: string
-ToolSpec.execute: (args: never, scope: ScopeQuery) => unknown
+ToolSpec.execute: (args: never, scope: ScopeQuery, consent?: ToolConsent) => unknown
 readonly ToolSpec.inputSchema: Readonly<Record<string, unknown>>
 readonly ToolSpec.name: string
 readonly ToolSpec.namespace?: string
@@ -808,5 +828,104 @@ AppCall: interface
 readonly AppCall.signal: AbortSignal
 AppHandler: type = (params: AppJson, call: AppCall) => unknown
 AppJson: type = boolean | null | number | readonly AppJson[] | string | { readonly [key: string]: AppJson }
+ArtifactFacts: interface
+readonly ArtifactFacts.build?: string
+readonly ArtifactFacts.commit?: string
+readonly ArtifactFacts.createdAt: number
+readonly ArtifactFacts.id: string
+readonly ArtifactFacts.job?: string
+readonly ArtifactFacts.kind: ArtifactKind
+readonly ArtifactFacts.mimeType: string
+readonly ArtifactFacts.name: string
+readonly ArtifactFacts.plugin: string
+readonly ArtifactFacts.project?: string
+readonly ArtifactFacts.reference: string
+readonly ArtifactFacts.retention: ArtifactRetention
+readonly ArtifactFacts.sha256: string
+readonly ArtifactFacts.size: number
+ArtifactKind: type = "archive" | "audio" | "document" | "image" | "other" | "video"
+ArtifactPutSpec: interface
+readonly ArtifactPutSpec.build?: string
+readonly ArtifactPutSpec.bytes?: Uint8Array<ArrayBufferLike>
+readonly ArtifactPutSpec.kind?: ArtifactKind
+readonly ArtifactPutSpec.mimeType?: string
+readonly ArtifactPutSpec.name: string
+readonly ArtifactPutSpec.path?: string
+readonly ArtifactPutSpec.retention?: ArtifactRetention
+ArtifactRange: interface
+readonly ArtifactRange.length?: number
+readonly ArtifactRange.offset?: number
+ArtifactRetention: type = { readonly days: number } | { readonly keep: number }
+ArtifactsApi: interface
+ArtifactsApi.list: (filter?: { readonly job?: string; readonly kind?: ArtifactKind }) => Promise<readonly ArtifactFacts[]>
+ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Array<ArrayBufferLike>>
+ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
+ConsentApi: interface
+ConsentApi.request: (input: ConsentRequest) => Promise<ConsentResponse>
+ConsentApi.use: (token: string, spend: ConsentSpendRequest) => Promise<boolean>
+ConsentRequest: interface
+readonly ConsentRequest.action: string
+readonly ConsentRequest.deadline?: number | string
+readonly ConsentRequest.details?: Readonly<Record<string, boolean | number | string>>
+ConsentResponse: interface
+readonly ConsentResponse.answer: ConsentVerdict
+readonly ConsentResponse.mode: "act" | "ask" | "observe" | "off"
+readonly ConsentResponse.reason?: string
+readonly ConsentResponse.token?: string
+ConsentSpendRequest: interface
+readonly ConsentSpendRequest.action: string
+readonly ConsentSpendRequest.details?: Readonly<Record<string, boolean | number | string>>
+ConsentVerdict: type = "no" | "observe" | "yes"
 readonly HarnessContext.app: AppApi
+readonly HarnessContext.artifacts: ArtifactsApi
+readonly HarnessContext.consent: ConsentApi
+readonly HarnessContext.jobs: JobsApi
+JobHandle: interface
+readonly JobHandle.artifacts: {…}
+JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
+readonly JobHandle.id: string
+JobHandle.log: (line: string) => void
+JobHandle.progress: (fraction: null | number, message?: string) => void
+readonly JobHandle.project: null | string
+readonly JobHandle.signal: AbortSignal
+readonly JobHandle.workDir: string
+JobKindSpec: interface
+readonly JobKindSpec.description?: string
+readonly JobKindSpec.inputSchema?: Readonly<Record<string, unknown>>
+JobKindSpec.run: (input: Record<string, unknown>, job: JobHandle) => unknown
+readonly JobKindSpec.title: string
+JobsApi: interface
+JobsApi.define: (kind: string, spec: JobKindSpec) => () => void
+JobsApi.list: () => Promise<readonly PluginJob[]>
+JobsApi.start: (kind: string, input?: Record<string, unknown>) => Promise<PluginJob>
+JobsApi.status: (jobId: string) => Promise<PluginJobStatus>
+JobsApi.stop: (jobId: string) => Promise<boolean>
+PluginJob: interface
+readonly PluginJob.artifacts: readonly string[]
+readonly PluginJob.conversation?: {…}
+readonly PluginJob.conversation.runtime: string
+readonly PluginJob.conversation.sessionId: string
+readonly PluginJob.createdAt: number
+readonly PluginJob.endedAt?: number
+readonly PluginJob.error?: string
+readonly PluginJob.id: string
+readonly PluginJob.kind: string
+readonly PluginJob.plugin: string
+readonly PluginJob.progress?: PluginJobProgress
+readonly PluginJob.project?: string
+readonly PluginJob.result?: unknown
+readonly PluginJob.startedAt?: number
+readonly PluginJob.startedBy: PluginJobStarter
+readonly PluginJob.state: PluginJobState
+readonly PluginJob.title: string
+PluginJobProgress: interface
+readonly PluginJobProgress.fraction: null | number
+readonly PluginJobProgress.message?: string
+PluginJobStarter: type = "agent" | "flow" | "person" | "plugin"
+PluginJobState: type = "cancelled" | "failed" | "interrupted" | "queued" | "running" | "succeeded"
+PluginJobStatus: interface
+readonly PluginJobStatus.artifacts: readonly ArtifactFacts[]
+readonly PluginJobStatus.job: PluginJob
+readonly PluginJobStatus.log: string
+readonly PluginJobStatus.logTruncated: boolean
 ```

@@ -1383,6 +1383,26 @@ door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab,
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).
 
+**A plugin's job is one of those cards, and Activity lists them all.** A job
+an agent or a panel button started — a build, a render, an export a plugin
+runs for minutes ([jobs and artifacts](extending.md#jobs-and-artifacts)) —
+is a card among its conversation's background tasks: *Job*, its state in
+words (Waiting, Running, Done, Failed, Stopped, Interrupted), how far along
+it is as a figure, what it is doing on the line under its name, its log, and
+Stop while it runs. Once it is done that line names the files it made; a job
+that did not succeed says why, whole. Activity heads its tasks with the
+desk's **Jobs** card: every job on the desk, whoever started it and from
+wherever, each with its plugin's name, Stop on the live ones and **Log**,
+which reads the end of the job's log and the names of what it made when
+asked. The card is absent while there are none, and opens itself while a job
+runs or one needs a look. A job the desk's restart cut short reads
+**Interrupted**, with that reason, rather than running forever.
+
+A plugin's panel can show a picture or a video it keeps as an artifact. The
+window reads it from the desk on that plugin's behalf; a picture opens larger
+on a click, a video plays in place with the platform's controls, and one past
+16 MB waits for **Show the video** rather than loading unasked.
+
 An agent’s named development server appears under **Servers** with its name,
 loopback address, **Copy URL** and **Stop**. The address opens in the Browser
 pane. **Background tasks** and the row below a finished turn show the server

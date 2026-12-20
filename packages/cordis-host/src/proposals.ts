@@ -2,6 +2,7 @@ import type { PluginInstanceId, PluginPermissions } from '@harnessdesk/protocol'
 
 import { createAppApi, type AppApi } from './app.js'
 import type { PermissionGate } from './permissions.js'
+import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 
 /**
  * Proposed APIs: services a plugin reaches only by naming them.
@@ -27,12 +28,12 @@ import type { PermissionGate } from './permissions.js'
 /**
  * The members proposals add to `ctx`, typed for plugin authors. A proposal
  * declares its member here, or beside its `defineProposal` call by merging
- * into this interface:
+ * into this interface, as `jobs.ts` does:
  *
  * ```ts
  * declare module './proposals.js' {
  *   interface ProposedApis {
- *     readonly jobs: JobsService
+ *     readonly jobs: JobsApi
  *   }
  * }
  * ```
@@ -58,6 +59,13 @@ export interface ProposalScope {
   readonly gate: PermissionGate
   /** Runs when the plugin stops, before its next start makes a fresh service. */
   onDispose(dispose: () => void | Promise<void>): void
+  /**
+   * The kernel's own side, for a proposal whose service adds contributions
+   * (a job kind, its tools): the runtime they are added to, and the plugin as
+   * that runtime registered it, which owns them.
+   */
+  readonly runtime: HostRuntime
+  readonly registered: RegisteredPlugin
 }
 
 /** One proposal: the `ctx` member it adds, one line saying what it is, and how to make it for one plugin. */
