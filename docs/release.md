@@ -583,7 +583,9 @@ permissions only (the host reports which), and signing in to a HarnessDesk accou
 is refused with a sentence that names the keyring. The desk asks the keyring at
 start the asynchronous way, for three seconds at most (`packages/desktop/electron/keystore.mjs`),
 so a locked keyring that cannot ask for its password no longer holds the window
-for the 20 to 28 seconds the synchronous question waits. A remote desktop session usually has no unlocked keyring until
+for the 20 to 28 seconds the synchronous question waits. The question goes on
+after the wait: a keyring unlocked at its own prompt later is logged, Sign in
+then says to open HarnessDesk again, and the next start uses the keyring. A remote desktop session usually has no unlocked keyring until
 `pam_gnome_keyring` is in its PAM stack. The smoke passes
 `--password-store=basic` so that it never waits on one.
 

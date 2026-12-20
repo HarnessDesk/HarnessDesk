@@ -499,6 +499,22 @@ test('a saved account on a desk whose keyring is locked is kept, and the reason 
   assert.deepEqual(await readFile(join(r.dir, file)), blob)
   reopened.close()
 })
+test('a keyring unlocked after start changes what Sign in says without a restart of the service', async () => {
+  const reopen = 'The keyring is unlocked now, but HarnessDesk started without it. Open HarnessDesk again to sign in.'
+  let opened = false
+  const late = { protection: 'file permissions only', get unavailable() { return opened ? reopen : keyring }, encrypt: (value: string) => Buffer.from(value), decrypt: (value: Buffer) => value.toString() }
+  const r = await rig(); await r.service.signIn(); r.service.close()
+  const kept = new HarnessDeskAccount({ state: r.state, cipher: late, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  assert.match((await kept.status()).error ?? '', /Signing in needs an unlocked keyring/)
+  await assert.rejects(kept.signIn(), (error: Error) => error.message.endsWith(keyring))
+  opened = true
+  await assert.rejects(kept.signIn(), (error: Error) => error.message.endsWith(reopen))
+  kept.close()
+  const fresh = await rig(); fresh.service.close()
+  const refused = new HarnessDeskAccount({ state: fresh.state, cipher: late, cloudUrl: 'https://cloud.example.com', fetch: async () => { assert.fail('no cloud calls without a keystore') }, openExternal: async () => {}, changed: () => {} })
+  await assert.rejects(refused.signIn(), (error: Error) => error.message === reopen)
+  refused.close()
+})
 test('an unreadable legacy blob is kept and blocks silently minting a replacement identity', async () => {
   const r = await rig(); r.service.close()
   const blob = Buffer.from('opaque synthetic legacy data'); await writeFile(join(r.dir, 'account.sealed'), blob)

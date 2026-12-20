@@ -843,6 +843,9 @@ const start = async () => {
       reason: keystore.problem, desktop: process.env['XDG_CURRENT_DESKTOP'] ?? null,
     })
   }
+  void keystore.late?.then((open) => {
+    if (open) logger?.info('The keyring was unlocked after start; HarnessDesk uses it from its next start')
+  })
 
   // The built-in plugins are what give every agent its tools — browser,
   // simulators, tests, search. The standalone host loads them in bin.ts;
