@@ -1002,6 +1002,80 @@ export const plugin = {
 Do **not** export the `{ manifest, plugin }` pair the in-repo built-ins use —
 on disk, the manifest file is the manifest.
 
+### The plugin API version
+
+`PLUGIN_API_VERSION` is a promise to plugins kept outside this repository:
+everything a plugin could use at version `X.Y` is still there, unchanged, in
+every later `X.*`. What it covers is written down, one line per member, in
+[`packages/cordis-host/plugin-api.md`](../packages/cordis-host/plugin-api.md):
+what `ctx` offers (`HarnessContext`), the plugin definition
+(`HarnessPluginModule`, `HarnessPlugin`) and the manifest file
+(`PluginManifestFile` in `manifest-file.ts`), with every type they use from
+`cordis-host` and `protocol` listed under its own name. A test ties
+`PluginManifestFile` to the fields `parseManifest` reads, so a manifest field
+cannot be added without the report seeing it.
+
+Which step a change needs:
+
+| The change | The step |
+| --- | --- |
+| A new service, method, property or manifest field | minor (`1.1` → `1.2`) |
+| A member marked `@deprecated` | minor; it is still there |
+| A member removed, renamed, or its type, parameters, `readonly` or `?` changed | major (`1` → `2`) |
+| A doc comment, or code behind an unchanged surface | none |
+
+`pnpm plugin-api` reads the surface from the sources, writes the report, and
+records the version in
+[`plugin-api-history.json`](../packages/cordis-host/plugin-api-history.json):
+a digest of the whole surface and a hash for every line, so the next change
+can be measured against it. It refuses to record a changed surface under a
+version the upstream branches already record, and says which version to set
+instead. `node script/plugin-api-report.mjs --check`, which `pnpm verify`,
+`pnpm check:push` and CI run, fails when the report is stale, when its version
+is not `PLUGIN_API_VERSION`, when the surface is not the one recorded for that
+version, or when a step between two recorded versions is too small for what
+changed. Each failure names the version to set and the command to run.
+
+### Proposed APIs
+
+A new service is easier to get right after plugins have used it, and a
+service under the version cannot change without a major step that stops every
+installed plugin. So a service starts as a **proposal**: it is defined with
+`defineProposal(name, description, create)` in `cordis-host`
+(`proposals.ts`), its `ctx` member is declared on the `ProposedApis`
+interface beside it, and the report lists it under **Proposed**, outside the
+version. A proposal can change or go away in any release. When it settles, it
+moves onto `HarnessContext` with a minor step.
+
+A plugin asks for one by name in its manifest:
+
+```json
+{ "id": "night-jobs", "proposedApi": ["jobs"] }
+```
+
+- A name this HarnessDesk does not offer is a manifest error, with the reason,
+  at install and at every start.
+- Only a plugin that names a proposal gets it. For any other plugin the member
+  is absent from `ctx`, and touching it throws `ctx.jobs is a proposed API.
+  Add "jobs" to proposedApi in harnessdesk.plugin.json to use it.`
+- A released build runs a plugin that names any proposal only while **Allow
+  proposed APIs** is on in Customize › Plugins. Until then the plugin is
+  listed as failed with that reason, and can be uninstalled; turning the
+  switch on starts it at once. The choice is kept on this machine, is set
+  only through its own method (`plugin/proposedApi/set`, never as an ordinary
+  window preference), and is not part of a backup.
+- A build run from source always allows proposed APIs: that is where plugins
+  and proposals are written.
+- Built-ins are held to the same rule as installed plugins.
+
+`create` runs each time a plugin that named the proposal starts, and its
+answer is that plugin's member. It is told the plugin's id, permissions and
+permission gate, so a proposal consults the gate at the point of use as every
+service does, and `onDispose` runs when the plugin stops. A proposal whose
+service is served from the host for an installed plugin's process checks
+`PluginCapabilityHost.assertProposal` there first. This version defines no
+proposals.
+
 ### Installation and development
 
 Install it from **Customize › Plugins → Add plugin**. Two install sources

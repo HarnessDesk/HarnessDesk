@@ -63,7 +63,13 @@ let secrets: PluginSecretStatus[] = [
   { name: 'ci', label: 'CI login', kind: 'basic', set: false },
 ]
 const secretsView = () => ({ pluginId: release.identity.id, items: secrets, protection: 'Keychain', available: true })
-Object.assign(snapshot, { plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(secretsPage ? [release] : [])], contributions: configured.contributions })
+// Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source.
+const source = query.get('frame-proposed-api') === 'source'
+let proposedSaved = false
+Object.assign(snapshot, {
+  plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(secretsPage ? [release] : [])], contributions: configured.contributions,
+  proposedApi: { packaged: !source, saved: false, allowed: source },
+})
 const store = frameDestinationStore(fixture)
 const request = store.transport.request.bind(store.transport)
 store.transport.request = (async (method, params) => {
@@ -86,6 +92,10 @@ store.transport.request = (async (method, params) => {
     return secretsView()
   }
   if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/setEnabled' || method === 'plugin/uninstall') return undefined
+  if (method === 'plugin/proposedApi/read' || method === 'plugin/proposedApi/set') {
+    if (method === 'plugin/proposedApi/set') proposedSaved = (params as { allowed: boolean }).allowed
+    return { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved }
+  }
   return request(method, params as never)
 }) as typeof store.transport.request
 const route = framePageRoute(query, framePageIds(snapshot))

@@ -104,6 +104,9 @@ export const pluginMethods = {
     await ctx.credentials.removePluginSecret(params.pluginId, params.name)
     return ctx.credentials.pluginSecrets(params.pluginId, declared)
   },
+  'plugin/proposedApi/read': (ctx) => ctx.proposedApi.read(),
+
+  'plugin/proposedApi/set': (ctx, params) => ctx.proposedApi.set(params.allowed),
 
   'capability/list': (ctx, params) => {
     const { kind, ...scope } = params

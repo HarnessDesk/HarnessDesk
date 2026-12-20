@@ -240,6 +240,38 @@ const PluginToggle = ({ plugin }: { plugin: PluginInstance }) => {
 }
 
 /**
+ * Allow proposed APIs: whether plugins that ask for APIs still being worked
+ * out may run. A released build asks the person; a build run from source
+ * always lets them, and says so rather than offering a switch that does
+ * nothing.
+ */
+const ProposedApiSection = () => {
+  const store = useStore()
+  const state = useSnapshot().proposedApi
+  if (!state) return null
+  return (
+    <Section title="Developer" level="heading" data-plugin-section="developer">
+      <Rows>
+        <Row
+          title="Allow proposed APIs"
+          desc={state.packaged
+            ? 'Plugins that ask for them may use APIs that can change or be removed in any update.'
+            : 'Always on in a build run from source.'}
+          control={
+            <Switch
+              aria-label="Allow proposed APIs"
+              checked={state.allowed}
+              disabled={!state.packaged}
+              onCheckedChange={(next) => void store.setProposedApi(next)}
+            />
+          }
+        />
+      </Rows>
+    </Section>
+  )
+}
+
+/**
  * A copy on disk that the app now ships itself.
  *
  * It carries no toggle: turning it on is not a thing the user should be able
@@ -647,6 +679,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
           {superseded.length > 0 && (
             <Rows>{superseded.map((plugin) => <SupersededRow key={plugin.instanceId} plugin={plugin} marked={marked} />)}</Rows>
           )}
+          {!query && <ProposedApiSection />}
         </>
       ) : (
         <>

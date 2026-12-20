@@ -2,6 +2,7 @@ import { readPluginSecretDeclarations, type JsonSchema, type PluginPermissions, 
 
 import type { PluginManifest } from './kernel.js'
 import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+import { proposedApiProblem } from './proposals.js'
 
 /**
  * Reading a plugin manifest off disk.
@@ -133,6 +134,13 @@ export const parseManifest = (
   // refused here rather than declared and unusable.
   const secrets = readPluginSecretDeclarations(isRecord(raw['permissions']) ? raw['permissions']['secrets'] : undefined)
   if (secrets.problem) throw new ManifestError(context.path, secrets.problem)
+  // Proposed APIs: every name must be one this host offers (`proposals.ts`).
+  let proposedApi: readonly string[] | undefined
+  if (raw['proposedApi'] !== undefined) {
+    const problem = proposedApiProblem(raw['proposedApi'])
+    if (problem) throw new ManifestError(context.path, problem)
+    proposedApi = [...new Set(raw['proposedApi'] as string[])].sort()
+  }
 
   const manifest: PluginManifest = {
     id,
@@ -148,6 +156,7 @@ export const parseManifest = (
     ...(isRecord(raw['configSchema'])
       ? { configSchema: raw['configSchema'] as JsonSchema }
       : {}),
+    ...(proposedApi?.length ? { proposedApi } : {}),
   }
 
   return { manifest, entry, directory: context.directory }
