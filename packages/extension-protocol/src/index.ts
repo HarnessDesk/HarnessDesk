@@ -100,11 +100,13 @@ import type {
 //    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
 //    `browser/handoff` to the same say itself, so any of them may wait on
 //    the person.
-// 21 adds the `secrets` capability call — `{ method: 'describe' | 'read',
-//    name }` — and `auth: { secret, scopes? }` on an `http` call's init:
-//    the parent signs that request with the plugin's declared secret, and
-//    the child never holds the value.
-export const EXTENSION_PROTOCOL_VERSION = 21
+// 22, the step after 21, adds the `secrets` capability call — `{ method:
+//    'describe' | 'read', name }` — and `auth: { secret, scopes? }` on an
+//    `http` call's init: the parent signs that request with the plugin's
+//    declared secret, and the child never holds the value. Both belong to
+//    the `secrets` proposed API, and the parent serves them only to a
+//    process whose plugin it gave that proposal.
+export const EXTENSION_PROTOCOL_VERSION = 22
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {

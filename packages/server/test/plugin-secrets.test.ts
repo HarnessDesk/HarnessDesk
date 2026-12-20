@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { ExtensionKernel, setPluginSecretVault, setProposedSecretsGate } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, setPluginSecretVault } from '@harnessdesk/cordis-host'
 import { parseClientMessage, type PluginSecretsView } from '@harnessdesk/protocol'
 
 import { CredentialBroker, plainCipher, type CredentialCipher } from '../src/credentials.js'
@@ -27,6 +27,8 @@ const secretsPlugin = {
   manifest: {
     id: 'acme-deploy',
     name: 'Acme deploy',
+    // Secrets are a proposed API: a plugin that uses them names it.
+    proposedApi: ['secrets'],
     permissions: {
       network: { hosts: ['api.acme.dev'] },
       secrets: [
@@ -40,7 +42,7 @@ const secretsPlugin = {
 }
 
 const desk = async (t: TestContext) => {
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   await kernel.load(secretsPlugin)
   const harness = await start({ extensions: kernel, credentialCipher: cipher })
   const client = await Client.connect(harness.server)
@@ -136,8 +138,7 @@ test('the vault the host signs with reads the broker, and an ES256 key stored he
   await broker.putPluginSecret('acme-deploy', { name: 'asc', label: 'ASC', kind: 'asc-jwt' }, { kind: 'asc-jwt', issuerId: 'issuer', keyId: 'KEY', privateKey: key }, 'lead', 'App Manager')
   const vault = pluginSecretVault(() => broker, async () => 'Dex')
   setPluginSecretVault(vault)
-  setProposedSecretsGate(() => true)
-  t.after(() => { setPluginSecretVault(null); setProposedSecretsGate(null) })
+  t.after(() => { setPluginSecretVault(null) })
   assert.deepEqual(await vault.status('acme-deploy', 'asc'), { set: true, owner: 'lead', role: 'App Manager' })
   assert.equal(await vault.leadName?.(), 'Dex')
   const value = await vault.value('acme-deploy', 'asc')

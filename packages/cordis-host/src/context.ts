@@ -71,16 +71,6 @@ export interface HarnessContext extends ProposedApis {
     json<T = unknown>(url: string, init?: HttpRequestInit): Promise<T>
   }
   /**
-   * The plugin's declared secrets (a proposed API). A request is signed with
-   * one through `ctx.http.fetch(url, { auth: { secret } })`; this says
-   * whether it is set, whose account it is and the role it holds, and reads
-   * the value itself only for a secret declared with `read: true`.
-   */
-  readonly secrets: {
-    describe(name: string): Promise<import('./secrets.js').PluginSecretDescription>
-    read(name: string): Promise<import('@harnessdesk/protocol').PluginSecretValue>
-  }
-  /**
    * Run a program. Requires the `shell` permission; arguments are never
    * shell-interpreted. During tools and context resolution, cwd defaults to
    * the calling conversation's checkout and is confined to it; otherwise it

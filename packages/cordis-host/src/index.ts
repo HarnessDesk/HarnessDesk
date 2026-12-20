@@ -11,7 +11,7 @@ export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
 export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginManifest } from './kernel.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
-export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SecretsService, setPluginSecretVault, setProposedSecretsGate, setTokenEndpointPolicy, signedFetch, type HttpAuth, type PluginSecretDescription, type PluginSecretVault } from './secrets.js'
+export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, signedFetch, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
 export { ContributionStore } from './store.js'
 export { canonicalRoot, canonicalScopeQuery } from './workspace-scope.js'
 export {
@@ -32,7 +32,7 @@ export {
   type ProposalScope,
   type ProposedApis,
 } from './proposals.js'
-export type { PluginManifestFile, PluginManifestPermissions } from './manifest-file.js'
+export type { PluginManifestFile, PluginManifestPermissions, PluginManifestSecret } from './manifest-file.js'
 export {
   InstallError,
   install,

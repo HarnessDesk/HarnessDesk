@@ -1,4 +1,4 @@
-import type { JsonSchema } from '@harnessdesk/protocol'
+import type { JsonSchema, PluginSecretKind } from '@harnessdesk/protocol'
 
 /**
  * `harnessdesk.plugin.json`, as a plugin author writes it.
@@ -52,5 +52,25 @@ export interface PluginManifestPermissions {
   readonly editor?: boolean
   readonly team?: boolean
   readonly forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
-  readonly secrets?: readonly string[]
+  /**
+   * The secrets the host may sign requests with for the plugin, each named
+   * with its kind. A bare name is the first shape, read as a `bearer` token.
+   * Using them is the `secrets` proposed API: a plugin names `"secrets"` in
+   * `proposedApi` to reach `ctx.secrets` or send a signed request.
+   */
+  readonly secrets?: readonly (string | PluginManifestSecret)[]
+}
+
+/** One secret in `permissions.secrets`. The value is never in the manifest: the person enters it in the plugin's settings. */
+export interface PluginManifestSecret {
+  /** What the plugin calls it: `ctx.http.fetch(url, { auth: { secret: name } })`. Letters, digits, `.`, `_` and `-`. */
+  readonly name: string
+  /** What the settings page calls it. The name when absent. */
+  readonly label?: string
+  /** How the host signs with it. */
+  readonly kind: PluginSecretKind
+  /** The hosts it may be sent to. Absent: any host the network grant allows. */
+  readonly hosts?: readonly string[]
+  /** The raw-read grant: the plugin may read the value itself with `ctx.secrets.read`. */
+  readonly read?: boolean
 }

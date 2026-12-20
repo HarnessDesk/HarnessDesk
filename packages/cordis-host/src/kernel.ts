@@ -23,6 +23,7 @@ import {
   type PluginInstance,
   type PluginInstanceId,
   type PluginPermissions,
+  type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
   type ScopeQuery,
@@ -31,7 +32,6 @@ import {
 } from '@harnessdesk/protocol'
 
 import { FsService, HttpService, ShellService, WorkspaceService } from './capabilities.js'
-import { SecretsService } from './secrets.js'
 import { browserAccess, BrowserService, setBrowserSettings, type BrowserSettings } from './browser.js'
 import { inForgeInvocation } from './forge-invocation.js'
 import { runBrowserInvocation, type BrowserIdentity } from './browser-scopes.js'
@@ -98,8 +98,13 @@ export interface PluginManifest {
    */
   readonly engines?: { readonly harnessdesk: string }
   readonly source?: PluginSource
-  /** Anything not declared is denied. */
-  readonly permissions?: Partial<PluginPermissions>
+  /**
+   * Anything not declared is denied. `secrets` takes the first shape too, a
+   * bare name, as the manifest file does: it is read as a `bearer` token.
+   */
+  readonly permissions?: Partial<Omit<PluginPermissions, 'secrets'>> & {
+    readonly secrets?: readonly (string | PluginSecretDeclaration)[]
+  }
   readonly configSchema?: JsonSchema
   /** Proposed APIs the plugin uses, by name; see `proposals.ts`. */
   readonly proposedApi?: readonly string[]
@@ -153,7 +158,7 @@ interface Loaded {
 }
 
 export const mergePermissions = (
-  requested: Partial<PluginPermissions> | undefined,
+  requested: PluginManifest['permissions'],
 ): PluginPermissions => ({
   workspace: { ...NO_PERMISSIONS.workspace, ...requested?.workspace },
   shell: requested?.shell ?? false,
@@ -234,12 +239,6 @@ export class ExtensionKernel implements CapabilityRegistry {
       }
     })
     this.#install(class extends ShellService {
-      constructor(ctx: Context) {
-        super(ctx, runtime)
-      }
-    })
-    // A plugin's secrets, used by the host on its behalf (`secrets.ts`).
-    this.#install(class extends SecretsService {
       constructor(ctx: Context) {
         super(ctx, runtime)
       }
@@ -389,7 +388,12 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Ownership is planted on the plugin's own context before it is loaded, so
     // the first thing `apply()` registers is already attributed correctly.
     // Every child context the plugin creates inherits it.
-    const { entry: registered, meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
+    const { entry: registered, meta } = this.#runtime.register(
+      entry.instanceId,
+      entry.permissions,
+      entry.definition.manifest.toolsDescription,
+      entry.definition.manifest.proposedApi,
+    )
     // The proposed APIs it named are planted beside the owner, the same way.
     let granted: Record<string, unknown>
     try {

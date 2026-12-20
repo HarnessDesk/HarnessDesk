@@ -46,6 +46,8 @@ const failed = { ...first, instanceId: 'fixture-failed' as typeof first.instance
   identity: { ...first.identity, id: 'fixture-failed', name: 'Unavailable helper', source: { kind: 'local' as const, path: '/work/plugins/sample' } },
   state: { type: 'failed' as const, message: 'Synthetic manifest could not be loaded.' } }
 // A plugin that declares secrets, one of each kind, shown only on its own page.
+// Secrets are the `secrets` proposed API, so its manifest names it, and a
+// released build runs it only with Allow proposed APIs on: this page has it on.
 const secretsPage = query.get('frame-plugin-page') === 'secrets'
 const release = { ...first, instanceId: 'store-release#installed' as typeof first.instanceId,
   identity: { ...first.identity, id: 'store-release', name: 'Store release', description: 'Uploads builds and their store listings.', source: { kind: 'local' as const, path: '/work/plugins/store-release' } },
@@ -63,12 +65,13 @@ let secrets: PluginSecretStatus[] = [
   { name: 'ci', label: 'CI login', kind: 'basic', set: false },
 ]
 const secretsView = () => ({ pluginId: release.identity.id, items: secrets, protection: 'Keychain', available: true })
-// Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source.
+// Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source
+// or shows the plugin with secrets, which runs only with it on.
 const source = query.get('frame-proposed-api') === 'source'
-let proposedSaved = false
+let proposedSaved = secretsPage
 Object.assign(snapshot, {
   plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(secretsPage ? [release] : [])], contributions: configured.contributions,
-  proposedApi: { packaged: !source, saved: false, allowed: source },
+  proposedApi: { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved },
 })
 const store = frameDestinationStore(fixture)
 const request = store.transport.request.bind(store.transport)

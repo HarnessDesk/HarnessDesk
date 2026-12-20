@@ -12,7 +12,6 @@ import {
   parseManifest,
   PluginCapabilityHost,
   setPluginSecretVault,
-  setProposedSecretsGate,
   setTokenEndpointPolicy,
   type HarnessContext,
   type PluginSecretVault,
@@ -24,6 +23,10 @@ import { googleTokenExchanges } from '../src/secrets.js'
  * a request to be signed with a declared secret, and the host checks the
  * grant, builds the header and makes the request. These tests run every kind
  * against a local server, and every refusal before a value is read.
+ *
+ * Secrets are the proposed API `secrets` (`proposals.ts`): a plugin reaches
+ * them only by naming it in `proposedApi`, so every plugin here that uses
+ * them names it, and the refusals include one that does not.
  *
  * Keys are generated here, per run; no key is committed. Identities are
  * placeholders.
@@ -49,13 +52,11 @@ const memoryVault = (stored: Record<string, Stored>, leadName: string | null = n
   }
 }
 
-const use = (t: TestContext, vault: PluginSecretVault, gate: (pluginId: string) => boolean = () => true): void => {
+const use = (t: TestContext, vault: PluginSecretVault): void => {
   setPluginSecretVault(vault)
-  setProposedSecretsGate(gate)
   setTokenEndpointPolicy(() => true)
   t.after(() => {
     setPluginSecretVault(null)
-    setProposedSecretsGate(null)
     setTokenEndpointPolicy(null)
   })
 }
@@ -87,8 +88,9 @@ const serve = async (
 
 const declare = (...secrets: PluginSecretDeclaration[]) => secrets
 
-const hostFor = (secrets: readonly PluginSecretDeclaration[], hosts: readonly string[] = ['127.0.0.1']) =>
-  new PluginCapabilityHost('acme-deploy', mergePermissions({ network: { hosts }, secrets }))
+/** The parent's side of a plugin's process, given the `secrets` proposal unless `proposedApi` says otherwise. */
+const hostFor = (secrets: readonly PluginSecretDeclaration[], hosts: readonly string[] = ['127.0.0.1'], proposedApi: readonly string[] = ['secrets']) =>
+  new PluginCapabilityHost('acme-deploy', mergePermissions({ network: { hosts }, secrets }), undefined, proposedApi)
 
 const fetchVia = async (host: PluginCapabilityHost, url: string, auth: unknown, init: Record<string, unknown> = {}) =>
   await host.serve({ kind: 'http', url, init: { ...init, auth } }, undefined) as Promise<{ status: number; headers: Record<string, string>; body: string }>
@@ -327,8 +329,7 @@ test('a token near expiry is exchanged again', async (t) => {
 test('every refusal comes before the value is read, and none says it', async (t) => {
   const token = 'tok-never-read-0123456789' // hd-secrets-ok: a stand-in generated for this test
   const vault = memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } })
-  let allowed = true
-  use(t, vault, () => allowed)
+  use(t, vault)
   const server = await serve(t)
   const host = hostFor(declare(
     { name: 'deploy', label: 'Deploy', kind: 'bearer', hosts: ['127.0.0.1:1'] },
@@ -350,9 +351,6 @@ test('every refusal comes before the value is read, and none says it', async (t)
   }
   assert.deepEqual(vault.reads, ['acme-deploy/unset'], 'only the request that passed every check read anything')
   assert.equal(server.seen.length, 0, 'nothing was sent')
-  allowed = false
-  await assert.rejects(fetchVia(host, `${server.origin}/`, { secret: 'deploy' }), /"secrets" is a proposed API that is not enabled/)
-  await assert.rejects(host.serve({ kind: 'secrets', method: 'describe', name: 'deploy' }, undefined), /proposed API/)
 })
 
 test('a redirect is handed back, so the header never follows it to another host', async (t) => {
@@ -391,16 +389,19 @@ test('a built-in plugin reaches the same service in the host, held to its own de
   const token = 'tok-builtin-0123456789' // hd-secrets-ok: a stand-in generated for this test
   use(t, memoryVault({ 'signer/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: 'Developer' } }))
   const server = await serve(t, (request, response) => { response.end(String(request.headers.authorization)) })
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   t.after(() => kernel.dispose())
   const said: unknown[] = []
   let finished: () => void = () => {}
   const done = new Promise<void>((resolve) => { finished = resolve })
   await kernel.load({
-    manifest: { id: 'signer', name: 'Signer', permissions: { network: { hosts: ['127.0.0.1'] }, secrets: [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }] } },
+    manifest: {
+      id: 'signer', name: 'Signer', proposedApi: ['secrets'],
+      permissions: { network: { hosts: ['127.0.0.1'] }, secrets: [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }] },
+    },
     plugin: {
       name: 'signer',
-      inject: ['http', 'secrets'],
+      inject: ['http'],
       async apply(ctx: HarnessContext) {
         said.push(await ctx.secrets.describe('deploy'))
         said.push(await ctx.http.fetch(`${server.origin}/`, { auth: { secret: 'deploy' } }))
@@ -414,4 +415,76 @@ test('a built-in plugin reaches the same service in the host, held to its own de
   assert.equal((said[1] as { body: string }).body, '[secret]')
   assert.match(String(said[2]), /not read it/)
   assert.equal(server.seen[0]?.headers.authorization, `Bearer ${token}`)
+})
+
+// ------------------------------------------------------------ the proposal
+
+const NOT_NAMED = 'ctx.secrets is a proposed API. Add "secrets" to proposedApi in harnessdesk.plugin.json to use it.'
+
+test('a plugin that does not name the secrets proposal has no ctx.secrets, and its signed request is refused before anything is read or sent', async (t) => {
+  const token = 'tok-not-named-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  const vault = memoryVault({ 'plain/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } })
+  use(t, vault)
+  const server = await serve(t)
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  t.after(() => kernel.dispose())
+  const said: Record<string, unknown> = {}
+  let finished: () => void = () => {}
+  const done = new Promise<void>((resolve) => { finished = resolve })
+  await kernel.load({
+    // It declares the secret and the host, and names no proposal.
+    manifest: { id: 'plain', name: 'Plain', permissions: { network: { hosts: ['127.0.0.1'] }, secrets: [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }] } },
+    plugin: {
+      name: 'plain',
+      inject: ['http'],
+      async apply(ctx: HarnessContext) {
+        said['has'] = 'secrets' in ctx
+        try { void ctx.secrets } catch (error) { said['touched'] = (error as Error).message }
+        said['signed'] = await ctx.http.fetch(`${server.origin}/`, { auth: { secret: 'deploy' } }).then(() => 'sent', (error: Error) => error.message)
+        said['plain'] = (await ctx.http.fetch(`${server.origin}/`)).status
+        finished()
+      },
+    },
+  })
+  await done
+  assert.equal(said['has'], false, 'the member is absent')
+  assert.equal(said['touched'], NOT_NAMED)
+  assert.equal(said['signed'], NOT_NAMED, 'auth is refused with the proposal\'s own sentence')
+  assert.equal(said['plain'], 200, 'a request without auth is the stable API, and still goes')
+  assert.deepEqual(vault.reads, [], 'no value was read')
+  assert.equal(server.seen.length, 1, 'only the unsigned request was sent')
+  assert.equal(server.seen[0]?.headers.authorization, undefined)
+})
+
+test('a host that does not allow proposed APIs does not start a plugin that names secrets', async (t) => {
+  use(t, memoryVault({}))
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => false })
+  t.after(() => kernel.dispose())
+  let ran = false
+  await kernel.load({
+    manifest: { id: 'signer', name: 'Signer', proposedApi: ['secrets'], permissions: { secrets: [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }] } },
+    plugin: { name: 'signer', apply() { ran = true } },
+  })
+  assert.equal(ran, false)
+  assert.deepEqual(kernel.plugins().find((one) => one.identity.id === 'signer')?.state, {
+    type: 'failed',
+    message: 'Signer uses proposed APIs (secrets), which this build runs only with Allow proposed APIs turned on in Customize › Plugins.',
+  })
+})
+
+test('the parent refuses a process it did not give the secrets proposal, whatever the process sends', async (t) => {
+  const token = 'tok-parent-refuses-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  const vault = memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } })
+  use(t, vault)
+  const server = await serve(t)
+  // Declared with the raw-read grant and the host, so the proposal is the only thing missing.
+  const host = hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer', read: true }), ['127.0.0.1'], [])
+  const refused = `Refused: ${NOT_NAMED}`
+  await assert.rejects(fetchVia(host, `${server.origin}/`, { secret: 'deploy' }), { message: refused })
+  await assert.rejects(host.serve({ kind: 'secrets', method: 'describe', name: 'deploy' }, undefined), { message: refused })
+  await assert.rejects(host.serve({ kind: 'secrets', method: 'read', name: 'deploy' }, undefined), { message: refused })
+  assert.deepEqual(vault.reads, [], 'no value was read')
+  assert.equal(server.seen.length, 0, 'nothing was sent')
+  const unsigned = await host.serve({ kind: 'http', url: `${server.origin}/` }, undefined) as { status: number }
+  assert.equal(unsigned.status, 200, 'a request without auth is not the proposal\'s')
 })

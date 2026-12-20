@@ -16,7 +16,7 @@ import {
 import { notNamedSentence, proposal } from './proposals.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import { inShellWorkspace } from './shell-workspace.js'
-import { describeSecret, readHttpAuth, readSecret } from './secrets.js'
+import { describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL } from './secrets.js'
 import { ContributionStore } from './store.js'
 
 /**
@@ -159,7 +159,7 @@ export class PluginCapabilityHost {
     private readonly shellHost: () => ShellHost = () => ({}),
     proposedApi: readonly string[] = [],
   ) {
-    this.#owner = this.#runtime.register(pluginInstanceId(`${pluginId}#installed`), permissions).entry
+    this.#owner = this.#runtime.register(pluginInstanceId(`${pluginId}#installed`), permissions, undefined, proposedApi).entry
     this.#devices = new AndroidDevices(() => this.#owner.gate.assertAndroid(), () => this.shellHost().signal)
     this.#proposedApi = new Set(proposedApi)
   }
@@ -180,6 +180,16 @@ export class PluginCapabilityHost {
 
   serve(raw: unknown, lease: CapabilityLease | undefined): Promise<unknown> {
     const request = readCapabilityRequest(raw)
+    // `ctx.secrets` and a signed request belong to the `secrets` proposal.
+    // Whether this plugin was given it is the host's record, never the
+    // child's word, and it is asked before anything is read or sent.
+    if (request.kind === 'secrets' || (request.kind === 'http' && request.init?.auth !== undefined)) {
+      try {
+        this.assertProposal(SECRETS_PROPOSAL)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
     // A device acts for a conversation, so it is reached only while one of
     // the plugin's calls runs: never from startup, a timer or an ended call.
     if (request.kind === 'android' && !lease) {

@@ -1,11 +1,11 @@
 import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto'
 
-import { Service, type Context } from '@deepseek-ai/cordis'
 import { PLUGIN_SECRET_MIN_LENGTH, type PluginSecretDeclaration, type PluginSecretOwner, type PluginSecretValue } from '@harnessdesk/protocol'
 
 import { capabilityBroker, type HttpRequestInit, type HttpResponse } from './capabilities.js'
-import { PermissionDenied } from './permissions.js'
-import type { HostRuntime, RegisteredPlugin } from './runtime.js'
+import { PermissionDenied, type PermissionGate } from './permissions.js'
+import { defineProposal, notNamedSentence } from './proposals.js'
+import type { RegisteredPlugin } from './runtime.js'
 
 /**
  * A plugin's secrets, used by the host on its behalf.
@@ -24,28 +24,20 @@ import type { HostRuntime, RegisteredPlugin } from './runtime.js'
  * vault to ask.
  */
 
-// ------------------------------------------------------------ proposed API gate
-// `secrets` ships as the proposed API of that name: `ctx.secrets` and
-// `ctx.http.fetch(…, { auth })` are refused unless this gate allows the
-// plugin. Until the proposed-API mechanism decides it from the manifest, the
-// host's own switch does: `HARNESSDESK_PROPOSED_API=secrets` in the
-// environment of the process that serves the call. The mechanism replaces
-// `proposedSecretsAllowed` with its manifest check through
-// `setProposedSecretsGate`; nothing else in this file needs to change.
-const PROPOSED_API = 'secrets'
-const fromEnvironment = (): boolean =>
-  (process.env['HARNESSDESK_PROPOSED_API'] ?? '').split(',').map((one) => one.trim()).includes(PROPOSED_API)
-let proposedSecretsAllowed: (pluginId: string) => boolean = () => fromEnvironment()
-/** Replaces the proposed-API decision; null restores the environment switch. */
-export const setProposedSecretsGate = (gate: ((pluginId: string) => boolean) | null): void => {
-  proposedSecretsAllowed = gate ?? (() => fromEnvironment())
+// ------------------------------------------------------------ the proposal
+// Secrets are the proposed API of that name (`proposals.ts`): `ctx.secrets`,
+// and `auth` on `ctx.http.fetch`. A plugin reaches either only by naming
+// `"secrets"` in its manifest's `proposedApi`.
+export const SECRETS_PROPOSAL = 'secrets'
+
+/**
+ * Refuses a signed request for a plugin the host did not give the `secrets`
+ * proposal, with the proposal's own sentence. Asked before anything is read
+ * or sent.
+ */
+export const assertSecretsProposal = (owner: Pick<RegisteredPlugin, 'proposedApi'>): void => {
+  if (!owner.proposedApi.has(SECRETS_PROPOSAL)) throw new Error(notNamedSentence(SECRETS_PROPOSAL))
 }
-const assertProposedSecrets = (pluginId: string): void => {
-  if (!proposedSecretsAllowed(pluginId)) {
-    throw new PermissionDenied('proposedApi', `"${PROPOSED_API}" is a proposed API that is not enabled for this plugin`)
-  }
-}
-// -------------------------------------------------------- end proposed API gate
 
 /** What a plugin may be told about one of its secrets. Never the value. */
 export interface PluginSecretDescription {
@@ -72,7 +64,7 @@ export const setPluginSecretVault = (next: PluginSecretVault | null): void => {
 }
 
 /** The plugin's own id, from the instance the host registered it as (`id#n`). */
-const pluginIdOf = (owner: RegisteredPlugin): string => String(owner.instanceId).replace(/#[^#]*$/, '')
+const pluginIdOf = (owner: SecretsOwner): string => String(owner.instanceId).replace(/#[^#]*$/, '')
 
 const noVault = (): Error => new Error('This host keeps no plugin secrets.')
 
@@ -342,7 +334,7 @@ const storedValue = async (pluginId: string, declared: PluginSecretDeclaration):
  * A request signed with one of the plugin's secrets.
  *
  * In this order, so nothing is read before every check has passed: the
- * proposed API, the secret's declaration, the network grant, the secret's own
+ * `secrets` proposal, the secret's declaration, the network grant, the secret's own
  * hosts, https (or loopback). Redirects are returned to the plugin rather than followed, so the
  * header goes to the host that was checked and to no other.
  */
@@ -354,8 +346,8 @@ export const signedFetch = async (
 ): Promise<HttpResponse> => {
   const auth = readHttpAuth(init.auth)
   if (!auth) throw new Error('auth must be { secret, scopes? }.')
+  assertSecretsProposal(owner)
   const pluginId = pluginIdOf(owner)
-  assertProposedSecrets(pluginId)
   const declared = owner.gate.assertSecretHost(auth.secret, url)
   assertCarriesSafely(url)
   const value = await storedValue(pluginId, declared)
@@ -394,10 +386,19 @@ export const signedFetch = async (
 
 // -------------------------------------------------------------- ctx.secrets
 
-/** `ctx.secrets.describe`: whether a secret is set, whose and its role. */
-export const describeSecret = async (owner: RegisteredPlugin, name: string): Promise<PluginSecretDescription> => {
+/** Who a secret is described or read for: the plugin's instance and its permission gate. */
+export interface SecretsOwner {
+  readonly instanceId: RegisteredPlugin['instanceId']
+  readonly gate: PermissionGate
+}
+
+/**
+ * `ctx.secrets.describe`: whether a secret is set, whose and its role. Reached
+ * only through the `secrets` proposal: the service it makes, or the parent
+ * once it has checked the plugin was given it.
+ */
+export const describeSecret = async (owner: SecretsOwner, name: string): Promise<PluginSecretDescription> => {
   const pluginId = pluginIdOf(owner)
-  assertProposedSecrets(pluginId)
   const declared = owner.gate.assertSecret(name)
   if (!vault) throw noVault()
   const status = await vault.status(pluginId, declared.name)
@@ -412,38 +413,51 @@ export const describeSecret = async (owner: RegisteredPlugin, name: string): Pro
 }
 
 /** `ctx.secrets.read`: the value itself, for a declaration that carries the raw-read grant. */
-export const readSecret = async (owner: RegisteredPlugin, name: string): Promise<PluginSecretValue> => {
-  const pluginId = pluginIdOf(owner)
-  assertProposedSecrets(pluginId)
+export const readSecret = async (owner: SecretsOwner, name: string): Promise<PluginSecretValue> => {
   const declared = owner.gate.assertSecretRead(name)
-  return storedValue(pluginId, declared)
+  return storedValue(pluginIdOf(owner), declared)
 }
 
 export type SecretsMethod = 'describe' | 'read'
 
-const tracker = (name: string) => ({ associate: name, property: 'ctx' })
-
-export class SecretsService extends Service {
-  static [Service.tracker] = tracker('secrets')
-
-  constructor(
-    ctx: Context,
-    private readonly runtime: HostRuntime,
-  ) {
-    super(ctx, 'secrets')
-  }
-
+/** `ctx.secrets`, for a plugin that names the `secrets` proposal. */
+export interface SecretsApi {
   /** Whether a declared secret is set, whose it is and its vendor role. Never the value. */
-  async describe(name: string): Promise<PluginSecretDescription> {
-    const broker = capabilityBroker()
-    if (broker) return await broker.call({ kind: 'secrets', method: 'describe', name }) as PluginSecretDescription
-    return describeSecret(this.runtime.owner(this.ctx), name)
-  }
-
+  describe(name: string): Promise<PluginSecretDescription>
   /** The value itself. Only for a secret declared with `read: true`. */
-  async read(name: string): Promise<PluginSecretValue> {
-    const broker = capabilityBroker()
-    if (broker) return await broker.call({ kind: 'secrets', method: 'read', name }) as PluginSecretValue
-    return readSecret(this.runtime.owner(this.ctx), name)
+  read(name: string): Promise<PluginSecretValue>
+}
+
+declare module './proposals.js' {
+  interface ProposedApis {
+    /**
+     * The plugin's declared secrets. A request is signed with one through
+     * `ctx.http.fetch(url, { auth: { secret } })`; this says whether it is
+     * set, whose account it is and the role it holds, and reads the value
+     * itself only for a secret declared with `read: true`.
+     */
+    readonly secrets: SecretsApi
   }
 }
+
+defineProposal(
+  SECRETS_PROPOSAL,
+  'Requests the host signs with the secrets a plugin declares, and whether each is set.',
+  (scope): SecretsApi => {
+    const owner: SecretsOwner = { instanceId: scope.instanceId, gate: scope.gate }
+    // In a plugin's own process the parent serves both calls, and checks
+    // there that it gave this plugin the proposal.
+    return {
+      async describe(name) {
+        const broker = capabilityBroker()
+        if (broker) return await broker.call({ kind: 'secrets', method: 'describe', name }) as PluginSecretDescription
+        return describeSecret(owner, name)
+      },
+      async read(name) {
+        const broker = capabilityBroker()
+        if (broker) return await broker.call({ kind: 'secrets', method: 'read', name }) as PluginSecretValue
+        return readSecret(owner, name)
+      },
+    }
+  },
+)
