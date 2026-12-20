@@ -68,6 +68,14 @@ test('everything else PowerShell is handed stays for the closer look', () => {
     run(`"Get-Content 'certs\\site.pem. .'"`),
     run('"Get-Content \'ENV~1\'"'),
     run(`"Get-Content 'docs\\SECRET~1.TXT'"`),
+    run(`"Get-Content '.e[n]v'"`),
+    run(`"Get-Content 'certs\\site.pem.'"`),
+    run(`"Get-Content 'certs\\site.pem '"`),
+    // A typographic quote ends a PowerShell string, so the words after it would run.
+    run(`"Get-Content 'a’; Remove-Item -Recurse src; ’b'"`),
+    run(`"Get-Content ‘a’; Remove-Item src"`),
+    run('Select-String -Pattern "x”; Remove-Item src; “y" -Path a.txt'),
+    run('"Select-String -Pattern \\"x”; Remove-Item src; “y\\" -Path a.txt"'),
     run(`Get-Item ${HOME}\\other`),
     // A wildcard where a file is named, a parameter not listed, an abbreviated one, a value joined with a colon.
     run('Get-Content *.ts'),
@@ -88,6 +96,23 @@ test('the warning mark: PowerShell runs whatever it is handed, so only its known
   assert.equal(commandNeedsCaution(run('Get-ChildItem'), PROJECT), false)
   assert.equal(commandNeedsCaution(run('Remove-Item src'), PROJECT), true)
   assert.equal(commandNeedsCaution(run('npm test'), PROJECT), true)
+})
+
+test('a PowerShell command whose words cannot be split is still PowerShell, and keeps the mark', () => {
+  for (const command of [
+    run('"Get-Content \\"a.txt\\""'),
+    run('"Get-Date\nRemove-Item src"'),
+    '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -c "Get-Content \\"a.txt\\""',
+    'pwsh -c "Get-Date',
+  ]) {
+    assert.equal(powerShellScript(command, true), null, command)
+    assert.equal(lowRiskCommandKind(command, PROJECT), null, command)
+    assert.equal(commandNeedsCaution(command, PROJECT), true, command)
+    // Shown whole, as any wrapper that cannot be read is.
+    assert.equal(unwrapPhoneCommand(command), command.trim(), command)
+  }
+  // Anything else whose words cannot be split is left to the shell's rule.
+  assert.equal(powerShellScript('git log --format="a\\"b"', true), undefined)
 })
 
 const allow: ApprovalOption = { id: 'allow', label: 'Allow once', intent: 'approve' }

@@ -508,9 +508,9 @@ interface PowerShellWord { readonly text: string; readonly quoted: boolean }
 
 /**
  * A PowerShell script as one command's words, or null when it is anything else. A bare word holds only letters,
- * digits and the marks of a path, a name or a wildcard; a quoted one stands alone, holds no quote of its own, and in
- * double quotes no variable or escape. So no pipe, `;`, `&`, `$`, sub-expression, splat, redirect or comment
- * reaches the reading.
+ * digits and the marks of a path, a name or a wildcard; a quoted one stands alone, holds plain ASCII and no quote of
+ * its own (PowerShell ends a string at a typographic quote too), and in double quotes no variable or escape. So no
+ * pipe, `;`, `&`, `$`, sub-expression, splat, redirect or comment reaches the reading.
  */
 const powerShellWords = (script: string): PowerShellWord[] | null => {
   const words: PowerShellWord[] = []
@@ -521,6 +521,7 @@ const powerShellWords = (script: string): PowerShellWord[] | null => {
       const close = script.indexOf(char, at + 1)
       if (close === -1) return null
       const text = script.slice(at + 1, close)
+      if (/[^\t\x20-\x7e]/.test(text)) return null
       if (char === '"' && /[$`]/.test(text)) return null
       if (close + 1 < script.length && script[close + 1] !== ' ' && script[close + 1] !== '\t') return null
       words.push({ text, quoted: true })

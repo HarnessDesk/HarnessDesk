@@ -213,6 +213,12 @@ const windowsWords = (text: string): string[] | null => {
   return words
 }
 
+/** A command's first word as Windows would start it, its quotes taken out, without reading the rest. */
+const leadingProgram = (command: string): string => {
+  const first = /^\s*(?:"([^"]*)"|(\S+))/.exec(command)
+  return (first?.[1] ?? first?.[2] ?? '').replaceAll('"', '')
+}
+
 /**
  * The script a PowerShell wrapper runs (`powershell.exe -Command Get-ChildItem -Force`, as Codex runs one on Windows),
  * undefined when the command is no such wrapper, and null when it is one that cannot be read whole. `exact` holds
@@ -220,7 +226,9 @@ const windowsWords = (text: string): string[] | null => {
  */
 export const powerShellScript = (command: string, exact = false): string | null | undefined => {
   const words = windowsWords(command.trim())
-  const [program = '', ...given] = words ?? []
+  // A command that names PowerShell is PowerShell's even when its words cannot be split, and so cannot be read.
+  if (words === null) return POWERSHELL_PROGRAMS.has(win32.basename(leadingProgram(command)).toLowerCase()) ? null : undefined
+  const [program = '', ...given] = words
   if (!POWERSHELL_PROGRAMS.has(win32.basename(program).toLowerCase())) return undefined
   if (exact && !POWERSHELL_PROGRAMS.has(program.toLowerCase()) && !POWERSHELL_HOMES.some(home => home.test(program))) return null
   let at = 0
