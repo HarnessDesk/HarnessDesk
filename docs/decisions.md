@@ -9244,6 +9244,30 @@ compatibility with versions that did not exist when it was written. A
 manifest without the field loads as before, because every plugin installed
 today predates it.
 
+## A deny's reason follows as the person's next message, from the phone too — 2026-12-19
+
+A refusal on its own tells the agent only that a step was refused. The desk's
+card already let a deny carry a reason; the phone could only refuse, so a
+person who wanted the agent to do something else had to send a second
+message (#2702). The phone now sends `reason` with a deny in
+`workspace/approval/decide`, and a desk that takes one says so with
+`capabilities.denyWithReason`.
+
+No runtime the desk drives takes words with a deny: the Codex app-server's
+v2 approval answer is a bare `decline`, and an ACP permission answer carries
+only the chosen option. So the reason is not squeezed into the decision. The host answers the request first and then queues the
+reason as the person's next message, `I declined that: <reason>`
+(`declinedWithReason`), the same text the desk's card sends, through the same
+queue a phone reply uses. It lands in the transcript, where both the desk and
+the phone show it right under the denied step and where it survives a restart.
+
+The refusal comes first and stands on its own. If the reason cannot be sent
+(earlier replies are paused, say) or the request left before the answer
+arrived, the answer says `unsentReason` and the phone keeps the words for the
+person to send, rather than losing them or reporting the whole answer as
+failed. A Team seat's request takes no reason from a phone, because a seat
+takes its messages from its Team; a reason with an allow is refused.
+
 ## The plugin API is read from the sources, and new services start as proposals — 2026-12-19
 
 A version is only a promise if something checks it. `PLUGIN_API_VERSION`
