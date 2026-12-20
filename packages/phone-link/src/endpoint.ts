@@ -1,5 +1,5 @@
 import type { PhoneRefusalReason } from '@harnessdesk/protocol'
-import { FirstPhoneMessage, PhoneToDesk, CloseCode, type RefusalReason } from '@harnessdesk/contract'
+import { FirstPhoneMessage, PhoneToDesk, CloseCode, type DeskPlatform, type RefusalReason } from '@harnessdesk/contract'
 import {
   E2eeError, HELLO_LENGTH, FRAME_HELLO, KIND_MEDIA, acceptHandshake, b64u, fromB64u, generatePushKey, handshakeDeviceMessage, handshakeEnrollMessage,
   idFromPub, utf8, verifyEd25519, type Session,
@@ -41,6 +41,8 @@ export interface EndpointDeps {
    * refused, so an account link is never a way in for a key the account did not name.
    */
   readonly expectDevice?: string
+  /** What this desk runs on, told to a phone as it signs in or pairs. Left out on a platform the phone has no word for. */
+  readonly platform?: DeskPlatform
   onFailure?(reason: string): void
   /** A phone was turned away at sign-in for a reason the person at the desk can be told. `name` is what it claimed. */
   onRefused?(refusal: { readonly reason: PhoneRefusalReason; readonly name: string | null }): void
@@ -206,7 +208,7 @@ export class PhoneEndpoint {
       this.#device = registry.get(id)
       this.#signedIn()
       // The push key rides every sign-in too, so a phone paired before it kept one, or one that lost it, has it again.
-      await this.#send({ t: 'auth.ok', pushKey: device.pushKey, kid: device.kid, epoch: ring.epoch, seq: ring.seq })
+      await this.#send({ t: 'auth.ok', pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq })
       return
     }
     const devicePub = fromB64u(parsed.data.devicePub)
@@ -243,8 +245,10 @@ export class PhoneEndpoint {
     this.deps.onPaired?.(device)
     this.#device = device
     this.#signedIn()
-    await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, epoch: ring.epoch, seq: ring.seq })
+    await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq })
   }
+
+  #platform(): { platform?: DeskPlatform } { return this.deps.platform ? { platform: this.deps.platform } : {} }
 
   #expected(deviceId: string): boolean { return this.deps.expectDevice === undefined || this.deps.expectDevice === deviceId }
 
@@ -354,3 +358,7 @@ export class PhoneEndpoint {
     this.#timer = null
   }
 }
+
+/** What a phone calls a desk running on `platform` (Node's name for it), or undefined for one it has no word for. */
+export const deskPlatform = (platform: string): DeskPlatform | undefined =>
+  platform === 'darwin' ? 'mac' : platform === 'win32' ? 'windows' : platform === 'linux' ? 'linux' : undefined

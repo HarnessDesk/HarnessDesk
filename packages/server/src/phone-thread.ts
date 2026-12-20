@@ -1,11 +1,11 @@
 import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { basename, isAbsolute, relative } from 'node:path'
+import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneWorkFileChange, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
   PlanStep, Session, Turn, UserContent,
 } from '@harnessdesk/protocol'
-import { commandForApproval, commandTitle, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
+import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -351,6 +351,9 @@ export const isLowRiskCommand = (command: string, cwd: string | null | undefined
  * which execute the project's code. Null when it is not low risk at all.
  */
 export const lowRiskCommandKind = (command: string, cwd: string | null | undefined): 'read' | 'run' | null => {
+  // On Windows the agent runs each command through PowerShell, whose own reads are judged by its own words.
+  const powerShell = powerShellScript(command, true)
+  if (powerShell !== undefined) return powerShell !== null && isPowerShellRead(powerShell, cwd) ? 'read' : null
   const script = unwrapPhoneCommand(command, true)
   const commands = script === null ? null : plainCommands(script.trim())
   if (commands === null) return null
@@ -387,6 +390,9 @@ const PACKAGE_TOOLS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'pip', 'pip3', 'gem
  * allow rule: a command without the mark is still allowed only once, behind the phone's own check.
  */
 export const commandNeedsCaution = (command: string, cwd: string | null | undefined): boolean => {
+  // PowerShell runs whatever it is handed, as a shell does: only its known reads go without the mark.
+  const powerShell = powerShellScript(command, true)
+  if (powerShell !== undefined) return powerShell === null || !isPowerShellRead(powerShell, cwd)
   const script = unwrapPhoneCommand(command, true)
   const commands = script === null ? null : plainCommands(script.trim())
   if (commands === null) return true
@@ -443,6 +449,156 @@ const isLowRiskRun = (words: readonly string[], cwd: string | null | undefined):
   if (program === 'pytest') return follows(given, PYTEST, cwd)
   if (program === 'tsc') return given.includes('--noEmit') && follows(given, TSC, cwd)
   return false
+}
+
+// ------------------------------------------------------------ PowerShell reads
+
+/**
+ * What one word given to a PowerShell read may be: a `path` inside the project named whole, `names` to list (a
+ * wildcard allowed), `text` to look for or to print a date with, a `number`, or a shape.
+ */
+type PowerShellKind = 'path' | 'names' | 'text' | 'number' | RegExp
+
+interface PowerShellUsage {
+  /** Parameters that stand alone, by their whole name in lower case. */
+  readonly switches?: readonly string[]
+  /** Parameters that take the next word, and what that word may be. */
+  readonly valued?: Readonly<Record<string, PowerShellKind>>
+  /** What a word that is no parameter may be, by its place among such words; null when none may be given. */
+  readonly rest?: (index: number, patternSaid: boolean) => PowerShellKind | null
+}
+
+const POWERSHELL_PATHS = { '-path': 'path', '-literalpath': 'path' } as const
+
+/**
+ * PowerShell's own reads, as the agent runs them on Windows (`Get-ChildItem`, `Get-Content`): each by its whole
+ * name, with the parameters that only say where to look and how to print, and nothing that writes, runs or reaches
+ * past the project. A name, a parameter or an abbreviation not listed here leaves the command for the closer look.
+ */
+const POWERSHELL_READERS: Readonly<Record<string, PowerShellUsage>> = {
+  'get-childitem': {
+    switches: ['-force', '-recurse', '-name', '-file', '-directory'],
+    valued: { ...POWERSHELL_PATHS, '-filter': 'names', '-include': 'names', '-exclude': 'names', '-depth': 'number' },
+    rest: index => index === 0 ? 'path' : index === 1 ? 'names' : null,
+  },
+  'get-content': {
+    switches: ['-raw'],
+    valued: { ...POWERSHELL_PATHS, '-totalcount': 'number', '-head': 'number', '-first': 'number', '-tail': 'number', '-last': 'number', '-encoding': /^[A-Za-z0-9-]+$/ },
+    rest: () => 'path',
+  },
+  'get-location': {},
+  'get-date': { valued: { '-format': 'text', '-uformat': 'text' } },
+  'test-path': { valued: { ...POWERSHELL_PATHS, '-pathtype': /^(?:leaf|container|any)$/i }, rest: index => index === 0 ? 'path' : null },
+  // A search of what files hold, given its files by name, as `grep` is.
+  'select-string': {
+    switches: ['-simplematch', '-casesensitive', '-list', '-notmatch', '-allmatches', '-quiet'],
+    valued: { ...POWERSHELL_PATHS, '-pattern': 'text', '-context': 'number' },
+    rest: (index, patternSaid) => index === 0 && !patternSaid ? 'text' : 'path',
+  },
+  'get-item': { switches: ['-force'], valued: POWERSHELL_PATHS, rest: () => 'path' },
+  'resolve-path': { valued: POWERSHELL_PATHS, rest: () => 'path' },
+}
+/** The short names Windows PowerShell gives those reads. */
+const POWERSHELL_ALIASES: Readonly<Record<string, string>> = {
+  gci: 'get-childitem', ls: 'get-childitem', dir: 'get-childitem', gc: 'get-content', cat: 'get-content', type: 'get-content',
+  gl: 'get-location', pwd: 'get-location', sls: 'select-string', gi: 'get-item', rvpa: 'resolve-path',
+}
+
+interface PowerShellWord { readonly text: string; readonly quoted: boolean }
+
+/**
+ * A PowerShell script as one command's words, or null when it is anything else. A bare word holds only letters,
+ * digits and the marks of a path, a name or a wildcard; a quoted one stands alone, holds plain ASCII and no quote of
+ * its own (PowerShell ends a string at a typographic quote too), and in double quotes no variable or escape. So no
+ * pipe, `;`, `&`, `$`, sub-expression, splat, redirect or comment reaches the reading.
+ */
+const powerShellWords = (script: string): PowerShellWord[] | null => {
+  const words: PowerShellWord[] = []
+  for (let at = 0; at < script.length;) {
+    const char = script[at]!
+    if (char === ' ' || char === '\t') { at++; continue }
+    if (char === '\'' || char === '"') {
+      const close = script.indexOf(char, at + 1)
+      if (close === -1) return null
+      const text = script.slice(at + 1, close)
+      if (/[^\t\x20-\x7e]/.test(text)) return null
+      if (char === '"' && /[$`]/.test(text)) return null
+      if (close + 1 < script.length && script[close + 1] !== ' ' && script[close + 1] !== '\t') return null
+      words.push({ text, quoted: true })
+      at = close + 1
+      continue
+    }
+    let end = at
+    while (end < script.length && script[end] !== ' ' && script[end] !== '\t') end++
+    const text = script.slice(at, end)
+    if (!/^[A-Za-z0-9_.\\/:*?-]+$/.test(text)) return null
+    words.push({ text, quoted: false })
+    at = end
+  }
+  return words.length > 0 ? words : null
+}
+
+/**
+ * A place given to a PowerShell read, by Windows' rules whatever system reads it: inside the project and named
+ * whole, never the home folder, a share, the top of a drive, another drive's folder, a provider (`Env:`, `HKLM:`)
+ * or anything `..` climbs to, and never a place that holds a credential.
+ *
+ * Named whole, because Windows reaches one file by more than one spelling: PowerShell expands `[…]` as it does `*`
+ * and `?`, so `'[.]env'` reads `.env`; Windows drops a name's trailing dots and spaces, so `.env.` does too; and a
+ * short name (`ENV~1`) is another file's second name. Each is refused, so the name checked is the file read.
+ */
+const windowsPlace = (word: string, cwd: string | null | undefined, wildcards: boolean): boolean => {
+  if (/[[\]~]/.test(word) || (!wildcards && WILDCARD.test(word))) return false
+  if (/^[\\/]/.test(word)) return false
+  const drive = /^[A-Za-z]:[\\/]/.test(word)
+  if (word.slice(drive ? 2 : 0).includes(':')) return false
+  let inside = word
+  if (drive) {
+    if (!cwd || !/^[A-Za-z]:[\\/]/.test(cwd)) return false
+    inside = win32.relative(cwd, word)
+    if (inside === '' || inside.startsWith('..') || win32.isAbsolute(inside)) return false
+  }
+  const parts = inside.split(/[\\/]/)
+  if (parts.some(part => part === '..' || (part !== '.' && /[. ]$/.test(part)))) return false
+  const bare = parts.join('/')
+  return !SENSITIVE_PATH.test(bare) && !namesSecret(bare)
+}
+
+const powerShellFits = (word: PowerShellWord, kind: PowerShellKind, cwd: string | null | undefined): boolean => {
+  if (kind instanceof RegExp) return kind.test(word.text)
+  switch (kind) {
+    case 'text': return true
+    case 'number': return /^\d+$/.test(word.text)
+    case 'path': return word.text !== '' && !word.text.startsWith('-') && windowsPlace(word.text, cwd, false)
+    case 'names': return word.text !== '' && !word.text.startsWith('-') && windowsPlace(word.text, cwd, true)
+  }
+}
+
+/** Whether a PowerShell script is one of PowerShell's own reads, given only what `POWERSHELL_READERS` lists. */
+const isPowerShellRead = (script: string, cwd: string | null | undefined): boolean => {
+  const words = powerShellWords(script)
+  const [first, ...given] = words ?? []
+  if (!first || first.quoted) return false
+  const name = first.text.toLowerCase()
+  const cmdlet = Object.hasOwn(POWERSHELL_ALIASES, name) ? POWERSHELL_ALIASES[name]! : name
+  if (!Object.hasOwn(POWERSHELL_READERS, cmdlet)) return false
+  const usage = POWERSHELL_READERS[cmdlet]!
+  const patternSaid = given.some(word => !word.quoted && word.text.toLowerCase() === '-pattern')
+  let place = 0
+  for (let at = 0; at < given.length; at++) {
+    const word = given[at]!
+    if (!word.quoted && word.text.startsWith('-')) {
+      const parameter = word.text.toLowerCase()
+      if (usage.switches?.includes(parameter)) continue
+      const kind = usage.valued && Object.hasOwn(usage.valued, parameter) ? usage.valued[parameter] : undefined
+      const value = given[++at]
+      if (kind === undefined || value === undefined || (!value.quoted && value.text.startsWith('-')) || !powerShellFits(value, kind, cwd)) return false
+      continue
+    }
+    const kind = usage.rest?.(place++, patternSaid) ?? null
+    if (kind === null || !powerShellFits(word, kind, cwd)) return false
+  }
+  return true
 }
 
 const insideProject = (path: string, cwd: string | null | undefined): boolean => {

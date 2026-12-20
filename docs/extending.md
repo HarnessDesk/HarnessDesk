@@ -106,6 +106,11 @@ permissions: {
 }
 ```
 
+`ctx.http.fetch` follows up to five redirects, and holds each one to the same
+`network` grant before it is requested: a redirect to a host the plugin was not
+granted is refused, not followed. A hop to another origin drops the request's
+`Authorization` and `Cookie` headers.
+
 Built-in plugins are held to their manifests exactly like third-party ones. That
 is deliberate: a permission model only stays correct if the code you ship every
 day runs through it.

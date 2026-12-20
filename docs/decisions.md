@@ -9244,6 +9244,58 @@ compatibility with versions that did not exist when it was written. A
 manifest without the field loads as before, because every plugin installed
 today predates it.
 
+## A bridge's own copy of its CLI is named, not only defaulted to — 2026-12-19
+
+The Claude bridge runs the Claude Code its Agent SDK ships whenever no
+installed copy qualifies, so a desk without the CLI listed Claude as
+available. The agent's sign-in, sign-out and status, though, ran the bare
+name `claude`, which nothing on such a computer answers (#2700). The
+install service now names the carried copy as the CLI the bridge drives
+when nothing installed qualifies. It finds that copy from the bridge's
+entry, the way the SDK itself finds it: the SDK package, then its
+per-platform sibling. The adapter already runs the agent's account
+commands with the copy it drives, so they reach the same program the
+sessions use, and Settings lists it as the fallback in use, "bundled with
+HarnessDesk". An installed copy that qualifies still wins, as before.
+
+**Rejected:** reading `CLAUDE_CODE_EXECUTABLE` in the executable lookup.
+It helps only someone who already knows the variable and the path inside
+the app. A copy installed beside the app on the desk's PATH works too, but
+it asks for a second install of something the app already ships.
+
+## A Windows command is shown as typed, and PowerShell's reads are reads — 2026-12-19
+
+Codex reports each command as one string, its words joined with POSIX shell
+quoting, on Windows too. There every quoted backslash is doubled, so a phone
+test on a Windows desk saw `"C:\\Windows\\…\\powershell.exe" -Command Get-Date`
+on every card (#2699). The Codex adapter reads such a string back into its
+words and joins them the way Windows quotes them, but only when the command
+runs in a Windows folder, and only when the string is nothing but quoted
+words. A pipe, a variable or a bare backslash means Codex did not write it
+that way, and it is shown as sent. Doing this once in the adapter puts the
+same text on the desk's card, in its history and on the phone.
+
+The phone's harmless reading reads a `powershell`/`pwsh -Command` wrapper
+apart from shell words. Its script must be one cmdlet from a short list of
+PowerShell's own reads, with only listed parameters by their whole names,
+and paths that stay inside the project by Windows' rules (`path.win32`,
+whatever system reads it). No provider (`Env:`, `HKLM:`), share, other drive,
+`..` or credential file is accepted, and nothing that pipes, substitutes or
+calls passes. Anything else PowerShell is handed keeps the warning mark, as
+a shell's script would. The program must be PowerShell's plain name or the
+folder Windows keeps it in, the same rule a shell gets.
+
+Workspace write on Windows says when the agent's own sandbox is not ready
+(`windowsSandbox/readiness`). Without it the agent asks before each edit,
+which is what the test saw. The label stays, because the choice is still
+the one made. The description changes, because what the choice does on this
+computer is the fact that varies.
+
+**Rejected:** answering PowerShell reads on the desk without asking. The
+agent owns its approvals, and a read the desk waved through would be a rule
+the agent never saw. Setting up the sandbox from the desk is left for later:
+it can raise an administrator prompt, and that deserves its own flow.
+
 ## A deny's reason follows as the person's next message, from the phone too — 2026-12-19
 
 A refusal on its own tells the agent only that a step was refused. The desk's

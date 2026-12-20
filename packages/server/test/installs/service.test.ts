@@ -444,6 +444,43 @@ test('a bridge is pointed at the chosen CLI, and a registry adapter row is told 
   assert.equal(piCli?.path, '/opt/homebrew/bin/pi')
 })
 
+test('with no CLI installed, the bridge, its sign-in and Settings all name the copy the bridge carries (#2700)', async (t) => {
+  /* A desk with no Claude CLI listed Claude as available, ran it on the bridge's own copy, then sent Sign in to a bare
+     `claude` that nothing on the computer answered. The copy the bridge carries is now what the service names: the
+     adapter hands it to the bridge, runs the agent's sign-in, sign-out and status with it, and Settings shows it in use. */
+  const store = await tempStore(t, [
+    { id: 'claude-code', name: 'Claude', template: 'claude-code' },
+    { id: 'pi-acp', name: 'pi', command: 'npx', args: ['-y', 'pi-acp@0.0.33'], registry: { id: 'pi-acp', version: '0.0.33' } },
+  ])
+  const BUNDLED = '/Applications/HarnessDesk.app/Contents/Resources/app.asar.unpacked/node_modules/agent-sdk-darwin-arm64/claude'
+  const asked: string[] = []
+  const options = (files: Record<string, string | null>) => ({
+    stateDir: STATE,
+    store,
+    locate: machine(files),
+    embeddedCopy: (bridge: string, embedded: { readonly package: string }) => {
+      asked.push(`${bridge} ${embedded.package}`)
+      return { path: BUNDLED, version: '2.1.334' }
+    },
+  })
+  const claude = store.configs().find((config) => config.id === 'claude-code')!
+  const bare = new InstallService(options({}))
+  assert.deepEqual(await bare.executableFor(claude, claude.executable!), { path: BUNDLED, version: '2.1.334' })
+  assert.deepEqual(asked, ['claude-acp @anthropic-ai/claude-agent-sdk'], 'found from the bridge, by the package that ships it')
+  const described = await bare.describe(claude)
+  assert.equal(described?.chosen, null)
+  assert.deepEqual(described?.fallback, { command: BUNDLED, version: '2.1.334', managed: false, bundled: true })
+
+  // An agent whose bridge carries nothing still runs as before: nothing named, the bridge's own default.
+  const pi = store.configs().find((config) => config.id === 'pi-acp')!
+  assert.equal(await bare.executableFor(pi, bare.executableSpecFor(pi)!), null)
+
+  // An installed copy that qualifies still wins; the carried one stands by, and Settings leaves it out.
+  const installed = new InstallService(options({ '/Users/x/.local/bin/claude': '2.1.240 (Claude Code)' }))
+  assert.deepEqual(await installed.executableFor(claude, claude.executable!), { path: '/Users/x/.local/bin/claude', version: '2.1.240' })
+  assert.equal((await installed.describe(claude))?.chosen?.path, '/Users/x/.local/bin/claude')
+})
+
 test('the Cursor add page, settings and bridge find vendor releases when PATH only offers an old copy', async (t) => {
   const store = await tempStore(t, [{ id: 'cursor', template: 'cursor' }])
   const home = await mkdtemp(join(tmpdir(), 'hd-cursor-installs-'))

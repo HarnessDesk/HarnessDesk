@@ -511,6 +511,8 @@ export interface InstallInfo {
     readonly version: string | null
     /** True when the fallback is a download the desk made and can replace. */
     readonly managed: boolean
+    /** True when the fallback is the copy the agent's bridge carries, which ships with HarnessDesk. */
+    readonly bundled?: boolean
   } | null
   /** The oldest version that can do the job, and why, when there is a floor. */
   readonly minVersion?: string
