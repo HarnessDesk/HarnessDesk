@@ -80,6 +80,8 @@ never runs half-wired.
 | `ctx.forge` | Signing and transcript publication (`forge.publish`); host-executed push, PR, review, comment and review-thread writes (`forge.write`): “Push branches and open, update and merge pull requests through HarnessDesk, as you, recorded in the project's Git record.” |
 | `ctx.ios` | The iOS Simulator, via `simctl` |
 | `ctx.android` | Android devices and emulators, via `adb` |
+| `ctx.jobs` | Long work in the background — a build, a render, an export — that outlives the turn which started it; see [jobs and artifacts](#jobs-and-artifacts). A [proposed API](#proposed-apis): name `jobs` in `proposedApi` |
+| `ctx.artifacts` | The files that work makes, kept by the desk outside the checkout and handed to agents as `artifact:<id>` references. A proposed API: name `artifacts` in `proposedApi` |
 | `ctx.workspace` | The root the call runs in, and its git branch when that is the open project |
 | `ctx.harness` | This plugin's identity and logging |
 
@@ -611,7 +613,7 @@ plugin needing more should ship its own panel through `ctx.ui`.
 `ctx.ui` contributes interface, and what travels is **data**, not components.
 Reference the published `hd.panel` component and hand it `UiPanelData` — blocks
 of `markdown`, `keyValue`, `list`, `actions`, `code`, `document`, `table`,
-`tree`, and `diff`:
+`tree`, `diff`, `image`, and `video`:
 
 ```ts
 let dispose = null
@@ -684,19 +686,21 @@ the plugin loads.
 Why the plugin declares the set rather than the app choosing a place — and what
 Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-where-its-ui-may-dock).
 
-#### The nine blocks
+#### The eleven blocks
 
 | Block | For | Notes |
 | --- | --- | --- |
 | `markdown` | A paragraph | |
 | `keyValue` | Facts in two columns | |
 | `list` | Rows, optionally ticked | `done: true/false` renders a todo tick |
-| `actions` | Buttons | Each names a command contribution |
+| `actions` | Buttons | Each names a command contribution, or a `job` kind of yours with its `input` |
 | `code` | Source, highlighted | `language`, or the extension of `path`; `decorations` mark lines; `editable` + `onSave` makes it writable |
 | `document` | Long prose with foldable headings | `collapsed: true` starts a section folded |
 | `table` | Columns that line up | Rows are **keyed by column**, so a missing cell is empty, never the next column's |
 | `tree` | Nesting — a directory, a plan | A node's `action` runs on click |
 | `diff` | A patch | `wholeFile: true` when the payload is content rather than a diff |
+| `image` | A picture you keep as an artifact | `artifact: 'artifact:<id>'`, `alt`, `caption`; a click shows it larger |
+| `video` | A video you keep as an artifact | `artifact`, `caption`; played in place with the platform's controls |
 
 A `code` block's decorations are `{ fromLine, toLine?, severity, message? }` —
 1-based, inclusive, the way every compiler and stack trace you are reading from
@@ -708,6 +712,115 @@ An `editable` block reports what was typed by running its `onSave` command with
 the whole text as the argument — the same mechanism a button uses, because there
 is no second one. An `editable` block with no `onSave` renders read-only rather
 than taking someone's typing and dropping it.
+
+### Jobs and artifacts
+
+Some work takes minutes and ends in a file: archiving an app build, rendering
+a video, exporting store screenshots, a daily step that writes a report. A
+tool call is the wrong shape for it — it holds the agent's turn, it has a
+time limit, and what it makes ends up scattered through a checkout. Define
+the work as a **job** instead, and keep what it makes as **artifacts**.
+
+Both are [proposed APIs](#proposed-apis), so they can still change: name them
+in the manifest to get them.
+
+```json
+{ "id": "acme.release", "proposedApi": ["jobs", "artifacts"] }
+```
+
+A job's own `job.artifacts.put` comes with `jobs`; `ctx.artifacts` (putting
+outside a job, listing and opening) needs `artifacts` too.
+
+```ts
+ctx.jobs.define('archive', {
+  title: 'Archive the app',
+  description: 'Builds a signed archive of the app for the store.',
+  inputSchema: { type: 'object', properties: { scheme: { type: 'string' } }, required: ['scheme'] },
+  async run(input, job) {
+    job.progress(0, 'Resolving packages')
+    const out = `${job.workDir}/App.xcarchive.zip`
+    const result = await ctx.shell.run('xcodebuild', [/* … */], { timeoutMs: 15 * 60_000 })
+    job.log(result.stdout)
+    job.progress(0.9, 'Keeping the archive')
+    const archive = await job.artifacts.put({ name: 'App.xcarchive.zip', path: out, kind: 'archive', build: '512' })
+    return { archive: archive.reference }
+  },
+})
+```
+
+Defining a kind gives every agent a `start_archive` tool that answers **at
+once** with the job's id, plus `job_status` (state, progress, the end of the
+log, the result and the artifacts' facts) and `job_stop` — so an agent starts
+the work, carries on, and looks again later. Nothing about a job blocks a
+turn. A panel button starts one too: `{ label: 'Archive', job: 'archive',
+input: { scheme: 'App' } }` in an `actions` block starts it as the person's.
+`ctx.jobs.start(kind, input)`, `status`, `list` and `stop` do the same from
+your own code, for your own jobs only. `define` returns a function that
+withdraws the kind and its tools; a plugin's kinds also go when it stops.
+
+The desk owns every job: its id, its state (`queued`, `running`,
+`succeeded`, `failed`, `cancelled`, `interrupted`), its progress, a log file in
+the desk's data folder (kept to 4 MB), its timestamps, its result (any JSON,
+up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
+
+| | |
+| --- | --- |
+| `job.progress(fraction, message?)` | How far along, 0 to 1, or `null` when you cannot say |
+| `job.log(line)` | A line in the job's log |
+| `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
+| `job.workDir` | A folder the desk made for this job alone, removed when it ends |
+| `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
+| `job.artifacts.put(spec)` | Keeps a file this job made (below) |
+
+A job runs where your tool calls run — in its own process for an installed
+plugin — under your manifest's grants, as whoever started it. It outlives the
+turn and the conversation that started it. At most two jobs of one plugin run
+at a time; the rest wait their turn as `queued`, and run in the project they
+were started in — if that project has closed or another has opened in its
+place meanwhile, the job fails with that reason rather than run elsewhere. If
+the desk quits or restarts while a job runs, the job ends `interrupted`, with that reason,
+rather than staying `running` forever: start it again to finish it.
+
+Stop records the job as `cancelled` at once, but its place among your
+plugin's two stays taken until `run` returns: code that ignores the signal
+holds up your own queue and nobody else's. In an installed plugin, code still
+running ten seconds after a Stop is ended with the plugin's process, which
+the desk then starts again.
+
+A person sees a job in two places. In the conversation that started it, it
+is one of the [background tasks](background-tasks.md), with its progress, its
+log and a Stop. And Activity lists every job on the desk, whoever started it,
+with Stop on the live ones and the log one click away.
+
+**Artifacts** are what a job leaves behind, kept by the desk in a store of
+its own for each project rather than in a checkout:
+
+```ts
+const facts = await ctx.artifacts.put({ name: 'home.png', bytes })            // or { path }
+const shots = await ctx.artifacts.list({ kind: 'image' })
+const head = await ctx.artifacts.open(facts.reference, { offset: 0, length: 4096 })
+```
+
+Each records its id, `kind` (`image`, `video`, `audio`, `archive`, `document`
+or `other`, from the name when you do not say), name, size, SHA-256, the job
+that made it, the commit checked out in the project and a `build` when you
+give one, when it was made, and how long it is kept. `retention` is `{ keep:
+N }` — the newest N of that kind from your plugin in that project — or `{
+days: N }`; the default is `{ keep: 10 }`, and the desk clears the rest on its
+own. A `path` is read from the job's own folder, or, with `workspace.read`,
+from a file `ctx.fs` could read there — so a project opened at a subfolder
+of a repository puts files from that subfolder, not from the repository
+around it; bytes go up to 64 MB, and `open` reads up to 32 MB at a time. You
+list and open only your own artifacts.
+
+An agent is never handed an artifact's bytes: `job_status` gives it the
+reference, `artifact:<id>`, with the facts above. A panel shows one with an
+`image` or `video` block naming that reference; the window reads the bytes
+from the desk over its own channel, so a plugin never gives the window an
+address to load.
+
+Jobs and artifacts are new API, offered as the `jobs` and `artifacts`
+proposals; the two panel blocks belong to `artifacts`.
 
 ### A screen of its own
 
@@ -802,8 +915,8 @@ apply(ctx) {
   not stop. After three such restarts within ten minutes, the next one
   stops the plugin until the person restarts it. Until a handler ends, its call counts towards the page's 64 at
   once. Work that takes longer is not a call: answer at once, do the work in
-  the process, and report it to the page with `post` (and, once plugins can
-  run jobs, as a job of the desk's own).
+  the process, and report it to the page with `post` (or run it as a
+  [job](#jobs-and-artifacts), which the desk keeps a record of).
 - `post(name, data)` sends an event to every open page of this plugin and
   resolves to how many it was sent to. Nothing is queued for a page that is
   closed: keep the state in the process, and let the page ask for it when it
@@ -1215,9 +1328,13 @@ service does, and `onDispose` runs when the plugin stops. A proposal whose
 service is served from the host for an installed plugin's process checks
 `PluginCapabilityHost.assertProposal` there first. A proposal is a member of
 `ctx` from the start, not a service to wait for: a plugin that lists one in
-`inject` is not started, and says to take it out. This version defines one,
-`app`, the plugin's side of its own screen
-([A screen of its own](#a-screen-of-its-own)).
+`inject` is not started, and says to take it out. A proposal that adds
+contributions, as a job kind and its tools do, is also given the kernel's
+runtime and the plugin as registered there, which owns them.
+
+This version offers three: `app`, the plugin's side of its own screen
+([A screen of its own](#a-screen-of-its-own)), and `jobs` and `artifacts`
+([jobs and artifacts](#jobs-and-artifacts)).
 
 ### Installation and development
 

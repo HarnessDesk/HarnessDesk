@@ -233,9 +233,9 @@ The consequences:
   request frame itself, so the host checks each one against the grants it
   holds before any engine sees it. An `editor/*` request needs `editor`, plus
   `workspace.read` to show or mark a file and `workspace.write` to change one,
-  and a change is refused while an agent's tool call runs in that process:
-  the frame cannot say who asked, and an agent's edits belong to its own
-  runtime and its own approval.
+  and a change is refused while an agent's tool call, or a job an agent
+  started, runs in that process: the frame cannot say who asked, and an
+  agent's edits belong to its own runtime and its own approval.
 
 ### 3. The host holds the authority
 

@@ -1,6 +1,7 @@
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protocol'
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
+import type { ArtifactFacts, ArtifactKind, ArtifactRetention, PluginJob, PluginJobProgress, PluginJobStarter, PluginJobStatus } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
   ContextSuggestion,
@@ -107,7 +108,13 @@ import type {
 //    an event for the plugin's open pages, answered `{ delivered }`. They
 //    carry JSON only and are refused to a process whose plugin was not
 //    granted `app`.
-export const EXTENSION_PROTOCOL_VERSION = 21
+// 22 adds plugin jobs and artifacts: the parent's `job/run` and `job/cancel`
+//    (a job's code runs in its plugin's process, under a lease whose
+//    deadline waits for the job, and stops on its signal), and the child's
+//    `jobs/*` and `artifacts/*`, answered from the host's record for the
+//    process's own plugin; a start or a put names its lease, and the parent
+//    takes the conversation, the checkout and who started it from there.
+export const EXTENSION_PROTOCOL_VERSION = 22
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -290,6 +297,24 @@ export interface PluginHostMethods {
     result: null
   }
   'host/stats': { params: Record<string, never>; result: PluginHostStats }
+  /**
+   * Runs a job of a kind this process's plugin defined, for a job the host
+   * started. Answered when the job's code returns, however long that is.
+   */
+  'job/run': {
+    params: {
+      readonly capabilityLease?: string
+      readonly kind: string
+      readonly jobId: string
+      readonly input: unknown
+      readonly scope: ScopeQuery
+      readonly workDir: string
+      readonly startedBy: PluginJobStarter
+    }
+    result: { readonly value?: unknown }
+  }
+  /** Aborts a running job's signal. A job this process is not running is ignored. */
+  'job/cancel': { params: { readonly jobId: string }; result: null }
 }
 
 export type PluginHostMethodName = keyof PluginHostMethods
@@ -355,8 +380,35 @@ export interface CapabilityHttpInit {
   readonly timeoutMs?: number
 }
 
+/** An artifact put over the pipe: bytes travel as base64. */
+export interface ArtifactPutWire {
+  readonly name: string
+  readonly path?: string
+  readonly bytes?: string
+  readonly kind?: ArtifactKind
+  readonly mimeType?: string
+  readonly build?: string
+  readonly retention?: ArtifactRetention
+  readonly job?: string
+}
+
 export interface ChildToHostMethods {
   'capability/call': { params: { readonly lease?: string; readonly call: CapabilityCall }; result: unknown }
+  /**
+   * Plugin jobs and artifacts, for this process's own plugin. A start and a
+   * put name the lease of the call they belong to, if any: the parent takes
+   * the conversation, the checkout and the starter from it.
+   */
+  'jobs/start': { params: { readonly lease?: string; readonly kind: string; readonly input?: unknown }; result: PluginJob }
+  'jobs/status': { params: { readonly jobId: string }; result: PluginJobStatus }
+  'jobs/list': { params: Record<string, never>; result: readonly PluginJob[] }
+  'jobs/stop': { params: { readonly jobId: string }; result: boolean }
+  'jobs/progress': { params: { readonly jobId: string; readonly progress: PluginJobProgress }; result: null }
+  'jobs/log': { params: { readonly jobId: string; readonly line: string }; result: null }
+  'artifacts/put': { params: { readonly lease?: string; readonly spec: ArtifactPutWire }; result: ArtifactFacts }
+  'artifacts/list': { params: { readonly kind?: ArtifactKind; readonly job?: string }; result: readonly ArtifactFacts[] }
+  /** Base64 of the bytes asked for. */
+  'artifacts/open': { params: { readonly reference: string; readonly offset?: number; readonly length?: number }; result: string }
   'computer/call': { params: { readonly invocation: string; readonly call: ComputerCall }; result: unknown }
   'ios/call': { params: { readonly invocation: string; readonly call: IosCall }; result: unknown }
   'browser/ensure': { params: { readonly invocation: string }; result: null }

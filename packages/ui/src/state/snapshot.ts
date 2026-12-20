@@ -13,6 +13,7 @@ import type {
   AgentEntry,
   AgentError,
   BackgroundTask,
+  PluginJob,
   Approval,
   BoardEvidence,
   ConfigOption,
@@ -529,6 +530,11 @@ export interface AppSnapshot {
    * nothing rather than an empty array that has to be length-checked.
    */
   readonly tasks: ReadonlyMap<SessionKey, readonly BackgroundTask[]>
+  /**
+   * Every plugin job on the desk, running and queued ones first. Null until
+   * the Jobs list first asks; `jobs/changed` keeps it current after that.
+   */
+  readonly pluginJobs: readonly PluginJob[] | null
 
   readonly approvals: readonly PendingApproval[]
   readonly notices: readonly Notice[]
@@ -1118,6 +1124,7 @@ const EMPTY: AppSnapshot = {
   queues: new Map(),
   recoverableDrafts: new Map(),
   tasks: new Map(),
+  pluginJobs: null,
   historyImports: {},
   historyRevision: 0,
   previewSessions: new Set(),
@@ -1268,6 +1275,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   queues: new Map(),
   recoverableDrafts: new Map(),
   tasks: new Map(),
+  pluginJobs: null,
   foldersGone: new Map(),
   boundFolderStates: new Map(),
   retainedFolderSessions: new Set(),
