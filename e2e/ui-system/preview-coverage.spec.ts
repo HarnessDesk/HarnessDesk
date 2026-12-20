@@ -873,7 +873,7 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
-    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
+    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=settings-plugin-steps', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
       // These app scenes own timers and subscriptions, so each gets its own context.
       // Use the configured base URL: the inventory page starts on about:blank.
@@ -888,6 +888,7 @@ test.describe('preview coverage', () => {
           expect((await collectCoverage(page)).covered).toContain('components/LeadPullRequestStatus.tsx#LeadPullRequestStatus')
         }
         if (query === 'lead-synthetic=settings-configured') await expect(page.getByRole('combobox', { name: 'Permission mode', exact: true })).toBeVisible()
+        if (query === 'lead-synthetic=settings-plugin-steps') await expect(page.getByRole('combobox', { name: 'Release build to everyone (Shipper)', exact: true })).toBeVisible()
         // The Lead's offered note sits under the reply it came with, with Keep, Edit and No.
         if (query === 'lead-synthetic=memory-proposal') await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible()
         // The Lead's proposed settings changes sit under the reply that proposes them, each with Apply and No.

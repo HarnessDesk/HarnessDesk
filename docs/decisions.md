@@ -9544,3 +9544,68 @@ read, any member may still be added as a minor step.
 Rule: `--check` and `pnpm plugin-api` print each line they counted as minor,
 with its rule and what it gained, so a reviewer reads the claim rather than
 trusting it.
+
+## A plugin's step waits for the person, and the host keeps the answer — 2026-12-19
+
+A plugin that archives builds, uploads them for testing, submits them for
+review, releases them or posts in public is doing something the person has
+to own. The host now holds those steps. A plugin declares each one as an
+action in its manifest, with the sentence the person reads, whether it can be
+undone and who sees the result; a tool names the action it performs. Before
+the plugin's code runs, the host reads the project's mode for that action and
+either refuses it (Off), runs it as a dry run the tool is told about
+(Observe), asks the person (Ask) or lets it go ahead (Act). A tool marked
+`requiresApproval` without a declared action is asked about every time, with
+a generic sentence. The answer reaches the plugin as a token the host issued
+for that one call; a plugin asking mid-task through `ctx.consent` gets a
+token it spends once, and neither the plugin nor the agent can make one.
+The declared actions and a tool's `action` are stable surface; `ctx.consent`
+starts as a proposed API, since how a plugin asks mid-task is the part most
+likely to change once plugins use it.
+
+The table is per project and lives with the person. Its rows come from the
+actions installed plugins declare, not from a list the app keeps, so a new
+plugin brings its own rows. Until the person sets a row the plugin's default
+holds; a malformed `actions` block declares nothing, and an unreadable table
+reads every row as Ask and goes on asking about each row until the person
+chooses it — a proposal or a declined one never puts a plugin's default back,
+and no row gets a looser setting than the one written down.
+The Lead may propose a mode for a row and the row shows it, but only the
+person's Apply changes one.
+
+An Ask uses the card and the phone the desk already has for a conversation's
+questions, so there is one place where the person says yes. It waits for the
+step's own deadline, or 24 hours, and an unanswered card is a no at that
+deadline: a release that nobody approved does not happen later by default.
+Every answer is recorded with who gave it, the mode and the step's details,
+and a yes that cannot be recorded is not given.
+
+A lasting yes ("From now on") is offered only where the action allows it and
+the step can be taken back or is seen only by the people working on it. A
+public step that cannot be undone is asked about every time; a manifest
+cannot turn that on, and the table offers no Act for it.
+
+A yes is tied to what was asked. A token is good for the action and the
+details it was asked about, in the call, conversation and checkout it was
+asked in, and the plugin names the step when it spends it; the spend is
+recorded before the plugin hears it may go ahead, and a spend that cannot be
+recorded is refused. The person sees every character of what runs: a card
+cuts a long value short but opens to all of it, a step too large to show is
+refused, and a card is only reused for exactly the same values. A card lives
+as long as the call that asked: when the call is cancelled, times out or its
+turn ends, the card is withdrawn, and an answer after that runs nothing; a
+call made outside any turn has its own clock rather than waiting on a later
+turn. The same step asked again takes over the card already showing, so one
+answer goes to one call. The bridge's clock for a call stands still only
+while that call's card is open, rather than giving every tool of such a
+plugin a long wait. A lasting yes belongs to the plugin as it was given — its
+source, its version (and, from npm, the installed version and integrity), the
+action as declared and the tools that claim it — and any change asks again.
+A conversation whose project cannot be named gets no table: every step there
+is asked. Observe is a dry run the plugin is trusted to honour, so the agent
+is told only that the step was sent as one, and a step that cannot be undone
+is never offered Observe or held to one.
+
+Rule: a plugin step that changes something outside the conversation is a
+declared action, and a public step that cannot be undone is never answered
+once for all.

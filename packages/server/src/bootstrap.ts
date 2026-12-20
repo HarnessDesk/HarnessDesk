@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -48,6 +48,7 @@ import { ComputerControl } from './computer-control.js'
 import { ComputerSettingsStore } from './computer-settings.js'
 import { PhoneScreen } from './phone-screen.js'
 import { ComputerRegistry } from './computer-registry.js'
+import { CallSignalRegistry } from './consent/call-signal.js'
 
 /**
  * The standard wiring: a host with the Codex runtime registered.
@@ -365,7 +366,10 @@ export const createDefaultHost = (
   )
   // Every runtime sees the same capability surface; the gate consults the
   // host only when a tool is invoked, after the host below exists.
-  const gated = new GatedRegistry(new ComputerRegistry(extensions, scope => host.computerInvocation(scope)), () => host.ceilingGate)
+  const gated = new GatedRegistry(new ComputerRegistry(
+    // Each tool call carries its turn's life, so a question it asks is withdrawn when the turn is over.
+    new CallSignalRegistry(extensions, scope => host.toolCallSignal(scope)),
+    scope => host.computerInvocation(scope)), () => host.ceilingGate)
 
   // Whether a newer build of an agent is published: one registry read a day
   // per package, cached here, and off entirely with HARNESSDESK_NO_UPDATE_CHECK.
@@ -660,12 +664,14 @@ export const createDefaultHost = (
       logger.warn('a tool bridge started from an agent configuration, not a conversation', { agent })
       runtime.emit({ type: 'notice', class: 'info', kind: 'runtime:warning', level: 'warning', message: TOKENLESS_BRIDGE_NOTICE })
     },
-    invokeByName: (namespace, name, args, caller, owner) => caller && steeringCallers.has(caller)
+    invokeByName: (namespace, name, args, caller, owner, signal, waiting) => caller && steeringCallers.has(caller)
       ? Promise.resolve({ ok: false, error: 'A steering-only caller cannot invoke general tools.' })
-      : invokeForBridge(gated, callers, { namespace, name, args, caller, owner }, {
+      // The bridge's own call: gone when the agent cancels it, the bridge gives up, or its socket closes; and told
+      // while a card of the person's for it is open, so the bridge's clock waits only for that.
+      : withToolCall({ ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }, () => invokeForBridge(gated, callers, { namespace, name, args, caller, owner }, {
         withheldTools: (scope) => host.withheldTools(scope),
         log: (message, details) => logger.debug(message, details),
-      }),
+      })),
     ...mcpBackend,
   })
   const bridgeEntry = toolBridgeEntry()
@@ -876,6 +882,9 @@ export const createDefaultHost = (
   // own process asks its parent, which answers from this same gate.
   setBrowserAccess(host.browserAccess)
   host.onDispose(() => setBrowserAccess(null))
+  // A plugin step that waits for a person is decided by the host's gate, in this process and for every plugin's own.
+  setConsentPort(host.consentPort)
+  host.onDispose(() => setConsentPort(null))
 
   // Codex writes its rollouts where the ledger can read them, and meters
   // itself over its own API — so it needs a corpus and no meter.

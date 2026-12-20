@@ -76,6 +76,7 @@ never runs half-wired.
 | `ctx.browser` | A real browser in the DevTools protocol — see [browser control](browser-control.md) |
 | `ctx.editor` | The file the person is looking at — show it, mark it, edit it |
 | `ctx.team` | The shared board and messages between conversations |
+| `ctx.consent` | A [proposed API](#proposed-apis): ask the person before a step that waits for them, and spend the answer once — see [steps that wait for a person](#steps-that-wait-for-a-person) |
 | `ctx.agents` | One read-only question to another agent, answered once (`agents.invoke`); the host decides whether the calling conversation may ask, whom and how often |
 | `ctx.forge` | Signing and transcript publication (`forge.publish`); host-executed push, PR, review, comment and review-thread writes (`forge.write`): “Push branches and open, update and merge pull requests through HarnessDesk, as you, recorded in the project's Git record.” |
 | `ctx.ios` | The iOS Simulator, via `simctl` |
@@ -246,6 +247,11 @@ ctx.tools.register({
 })
 ```
 
+`requiresApproval: true` makes the host ask the person before every call, in
+the conversation that made it, with a sentence of its own ("Run deploy"). A
+step with a name, a sentence and a per-project setting is a declared action:
+see [steps that wait for a person](#steps-that-wait-for-a-person).
+
 A plugin can also say what its tools are for, once for all of them, with
 `toolsDescription` in its manifest. `description` is for the person choosing
 plugins; `toolsDescription` is for the model choosing tools. Codex shows it as
@@ -374,6 +380,162 @@ are `ios_get_appearance` and `ios_set_appearance`. The setter tool returns
 `{ requested, observed, applied }`; `applied` is true only when the read-back
 state matches the request. Diagnosis and appearance reads have the read ceiling; appearance writes have edit. All these methods
 require only the existing `ios: true` manifest permission.
+
+### Steps that wait for a person
+
+Some steps should not happen because an agent asked for them: archiving a
+build, uploading it for testing, submitting it for review, releasing it to
+everyone, publishing a post. A plugin declares those steps as **actions** in
+its manifest, and the host — not the prompt, not the plugin — decides whether
+each one goes ahead.
+
+```json
+{
+  "id": "shipper",
+  "name": "Shipper",
+  "actions": [
+    { "id": "upload-testing", "sentence": "Upload {build} of {app} to testing", "undoable": true, "audience": "private", "fromNowOn": true },
+    { "id": "release", "sentence": "Release {build} of {app} to everyone", "undoable": false, "default": "ask" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Starts with a lower-case letter; then letters, digits, dashes and dots, up to 64 characters; unique in the plugin |
+| `sentence` | What the person reads. `{name}` is filled from the call's argument of that name |
+| `undoable` | Whether the step can be taken back. Required |
+| `audience` | `private` (only the people working on it see the result) or `public`, the default |
+| `default` | The mode until the person sets one: `off`, `observe`, `ask` (the default) or `act` |
+| `fromNowOn` | Whether the person may answer "From now on". Absent is no |
+
+A manifest whose `actions` are malformed declares none — the plugin still
+loads, and the problem is logged. Nothing falls back to a looser default.
+
+A tool names the action it performs, and the host decides before the plugin's
+code runs:
+
+```ts
+ctx.tools.register({
+  name: 'upload',
+  description: 'Upload a build for testing.',
+  inputSchema: { type: 'object', properties: { build: { type: 'string' }, app: { type: 'string' } } },
+  action: 'upload-testing',
+  execute: async (args, scope, consent) => {
+    if (consent?.mode === 'observe') return `Would upload ${args.build}`
+    // consent.mode is 'act': the person, or the project's policy, said yes.
+  },
+})
+```
+
+**Modes.** Each project has a table of every action its installed plugins
+declare, in Settings › Lead › Plugin steps, one row per action:
+
+| Mode | What happens |
+| --- | --- |
+| Off | Refused without asking; the agent is told the project's policy has it off |
+| Observe | A dry run: the tool runs with `consent.mode === 'observe'`, and the agent is told it was sent to the plugin as a dry run. Offered only for a step that can be undone: a dry run is the plugin's to honour, so a step that cannot be undone is never set to Observe, declares it as a default in vain (it starts at Ask), and is asked about if a table holds Observe for it anyway |
+| Ask | The person is asked, on this computer and on a paired phone, and the step waits for the answer |
+| Act | Goes ahead without asking, and is recorded |
+
+Until the person sets a row, the plugin's `default` holds. The Lead can
+propose a mode for a row; the row shows the proposal, and only the person's
+Apply changes it.
+
+A project is the main checkout of the conversation's repository, so every
+worktree of it shares one table; a folder outside git is its own project,
+spelled as the disk spells it. A conversation whose project the host cannot
+name is asked about every step: no row and no default applies there, and the
+card says why.
+
+An Act row — set by the person, or by From now on — belongs to the plugin as
+it was when it was given: where it was installed from, the action exactly as
+it was declared, the tools that claim it, and the plugin's version — for a
+plugin installed from npm, also the version npm installed and the package's
+integrity. Change any of those and the plugin is asked again until the person
+chooses the row anew. A plugin loaded from a local folder is known by its
+manifest's `version`: editing its code keeps its choices until that version
+changes, so bump it when a change should be asked about again.
+
+**What the person sees.** An Ask is a card in the conversation that made the
+call, and in the desk's list of what needs the person. It is titled "Approve
+this step?" and leads with the plugin's sentence, each value filled in from the
+call set apart from the plugin's own words; then every argument the call
+carries, in the order the sentence and the tool's input schema name them, with
+nested values as compact JSON and anything past twelve shown under "+N more";
+whether the step can be undone; and when an unanswered card becomes a no. A
+value too long for one line, or carrying a line break or a character that
+would not show, is cut short there with a control that opens every character
+of it, each invisible one written out as its escape. Its answers are Allow once, Refuse and — only where the action allows it —
+From now on, which sets the project's row to Act. A phone shows the same card,
+without From now on; a step with a value it would have to cut is left to the
+desk. A step whose values come to more than 64 KB as JSON is refused without
+asking, since the person could not read all of it.
+
+**From now on.** A lasting yes is offered only when the action says
+`"fromNowOn": true` and the step is either undoable or private. A public step
+that cannot be undone — a release to everyone, a public post — is asked about
+every time, whatever its manifest says, and its row offers no Act.
+
+**Deadlines.** A step waits until the deadline it names, or 24 hours. An
+unanswered card is a no at its deadline, and the agent is told it was not
+answered in time. A deadline further away than 14 days is held to 14 days.
+
+**A card lives as long as its call.** When the call that asked is gone — the
+agent cancelled it, it timed out, or its turn ended or was interrupted — the
+card is withdrawn and the record says so; an answer after that runs nothing.
+A call made outside any turn lives until its own caller cancels it, times out
+or goes away, and for no longer than the bridge would wait for it. The same
+step asked again in the same conversation, with exactly the same values,
+takes over the card already showing instead of adding a second one, and the
+earlier call is told the newer one is waiting.
+
+A step's tool runs on the bridge's usual clock; it stands still only while
+that call's card is open, so a tool of the same plugin that hangs times out as
+any other does.
+
+**Asking in the middle of work.** A tool that reaches a step partway through
+asks with `ctx.consent`. It is a [proposed API](#proposed-apis): the manifest
+names it, beside the actions it asks about, and the plugin does not list it
+in `inject`, because it is on `ctx` from the start.
+
+```json
+{ "id": "shipper", "proposedApi": ["consent"], "actions": [{ "id": "release", "sentence": "Release {build} of {app} to everyone", "undoable": false }] }
+```
+
+```ts
+const step = { action: 'release', details: { build: args.build, app: args.app } }
+const said = await ctx.consent.request({ ...step, deadline: Date.now() + 2 * 60 * 60 * 1000 })
+if (said.answer === 'observe') return 'Would release'
+if (said.answer !== 'yes' || !said.token || !(await ctx.consent.use(said.token, step))) return `Not released: ${said.reason}`
+// release
+```
+
+`request` answers `yes`, `observe` or `no`, with the mode that decided and,
+for a no, the reason. `details` are strings, numbers and booleans; a request
+with anything else, or naming an undeclared action longer than 80 characters,
+is a no. A yes carries a token the host issued for that one step of that
+plugin, in the call that asked. `use(token, step)` spends it, once, naming the
+step it is spent on: it answers false for a token spent already, expired,
+issued to another plugin, or for another action, other details, another
+conversation or another call than the one that asked, or not issued by the
+host. The spend is written to the record before `use` answers true; if the
+host cannot write it, `use` throws, the step must not go ahead, and the token
+stays unspent for a retry in the same call. `ctx.consent` answers only during
+a tool call, in that call's conversation, while that call is live; anywhere
+else it is a no. Once the plugin stops, the `ctx.consent` it was given answers
+no to everything. A released build runs a plugin that names `consent` only
+while **Allow proposed APIs** is on; a build run from source always does.
+
+**The record.** Every answer — the person's, the policy's, a deadline's, a
+withdrawn card's — and every spent token is written to the desk's record with
+who answered, when, the mode, the action and its details. The conversation
+shows the outcome in the tool's result.
+
+**A table that cannot be read.** If a project table's file is damaged, every
+row is asked about until the person chooses it again. Choosing a row keeps the
+damaged file beside a new one; a Lead's proposal is refused meanwhile, so it
+never puts the person's rows aside.
 
 ### Context and composer chips
 
@@ -1332,9 +1494,10 @@ service is served from the host for an installed plugin's process checks
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
 
-This version offers three: `app`, the plugin's side of its own screen
-([A screen of its own](#a-screen-of-its-own)), and `jobs` and `artifacts`
-([jobs and artifacts](#jobs-and-artifacts)).
+This version offers four: `app`, the plugin's side of its own screen
+([A screen of its own](#a-screen-of-its-own)), `jobs` and `artifacts`
+([jobs and artifacts](#jobs-and-artifacts)), and `consent`, its say before
+a step ([steps that wait for a person](#steps-that-wait-for-a-person)).
 
 ### Installation and development
 
