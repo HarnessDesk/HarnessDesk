@@ -752,7 +752,10 @@ export class PhoneScreen {
     this.#startTimer()
     this.options.logger.info('phone screen started', { device: phone.id })
     this.#changed()
-    return { stream: live.stream, window, size, pixels, fitted: reply.fitted, ...fitReasonOf(reply.fitted, reply.fitReason) }
+    return {
+      stream: live.stream, window, size, pixels, fitted: reply.fitted, ...fitReasonOf(reply.fitted, reply.fitReason),
+      awayMs: SCREEN_FLOW.awayMs,
+    }
   }
 
   /** A start that did not become a session: the helper puts back what it fitted, the lease goes back. */

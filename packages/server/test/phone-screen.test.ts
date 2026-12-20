@@ -319,6 +319,8 @@ test('a phone in the background keeps its session and the computer for five minu
   assert.equal(SCREEN_FLOW.awayMs, 5 * 60_000)
   const r = await rig(t, { config: { frameMs: 1000 } })
   const started = await r.start()
+  // The start says how long, so the phone can word the end from the desk it is on rather than from its own guess.
+  assert.equal(started.awayMs, SCREEN_FLOW.awayMs)
   // The phone goes to the background: no connection and no stats, well past the minute that used to end it.
   r.link.connections.delete(PHONE)
   r.clock.now += SCREEN_FLOW.awayMs - 1000

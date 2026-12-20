@@ -89,8 +89,11 @@ every computer. What would leave the one app on the phone is never offered: ⌘T
 and ⌘\` (switch away), ⌘H, ⌥⌘H and ⌘M (hide the window), ⌘Q (quit), ⌃⌘F (full
 screen over the fit), and the computer's own ⌘Space, ⌃⌘Q, ⇧⌘3, ⇧⌘4, ⇧⌘5 and
 ⌥⌘Esc, which, sent to the app alone as every key is, would not do what they
-say. ⌘W is offered but not a default: in the app's last window it ends the
-session in one tap.
+say. The phone checks the combination it is about to send, not only the list:
+a latch that makes one of these with a shortcut or a typed letter (⌃ with ⌘F,
+⌘ with Q) sends nothing, and the line over the picture says why ("⌘Q would quit
+the app, so it isn't sent."). ⌘W is offered but not a default: in the app's
+last window it ends the session in one tap.
 
 The bar's second line carries a quiet chip after the window's name while the
 picture runs: how the phone reaches the computer, the frames a second it shows
@@ -101,7 +104,8 @@ in the last second, so a still window shows 0, since nothing is sent then; the
 round trip is the time from each `screen/stats` it sends anyway, at least four
 a second, to the desk's answer: the median of the last three, or longer while
 an answer is overdue, so a link that stops answering climbs instead of keeping
-its last good number. No call is added for it. It is read once a second, in the
+its last good number. A call that fails is no answer: it goes on counting as
+overdue until a later one is answered, so a link that fails fast climbs too. No call is added for it. It is read once a second, in the
 faintest ink, and takes the warning tone from 300 ms, where a tap's effect comes
 back a third of a second late (the local network answers in tens of
 milliseconds, the relay in one or two hundred), until it is back under 200 ms.
@@ -628,7 +632,8 @@ type ScreenStarted = { stream: number; window: ScreenWindow;
   size: { width: number; height: number }     // the window in desk points, after the fit
   pixels: { width: number; height: number }   // the video
   fitted: boolean                             // false: full screen, or the app refused the size
-  fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused' }  // beside fitted: false
+  fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused'   // beside fitted: false
+  awayMs?: number }  // how long a quiet phone keeps the session; absent from an older desk (one minute)
 type ScreenRegion = { x: number; y: number; width: number; height: number }  // 0–1 of the window, from its top-left
 type ScreenViewportResult = { size; pixels;
   fitted?: boolean; fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused'
@@ -735,7 +740,11 @@ The window's Stop (`screen/stop` without `device`) ends the session as
 A session belongs to the device, not the connection: losing the connection does
 not end it, and the session, its stream id and its events carry over to the
 phone's next connection. `phoneAway` ends it after five minutes without
-`screen/stats` (`SCREEN_FLOW.awayMs`). The phone does not call `screen/stop` when it goes to the
+`screen/stats` (`SCREEN_FLOW.awayMs`), and the start answers that time as
+`awayMs`, so the phone words the end from the desk it is on: "Ended after five
+minutes away from the app." A desk older than the field sends none and ends
+after one minute, and the phone says only "Ended while you were away from the
+app." The phone does not call `screen/stop` when it goes to the
 background; only Stop and leaving the viewer do. Coming back, it sends
 `screen/keyframe` (and `screen/viewport` if its pane changed).
 
