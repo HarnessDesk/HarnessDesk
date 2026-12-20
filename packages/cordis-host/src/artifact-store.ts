@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
@@ -30,6 +30,12 @@ import {
  * put for that group and over everything when the desk starts. A blob no
  * record names is removed with the last record that named it.
  *
+ * A record that is there but cannot be read is not an empty project: its
+ * folder is marked damaged, the record is copied aside as
+ * `artifacts.json.damaged-<time>` before anything writes over it, and no blob
+ * in that folder is ever removed while a copy like that is there. Only a
+ * missing record means an empty project.
+ *
  * The store reads and copies whatever it is handed. Who may hand it what —
  * a plugin's grants, the job's own folder — is `PluginWork`'s to decide.
  */
@@ -44,7 +50,8 @@ export interface ArtifactPutRequest {
   readonly build?: string
   readonly commit?: string
   readonly retention?: ArtifactRetention
-  readonly source: { readonly path: string } | { readonly bytes: Uint8Array }
+  /** Bytes, or a file already open: the store reads from the start of it and leaves closing it to the caller. */
+  readonly source: { readonly handle: FileHandle } | { readonly bytes: Uint8Array }
 }
 
 export interface ArtifactStoreOptions {
@@ -52,7 +59,12 @@ export interface ArtifactStoreOptions {
   readonly now?: () => number
   /** The largest artifact kept, in bytes. 4 GiB unless the host says. */
   readonly maxBytes?: number
+  /** Told of a project folder whose record could not be read, and where the record was copied, if it could be. */
+  readonly onDamaged?: (report: { readonly folder: string; readonly reason: string; readonly saved?: string }) => void
 }
+
+/** The prefix of a damaged record's copy; while one is in a folder, nothing there is swept. */
+const DAMAGED_PREFIX = 'artifacts.json.damaged-'
 
 const FILE_VERSION = 1
 const MAX_KEEP = 500
@@ -109,6 +121,8 @@ interface Project {
   readonly key: string
   readonly folder: string
   readonly artifacts: Map<string, ArtifactFacts>
+  /** Why this folder's record could not be trusted; a damaged folder is never swept. */
+  damaged?: string
 }
 
 export class ArtifactStore {
@@ -134,19 +148,47 @@ export class ArtifactStore {
       await mkdir(this.#options.directory, { recursive: true })
       for (const entry of await readdir(this.#options.directory, { withFileTypes: true })) {
         if (!entry.isDirectory() || !/^(?:[a-f0-9]{16}|desk)$/.test(entry.name)) continue
-        const project = this.#project(entry.name)
-        try {
-          const stored = JSON.parse(await readFile(join(project.folder, 'artifacts.json'), 'utf8')) as { artifacts?: unknown }
-          for (const raw of Array.isArray(stored.artifacts) ? stored.artifacts : []) {
-            const facts = readStoredFacts(raw)
-            if (facts) project.artifacts.set(facts.id, facts)
-          }
-        } catch {
-          // A missing or unreadable record is an empty project; its blobs go at the next cleanup.
-        }
+        await this.#read(this.#project(entry.name))
       }
     })()
     return this.#loaded
+  }
+
+  /** Reads one project's record. Anything but a missing or whole, readable record marks the project damaged. */
+  async #read(project: Project): Promise<void> {
+    const file = join(project.folder, 'artifacts.json')
+    let problem: string | undefined
+    try {
+      const stored = JSON.parse(await readFile(file, 'utf8')) as unknown
+      const record = typeof stored === 'object' && stored !== null ? stored as { version?: unknown; artifacts?: unknown } : null
+      if (!record || !Array.isArray(record.artifacts)) problem = 'The record has no list of artifacts.'
+      else if (typeof record.version === 'number' && record.version > FILE_VERSION) problem = 'A newer HarnessDesk wrote the record.'
+      for (const raw of record && Array.isArray(record.artifacts) ? record.artifacts : []) {
+        const facts = readStoredFacts(raw)
+        if (facts) project.artifacts.set(facts.id, facts)
+        else problem ??= 'The record names an artifact this HarnessDesk cannot read.'
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') problem = error instanceof SyntaxError ? 'The record is not whole.' : `The record could not be read (${(error as NodeJS.ErrnoException).code ?? 'error'}).`
+    }
+    if (problem !== undefined) {
+      project.damaged = problem
+      const saved = join(project.folder, `${DAMAGED_PREFIX}${this.#now}`)
+      const copied = await copyFile(file, saved).then(() => true, () => false)
+      this.#tell({ folder: project.folder, reason: problem, ...(copied ? { saved } : {}) })
+      return
+    }
+    // A record copied aside earlier keeps the folder from being swept until someone has looked at it.
+    const entries = await readdir(project.folder).catch(() => [] as string[])
+    if (entries.some((name) => name.startsWith(DAMAGED_PREFIX))) project.damaged = 'An earlier record of this folder could not be read; its copy is still here.'
+  }
+
+  #tell(report: { readonly folder: string; readonly reason: string; readonly saved?: string }): void {
+    try {
+      this.#options.onDamaged?.(report)
+    } catch {
+      // Telling is not keeping: the folder stays unswept whatever a listener does.
+    }
   }
 
   #project(key: string): Project {
@@ -193,7 +235,7 @@ export class ArtifactStore {
         const hash = createHash('sha256')
         let seen = 0
         await pipeline(
-          createReadStream(request.source.path),
+          request.source.handle.createReadStream({ start: 0, autoClose: false }),
           new Transform({
             transform(chunk: Buffer, _encoding, done) {
               seen += chunk.length
@@ -314,8 +356,9 @@ export class ArtifactStore {
     })
   }
 
-  /** Removes blobs no record names, and leftovers of a put that never finished. */
+  /** Removes blobs no record names, and leftovers of a put that never finished. Never in a damaged folder. */
   async #sweep(project: Project): Promise<void> {
+    if (project.damaged !== undefined) return
     const named = new Set([...project.artifacts.values()].map((facts) => facts.sha256))
     let entries: string[]
     try {

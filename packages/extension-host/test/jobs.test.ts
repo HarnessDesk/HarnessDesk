@@ -52,6 +52,10 @@ const PLUGIN = `export const plugin = {
         await ctx.shell.run(${JSON.stringify(process.execPath)}, ['-e', 'require("fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)', input.pidFile], { timeoutMs: 120000 })
       },
     })
+    ctx.jobs.define('stubborn', {
+      title: 'Ignore a stop',
+      run: (_input, job) => new Promise(() => { job.log('ignoring') }),
+    })
     ctx.jobs.define('wait', {
       title: 'Wait to be stopped',
       run: (_input, job) => new Promise((_resolve, reject) => {
@@ -62,7 +66,7 @@ const PLUGIN = `export const plugin = {
   },
 }`
 
-const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number) => {
+const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number } = {}) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-jobs-')))
   const project = join(base, 'project')
   const store = join(base, 'plugins')
@@ -72,10 +76,14 @@ const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutM
     id: 'clips', name: 'Clips', version: '1.0.0', main: './index.js', permissions: { shell: true, workspace: { read: true } },
   }))
   await writeFile(join(plugin, 'index.js'), PLUGIN)
-  const board = new JobBoard({ directory: join(base, 'state', 'jobs') })
+  const board = new JobBoard({ directory: join(base, 'state', 'jobs'), ...(more.concurrency ? { concurrency: more.concurrency } : {}) })
   const artifacts = new ArtifactStore({ directory: join(base, 'state', 'artifacts') })
   await board.load()
-  const host = hosts.make('jobs', { env: { HARNESSDESK_PLUGINS: store }, ...(invokeTimeoutMs ? { invokeTimeoutMs } : {}) })
+  const host = hosts.make('jobs', {
+    env: { HARNESSDESK_PLUGINS: store },
+    ...(invokeTimeoutMs ? { invokeTimeoutMs } : {}),
+    ...(more.jobStopGraceMs !== undefined ? { jobStopGraceMs: more.jobStopGraceMs } : {}),
+  })
   host.setPluginWork(new PluginWorkHost({
     board,
     store: artifacts,
@@ -162,6 +170,29 @@ test('stopping an installed plugin’s job ends the program it asked the host to
   // Not left to its two-minute timeout: the job's Stop reaches the program.
   await until(() => !alive(), 5000)
   assert.equal((await board.settled(id)).state, 'cancelled')
+})
+
+test('an installed plugin’s job that ignores Stop holds its slot until the grace ends, then ends with its process', async (t) => {
+  const { board } = await setup(t, undefined, { jobStopGraceMs: 800, concurrency: 1 })
+  const stubborn = board.start({ plugin: 'clips', kind: 'stubborn', title: 'Ignore a stop', startedBy: 'person' })
+  for (let tries = 0; !(await board.readLog(stubborn.id)).text.includes('ignoring'); tries++) {
+    if (tries > 1000) throw new Error('the job never started')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const next = board.start({ plugin: 'clips', kind: 'wait', title: 'Wait', startedBy: 'person' })
+  const stopped = Date.now()
+  assert.equal(board.stop(stubborn.id), true)
+  assert.equal(board.get(stubborn.id)?.state, 'cancelled', 'recorded as stopped at once')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(board.get(next.id)?.state, 'queued', 'its code still runs, so its slot is still taken')
+  // Its process is ended once the grace is over, and the next job runs in the one that takes its place.
+  for (let tries = 0; !(await board.readLog(next.id)).text.includes('waiting'); tries++) {
+    if (tries > 2000) throw new Error('the next job never ran')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(Date.now() - stopped >= 800, 'not before the grace')
+  assert.equal(board.stop(next.id), true)
+  assert.equal((await board.settled(next.id)).state, 'cancelled')
 })
 
 test('an installed plugin’s job that waited while the open project changed fails, rather than run in the other one', async (t) => {

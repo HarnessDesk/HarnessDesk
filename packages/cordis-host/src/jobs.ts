@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { realpath, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -219,28 +220,28 @@ export class PluginWorkHost implements PluginWork {
     const hasPath = typeof request.path === 'string'
     const hasBytes = request.bytes instanceof Uint8Array
     if (hasPath === hasBytes) throw new Error('Put an artifact from a `path` or from `bytes`, one of the two.')
-    let source: { readonly path: string } | { readonly bytes: Uint8Array }
-    if (hasBytes) {
-      if (request.bytes!.byteLength > ARTIFACT_BYTES_LIMIT) throw new Error('Bytes are put up to 64 MB; write a larger file and put its path.')
-      source = { bytes: request.bytes! }
-    } else {
-      source = { path: await this.#readablePath(plugin, request.path!, job, project) }
+    if (hasBytes && request.bytes!.byteLength > ARTIFACT_BYTES_LIMIT) throw new Error('Bytes are put up to 64 MB; write a larger file and put its path.')
+    // A file is opened once, here, and copied from that handle: what is read is what was checked.
+    const handle = hasBytes ? undefined : await this.#openReadable(plugin, request.path!, job, project)
+    try {
+      const commit = project ? await this.options.commitOf?.(project).catch(() => undefined) : undefined
+      const facts = await this.options.store.put({
+        plugin: plugin.id,
+        ...(project ? { project } : {}),
+        ...(job ? { job: job.id } : {}),
+        name: request.name,
+        ...(request.kind !== undefined ? { kind: request.kind } : {}),
+        ...(request.mimeType !== undefined ? { mimeType: request.mimeType } : {}),
+        ...(request.build !== undefined ? { build: request.build } : {}),
+        ...(commit ? { commit } : {}),
+        ...(request.retention !== undefined ? { retention: request.retention } : {}),
+        source: handle ? { handle } : { bytes: request.bytes! },
+      })
+      if (job) this.options.board.addArtifact(job.id, facts.reference)
+      return facts
+    } finally {
+      await handle?.close().catch(() => undefined)
     }
-    const commit = project ? await this.options.commitOf?.(project).catch(() => undefined) : undefined
-    const facts = await this.options.store.put({
-      plugin: plugin.id,
-      ...(project ? { project } : {}),
-      ...(job ? { job: job.id } : {}),
-      name: request.name,
-      ...(request.kind !== undefined ? { kind: request.kind } : {}),
-      ...(request.mimeType !== undefined ? { mimeType: request.mimeType } : {}),
-      ...(request.build !== undefined ? { build: request.build } : {}),
-      ...(commit ? { commit } : {}),
-      ...(request.retention !== undefined ? { retention: request.retention } : {}),
-      source,
-    })
-    if (job) this.options.board.addArtifact(job.id, facts.reference)
-    return facts
   }
 
   /**
@@ -248,8 +249,13 @@ export class PluginWorkHost implements PluginWork {
    * host made for that job, or one in the project, which takes
    * `workspace.read`, the grant that reads the project anyway. Both sides are
    * resolved through the filesystem, so a link cannot lead out.
+   *
+   * The file is opened without following a link at its end, and the path,
+   * resolved again once it is open, must still name that same file inside the
+   * same folder: a file swapped for a link between the check and the read is
+   * refused, and one swapped after the open is not what gets read.
    */
-  async #readablePath(plugin: PluginRef, path: string, job: PluginJob | undefined, project: string | undefined): Promise<string> {
+  async #openReadable(plugin: PluginRef, path: string, job: PluginJob | undefined, project: string | undefined): Promise<FileHandle> {
     const workDir = job ? this.options.board.workDir(job.id) : undefined
     const base = workDir ?? project
     const target = isAbsolute(path) ? path : base ? resolve(base, path) : null
@@ -263,12 +269,24 @@ export class PluginWorkHost implements PluginWork {
         throw new PermissionDenied('workspace', `${path} is outside the project and outside the job’s own folder`)
       }
     }
+    const root = inWorkDir ? workDir! : project!
     const real = await realpath(target).catch(() => {
       throw new Error(`No file at ${path}.`)
     })
-    const info = await stat(real)
-    if (!info.isFile()) throw new Error(`${path} is not a file. Pack a folder into one file (a zip, say) first.`)
-    return real
+    const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
+      throw error.code === 'ELOOP' || error.code === 'EMLINK' ? changedUnderfoot(path) : new Error(`No file at ${path}.`)
+    })
+    try {
+      const info = await handle.stat({ bigint: true })
+      if (!info.isFile()) throw new Error(`${path} is not a file. Pack a folder into one file (a zip, say) first.`)
+      const again = await realpath(target).catch(() => null)
+      const named = again !== null && pathWithin(root, again) ? await stat(again, { bigint: true }).catch(() => null) : null
+      if (!named || named.dev !== info.dev || named.ino !== info.ino) throw changedUnderfoot(path)
+      return handle
+    } catch (error) {
+      await handle.close().catch(() => undefined)
+      throw error
+    }
   }
 
   async listArtifacts(plugin: PluginRef, filter: { readonly kind?: ArtifactKind; readonly job?: string } = {}): Promise<readonly ArtifactFacts[]> {
@@ -388,6 +406,10 @@ export class JobWiring {
     return enter(project ?? undefined, () => currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handle))))
   }
 }
+
+/** A file that changed into something else while it was being handed over. */
+const changedUnderfoot = (path: string): PermissionDenied =>
+  new PermissionDenied('workspace', `${path} changed while it was being put, or is a link; put the file itself`)
 
 const refOf = (owner: RegisteredPlugin): PluginRef => ({ id: pluginIdOf(String(owner.instanceId)), permissions: owner.permissions })
 

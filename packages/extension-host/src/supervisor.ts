@@ -133,6 +133,8 @@ const CHILD_ENTRY = fileURLToPath(new URL('./child.js', import.meta.url))
 
 /** Where a request may wait before the child is declared wedged. */
 const DEFAULT_INVOKE_TIMEOUT_MS = 30_000
+/** How long a stopped job's code may run on before its process is ended with it. */
+const DEFAULT_JOB_STOP_GRACE_MS = 10_000
 /** Restart delays; after the last one the host stays down until asked again. */
 const BACKOFF_MS = [250, 1000, 4000]
 const IOS_NOT_GRANTED = 'This plugin has no simulator access: it was not granted when the plugin was installed, or its manifest has changed since.'
@@ -170,6 +172,8 @@ export interface PluginHostOptions {
   readonly plugin?: BoundPlugin
   /** How long a single request may take. A wedged child is killed and restarted. */
   readonly invokeTimeoutMs?: number
+  /** How long a stopped job's code may run on before the process is ended with it. Ten seconds unless set. */
+  readonly jobStopGraceMs?: number
   /** Scale request clocks in deadline tests; production uses one. */
   readonly requestTimeoutScale?: number
   readonly logger?: KernelLogger
@@ -384,7 +388,9 @@ export class PluginHostProcess {
    * Runs a job in this process. The job's lease names its checkout, and its
    * deadline is held for the whole run: a job is minutes of work by design,
    * and the wedge check is still there for every other request. The signal
-   * reaches the plugin as `job/cancel`.
+   * reaches the plugin as `job/cancel`; code still running when the grace
+   * after it ends, or a process the cancel cannot reach, is ended with the
+   * process, so a stopped job never holds its slot for good.
    */
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     await this.ensure()
@@ -406,11 +412,25 @@ export class PluginHostProcess {
     const { plugin: _plugin, ...rest } = request
     const pending = this.#dispatch('job/run', { ...rest, ...(capabilityLease ? { capabilityLease } : {}) }, lifetime)
     const release = lifetime.hold()
-    const cancel = (): void => { void this.call('job/cancel', { jobId: request.jobId }).catch(() => undefined) }
+    const child = this.#child
+    let settled = false
+    let overdue: ReturnType<typeof setTimeout> | null = null
+    const end = (why: string): void => {
+      if (settled || !child || this.#child !== child) return
+      this.#logger.warn?.('a stopped job did not end; ending its plugin’s process', { job: request.jobId, why })
+      child.kill('SIGKILL')
+    }
+    const cancel = (): void => {
+      void this.call('job/cancel', { jobId: request.jobId }).catch(() => end('the stop could not be delivered'))
+      overdue = setTimeout(() => end('it ran on past the grace after its stop'), this.#options.jobStopGraceMs ?? DEFAULT_JOB_STOP_GRACE_MS)
+      overdue.unref?.()
+    }
     signal.addEventListener('abort', cancel, { once: true })
     try {
       return (await pending).value
     } finally {
+      settled = true
+      if (overdue) clearTimeout(overdue)
       signal.removeEventListener('abort', cancel)
       release()
       lifetime.controller.abort()
@@ -2172,6 +2192,8 @@ export class PluginHostProcess {
 export interface SupervisedExtensionHostOptions {
   readonly logger?: KernelLogger
   readonly invokeTimeoutMs?: number
+  /** See `PluginHostOptions`. */
+  readonly jobStopGraceMs?: number
   readonly requestTimeoutScale?: number
   readonly env?: Readonly<Record<string, string>>
   /** The parent's native Mac capability for child plugins' `ctx.computer`; see `PluginHostOptions`. */
@@ -2381,6 +2403,7 @@ export class SupervisedExtensionHost {
         },
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
+        ...(this.#options.jobStopGraceMs !== undefined ? { jobStopGraceMs: this.#options.jobStopGraceMs } : {}),
         ...(this.#options.requestTimeoutScale !== undefined ? { requestTimeoutScale: this.#options.requestTimeoutScale } : {}),
         ...(this.#options.env ? { env: this.#options.env } : {}),
         ...(this.#options.computerEngine ? { computerEngine: this.#options.computerEngine } : {}),

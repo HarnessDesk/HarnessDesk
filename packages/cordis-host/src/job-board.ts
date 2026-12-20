@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -62,13 +62,13 @@ export interface JobBoardOptions {
   /** Finished jobs kept in the record; older ones, and their logs, are forgotten. */
   readonly keepFinished?: number
   readonly now?: () => number
-  /** How long a stopped job's work may run on before its slot is freed. */
-  readonly stopGraceMs?: number
   readonly onChange?: (job: PluginJob) => void
   /** A running job wrote to its log. Its record did not change, so `onChange` is not told. */
   readonly onLog?: (job: PluginJob) => void
   /** Finished jobs were forgotten: the list is shorter, and no job is left to tell `onChange`. */
   readonly onForget?: (jobs: readonly PluginJob[]) => void
+  /** Something went wrong that nobody waits on: a write of the record, or a record that could not be read. */
+  readonly onError?: (message: string, error: unknown) => void
 }
 
 const FILE_VERSION = 1
@@ -94,7 +94,7 @@ interface Live {
    * Clear can forget while a stopped job's code is still returning.
    */
   readonly plugin: string
-  /** Settles when the plugin's `run` returns or throws, or the stop grace ends. */
+  /** True once the plugin's `run` has returned or thrown, or its process ended: only then is the slot free. */
   released: boolean
 }
 
@@ -140,11 +140,19 @@ export class JobBoard {
     if (this.#loaded) return
     this.#loaded = true
     await mkdir(join(this.#options.directory, 'logs'), { recursive: true })
-    let stored: unknown
+    let stored: unknown = null
+    let damaged: unknown = null
     try {
       stored = JSON.parse(await readFile(this.#file, 'utf8'))
-    } catch {
-      stored = null
+      if (!Array.isArray((stored as { jobs?: unknown } | null)?.jobs)) damaged = new Error('The record has no list of jobs.')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') damaged = error
+    }
+    if (damaged !== null) {
+      // Kept aside before anything writes over it; and its logs are kept too, since nothing here can say whose they are.
+      const saved = `${this.#file}.damaged-${this.#now}`
+      await copyFile(this.#file, saved).catch(() => undefined)
+      this.#report(`the jobs record could not be read; it was copied to ${saved}`, damaged)
     }
     const jobs = (stored as { jobs?: unknown } | null)?.jobs
     let changed = false
@@ -167,6 +175,13 @@ export class JobBoard {
     }
     // Work folders are a job's alone; none outlives the desk that made it.
     await rm(join(this.#options.directory, 'work'), { recursive: true, force: true }).catch(() => undefined)
+    // A log no job names is one a forgotten job left behind.
+    if (damaged === null) {
+      for (const name of await readdir(join(this.#options.directory, 'logs')).catch(() => [] as string[])) {
+        const id = name.endsWith('.log') ? name.slice(0, -4) : null
+        if (id !== null && !this.#jobs.has(id)) await rm(join(this.#options.directory, 'logs', name), { force: true }).catch(() => undefined)
+      }
+    }
     if (changed) await this.flush(true)
   }
 
@@ -225,8 +240,11 @@ export class JobBoard {
 
   /**
    * Stops a job. A queued one never starts; a running one is told through its
-   * signal and recorded as cancelled at once. False when there was nothing to
-   * stop — an unknown id, or a job already over.
+   * signal and recorded as cancelled at once. Its slot stays taken until its
+   * code returns, or its process ends (the runner's to see to, for a plugin
+   * in its own process), so code that ignores Stop holds up only its own
+   * plugin's queue, never more of the desk than its limit. False when there
+   * was nothing to stop — an unknown id, or a job already over.
    */
   stop(id: string, reason = 'Stopped by the person.'): boolean {
     const job = this.#jobs.get(id)
@@ -234,12 +252,7 @@ export class JobBoard {
     const queued = this.#queue.indexOf(id)
     if (queued >= 0) this.#queue.splice(queued, 1)
     this.#settle(id, { state: 'cancelled', error: reason })
-    const live = this.#live.get(id)
-    if (live) {
-      live.controller.abort(new Error(reason))
-      const grace = setTimeout(() => this.#release(id), this.#options.stopGraceMs ?? 10_000)
-      grace.unref?.()
-    }
+    this.#live.get(id)?.controller.abort(new Error(reason))
     return true
   }
 
@@ -254,8 +267,7 @@ export class JobBoard {
       const job = this.#jobs.get(id)
       if (!job || !isFinishedJobState(job.state)) continue
       this.#jobs.delete(id)
-      this.#logSizes.delete(id)
-      void rm(this.#logPath(id), { force: true }).catch(() => undefined)
+      this.#dropLog(id)
       gone.push(job)
     }
     if (gone.length > 0) {
@@ -341,7 +353,7 @@ export class JobBoard {
       this.#dirty = null
       force = true
     }
-    if (force) this.#writing = this.#writing.then(() => this.#write(), () => this.#write())
+    if (force) this.#writeNow()
     await this.#writing
     await Promise.all(this.#logs.values())
   }
@@ -459,9 +471,35 @@ export class JobBoard {
     if (this.#dirty) clearTimeout(this.#dirty)
     this.#dirty = setTimeout(() => {
       this.#dirty = null
-      this.#writing = this.#writing.then(() => this.#write(), () => this.#write())
+      this.#writeNow()
     }, soon ? 10 : 250)
     this.#dirty.unref?.()
+  }
+
+  /**
+   * Writes the whole record after any write under way. The chain never
+   * rejects: a write that fails (a full disk, a folder it may not write) is
+   * reported, and the next change writes the whole record again.
+   */
+  #writeNow(): void {
+    this.#writing = this.#writing.then(() => this.#write()).catch((error: unknown) => {
+      this.#report('the jobs record could not be written; the next change writes it again', error)
+    })
+  }
+
+  #report(message: string, error: unknown): void {
+    try {
+      this.#options.onError?.(message, error)
+    } catch {
+      // A listener that throws must not turn a report into a crash.
+    }
+  }
+
+  /** Removes a forgotten job's log once the lines already on their way have landed; later ones are dropped. */
+  #dropLog(id: string): void {
+    this.#logSizes.delete(id)
+    const pending = this.#logs.get(id) ?? Promise.resolve()
+    void pending.then(() => rm(this.#logPath(id), { force: true })).catch(() => undefined)
   }
 
   #forgetOld(): void {
@@ -471,8 +509,7 @@ export class JobBoard {
     const old = finished.slice(keep)
     for (const job of old) {
       this.#jobs.delete(job.id)
-      this.#logSizes.delete(job.id)
-      void rm(this.#logPath(job.id), { force: true }).catch(() => undefined)
+      this.#dropLog(job.id)
     }
     // Another conversation's card may be the one that went.
     if (old.length > 0) this.#forgotten(old)
@@ -489,6 +526,8 @@ export class JobBoard {
   #append(id: string, text: string, always = false): void {
     const previous = this.#logs.get(id) ?? Promise.resolve()
     const next = previous.then(async () => {
+      // A job forgotten since this line was queued keeps no log.
+      if (!this.#jobs.has(id)) return
       let size = this.#logSizes.get(id)
       if (size === undefined) size = await stat(this.#logPath(id)).then((info) => info.size, () => 0)
       if (size >= LOG_LIMIT && !always) return

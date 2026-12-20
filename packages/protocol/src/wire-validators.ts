@@ -1686,10 +1686,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'tasks/clear': shape({ runtime: isString, sessionId: isString }),
 
   'jobs/list': isObject,
-  'jobs/start': shape({ owner: isString, kind: isString, input: optional(isObject), runtime: optional(isString), sessionId: optional(isString) }),
-  'jobs/stop': shape({ jobId: isString }),
-  'jobs/read': shape({ jobId: isString }),
-  'artifacts/read': shape({ owner: isString, reference: isString, offset: optional(nonNegativeSafeInteger), length: optional(nonNegativeSafeInteger) }),
+  'jobs/start': shape({ owner: atMost(200), kind: atMost(40), input: optional(isObject), runtime: optional(isString), sessionId: optional(isString) }),
+  'jobs/stop': shape({ jobId: atMost(80) }),
+  'jobs/read': shape({ jobId: atMost(80) }),
+  'artifacts/read': shape({ owner: atMost(200), reference: atMost(80), offset: optional(nonNegativeSafeInteger), length: optional(nonNegativeSafeInteger) }),
 
   'approval/respond': shape({
     runtime: isString,

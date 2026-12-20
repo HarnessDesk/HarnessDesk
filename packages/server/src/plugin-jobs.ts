@@ -6,7 +6,7 @@ import {
 } from '@harnessdesk/cordis-host'
 import {
   artifactIdOf, isFinishedJobState, NO_PERMISSIONS, sessionKey,
-  type ArtifactFacts, type BackgroundTask, type BackgroundTaskState, type CapabilityContribution,
+  type ArtifactFacts, type BackgroundTask, type BackgroundTaskState, type CapabilityContribution, type PluginInstance,
   type PluginJob, type PluginJobState, type PluginJobStatus, type RuntimeId, type ScopeQuery, type SessionId,
 } from '@harnessdesk/protocol'
 
@@ -52,6 +52,7 @@ export const jobTaskState = (state: PluginJobState): BackgroundTaskState =>
 /** The parts of the extension host jobs need; both kernels have them. */
 export interface JobExtensions {
   list(kind: 'job'): readonly CapabilityContribution[]
+  plugins(): readonly PluginInstance[]
   runJob?(request: JobRunRequest, signal: AbortSignal): Promise<unknown>
 }
 
@@ -91,8 +92,13 @@ export class PluginJobs {
       // A log line changes no record, so the desk's list stays as it is; the conversation's card shows the log's end.
       onLog: (job) => this.#changed(job, false),
       onForget: (jobs) => { for (const job of jobs) { this.#tails.delete(job.id); this.#changed(job) } },
+      onError: (message, error) => this.context().logger.warn(message, { error: String(error) }),
     })
-    this.store = new ArtifactStore({ directory: join(options.directory, 'artifacts') })
+    this.store = new ArtifactStore({
+      directory: join(options.directory, 'artifacts'),
+      // Its files stay where they are, unswept, until someone has looked.
+      onDamaged: (report) => this.context().logger.warn('an artifact record could not be read; its folder is kept as it is', { ...report }),
+    })
     this.work = new PluginWorkHost({
       board: this.board,
       store: this.store,
@@ -257,7 +263,7 @@ export class PluginJobs {
    * the host admits for the conversation, or the open project.
    */
   async startByPerson(request: { readonly owner: string; readonly kind: string; readonly input?: unknown; readonly runtime?: RuntimeId; readonly sessionId?: SessionId }): Promise<PluginJob> {
-    const plugin = pluginIdOf(request.owner)
+    const plugin = this.#enabledPlugin(request.owner)
     const identity: ScopeQuery = request.runtime && request.sessionId ? { runtime: request.runtime, sessionId: request.sessionId } : {}
     const workspaceRoot = await this.options.admit(identity)
     return this.work.startJob({ id: plugin, permissions: NO_PERMISSIONS }, {
@@ -272,6 +278,19 @@ export class PluginJobs {
     return this.board.stop(jobId, 'Stopped by the person.')
   }
 
+  /**
+   * The plugin a panel's `owner` names, when it is installed and turned on.
+   * The window acts as the person, for whichever plugin's panel asks; a name
+   * no running plugin answers to is refused rather than looked up.
+   */
+  #enabledPlugin(owner: string): string {
+    const plugin = pluginIdOf(owner)
+    const running = this.options.extensions()?.plugins()
+      .some((one) => one.enabled && pluginIdOf(String(one.instanceId)) === plugin) === true
+    if (!running) throw new Error(`No plugin ${plugin} is turned on.`)
+    return plugin
+  }
+
   /** One job, its log's end and the facts of what it made, for the person. */
   async read(jobId: string): Promise<PluginJobStatus> {
     const job = this.board.get(jobId)
@@ -284,9 +303,10 @@ export class PluginJobs {
    * the panel's plugin: a block shows only what its own plugin made.
    */
   async readArtifact(request: { readonly owner: string; readonly reference: string; readonly offset?: number; readonly length?: number }): Promise<{ readonly facts: ArtifactFacts; readonly offset: number; readonly data: string }> {
+    const plugin = this.#enabledPlugin(request.owner)
     const id = artifactIdOf(request.reference)
     const facts = id ? this.store.get(id) : undefined
-    if (!facts || facts.plugin !== pluginIdOf(request.owner)) throw new Error(`No artifact ${request.reference}.`)
+    if (!facts || facts.plugin !== plugin) throw new Error(`No artifact ${request.reference}.`)
     const offset = Math.max(0, Math.trunc(request.offset ?? 0))
     const length = Math.min(ARTIFACT_READ_LIMIT, Math.max(0, Math.trunc(request.length ?? ARTIFACT_READ_LIMIT)))
     const bytes = offset >= facts.size || length === 0 ? new Uint8Array() : await this.store.read(facts.id, { offset, length })

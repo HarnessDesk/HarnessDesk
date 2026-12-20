@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -11,6 +12,7 @@ import {
   ExtensionKernel,
   JOB_PROJECT_MOVED,
   JobBoard,
+  PermissionDenied,
   PluginWorkHost,
   RESTARTED_WHILE_QUEUED,
   RESTARTED_WHILE_RUNNING,
@@ -52,6 +54,8 @@ const until = async (check: () => boolean, ms = 3000): Promise<void> => {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
+
+const readFileSyncOr = (path: string): string => { try { return readFileSync(path, 'utf8').trim() } catch { return '' } }
 
 const reader: PluginRef = { id: 'acme.render', permissions: { workspace: { read: true, write: false }, shell: false, network: { hosts: [] }, agents: { invoke: false }, ui: { contribute: false } } as never }
 const blind: PluginRef = { ...reader, permissions: { ...reader.permissions, workspace: { read: false, write: false } } as never }
@@ -157,9 +161,39 @@ test('a plugin runs at most its limit at once; the rest wait their turn in order
   await board.dispose()
 })
 
+test('a job whose code ignores Stop keeps its slot until it returns: its plugin never runs more than its limit', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory, concurrency: 2 })
+  await board.load()
+  const returns = new Map<string, () => void>()
+  let peak = 0
+  let running = 0
+  board.setRunner(({ job }) => new Promise((resolve) => {
+    if (job.plugin === 'acme.render') peak = Math.max(peak, ++running)
+    returns.set(job.id, () => { if (job.plugin === 'acme.render') running--; resolve(null) })
+  }))
+  const start = (plugin = 'acme.render') => board.start({ plugin, kind: 'render', title: 'Render', startedBy: 'person' })
+  const [first, second, third] = [start(), start(), start()]
+  await until(() => returns.has(first.id) && returns.has(second.id))
+  assert.equal(board.stop(first.id), true)
+  assert.equal(board.get(first.id)?.state, 'cancelled', 'recorded as stopped at once')
+  // Long past any grace: the stopped job's code is still running, so its slot is still taken.
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(board.get(third.id)?.state, 'queued')
+  const elsewhere = start('acme.other')
+  await until(() => returns.has(elsewhere.id))
+  assert.equal(board.get(elsewhere.id)?.state, 'running', 'another plugin is not held up')
+  returns.get(first.id)!()
+  await until(() => returns.has(third.id))
+  assert.equal(peak, 2)
+  for (const job of [second, third, elsewhere]) returns.get(job.id)!()
+  await Promise.all([second, third, elsewhere].map((job) => board.settled(job.id)))
+  await board.dispose()
+})
+
 test('a Clear that forgets a stopped job still hands its slot to the next one when its code returns', async (t) => {
   const directory = await temporary(t, 'hd-jobs-')
-  const board = new JobBoard({ directory, concurrency: 1, stopGraceMs: 60_000 })
+  const board = new JobBoard({ directory, concurrency: 1 })
   await board.load()
   const returns = new Map<string, () => void>()
   // Code that does not listen for Stop: it returns in its own time.
@@ -191,6 +225,58 @@ test('a finished job the record no longer keeps is told to the listener, as a Cl
   assert.equal(board.get(older.id), undefined)
   assert.deepEqual(forgotten, [older.id], 'the older conversation’s card can go with it')
   await board.dispose()
+})
+
+test('a record that cannot be written is reported, never left as an unhandled rejection, and written by the next change', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const unhandled: unknown[] = []
+  const listen = (reason: unknown): void => { unhandled.push(reason) }
+  process.on('unhandledRejection', listen)
+  later(t)(async () => { process.off('unhandledRejection', listen) })
+  const reported: string[] = []
+  const board = new JobBoard({ directory, onError: (message) => reported.push(message) })
+  await board.load()
+  board.setRunner(async () => null)
+  // A folder where the record goes: every write of it fails.
+  await mkdir(join(directory, 'jobs.json', 'in-the-way'), { recursive: true })
+  const first = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  await board.settled(first.id)
+  await until(() => reported.length > 0, 3000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(unhandled, [])
+  assert.match(reported[0]!, /could not be written/)
+  await rm(join(directory, 'jobs.json'), { recursive: true })
+  const second = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  await board.settled(second.id)
+  await board.flush()
+  const written = JSON.parse(await readFile(join(directory, 'jobs.json'), 'utf8')) as { jobs: { id: string }[] }
+  assert.deepEqual(written.jobs.map((job) => job.id).sort(), [first.id, second.id].sort(), 'the whole record, the first job too')
+  await board.dispose()
+})
+
+test('a forgotten job keeps no log: lines still on their way are dropped, and a log no job names goes at the next start', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory })
+  await board.load()
+  board.setRunner(async ({ job }) => {
+    for (let index = 0; index < 300; index++) board.log(job.id, `line ${index}`)
+    return null
+  })
+  const job = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  await board.settled(job.id)
+  assert.equal(board.forget([job.id]), 1)
+  await board.flush()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.deepEqual(await readdir(join(directory, 'logs')), [], 'no line written after the Clear brings the log back')
+  const kept = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  await board.settled(kept.id)
+  await board.dispose()
+
+  await writeFile(join(directory, 'logs', 'job_left_behind.log'), 'old lines\n')
+  const next = new JobBoard({ directory })
+  await next.load()
+  assert.deepEqual(await readdir(join(directory, 'logs')), [`${kept.id}.log`])
+  await next.dispose()
 })
 
 test('a desk that restarts says the job was interrupted', async (t) => {
@@ -291,6 +377,38 @@ test('a put racing a cleanup never leaves a record whose bytes were swept', asyn
   assert.deepEqual(blobs, kept.map((facts) => facts.sha256))
 })
 
+test('a record that cannot be read is kept aside, and nothing in its folder is swept', async (t) => {
+  const directory = await temporary(t, 'hd-artifacts-')
+  const folder = join(directory, ArtifactStore.projectKey('/p'))
+  const sha = 'a'.repeat(64)
+  await mkdir(join(folder, 'blobs'), { recursive: true })
+  await writeFile(join(folder, 'blobs', sha), 'the only copy of a build')
+  await writeFile(join(folder, 'artifacts.json'), '{"version":1,"artifacts":[{"id":"art_0123')
+  // A missing record is still an empty project, swept as before.
+  const empty = join(directory, ArtifactStore.projectKey('/q'))
+  await mkdir(join(empty, 'blobs'), { recursive: true })
+  await writeFile(join(empty, 'blobs', sha), 'left behind')
+
+  const told: { folder: string; reason: string; saved?: string }[] = []
+  const store = new ArtifactStore({ directory, onDamaged: (report) => told.push(report) })
+  await store.cleanup()
+  await store.put({ plugin: 'acme.render', project: '/p', name: 'next.mp4', retention: { keep: 1 }, source: { bytes: Buffer.from('next') } })
+  await store.put({ plugin: 'acme.render', project: '/p', name: 'last.mp4', retention: { keep: 1 }, source: { bytes: Buffer.from('last') } })
+  await store.cleanup()
+  assert.equal(await readFile(join(folder, 'blobs', sha), 'utf8'), 'the only copy of a build')
+  assert.equal(told.length, 1)
+  assert.equal(told[0]!.folder, folder)
+  assert.match(told[0]!.reason, /not whole/)
+  assert.equal(await readFile(told[0]!.saved!, 'utf8'), '{"version":1,"artifacts":[{"id":"art_0123', 'the record is copied aside before a put writes over it')
+  assert.deepEqual(await readdir(join(empty, 'blobs')), [])
+
+  // The record a put wrote reads again, but the copy beside it keeps the folder unswept.
+  const reopened = new ArtifactStore({ directory })
+  await reopened.cleanup()
+  assert.equal(await readFile(join(folder, 'blobs', sha), 'utf8'), 'the only copy of a build')
+  assert.deepEqual(reopened.list({ project: '/p' }).map((facts) => facts.name), ['last.mp4'])
+})
+
 // ------------------------------------------------------- the policy between
 
 const workHost = async (t: { after(fn: () => Promise<void>): void }) => {
@@ -344,6 +462,43 @@ test('a plugin puts files from its job’s folder or, with workspace.read, from 
   release()
   await board.settled(job.id)
   await assert.rejects(work.putArtifact(blind, { name: 'late.txt', bytes: Buffer.from('late'), job: job.id }), /has ended/)
+})
+
+test('a file swapped for a link while it is being put is not what gets kept', async (t) => {
+  const state = await temporary(t, 'hd-work-')
+  const project = await temporary(t, 'hd-project-')
+  const outside = await temporary(t, 'hd-outside-')
+  await writeFile(join(outside, 'secret.txt'), 'not yours')
+  const board = new JobBoard({ directory: join(state, 'jobs') })
+  const store = new ArtifactStore({ directory: join(state, 'artifacts') })
+  await board.load()
+  later(t)(() => board.dispose())
+  let swap = async (): Promise<void> => {}
+  const work = new PluginWorkHost({
+    board,
+    store,
+    describeKind: () => ({ title: 'Render a clip' }),
+    // Runs after the path was checked and before the bytes are copied: the window a plugin's own program could use.
+    commitOf: async () => { await swap(); return undefined },
+  })
+  let handle: { id: string; workDir: string } | undefined
+  let release = (): void => {}
+  board.setRunner(({ job, workDir }) => new Promise((resolve) => { handle = { id: job.id, workDir }; release = () => resolve(null) }))
+  const job = await work.startJob(blind, { kind: 'render', startedBy: 'agent', scope: { workspaceRoot: project } })
+  await until(() => handle !== undefined)
+  const file = join(handle!.workDir, 'out.bin')
+  await writeFile(file, 'the build')
+  swap = async () => {
+    await rm(file)
+    await symlink(join(outside, 'secret.txt'), file)
+  }
+  const kept = await work.putArtifact(blind, { name: 'out.bin', path: 'out.bin', job: job.id })
+  assert.equal(Buffer.from(await store.read(kept.id)).toString(), 'the build', 'the bytes are the ones that were checked')
+  // A link already there when the put opens it is refused, not followed.
+  swap = async () => {}
+  await assert.rejects(work.putArtifact(blind, { name: 'out.bin', path: 'out.bin', job: job.id }), PermissionDenied)
+  release()
+  await board.settled(job.id)
 })
 
 test('a plugin lists and opens only its own artifacts, and reads only its own jobs', async (t) => {
@@ -507,6 +662,47 @@ test('ctx.jobs: a job’s Stop ends the program it is running, rather than leavi
   assert.equal(await context!.jobs.stop(job.id), true)
   await until(() => answer !== undefined, 5000)
   assert.ok(Date.now() - stopped < 5000)
+  assert.equal(answer!.exitCode, -1)
+  assert.match(answer!.stderr, /was stopped with its job/)
+})
+
+test('ctx.jobs: a job’s Stop ends what its program started, not only the program', { skip: process.platform === 'win32' }, async (t) => {
+  const { board, store, project } = await workHost(t)
+  const kernel = new ExtensionKernel()
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Build' }) }))
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  const pidFile = join(project, 'sleep.pid')
+  let answer: { exitCode: number; stderr: string } | undefined
+  let context: HarnessContext | undefined
+  await kernel.load({
+    manifest: { id: 'acme.build', name: 'Build', permissions: { shell: true } },
+    plugin: {
+      name: 'acme-build',
+      inject: ['jobs', 'shell'],
+      apply(ctx: HarnessContext) {
+        context = ctx
+        ctx.jobs.define('build', {
+          title: 'Build',
+          run: async () => {
+            // A shell that starts the real work as its own child, as `sh -c "xcodebuild …"` does.
+            answer = await ctx.shell.run('/bin/sh', ['-c', `sleep 60 & echo $! > '${pidFile}'; wait`], { timeoutMs: 120_000 })
+          },
+        })
+      },
+    },
+  })
+  const job = await context!.jobs.start('build')
+  let pid = 0
+  await until(() => {
+    pid = Number(readFileSyncOr(pidFile))
+    return pid > 0
+  }, 5000)
+  const alive = (): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+  assert.equal(alive(), true)
+  assert.equal(await context!.jobs.stop(job.id), true)
+  await until(() => answer !== undefined, 5000)
+  await until(() => !alive(), 5000)
   assert.equal(answer!.exitCode, -1)
   assert.match(answer!.stderr, /was stopped with its job/)
 })

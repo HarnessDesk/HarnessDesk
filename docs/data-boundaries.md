@@ -49,10 +49,14 @@ Clear forgets the finished jobs it started. Files a job keeps go to
 by their SHA-256 with a record of name, kind, size, plugin, job, project,
 commit and build. Each plugin's artifacts are kept by kind until the newest
 ten, or for the number of days the plugin chose; the bytes go with the last
-record that names them. An agent is told an artifact's reference and facts,
+record that names them. A record that is there but cannot be read is copied
+aside beside it, and nothing in that project's folder is removed until that
+copy is gone. An agent is told an artifact's reference and facts,
 never its bytes. The desk reads bytes to its own window over the same
 token-gated loopback connection as everything else, for the plugin that made
-them. Jobs and artifacts add no network request of their own: a job reaches
+them. `jobs/start` and `artifacts/read` act as the person who holds that
+connection's token, for any installed plugin that is turned on, naming it as
+the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
 the network only through the plugin's granted `ctx.http`, as any plugin call
 does.
 

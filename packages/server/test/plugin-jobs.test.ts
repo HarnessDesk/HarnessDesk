@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { realpath } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { ExtensionKernel, RESTARTED_WHILE_RUNNING, type HarnessContext } from '@harnessdesk/cordis-host'
-import type { BackgroundTask, SessionId } from '@harnessdesk/protocol'
+import { ArtifactStore, ExtensionKernel, RESTARTED_WHILE_RUNNING, type HarnessContext } from '@harnessdesk/cordis-host'
+import { parseClientMessage, type BackgroundTask, type SessionId } from '@harnessdesk/protocol'
 
 import { Host, StateStore } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -167,6 +167,12 @@ test('a person starts a job from a panel as the panel’s plugin, and reads only
   assert.equal(Buffer.from(piece.data, 'base64').toString(), 'byt')
   await assert.rejects(host.call('artifacts/read', { owner: other, reference: facts.reference }), /No artifact/, 'another plugin’s panel sees nothing')
   await assert.rejects(host.call('artifacts/read', { owner: clips, reference: 'artifact:../../etc' }), /No artifact/)
+  // The window acts as the person, for any panel's plugin: a name no running plugin answers to is refused, and so is an overlong one.
+  await assert.rejects(host.call('jobs/start', { owner: 'acme.gone', kind: 'render' }), /No plugin acme\.gone is turned on/)
+  await assert.rejects(host.call('artifacts/read', { owner: 'acme.gone', reference: facts.reference }), /turned on/)
+  assert.throws(() => parseClientMessage({ id: 1, method: 'artifacts/read', params: { owner: 'a'.repeat(201), reference: facts.reference } }), /at most 200/)
+  await kernel.setEnabled('acme.clips', false)
+  await assert.rejects(host.call('artifacts/read', { owner: clips, reference: facts.reference }), /turned on/, 'a plugin turned off shows nothing')
   gate.release()
 })
 
@@ -190,4 +196,20 @@ test('a desk that restarts while a job runs records it as interrupted, with the 
   const card = (await second.host.call('tasks/list', first.owner)).find((task) => task.id === id)
   assert.equal(card?.job?.state, 'interrupted')
   assert.match(card?.output ?? '', /encoding/)
+})
+
+test('a desk that starts beside an artifact record it cannot read keeps every file in that folder', async (t) => {
+  const stateDir = tempDir('hd-jobs-state-')
+  const folder = join(stateDir, 'artifacts', ArtifactStore.projectKey('/elsewhere'))
+  const sha = 'b'.repeat(64)
+  await mkdir(join(folder, 'blobs'), { recursive: true })
+  await writeFile(join(folder, 'blobs', sha), 'the only copy of a build')
+  await writeFile(join(folder, 'artifacts.json'), 'not a record')
+  const { tasks, gate, startByAgent } = await rig(t, stateDir)
+  // The put waits behind the cleanup the desk starts with, so once it has landed that cleanup is done.
+  const id = await startByAgent()
+  await until(() => tasks().some((task) => task.id === id && task.job?.artifacts?.length === 1), 15_000, 'the put')
+  assert.equal(await readFile(join(folder, 'blobs', sha), 'utf8'), 'the only copy of a build')
+  assert.ok((await readdir(folder)).some((name) => name.startsWith('artifacts.json.damaged-')), 'the record is copied aside')
+  gate.release()
 })

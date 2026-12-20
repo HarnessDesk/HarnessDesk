@@ -749,7 +749,7 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | --- | --- |
 | `job.progress(fraction, message?)` | How far along, 0 to 1, or `null` when you cannot say |
 | `job.log(line)` | A line in the job's log |
-| `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, and your own waits should listen for it |
+| `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
 | `job.workDir` | A folder the desk made for this job alone, removed when it ends |
 | `job.project` | The project the job was started in, or `null` |
 | `job.artifacts.put(spec)` | Keeps a file this job made (below) |
@@ -762,6 +762,12 @@ were started in — if that project has closed or another has opened in its
 place meanwhile, the job fails with that reason rather than run elsewhere. If
 the desk quits or restarts while a job runs, the job ends `interrupted`, with that reason,
 rather than staying `running` forever: start it again to finish it.
+
+Stop records the job as `cancelled` at once, but its place among your
+plugin's two stays taken until `run` returns: code that ignores the signal
+holds up your own queue and nobody else's. In an installed plugin, code still
+running ten seconds after a Stop is ended with the plugin's process, which
+the desk then starts again.
 
 A person sees a job in two places. In the conversation that started it, it
 is one of the [background tasks](background-tasks.md), with its progress, its
