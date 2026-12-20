@@ -24,7 +24,7 @@ const plugin = { instanceId: OWNER, identity: { id: PLUGIN, name: 'Acme builds',
 const tasks: readonly BackgroundTask[] = [
   {
     id: 'job-archive', label: 'Archive the app for the store', kind: 'other', state: 'running', startedAt: now - 3 * 60_000, stoppable: true,
-    output: 'Resolving packages…\nCompiling 412 sources\nLinking App', cwd: '/preview/code/project',
+    output: 'Resolving packages…\nCompiling 412 sources\nLinking App', outputTruncated: true, cwd: '/preview/code/project',
     job: { plugin: PLUGIN, kind: 'archive', state: 'running', progress: { fraction: 0.62, message: 'Linking App' } },
   },
   {

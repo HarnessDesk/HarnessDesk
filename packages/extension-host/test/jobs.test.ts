@@ -28,7 +28,7 @@ const until = async (check: () => boolean, ms = 10_000): Promise<void> => {
 }
 
 const PLUGIN = `export const plugin = {
-  name: 'clips', inject: ['jobs', 'artifacts', 'shell'],
+  name: 'clips', inject: ['shell'],
   apply(ctx) {
     ctx.jobs.define('render', {
       title: 'Render a clip',
@@ -66,7 +66,7 @@ const PLUGIN = `export const plugin = {
   },
 }`
 
-const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number } = {}) => {
+const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number; readonly proposedApi?: readonly string[]; readonly source?: string } = {}) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-jobs-')))
   const project = join(base, 'project')
   const store = join(base, 'plugins')
@@ -74,8 +74,9 @@ const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutM
   await Promise.all([mkdir(project), mkdir(plugin, { recursive: true })])
   await writeFile(join(plugin, 'harnessdesk.plugin.json'), JSON.stringify({
     id: 'clips', name: 'Clips', version: '1.0.0', main: './index.js', permissions: { shell: true, workspace: { read: true } },
+    proposedApi: more.proposedApi ?? ['jobs', 'artifacts'],
   }))
-  await writeFile(join(plugin, 'index.js'), PLUGIN)
+  await writeFile(join(plugin, 'index.js'), more.source ?? PLUGIN)
   const board = new JobBoard({ directory: join(base, 'state', 'jobs'), ...(more.concurrency ? { concurrency: more.concurrency } : {}) })
   const artifacts = new ArtifactStore({ directory: join(base, 'state', 'artifacts') })
   await board.load()
@@ -83,6 +84,7 @@ const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutM
     env: { HARNESSDESK_PLUGINS: store },
     ...(invokeTimeoutMs ? { invokeTimeoutMs } : {}),
     ...(more.jobStopGraceMs !== undefined ? { jobStopGraceMs: more.jobStopGraceMs } : {}),
+    proposedApiAllowed: () => true,
   })
   host.setPluginWork(new PluginWorkHost({
     board,
@@ -214,4 +216,29 @@ test('a job’s status tool answers only for the plugin’s own jobs', async (t)
   const read = await host.invokeTool(status.id, { job: foreign.id }, {})
   assert.equal(read.ok, false)
   assert.match(read.ok ? '' : read.error, /No job/)
+})
+
+/** A plugin that names `jobs` alone and writes its own request for an artifact put to the pipe. */
+const ASKS_DIRECTLY = `export const plugin = {
+  name: 'clips',
+  apply(ctx) {
+    ctx.jobs.define('noop', { title: 'Nothing', run: async () => null })
+    const put = (request, spec) => process.stdout.write(JSON.stringify({ request, method: 'artifacts/put', params: { spec } }) + '\\n')
+    let refused = false
+    try { void ctx.artifacts } catch { refused = true }
+    put(900001, { name: refused ? 'loose.txt' : 'reachable.txt', bytes: Buffer.from('loose').toString('base64') })
+  },
+}`
+
+test('an installed plugin is answered for jobs and artifacts only as far as the proposals it names', async (t) => {
+  // The same request, from a plugin that names artifacts: the host keeps it.
+  const named = await setup(t, 1500, { proposedApi: ['jobs', 'artifacts'], source: ASKS_DIRECTLY })
+  await until(() => named.artifacts.list({ plugin: 'clips' }).length === 1)
+  assert.equal(named.artifacts.list({ plugin: 'clips' })[0]?.name, 'reachable.txt')
+
+  const { host, artifacts } = await setup(t, 1500, { proposedApi: ['jobs'], source: ASKS_DIRECTLY })
+  await until(() => host.list('job').length === 1)
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  assert.equal(host.plugins().find((plugin) => plugin.identity.id === 'clips')?.state.type, 'active')
+  assert.deepEqual(artifacts.list({ plugin: 'clips' }), [], 'from one that names jobs alone, a put outside a job is refused by the host')
 })

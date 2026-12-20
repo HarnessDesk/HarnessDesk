@@ -163,6 +163,9 @@ const remoteComputer: ComputerCapability = {
 const kernel = new ExtensionKernel({
   computerEngine: remoteComputer,
   iosEngine: remoteIos,
+  // The parent decided before it started this process; this is the same
+  // answer, held here too.
+  proposedApiAllowed: () => bound?.proposedApi === true,
   logger: {
     debug: (message, details) => log('debug', message, details),
     info: (message, details) => log('info', message, details),
@@ -459,6 +462,7 @@ interface Bound {
   readonly id: string
   readonly directory: string
   readonly permissions?: PluginPermissions
+  readonly proposedApi?: boolean
 }
 let bound: Bound | null = null
 let greeted = false

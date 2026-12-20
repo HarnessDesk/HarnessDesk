@@ -297,6 +297,7 @@ import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type Se
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
+import { ProposedApiSwitch } from './proposed-api.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
@@ -435,6 +436,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Runs a job where its plugin runs. */
   runJob?(request: import('@harnessdesk/cordis-host').JobRunRequest, signal: AbortSignal): Promise<unknown>
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
+  /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
+  reconsiderProposedApis?(): Promise<void>
   /** Reads a manifest for the consent dialog; imports nothing. */
   inspectPlugin(specifier: string): Promise<{
     id: string
@@ -695,6 +698,8 @@ export interface HostOptions {
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
   readonly extensions?: ExtensionHost
+  /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
+  readonly proposedApi?: ProposedApiSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
@@ -1063,6 +1068,7 @@ export class Host {
   readonly #logger: Logger
 
   readonly #extensions: ExtensionHost | null
+  readonly #proposedApi: ProposedApiSwitch
   readonly #worktrees: Worktrees
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
@@ -2904,6 +2910,11 @@ export class Host {
       },
     })
     this.#extensions = options.extensions ?? null
+    this.#proposedApi = options.proposedApi ?? new ProposedApiSwitch({
+      preferences: () => this.#state.state.preferences,
+      save: (patch) => this.#state.setPreferences(patch),
+      reconsider: async () => { await this.#extensions?.reconsiderProposedApis?.() },
+    })
     this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
     this.#jobs = new PluginJobs(() => this.#context, {
@@ -8211,6 +8222,7 @@ export class Host {
       },
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
+      proposedApi: this.#proposedApi,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
@@ -9166,7 +9178,8 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      preferences: this.#state.state.preferences,
+      // Allow proposed APIs is a choice about this machine, and never travels.
+      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE)),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
@@ -9298,8 +9311,9 @@ export class Host {
     }
 
     let preferences = featurePreferences
-    const patch =
-      typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {}
+    const patch = Object.fromEntries(Object.entries(
+      typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
+    ).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()

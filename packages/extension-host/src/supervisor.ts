@@ -1,6 +1,6 @@
 import { answerComputerCall } from './computer.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
-import { sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
+import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
@@ -22,6 +22,7 @@ import {
   listInstalled,
   mergePermissions,
   pluginsRoot,
+  proposalsRefusedSentence,
   readInstalledManifest,
   withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
@@ -162,6 +163,8 @@ export interface BoundPlugin {
   readonly directory: string
   readonly identity: PluginIdentity
   readonly permissions: PluginPermissions
+  /** The proposed APIs its manifest names, given only where the host allows them. */
+  readonly proposedApi?: readonly string[]
 }
 
 export interface PluginHostOptions {
@@ -357,7 +360,7 @@ export class PluginHostProcess {
       ? new PluginCapabilityHost(plugin.id, plugin.permissions, () => ({
           env: pluginEnvironment(this.#options.env),
           signal: this.#capabilityRuns.signal,
-        }))
+        }), plugin.proposedApi)
       : null
   }
 
@@ -447,9 +450,13 @@ export class PluginHostProcess {
   async #answerWork(method: string, raw: unknown): Promise<unknown> {
     const work = this.#options.pluginWork
     const bound = this.#options.plugin
-    if (!work || !bound) throw new Error('Jobs and artifacts need a running host.')
+    if (!work || !bound || !this.#capabilities) throw new Error('Jobs and artifacts need a running host.')
     const plugin = { id: bound.id, permissions: bound.permissions }
     const params = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+    // Only as far as the proposals the host gave this plugin: a job's own put
+    // is part of `jobs`, any other put, list or open is `artifacts`.
+    const jobsPut = method === 'artifacts/put' && typeof (params['spec'] as { job?: unknown } | undefined)?.job === 'string'
+    this.#capabilities.assertProposal(method.startsWith('jobs/') || jobsPut ? JOBS_PROPOSAL : ARTIFACTS_PROPOSAL)
     const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
     const text = (key: string): string => {
       const value = params[key]
@@ -766,6 +773,7 @@ export class PluginHostProcess {
               id: this.#options.plugin.id,
               directory: this.#confined ? real(this.#options.plugin.directory) : this.#options.plugin.directory,
               permissions: this.#options.plugin.permissions,
+              ...(this.#options.plugin.proposedApi?.length ? { proposedApi: true } : {}),
             },
           }
         : {}),
@@ -934,13 +942,24 @@ export class PluginHostProcess {
     }
   }
 
+  /** Whether the host gave this process's plugin the proposed API `name`. */
+  #granted(name: string): boolean {
+    try {
+      this.#capabilities?.assertProposal(name)
+      return this.#capabilities !== null
+    } catch {
+      return false
+    }
+  }
+
   /** The contributions `owner` may make, re-owned by the host's instance id. */
   #allowed(owner: PluginInstanceId, contributions: readonly CapabilityContribution[]): CapabilityContribution[] {
     const bound = this.#options.plugin
     const own = this.instanceId
     if (!bound || !own || !Array.isArray(contributions)) return []
     return contributions
-      .filter((entry) => isRecord(entry) && entry.owner === owner && (entry.kind !== 'ui' || bound.permissions.ui.contribute))
+      .filter((entry) => isRecord(entry) && entry.owner === owner && (entry.kind !== 'ui' || bound.permissions.ui.contribute) &&
+        (entry.kind !== 'job' || this.#granted(JOBS_PROPOSAL)))
       .map((entry) => ({ ...entry, owner: own }))
   }
 
@@ -2229,6 +2248,12 @@ export interface SupervisedExtensionHostOptions {
   readonly confine?: boolean
   /** Replaces the probe, for tests. */
   readonly probeRuntime?: PluginRuntimeProber
+  /**
+   * Whether an installed plugin that names proposed APIs may start, asked at
+   * each start. Absent, none may. The kernel holds built-ins to its own
+   * option, which the host sets to the same answer.
+   */
+  readonly proposedApiAllowed?: () => boolean
 }
 
 /**
@@ -2393,6 +2418,14 @@ export class SupervisedExtensionHost {
         throw new Error(MANIFEST_CHANGED)
       }
       member.permissions = mergePermissions(pkg.manifest.permissions)
+      // Proposed APIs: where the host does not allow them, no process starts,
+      // and the reason is the plugin's failure.
+      const proposedApi = pkg.manifest.proposedApi ?? []
+      member.proposedApi = proposedApi
+      member.proposalsAllowed = this.#proposalsAllowed()
+      if (proposedApi.length && !member.proposalsAllowed) {
+        throw new Error(proposalsRefusedSentence(member.identity.name, proposedApi))
+      }
       if (!current()) return
       proc = new PluginHostProcess({
         plugin: {
@@ -2400,6 +2433,7 @@ export class SupervisedExtensionHost {
           directory: member.directory,
           identity: member.identity,
           permissions: mergePermissions(pkg.manifest.permissions),
+          ...(proposedApi.length ? { proposedApi } : {}),
         },
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
@@ -2762,6 +2796,29 @@ export class SupervisedExtensionHost {
     return this.#serially(pluginId, () => this.#setEnabled(member, enabled))
   }
 
+  /**
+   * Asks again whether plugins that name proposed APIs may run: built-ins
+   * through the kernel, and each installed plugin that is on and last started
+   * under the other answer by starting it over, which either starts it or
+   * lists it as refused. A plugin whose answer is unchanged, or that names
+   * none, is not touched, so asking with nothing changed starts nothing over.
+   */
+  async reconsiderProposedApis(): Promise<void> {
+    await this.#kernel.reconsiderProposedApis()
+    const changed = (member: Member): boolean =>
+      member.enabled && !member.uninstalling && this.#members.get(member.id) === member &&
+      Boolean(member.proposedApi?.length) && member.proposalsAllowed !== this.#proposalsAllowed()
+    await Promise.all([...this.#members.values()]
+      .filter(changed)
+      .map((member) => this.#serially(member.id, async () => {
+        if (changed(member)) await this.#start(member)
+      })))
+  }
+
+  #proposalsAllowed(): boolean {
+    return this.#options.proposedApiAllowed?.() ?? false
+  }
+
   async #setEnabled(member: Member, enabled: boolean): Promise<void> {
     if (member.uninstalling || this.#members.get(member.id) !== member) {
       throw new Error(`${member.identity?.name ?? member.id} is being uninstalled.`)
@@ -3067,6 +3124,10 @@ interface Member {
   uninstalling: boolean
   /** Moves on with every start and stop; a start that finds it moved was overtaken. */
   generation: number
+  /** The proposed APIs its manifest named when it last started. */
+  proposedApi?: readonly string[]
+  /** Whether proposed APIs were allowed when it last started. */
+  proposalsAllowed?: boolean
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> & object =>

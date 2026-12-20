@@ -23,7 +23,7 @@ interface Gate { release: () => void }
 const rig = async (t: TestContext, stateDir = tempDir('hd-jobs-state-')) => {
   const cwd = await realpath(tempDir('hd-jobs-project-'))
   const runtime = new FakeRuntime()
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   const state = new StateStore(join(stateDir, 'state.json'))
   const host = new Host({ logger: silent, state, extensions: kernel })
   const pushed: { method: string; params: unknown }[] = []
@@ -44,10 +44,9 @@ const rig = async (t: TestContext, stateDir = tempDir('hd-jobs-state-')) => {
   const chatty: Gate & { done: () => void } = { release: () => {}, done: () => {} }
   let aborted = 0
   await kernel.load({
-    manifest: { id: 'acme.clips', name: 'Clips' },
+    manifest: { id: 'acme.clips', name: 'Clips', proposedApi: ['jobs', 'artifacts'] },
     plugin: {
       name: 'clips',
-      inject: ['jobs', 'artifacts'],
       apply(ctx: HarnessContext) {
         ctx.jobs.define('render', {
           title: 'Render a clip',
@@ -77,8 +76,8 @@ const rig = async (t: TestContext, stateDir = tempDir('hd-jobs-state-')) => {
     },
   })
   await kernel.load({
-    manifest: { id: 'acme.other', name: 'Other' },
-    plugin: { name: 'other', inject: ['jobs'], apply(ctx: HarnessContext) { ctx.jobs.define('noop', { title: 'Nothing', run: async () => null }) } },
+    manifest: { id: 'acme.other', name: 'Other', proposedApi: ['jobs'] },
+    plugin: { name: 'other', apply(ctx: HarnessContext) { ctx.jobs.define('noop', { title: 'Nothing', run: async () => null }) } },
   })
   const owner = { runtime: runtime.info.id, sessionId: (await host.call('session/create', { runtime: runtime.info.id, options: { cwd } })).id as SessionId }
   const tasks = (): readonly BackgroundTask[] => host.registry.get(owner.runtime, owner.sessionId)?.tasks ?? []

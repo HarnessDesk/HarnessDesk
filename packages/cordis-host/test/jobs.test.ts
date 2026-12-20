@@ -541,7 +541,7 @@ test('a plugin lists and opens only its own artifacts, and reads only its own jo
 
 test('ctx.jobs: an agent’s start tool answers with an id at once, and status gives references, never bytes', async (t) => {
   const { board, store } = await workHost(t)
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   later(t)(() => kernel.dispose())
   const work = new PluginWorkHost({
     board,
@@ -555,10 +555,9 @@ test('ctx.jobs: an agent’s start tool answers with an id at once, and status g
   let release = (): void => {}
   const seen: { handle?: JobHandle; input?: unknown } = {}
   await kernel.load({
-    manifest: { id: 'acme.render', name: 'Render', permissions: { workspace: { read: false, write: false } } },
+    manifest: { id: 'acme.render', name: 'Render', proposedApi: ['jobs', 'artifacts'], permissions: { workspace: { read: false, write: false } } },
     plugin: {
       name: 'acme-render',
-      inject: ['jobs', 'artifacts'],
       apply(ctx: HarnessContext) {
         ctx.jobs.define('render', {
           title: 'Render a clip',
@@ -614,9 +613,47 @@ test('ctx.jobs: an agent’s start tool answers with an id at once, and status g
   assert.equal(kernel.definesJob('acme.render', 'render'), false)
 })
 
+test('ctx.jobs and ctx.artifacts go only to a plugin that names them; a job keeps what it made under jobs alone', async (t) => {
+  const { board, store } = await workHost(t)
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({
+    board,
+    store,
+    describeKind: (plugin, kind) => kernel.definesJob(plugin, kind) ? { title: kind } : null,
+  }))
+  board.setRunner((run) => kernel.runJob({
+    plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
+  }, run.signal))
+  let plain: HarnessContext | undefined
+  let jobsOnly: HarnessContext | undefined
+  await kernel.load({ manifest: { id: 'acme.plain', name: 'Plain' }, plugin: { name: 'plain', apply(ctx: HarnessContext) { plain = ctx } } })
+  await kernel.load({
+    manifest: { id: 'acme.film', name: 'Film', proposedApi: ['jobs'] },
+    plugin: {
+      name: 'film',
+      apply(ctx: HarnessContext) {
+        jobsOnly = ctx
+        ctx.jobs.define('cut', { title: 'Cut', run: async (_input, job) => (await job.artifacts.put({ name: 'cut.mp4', bytes: Buffer.from('frames') })).reference })
+      },
+    },
+  })
+  assert.throws(() => plain!.jobs, /ctx\.jobs is a proposed API\. Add "jobs" to proposedApi/)
+  assert.throws(() => plain!.artifacts, /Add "artifacts" to proposedApi/)
+  assert.throws(() => jobsOnly!.artifacts, /Add "artifacts" to proposedApi/)
+  const job = await jobsOnly!.jobs.start('cut')
+  const done = await board.settled(job.id)
+  assert.equal(done.state, 'succeeded')
+  assert.match(String(done.result), /^artifact:art_/)
+  assert.equal(done.artifacts.length, 1)
+  await kernel.unload('acme.film')
+  assert.equal(kernel.definesJob('acme.film', 'cut'), false, 'its kinds go when it stops')
+  assert.equal(kernel.list('job').length, 0)
+})
+
 test('ctx.jobs: stopping a job aborts the signal the plugin’s run holds', async (t) => {
   const { board, store } = await workHost(t)
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   later(t)(() => kernel.dispose())
   kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Long' }) }))
   board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
@@ -624,10 +661,9 @@ test('ctx.jobs: stopping a job aborts the signal the plugin’s run holds', asyn
   let aborted = false
   let context: HarnessContext | undefined
   await kernel.load({
-    manifest: { id: 'acme.long', name: 'Long' },
+    manifest: { id: 'acme.long', name: 'Long', proposedApi: ['jobs'] },
     plugin: {
       name: 'acme-long',
-      inject: ['jobs'],
       apply(ctx: HarnessContext) {
         context = ctx
         ctx.jobs.define('wait', {
@@ -651,7 +687,7 @@ test('ctx.jobs: stopping a job aborts the signal the plugin’s run holds', asyn
 
 test('ctx.jobs: a job’s Stop ends the program it is running, rather than leaving it to its timeout', async (t) => {
   const { board, store } = await workHost(t)
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   later(t)(() => kernel.dispose())
   kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Build' }) }))
   board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
@@ -659,10 +695,10 @@ test('ctx.jobs: a job’s Stop ends the program it is running, rather than leavi
   let answer: { exitCode: number; stderr: string } | undefined
   let context: HarnessContext | undefined
   await kernel.load({
-    manifest: { id: 'acme.build', name: 'Build', permissions: { shell: true } },
+    manifest: { id: 'acme.build', name: 'Build', proposedApi: ['jobs'], permissions: { shell: true } },
     plugin: {
       name: 'acme-build',
-      inject: ['jobs', 'shell'],
+      inject: ['shell'],
       apply(ctx: HarnessContext) {
         context = ctx
         ctx.jobs.define('build', {
@@ -688,7 +724,7 @@ test('ctx.jobs: a job’s Stop ends the program it is running, rather than leavi
 
 test('ctx.jobs: a job’s Stop ends what its program started, not only the program', { skip: process.platform === 'win32' }, async (t) => {
   const { board, store, project } = await workHost(t)
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   later(t)(() => kernel.dispose())
   kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Build' }) }))
   board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
@@ -696,10 +732,10 @@ test('ctx.jobs: a job’s Stop ends what its program started, not only the progr
   let answer: { exitCode: number; stderr: string } | undefined
   let context: HarnessContext | undefined
   await kernel.load({
-    manifest: { id: 'acme.build', name: 'Build', permissions: { shell: true } },
+    manifest: { id: 'acme.build', name: 'Build', proposedApi: ['jobs'], permissions: { shell: true } },
     plugin: {
       name: 'acme-build',
-      inject: ['jobs', 'shell'],
+      inject: ['shell'],
       apply(ctx: HarnessContext) {
         context = ctx
         ctx.jobs.define('build', {
@@ -730,7 +766,7 @@ test('ctx.jobs: a job’s Stop ends what its program started, not only the progr
 test('ctx.jobs: a job that waited its turn runs in the project it was started in, or fails rather than run in another', async (t) => {
   const { board, store, project } = await workHost(t)
   const elsewhere = await temporary(t, 'hd-elsewhere-')
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   later(t)(() => kernel.dispose())
   kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Build' }) }))
   // The open project, as the host admits a scope with no conversation: it can change while a job waits.
@@ -739,10 +775,9 @@ test('ctx.jobs: a job that waited its turn runs in the project it was started in
   board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
   const ran: string[] = []
   await kernel.load({
-    manifest: { id: 'acme.build', name: 'Build' },
+    manifest: { id: 'acme.build', name: 'Build', proposedApi: ['jobs'] },
     plugin: {
       name: 'acme-build',
-      inject: ['jobs'],
       apply(ctx: HarnessContext) {
         ctx.jobs.define('build', { title: 'Build', run: async (_input, job) => { ran.push(job.id); return null } })
       },
@@ -760,17 +795,16 @@ test('ctx.jobs: a job that waited its turn runs in the project it was started in
 
 test('ctx.jobs: a job its code starts belongs to the same conversation and project', async (t) => {
   const { board, store, project } = await workHost(t)
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   later(t)(() => kernel.dispose())
   kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: (_plugin, kind) => ({ title: kind }) }))
   kernel.setShellWorkspaceResolver(async (scope) => scope.workspaceRoot === undefined ? undefined : { root: scope.workspaceRoot, enterCheckout: false })
   board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
   let child: PluginJob | undefined
   await kernel.load({
-    manifest: { id: 'acme.release', name: 'Release' },
+    manifest: { id: 'acme.release', name: 'Release', proposedApi: ['jobs'] },
     plugin: {
       name: 'acme-release',
-      inject: ['jobs'],
       apply(ctx: HarnessContext) {
         ctx.jobs.define('notes', { title: 'Write the notes', run: async () => null })
         ctx.jobs.define('release', { title: 'Release', run: async () => { child = await ctx.jobs.start('notes'); return null } })
@@ -786,10 +820,10 @@ test('ctx.jobs: a job its code starts belongs to the same conversation and proje
 })
 
 test('ctx.jobs refuses before the host is there, and refuses a kind with a bad name', async (t) => {
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   t.after(() => kernel.dispose())
   let context: HarnessContext | undefined
-  await kernel.load({ manifest: { id: 'acme.early', name: 'Early' }, plugin: { name: 'early', inject: ['jobs', 'artifacts'], apply(ctx: HarnessContext) { context = ctx } } })
+  await kernel.load({ manifest: { id: 'acme.early', name: 'Early', proposedApi: ['jobs', 'artifacts'] }, plugin: { name: 'early', apply(ctx: HarnessContext) { context = ctx } } })
   assert.throws(() => context!.jobs.define('Render Clip', { title: 'X', run: () => null }), /lowercase name/)
   assert.throws(() => context!.jobs.start('render'), /need a running host/)
   assert.throws(() => context!.artifacts.put({ name: 'x', bytes: Buffer.from('x') }), /need a running host/)

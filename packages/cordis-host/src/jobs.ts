@@ -3,7 +3,6 @@ import { constants } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
-import { Service, type Context } from '@deepseek-ai/cordis'
 import {
   artifactIdOf,
   GLOBAL_SCOPE,
@@ -27,6 +26,7 @@ import type { ArtifactStore } from './artifact-store.js'
 import { invocationScope, liveInvocationScope } from './forge-invocation.js'
 import type { JobBoard } from './job-board.js'
 import { PermissionDenied, pathWithin } from './permissions.js'
+import { defineProposal } from './proposals.js'
 import { currentActor } from './provenance.js'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 import { inJobSignal } from './shell-workspace.js'
@@ -41,10 +41,12 @@ import { inJobSignal } from './shell-workspace.js'
  * keeps the two paths one policy: a plugin in its own process reaches the
  * same `PluginWork`, over the pipe, with the pipe's identity attached.
  *
- * Both services are new plugin API. They are offered under the `jobs` and
- * `artifacts` proposals, so a manifest opts in to API that may still change
- * (`JOBS_PROPOSAL`, `ARTIFACTS_PROPOSAL`); the `image` and `video` panel
- * blocks belong to the `artifacts` proposal.
+ * Both services are new plugin API, offered as proposals (`proposals.ts`):
+ * a plugin gets `ctx.jobs` by naming `jobs` in its manifest's `proposedApi`,
+ * and `ctx.artifacts` by naming `artifacts`. A job's own handle can keep
+ * files without the second, since keeping what it made is part of a job.
+ * The parent believes a plugin in its own process only as far as the
+ * proposals the host gave it (`PluginCapabilityHost.assertProposal`).
  */
 
 export const JOBS_PROPOSAL = 'jobs'
@@ -343,6 +345,20 @@ interface DefinedKind {
  */
 const currentJob = new AsyncLocalStorage<{ readonly id: string; readonly plugin: string; readonly scope: ScopeQuery }>()
 
+/** Each kernel's wiring, by the runtime its proposals are given. */
+const wirings = new WeakMap<HostRuntime, JobWiring>()
+
+/** Ties a kernel's wiring to its runtime, where the `jobs` and `artifacts` proposals find it. */
+export const attachJobWiring = (runtime: HostRuntime, wiring: JobWiring): void => {
+  wirings.set(runtime, wiring)
+}
+
+const wiringOf = (runtime: HostRuntime): JobWiring => {
+  const wiring = wirings.get(runtime)
+  if (!wiring) throw new Error('Jobs and artifacts need a running host.')
+  return wiring
+}
+
 /**
  * The kernel's part: the kinds defined in this process, the host's
  * `PluginWork`, and running a kind's code when the host says to.
@@ -519,28 +535,72 @@ const statusTools = (runtime: HostRuntime, owner: RegisteredPlugin, wiring: JobW
   ]
 }
 
-const tracker = (name: string) => ({ associate: name, property: 'ctx' })
-
-/** `ctx.jobs`. */
-export class JobsService extends Service {
-  static [Service.tracker] = tracker('jobs')
-
-  constructor(
-    ctx: Context,
-    private readonly runtime: HostRuntime,
-    private readonly wiring: JobWiring,
-  ) {
-    super(ctx, 'jobs')
-  }
-
+/** What `ctx.jobs` offers a plugin that names the `jobs` proposal. */
+export interface JobsApi {
   /**
    * Defines a kind of background job. An agent gets a `start_<kind>` tool
    * that answers with the job's id at once, and `job_status` and `job_stop`
-   * to follow it; a panel button can start one too. Withdrawn with the
-   * plugin.
+   * to follow it; a panel button can start one too. Withdrawn by the
+   * function it returns, or when the plugin stops.
    */
+  define(kind: string, spec: JobKindSpec): () => void
+  /** Starts one of this plugin's own kinds. Answers at once. */
+  start(kind: string, input?: Record<string, unknown>): Promise<PluginJob>
+  /** One of this plugin's jobs: its state, progress, the end of its log, its result and what it made. */
+  status(jobId: string): Promise<PluginJobStatus>
+  /** This plugin's jobs, newest first. */
+  list(): Promise<readonly PluginJob[]>
+  /** Stops one of this plugin's jobs; false when it had already ended. */
+  stop(jobId: string): Promise<boolean>
+}
+
+/** What `ctx.artifacts` offers a plugin that names the `artifacts` proposal. */
+export interface ArtifactsApi {
+  /**
+   * Keeps a file in the desk's artifact store and answers with its facts,
+   * `reference` among them: what an agent is given and a panel block names.
+   * Inside a job, the artifact is recorded as that job's.
+   */
+  put(spec: ArtifactPutSpec): Promise<ArtifactFacts>
+  /** This plugin's artifacts, newest first. */
+  list(filter?: { readonly kind?: ArtifactKind; readonly job?: string }): Promise<readonly ArtifactFacts[]>
+  /** The bytes of one of this plugin's artifacts, or a range of them. */
+  open(reference: string, range?: ArtifactRange): Promise<Uint8Array>
+}
+
+declare module './proposals.js' {
+  interface ProposedApis {
+    /**
+     * Background work that takes minutes, owned by the host: define a kind,
+     * and an agent, a person or this plugin starts a job of it. Answers come
+     * at once; the work goes on. Under the `jobs` proposal.
+     */
+    readonly jobs: JobsApi
+    /**
+     * Files this plugin made, kept by the desk outside the checkout. An agent
+     * is given `artifact:<id>`, never the bytes. Under the `artifacts` proposal.
+     */
+    readonly artifacts: ArtifactsApi
+  }
+}
+
+/** `ctx.jobs`, made for one plugin each time it starts. */
+export class JobsService implements JobsApi {
+  readonly #defined = new Set<() => void>()
+
+  constructor(
+    private readonly runtime: HostRuntime,
+    private readonly owner: RegisteredPlugin,
+    private readonly wiring: JobWiring,
+  ) {}
+
+  /** Withdraws every kind the plugin still defines: it has stopped. */
+  static dispose(service: JobsService): void {
+    for (const withdraw of [...service.#defined]) withdraw()
+  }
+
   define(kind: string, spec: JobKindSpec): () => void {
-    const owner = this.runtime.owner(this.ctx)
+    const owner = this.owner
     if (!isJobKindName(kind)) throw new Error('A job kind is a lowercase name of letters, digits and underscores, up to 40.')
     if (typeof spec?.run !== 'function') throw new Error('A job kind needs a `run(input, job)`.')
     if (typeof spec.title !== 'string' || !spec.title.trim()) throw new Error('A job kind needs a title.')
@@ -588,67 +648,65 @@ export class JobsService extends Service {
       },
     })
     const releaseTools = this.wiring.retainStatusTools(this.runtime, owner)
-    return this.ctx.effect(() => () => {
-      if (this.wiring.kinds.get(key)?.spec === spec) this.wiring.kinds.delete(key)
+    const withdraw = (): void => {
+      if (!this.#defined.delete(withdraw)) return
+      if (wiring.kinds.get(key)?.spec === spec) wiring.kinds.delete(key)
       contribution.dispose()
       start.dispose()
       releaseTools()
-    }, `job:${kind}`) as unknown as () => void
+    }
+    this.#defined.add(withdraw)
+    return withdraw
   }
 
-  /** Starts one of this plugin's own kinds. Answers at once. */
   start(kind: string, input: Record<string, unknown> = {}): Promise<PluginJob> {
-    const owner = this.runtime.owner(this.ctx)
-    const ref = refOf(owner)
+    const ref = refOf(this.owner)
     // A call's own scope first; inside this plugin's running job, whose call has ended, the job's.
     const running = currentJob.getStore()
-    const scope = liveInvocationScope(String(owner.instanceId)) ?? (running?.plugin === ref.id ? running.scope : undefined)
+    const scope = liveInvocationScope(String(this.owner.instanceId)) ?? (running?.plugin === ref.id ? running.scope : undefined)
     return this.wiring.host().startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy: starterNow() })
   }
 
   status(jobId: string): Promise<PluginJobStatus> {
-    return this.wiring.host().jobStatus(refOf(this.runtime.owner(this.ctx)), jobId)
+    return this.wiring.host().jobStatus(refOf(this.owner), jobId)
   }
 
   list(): Promise<readonly PluginJob[]> {
-    return this.wiring.host().listJobs(refOf(this.runtime.owner(this.ctx)))
+    return this.wiring.host().listJobs(refOf(this.owner))
   }
 
   stop(jobId: string): Promise<boolean> {
-    return this.wiring.host().stopJob(refOf(this.runtime.owner(this.ctx)), jobId)
+    return this.wiring.host().stopJob(refOf(this.owner), jobId)
   }
 }
 
-/** `ctx.artifacts`. */
-export class ArtifactsService extends Service {
-  static [Service.tracker] = tracker('artifacts')
-
+/** `ctx.artifacts`, made for one plugin each time it starts. */
+export class ArtifactsService implements ArtifactsApi {
   constructor(
-    ctx: Context,
     private readonly runtime: HostRuntime,
+    private readonly owner: RegisteredPlugin,
     private readonly wiring: JobWiring,
-  ) {
-    super(ctx, 'artifacts')
-  }
+  ) {}
 
-  /**
-   * Keeps a file in the desk's artifact store and answers with its facts,
-   * `reference` among them: what an agent is given and a panel block names.
-   * Inside a job, the artifact is recorded as that job's.
-   */
   put(spec: ArtifactPutSpec): Promise<ArtifactFacts> {
-    const owner = this.runtime.owner(this.ctx)
     const job = currentJob.getStore()?.id
-    return this.wiring.host().putArtifact(refOf(owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, this.runtime.workspace.root ?? undefined)
+    return this.wiring.host().putArtifact(refOf(this.owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, this.runtime.workspace.root ?? undefined)
   }
 
-  /** This plugin's artifacts, newest first. */
   list(filter: { readonly kind?: ArtifactKind; readonly job?: string } = {}): Promise<readonly ArtifactFacts[]> {
-    return this.wiring.host().listArtifacts(refOf(this.runtime.owner(this.ctx)), filter)
+    return this.wiring.host().listArtifacts(refOf(this.owner), filter)
   }
 
-  /** The bytes of one of this plugin's artifacts, or a range of them. */
   open(reference: string, range: ArtifactRange = {}): Promise<Uint8Array> {
-    return this.wiring.host().openArtifact(refOf(this.runtime.owner(this.ctx)), reference, range)
+    return this.wiring.host().openArtifact(refOf(this.owner), reference, range)
   }
 }
+
+defineProposal(JOBS_PROPOSAL, 'Background jobs a plugin defines and agents, people and the plugin start: ctx.jobs.', (scope) => {
+  const service = new JobsService(scope.runtime, scope.registered, wiringOf(scope.runtime))
+  scope.onDispose(() => { JobsService.dispose(service) })
+  return service
+})
+
+defineProposal(ARTIFACTS_PROPOSAL, 'Files a plugin keeps on the desk, outside the checkout, by reference: ctx.artifacts.', (scope) =>
+  new ArtifactsService(scope.runtime, scope.registered, wiringOf(scope.runtime)))

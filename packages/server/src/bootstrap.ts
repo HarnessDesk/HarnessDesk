@@ -42,6 +42,7 @@ import { OpenRouterMeter } from './usage/openrouter.js'
 import type { UsageMeter } from './usage/meter.js'
 import { Logger } from './log.js'
 import { StateStore, defaultStateDir } from './state.js'
+import { ProposedApiSwitch } from './proposed-api.js'
 import { UpdateChecker } from './updates.js'
 import { ComputerControl } from './computer-control.js'
 import { ComputerSettingsStore } from './computer-settings.js'
@@ -252,6 +253,12 @@ export interface BootstrapOptions {
   /** The window numbers of the shell's computer-control indicator as shown now, for the phone screen's cover check. */
   readonly computerIndicatorWindows?: () => readonly number[]
   readonly browserEngine?: BrowserEngine
+  /**
+   * False for a build run from source, which always lets plugins use proposed
+   * APIs; a released build does only with Allow proposed APIs on. Absent is a
+   * released build.
+   */
+  readonly packaged?: boolean
 }
 
 export const createDefaultHost = (
@@ -335,10 +342,19 @@ export const createDefaultHost = (
     ...(options.computerIndicatorWindows ? { indicatorWindows: options.computerIndicatorWindows } : {}),
     logger: logger.child('phone-screen'),
   })
+  // One answer for built-ins and installed plugins alike.
+  const proposedApi = new ProposedApiSwitch({
+    ...(options.packaged === false ? { packaged: false } : {}),
+    preferences: () => state.state.preferences,
+    save: (patch) => state.setPreferences(patch),
+    reconsider: () => extensions.reconsiderProposedApis(),
+  })
+  const proposedApiAllowed = () => proposedApi.allowed()
   const extensions = new SupervisedExtensionHost(
-    new ExtensionKernel({ logger: logger.child('extensions'), ...(native ? { iosEngine, computerEngine } : {}) }),
+    new ExtensionKernel({ logger: logger.child('extensions'), proposedApiAllowed, ...(native ? { iosEngine, computerEngine } : {}) }),
     {
       logger: logger.child('plugin-host'),
+      proposedApiAllowed,
       ...(native ? { iosEngine, computerEngine } : {}),
       // Installed plugins' browser tools reach the same page the built-ins do.
       ...(options.browserEngine ? { browserEngine: options.browserEngine } : {}),
@@ -822,6 +838,7 @@ export const createDefaultHost = (
     state,
     version: options.version ?? '0.1.0',
     extensions,
+    proposedApi,
     startToolGateway: () => gateway.start(),
     ...(updates ? { updates } : {}),
     // Minutes between re-asking each agent what it offers; 0 turns the timer

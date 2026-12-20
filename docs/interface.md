@@ -2323,6 +2323,11 @@ full description on hover; the plugin page keeps the full description visible.
 Tools that reach the active runtime through the session request say so once above
 the group. Tools available only through the runtime's own configuration keep
 that exception beside their title.
+The Plugins list ends with a **Developer** section holding one switch, **Allow
+proposed APIs**. A released build offers it off, with the sentence that such
+APIs can change or be removed in any update; a plugin that names one is listed
+as failed until it is on. A build run from source shows it on and disabled,
+saying so. The section is hidden while the list is filtered.
 
 Model efforts are words beside the description, and endpoint, key and preset
 removals live in their row’s actions menu. Keyboard shortcuts show one keycap

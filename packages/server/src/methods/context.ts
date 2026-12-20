@@ -441,6 +441,8 @@ export interface HostContext {
 
   /** The extension kernel, or a refusal that names the build. */
   extensions(): ExtensionHost
+  /** Allow proposed APIs (Customize › Plugins): whether plugins that name proposed APIs may run. */
+  readonly proposedApi: Pick<import('../proposed-api.js').ProposedApiSwitch, 'read' | 'set'>
   suggestContext(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null>
 
   /** Fans a notification out to every connected client. */

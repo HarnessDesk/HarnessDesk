@@ -23,6 +23,8 @@ export {
   sameJobProject,
   type ArtifactPut,
   type ArtifactPutSpec,
+  type ArtifactsApi,
+  type JobsApi,
   type ArtifactRange,
   type JobHandle,
   type JobKindSpec,
@@ -44,6 +46,16 @@ export {
   type PluginPackage,
 } from './manifest.js'
 export { PLUGIN_API_VERSION, pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+export {
+  defineProposal,
+  proposal,
+  proposals,
+  proposalsRefusedSentence,
+  type Proposal,
+  type ProposalScope,
+  type ProposedApis,
+} from './proposals.js'
+export type { PluginManifestFile, PluginManifestPermissions } from './manifest-file.js'
 export {
   InstallError,
   install,
