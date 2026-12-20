@@ -36,6 +36,12 @@ export interface PluginManifestFile {
    * that names any only with Allow proposed APIs turned on.
    */
   readonly proposedApi?: readonly string[]
+  /**
+   * The plugin's own screen, under `permissions.app`: the page, an `.html`
+   * file inside the plugin's folder, and an `.svg` or `.png` for its sidebar
+   * row. Its process answers the page through the proposed `ctx.app`.
+   */
+  readonly app?: { readonly entry: string; readonly icon?: string }
 }
 
 /** The `permissions` block of `harnessdesk.plugin.json`. */
@@ -53,4 +59,6 @@ export interface PluginManifestPermissions {
   readonly team?: boolean
   readonly forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
   readonly secrets?: readonly string[]
+  /** Show its own screen: the grant `app` needs, agreed to at install. */
+  readonly app?: boolean
 }

@@ -67,7 +67,7 @@ never runs half-wired.
 | `ctx.context` | Instructions and reference material folded into each turn |
 | `ctx.commands` | Slash commands |
 | `ctx.ui` | Panels, rows, and settings sections |
-| `ctx.app` | The plugin's side of its own screen: answer its page's calls and post it events — see [A screen of its own](#a-screen-of-its-own) |
+| `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
 | `ctx.http` | Network access, limited to declared hosts |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
@@ -724,7 +724,8 @@ Declare the page and ask for the grant in `harnessdesk.plugin.json`:
   "name": "Video Studio",
   "main": "./index.js",
   "app": { "entry": "./app/index.html", "icon": "./app/icon.svg" },
-  "permissions": { "app": true, "workspace": { "read": true } }
+  "permissions": { "app": true, "workspace": { "read": true } },
+  "proposedApi": ["app"]
 }
 ```
 
@@ -762,7 +763,13 @@ app.onDesk(({ online }) => offline.hidden = online)
 **Starting…** after half a second and **Not answering**, with Restart, after
 fifteen seconds; the desk shows these, not the page.
 
-**The plugin** answers with `ctx.app`:
+**The plugin** answers with `ctx.app`, a [proposed API](#proposed-apis): the
+manifest names `"app"` in `proposedApi`, as above, and a released build runs
+the plugin only while **Allow proposed APIs** is on in Customize › Plugins; a
+build run from source always runs it. The page and its grant are manifest
+fields under the plugin API version; only `ctx.app` may still change. It is
+on `ctx` from the start, so it does not go in `inject`: a plugin that lists
+it there is not started, and says why.
 
 ```js
 apply(ctx) {
@@ -1166,8 +1173,11 @@ answer is that plugin's member. It is told the plugin's id, permissions and
 permission gate, so a proposal consults the gate at the point of use as every
 service does, and `onDispose` runs when the plugin stops. A proposal whose
 service is served from the host for an installed plugin's process checks
-`PluginCapabilityHost.assertProposal` there first. This version defines no
-proposals.
+`PluginCapabilityHost.assertProposal` there first. A proposal is a member of
+`ctx` from the start, not a service to wait for: a plugin that lists one in
+`inject` is not started, and says to take it out. This version defines one,
+`app`, the plugin's side of its own screen
+([A screen of its own](#a-screen-of-its-own)).
 
 ### Installation and development
 

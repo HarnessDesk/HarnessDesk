@@ -114,7 +114,7 @@ export {
   type WaitOptions,
 } from './browser.js'
 export { EditorService, setEditorEngine, type EditorEngine } from './editor.js'
-export { APP_MESSAGE_LIMIT, AppService, answerAppCall, asAppJson, assertAppEventFits, isAppName, setAppEngine, type AppCall, type AppEngine, type AppHandler, type AppJson } from './app.js'
+export { APP_MESSAGE_LIMIT, answerAppCall, asAppJson, assertAppEventFits, createAppApi, isAppName, setAppEngine, type AppApi, type AppCall, type AppEngine, type AppHandler, type AppJson } from './app.js'
 export { TeamService, setTeamEngine, type TeamEngine, type TeamScope } from './team.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'
 export {

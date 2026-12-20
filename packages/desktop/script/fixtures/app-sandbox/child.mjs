@@ -33,7 +33,7 @@ const install = async (store, id, { screen }) => {
   await mkdir(join(directory, 'app'), { recursive: true })
   await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
     id, name: id, main: './index.mjs',
-    ...(screen ? { permissions: { app: true }, app: { entry: 'app/index.html' } } : {}),
+    ...(screen ? { permissions: { app: true }, app: { entry: 'app/index.html' }, proposedApi: ['app'] } : {}),
   }))
   await writeFile(join(directory, 'index.mjs'), (await readFile(join(here, 'plugin.mjs'), 'utf8')).replaceAll('__NAME__', id))
   await cp(join(here, 'page.html'), join(directory, 'app', 'index.html'))
@@ -79,7 +79,7 @@ app.whenReady().then(async () => {
   await install(store, 'loud', { screen: true })
   await install(store, 'chatty', { screen: true })
   await install(store, 'huge', { screen: true })
-  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 5000, env: { HARNESSDESK_PLUGINS: store } })
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 5000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
   await host.loadInstalledPlugins()
 
   const notes = []

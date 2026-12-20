@@ -35,7 +35,6 @@ import { browserAccess, BrowserService, setBrowserSettings, type BrowserSettings
 import { inForgeInvocation } from './forge-invocation.js'
 import { runBrowserInvocation, type BrowserIdentity } from './browser-scopes.js'
 import { EditorService } from './editor.js'
-import { AppService } from './app.js'
 import { TeamService } from './team.js'
 import { AgentsService } from './agents.js'
 import { PicturesService, type PictureEngine } from './pictures.js'
@@ -49,7 +48,7 @@ import { AndroidService } from './android.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
-import { notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
+import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
 import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import {
   CommandsService,
@@ -269,11 +268,6 @@ export class ExtensionKernel implements CapabilityRegistry {
         super(ctx, runtime)
       }
     })
-    this.#install(class extends AppService {
-      constructor(ctx: Context) {
-        super(ctx, runtime)
-      }
-    })
     this.#install(class extends TeamService {
       constructor(ctx: Context) {
         super(ctx, runtime)
@@ -387,7 +381,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   async #start(entry: Loaded): Promise<void> {
     // A plugin that names proposed APIs this host may not run is refused
     // before anything of it runs, and listed as failed with the reason.
-    entry.refused = this.#proposalRefusal(entry.definition.manifest)
+    entry.refused = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin)
     if (entry.refused) {
       this.#logger.warn?.('plugin not started', { plugin: entry.identity.id, error: entry.refused })
       return
@@ -477,7 +471,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     for (const entry of [...this.#plugins.values()]) {
       if (this.#plugins.get(entry.identity.id) !== entry) continue
       if (!entry.enabled || !entry.definition.manifest.proposedApi?.length) continue
-      const allowed = this.#proposalRefusal(entry.definition.manifest) === null
+      const allowed = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin) === null
       if (allowed === !entry.refused) continue
       await this.#stop(entry)
       // Turned off or removed while it stopped: left as that left it.
@@ -488,7 +482,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   /** Why a plugin may not run for the proposed APIs it names, or null. */
-  #proposalRefusal(manifest: PluginManifest): string | null {
+  #proposalRefusal(manifest: PluginManifest, plugin: unknown): string | null {
+    // A proposed API is on `ctx` from the start, not a service Cordis can
+    // wait for: one listed in `inject` would leave the plugin pending for good.
+    const injected = normaliseInject(plugin).filter((name) => proposal(name) !== undefined)
+    if (injected.length) return injectedProposalSentence(manifest.name, injected)
     const named = manifest.proposedApi ?? []
     if (named.length === 0) return null
     // Checked here too: a built-in's manifest is never parsed from a file.

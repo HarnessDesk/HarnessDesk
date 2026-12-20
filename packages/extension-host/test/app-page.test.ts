@@ -18,7 +18,7 @@ import { SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '..
 
 const studio = (name: string) => `
 let stopped = null
-export const plugin = { name: '${name}', inject: ['app'], apply(ctx) {
+export const plugin = { name: '${name}', apply(ctx) {
   ctx.app.onMessage('crash', () => { setTimeout(() => process.exit(1), 10); return null })
   ctx.app.onMessage('ping', async (params) => { await ctx.app.post('pinged', { by: '${name}', params }); return { from: '${name}', params } })
   ctx.app.onMessage('shout', (size) => ctx.app.post('loud', size ? 'x'.repeat(size) : null))
@@ -60,7 +60,7 @@ const install = async (store: string, id: string, manifest: Record<string, unkno
 const harness = async (t: TestContext, options: Partial<SupervisedExtensionHostOptions> = {}) => {
   const root = await mkdtemp(join(tmpdir(), 'hd-app-page-'))
   const store = join(root, 'plugins')
-  const screen = { permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.svg' } }
+  const screen = { permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.svg' }, proposedApi: ['app'] }
   const directories = {
     studio: await install(store, 'studio', screen, studio('studio')),
     other: await install(store, 'other', screen, studio('other')),
@@ -68,7 +68,7 @@ const harness = async (t: TestContext, options: Partial<SupervisedExtensionHostO
     missing: await install(store, 'missing', screen, studio('missing'), false),
     newer: await install(store, 'newer', { ...screen, name: 'Newer Studio', engines: { harnessdesk: '^9.0' } }, studio('newer')),
   }
-  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, appCallGraceMs: 1500, env: { HARNESSDESK_PLUGINS: store }, ...options })
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, appCallGraceMs: 1500, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true, ...options })
   t.after(async () => {
     await host.dispose()
     await rm(root, { recursive: true, force: true })
@@ -128,6 +128,27 @@ test('a plugin with no screen grant reaches no page, even by writing the frame i
   assert.deepEqual(await host.appPage('plain'), { ok: false, reason: 'It has no screen of its own.' })
 })
 
+test('a plugin with a screen that did not name ctx.app answers nothing, and the desk refuses its events, even as a frame it writes itself', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-app-unnamed-'))
+  const store = join(root, 'plugins')
+  await install(store, 'unnamed', { permissions: { app: true }, app: { entry: 'app/index.html' } }, plain)
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
+  t.after(async () => {
+    await host.dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  await host.loadInstalledPlugins()
+  const heard: unknown[] = []
+  const page = host.connectApp('unnamed', (name, data) => heard.push({ name, data }))
+  t.after(() => page.close())
+  await assert.rejects(page.call('ping', {}), /does not answer/)
+  const tool = host.list('tool').find((one) => one.name === 'raw_post')
+  assert.ok(tool)
+  const answer = JSON.stringify(await host.invokeTool(tool.id, {}, { runtime: 'fixture', sessionId: 's1' } as never))
+  assert.match(answer, /ctx\.app is a proposed API/)
+  assert.deepEqual(heard, [])
+})
+
 test('the page is served from its own folder while the plugin runs as agreed, and refused otherwise', async (t) => {
   const { host, directories } = await harness(t)
   const listed = new Map(host.plugins().map((plugin) => [plugin.identity.id, plugin]))
@@ -159,7 +180,7 @@ test('the page is served from its own folder while the plugin runs as agreed, an
   assert.equal(escaped.ok, false)
 
   // A manifest changed since it was agreed to gets no page, though its process still runs.
-  await writeFile(join(directories.studio, 'harnessdesk.plugin.json'), JSON.stringify({ id: 'studio', name: 'studio', main: './index.mjs', permissions: { app: true, shell: true }, app: { entry: 'app/index.html' } }))
+  await writeFile(join(directories.studio, 'harnessdesk.plugin.json'), JSON.stringify({ id: 'studio', name: 'studio', main: './index.mjs', permissions: { app: true, shell: true }, app: { entry: 'app/index.html' }, proposedApi: ['app'] }))
   const changed = await host.appPage('studio')
   assert.equal(changed.ok, false)
   assert.match(changed.ok ? '' : changed.reason, /manifest has changed/)
@@ -183,14 +204,14 @@ test('a page call waits on the host\'s work for its plugin, without the plugin b
   // runs for it takes 3 s, inside the 10 s it asked for.
   const root = await mkdtemp(join(tmpdir(), 'hd-app-slow-'))
   const store = join(root, 'plugins')
-  await install(store, 'slow', { permissions: { app: true, shell: true, android: true }, app: { entry: 'app/index.html' } }, `
-export const plugin = { name: 'slow', inject: ['app', 'shell', 'android'], apply(ctx) {
+  await install(store, 'slow', { permissions: { app: true, shell: true, android: true }, app: { entry: 'app/index.html' }, proposedApi: ['app'] }, `
+export const plugin = { name: 'slow', inject: ['shell', 'android'], apply(ctx) {
   ctx.app.onMessage('slow', async ({ node }) =>
     (await ctx.shell.run(node, ['-e', 'setTimeout(() => process.stdout.write("waited"), 3000)'], { timeoutMs: 10000 })).stdout)
   ctx.app.onMessage('devices', () => ctx.android.devices())
 } }
 `)
-  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 1_500, env: { HARNESSDESK_PLUGINS: store } })
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 1_500, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
   t.after(async () => {
     await host.dispose()
     await rm(root, { recursive: true, force: true })
@@ -389,7 +410,7 @@ test("a page's line is for the plugin as it was when the page opened: installed 
   // The same id installed again, from a source whose manifest was agreed to anew.
   const source = join(root, 'studio-source')
   await mkdir(join(source, 'app'), { recursive: true })
-  await writeFile(join(source, 'harnessdesk.plugin.json'), JSON.stringify({ id: 'studio', name: 'Studio', description: 'Again', main: './index.mjs', permissions: { app: true }, app: { entry: 'app/index.html' } }))
+  await writeFile(join(source, 'harnessdesk.plugin.json'), JSON.stringify({ id: 'studio', name: 'Studio', description: 'Again', main: './index.mjs', permissions: { app: true }, app: { entry: 'app/index.html' }, proposedApi: ['app'] }))
   await writeFile(join(source, 'index.mjs'), studio('studio'))
   await writeFile(join(source, 'app', 'index.html'), '<!doctype html><title>page</title>')
   await host.installPlugin(source, (await host.inspectPlugin(source)).manifestDigest)

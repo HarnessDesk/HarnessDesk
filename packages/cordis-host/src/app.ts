@@ -1,9 +1,11 @@
-import { Service, type Context } from '@deepseek-ai/cordis'
-
-import type { HostRuntime } from './runtime.js'
+import type { ProposalScope } from './proposals.js'
 
 /**
  * `ctx.app` — the plugin's side of its own screen.
+ *
+ * A proposed API (`proposals.ts`): a plugin reaches it by naming `"app"` in
+ * its manifest's `proposedApi`, and a released build runs that plugin only
+ * with Allow proposed APIs turned on.
  *
  * A plugin granted `app` declares a page (`app.entry` in its manifest). The
  * desk shows that page in a sealed web view: an origin of its own, a strict
@@ -108,45 +110,50 @@ export const answerAppCall = async (pluginId: string, method: string, params: un
   return asAppJson(await handler(asAppJson(params), { signal }))
 }
 
-export class AppService extends Service {
-  static [Service.tracker] = { associate: 'app', property: 'ctx' }
-
-  constructor(
-    ctx: Context,
-    private readonly runtime: HostRuntime,
-  ) {
-    super(ctx, 'app')
-  }
-
-  /** The plugin, not which load of it: see `EditorService.who`. */
-  private who(): string {
-    const instanceId = this.runtime.owner(this.ctx).instanceId
-    return instanceId.split('#')[0] ?? instanceId
-  }
-
-  /** Answers `method` when the page calls it. Removed with the plugin, or by the function returned. */
-  onMessage(method: string, handler: AppHandler): () => void {
-    this.runtime.owner(this.ctx).gate.assertApp()
-    if (!isAppName(method)) throw new Error('A method name is a letter, then up to 63 letters, digits, or . _ : -')
-    if (typeof handler !== 'function') throw new Error('onMessage needs a function to answer with.')
-    const plugin = this.who()
-    const table = handlers.get(plugin) ?? new Map<string, AppHandler>()
-    handlers.set(plugin, table)
-    if (table.has(method)) throw new Error(`${method} already has a handler.`)
-    table.set(method, handler)
-    return this.ctx.effect(() => () => {
-      if (table.get(method) === handler) table.delete(method)
-    }, `app:${method}`) as unknown as () => void
-  }
-
+/** What `ctx.app` offers a plugin that names it. */
+export interface AppApi {
+  /** Answers `method` when the page calls it. Removed when the plugin stops, or by the function returned. */
+  onMessage(method: string, handler: AppHandler): () => void
   /** Sends an event to this plugin's open pages; resolves to how many it reached. */
-  async post(name: string, data?: unknown): Promise<number> {
-    this.runtime.owner(this.ctx).gate.assertApp()
-    if (!isAppName(name)) throw new Error('An event name is a letter, then up to 63 letters, digits, or . _ : -')
-    const engine = state.engine
-    if (!engine) throw new Error('This process has no screen to post to: `ctx.app` needs a running HarnessDesk host.')
-    const json = asAppJson(data)
-    assertAppEventFits(name, json)
-    return engine.post(this.who(), name, json)
+  post(name: string, data?: unknown): Promise<number>
+}
+
+/**
+ * Makes `ctx.app` for one start of one plugin: the `app` proposal's factory.
+ * Every call checks the `app` grant at the point of use, and the plugin's
+ * handlers go with it when it stops.
+ */
+export const createAppApi = (scope: ProposalScope): AppApi => {
+  const plugin = scope.pluginId
+  const table = handlers.get(plugin) ?? new Map<string, AppHandler>()
+  handlers.set(plugin, table)
+  const mine = new Set<AppHandler>()
+  scope.onDispose(() => {
+    for (const [method, handler] of table) if (mine.has(handler)) table.delete(method)
+    mine.clear()
+    if (table.size === 0 && handlers.get(plugin) === table) handlers.delete(plugin)
+  })
+  return {
+    onMessage(method, handler) {
+      scope.gate.assertApp()
+      if (!isAppName(method)) throw new Error('A method name is a letter, then up to 63 letters, digits, or . _ : -')
+      if (typeof handler !== 'function') throw new Error('onMessage needs a function to answer with.')
+      if (table.has(method)) throw new Error(`${method} already has a handler.`)
+      table.set(method, handler)
+      mine.add(handler)
+      return () => {
+        if (table.get(method) === handler) table.delete(method)
+        mine.delete(handler)
+      }
+    },
+    async post(name, data) {
+      scope.gate.assertApp()
+      if (!isAppName(name)) throw new Error('An event name is a letter, then up to 63 letters, digits, or . _ : -')
+      const engine = state.engine
+      if (!engine) throw new Error('This process has no screen to post to: `ctx.app` needs a running HarnessDesk host.')
+      const json = asAppJson(data)
+      assertAppEventFits(name, json)
+      return engine.post(plugin, name, json)
+    },
   }
 }

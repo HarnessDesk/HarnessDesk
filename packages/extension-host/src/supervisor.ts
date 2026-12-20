@@ -1045,6 +1045,8 @@ export class PluginHostProcess {
         if (this.#options.plugin?.permissions.app !== true || this.#plugins[0]?.enabled === false) {
           throw new Error('This plugin was not granted a screen of its own.')
         }
+        // `ctx.app` is a proposed API: the parent believes only the list it started the plugin with.
+        this.#capabilities?.assertProposal('app')
         if (!isAppName(params?.name)) throw new Error('An event for a screen needs a name.')
         // Refused to the plugin, never dropped on the way: an event its page could not be sent.
         const data = asAppJson(params.data)

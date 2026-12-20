@@ -5,7 +5,8 @@ import { ExtensionKernel, answerAppCall, asAppJson, assertAppEventFits, setAppEn
 import { ManifestError, declaredScreen, parseManifest } from '../src/manifest.js'
 
 /**
- * `ctx.app` behind its grant, and the manifest that declares a screen.
+ * `ctx.app` behind its grant and its proposal, and the manifest that
+ * declares a screen.
  *
  * The page never names the plugin it reaches: the desk does, from the web
  * view the call came from. What these tests hold is the plugin side of that:
@@ -59,15 +60,14 @@ test('only a plugin granted a screen answers its page, and a call reaches only i
   const engine: AppEngine = { post: async (pluginId, name, data) => { posted.push({ pluginId, name, data }); return 1 } }
   setAppEngine(engine)
   t.after(() => setAppEngine(null))
-  const kernel = new ExtensionKernel()
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   t.after(() => kernel.dispose())
 
   const refusals: string[] = []
   await kernel.load({
-    manifest: { id: 'plain', name: 'Plain' },
+    manifest: { id: 'plain', name: 'Plain', proposedApi: ['app'] },
     plugin: {
       name: 'plain',
-      inject: ['app'],
       apply(ctx: any) {
         try { ctx.app.onMessage('ping', () => 'from plain') } catch (error) { refusals.push(String((error as Error).message)) }
         void ctx.app.post('tick', 1).catch((error: Error) => refusals.push(error.message))
@@ -76,12 +76,13 @@ test('only a plugin granted a screen answers its page, and a call reaches only i
   })
   let post: ((name: string, data?: unknown) => Promise<number>) | null = null
   await kernel.load({
-    manifest: { id: 'studio', name: 'Studio', permissions: { app: true }, app: { entry: 'app/index.html' } },
+    manifest: { id: 'studio', name: 'Studio', permissions: { app: true }, app: { entry: 'app/index.html' }, proposedApi: ['app'] },
     plugin: {
       name: 'studio',
-      inject: ['app'],
       apply(ctx: any) {
         ctx.app.onMessage('ping', (params: unknown) => ({ pong: params }))
+        const dropped = ctx.app.onMessage('dropped', () => 'still here')
+        dropped()
         ctx.app.onMessage('fails', () => { throw new Error('it broke') })
         ctx.app.onMessage('leaks', () => () => 'a function')
         ctx.app.onMessage('waits', (_params: unknown, call: { signal: AbortSignal }) => new Promise((resolve) => {
@@ -102,6 +103,7 @@ test('only a plugin granted a screen answers its page, and a call reaches only i
   await assert.rejects(answerAppCall('studio', 'fails', {}), /it broke/)
   await assert.rejects(answerAppCall('studio', 'leaks', {}), /must be JSON/)
   await assert.rejects(answerAppCall('studio', 'not a name', {}), /no usable name/)
+  await assert.rejects(answerAppCall('studio', 'dropped', {}), /does not answer/, 'the function onMessage returns removes the handler')
 
   // A handler is told when its call stops being waited for.
   const stop = new AbortController()
@@ -119,6 +121,53 @@ test('only a plugin granted a screen answers its page, and a call reaches only i
   // Turned off, its handlers go with it.
   await kernel.setEnabled(kernel.plugins().find((plugin) => plugin.identity.id === 'studio')!.identity.id, false)
   await assert.rejects(answerAppCall('studio', 'ping', {}), /does not answer/)
+})
+
+test('ctx.app is a proposed API: absent unless named, and run only where proposals are allowed', async (t) => {
+  const screen = { id: 'studio', name: 'Studio', permissions: { app: true }, app: { entry: 'app/index.html' } }
+  assert.deepEqual(parseManifest({ ...screen, proposedApi: ['app'] }, context).manifest.proposedApi, ['app'], 'the host offers app')
+
+  // A plugin with a screen that does not name the proposal is told how to ask for it.
+  const allowed = new ExtensionKernel({ proposedApiAllowed: () => true })
+  t.after(() => allowed.dispose())
+  const told: string[] = []
+  await allowed.load({
+    manifest: screen,
+    plugin: {
+      name: 'studio',
+      apply(ctx: any) {
+        try { ctx.app.onMessage('ping', () => 'pong') } catch (error) { told.push((error as Error).message) }
+      },
+    },
+  })
+  assert.deepEqual(told, ['ctx.app is a proposed API. Add "app" to proposedApi in harnessdesk.plugin.json to use it.'])
+  await assert.rejects(answerAppCall('studio', 'ping', {}), /does not answer/)
+
+  // Where proposals are not allowed, a plugin naming it does not start, and says why.
+  const released = new ExtensionKernel()
+  t.after(() => released.dispose())
+  let applied = false
+  await released.load({
+    manifest: { ...screen, id: 'sealed', proposedApi: ['app'] },
+    plugin: { name: 'sealed', apply() { applied = true } },
+  })
+  assert.equal(applied, false)
+  assert.deepEqual(released.plugins().find((plugin) => plugin.identity.id === 'sealed')?.state, {
+    type: 'failed',
+    message: 'Studio uses proposed APIs (app), which this build runs only with Allow proposed APIs turned on in Customize › Plugins.',
+  })
+
+  // Listed in inject, it would leave the plugin waiting for a service that never comes: refused with what to change.
+  let waited = false
+  await allowed.load({
+    manifest: { ...screen, id: 'waits', proposedApi: ['app'] },
+    plugin: { name: 'waits', inject: ['app'], apply() { waited = true } },
+  })
+  assert.equal(waited, false)
+  assert.deepEqual(allowed.plugins().find((plugin) => plugin.identity.id === 'waits')?.state, {
+    type: 'failed',
+    message: 'Studio lists app in inject, but a proposed API is not a service to wait for: it is on ctx from the start. Remove it from inject.',
+  })
 })
 
 test('what crosses the bridge is JSON within the limit, or refused', () => {

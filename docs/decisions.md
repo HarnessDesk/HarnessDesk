@@ -9334,6 +9334,13 @@ cannot draw or imitate an ask. The desk lends its look instead, as its tokens
 and a small kit of controls versioned with the plugin API, with no dialogs or
 overlays in it.
 
+The page and its grant are manifest fields under the plugin API version
+(1.2). The plugin's side, `ctx.app`, starts as a proposed API: how a handler
+is told to stop and what a page may send are the parts most likely to change
+once plugins use them, and a proposal can change without a major step. A
+plugin that names it runs in a released build only while Allow proposed APIs
+is on.
+
 An app page exists only in the desktop app. The same interface in a plain
 browser has no sandbox to give a page and says so, and the phone shows no
 app pages. Rule: a plugin's own code draws only in its sealed page, under a
