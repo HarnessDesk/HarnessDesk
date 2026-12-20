@@ -65,6 +65,10 @@ export interface JobBoardOptions {
   /** How long a stopped job's work may run on before its slot is freed. */
   readonly stopGraceMs?: number
   readonly onChange?: (job: PluginJob) => void
+  /** A running job wrote to its log. Its record did not change, so `onChange` is not told. */
+  readonly onLog?: (job: PluginJob) => void
+  /** Finished jobs were forgotten: the list is shorter, and no job is left to tell `onChange`. */
+  readonly onForget?: (jobs: readonly PluginJob[]) => void
 }
 
 const FILE_VERSION = 1
@@ -245,17 +249,24 @@ export class JobBoard {
    * made are the store's and stay. Answers how many went.
    */
   forget(ids: readonly string[]): number {
-    let gone = 0
+    const gone: PluginJob[] = []
     for (const id of ids) {
       const job = this.#jobs.get(id)
       if (!job || !isFinishedJobState(job.state)) continue
       this.#jobs.delete(id)
       this.#logSizes.delete(id)
       void rm(this.#logPath(id), { force: true }).catch(() => undefined)
-      gone++
+      gone.push(job)
     }
-    if (gone > 0) this.#scheduleWrite(true)
-    return gone
+    if (gone.length > 0) {
+      try {
+        this.#options.onForget?.(gone)
+      } catch {
+        // As with `onChange`: the record is kept whatever a listener does.
+      }
+      this.#scheduleWrite(true)
+    }
+    return gone.length
   }
 
   /** How far along a running job is. Ignored once it has ended. */
@@ -273,6 +284,11 @@ export class JobBoard {
     const job = this.#jobs.get(id)
     if (!job || job.state !== 'running') return
     this.#append(id, `${plainLine(String(line), LINE_LIMIT)}\n`)
+    try {
+      this.#options.onLog?.(job)
+    } catch {
+      // As with `onChange`.
+    }
   }
 
   /** Records an artifact a job made. */

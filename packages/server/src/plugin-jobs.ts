@@ -39,6 +39,8 @@ export const ARTIFACT_READ_LIMIT = 8 * 1024 * 1024
 const CLEANUP_EVERY_MS = 60 * 60 * 1000
 /** How long a burst of changes is gathered before it is announced. */
 const ANNOUNCE_MS = 250
+/** A busy log moves its card at most this often: each push carries the log's end, up to `CARD_LOG_BYTES` a job. */
+const LOG_ANNOUNCE_MS = 1000
 
 /** A job's state as a background task's: the task list has four words, a job six. */
 export const jobTaskState = (state: PluginJobState): BackgroundTaskState =>
@@ -74,7 +76,10 @@ export class PluginJobs {
   readonly work: PluginWork
   readonly #tails = new Map<string, { readonly text: string; readonly truncated: boolean }>()
   readonly #dirtyOwners = new Map<string, Owner>()
+  #listDirty = false
   #announce: NodeJS.Timeout | null = null
+  /** When the pending announcement goes; a change to a record brings a log's slower one forward. */
+  #announceAt = 0
   #cleanup: NodeJS.Timeout | null = null
   #disposed = false
 
@@ -83,6 +88,9 @@ export class PluginJobs {
       directory: join(options.directory, 'jobs'),
       ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}),
       onChange: (job) => this.#changed(job),
+      // A log line changes no record, so the desk's list stays as it is; the conversation's card shows the log's end.
+      onLog: (job) => this.#changed(job, false),
+      onForget: (jobs) => { for (const job of jobs) this.#changed(job) },
     })
     this.store = new ArtifactStore({ directory: join(options.directory, 'artifacts') })
     this.work = new PluginWorkHost({
@@ -125,20 +133,30 @@ export class PluginJobs {
 
   // ---------------------------------------------------------- announcing
 
-  #changed(job: PluginJob): void {
+  /** Gathers changes for one announcement: the desk's list when `list`, and the job's conversation either way. */
+  #changed(job: PluginJob, list = true): void {
     if (this.#disposed) return
+    if (list) this.#listDirty = true
     if (job.conversation) {
       const owner = { runtime: job.conversation.runtime as RuntimeId, sessionId: job.conversation.sessionId as SessionId }
       this.#dirtyOwners.set(key(owner), owner)
     }
-    this.#announce ??= setTimeout(() => { this.#announce = null; void this.#flush() }, ANNOUNCE_MS)
+    const delay = list ? ANNOUNCE_MS : LOG_ANNOUNCE_MS
+    const at = Date.now() + delay
+    if (this.#announce && this.#announceAt <= at) return
+    if (this.#announce) clearTimeout(this.#announce)
+    this.#announceAt = at
+    this.#announce = setTimeout(() => { this.#announce = null; void this.#flush() }, delay)
     this.#announce.unref?.()
   }
 
   async #flush(): Promise<void> {
     if (this.#disposed) return
     const ctx = this.context()
-    ctx.push({ method: 'jobs/changed', params: { jobs: this.board.list() } })
+    if (this.#listDirty) {
+      this.#listDirty = false
+      ctx.push({ method: 'jobs/changed', params: { jobs: this.board.list() } })
+    }
     const owners = [...this.#dirtyOwners.values()]
     this.#dirtyOwners.clear()
     await Promise.all(owners.map((owner) => this.#publish(owner)))

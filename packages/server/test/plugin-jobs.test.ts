@@ -41,6 +41,7 @@ const rig = async (t: TestContext, stateDir = tempDir('hd-jobs-state-')) => {
   await host.start()
   await host.call('workspace/open', { path: cwd })
   const gate: Gate = { release: () => {} }
+  const chatty: Gate & { done: () => void } = { release: () => {}, done: () => {} }
   let aborted = 0
   await kernel.load({
     manifest: { id: 'acme.clips', name: 'Clips' },
@@ -61,6 +62,17 @@ const rig = async (t: TestContext, stateDir = tempDir('hd-jobs-state-')) => {
             return { ok: true }
           },
         })
+        // A job that goes on logging with nothing else to report.
+        ctx.jobs.define('watch', {
+          title: 'Watch the build',
+          async run(_input, job) {
+            job.log('first line')
+            await new Promise<void>((resolve) => { chatty.release = resolve })
+            job.log('second line')
+            await new Promise<void>((resolve) => { chatty.done = resolve })
+            return null
+          },
+        })
       },
     },
   })
@@ -70,13 +82,13 @@ const rig = async (t: TestContext, stateDir = tempDir('hd-jobs-state-')) => {
   })
   const owner = { runtime: runtime.info.id, sessionId: (await host.call('session/create', { runtime: runtime.info.id, options: { cwd } })).id as SessionId }
   const tasks = (): readonly BackgroundTask[] => host.registry.get(owner.runtime, owner.sessionId)?.tasks ?? []
-  const startByAgent = async (): Promise<string> => {
-    const tool = kernel.list('tool').find((one) => one.name === 'start_render')!
+  const startByAgent = async (kind = 'render'): Promise<string> => {
+    const tool = kernel.list('tool').find((one) => one.name === `start_${kind}`)!
     const answer = await kernel.invokeTool(tool.id, {}, { ...owner, workspaceRoot: cwd })
     assert.equal(answer.ok, true, answer.ok ? '' : answer.error)
     return (JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }).job
   }
-  return { host, kernel, cwd, owner, tasks, gate, aborted: () => aborted, pushed, startByAgent, stateDir, dispose }
+  return { host, kernel, cwd, owner, tasks, gate, chatty, aborted: () => aborted, pushed, startByAgent, stateDir, dispose }
 }
 
 test('an agent’s job is its conversation’s background task, with progress, log and what it made', async (t) => {
@@ -98,9 +110,24 @@ test('an agent’s job is its conversation’s background task, with progress, l
   gate.release()
   await until(() => tasks().find((task) => task.id === id)?.state === 'completed', 15_000, 'the card to say completed')
   assert.equal(tasks().find((task) => task.id === id)?.job?.state, 'succeeded')
+  const told = pushed.length
   await host.call('tasks/clear', owner)
   assert.equal(tasks().some((task) => task.id === id), false, 'Clear forgets a finished job')
   assert.equal((await host.call('jobs/list', {})).some((job) => job.id === id), false)
+  // The desk's Jobs list and every other window hear it, not only this conversation.
+  const lastList = () => pushed.slice(told).filter((one) => one.method === 'jobs/changed').at(-1)?.params as { jobs: { id: string }[] } | undefined
+  await until(() => lastList() !== undefined, 15_000, 'the Jobs list to be told')
+  assert.equal(lastList()!.jobs.some((job) => job.id === id), false)
+})
+
+test('a job that only logs still moves its card: the log’s end reaches the conversation while it runs', async (t) => {
+  const { tasks, chatty, startByAgent } = await rig(t)
+  const id = await startByAgent('watch')
+  await until(() => tasks().find((task) => task.id === id)?.output?.includes('first line') === true, 15_000, 'the first line')
+  chatty.release()
+  await until(() => tasks().find((task) => task.id === id)?.output?.includes('second line') === true, 15_000, 'the second line, with nothing else changed')
+  assert.equal(tasks().find((task) => task.id === id)?.state, 'running')
+  chatty.done()
 })
 
 test('Stop on a job’s card reaches its signal; another conversation’s Stop does not', async (t) => {
