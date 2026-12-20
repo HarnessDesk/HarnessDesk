@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
+import { accountCloudUrl, runsFromCheckout } from './cloud-origin.js'
 import type { ManagedDoor } from './managed-host.js'
 
 const usage = `Usage: harnessdesk-host [start|status|stop] [options]
@@ -84,6 +85,8 @@ const main = async (): Promise<number> => {
       phoneLink: { port: Number(values['phone-port'] ?? process.env['HARNESSDESK_PHONE_PORT'] ?? 0),
         includeLoopback: values['phone-loopback'] === true || process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1' },
       syntheticScreen: !managed && process.env['HD_SCREEN_SYNTHETIC'] === '1',
+      // A host run out of a checkout signs in to staging; one installed from the archive, to production.
+      accountCloudUrl: accountCloudUrl({ source: runsFromCheckout(here), env: process.env }),
     })
     let running
     let door

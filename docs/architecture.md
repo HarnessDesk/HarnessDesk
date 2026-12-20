@@ -326,8 +326,10 @@ sample.
   Account pictures are bounded host-fetched raster data from public HTTPS
   addresses; the renderer retains its self/data/blob image policy. Desk name
   and the phone-access preference live in ordinary preferences.
-  `HARNESSDESK_CLOUD_URL` selects an HTTPS origin (default
-  `https://app.harnessdesk.app`; HTTP loopback is allowed for local rigs).
+  `HARNESSDESK_CLOUD_URL` selects an HTTPS origin (HTTP loopback is allowed
+  for local rigs). Without it, a packaged app or an installed host uses
+  `https://app.harnessdesk.app` and a build run from source uses
+  `https://app-staging.harnessdesk.app` (`packages/server/src/cloud-origin.ts`).
   Polling and metadata refresh stop with the host. Cancel fences queued and
   in-flight approval work. The `harnessdesk://` protocol only focuses the app,
   except `harnessdesk://new`, which only fills a draft (docs/decisions.md);

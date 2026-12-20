@@ -33,6 +33,8 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
   const state = new StateStore(join(dir, 'state.json')); await state.load()
   const opened: string[] = []; const changes: unknown[] = []; const calls: {path: string; body: Record<string, string>}[] = []
   const timers: (() => Promise<void>)[] = []
+  /** Every timer the account sets, with when it is due on the test's clock, until it runs or is cleared. */
+  const scheduled: { fn: () => Promise<void>; at: number; ms: number }[] = []
   let now = 1_000_000
   const faults = new Map<string, number | 'offline'>()
   let pollDeskId: string | undefined
@@ -89,9 +91,25 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     if (url.pathname === '/v1/desks/revoke') { assert.equal(body.deskId, deskId); cloudRevoked = true; return Response.json({ ok: true }) }
     throw new Error('unexpected fake route')
   }
-  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now, setTimer: (fn: () => Promise<void>) => { timers.push(fn); return fn }, clearTimer: () => {} })
+  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now,
+    setTimer: (fn: () => Promise<void>, ms: number) => { timers.push(fn); scheduled.push({ fn, at: now + ms, ms }); return fn },
+    clearTimer: (timer: unknown) => { const at = scheduled.findIndex(one => one.fn === timer); if (at >= 0) scheduled.splice(at, 1) } })
+  /** Moves the test's clock on by `ms`, running each timer that falls due on the way, in order, as it comes due. */
+  const advance = async (ms: number) => {
+    const end = now + ms
+    for (;;) {
+      const next = scheduled.filter(one => one.at <= end).sort((a, b) => a.at - b.at)[0]
+      if (!next) break
+      scheduled.splice(scheduled.indexOf(next), 1)
+      const ran = timers.indexOf(next.fn)
+      if (ran >= 0) timers.splice(ran, 1)
+      now = Math.max(now, next.at)
+      await next.fn()
+    }
+    now = end
+  }
   if (options.watchPhones !== false) service.watchPhones(true)
-  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => faults.delete('/v1' + path), loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline') => faults.set('/v1' + path, status), wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
+  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => faults.delete('/v1' + path), loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline') => faults.set('/v1' + path, status), wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
 test('browser sign-in shows matching code, proves key, polls, and persists only encrypted secrets', async () => {
@@ -113,21 +131,90 @@ test('browser sign-in shows matching code, proves key, polls, and persists only 
   assert.equal(JSON.stringify(signedIn).includes('fake-desk-session'), false)
   assert.ok(r.changes.length >= 2); r.service.close()
 })
-test('an open desk polls its phone list only while Mobile is on', async () => {
+test('turning Mobile on reads the account once, within a second, and sets nothing to read it again', async () => {
   const r = await rig({ watchPhones: false })
   try {
-    await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    await r.service.signIn(); r.approve(); await r.advance(3000)
     assert.equal((await r.service.status()).status, 'signedIn')
-    assert.equal(r.timers.length, 0, 'with Mobile off, sign-in schedules no account poll')
+    assert.equal(r.scheduled.length, 0, 'with Mobile off, sign-in schedules no account read')
     const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
     assert.equal(reads(), 1)
     r.service.watchPhones(true)
-    assert.equal(r.timers.length, 1, 'turning Mobile on starts the poll')
-    await r.timers.shift()!(); assert.equal(reads(), 2)
-    assert.equal(r.timers.length, 1, 'the poll keeps itself going while Mobile is on')
+    assert.deepEqual(r.scheduled.map(one => one.ms), [1000], 'turning Mobile on reads the account within a second')
+    await r.advance(1000); assert.equal(reads(), 2)
+    assert.equal(r.scheduled.length, 0, 'nothing reads it again on a timer')
+    r.service.watchPhones(false); r.service.watchPhones(true)
+    await r.advance(1000); assert.equal(reads(), 3, 'each time Mobile is turned on, one read')
+    assert.equal(r.scheduled.length, 0)
+  } finally { r.service.close() }
+})
+test('an idle signed-in desk with Mobile on asks the account nothing for an hour after its first read', async () => {
+  const r = await rig()
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    assert.equal((await r.service.status()).status, 'signedIn')
+    const requests = r.calls.length
+    assert.equal(r.calls.filter(c => c.path === '/v1/desk/account').length, 1)
+    // Mobile was already on; the poll it used to start read the account 60 times an hour and woke its database each time.
+    await r.advance(60 * 60_000)
+    assert.equal(r.calls.length, requests, 'no request at all')
+    assert.equal(r.scheduled.length, 0)
+    assert.equal((await r.service.status()).status, 'signedIn')
+  } finally { r.service.close() }
+})
+test('asks for a read made before it starts share it, and an ask made while it runs gets its own', async () => {
+  const r = await rig()
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    assert.equal(reads(), 1)
+    const together = [r.service.refreshPhones(), r.service.refreshPhones(), r.service.refreshPhones()]
+    assert.equal(together[0], together[1]); assert.equal(together[1], together[2])
+    await Promise.all(together)
+    assert.equal(reads(), 2, 'three asks made together, one read')
+    const release = r.holdRequest('/v1/desk/account')
+    const first = r.service.refreshPhones()
+    await until(() => reads() === 3)
+    const second = r.service.refreshPhones()
+    assert.notEqual(first, second)
+    release(); await first; await second
+    assert.equal(reads(), 4, 'a read under way may predate the reason for the next ask')
+    assert.equal(r.scheduled.length, 0)
+  } finally { r.service.close() }
+})
+test('a failed background read tries again after growing waits up to fifteen minutes, and starts over once it succeeds', async () => {
+  const r = await rig({ watchPhones: false })
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    r.fault('/desk/account', 'offline')
+    r.service.watchPhones(true)
+    const waits: number[] = []
+    for (let i = 0; i < 8; i++) {
+      const [next] = r.scheduled
+      assert.ok(next, 'a failed read is tried again while Mobile is on')
+      waits.push(next.ms / 1000)
+      await r.advance(next.ms)
+    }
+    assert.deepEqual(waits, [1, 30, 60, 120, 240, 480, 900, 900])
+    assert.equal(reads(), 9)
+    r.clearFault('/desk/account')
+    await r.advance(r.scheduled[0]!.ms)
+    assert.equal(reads(), 10)
+    assert.equal(r.scheduled.length, 0, 'a read that reaches the account sets no further read')
+    // A read asked for after that fails too: the waits start again from the shortest.
+    r.fault('/desk/account', 'offline')
+    await assert.rejects(r.service.refreshPhones())
+    assert.deepEqual(r.scheduled.map(one => one.ms), [30_000])
+    // A read asked for while a retry waits, which succeeds, leaves nothing waiting.
+    r.clearFault('/desk/account')
+    await r.service.refreshPhones()
+    assert.equal(r.scheduled.length, 0)
+    // With Mobile off, a failed read is not tried again.
     r.service.watchPhones(false)
-    await r.timers.shift()!(); assert.equal(reads(), 3)
-    assert.equal(r.timers.length, 0, 'after Mobile is turned off, the next check is the last')
+    r.fault('/desk/account', 'offline')
+    await assert.rejects(r.service.refreshPhones())
+    assert.equal(r.scheduled.length, 0)
   } finally { r.service.close() }
 })
 test('reading the phones again reads the account at once while signed in, and nothing while signed out', async () => {
@@ -145,9 +232,10 @@ test('reading the phones again reads the account at once while signed in, and no
   } finally { r.service.close() }
 })
 test('a check that fails after Mobile is turned off does not keep retrying', async () => {
-  const r = await rig()
+  const r = await rig({ watchPhones: false })
   try {
     await r.service.signIn(); r.approve(); await r.timers.shift()!()
+    r.service.watchPhones(true)
     assert.equal(r.timers.length, 1)
     r.service.watchPhones(false)
     r.fault('/desk/account', 'offline')
@@ -228,7 +316,7 @@ test('cancel during session creation never restores a canceled account on restar
 })
 test('revocation detected on metadata refresh clears the stored session', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
-  r.refuse(); await r.timers.shift()!()
+  r.refuse(); await assert.rejects(r.service.refreshPhones())
   assert.equal((await r.service.status()).status, 'signedOut'); r.service.close()
 })
 test('saved desk preferences are visible before any sign-in', async () => {
@@ -252,10 +340,13 @@ test('cancel fences a sign-in that has only been queued', async () => {
 })
 test('an encrypted signed-in account survives an offline restart with a retry', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
-  const retries: unknown[] = []
-  const service = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', fetch: async () => { throw new Error('offline') }, setTimer: fn => { retries.push(fn); return fn }, changed: () => {} })
+  const retries: (() => Promise<void>)[] = []; const waits: number[] = []
+  const service = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', fetch: async () => { throw new Error('offline') }, setTimer: (fn, ms) => { retries.push(fn); waits.push(ms); return fn }, changed: () => {} })
   const restored = await service.status()
-  assert.equal(restored.status, 'signedIn'); assert.deepEqual(restored.account, account); assert.equal(retries.length, 1); service.close()
+  assert.equal(restored.status, 'signedIn'); assert.deepEqual(restored.account, account); assert.equal(retries.length, 1)
+  // With Mobile off it still tries until it first reaches the account, waiting longer each time.
+  await retries.shift()!(); await retries.shift()!()
+  assert.deepEqual(waits, [30_000, 60_000, 120_000]); service.close()
 })
 
 test('account pictures reach the renderer as host-validated raster data and survive encrypted cache', async () => {
@@ -266,13 +357,13 @@ test('account pictures reach the renderer as host-validated raster data and surv
   await r.service.signIn(); r.approve(); await r.timers.shift()!()
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl)
   assert.equal((await r.service.status()).account?.pictureDataUrl, pictureDataUrl); assert.equal(reads, 1)
-  await r.timers.shift()!(); assert.equal(reads, 1); r.service.close()
+  await r.service.refreshPhones(); assert.equal(reads, 1); r.service.close()
   const reopened = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', fetch: async () => { throw new Error('offline') }, changed: () => {} })
   assert.equal((await reopened.status()).account?.pictureDataUrl, pictureDataUrl); reopened.close()
 })
 test('background account refresh and rename cannot overwrite each other out of order', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
-  const release = r.holdRequest('/v1/desk/account'); const refreshing = r.timers.shift()!()
+  const release = r.holdRequest('/v1/desk/account'); const refreshing = r.service.refreshPhones()
   await new Promise(resolve => setImmediate(resolve))
   const renaming = r.service.renameDesk('Office Mac'); release(); await refreshing; await renaming
   assert.equal((await r.service.status()).desk.name, 'Office Mac'); r.service.close()
@@ -283,7 +374,7 @@ test('a transient picture failure retries on the next account refresh', async ()
   const r = await rig({ pictureUrl: 'https://images.example.com/jane.png', readPicture: async () => ++reads === 1 ? undefined : pictureDataUrl })
   await r.service.signIn(); r.approve(); await r.timers.shift()!(); await new Promise(resolve => setImmediate(resolve))
   assert.equal(reads, 1); assert.equal((await r.service.status()).account?.pictureDataUrl, undefined)
-  await r.timers.shift()!()
+  await r.service.refreshPhones()
   assert.equal(reads, 2)
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl)
   r.service.close()
@@ -297,7 +388,7 @@ test('expired codes stop polling and require a new explicit sign-in', async () =
 })
 test('desk sessions renew with a fresh signed challenge before expiry', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
-  r.setNow(99_950_000); await r.timers.shift()!()
+  r.setNow(99_950_000); await r.service.refreshPhones()
   assert.equal(r.calls.filter(c => c.path === '/v1/desk/session').length, 2)
   assert.equal((await r.service.status()).status, 'signedIn'); r.service.close()
 })
@@ -309,9 +400,9 @@ test('an account picture is fetched again after its URL is removed and restored'
   const r = await rig({ pictureUrl: url, readPicture: async () => { reads++; return pictureDataUrl } })
   await r.service.signIn(); r.approve(); await r.timers.shift()!()
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl)
-  r.setPictureUrl(undefined); await r.timers.shift()!()
+  r.setPictureUrl(undefined); await r.service.refreshPhones()
   assert.equal((await r.service.status()).account?.pictureDataUrl, undefined)
-  r.setPictureUrl(url); await r.timers.shift()!()
+  r.setPictureUrl(url); await r.service.refreshPhones()
   assert.equal(reads, 2)
   await until(async () => !!(await r.service.status()).account?.pictureDataUrl); r.service.close()
 })
@@ -328,7 +419,7 @@ test('a profile save that removes the picture allows the same URL to be loaded a
   assert.equal(updated.account?.pictureUrl, null)
   assert.equal(updated.account?.pictureDataUrl, undefined)
   // The provider restores the original URL in the next metadata response.
-  await r.timers.shift()!()
+  await r.service.refreshPhones()
   assert.equal(reads, 2)
   await until(async () => (await r.service.status()).account?.pictureDataUrl === pictureDataUrl)
 })
@@ -648,7 +739,7 @@ test('nickname refuses signed-out edits and preserves previous identity on failu
 })
 test('older queued metadata refresh cannot overwrite a nickname save', async () => {
   const r = await rig({ approved: true }); await r.service.signIn(); await r.timers.shift()!()
-  const release = r.holdRequest('/v1/desk/account'); const refresh = r.timers.shift()!()
+  const release = r.holdRequest('/v1/desk/account'); const refresh = r.service.refreshPhones()
   await until(() => r.calls.filter(call => call.path === '/v1/desk/account').length === 2)
   const saving = r.service.updateProfile('Current Jane'); release(); await refresh; await saving
   assert.equal((await r.service.status()).account?.nickname, 'Current Jane')
@@ -674,9 +765,9 @@ test('the desktop system name supplies the initial desk label and saved rename w
   next.close(); r.service.close()
 })
 
-test('the existing metadata timer observes another client nickname without a new polling mechanism', async () => {
+test('the next read of the account observes another client nickname without a polling mechanism', async () => {
   const r = await rig({ approved: true }); await r.service.signIn(); await r.timers.shift()!()
-  r.setRemoteNickname('Mobile Jane'); await r.timers.shift()!()
+  r.setRemoteNickname('Mobile Jane'); await r.service.refreshPhones()
   assert.equal((await r.service.status()).account?.nickname, 'Mobile Jane')
   r.service.close()
 })
