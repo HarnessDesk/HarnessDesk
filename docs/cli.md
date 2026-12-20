@@ -89,10 +89,10 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`card answer`](#harnessdesk-card-answer) | Answers a card a flow addressed to a person, with one of its role's outcomes. | answer |
 | [`card abandon`](#harnessdesk-card-abandon) | Abandons a card. | run |
 | [`waiting`](#harnessdesk-waiting) | Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. | read |
-| [`plugin new`](#harnessdesk-plugin-new) | Starts a plugin: makes a folder named for the id, in the current folder, holding a manifest, an `index.js` with one example tool, a `package.json`, a README and a test that loads the plugin the way the host does. | none |
-| [`plugin check`](#harnessdesk-plugin-check) | Reads a plugin folder the way an install does, and says what to change: the manifest as the host parses it (so a field the host learns is checked from the day it lands), whether `main` is a file that parses, whether a link leads outside the folder, and whether the package is one the installer accepts. | none |
-| [`plugin pack`](#harnessdesk-plugin-pack) | Makes a tarball of a plugin that passes `plugin check`, and proves it: the tarball is unpacked as the installer unpacks one from npm, checked again, and its manifest read with the installer's `inspect`. | none |
-| [`plugin dev`](#harnessdesk-plugin-dev) | Checks a plugin folder now and again on every save, until you interrupt it, so a mistake shows when you make it rather than when you install. | none |
+| [`plugin new`](#harnessdesk-plugin-new) | Starts a plugin in a new folder named for its id. | none |
+| [`plugin check`](#harnessdesk-plugin-check) | Says what to change in a plugin folder before it installs. | none |
+| [`plugin pack`](#harnessdesk-plugin-pack) | Packs a plugin that passes `plugin check` into a tarball, and proves it. | none |
+| [`plugin dev`](#harnessdesk-plugin-dev) | Checks a plugin folder on every save, until you interrupt it. | none |
 
 ### `harnessdesk desks`
 
@@ -679,7 +679,7 @@ A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`c
 harnessdesk plugin new <id>
 ```
 
-Starts a plugin: makes a folder named for the id, in the current folder, holding a manifest, an `index.js` with one example tool, a `package.json`, a README and a test that loads the plugin the way the host does. What it writes passes `plugin check`. It never reaches a desk, and it refuses an id a plugin cannot have and a folder that already exists.
+Starts a plugin in a new folder named for its id. The folder holds a manifest, an `index.js` with one example tool, a `package.json`, a README and a test that loads the plugin the way the host does. What it writes passes `plugin check`. It never reaches a desk, and it refuses an id a plugin cannot have and a folder that already exists.
 
 Works on files on this computer and never reaches a desk, so it needs no tier.
 
@@ -699,10 +699,10 @@ A single object: `id`, `directory` and `files` (the names written).
 ### `harnessdesk plugin check`
 
 ```
-harnessdesk plugin check [dir]
+harnessdesk plugin check [<dir>]
 ```
 
-Reads a plugin folder the way an install does, and says what to change: the manifest as the host parses it (so a field the host learns is checked from the day it lands), whether `main` is a file that parses, whether a link leads outside the folder, and whether the package is one the installer accepts. Nothing in the plugin runs. One line for each problem.
+Says what to change in a plugin folder before it installs. It reads the folder the way an install does: the manifest as the host parses it (so a field the host learns is checked from the day it lands), whether `main` is a file that parses, whether a link leads outside the folder, and whether the package is one the installer accepts. Nothing in the plugin runs. One line for each problem.
 
 Works on files on this computer and never reaches a desk, so it needs no tier.
 
@@ -722,10 +722,10 @@ A single object: `directory`, `id` (null when the manifest cannot be read), `ok`
 ### `harnessdesk plugin pack`
 
 ```
-harnessdesk plugin pack [dir] [--out FILE]
+harnessdesk plugin pack [<dir>] [--out FILE]
 ```
 
-Makes a tarball of a plugin that passes `plugin check`, and proves it: the tarball is unpacked as the installer unpacks one from npm, checked again, and its manifest read with the installer's `inspect`. Its `.git` and `node_modules` folders are left out. The tarball is `<id>-<version>.tgz` in the current folder unless `--out` says where.
+Packs a plugin that passes `plugin check` into a tarball, and proves it. The tarball is unpacked as the installer unpacks one from npm, checked again, and its manifest read with the installer's `inspect`. Its `.git` folder and earlier tarballs are left out; `node_modules` is packed as it is, since the bundled dependencies are what the plugin runs on. The tarball is `<id>-<version>.tgz` in the current folder unless `--out` says where.
 
 Works on files on this computer and never reaches a desk, so it needs no tier.
 
@@ -749,10 +749,10 @@ A single object: `id`, `version`, `file`, `bytes` and `manifestDigest`, the sha2
 ### `harnessdesk plugin dev`
 
 ```
-harnessdesk plugin dev [dir]
+harnessdesk plugin dev [<dir>]
 ```
 
-Checks a plugin folder now and again on every save, until you interrupt it, so a mistake shows when you make it rather than when you install. It does not install into or reload a desk: the command line has no door to a desk's plugins, because installing is a consent the person gives in the app. After a clean check, press **Update from source** on the plugin's page in Customize › Plugins.
+Checks a plugin folder on every save, until you interrupt it. A mistake shows when you make it, not when you install. It does not install into or reload a desk: the command line has no door to a desk's plugins, because installing is a consent the person gives in the app. After a clean check, press **Update from source** on the plugin's page in Customize › Plugins.
 
 Works on files on this computer and never reaches a desk, so it needs no tier.
 

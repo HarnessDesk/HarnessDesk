@@ -118,7 +118,7 @@ test('a link that leaves the folder is refused by check and by pack', async (t) 
   await assert.rejects(stat(join(work, 'leaky.tgz')))
 })
 
-test('pack leaves out history and dependencies, and its own earlier tarballs', async (t) => {
+test('pack leaves out history and earlier tarballs, and keeps bundled dependencies', async (t) => {
   const work = await scratch(t)
   const { directory } = await scaffoldPlugin('lean', work)
   await mkdir(join(directory, 'node_modules', 'dep'), { recursive: true })
@@ -130,7 +130,9 @@ test('pack leaves out history and dependencies, and its own earlier tarballs', a
   const file = join(directory, 'lean-0.2.0.tgz')
   await packPlugin(directory, file)
   const { stdout } = await run('tar', ['-tzf', file])
-  assert.deepEqual(stdout.split('\n').filter(Boolean).filter(name => /node_modules|\.git\/|\.tgz/.test(name)), [])
+  const names = stdout.split('\n').filter(Boolean)
+  assert.deepEqual(names.filter(name => /\.git\/|\.tgz/.test(name)), [])
+  assert.ok(names.includes('package/node_modules/dep/index.js'), 'a bundled dependency is what the plugin runs on')
 })
 
 test('the commands print, exit and parse as documented', async (t) => {

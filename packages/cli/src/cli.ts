@@ -360,7 +360,7 @@ export const COMMANDS = [
   {
     name: 'plugin pack', tier: 'read', methods: [], flags: ['target', 'out'], execute: pluginPack,
     usage: 'plugin pack [<dir>] [--out FILE]',
-    description: 'Packs a plugin that passes `plugin check` into a tarball, and proves it. The tarball is unpacked as the installer unpacks one from npm, checked again, and its manifest read with the installer\'s `inspect`. Its `.git` and `node_modules` folders are left out. The tarball is `<id>-<version>.tgz` in the current folder unless `--out` says where.',
+    description: 'Packs a plugin that passes `plugin check` into a tarball, and proves it. The tarball is unpacked as the installer unpacks one from npm, checked again, and its manifest read with the installer\'s `inspect`. Its `.git` folder and earlier tarballs are left out; `node_modules` is packed as it is, since the bundled dependencies are what the plugin runs on. The tarball is `<id>-<version>.tgz` in the current folder unless `--out` says where.',
     arguments: [{ name: 'dir', description: 'The plugin folder. The current folder when left out.' }],
     options: [{ flag: '--out', value: 'FILE', description: 'Where to write the tarball.' }],
     json: 'A single object: `id`, `version`, `file`, `bytes` and `manifestDigest`, the sha256 of the manifest an install will show.',

@@ -238,8 +238,10 @@ export interface Packed {
   readonly manifestDigest: string
 }
 
-/** Never shipped: a folder's own history and installed dependencies. Earlier packs at its top are left out too (see `packPlugin`). */
+/** Never watched: history and dependencies change for reasons other than the author's edits. */
 const SKIPPED = new Set(['.git', 'node_modules'])
+/** Left out of a pack: history. A plugin's `node_modules` is its bundled dependencies, which it needs to run, so it ships as it is. */
+const NOT_PACKED = new Set(['.git'])
 
 /**
  * A tarball in the layout the installer reads (everything under one top
@@ -263,7 +265,7 @@ export async function packPlugin(directory: string, out?: string): Promise<Packe
       recursive: true,
       verbatimSymlinks: true,
       // Tarballs at the folder's top are earlier packs (the default output lands there): a new one must not carry them.
-      filter: from => !SKIPPED.has(basename(from)) && resolve(from) !== file && !(dirname(resolve(from)) === root && from.endsWith('.tgz')),
+      filter: from => !NOT_PACKED.has(basename(from)) && resolve(from) !== file && !(dirname(resolve(from)) === root && from.endsWith('.tgz')),
     })
     await mkdir(dirname(file), { recursive: true })
     // COPYFILE_DISABLE keeps macOS from adding `._` companions for extended attributes.

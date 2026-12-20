@@ -911,7 +911,7 @@ manifest, that `main` is a file that parses, that no link leads outside the
 folder, and that the package is one the installer accepts. Nothing in the
 plugin runs. `pack` unpacks its tarball the way the installer unpacks an npm
 package, checks it again and reads its manifest before it reports success; the
-tarball is installed with `file:/path/to/it.tgz` as the npm source.
+tarball is installed with `file:/path/to/it.tgz` as the npm source. The folder is packed as it is, `node_modules` included, because a plugin's bundled dependencies are what it runs on (leave out what only your tests need); its `.git` folder and earlier tarballs are left out.
 
 An installable plugin is a directory:
 
