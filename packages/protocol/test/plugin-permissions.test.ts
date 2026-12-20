@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { NO_PERMISSIONS, type PluginPermissions } from '../src/capability.js'
-import { describePermissions } from '../src/plugin-permissions.js'
+import { APP_SCREEN_LINE, describePermissions, permissionHint } from '../src/plugin-permissions.js'
 
 /**
  * The one describer the consent dialog and the Plugins page both read.
@@ -89,7 +89,16 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   team: grant({ team: true }),
   forge: grant({ forge: true }),
   secrets: grant({ secrets: ['deploy-token'] }),
+  app: grant({ app: true }),
 }
+
+test('a screen of its own is one sentence, with the hint the install dialog draws under it', () => {
+  assert.deepEqual(describePermissions(grant({ app: true })), [APP_SCREEN_LINE])
+  assert.match(permissionHint(APP_SCREEN_LINE) ?? '', /no network and no view of the desk/)
+  assert.equal(permissionHint('Run programs on this machine'), undefined)
+  // Absent is not granted: a permission set from before the grant existed describes no screen.
+  assert.ok(!describePermissions({ ...NO_PERMISSIONS, app: undefined }).includes(APP_SCREEN_LINE))
+})
 
 test('no grant the manifest type allows goes undescribed', () => {
   for (const [name, permissions] of Object.entries(EVERY_GRANT)) {

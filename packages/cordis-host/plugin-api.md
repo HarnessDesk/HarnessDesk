@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.1.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.2.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -605,7 +605,11 @@ readonly PlayReport.tester: string
 readonly PlayReport.title: string
 readonly PlayReport.turn: string
 readonly PlayReport.where: string
+PluginAppManifest: interface
+readonly PluginAppManifest.entry: string
+readonly PluginAppManifest.icon?: string
 PluginManifest: interface
+readonly PluginManifest.app?: PluginAppManifest
 readonly PluginManifest.configSchema?: Readonly<Record<string, unknown>>
 readonly PluginManifest.description?: string
 readonly PluginManifest.engines?: {…}
@@ -616,6 +620,7 @@ readonly PluginManifest.permissions?: {…}
 readonly PluginManifest.permissions.agents?: {…}
 readonly PluginManifest.permissions.agents.invoke: boolean
 readonly PluginManifest.permissions.android?: boolean
+readonly PluginManifest.permissions.app?: boolean
 readonly PluginManifest.permissions.browser?: boolean
 readonly PluginManifest.permissions.computer?: boolean
 readonly PluginManifest.permissions.editor?: boolean
@@ -636,6 +641,9 @@ readonly PluginManifest.source?: PluginSource
 readonly PluginManifest.toolsDescription?: string
 readonly PluginManifest.version?: string
 PluginManifestFile: interface
+readonly PluginManifestFile.app?: {…}
+readonly PluginManifestFile.app.entry: string
+readonly PluginManifestFile.app.icon?: string
 readonly PluginManifestFile.configSchema?: Readonly<Record<string, unknown>>
 readonly PluginManifestFile.description?: string
 readonly PluginManifestFile.engines?: {…}
@@ -651,6 +659,7 @@ PluginManifestPermissions: interface
 readonly PluginManifestPermissions.agents?: {…}
 readonly PluginManifestPermissions.agents.invoke?: boolean
 readonly PluginManifestPermissions.android?: boolean
+readonly PluginManifestPermissions.app?: boolean
 readonly PluginManifestPermissions.browser?: boolean
 readonly PluginManifestPermissions.computer?: boolean
 readonly PluginManifestPermissions.editor?: boolean
@@ -792,5 +801,12 @@ readonly WaitOptions.timeoutMs?: number
 Members a plugin gets only by naming them in its manifest's `proposedApi`. They are outside the version: any release may change or withdraw them.
 
 ```text
-(none)
+AppApi: interface
+AppApi.onMessage: (method: string, handler: AppHandler) => () => void
+AppApi.post: (name: string, data?: unknown) => Promise<number>
+AppCall: interface
+readonly AppCall.signal: AbortSignal
+AppHandler: type = (params: AppJson, call: AppCall) => unknown
+AppJson: type = boolean | null | number | readonly AppJson[] | string | { readonly [key: string]: AppJson }
+readonly HarnessContext.app: AppApi
 ```

@@ -600,8 +600,9 @@ export const App = () => {
     onOpenSettings={section=>openSettingsAt(section??'runtimes',null)} onOpenLibrary={()=>openSettingsAt('library',null)}
     onOpenAgents={()=>openAgents()} onOpenTeams={openTeams} onOpenFlows={()=>openPage({kind:'flows',root:null,id:null,origin:null})} onOpenUsage={openUsage} onBrowseFolders={chooseFolder}
     onSignIn={runtime=>setSignInOpen(runtime??true)} onSearch={()=>setPaletteOpen(true)}
-    activeDestination={pageActive && current.kind!=='settings' && current.kind!=='changes-review'?current.kind
+    activeDestination={pageActive && current.kind!=='settings' && current.kind!=='changes-review' && current.kind!=='app'?current.kind
       :null}
+    activeApp={pageActive && current.kind==='app'?current.id:null}
     settings={pageActive && settingsSection?{section:settingsSection,onSection:section=>openSettingsAt(section,null),
       onBack:()=>{void store.leaveSettings()}}:undefined}/>
   const frameOwner=(pageActive?`destination:${current.kind}`:null)

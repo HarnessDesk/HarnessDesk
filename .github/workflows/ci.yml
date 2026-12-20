@@ -288,6 +288,9 @@ jobs:
       - name: Native browser cookie persistence
         run: xvfb-run -a pnpm --filter @harnessdesk/desktop run test:cookie
 
+      - name: Native app page sandbox
+        run: xvfb-run -a pnpm --filter @harnessdesk/desktop run test:app
+
   ui-unit-tests:
     name: UI unit tests shard ${{ matrix.shard }}/${{ needs.changes.outputs.unit_shard_count }}
     needs: changes

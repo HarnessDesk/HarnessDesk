@@ -505,6 +505,13 @@ export interface PluginPermissions {
    */
   readonly forge: boolean | { readonly publish?: boolean; readonly write?: boolean }
   readonly secrets: readonly string[]
+  /**
+   * Show a screen of its own: the page its manifest's `app.entry` names, in a
+   * sealed web view with its own origin, no network and no view of the desk.
+   * The page reaches only its own plugin process, through `ctx.app`, and that
+   * process reaches nothing beyond the grants above. Absent is false.
+   */
+  readonly app?: boolean
 }
 
 export const NO_PERMISSIONS: PluginPermissions = {
@@ -521,6 +528,7 @@ export const NO_PERMISSIONS: PluginPermissions = {
   team: false,
   forge: false,
   secrets: [],
+  app: false,
 }
 
 export interface PluginInstance {
@@ -538,6 +546,26 @@ export interface PluginInstance {
   /** Schema for the plugin's own configuration, rendered as a settings form. */
   readonly configSchema?: JsonSchema
   readonly config?: Readonly<Record<string, unknown>>
+  /**
+   * The screen its manifest declares, for the sidebar's Apps group. Present
+   * whether or not the screen was agreed to, so a refused plugin's row can
+   * say why it did not start; the desk serves the page only under the grant.
+   */
+  readonly app?: PluginAppInfo
+}
+
+/** What the desk draws for a plugin's screen: the rest of the row is the desk's own. */
+export interface PluginAppInfo {
+  /** The manifest's icon as a `data:` image, drawn by the desk as a mask in its own ink; null when it has none. */
+  readonly icon: string | null
+  /**
+   * Its process quit on its own and the desk has stopped starting it again:
+   * when (ms since the epoch) and how. A first crash is restarted by itself;
+   * a second within five minutes waits for the person. `cause` is
+   * `would-not-stop` when it was stopped instead because calls from its page
+   * went on past their stop, again and again.
+   */
+  readonly stopped?: { readonly at: number; readonly code: number | null; readonly signal: string | null; readonly cause?: 'would-not-stop' }
 }
 
 /**

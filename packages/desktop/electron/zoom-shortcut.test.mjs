@@ -10,6 +10,7 @@ test('the View menu zooms through the app’s Text size, on ⌘= as well as ⌘+
   const sandbox = { mainWindow: { webContents: { send: (...args) => calls.push(args) } },
     process: { platform: 'darwin' },
     updateMenuItem: null, commandLineTool: { available: false }, showAbout() {}, menuBarVisible: false,
+    appPages: { owns: guest => guest.id === 16 },
     Menu: { buildFromTemplate: template => template, setApplicationMenu: template => { sandbox.menu = template } } }
   const menu = source.slice(source.indexOf('const buildMenu = () => {'), source.indexOf('/**', source.indexOf('const buildMenu = () => {')))
   const send = source.slice(source.indexOf('const sendShortcut = (name) => {'), source.indexOf('const browserEngine'))
@@ -30,6 +31,10 @@ test('the View menu zooms through the app’s Text size, on ⌘= as well as ⌘+
   assert.deepEqual(calls.at(-1), ['harnessdesk:shortcut', 'browser-zoom-in:15'])
   view.submenu.find(entry => entry.accelerator === 'Cmd+0').click()
   assert.deepEqual(calls.at(-1), ['harnessdesk:shortcut', 'browser-zoom-reset:15'])
+  // A plugin's own screen is no browser tab: its zoom keys are the app's Text size.
+  focused = { id: 16, getType: () => 'webview' }
+  view.submenu.find(entry => entry.accelerator === 'Cmd+=').click()
+  assert.deepEqual(calls.at(-1), ['harnessdesk:shortcut', 'zoom-in'])
 })
 
 test('a page can consume other keys, but its zoom chords reach the owning window once', () => {
@@ -46,6 +51,8 @@ test('a page can consume other keys, but its zoom chords reach the owning window
       send: (...args) => messages.push(args),
     } },
     browserEngine: { profileOfSession: () => 'fixture' },
+    // An app page is the app pages' to look after; this guest is a browser tab.
+    appPages: { adopt: () => false },
     watchDownloads() {},
   }
   const start = source.indexOf("  window.webContents.on('did-attach-webview'")

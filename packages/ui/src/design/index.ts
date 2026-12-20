@@ -99,6 +99,7 @@ export {
 } from './patterns/Settings'
 export { SettingsRowMenu } from './patterns/SettingsRowMenu'
 export { ROW_STATE_TITLE, SidebarMenuState, type SidebarMenuStateProps } from './patterns/SidebarMenuState'
+export { AppCover, AppGuest, AppMark, AppStage, type AppGuestUnder } from './patterns/AppScreen'
 export { MiddleTruncate } from './ui/key-value'
 export { Button, buttonVariants, buttonEdge } from './ui/button'
 export { Bar } from './ui/bar'

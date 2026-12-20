@@ -447,6 +447,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Installs what `inspectPlugin` showed, held to the digest it reported. */
   installPlugin(specifier: string, manifestDigest: string): Promise<string>
   uninstallPlugin(pluginId: string): Promise<void>
+  /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
+  pluginLog?(pluginId: string): readonly string[]
 }
 
 /**

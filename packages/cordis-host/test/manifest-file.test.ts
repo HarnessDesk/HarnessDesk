@@ -20,12 +20,13 @@ type Block<T> = Exclude<NonNullable<T>, boolean>
 
 const FILE = {
   id: true, name: true, main: true, engines: true, description: true, toolsDescription: true,
-  version: true, permissions: true, configSchema: true, proposedApi: true,
+  version: true, permissions: true, configSchema: true, proposedApi: true, app: true,
 } as const satisfies Fields<PluginManifestFile>
 const ENGINES = { harnessdesk: true } as const satisfies Fields<Block<PluginManifestFile['engines']>>
+const APP = { entry: true, icon: true } as const satisfies Fields<Block<PluginManifestFile['app']>>
 const PERMISSIONS = {
   workspace: true, shell: true, network: true, agents: true, ui: true, browser: true, computer: true,
-  ios: true, android: true, editor: true, team: true, forge: true, secrets: true,
+  ios: true, android: true, editor: true, team: true, forge: true, secrets: true, app: true,
 } as const satisfies Fields<PluginManifestPermissions>
 const NESTED = {
   workspace: { read: true, write: true } satisfies Fields<Block<PluginManifestPermissions['workspace']>>,
@@ -38,6 +39,7 @@ const NESTED = {
 const declared = [
   ...Object.keys(FILE),
   ...Object.keys(ENGINES).map((key) => `engines.${key}`),
+  ...Object.keys(APP).map((key) => `app.${key}`),
   ...Object.keys(PERMISSIONS).map((key) => `permissions.${key}`),
   ...Object.entries(NESTED).flatMap(([block, fields]) => Object.keys(fields).map((key) => `permissions.${block}.${key}`)),
 ].sort()
@@ -71,10 +73,11 @@ const everything: PluginManifestFile = {
   permissions: {
     workspace: { read: true, write: true }, shell: true, network: { hosts: ['api.example.com'] },
     agents: { invoke: true }, ui: { contribute: true }, browser: true, computer: true, ios: true,
-    android: true, editor: true, team: true, forge: { publish: true, write: true }, secrets: ['deploy-token'],
+    android: true, editor: true, team: true, forge: { publish: true, write: true }, secrets: ['deploy-token'], app: true,
   },
   configSchema: { type: 'object', properties: {} },
   proposedApi: [],
+  app: { entry: 'app/index.html', icon: 'app/icon.svg' },
 }
 
 const at = { path: '/plugins/probe/harnessdesk.plugin.json', directory: '/plugins/probe', source: { kind: 'local' as const, path: '/plugins/probe' } }

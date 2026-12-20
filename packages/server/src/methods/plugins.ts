@@ -76,6 +76,8 @@ export const pluginMethods = {
     return null
   },
 
+  'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
+
   'plugin/proposedApi/read': (ctx) => ctx.proposedApi.read(),
 
   'plugin/proposedApi/set': (ctx, params) => ctx.proposedApi.set(params.allowed),

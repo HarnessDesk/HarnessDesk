@@ -7,8 +7,8 @@ import { ExtensionKernel, ManifestError, PluginCapabilityHost, defineProposal, m
  * Proposed APIs (`proposals.ts`): a service a plugin reaches only by naming
  * it, and only where the host allows proposals at all.
  *
- * The registry ships empty, so each test defines its own proposal, `probe`,
- * and withdraws it again when it ends.
+ * The registry ships with the host's own proposals (`app`), so each test
+ * defines one of its own, `probe`, and withdraws it again when it ends.
  */
 
 const at = { path: '/plugins/demo/harnessdesk.plugin.json', directory: '/plugins/demo', source: { kind: 'local' as const, path: '/plugins/demo' } }
@@ -43,8 +43,8 @@ const keeper = (id: string, proposedApi?: readonly string[]): { definition: Harn
 
 const stateOf = (kernel: ExtensionKernel, id: string) => kernel.plugins().find((plugin) => plugin.identity.id === id)?.state
 
-test('the registry ships empty, and a manifest naming an unknown proposal is refused with the reason', () => {
-  assert.deepEqual(proposals(), [], 'no proposal is defined by the host yet')
+test('the registry holds the host\'s own proposals, and a manifest naming an unknown proposal is refused with the reason', () => {
+  assert.deepEqual(proposals().map((one) => one.name), ['app'], 'the host defines only its own proposals')
   assert.throws(
     () => parseManifest({ id: 'demo', proposedApi: ['jobs'] }, at),
     (error: unknown) => error instanceof ManifestError &&
@@ -58,7 +58,7 @@ test('the registry ships empty, and a manifest naming an unknown proposal is ref
 test('a manifest may name a proposal the host offers', (t) => {
   defineProbe(t)
   assert.deepEqual(parseManifest({ id: 'demo', proposedApi: ['probe', 'probe'] }, at).manifest.proposedApi, ['probe'])
-  assert.deepEqual(proposals().map((one) => [one.name, one.description]), [['probe', 'Says which plugin it was made for; exists only in tests.']])
+  assert.deepEqual(proposals().filter((one) => one.name !== 'app').map((one) => [one.name, one.description]), [['probe', 'Says which plugin it was made for; exists only in tests.']])
 })
 
 test('defineProposal refuses a name that is not a ctx member, a missing description, and a duplicate', (t) => {
@@ -202,7 +202,7 @@ test('a built-in naming a proposal the host does not offer is listed as failed w
   await kernel.load(named.definition)
   assert.deepEqual(stateOf(kernel, 'named'), {
     type: 'failed',
-    message: 'proposedApi names "jobs", which this version of HarnessDesk does not offer (it offers no proposed APIs)',
+    message: 'proposedApi names "jobs", which this version of HarnessDesk does not offer (it offers app)',
   })
   assert.equal(named.seen(), undefined)
 })
