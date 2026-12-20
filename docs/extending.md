@@ -895,6 +895,24 @@ installed it, never for an agent.
 
 ### Packaging
 
+`harnessdesk plugin new <id>` starts one: a folder holding the manifest below,
+an `index.js` with one example tool, a `package.json`, a README and a test. The
+command line then keeps it honest ([the reference](cli.md)):
+
+```sh
+harnessdesk plugin check [dir]   # what to change before it installs, one line each
+harnessdesk plugin dev [dir]     # the same check, again on every save
+harnessdesk plugin pack [dir]    # <id>-<version>.tgz, proved acceptable
+```
+
+`check` reads the folder with the host's own code, so it says what an install
+would say and learns each new manifest field when the host does. It checks the
+manifest, that `main` is a file that parses, that no link leads outside the
+folder, and that the package is one the installer accepts. Nothing in the
+plugin runs. `pack` unpacks its tarball the way the installer unpacks an npm
+package, checks it again and reads its manifest before it reports success; the
+tarball is installed with `file:` followed by its absolute path as the npm source. The folder is packed as it is, `node_modules` included, because a plugin's bundled dependencies are what it runs on (leave out what only your tests need); its `.git` folder and earlier tarballs are left out.
+
 An installable plugin is a directory:
 
 ```
@@ -1029,7 +1047,10 @@ fetched with `npm pack`, so package install scripts never run. Installation
 copies the directory into `~/.harnessdesk/plugins/<id>` (or
 `$HARNESSDESK_PLUGINS`) and records where it came from.
 
-**The development loop:** edit your plugin where it lives, then press
+**The development loop:** edit your plugin where it lives, with
+`harnessdesk plugin dev` checking each save (it does not reach the desk: an
+install is a consent given in the app, so the command line has no door to it),
+then press
 **Update from source** in the More menu of its page in Customize › Plugins
 (offered for a plugin installed from a local path). The manifest in your
 folder is read and shown, as for a first install; once you agree, the copy is
@@ -1149,6 +1170,14 @@ const result = await kernel.invokeTool(tool.id, { repo: 'openai/codex' }, {})
 ```
 
 `packages/plugins/test/plugins.test.ts` is the working reference.
+
+A plugin made with `harnessdesk plugin new` carries this test already
+(`plugin.test.js`, run by `node --test`): it loads the plugin through
+`loadInstalled` into a real `ExtensionKernel` and runs the example tool. The
+host package is private to HarnessDesk, so that part of the test runs where
+`@harnessdesk/cordis-host` resolves from the plugin's folder, such as a
+HarnessDesk checkout, and reports itself skipped elsewhere; a test kit an
+author can install on its own is not available yet.
 
 ## Writing a runtime adapter
 
