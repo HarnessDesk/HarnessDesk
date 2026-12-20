@@ -227,16 +227,19 @@ export const cachedPluginSandboxProbe: PluginSandboxProber = (runtime, entry) =>
   return probe
 }
 
+/** Whether this platform has an operating-system sandbox for plugin processes: macOS only, for now. */
+export const sandboxBuilt = (platform: NodeJS.Platform = process.platform): boolean => platform === 'darwin'
+
 /**
  * Whether a confined plugin's process on `runtime` runs in the operating
- * system's sandbox here, or why not. macOS only, for now.
+ * system's sandbox here, or why not.
  */
 export const choosePluginSandbox = async (
   runtime: PluginRuntime,
   entry: string,
   { platform = process.platform, probe = cachedPluginSandboxProbe }: { readonly platform?: NodeJS.Platform; readonly probe?: PluginSandboxProber } = {},
 ): Promise<PluginSandbox> => {
-  if (platform !== 'darwin') return { applied: false, reason: `no operating-system sandbox on ${platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : platform} yet` }
+  if (!sandboxBuilt(platform)) return { applied: false, reason: `no operating-system sandbox on ${platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : platform} yet` }
   const result = await probe(runtime, entry)
   return result.supported ? { applied: true } : { applied: false, reason: `${runtime.label} (Node ${runtime.version}): ${result.reason}` }
 }

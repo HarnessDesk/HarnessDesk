@@ -472,8 +472,9 @@ get, without the permission model, so every refusal it sees comes from the
 kernel. It tries six things: a read and a listing outside its grants, a
 write, a loopback connection to a listener the host owns, starting a
 program, and a signal to the host. Only a runtime the kernel refuses all
-six is run under the sandbox. The Node the app bundles is self-contained
-and passes; a runtime that loads its libraries from outside its own folder,
+six is run under the sandbox. Where the first candidate that confines
+cannot run under it, the first later candidate that confines and can is
+used instead. The Node the app bundles is self-contained and passes; a runtime that loads its libraries from outside its own folder,
 as some package managers' builds of Node do, does not start under the
 profile and fails the probe.
 

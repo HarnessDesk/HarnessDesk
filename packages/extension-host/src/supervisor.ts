@@ -8,7 +8,7 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
 import { DEFAULT_PLUGIN_LIMITS, HEAP_FULL, Heartbeat, memorySize, onBeat, sharedResident, type PluginLimits, type ResidentReader } from './limits.js'
-import { choosePluginSandbox, sandboxed, type PluginSandbox, type PluginSandboxProber } from './sandbox.js'
+import { choosePluginSandbox, sandboxBuilt, sandboxed, type PluginSandbox, type PluginSandboxProber } from './sandbox.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
@@ -2888,12 +2888,23 @@ export class SupervisedExtensionHost {
   /** Where plugins' processes run confined, or why they do not. */
   #pluginRuntime(): Promise<PluginRuntimeChoice> {
     if (this.#options.confine === false) return Promise.resolve({ runtime: null, reason: 'confinement is off' })
-    this.#runtimeChoice ??= choosePluginRuntime(
-      this.#options.runtimes ?? [hostPluginRuntime()],
-      CHILD_ENTRY,
-      ...(this.#options.probeRuntime ? [this.#options.probeRuntime] : []),
-    )
+    this.#runtimeChoice ??= this.#chooseRuntime(this.#options.runtimes ?? [hostPluginRuntime()])
     return this.#runtimeChoice
+  }
+
+  /**
+   * The first candidate that confines; where there is a sandbox and that one
+   * cannot run under it, the first later one that confines and can.
+   */
+  async #chooseRuntime(candidates: readonly PluginRuntime[]): Promise<PluginRuntimeChoice> {
+    const probe = this.#options.probeRuntime ? [this.#options.probeRuntime] : []
+    const first = await choosePluginRuntime(candidates, CHILD_ENTRY, ...probe)
+    if (!first.runtime || this.#options.sandbox === false || !sandboxBuilt()) return first
+    if ((await this.#pluginSandbox(first.runtime)).applied) return first
+    for (const runtime of candidates.slice(candidates.indexOf(first.runtime) + 1)) {
+      if ((await choosePluginRuntime([runtime], CHILD_ENTRY, ...probe)).runtime && (await this.#pluginSandbox(runtime)).applied) return { runtime }
+    }
+    return first
   }
 
   /** Whether a confined plugin's process on `runtime` runs in the operating system's sandbox, or why not. */

@@ -9721,6 +9721,9 @@ model, and has it try a read and a listing outside the grants, a write, a
 loopback connection to a listener the host owns, a program, and a signal to
 the host. Only a runtime the kernel refuses all six runs under the sandbox.
 The probe runs once per runtime for the host's life (about 0.2 s measured).
+Of the candidates that confine, the first that also runs under the sandbox
+is preferred, so a bundled Node that passes both is not passed over for an
+earlier one that only confines.
 The Node the desktop bundles passes, both in the signed app and as a source
 build fetches it; a Node that loads its libraries from outside its folder
 does not start under the profile and fails the probe.

@@ -228,6 +228,20 @@ test('an installed plugin on a runtime that passes runs inside the sandbox and t
   assert.equal(pid, stats.processes?.[0]?.pid)
 })
 
+test('a later runtime that runs under the sandbox is preferred to an earlier one that only confines', onMac, async (t) => {
+  const store = await installed(t)
+  const passing = sandboxable.runtime!
+  const host = hosts.make('later runtime', {
+    env: { HARNESSDESK_PLUGINS: store },
+    runtimes: [{ ...passing, label: 'the first candidate' }, passing],
+    probeSandbox: async (runtime, entry) => runtime.label === 'the first candidate' ? { supported: false, reason: 'could not run under the sandbox (SIGABRT)' } : probePluginSandbox(runtime, entry),
+  })
+  t.after(() => host.dispose())
+  await host.loadInstalledPlugins()
+  assert.ok(host.list('tool').some((entry) => entry.name === 'greet'))
+  assert.deepEqual((await host.stats()).processes?.[0]?.confinement, { confined: true, runtime: `${passing.label} (Node ${passing.version})`, sandbox: { applied: true } })
+})
+
 test('a runtime the sandbox cannot hold runs its plugins confined without it, and says why', async (t) => {
   const store = await installed(t)
   const host = hosts.make('no sandbox', {
