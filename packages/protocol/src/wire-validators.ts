@@ -18,6 +18,7 @@ import { CEILING_LEVELS } from './ceiling.js'
 import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
+import { PROPOSED_API_PREFERENCE } from './capability.js'
 import type {
   ClientToHost,
   GitWorktreeCheckout,
@@ -1064,7 +1065,8 @@ const carryOnPolicyValidator = goalShape({
 /**
  * A window's own preferences. Intake's machine state — its arms, its pause
  * and its cap — is never one of them: it has its own person-only methods,
- * so a key that could be mistaken for it is refused here.
+ * so a key that could be mistaken for it is refused here. Nor is Allow
+ * proposed APIs, whose own method starts and stops the plugins it decides.
  */
 const windowPreferences: Validator<Record<string, unknown>> = (value, path = '') => {
   const patch = isObject(value, path)
@@ -1073,6 +1075,7 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
       throw new ValidationError(`${path}.${key}`, 'trigger arms, pause and daily cap are set through their own controls')
     }
     if (/^mcp/i.test(key)) throw new ValidationError(`${path}.${key}`, 'MCP client starts are set through their own control')
+    if (key === PROPOSED_API_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'Allow proposed APIs is set through its own control')
     if (key === QUESTION_WAIT_PREFERENCE && !(QUESTION_WAITS as readonly unknown[]).includes(patch[key])) {
       throw new ValidationError(`${path}.${key}`, `expected one of: ${QUESTION_WAITS.join(', ')}`)
     }
@@ -1381,7 +1384,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     id: phoneText(120), session: phoneText(300),
     answers: arrayOf(phoneShape({ choices: arrayOf(phoneText(4)), text: optional(phoneText(10_000)) })),
   }),
-  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)) }),
+  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)), reason: optional(phoneText(TYPED_ANSWER_MAX)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {
     if (value === undefined) return undefined
@@ -2100,6 +2103,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/inspect': shape({ specifier: isString }),
   'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
   'plugin/uninstall': shape({ pluginId: isString }),
+  'plugin/proposedApi/read': isObject,
+  'plugin/proposedApi/set': shape({ allowed: isBoolean }),
   'capability/list': shape({
     kind: literalUnion('tool', 'hook', 'context', 'command', 'ui', 'agent', 'resource'),
     workspaceRoot: optional(isString),

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DispatchAdmission } from './dispatch-admission.js'
-import { brandKeyField, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
+import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
@@ -133,7 +133,7 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true,
 }
 
 const AGENTS = 8
@@ -975,10 +975,15 @@ export class PhoneWork {
     return {}
   }
 
-  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session'; notice?: string }): Promise<Record<string, never>> {
+  async approvalDecide(params: { id: string; session: string; allow: boolean; scope?: 'once' | 'session'; notice?: string; reason?: string }): Promise<{ unsentReason?: true }> {
     const { runtime, session, key, seat } = this.#target(params.session, false, true)
     // A Team seat runs under the standing order its Flow gave it; a phone answers its requests one at a time.
     if (seat && params.scope === 'session') return refuse('A phone can allow a Team seat only once. Widen its standing order on the desk.')
+    // A reason is for a refusal, and it reaches the agent as the person's next message, which a Team seat takes from
+    // its Team, not from a phone (#2702).
+    const reason = params.reason?.trim() || undefined
+    if (params.reason !== undefined && (params.allow || reason === undefined)) return refuse('A reason goes with a deny only.')
+    if (seat && reason !== undefined) return refuse('A Team seat takes no message from a phone. Deny it without a reason, or answer it on the desk.')
     const held = this.#ports.live(runtime, session)
     const counts = new Map<string, number>()
     const candidates = held.pending.filter(one => {
@@ -1032,9 +1037,15 @@ export class PhoneWork {
     this.#answering.add(own)
     try {
       const receipt = await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } }))
-      if (receipt?.outcome === 'expired') return {}
+      // Gone before the answer arrived: nothing was refused, so the reason has nothing to follow. The phone keeps it.
+      if (receipt?.outcome === 'expired') return reason === undefined ? {} : { unsentReason: true }
     } finally { this.#answering.delete(own) }
     this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
+    if (reason === undefined) return {}
+    // No agent takes words with a deny, so they follow as the person's next message, the way the desk's card sends
+    // them. The refusal stands either way; a reason the desk could not send goes back to the phone to keep.
+    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }] }) }
+    catch { return { unsentReason: true } }
     return {}
   }
 

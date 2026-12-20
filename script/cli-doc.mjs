@@ -126,7 +126,7 @@ export const render = ({ commands, exitCodes, globalOptions, mcp }) => {
   push('| Command | What it does | Tier |')
   push('| --- | --- | --- |')
   for (const command of commands) {
-    push(`| [\`${command.name}\`](#${anchor(command.name)}) | ${cell(firstSentence(command.description))} | ${TIERS[command.tier] ?? command.tier} |`)
+    push(`| [\`${command.name}\`](#${anchor(command.name)}) | ${cell(firstSentence(command.description))} | ${command.methods.length === 0 ? 'none' : (TIERS[command.tier] ?? command.tier)} |`)
   }
   push('')
 
@@ -139,7 +139,7 @@ export const render = ({ commands, exitCodes, globalOptions, mcp }) => {
     push('')
     push(command.description)
     push('')
-    push(`Needs the **${TIERS[command.tier] ?? command.tier}** tier.`)
+    push(command.methods.length === 0 ? 'Works on files on this computer and never reaches a desk, so it needs no tier.' : `Needs the **${TIERS[command.tier] ?? command.tier}** tier.`)
     push('')
     if (command.arguments.length > 0) {
       push('**Arguments**')

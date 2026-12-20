@@ -48,7 +48,8 @@ import { AndroidService } from './android.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
-import { ALL_PERMISSIONS, HostRuntime, type WorkspaceState } from './runtime.js'
+import { notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
+import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import {
   CommandsService,
   ContextService,
@@ -99,6 +100,8 @@ export interface PluginManifest {
   /** Anything not declared is denied. */
   readonly permissions?: Partial<PluginPermissions>
   readonly configSchema?: JsonSchema
+  /** Proposed APIs the plugin uses, by name; see `proposals.ts`. */
+  readonly proposedApi?: readonly string[]
 }
 
 /** A Cordis plugin plus the manifest that governs what it may do. */
@@ -122,6 +125,11 @@ export interface KernelOptions {
   readonly logger?: KernelLogger
   /** Plugins listed here run fully trusted. Reserved for HarnessDesk's own features. */
   readonly trusted?: readonly string[]
+  /**
+   * Whether a plugin that names proposed APIs may run (`proposals.ts`), asked
+   * at each start. Absent, none may: the host has to say so.
+   */
+  readonly proposedApiAllowed?: () => boolean
 }
 
 interface Loaded {
@@ -137,6 +145,10 @@ interface Loaded {
   enabled: boolean
   injects: string[]
   provides: string[]
+  /** Why the kernel did not start it, listed as its failure; set at each start. */
+  refused?: string | null
+  /** What the proposed APIs it was given asked to run when it stops. */
+  proposalDisposers?: (() => void | Promise<void>)[]
 }
 
 export const mergePermissions = (
@@ -167,6 +179,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   readonly #services: any[] = []
   readonly #logger: KernelLogger
   readonly #trusted: Set<string>
+  readonly #proposedApiAllowed: () => boolean
   #counter = 0
 
   /** One host service on the root, kept so that `dispose` can stop it. */
@@ -177,6 +190,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   constructor(options: KernelOptions = {}) {
     this.#logger = options.logger ?? {}
     this.#trusted = new Set(options.trusted ?? [])
+    this.#proposedApiAllowed = options.proposedApiAllowed ?? (() => false)
     this.#root = new Context()
     this.#runtime = new HostRuntime(this.#store)
 
@@ -281,6 +295,14 @@ export class ExtensionKernel implements CapabilityRegistry {
         super(ctx, runtime)
       }
     })
+
+    // Proposed APIs. One a plugin named is an own property of its scope
+    // (`#grantProposals`), so reading it never gets here; one it did not name
+    // is absent, and reading it says how to ask for it.
+    this.#root.on('internal/get', (_ctx, name, _error, next) => {
+      if (proposal(name)) throw new Error(notNamedSentence(name))
+      return next()
+    })
   }
 
   /** The Cordis root. Exposed for tests and for hosting sub-kernels. */
@@ -346,13 +368,32 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   async #start(entry: Loaded): Promise<void> {
+    // A plugin that names proposed APIs this host may not run is refused
+    // before anything of it runs, and listed as failed with the reason.
+    entry.refused = this.#proposalRefusal(entry.definition.manifest)
+    if (entry.refused) {
+      this.#logger.warn?.('plugin not started', { plugin: entry.identity.id, error: entry.refused })
+      return
+    }
+
     this.#store.beginRevision(entry.instanceId)
 
     // Ownership is planted on the plugin's own context before it is loaded, so
     // the first thing `apply()` registers is already attributed correctly.
     // Every child context the plugin creates inherits it.
-    const { meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
-    const scope = this.#root.extend(meta)
+    const { entry: registered, meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
+    // The proposed APIs it named are planted beside the owner, the same way.
+    let granted: Record<string, unknown>
+    try {
+      granted = this.#grantProposals(entry, registered)
+    } catch (error) {
+      entry.refused = `A proposed API it names did not start: ${error instanceof Error ? error.message : String(error)}`
+      await this.#disposeProposals(entry)
+      this.#runtime.forget(entry.instanceId)
+      this.#store.commit(entry.instanceId)
+      return
+    }
+    const scope = this.#root.extend({ ...meta, ...granted })
 
     try {
       const fiber = scope.plugin(entry.definition.plugin, entry.config as never)
@@ -388,10 +429,84 @@ export class ExtensionKernel implements CapabilityRegistry {
         })
       }
     }
+    await this.#disposeProposals(entry)
     // Cordis withdraws effect-bound registrations on its own; this catches
     // anything a plugin registered outside an effect.
     this.#store.removeOwner(entry.instanceId)
     this.#runtime.forget(entry.instanceId)
+  }
+
+  // ------------------------------------------------------------ proposed APIs
+
+  /** The reconsideration under way, which the next one waits for. */
+  #reconsidering: Promise<void> = Promise.resolve()
+
+  /**
+   * Asks again, for every plugin that names proposed APIs, whether it may
+   * run: called when the answer `proposedApiAllowed` gives has changed. One
+   * that now may is started, one that no longer may is stopped, and each is
+   * listed as it now stands. Plugins that name none are not touched.
+   *
+   * One runs at a time, each looking at the plugins as the one before left
+   * them, so two overlapping asks never start the same plugin twice.
+   */
+  reconsiderProposedApis(): Promise<void> {
+    const run = this.#reconsidering.then(() => this.#reconsiderProposedApis())
+    this.#reconsidering = run.catch(() => {})
+    return run
+  }
+
+  async #reconsiderProposedApis(): Promise<void> {
+    for (const entry of [...this.#plugins.values()]) {
+      if (this.#plugins.get(entry.identity.id) !== entry) continue
+      if (!entry.enabled || !entry.definition.manifest.proposedApi?.length) continue
+      const allowed = this.#proposalRefusal(entry.definition.manifest) === null
+      if (allowed === !entry.refused) continue
+      await this.#stop(entry)
+      // Turned off or removed while it stopped: left as that left it.
+      if (this.#plugins.get(entry.identity.id) !== entry || !entry.enabled) continue
+      await this.#start(entry)
+      this.#store.emit({ type: 'plugin/updated', plugin: this.#describe(entry) })
+    }
+  }
+
+  /** Why a plugin may not run for the proposed APIs it names, or null. */
+  #proposalRefusal(manifest: PluginManifest): string | null {
+    const named = manifest.proposedApi ?? []
+    if (named.length === 0) return null
+    // Checked here too: a built-in's manifest is never parsed from a file.
+    const problem = proposedApiProblem(named)
+    if (problem) return problem
+    return this.#proposedApiAllowed() ? null : proposalsRefusedSentence(manifest.name, named)
+  }
+
+  /** Each named proposal's service for this start of the plugin, by member name. */
+  #grantProposals(entry: Loaded, registered: RegisteredPlugin): Record<string, unknown> {
+    const disposers: (() => void | Promise<void>)[] = []
+    entry.proposalDisposers = disposers
+    const granted: Record<string, unknown> = {}
+    for (const name of entry.definition.manifest.proposedApi ?? []) {
+      const offered = proposal(name)
+      if (!offered) throw new Error(`${name} is not offered.`)
+      granted[name] = offered.create({
+        pluginId: entry.identity.id,
+        instanceId: entry.instanceId,
+        permissions: entry.permissions,
+        gate: registered.gate,
+        onDispose: (dispose) => { disposers.push(dispose) },
+      })
+    }
+    return granted
+  }
+
+  async #disposeProposals(entry: Loaded): Promise<void> {
+    for (const dispose of (entry.proposalDisposers ?? []).splice(0).reverse()) {
+      try {
+        await dispose()
+      } catch (error) {
+        this.#logger.warn?.('proposed API disposal threw', { plugin: entry.identity.id, error: String(error) })
+      }
+    }
   }
 
   /** Disabling stops the fiber but keeps the plugin listed, so it can come back. */
@@ -795,6 +910,7 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   #stateOf(entry: Loaded): PluginState {
     if (!entry.enabled) return { type: 'disposed' }
+    if (entry.refused) return { type: 'failed', message: entry.refused }
     const fiber = entry.fiber
     if (!fiber) return { type: 'disposed' }
     switch (fiber.state) {
