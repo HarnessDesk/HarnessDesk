@@ -1,5 +1,5 @@
 import { answerComputerCall } from './computer.js'
-import { asAppJson, assertAppEventFits, isAppName, type AppJson } from '@harnessdesk/cordis-host'
+import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWithoutProposalSentence, type AppJson } from '@harnessdesk/cordis-host'
 import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import type { ComputerCapability } from '@harnessdesk/protocol'
@@ -2434,7 +2434,16 @@ export class SupervisedExtensionHost {
       member.configSchema = pkg.manifest.configSchema ?? null
       // Read whether or not the screen was agreed to: a refused plugin's row
       // says why it did not start. The page itself is served only under the grant.
-      member.app = await readAppInfo(member.directory, pkg.manifest.app)
+      // A screen its plugin could not answer, without `ctx.app`, is no screen:
+      // it is not listed and no page is served, and the host says so once.
+      const unanswered = pkg.manifest.app !== undefined && !namesAppProposal(pkg.manifest.proposedApi)
+      member.screenProblem = unanswered ? screenWithoutProposalSentence(pkg.manifest.name) : undefined
+      if (member.screenProblem && !member.screenReported) {
+        member.screenReported = true
+        remember(member.log, `${new Date().toISOString()} ${member.screenProblem}`)
+        this.#logger.warn?.('installed plugin manifest problem', { plugin: member.id, error: member.screenProblem })
+      }
+      member.app = unanswered ? null : await readAppInfo(member.directory, pkg.manifest.app)
       screenRead = true
       if (!current()) return
       if (this.#kernelPluginIds().has(member.id)) {
@@ -2656,7 +2665,8 @@ export class SupervisedExtensionHost {
     const member = this.#members.get(pluginId)
     const generation = member?.generation
     const refused = (): string | null => {
-      if (!member || this.#members.get(pluginId) !== member || member.uninstalling || !member.app) return 'It has no screen of its own.'
+      if (!member || this.#members.get(pluginId) !== member || member.uninstalling) return 'It has no screen of its own.'
+      if (!member.app) return member.screenProblem ?? 'It has no screen of its own.'
       if (!member.enabled) return 'It is turned off.'
       if (member.permissions?.app !== true) return member.problem ?? 'Its screen was not agreed to.'
       if (!member.proc?.alive) return member.problem ?? 'It is not running.'
@@ -2709,6 +2719,8 @@ export class SupervisedExtensionHost {
     const bound = ticket === undefined ? undefined : this.#tickets.get(ticket)
     if (ticket !== undefined && (!bound || ticket.plugin !== pluginId)) throw new Error('This page was not opened for this plugin.')
     const member = bound ? bound.member : this.#members.get(pluginId)
+    // A declared screen its plugin cannot answer gets no line at all.
+    if (member?.screenProblem && !member.app) throw new Error(member.screenProblem)
     const line: AppLine = { pluginId, member, generation: bound ? bound.generation : member?.generation ?? -1, onEvent, onClosed }
     if (bound) {
       const stale = this.#staleLine(line)
@@ -2746,7 +2758,7 @@ export class SupervisedExtensionHost {
     if (!member || this.#members.get(line.pluginId) !== member || member.uninstalling) return 'Its plugin was removed or installed again since the page opened.'
     if (!member.enabled) return 'Its plugin was turned off.'
     if (member.generation !== line.generation) return 'Its plugin was stopped or changed since the page opened.'
-    if (!member.app) return 'It has no screen of its own.'
+    if (!member.app) return member.screenProblem ?? 'It has no screen of its own.'
     if (member.permissions?.app !== true) return 'Its screen is not agreed to.'
     return null
   }
@@ -3346,6 +3358,10 @@ interface Member {
   lastExit: PluginExit | null
   /** Its process's recent stderr and exits, newest last, for Show its log. */
   log: string[]
+  /** Why the screen its manifest declares is not shown: it does not name `ctx.app` in `proposedApi`. */
+  screenProblem?: string | undefined
+  /** Whether that was logged already: said once per install, not at every start. */
+  screenReported?: boolean
   /** The proposed APIs its manifest named when it last started. */
   proposedApi?: readonly string[]
   /** Whether proposed APIs were allowed when it last started. */

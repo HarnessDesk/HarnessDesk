@@ -110,6 +110,17 @@ export const answerAppCall = async (pluginId: string, method: string, params: un
   return asAppJson(await handler(asAppJson(params), { signal }))
 }
 
+/**
+ * Why the desk shows no page for a screen a manifest declares: the plugin did
+ * not ask for `ctx.app`, so nothing in its process could answer the page.
+ */
+export const screenWithoutProposalSentence = (plugin: string): string =>
+  `${plugin} declares a screen but does not ask for ctx.app, which answers it. Add "proposedApi": ["app"] to harnessdesk.plugin.json to show it.`
+
+/** Whether a manifest's `proposedApi` asks for `ctx.app`, which a screen needs. */
+export const namesAppProposal = (proposedApi: unknown): boolean =>
+  Array.isArray(proposedApi) && proposedApi.includes('app')
+
 /** What `ctx.app` offers a plugin that names it. */
 export interface AppApi {
   /** Answers `method` when the page calls it. Removed when the plugin stops, or by the function returned. */

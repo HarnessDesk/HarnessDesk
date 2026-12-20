@@ -128,25 +128,43 @@ test('a plugin with no screen grant reaches no page, even by writing the frame i
   assert.deepEqual(await host.appPage('plain'), { ok: false, reason: 'It has no screen of its own.' })
 })
 
-test('a plugin with a screen that did not name ctx.app answers nothing, and the desk refuses its events, even as a frame it writes itself', async (t) => {
+test('a screen whose plugin does not name ctx.app is not listed, gets no page or line, and its events are refused', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hd-app-unnamed-'))
   const store = join(root, 'plugins')
-  await install(store, 'unnamed', { permissions: { app: true }, app: { entry: 'app/index.html' } }, plain)
-  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
+  await install(store, 'unnamed', { name: 'Unnamed', permissions: { app: true }, app: { entry: 'app/index.html' } }, plain)
+  const warned: string[] = []
+  const logger = {
+    warn: (message: string, details?: unknown) => {
+      const fields = (details ?? {}) as Record<string, unknown>
+      if (fields['plugin'] === 'unnamed') warned.push(`${message}: ${String(fields['error'])}`)
+    },
+  }
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true, logger })
   t.after(async () => {
     await host.dispose()
     await rm(root, { recursive: true, force: true })
   })
   await host.loadInstalledPlugins()
-  const heard: unknown[] = []
-  const page = host.connectApp('unnamed', (name, data) => heard.push({ name, data }))
-  t.after(() => page.close())
-  await assert.rejects(page.call('ping', {}), /does not answer/)
+  const sentence = 'Unnamed declares a screen but does not ask for ctx.app, which answers it. Add "proposedApi": ["app"] to harnessdesk.plugin.json to show it.'
+
+  // The plugin runs; its screen is not listed, served or connected.
+  const listed = host.plugins().find((plugin) => plugin.identity.id === 'unnamed')
+  assert.equal(listed?.state.type, 'active')
+  assert.equal(listed?.app, undefined, 'no app is listed for it')
+  assert.deepEqual(await host.appPage('unnamed'), { ok: false, reason: sentence })
+  assert.throws(() => host.connectApp('unnamed', () => {}), (error: unknown) => error instanceof Error && error.message === sentence)
+
+  // Said once as a manifest problem, in the host's log and the plugin's own, however often it starts.
+  await host.setEnabled('unnamed', false)
+  await host.setEnabled('unnamed', true)
+  assert.deepEqual(warned, [`installed plugin manifest problem: ${sentence}`])
+  assert.equal(host.pluginLog('unnamed').filter((line) => line.endsWith(sentence)).length, 1)
+
+  // A frame it writes itself is refused too.
   const tool = host.list('tool').find((one) => one.name === 'raw_post')
   assert.ok(tool)
   const answer = JSON.stringify(await host.invokeTool(tool.id, {}, { runtime: 'fixture', sessionId: 's1' } as never))
   assert.match(answer, /ctx\.app is a proposed API/)
-  assert.deepEqual(heard, [])
 })
 
 test('the page is served from its own folder while the plugin runs as agreed, and refused otherwise', async (t) => {

@@ -547,9 +547,12 @@ anyway.
 
 **The plugin's side is a proposed API.** A plugin answers its page with
 `ctx.app` only if its manifest names `app` in `proposedApi`, and a released
-build starts such a plugin only while Allow proposed APIs is on. The desk
-checks both the `app` grant and that name itself, against the manifest it
-started the plugin with, before it passes on an event for the plugin's pages.
+build starts such a plugin only while Allow proposed APIs is on. A screen
+needs that name end to end: for a manifest that declares `app` without it,
+the desk lists no app, serves no page and makes no line, whether or not
+proposed APIs are allowed. The desk checks both the `app` grant and that name
+itself, against the manifest it started the plugin with, before it passes on
+an event for the plugin's pages.
 
 **A plugin with no `app` gets no web view at all.** Its pages are never
 created, and the scheme does not answer for it.

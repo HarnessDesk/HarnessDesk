@@ -45,13 +45,15 @@ test('a screen and its grant are declared together, inside the plugin folder', (
 })
 
 test('a refused manifest still says which screen it declares, and only a well-formed one under its grant', () => {
-  const newer = { id: 'studio', name: 'Video Studio', engines: { harnessdesk: '^9.0' }, permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.svg' } }
+  const newer = { id: 'studio', name: 'Video Studio', engines: { harnessdesk: '^9.0' }, permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.svg' }, proposedApi: ['app'] }
   assert.throws(() => parseManifest(newer, context), ManifestError)
   assert.deepEqual(declaredScreen(newer, 'studio', context.path), { name: 'Video Studio', app: { entry: 'app/index.html', icon: 'app/icon.svg' } })
   assert.equal(declaredScreen(newer, 'other', context.path), null, 'a manifest naming another id declares nothing for this one')
   assert.equal(declaredScreen({ ...newer, permissions: {} }, 'studio', context.path), null)
   assert.equal(declaredScreen({ ...newer, app: { entry: '../elsewhere.html' } }, 'studio', context.path), null)
   assert.equal(declaredScreen({ id: 'studio' }, 'studio', context.path), null)
+  assert.equal(declaredScreen({ ...newer, proposedApi: undefined }, 'studio', context.path), null, 'a screen its plugin could not answer is not one')
+  assert.equal(declaredScreen({ ...newer, proposedApi: ['other'] }, 'studio', context.path), null)
   assert.equal(declaredScreen('not a manifest', 'studio', context.path), null)
 })
 

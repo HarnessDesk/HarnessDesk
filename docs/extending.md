@@ -767,9 +767,12 @@ fifteen seconds; the desk shows these, not the page.
 manifest names `"app"` in `proposedApi`, as above, and a released build runs
 the plugin only while **Allow proposed APIs** is on in Customize › Plugins; a
 build run from source always runs it. The page and its grant are manifest
-fields under the plugin API version; only `ctx.app` may still change. It is
-on `ctx` from the start, so it does not go in `inject`: a plugin that lists
-it there is not started, and says why.
+fields under the plugin API version; only `ctx.app` may still change. A
+screen needs that name: without it, nothing in the process could answer the
+page, so the desk does not list the app, serve its page or connect one, and
+says once in the plugin's log what to add. The plugin itself runs as usual.
+`ctx.app` is on `ctx` from the start, so it does not go in `inject`: a plugin
+that lists it there is not started, and says why.
 
 ```js
 apply(ctx) {

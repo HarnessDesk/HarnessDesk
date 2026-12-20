@@ -1,5 +1,6 @@
 import type { JsonSchema, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
 
+import { namesAppProposal } from './app.js'
 import type { PluginAppManifest, PluginManifest } from './kernel.js'
 import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
 import { proposedApiProblem } from './proposals.js'
@@ -119,14 +120,15 @@ const readApp = (raw: Record<string, unknown>, granted: boolean, path: string): 
  * refused for some other reason (made for another plugin API, say): the desk
  * still shows the app it is, and why it did not start, rather than nothing.
  * Null unless the manifest names `id` and declares a well-formed screen under
- * its grant; nothing read here runs or serves anything.
+ * its grant, with `ctx.app` named in `proposedApi` to answer it; nothing read
+ * here runs or serves anything.
  */
 export const declaredScreen = (
   raw: unknown,
   id: string,
   path: string,
 ): { readonly name: string; readonly app: PluginAppManifest } | null => {
-  if (!isRecord(raw) || raw['id'] !== id) return null
+  if (!isRecord(raw) || raw['id'] !== id || !namesAppProposal(raw['proposedApi'])) return null
   const granted = isRecord(raw['permissions']) && raw['permissions']['app'] === true
   let app: PluginAppManifest | undefined
   try { app = readApp(raw, granted, path) } catch { return null }

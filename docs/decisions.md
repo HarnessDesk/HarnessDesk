@@ -9363,7 +9363,8 @@ The page and its grant are manifest fields under the plugin API version
 is told to stop and what a page may send are the parts most likely to change
 once plugins use them, and a proposal can change without a major step. A
 plugin that names it runs in a released build only while Allow proposed APIs
-is on.
+is on. A screen whose plugin does not name it is not shown at all: a page
+that nothing can answer is not a screen.
 
 An app page exists only in the desktop app. The same interface in a plain
 browser has no sandbox to give a page and says so, and the phone shows no
