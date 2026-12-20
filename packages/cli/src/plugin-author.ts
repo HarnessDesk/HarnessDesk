@@ -238,7 +238,7 @@ export interface Packed {
   readonly manifestDigest: string
 }
 
-/** Never shipped: a folder's own history and installed dependencies, and the tarballs made from it. */
+/** Never shipped: a folder's own history and installed dependencies. Earlier packs at its top are left out too (see `packPlugin`). */
 const SKIPPED = new Set(['.git', 'node_modules'])
 
 /**
@@ -262,7 +262,8 @@ export async function packPlugin(directory: string, out?: string): Promise<Packe
     await cp(root, stage, {
       recursive: true,
       verbatimSymlinks: true,
-      filter: from => !SKIPPED.has(basename(from)) && resolve(from) !== file,
+      // Tarballs at the folder's top are earlier packs (the default output lands there): a new one must not carry them.
+      filter: from => !SKIPPED.has(basename(from)) && resolve(from) !== file && !(dirname(resolve(from)) === root && from.endsWith('.tgz')),
     })
     await mkdir(dirname(file), { recursive: true })
     // COPYFILE_DISABLE keeps macOS from adding `._` companions for extended attributes.

@@ -125,8 +125,9 @@ test('pack leaves out history and dependencies, and its own earlier tarballs', a
   await writeFile(join(directory, 'node_modules', 'dep', 'index.js'), '')
   await mkdir(join(directory, '.git'))
   await writeFile(join(directory, '.git', 'HEAD'), 'ref')
-  const file = join(directory, 'lean.tgz')
-  await packPlugin(directory, file)
+  // A second release packed in place, under another name, must not carry the first.
+  await packPlugin(directory, join(directory, 'lean-0.1.0.tgz'))
+  const file = join(directory, 'lean-0.2.0.tgz')
   await packPlugin(directory, file)
   const { stdout } = await run('tar', ['-tzf', file])
   assert.deepEqual(stdout.split('\n').filter(Boolean).filter(name => /node_modules|\.git\/|\.tgz/.test(name)), [])
