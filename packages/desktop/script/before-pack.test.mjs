@@ -11,6 +11,8 @@ const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.
 const macEntries = extraResourcesFor(manifest.build, 'darwin')
 /** What a Windows pack copies: the shared list plus `build.win.extraResources`. */
 const winEntries = extraResourcesFor(manifest.build, 'win32')
+/** What a Linux pack copies: the shared list plus `build.linux.extraResources`. */
+const linuxEntries = extraResourcesFor(manifest.build, 'linux')
 
 /** A stand-in repository: `packages/desktop` as the base, with every source the manifest names filled in. */
 const repo = (t) => {
@@ -50,11 +52,22 @@ test('a Windows pack checks the shared sources and its own Node, never the macOS
   assert.ok(checked.some((path) => path.endsWith(join('.lead-node', 'win32-x64'))))
 })
 
+test('a Linux pack checks the shared sources and its own Node, never the macOS helpers', (t) => {
+  const { base, fill } = repo(t)
+  assert.equal(linuxEntries.some((entry) => entry.from.includes('darwin-')), false, 'no native macOS helper is packed for Linux')
+  assert.throws(() => checkExtraResources({ entries: linuxEntries, arch: 'x64', base }), /\.lead-node\/linux-\$\{arch\}/)
+  fill('.lead-node/linux-x64', 'bin/node')
+  const checked = checkExtraResources({ entries: linuxEntries, arch: 'x64', base })
+  assert.equal(checked.length, linuxEntries.length)
+  assert.ok(checked.some((path) => path.endsWith(join('.lead-node', 'linux-x64'))))
+})
+
 test('the platform lists merge onto the shared one, and an unknown platform gets only the shared one', () => {
-  const build = { extraResources: ['a'], mac: { extraResources: ['m'] }, win: { extraResources: ['w'] } }
+  const build = { extraResources: ['a'], mac: { extraResources: ['m'] }, win: { extraResources: ['w'] }, linux: { extraResources: ['l'] } }
   assert.deepEqual(extraResourcesFor(build, 'darwin'), ['a', 'm'])
   assert.deepEqual(extraResourcesFor(build, 'win32'), ['a', 'w'])
-  assert.deepEqual(extraResourcesFor(build, 'linux'), ['a'])
+  assert.deepEqual(extraResourcesFor(build, 'linux'), ['a', 'l'])
+  assert.deepEqual(extraResourcesFor(build, 'freebsd'), ['a'])
   assert.deepEqual(extraResourcesFor({}, 'darwin'), [])
 })
 
