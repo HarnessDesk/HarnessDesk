@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { PushPlaintext } from '@harnessdesk/contract'
 import { fromB64u, sealPushJson } from '@harnessdesk/crypto'
-import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, PhoneAlertsReason, PhoneAlertsReport } from '@harnessdesk/protocol'
+import type { AgentEvent, Approval, HarnessDeskAccountStatus, LeadInbox, LeadInboxItem, PhoneAlertsReason, PhoneAlertsReport, PhoneCardNote } from '@harnessdesk/protocol'
 import type { Device } from '@harnessdesk/phone-link'
 import { accountRefusalStatus, type PhonePushStatus, type SealedPhonePush } from './harnessdesk-account.js'
 import { scrub } from './phone-redact.js'
@@ -14,7 +14,7 @@ import type { PhoneDone } from './phone-done.js'
  * id for the item (`ask:<id>`, `lead`, `chat:<runtime:session>`, `team:<goal>`). The account service and the phone's
  * push service only ever carry it sealed.
  */
-export type PhonePushBody = PushPlaintext & { readonly kind: 'needs-you' | 'done'; readonly deep: string }
+export type PhonePushBody = PushPlaintext & { readonly kind: 'needs-you' | 'done' | 'message'; readonly deep: string }
 
 /** The part of the HarnessDesk account a push needs. */
 export interface PhonePushAccount {
@@ -137,6 +137,28 @@ export const pushBody = (ref: string, title: string, body: string, ts: number, w
   }
 }
 
+/** Notes (`ctx.notify`) pushed in a minute, desk-wide. They have their own count, so a note never holds back an ask. */
+export const PUSH_NOTES_PER_MINUTE = 6
+
+/**
+ * The push for a plugin's note: `message`, titled with the plugin's name, its line the note's title, and `deep`
+ * `card:<plugin>/<card>` or `plugin:<plugin>`. `id` is the note's own, so a phone that has both shows one. A summary
+ * says how many it stands for. Plugin text, so it is scrubbed as an agent's is; null when it could not fit.
+ */
+export const noteBody = (note: PhoneCardNote, ts: number): PhonePushBody | null => {
+  const deep = note.card ? `card:${note.plugin}/${note.card}` : `plugin:${note.plugin}`
+  if (deep.length > PUSH_REF_CHARS) return null
+  const words = scrub(note.title, 240)
+  let line = pushLine(note.folded ? `${note.folded} more notes. The last: ${words}` : words, PUSH_BODY_CHARS)
+  const title = pushLine(scrub(note.name, 120), PUSH_TITLE_CHARS) || 'A plugin'
+  for (;;) {
+    const value: PhonePushBody = { v: 1, id: note.id, ts, kind: 'message', title, body: line, deep }
+    if (PushPlaintext.safeParse(value).success) return value
+    if (!line) return null
+    line = pushLine(line, Math.floor(line.length / 2))
+  }
+}
+
 /**
  * Whether a push can reach this phone while its app is closed, and the first reason it cannot: the desk's own facts
  * first (signed in, Reachable, linked by the account, a push key), then what the phone last said of itself (signed in
@@ -191,6 +213,7 @@ export class PhonePushSender {
   /** Push id → the request its notification was about, while that request waits. Empty after a restart. */
   readonly #notices = new Map<string, PushNoticeRequest>()
   readonly #sent: number[] = []
+  readonly #notesSent: number[] = []
   readonly #perDevice = new Map<string, number[]>()
   /** Phones left alone until this time: no push token, or refused as not linked (until the account changes). */
   readonly #skip = new Map<string, number>()
@@ -396,6 +419,27 @@ export class PhonePushSender {
     }
   }
 
+  /**
+   * Pushes a plugin's note to each phone that can get a push and has not muted the plugin (`mutedOn`). Nothing is
+   * retried: a phone that is open reads the note from the desk, and one that missed the push reads it next time.
+   */
+  async sendNote(note: PhoneCardNote, mutedOn: ReadonlySet<string>): Promise<void> {
+    if (this.#disposed) return
+    const body = noteBody(note, Math.floor(this.#now() / 1000))
+    if (!body) { this.#options.log('phone push skipped: too large', { kind: 'note' }); return }
+    const targets = (await this.#targets()).filter(device => !mutedOn.has(device.id))
+    const collapse = pushCollapse(`note\u0000${note.id}`)
+    for (const device of targets) await this.#send(device, body, collapse)
+  }
+
+  /** True when one more note fits the desk's pace for notes, and counts it. */
+  #allowNote(now: number): boolean {
+    while (this.#notesSent.length > 0 && now - this.#notesSent[0]! >= 60_000) this.#notesSent.shift()
+    if (this.#notesSent.length >= PUSH_NOTES_PER_MINUTE) return false
+    this.#notesSent.push(now)
+    return true
+  }
+
   /** True when one more push fits the desk's pace and this phone's, and counts it. */
   #allow(deviceId: string, now: number): boolean {
     const recent = (list: number[]) => { while (list.length > 0 && now - list[0]! >= 60_000) list.shift(); return list }
@@ -412,7 +456,7 @@ export class PhonePushSender {
     if (unavailable()) return
     const now = this.#now()
     if (now < this.#pausedUntil || (this.#skip.get(device.id) ?? 0) > now) return
-    if (!this.#allow(device.id, now)) { this.#options.log('phone push held back: too many this minute', { device: device.id }); return }
+    if (!(body.kind === 'message' ? this.#allowNote(now) : this.#allow(device.id, now))) { this.#options.log('phone push held back: too many this minute', { device: device.id }); return }
     try {
       const sealed = await sealPushJson(fromB64u(device.pushKey), device.kid, device.id, body)
       // The phone link may have stopped, or the phone been removed, while this was sealed.

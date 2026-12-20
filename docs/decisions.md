@@ -9687,3 +9687,32 @@ from a newer one; it counts what it left out, so an older phone can say that
 part of the card needs a newer app instead of guessing. Media comes from the
 plugin's own kept artifacts, in pieces small enough for one frame, and only
 while the card shows them.
+
+## A plugin's note is the desk's to send, and an ask is never a note — 2026-12-20
+
+A plugin that can show cards on the phone can also ask the desk to tell the
+person something there. The plugin never reaches the phone: the desk sends the
+note under the plugin's name, through the same sealed push as the desk's own,
+and a phone that has the app open hears only that its notes changed and reads
+its own. That keeps one place that decides what leaves the desk, and lets a
+phone that muted a plugin read nothing of it without the desk sending a
+different topic to each phone.
+
+A busy plugin should not be able to train the person to ignore the phone, so
+three of a plugin's notes reach it in an hour and the rest wait for one
+summary when the hour is up. The summary is the desk's and does not count
+against the next hour, so a plugin that keeps sending gets three notes and one
+summary an hour, never more. Notes are pushed on a budget of their own, so
+however many plugins send, an ask is never held back behind them.
+
+Muting is per plugin and per phone, and it touches notes only. Asks are the
+desk's: a session's request, a Lead's question and the question a card's
+button brings all still arrive from a muted plugin, because silencing them
+would leave work waiting where the person cannot see it.
+
+A plugin's running jobs are rows in the desk's one Live Activity rather than
+activities of their own: the lock screen keeps the desk's count first and
+shows two jobs beneath it, with the rest counted, so a plugin that starts many
+jobs cannot push the desk off the lock screen. Notes, rows and summaries all
+leave with a plugin that stops or is removed, as its cards do; notes are kept
+in memory, so a restart of the desk forgets them as well.

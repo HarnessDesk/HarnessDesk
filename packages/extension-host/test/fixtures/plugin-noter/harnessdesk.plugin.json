@@ -1,0 +1,8 @@
+{
+  "id": "noter",
+  "name": "Video Studio",
+  "version": "1.0.0",
+  "main": "./index.js",
+  "permissions": { "ui": { "contribute": true, "phone": true } },
+  "proposedApi": ["notify"]
+}

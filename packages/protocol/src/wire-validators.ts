@@ -1400,6 +1400,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     length: optional(phoneMediaLength) }),
   'phone/cards/press': phoneShape({ plugin: phoneText(128), card: phoneCardName, button: phoneCardButton }),
   'phone/cards/answer': phoneShape({ ask: phoneText(64), yes: isBoolean }),
+  'phone/cards/notes': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/cards/mute': phoneShape({ plugin: phoneText(128), muted: isBoolean, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
   'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),

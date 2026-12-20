@@ -780,6 +780,11 @@ export interface PhoneWorkSnapshot {
    * Lead runs here.
    */
   readonly workWaiting?: readonly import('./lead-work-waiting.js').LeadWorkWaiting[]
+  /**
+   * Plugin jobs for the desk's one Live Activity: up to two rows and a count of the rest, from running plugins allowed
+   * to show cards on the phone. Left out when none runs or waits.
+   */
+  readonly pluginJobs?: import('./phone-cards.js').PhoneJobRows
 }
 
 /**

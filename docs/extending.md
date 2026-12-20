@@ -974,6 +974,31 @@ with the desk's. The text of a card is scrubbed on its way to the phone as the
 phone's other text is, so a path or an address shows as redacted there.
 [phone-cards.md](phone-cards.md) is what the phone app is sent.
 
+#### A note on the phone
+
+A plugin with `ui.phone` can also ask the desk to tell the person something on
+their phone. `ctx.notify` is a [proposed API](#proposed-apis), so name
+`notify` in `proposedApi`:
+
+```ts
+const { status } = await ctx.notify({ title: 'Launch cut is ready', card: 'renders' })
+```
+
+The desk sends it under your plugin's name, and a tap opens the card it names
+(one of your own phone cards; leave `card` out to open your cards). The title
+is one line of at most 120 characters, scrubbed as card text is. Three of your
+notes reach the phone in any hour; past that `status` is `'folded'`, and when
+the hour is up the desk sends one summary of them: how many, and the last
+one's title. The person can mute your plugin on each phone, which stops your
+notes there and nothing else: the desk's own asks, your declared steps' among
+them, still come. Notes are not kept past a restart of the desk, and when your
+plugin stops or is removed its notes and a summary still waiting leave with it.
+
+With `ui.phone`, a job your plugin runs or queues is also a row in the desk's
+one Live Activity on the phone: its title, how far along it is
+(`job.progress`), and its message. The phone shows two rows and counts the
+rest.
+
 ### Jobs and artifacts
 
 Some work takes minutes and ends in a file: archiving an app build, rendering
@@ -1610,10 +1635,11 @@ service is served from the host for an installed plugin's process checks
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
 
-This version offers four: `app`, the plugin's side of its own screen
+This version offers five: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)), `jobs` and `artifacts`
-([jobs and artifacts](#jobs-and-artifacts)), and `consent`, its say before
-a step ([steps that wait for a person](#steps-that-wait-for-a-person)).
+([jobs and artifacts](#jobs-and-artifacts)), `consent`, its say before
+a step ([steps that wait for a person](#steps-that-wait-for-a-person)), and
+`notify`, a note on the person's phone ([a note on the phone](#a-note-on-the-phone)).
 
 ### Installation and development
 

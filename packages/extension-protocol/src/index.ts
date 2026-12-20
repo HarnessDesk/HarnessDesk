@@ -122,7 +122,12 @@ import type {
 //    `ctx.consent`. The parent decides and keeps the tokens; the child only
 //    carries them. Both are refused for a plugin whose manifest does not name
 //    the `consent` proposal.
-export const EXTENSION_PROTOCOL_VERSION = 23
+// 27 adds, from the child, `notify/send` — `{ title, card? }`, a note for the
+//    person's phone under the plugin's name, answered `{ status }`: `sent`,
+//    or `folded` into the hour's summary. The parent sends it for the
+//    process's own plugin only, and refuses it to a plugin whose manifest
+//    does not name the `notify` proposal or that was not granted `ui.phone`.
+export const EXTENSION_PROTOCOL_VERSION = 27
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -500,6 +505,8 @@ export interface ChildToHostMethods {
   'editor/close': { params: { readonly path: string }; result: null }
   /** An event for the plugin's open pages; `delivered` is how many it reached. */
   'app/post': { params: { readonly name: string; readonly data: unknown }; result: { readonly delivered: number } }
+  /** A note for the person's phone, under the plugin's name (`ctx.notify`); `folded` when the hour's three are spent. */
+  'notify/send': { params: { readonly title: string; readonly card?: string }; result: { readonly status: 'sent' | 'folded' } }
   /**
    * Everything the person has done since *this plugin* last drained — per
    * caller, unlike `browser/events`, so two plugins watching the editor do

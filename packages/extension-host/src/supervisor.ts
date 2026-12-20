@@ -3,6 +3,7 @@ import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWitho
 import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
+import { cleanNote, type PluginNotes } from '@harnessdesk/cordis-host'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
@@ -294,6 +295,8 @@ export interface PluginHostOptions {
   readonly confinement?: () => Promise<PluginRuntimeChoice>
   /** The host's record of jobs and artifacts (`ctx.jobs`, `ctx.artifacts`). Host-owned, as the planes above. */
   readonly pluginWork?: PluginWork | null
+  /** What the plugin's `ctx.notify` becomes on the host. Host-owned, as the planes above. */
+  readonly pluginNotes?: PluginNotes | null
   /**
    * The open project, as the host admits it for no conversation: what a job
    * started outside a person's or an agent's call (its page's, its own
@@ -481,6 +484,11 @@ export class PluginHostProcess {
   /** The host's record of jobs and artifacts, answered for this process's plugin. A setter for the editor's reason. */
   setPluginWork(work: PluginWork | null): void {
     this.#options = { ...this.#options, pluginWork: work }
+  }
+
+  /** The host's notes, sent for this process's plugin. A setter for the editor's reason. */
+  setPluginNotes(notes: PluginNotes | null): void {
+    this.#options = { ...this.#options, pluginNotes: notes }
   }
 
   /**
@@ -1254,6 +1262,20 @@ export class PluginHostProcess {
       if (request.method.startsWith('jobs/') || request.method.startsWith('artifacts/')) {
         const result = await this.#answerWork(request.method, request.params)
         reply({ response: request.request, result: result === undefined ? null : result })
+        return
+      }
+      if (request.method === 'notify/send') {
+        // A note under the plugin's name. The pipe names the plugin; the grant and the proposal are the host's record,
+        // never the process's say.
+        const bound = this.#options.plugin
+        const notes = this.#options.pluginNotes
+        if (!bound || !this.#capabilities || this.#plugins[0]?.enabled === false) throw new Error('This plugin is not running.')
+        this.#capabilities.assertProposal('notify')
+        if (bound.permissions.ui?.phone !== true) throw new Error('This plugin was not granted notes on the phone (ui.phone).')
+        if (!notes) throw new Error('This desk sends no notes to a phone.')
+        const note = cleanNote(request.params)
+        if ('refused' in note) throw new Error(note.refused)
+        reply({ response: request.request, result: await notes(String(installedInstanceId(bound.id)), note) })
         return
       }
       if (request.method === 'app/post') {
@@ -2781,6 +2803,7 @@ export class SupervisedExtensionHost {
         ...(this.#engines.forge ? { forgeEngine: this.#engines.forge } : {}),
         ...(this.#engines.agents ? { agentsEngine: this.#engines.agents } : {}),
         ...(this.#pluginWork ? { pluginWork: this.#pluginWork } : {}),
+        ...(this.#pluginNotes ? { pluginNotes: this.#pluginNotes } : {}),
         openProject: async () => {
           const { workspaceRoot } = await this.#shellScope({})
           return workspaceRoot === undefined ? undefined : { workspaceRoot }
@@ -3173,6 +3196,15 @@ export class SupervisedExtensionHost {
     this.#pluginWork = work
     this.#kernel.setPluginWork(work)
     for (const proc of this.#processes()) proc.setPluginWork(work)
+  }
+
+  #pluginNotes: PluginNotes | null = null
+
+  /** What `ctx.notify` becomes, to every side: the kernel and each plugin's process. */
+  setPluginNotes(notes: PluginNotes | null): void {
+    this.#pluginNotes = notes
+    this.#kernel.setPluginNotes(notes)
+    for (const proc of this.#processes()) proc.setPluginNotes(notes)
   }
 
   /** True when the plugin, running, defines the kind. */
