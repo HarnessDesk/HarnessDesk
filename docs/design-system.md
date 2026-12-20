@@ -2338,6 +2338,24 @@ A complete short explanation for a record. Longer diagnostics stay available on 
 
 A single-line warning or error with an explanation on hover and in the accessible name.
 
+### `MenuGroup`
+
+`packages/ui/src/design/patterns/Menu.tsx`
+
+Rows refused for one reason, which the group says once (AGENTS.md rule 9).
+
+With a `refusal`, the group opens on it as one `MenuNote`, and every row
+inside — `MenuItem`, `MenuToggle`, `Submenu` — is off with no line of its
+own. The reason stays each row's: it is the row's hover, and the note is
+its accessible description, so the arrows still stop on a refused row and a
+screen reader still says why. Without one the group draws nothing and its
+rows are as they would be anywhere else, so a screen can wrap its rows in
+a group for the state that refuses them all and leave it there.
+
+While the group refuses, a row's own reason (`disabled`) is not shown: the
+group's is the one that holds. A group inside a refusing one adds nothing.
+A row the reason does not touch belongs outside the group.
+
 ### `MenuAccountGroup`
 
 `packages/ui/src/design/patterns/Menu.tsx`

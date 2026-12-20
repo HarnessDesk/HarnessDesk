@@ -995,7 +995,9 @@ const useStartModels = (root: string | undefined, runtimes: readonly string[]): 
 
 const SAME_RACE = 'Both attempts run the same agent with the same model, so this compares two samples of one setup.'
 
-type TeamSeatChoice = { readonly value: string; readonly label: string; readonly title?: string; readonly hint?: string; readonly disabled?: string }
+type TeamSeatChoice = { readonly value: string; readonly label: string; readonly title?: string; readonly hint?: string; readonly disabled?: string
+  /** Out of reach while another Add runs; the running row says so, so it shows no reason. */
+  readonly busy?: boolean }
 
 const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, onChange, onOpenChange }: {
   readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly TeamSeatChoice[]
@@ -1009,7 +1011,7 @@ const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, on
       label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}
     {!!addChoices?.items.length && <>
       <MenuNote>{addChoices.note}</MenuNote>
-      {addChoices.items.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
+      {addChoices.items.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled} busy={choice.busy}
         label={choice.label} onSelect={() => onChange(choice.value)} />)}
     </>}
   </Menu>}
@@ -1098,11 +1100,12 @@ export const TeamSeatControls = ({ flowRole, label, root, seat, automaticSeat, a
     items: installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
       // Adding one here registers it and leaves the seat as it was: its own row then says whether it can hold
       // this seat, rather than the seat taking it and then refusing it (UX round 12-16).
-      title: addInstalledTitle(offer.name), ...(installed.busy !== null ? { disabled: 'An agent is being added.' } : {}) })),
+      // While one is being added every Add row is only waiting: its own row says "Adding…", and no other row needs a reason.
+      title: addInstalledTitle(offer.name), ...(installed.busy !== null ? { busy: true } : {}) })),
   }
   const chooseRuntime = (value: string) => {
     const choice = [...agentChoices, ...addChoices.items].find(one => one.value === value)
-    if (!choice || ('disabled' in choice && choice.disabled)) return
+    if (!choice || ('disabled' in choice && choice.disabled) || ('busy' in choice && choice.busy)) return
     setEffortDropped(null)
     if (!value.startsWith(ADD)) { onChange(value ? { runtime: value } : undefined); return }
     void installed.add(value.slice(ADD.length))

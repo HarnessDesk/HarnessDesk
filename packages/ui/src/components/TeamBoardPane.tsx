@@ -58,6 +58,7 @@ import {
   IconTile,
   PaneColumn,
   Menu,
+  MenuGroup,
   MenuItem,
   MenuSeparator,
   Popover,
@@ -1042,26 +1043,28 @@ const IntentCard = ({
           <Popover label={<MoreIcon size={14} />} title={`What to do with #${intent.id}`} align="right" icons="none">
             {(close) => (
               <Menu close={close}>
-                {onAssign ? <MenuItem label="Give this to…" disabled={record ? RECORD_REASON : false} onSelect={onAssign} /> : null}
-                {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
-                {checkItems.map((one) => (
-                  <MenuItem
-                    key={`check:${one.key}`}
-                    label={one.label}
-                    disabled={record ? RECORD_REASON : one.why ?? false}
-                    onSelect={() => onRunCheck(one.key)}
-                  />
-                ))}
-                {checkItems.length > 0 && menuVerbs.length > 0 && <MenuSeparator />}
-                {menuVerbs.map((one) => (
-                  <MenuItem
-                    key={one.outcome ? `${one.verb}:${one.outcome}` : one.verb}
-                    label={one.label}
-                    disabled={record ? RECORD_REASON : false}
-                    danger={one.danger}
-                    onSelect={() => one.review ? openReviewDialog() : one.answer ? openAnswerDialog() : onAct(one.verb, one.outcome)}
-                  />
-                ))}
+                {/* A wrapped Team refuses every row for one reason, said once above them. */}
+                <MenuGroup refusal={record && RECORD_REASON}>
+                  {onAssign ? <MenuItem label="Give this to…" onSelect={onAssign} /> : null}
+                  {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
+                  {checkItems.map((one) => (
+                    <MenuItem
+                      key={`check:${one.key}`}
+                      label={one.label}
+                      disabled={one.why ?? false}
+                      onSelect={() => onRunCheck(one.key)}
+                    />
+                  ))}
+                  {checkItems.length > 0 && menuVerbs.length > 0 && <MenuSeparator />}
+                  {menuVerbs.map((one) => (
+                    <MenuItem
+                      key={one.outcome ? `${one.verb}:${one.outcome}` : one.verb}
+                      label={one.label}
+                      danger={one.danger}
+                      onSelect={() => one.review ? openReviewDialog() : one.answer ? openAnswerDialog() : onAct(one.verb, one.outcome)}
+                    />
+                  ))}
+                </MenuGroup>
               </Menu>
             )}
           </Popover>

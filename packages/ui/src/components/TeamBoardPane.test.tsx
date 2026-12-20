@@ -1680,7 +1680,17 @@ it('a wrapped Team disables adding, assigning, answering, reopening and abandoni
  expect(add.disabled).toBe(true);expect(add.title).toBe('This Team is wrapped')
  const items=await menuItems(1)
  expect(items.length).toBeGreaterThan(0)
- for (const item of items) {expect(item.getAttribute('aria-disabled')).toBe('true');expect(item.textContent).toContain('This Team is wrapped')}
+ // One note says why, above the rows; each row is off with no line of its own,
+ // and keeps the reason as its hover and its accessible description.
+ const notes=[...document.querySelectorAll<HTMLElement>('[data-menu-note]')].filter(note=>note.textContent==='This Team is wrapped')
+ expect(notes).toHaveLength(1)
+ for (const item of items) {
+  expect(item.getAttribute('aria-disabled')).toBe('true')
+  expect(item.textContent).not.toContain('This Team is wrapped')
+  expect(item.querySelector('[data-menu-hint]')).toBeNull()
+  expect(item.title).toBe('This Team is wrapped')
+  expect(item.getAttribute('aria-describedby')).toBe(notes[0]!.id)
+ }
 })
 
 /**

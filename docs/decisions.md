@@ -9687,3 +9687,34 @@ Rule: a composer menu row has no second line unless it is a refusal; a
 choice's meaning is its `title`, and a level that widens the agent the most
 is marked with a chip, not a sentence. A row greyed only while another of
 its menu's actions runs is `busy`, never a refusal.
+
+## A refusal every row of a group shares is the group's — 2026-12-20
+
+The Permissions pass found no other menu with lines in its resting state, but
+found menus that grew one line per row once refused, all for the same reason:
+a wrapped Team's row and place menu (Rename, Run again…, Stop run…), every
+action on a wrapped Team's board card, six of a stopped Seat's seven actions,
+and a composer option the agent will not change right now, which said why in a
+note and again under each of its choices. Rule 9 already said a sentence
+identical on every row belongs to the group as one `MenuNote`; what was missing
+was a way to say "these rows are refused for the reason the group states"
+without losing the reason for anyone who does not see the note.
+
+So the design system has `MenuGroup` with a `refusal`. It draws that reason as
+one note above its rows and turns its `MenuItem`, `MenuToggle` and `Submenu`
+rows off with no line; each row keeps the reason as its hover, and names the
+note as its accessible description, so a keyboard user still lands on the dim
+row and hears why. Without a refusal the group draws nothing, so a screen wraps
+the rows a state can refuse and leaves them wrapped. A row's own reason waits
+while the group refuses, and a nested group adds nothing, so the outer reason
+is the one said.
+
+Rejected: a refusal on `Menu` itself. Most of these menus have a row the reason
+does not touch — a wrapped Team's pull request, a stopped Seat's conversation,
+which the note itself points to — and a flyout is a level of its own. Also
+rejected: dropping the reason and leaving only `title`, as `busy` does. A busy
+row's neighbour says what is happening; a refused group has no such row, and a
+reason that only a pointer can find is not one a person is given.
+
+Rule: rows refused for one shared reason are a `MenuGroup` with that `refusal`;
+a reason only one row has stays on that row.

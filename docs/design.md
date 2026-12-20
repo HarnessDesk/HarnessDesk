@@ -783,6 +783,23 @@ added. Such a row is `busy`: out of reach, no line, its title still on hover.
 The row that is running already says what is happening ("Adding…",
 "Refreshing models…"), and a refusal the row has of its own still shows.
 
+**A refusal the whole group shares is said once.** A refusal is earned — it is
+the fact that varies — until every row in the group carries the same one. A
+wrapped Team's menus printed *"This Team is wrapped"* under Rename, Run again…
+and Stop run…, and under every action on a board card; a stopped Seat's menu
+printed *"This Seat is stopped. Open its conversation to read the kept
+history."* under six of its seven rows; a model the agent will not change while
+it works said so in a note and again under every model. Those rows go in a
+`MenuGroup` with that `refusal`: the group opens on the reason as one
+`MenuNote`, and its rows are dim with no line. The reason is still each row's —
+its hover, and, through the note, its accessible description — so the arrows
+still stop on a refused row and a screen reader still says why. A row the reason
+does not touch stays outside the group (a wrapped Team's **Open pull request**
+leads its menu; a stopped Seat's **Open conversation** sits above the note), and
+a reason only one row has stays on that row. The room composer says a member
+refusal once too when every member shares it, in words written for all of them
+("No member has a mode setting.").
+
 ### An earned line has to arrive whole
 
 A line that passes the test still fails if it cannot be read. Two of them were
