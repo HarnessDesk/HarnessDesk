@@ -62,6 +62,14 @@ import {
   currentDocumentEvents,
   type BrowserAccessRequest,
   type BrowserIdentity,
+  answerConsentRequest,
+  cleanConsentRequest,
+  consentLedger,
+  decideConsent,
+  toolConsentQuestion,
+  toolIsGated,
+  upstreamFrom,
+  type UpstreamConsent,
 } from '@harnessdesk/cordis-host'
 import {
   choosePluginRuntime,
@@ -111,6 +119,8 @@ import {
   type SessionId,
   type ToolResult,
   type UiDecoration,
+  readPluginActions,
+  type PluginAction,
 } from '@harnessdesk/protocol'
 
 /**
@@ -158,6 +168,8 @@ export interface BoundPlugin {
   readonly directory: string
   readonly identity: PluginIdentity
   readonly permissions: PluginPermissions
+  /** The steps that wait for a person, as the host read them from the agreed manifest. */
+  readonly actions?: readonly PluginAction[]
 }
 
 export interface PluginHostOptions {
@@ -294,7 +306,12 @@ export class PluginHostProcess {
    */
   readonly #capabilities: PluginCapabilityHost | null
   /** Invocations in flight into this process, by the lease each was handed. */
-  readonly #capabilityLeases = new Map<string, { readonly lease: CapabilityLease; readonly hold: () => () => void }>()
+  readonly #capabilityLeases = new Map<string, {
+    readonly lease: CapabilityLease
+    readonly hold: () => () => void
+    /** Set for an agent's tool call: the conversation `ctx.consent` asks in, and when the call ends. */
+    readonly call?: { readonly scope: ScopeQuery; readonly signal: () => AbortSignal }
+  }>()
 
   /** True while the running process is held to the permission model. */
   get #confined(): boolean {
@@ -1092,6 +1109,11 @@ export class PluginHostProcess {
         }
       }
 
+      if (request.method === 'consent/request' || request.method === 'consent/use') {
+        reply({ response: request.request, result: await this.#serveConsent(request.method, request.params) })
+        return
+      }
+
       if (request.method === 'agents/ask') {
         const plane = this.#options.agentsEngine
         if (!plane) {
@@ -1625,6 +1647,39 @@ export class PluginHostProcess {
   }
 
   /**
+   * `ctx.consent` for the plugin this process runs. Asked only during one of
+   * its tool calls, which the lease names: the host asks in that call's
+   * conversation, holds the call's deadline while the person decides, and
+   * keeps the token it issues, so `consent/use` is answered here too. A
+   * request without a live tool call behind it is a no.
+   */
+  async #serveConsent(method: 'consent/request' | 'consent/use', raw: unknown): Promise<unknown> {
+    const plugin = this.#options.plugin
+    const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const owner = plugin ? String(installedInstanceId(plugin.id)) : ''
+    if (method === 'consent/use') {
+      return Boolean(plugin && leased?.call && consentLedger.redeem(params['token'], owner) !== null)
+    }
+    if (!plugin || !leased?.call) {
+      return { answer: 'no', mode: 'ask', reason: 'Refused: `ctx.consent` asks only during one of this plugin’s own tool calls, for that call’s conversation.' }
+    }
+    const release = leased.hold()
+    try {
+      return await answerConsentRequest(
+        cleanConsentRequest(params),
+        owner,
+        { plugin: plugin.id, pluginName: plugin.identity.name, actions: plugin.actions ?? [] },
+        leased.call.scope,
+        consentLedger,
+        leased.call.signal(),
+      )
+    } finally {
+      release()
+    }
+  }
+
+  /**
    * The checkout an invocation's capability calls run in: the one the host
    * admitted for a tool call or a context read, as the kernel runs those in
    * the host; the open workspace for a command or a hook, as there.
@@ -1762,7 +1817,13 @@ export class PluginHostProcess {
       params = { ...plain, iosInvocations, computerInvocations } as PluginHostMethods[M]['params']
       if (this.#capabilities) {
         capabilityLease = randomUUID()
-        this.#capabilityLeases.set(capabilityLease, { lease: this.#leaseFor(method, params), hold: () => lifetime.hold() })
+        this.#capabilityLeases.set(capabilityLease, {
+          lease: this.#leaseFor(method, params),
+          hold: () => lifetime.hold(),
+          ...(method === 'tool/invoke'
+            ? { call: { scope: (params as PluginHostMethods['tool/invoke']['params']).scope, signal: () => lifetime.controller.signal } }
+            : {}),
+        })
         params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
       }
     }
@@ -2164,7 +2225,7 @@ export class SupervisedExtensionHost {
       // a manifest that names anything else.
       const id = basename(entry.directory)
       if (this.#members.has(id)) continue
-      const member: Member = { id, directory: entry.directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0 }
+      const member: Member = { id, directory: entry.directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, actions: [] }
       this.#members.set(id, member)
       started.push(this.#start(member))
     }
@@ -2220,6 +2281,7 @@ export class SupervisedExtensionHost {
         member.permissions = (await this.#consent.matches(member.id, bytes).catch(() => false))
           ? mergePermissions(pkg.manifest.permissions)
           : null
+        member.actions = member.permissions ? this.#readActions(pkg.manifest) : []
         return
       }
       // Checked against the bytes the permissions below were parsed from.
@@ -2228,6 +2290,7 @@ export class SupervisedExtensionHost {
         throw new Error(MANIFEST_CHANGED)
       }
       member.permissions = mergePermissions(pkg.manifest.permissions)
+      member.actions = this.#readActions(pkg.manifest)
       if (!current()) return
       proc = new PluginHostProcess({
         plugin: {
@@ -2235,6 +2298,7 @@ export class SupervisedExtensionHost {
           directory: member.directory,
           identity: member.identity,
           permissions: mergePermissions(pkg.manifest.permissions),
+          actions: member.actions,
         },
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
@@ -2340,6 +2404,8 @@ export class SupervisedExtensionHost {
         : { type: 'active' },
       enabled: member.enabled,
       ...(member.config ? { config: member.config } : {}),
+      // The host's reading of the agreed manifest, never the process's report.
+      actions: member.actions,
     }
   }
 
@@ -2363,6 +2429,7 @@ export class SupervisedExtensionHost {
       enabled: member.enabled,
       ...(member.configSchema ? { configSchema: member.configSchema } : {}),
       ...(member.config ? { config: member.config } : {}),
+      ...(member.actions.length ? { actions: member.actions } : {}),
     }
   }
 
@@ -2454,6 +2521,27 @@ export class SupervisedExtensionHost {
     if (this.#ownsInProcess(id)) return this.#kernel.invokeTool(id, args, scope)
     const proc = this.#processFor(id)
     if (!proc) return { ok: false, error: `No tool is registered with id ${String(id)}` }
+    // A step that waits for a person is decided here, by the host, before the
+    // plugin's process hears of it; the process runs it only with this say.
+    const tool = proc.contributions.find((entry): entry is Extract<CapabilityContribution, { kind: 'tool' }> =>
+      entry.kind === 'tool' && String(entry.id) === String(id))
+    let consent: UpstreamConsent | undefined
+    if (tool && toolIsGated(tool)) {
+      const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
+      const question = toolConsentQuestion({
+        plugin: member?.id ?? String(tool.owner),
+        pluginName: member?.identity?.name ?? member?.id ?? String(tool.owner),
+        actions: member?.actions ?? [],
+        tool,
+        args,
+        scope,
+        now: Date.now(),
+      })
+      const answer = await decideConsent(question)
+      const decided = upstreamFrom(question, answer)
+      if (!decided) return { ok: false, error: answer.reason ?? 'Refused.' }
+      consent = decided
+    }
     scope = await this.#shellScope(scope)
     try {
       const profile = this.#browserResolver(scope)
@@ -2462,6 +2550,7 @@ export class SupervisedExtensionHost {
         args,
         scope,
         ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
+        ...(consent ? { consent } : {}),
       })
     } catch (error) {
       // The failure is the answer: the turn goes on, told plainly why.
@@ -2734,7 +2823,7 @@ export class SupervisedExtensionHost {
       throw error
     }
     const directory = join(this.#root, id)
-    const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0 }
+    const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, actions: [] }
     this.#members.set(id, member)
     if (member !== existing && existing) await this.#stop(existing)
     member.directory = directory
@@ -2824,6 +2913,14 @@ export class SupervisedExtensionHost {
   }
 
   /** The proc that answers a namespaced id, by the prefix it carries. */
+  /** A manifest's actions, read by the one rule; a list the host cannot read in full gives none. */
+  #readActions(manifest: { readonly id: string; readonly actions?: unknown; readonly actionsProblem?: string }): readonly PluginAction[] {
+    const read = readPluginActions(manifest.actions)
+    const problem = manifest.actionsProblem ?? read.problem
+    if (problem) this.#logger.warn?.('a plugin declares actions the host cannot read, so it has none', { plugin: manifest.id, problem })
+    return read.actions
+  }
+
   #processFor(id: ContributionId): PluginHostProcess | null {
     for (const member of this.#members.values()) {
       if (member.enabled && member.proc?.owns(id)) return member.proc
@@ -2869,6 +2966,8 @@ interface Member {
   uninstalling: boolean
   /** Moves on with every start and stop; a start that finds it moved was overtaken. */
   generation: number
+  /** The steps that wait for a person, from the agreed manifest; empty until one has matched. */
+  actions: readonly PluginAction[]
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> & object =>

@@ -3674,6 +3674,17 @@ export interface HostMethods {
   'lead/rules/propose': { params: import('./lead-autonomy.js').LeadRulesPropose; result: import('./lead-autonomy.js').LeadSettingsProposeResult }
   /** The person's Apply or No on a proposal card, from the window or a phone. Never on the Lead's door. */
   'lead/settings/decide': { params: import('./lead-autonomy.js').LeadSettingsDecide; result: import('./lead-autonomy.js').LeadAutonomyView }
+
+  // A project's say over the steps its plugins declare (`plugin-actions.ts`). Read and set by the person; the Lead
+  // proposes a mode and never sets one.
+  /** The table for one project: every action an installed plugin declares, and the mode in force for it there. */
+  'consent/policy/read': { params: import('./plugin-actions.js').ConsentPolicyRead; result: import('./plugin-actions.js').ConsentPolicyView }
+  /** The person's mode for one row, or null to go back to the plugin's default. Act only where a lasting yes is allowed. */
+  'consent/policy/set': { params: import('./plugin-actions.js').ConsentPolicySet; result: import('./plugin-actions.js').ConsentPolicyView }
+  /** The Lead proposes a mode for one row. The row shows it; nothing changes until the person applies it. */
+  'consent/policy/propose': { params: import('./plugin-actions.js').ConsentPolicyPropose; result: import('./plugin-actions.js').ConsentProposeResult }
+  /** The person's No to a proposed mode. */
+  'consent/policy/decline': { params: import('./plugin-actions.js').ConsentPolicyDecline; result: import('./plugin-actions.js').ConsentPolicyView }
 }
 
 /** One browser HarnessDesk found, and can start with remote debugging. */

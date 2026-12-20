@@ -39,6 +39,9 @@ import { LeadChats, LeadChatBusyError } from './lead/chats.js'
 import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
+import { ConsentGate } from './consent/gate.js'
+import { ConsentPolicy, consentProject } from './consent/policy.js'
+import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
 import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead/presence.js'
 import { createLeadDigestObserver } from './lead/digest-observer.js'
@@ -1089,6 +1092,9 @@ export class Host {
   #leadPresence: LeadPresenceStore | null = null
   #leadPacing: ReturnType<typeof pacingPort> | null = null
   #leadAutonomy: LeadAutonomyStore | null = null
+  /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
+  #consentPolicy!: ConsentPolicy
+  #consentGate!: ConsentGate
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
   #leadRepeats: LeadRepeats | null = null
   #leadPlannerFiles: LeadPlanner | null = null
@@ -1445,6 +1451,18 @@ export class Host {
     this.#logger = options.logger.child('host')
     this.#state = options.state ?? new StateStore()
     this.#walkthroughs = new Walkthroughs(join(this.#state.directory, 'walkthroughs'))
+    {
+      const directory = join(this.#state.directory, 'consent')
+      const policy = new ConsentPolicyStore(directory)
+      this.#consentPolicy = new ConsentPolicy(policy, () => this.#extensions?.plugins() ?? [])
+      this.#consentGate = new ConsentGate({
+        policy,
+        record: new ConsentRecordLog(directory),
+        projectOf: async scope => scope.workspaceRoot ? consentProject(scope.workspaceRoot) : null,
+        ask: (caller, question, waitMs, signal) => this.#askHeld(caller.runtime, caller.sessionId, question, waitMs, signal),
+        logger: this.#logger,
+      })
+    }
     this.#mentionBudget = new MentionObserverBudget({ file: join(this.#state.directory, 'lead', 'mention-observer-budget.json') })
     try { this.#consultAuthority = new ConsultAuthorityStore(join(this.#state.directory, 'consult-authority'), { afterCommit: options.consultAuthorityAfterCommit }) }
     catch (error) { this.#consultAuthorityFailed = true; this.#logger.warn('consult authority unavailable', { error: String(error) }) }
@@ -8003,6 +8021,8 @@ export class Host {
       leadAutonomy: { view: () => this.leadAutonomy.view(), set: set => this.leadAutonomy.set(set), rules: () => this.leadAutonomy.rules(),
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
+      consent: { view: project => this.#consentPolicy.view(project), set: input => this.#consentPolicy.set(input),
+        propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
         brief: () => this.leadPresence.brief(), updateBrief: update => this.leadPresence.updateBrief(update) },
       // A read of the board is current: a stop that landed a moment ago is on it, named, before the debounced refresh
@@ -10568,6 +10588,8 @@ export class Host {
       reason: question.reason,
       ...(question.facts ? { facts: question.facts } : {}),
       ...(question.gateway ? { gateway: true } : {}),
+      ...(question.asks ? { asks: question.asks } : {}),
+      ...(question.step ? { step: question.step } : {}),
       options: question.options ?? [
         { id: HELD_ALLOW, label: 'Allow it once', intent: 'approve' },
         { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
@@ -10778,6 +10800,11 @@ export class Host {
    * host's own go straight through — and an agent's call that belongs to no
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
+  /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */
+  get consentPort(): import('@harnessdesk/cordis-host').ConsentPort {
+    return this.#consentGate
+  }
+
   readonly browserAccess: BrowserAccess = {
     redactor: identity => {
       const caller = this.#browserCaller(identity)

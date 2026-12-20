@@ -100,7 +100,12 @@ import type {
 //    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
 //    `browser/handoff` to the same say itself, so any of them may wait on
 //    the person.
-export const EXTENSION_PROTOCOL_VERSION = 20
+// 21 adds `consent` to `tool/invoke` — the parent's decision on a step that
+//    waits for a person, which the child's kernel needs before it runs the
+//    tool — and `consent/request` — `{ lease, action, details?, deadline? }` —
+//    and `consent/use` — `{ lease, token }` — for `ctx.consent`. The parent
+//    decides and keeps the tokens; the child only carries them.
+export const EXTENSION_PROTOCOL_VERSION = 21
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -154,6 +159,18 @@ export interface BrowserSettingsWire {
   readonly keepProfile?: boolean
   /** Where a kept profile lives — inside the host's state directory. */
   readonly profileDir?: string | undefined
+}
+
+/**
+ * The parent's decision on one call to a tool that waits for a person, as it
+ * crosses to the child: structurally `UpstreamConsent` in `cordis-host`.
+ */
+export interface ConsentWire {
+  readonly answer: 'yes' | 'observe'
+  readonly mode: import('@harnessdesk/protocol').ConsentMode
+  readonly action: string | null
+  readonly sentence: string
+  readonly details: readonly import('@harnessdesk/protocol').ConsentDetail[]
 }
 
 export interface PluginHostMethods {
@@ -226,6 +243,8 @@ export interface PluginHostMethods {
       readonly args: unknown
       readonly scope: ScopeQuery
       readonly browser?: { readonly invocation: string; readonly profile: string }
+      /** The parent's yes or dry run for a tool that waits for a person. Absent, such a tool is refused. */
+      readonly consent?: ConsentWire
     }
     result: ToolResult
   }
@@ -454,6 +473,28 @@ export interface ChildToHostMethods {
     params: { readonly scope: TeamCallScope; readonly agent: string; readonly question: string; readonly context: string | null }
     result: { readonly text: string; readonly agentName: string; readonly truncated: boolean }
   }
+  /**
+   * `ctx.consent.request` — the person's say on a declared step, by the
+   * project's policy. Answered for the tool call the lease names, by the
+   * parent, which keeps the token it issues. May wait on the person until the
+   * step's deadline.
+   */
+  'consent/request': {
+    params: {
+      readonly lease?: string
+      readonly action: string
+      readonly details?: Readonly<Record<string, string | number | boolean>>
+      readonly deadline?: number | string
+    }
+    result: {
+      readonly answer: 'yes' | 'no' | 'observe'
+      readonly mode: import('@harnessdesk/protocol').ConsentMode
+      readonly token?: string
+      readonly reason?: string
+    }
+  }
+  /** `ctx.consent.use` — spends a token the parent issued to this plugin. True once. */
+  'consent/use': { params: { readonly lease?: string; readonly token: string }; result: boolean }
   'team/board': { params: { readonly scope: TeamCallScope }; result: string }
   'team/addIntent': {
     params: {

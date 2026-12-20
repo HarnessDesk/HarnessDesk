@@ -1,0 +1,104 @@
+import { useMemo } from 'react'
+import { runtimeId, sessionKey, type AgentItem, type Approval, type Session, type SessionId, type SessionKey, type Turn } from '@harnessdesk/protocol'
+
+import { Approvals } from '../components/Approvals'
+import { Conversation } from '../components/Conversation'
+import { PaneProvider, StoreProvider } from '../state/context'
+import { useTheme } from '../state/theme'
+import { ConversationFrame } from './ConversationFrame'
+import { previewPrimaryRuntime, previewStore } from './harness'
+import { Frame } from './main'
+import { previewSession } from './sidebar-fixture'
+
+/**
+ * A plugin's step waiting for the person, on the real transcript and the real card.
+ *
+ * `?plugin-step` draws two: an upload to testing, which may be allowed from now on, and a release to everyone, which
+ * cannot be undone and is asked every time. Each card leads with the plugin's sentence, then its facts, whether it can
+ * be undone and when an unanswered card becomes a no.
+ */
+const RUNTIME = runtimeId('codex')
+const CWD = '/workspace/storefront'
+const KEYS = {
+  upload: sessionKey(RUNTIME, 'plugin-step-upload' as SessionId),
+  release: sessionKey(RUNTIME, 'plugin-step-release' as SessionId),
+} as const
+
+const user = (id: string, text: string): AgentItem => ({ id: id as never, type: 'userMessage', content: [{ type: 'text', text }] })
+const step = (id: string, tool: string, args: Record<string, string>): AgentItem =>
+  ({ id: id as never, type: 'toolCall', tool, source: { kind: 'mcp', server: 'harnessdesk' }, status: 'inProgress', args }) as AgentItem
+const turn = (id: string, items: AgentItem[]): Turn => ({ id: id as never, status: 'inProgress', items })
+
+const DEADLINE = 'No answer by Fri, Dec 20, 9:00 AM is a no.'
+const APPROVALS: { key: SessionKey; approval: Approval }[] = [{
+  key: KEYS.upload,
+  approval: {
+    id: 'plugin-step-upload-ask' as never, sessionId: 'plugin-step-upload' as SessionId, turnId: 'ps-upload' as never, requestedAt: 0, type: 'permission',
+    asks: 'action', summary: 'Upload build 42 of Storefront to testing',
+    facts: [{ label: 'Build', value: '42' }, { label: 'App', value: 'Storefront' }, { label: 'Group', value: 'Internal testers' }],
+    reason: `Shipper waits for your say before this step. It can be undone. ${DEADLINE}`,
+    step: { plugin: 'Shipper', undoable: true, deadlineAt: Date.UTC(2026, 11, 20, 17) },
+    options: [
+      { id: 'allow', label: 'Allow once', intent: 'approve' },
+      { id: 'standing', label: 'From now on', intent: 'approveAlways', description: 'Goes ahead without asking in this project from now on. Change it in Settings › Lead.' },
+      { id: 'refuse', label: 'Refuse', intent: 'deny' },
+    ],
+  },
+}, {
+  key: KEYS.release,
+  approval: {
+    id: 'plugin-step-release-ask' as never, sessionId: 'plugin-step-release' as SessionId, turnId: 'ps-release' as never, requestedAt: 0, type: 'permission',
+    asks: 'action', summary: 'Release build 42 of Storefront to everyone',
+    facts: [{ label: 'Build', value: '42' }, { label: 'App', value: 'Storefront' }],
+    reason: `Shipper waits for your say before this step. It cannot be undone. ${DEADLINE}`,
+    step: { plugin: 'Shipper', undoable: false, deadlineAt: Date.UTC(2026, 11, 20, 17) },
+    options: [
+      { id: 'allow', label: 'Allow once', intent: 'approve' },
+      { id: 'refuse', label: 'Refuse', intent: 'deny' },
+    ],
+  },
+}]
+
+const stepStore = (theme: 'light' | 'dark') => {
+  const base = previewSession as unknown as Session
+  const sessions = new Map(previewStore().getSnapshot().sessions)
+  const conversation = (key: SessionKey, title: string, turns: Turn[]): Session => ({
+    ...base, id: key.split('\u0000')[1] as SessionId, runtime: RUNTIME, title, cwd: CWD, goal: null,
+    status: { type: 'active' }, itemsLoaded: true, turns,
+  })
+  sessions.set(KEYS.upload, conversation(KEYS.upload, 'Send the build to testers', [turn('ps-upload', [
+    user('ps-u-u', 'Send build 42 to the internal testers.'),
+    step('ps-u-s', 'upload', { build: '42', app: 'Storefront' }),
+  ])]))
+  sessions.set(KEYS.release, conversation(KEYS.release, 'Release the build', [turn('ps-release', [
+    user('ps-r-u', 'Testing looks good. Release build 42.'),
+    step('ps-r-s', 'release', { build: '42', app: 'Storefront' }),
+  ])]))
+  return previewStore({ sessions: sessions as never, runtimes: [previewPrimaryRuntime()], approvals: APPROVALS as never, theme })
+}
+
+const Pane = ({ id, sessionKey: key }: { id: string; sessionKey: SessionKey }) => (
+  <PaneProvider scope={{ paneId: id as never, view: { kind: 'conversation', session: key }, sessionKey: key }}>
+    <ConversationFrame>
+      <Conversation onChooseProject={() => {}} onSignIn={() => {}} onOpenUsage={() => {}} onOpenRuntimes={() => {}} />
+      <Approvals />
+    </ConversationFrame>
+  </PaneProvider>
+)
+
+const PluginStepPanes = () => {
+  useTheme()
+  return <main className="grid gap-4 p-4">
+    <Frame id="plugin-step-upload" title="A plugin step that may be allowed from now on">
+      <div className="relative flex h-[560px] min-h-0 flex-col"><Pane id="plugin-step-upload-pane" sessionKey={KEYS.upload} /></div>
+    </Frame>
+    <Frame id="plugin-step-release" title="A plugin step that is asked every time">
+      <div className="relative flex h-[560px] min-h-0 flex-col"><Pane id="plugin-step-release-pane" sessionKey={KEYS.release} /></div>
+    </Frame>
+  </main>
+}
+
+export const PluginStepFrames = () => {
+  const store = useMemo(() => stepStore(new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'), [])
+  return <StoreProvider store={store}><PluginStepPanes /></StoreProvider>
+}

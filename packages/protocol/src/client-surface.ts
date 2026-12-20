@@ -31,6 +31,10 @@ export const PRIVATE_CLIENT_METHODS = {
   // A proposal to change its own settings: a card the person applies or declines. It changes nothing by itself.
   'lead/autonomy/propose': 'read',
   'lead/rules/propose': 'read',
+  // A project's table of plugin steps, and a proposal for one row: it waits beside the row for the person; the
+  // person's `consent/policy/set` is the only thing that changes a mode, and it is not on this door.
+  'consent/policy/read': 'read',
+  'consent/policy/propose': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 export const CLI_ONLY_METHODS = {

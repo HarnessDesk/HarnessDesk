@@ -28,7 +28,24 @@ import {
   type ScopeQuery,
   type WorkspaceAdmission,
   type ToolResult,
+  readPluginActions,
+  type PluginAction,
+  type PluginActionDeclaration,
 } from '@harnessdesk/protocol'
+import {
+  consentLedger,
+  consentResultNote,
+  ConsentService,
+  decideConsent,
+  takeUpstreamConsent,
+  toolConsentQuestion,
+  toolIsGated,
+  withConsentCall,
+  withConsentNote,
+  withConsentToken,
+  type ConsentGrant,
+  type ConsentOwner,
+} from './consent.js'
 
 import { FsService, HttpService, ShellService, WorkspaceService } from './capabilities.js'
 import { browserAccess, BrowserService, setBrowserSettings, type BrowserSettings } from './browser.js'
@@ -99,6 +116,14 @@ export interface PluginManifest {
   /** Anything not declared is denied. */
   readonly permissions?: Partial<PluginPermissions>
   readonly configSchema?: JsonSchema
+  /**
+   * The steps the plugin can take that wait for a person's say
+   * (`plugin-actions.ts`). Read with `readPluginActions` wherever the host
+   * needs them; a list it cannot read in full gives the plugin none.
+   */
+  readonly actions?: readonly PluginActionDeclaration[]
+  /** Why `actions` was dropped when the manifest was read, for the log. */
+  readonly actionsProblem?: string
 }
 
 /** A Cordis plugin plus the manifest that governs what it may do. */
@@ -137,6 +162,8 @@ interface Loaded {
   enabled: boolean
   injects: string[]
   provides: string[]
+  /** The manifest's actions as the host read them; empty when it declares none, or none the host could read. */
+  readonly actions: readonly PluginAction[]
 }
 
 export const mergePermissions = (
@@ -281,6 +308,11 @@ export class ExtensionKernel implements CapabilityRegistry {
         super(ctx, runtime)
       }
     })
+    // `ctx.consent`: the person's say over a declared step, through the host's port.
+    const consentOwner = (owner: string): ConsentOwner | undefined => this.#consentOwner(owner)
+    this.#install(class extends ConsentService {
+      constructor(ctx: Context) { super(ctx, runtime, consentOwner) }
+    })
   }
 
   /** The Cordis root. Exposed for tests and for hosting sub-kernels. */
@@ -337,12 +369,21 @@ export class ExtensionKernel implements CapabilityRegistry {
       enabled: true,
       injects: normaliseInject(definition.plugin),
       provides: normaliseProvide(definition.plugin),
+      actions: this.#readActions(manifest),
     }
     this.#plugins.set(manifest.id, entry)
 
     await this.#start(entry)
     this.#store.emit({ type: 'plugin/added', plugin: this.#describe(entry) })
     return instanceId
+  }
+
+  /** A built-in's actions are read by the same rule as an installed plugin's: one it cannot read in full gives none. */
+  #readActions(manifest: PluginManifest): readonly PluginAction[] {
+    const read = readPluginActions(manifest.actions)
+    const problem = manifest.actionsProblem ?? read.problem
+    if (problem) this.#logger.warn?.('a plugin declares actions the host cannot read, so it has none', { plugin: manifest.id, problem })
+    return read.actions
   }
 
   async #start(entry: Loaded): Promise<void> {
@@ -503,6 +544,15 @@ export class ExtensionKernel implements CapabilityRegistry {
       return { ok: false, error: 'That tool is not available in this scope.' }
     }
     const owner = String(entry.contribution.owner)
+    // A step that waits for a person is decided before the plugin sees it:
+    // with the say its parent sent, in a plugin's own process, or by the
+    // host's port here. No yes, no call (`consent.ts`).
+    let consent: { readonly token: string; readonly grant: ConsentGrant } | undefined
+    if (entry.contribution.kind === 'tool' && toolIsGated(entry.contribution)) {
+      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, scope)
+      if ('error' in decided) return { ok: false, error: decided.error }
+      consent = decided
+    }
     let redact: ((text: string) => string) | undefined
     this.#invocations.set(owner, (this.#invocations.get(owner) ?? 0) + 1)
     try {
@@ -521,11 +571,13 @@ export class ExtensionKernel implements CapabilityRegistry {
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read
       // another Team's files.
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
-        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () => entry.executor!(args, scope))))), admission.enterCheckout)
+        inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () =>
+          withConsentCall(owner, scope, () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), admission.enterCheckout)
       // Mask the final serialization, including nested steps, protocol JSON and
       // thrown errors, before either the logger or an adapter receives text.
       if (identity && owner.startsWith('browser#')) redact = browserAccess()?.redactor?.(identity)
-      const result = identity ? await runBrowserInvocation(identity, execute) : await execute()
+      const ran = identity ? await runBrowserInvocation(identity, execute) : await execute()
+      const result = consent ? withConsentNote(ran, consentResultNote(consent.grant)) : ran
       if (!redact) return result
       if (!result.ok) return { ok: false, error: redact(result.error) }
       return { ok: true, content: result.content.map(part => part.type === 'text' ? { ...part, text: redact!(part.text) } : part) }
@@ -777,6 +829,41 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   // ------------------------------------------------------------------ private
 
+  /** The plugin an instance id names, as `ctx.consent` and the gate need it: its id, its name and its actions. */
+  #consentOwner(owner: string): ConsentOwner | undefined {
+    const entry = [...this.#plugins.values()].find((loaded) => String(loaded.instanceId) === owner)
+    return entry ? { plugin: entry.identity.id, pluginName: entry.identity.name, actions: entry.actions } : undefined
+  }
+
+  /**
+   * One gated call's decision and the token for it. In a plugin's own
+   * process the parent decided and sent its say with the frame; here, where
+   * there is no parent, the host's port decides. Either way the token is this
+   * process's own, issued for this contribution and spent by its executor.
+   */
+  async #decideToolConsent(
+    owner: string,
+    tool: Extract<CapabilityContribution, { kind: 'tool' }>,
+    id: ContributionId,
+    args: unknown,
+    scope: ScopeQuery,
+  ): Promise<{ readonly token: string; readonly grant: ConsentGrant } | { readonly error: string }> {
+    const upstream = takeUpstreamConsent()
+    let decided: Omit<ConsentGrant, 'owner' | 'target'>
+    if (upstream) {
+      decided = upstream
+    } else {
+      const known = this.#consentOwner(owner)
+      if (!known) return { error: 'Refused: the plugin that owns this step is not loaded.' }
+      const question = toolConsentQuestion({ ...known, tool, args, scope, now: Date.now() })
+      const answer = await decideConsent(question)
+      if (answer.answer === 'no') return { error: answer.reason ?? 'Refused.' }
+      decided = { answer: answer.answer, mode: answer.mode, action: question.action?.id ?? null, sentence: question.sentence, details: question.details }
+    }
+    const grant: ConsentGrant = { ...decided, owner, target: String(id) }
+    return { token: consentLedger.issue(grant), grant }
+  }
+
   #describe(entry: Loaded): PluginInstance {
     return {
       instanceId: entry.instanceId,
@@ -790,6 +877,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       enabled: entry.enabled,
       ...(entry.configSchema ? { configSchema: entry.configSchema } : {}),
       config: entry.config,
+      ...(entry.actions.length ? { actions: entry.actions } : {}),
     }
   }
 

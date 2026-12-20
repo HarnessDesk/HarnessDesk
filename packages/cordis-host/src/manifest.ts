@@ -1,4 +1,5 @@
-import type { JsonSchema, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
+import type { JsonSchema, PluginActionDeclaration, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
+import { readPluginActions } from '@harnessdesk/protocol'
 
 import type { PluginManifest } from './kernel.js'
 import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
@@ -86,6 +87,34 @@ const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
  */
 export const isPluginId = (value: string): boolean => ID_PATTERN.test(value)
 
+/**
+ * The steps a plugin says wait for a person (`plugin-actions.ts`). Read in
+ * full or not at all: a list with one thing wrong in it gives the plugin no
+ * actions, and the reason is kept for the log, so its tools that name one are
+ * asked about as unknown steps, every time — never under a looser default.
+ * The plugin still loads; what it may do is unchanged.
+ */
+const readActions = (value: unknown): Pick<PluginManifest, 'actions' | 'actionsProblem'> => {
+  if (value === undefined) return {}
+  const read = readPluginActions(value)
+  if (read.problem) return { actions: [], actionsProblem: read.problem }
+  return {
+    actions: read.actions.map((action, index) => {
+      const declared = (value as readonly Record<string, unknown>[])[index]!
+      return {
+        id: action.id,
+        sentence: action.sentence,
+        undoable: action.undoable,
+        audience: action.audience,
+        // The declaration as written, so the effective default and lasting yes
+        // are worked out by the one rule wherever they are read.
+        ...(declared['default'] !== undefined ? { default: declared['default'] as PluginActionDeclaration['default'] } : {}),
+        ...(declared['fromNowOn'] !== undefined ? { fromNowOn: declared['fromNowOn'] === true } : {}),
+      }
+    }),
+  }
+}
+
 export const parseManifest = (
   raw: unknown,
   context: { path: string; directory: string; source: PluginSource },
@@ -142,6 +171,7 @@ export const parseManifest = (
     ...(isRecord(raw['configSchema'])
       ? { configSchema: raw['configSchema'] as JsonSchema }
       : {}),
+    ...readActions(raw['actions']),
   }
 
   return { manifest, entry, directory: context.directory }

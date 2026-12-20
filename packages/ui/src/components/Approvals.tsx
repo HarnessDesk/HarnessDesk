@@ -194,7 +194,9 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
   const line = approval.asks === 'command' ? approval.command : undefined
   return <>
     {/* A browser site question's summary is its title already (`docs/browser-control.md`). */}
-    {!hideSummary && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
+    {/* A plugin's step leads with its sentence, filled from the plugin's own words, above the facts it names. */}
+    {approval.asks === 'action' && <ApprovalReason className={styles.reason}>{sanitizeText(approval.summary)}</ApprovalReason>}
+    {!hideSummary && approval.asks !== 'action' && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
       <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {line !== undefined && <PermissionCommand line={line} />}
     {line !== undefined && approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
@@ -360,6 +362,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     ? `Allow access to ${sanitizeText(networkDestination(approval.networkAccess))}?`
     : approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
+    // A plugin's step: the sentence is the card's first line, so the title only asks.
+    : approval?.type === 'permission' && approval.asks === 'action' ? 'Approve this step?'
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answerDraft, pendingAnswer] = useAnswerDraft(request)

@@ -3,6 +3,7 @@ import { computerMethods } from './computer.js'
 import { simulatorMethods } from './simulator.js'
 import { harnessDeskAccountMethods } from './account.js'
 import { carryOnMethods } from './carry-on.js'
+import { consentMethods } from './consent.js'
 import { leadMethods } from './lead.js'
 import { phoneMethods } from './phone.js'
 import { phoneWorkspaceMethods } from './phone-workspace.js'
@@ -70,6 +71,7 @@ export const hostMethods: HostMethodTable = {
   ...simulatorMethods,
   ...clientMethods,
   ...leadMethods,
+  ...consentMethods,
   ...phoneMethods,
   ...phoneWorkspaceMethods,
   ...screenMethods,
@@ -118,6 +120,7 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   simulatorMethods,
   clientMethods,
   leadMethods,
+  consentMethods,
   phoneMethods,
   phoneWorkspaceMethods,
   screenMethods,

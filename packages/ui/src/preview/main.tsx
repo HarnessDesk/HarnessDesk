@@ -164,6 +164,7 @@ import { IdleStopFrames } from './frames-idle-stop'
 import { QuietRunFrames } from './frames-quiet-runs'
 import { TypedAnswerFrames } from './frames-typed-answers'
 import { NetworkAccessFrames } from './frames-network-access'
+import { PluginStepFrames } from './frames-plugin-step'
 import { EndCardFrames } from './frames-end-card'
 import { MachinesFrames } from './frames-machines'
 import { EmptyBrowserFrames } from './frames-empty-browser'
@@ -1583,6 +1584,8 @@ createRoot(container).render(
           ? <TypedAnswerFrames />
           : new URLSearchParams(window.location.search).has('network-access')
           ? <NetworkAccessFrames />
+          : new URLSearchParams(window.location.search).has('plugin-step')
+          ? <PluginStepFrames />
           : new URLSearchParams(window.location.search).has('empty-browser')
           ? <EmptyBrowserFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')

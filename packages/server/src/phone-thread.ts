@@ -505,8 +505,11 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   } else {
     // A permission request that is one shell line (`asks: 'command'`) is titled as the desk's dialog asks it,
     // "Run this command?"; only a request that widens what the agent may do is a change of what it may do.
-    title = approval.asks === 'command' ? 'Run a command' : 'Change what the agent may do'
-    command = scrub(approval.summary, 300)
+    title = approval.asks === 'command' ? 'Run a command' : approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
+    // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
+    command = approval.asks === 'action' && approval.facts?.length
+      ? scrubText([scrub(approval.summary, 200), ...approval.facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
+      : scrub(approval.summary, 300)
     highRisk = true
   }
 

@@ -104,6 +104,11 @@ export interface ToolContribution extends ContributionBase {
   readonly inputSchema: JsonSchema
   /** Ask the user before every call, regardless of the plugin's granted permissions. */
   readonly requiresApproval?: boolean
+  /**
+   * The declared action this tool performs (`PluginAction.id`). The host decides every call by the project's mode
+   * for that action before the plugin sees it; a name the plugin did not declare is asked about every time.
+   */
+  readonly action?: string
 }
 
 /** Points in the agent's loop a plugin can observe or veto. */
@@ -538,6 +543,8 @@ export interface PluginInstance {
   /** Schema for the plugin's own configuration, rendered as a settings form. */
   readonly configSchema?: JsonSchema
   readonly config?: Readonly<Record<string, unknown>>
+  /** The actions its manifest declares, as the host read them (`plugin-actions.ts`). */
+  readonly actions?: readonly import('./plugin-actions.js').PluginAction[]
 }
 
 // -------------------------------------------------------------------- events

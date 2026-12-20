@@ -96,9 +96,13 @@ export interface PermissionApproval extends ApprovalBase {
    * command?" — "Grant additional access?" is for a request that widens
    * what the agent may do. `plan` when the agent asks to leave planning
    * with the plan it wrote (ACP's `switch_mode` tool call): the dialog asks
-   * "Approve this plan?".
+   * "Approve this plan?". `action` when a plugin's declared step waits
+   * for the person (`step` says what it is): the dialog asks "Approve this
+   * step?".
    */
-  readonly asks?: 'command' | 'plan'
+  readonly asks?: 'command' | 'plan' | 'action'
+  /** Set with `asks: 'action'`: what the step is, from the host's reading of the plugin's manifest. */
+  readonly step?: ApprovalStep
   /**
    * The shell line itself when `asks` is `command`, as the agent sent it,
    * line breaks and all, which a one-line summary cannot carry. For the
@@ -106,6 +110,16 @@ export interface PermissionApproval extends ApprovalBase {
    */
   readonly command?: string
   readonly options: readonly ApprovalOption[]
+}
+
+/** A plugin's step waiting for the person: whose it is, whether it can be undone, and when the wait ends. */
+export interface ApprovalStep {
+  /** The plugin's display name. */
+  readonly plugin: string
+  /** Null for a step the plugin did not declare, which says nothing either way. */
+  readonly undoable: boolean | null
+  /** When an unanswered question is read as no, in epoch milliseconds. */
+  readonly deadlineAt: number
 }
 
 /** Board tools whose permission titles may be named by ACP clients. */

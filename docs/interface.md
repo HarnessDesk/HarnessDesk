@@ -3816,6 +3816,25 @@ by its chosen name (Dex or Lex), as the phone does. A paired phone receives each
 saved section's newest five versions with their words and the shipped words, so
 it can show earlier wording and a diff; restoring stays at the desk.
 
+Settings › Lead › Plugin steps is there whether or not the Lead is on, and
+only when an installed plugin declares a step that waits for the person
+([extending.md](extending.md#steps-that-wait-for-a-person)). A Project picker,
+shown when the desk has opened more than one, chooses whose table it is; a
+worktree's table is its repository's. Each row is one step, titled with the
+plugin's sentence (its fields shown by name), with the plugin's name as a chip
+and a Cannot be undone chip where that is so, and a mode menu of Off, Observe,
+Ask and Act, the plugin's default marked (default). Act is greyed out for a
+step that may not be allowed from now on. A mode the Lead proposed is the
+row's second line ("Dex proposes Act.") with Apply and No beside the menu; it
+changes nothing until Apply. A note under the table says Act's rule once.
+
+A step set to Ask is a card in its conversation titled **Approve this step?**:
+the plugin's sentence, the facts the call named, whether it can be undone and
+when no answer becomes a no, with Allow once, Refuse and, where the step allows
+it, From now on, whose line under it says it sets the project's row to Act. A
+paired phone titles the same card Approve a step and puts the facts under the
+sentence; it never offers From now on.
+
 Settings › Lead › Memory says the Lead reads Core at the start of each conversation and searches Archive when it needs to. Its header holds Export (the notes as JSON) and Forget all, whose confirmation says it also empties the conversation copy the Lead searches and that the Lead's journal keeps its record. A switch, Keep the Lead's notes without asking, lets facts and lessons skip To review; an Add a note field adds the person's own note. To review lists waiting proposals with Keep, Edit and No; Core shows how much of its 6 KB is used, with a warning tone past 90%; Archive follows; each note offers Edit, Archive or Move to Core, and Forget, whose confirmation says what goes (the note, every saved version, passages that quote it) and what stays (the conversation it came from, the Lead's journal), since it cannot be undone, with a chip when the Lead wrote it or when the current plan cites it. History lists the last eight changes, and Undo on any change that can be undone. A Forget is its own row (You · 1 forgotten); a change whose words it took out keeps its counts under a Forgotten chip and can no longer be undone, so the list never reads only no change. When the desk could not hand the latest change to the Lead, an error banner at the top says the Lead still reads the version before it. In the Lead's thread, the same proposals sit under the reply they came with.
 
 A phone start uses the selected runtime’s saved new-session choices after validating them against the current adapter. Replies use the ordinary turn queue while an agent is busy. If creation succeeds but the first message cannot be confirmed, the response retains the session id and a warning; the phone opens that conversation with the draft instead of starting another session on retry.

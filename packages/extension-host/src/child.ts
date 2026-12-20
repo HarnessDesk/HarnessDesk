@@ -22,6 +22,8 @@ import {
   setAgentsEngine,
   setForgeEngine,
   setCapabilityBroker,
+  setConsentEngine,
+  withUpstreamConsent,
   capabilityWorkMs,
   runBrowserInvocation,
   PermissionDenied,
@@ -43,6 +45,7 @@ import {
   type PluginHostNotification,
 } from '@harnessdesk/extension-protocol'
 import type { PluginPermissions } from '@harnessdesk/protocol'
+import { consentDeadline } from '@harnessdesk/protocol'
 
 /**
  * A plugin host process.
@@ -213,7 +216,8 @@ const askHost = <M extends keyof ChildToHostMethods>(
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined
     // A computer call can wait for the person's approval before it works, so
     // it is held to its own end-to-end bound rather than the generic one.
-    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
+    const consent = method === 'consent/request' ? params as ChildToHostMethods['consent/request']['params'] : undefined
+    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : consent ? consentReplyTimeoutMs(consent.deadline) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)
       reject(new Error(`The host did not answer ${method} in time.`))
@@ -230,6 +234,15 @@ const askHost = <M extends keyof ChildToHostMethods>(
     })
     send({ request: id, method, params })
   })
+
+/**
+ * A consent request waits on the person until the step's deadline, which the
+ * parent holds it to; this end only has to outlast that.
+ */
+const consentReplyTimeoutMs = (deadline: number | string | undefined): number => {
+  const until = (consentDeadline(deadline, Date.now()) ?? Date.now()) - Date.now()
+  return Math.max(0, until) + 60_000
+}
 
 /**
  * How long a plugin's own reach may take before this process stops waiting.
@@ -370,6 +383,24 @@ const remoteAgentsEngine: AgentsEngine = {
 }
 
 setAgentsEngine(remoteAgentsEngine)
+
+/**
+ * `ctx.consent` for the plugin in this process. The person's say, the
+ * project's policy and every token live with the parent, which answers for
+ * the tool call the lease names; this process only carries the question and
+ * the token. With no lease there is no call to answer for, and the parent
+ * says no.
+ */
+setConsentEngine({
+  request: (input) => {
+    const lease = capabilityLease.getStore()
+    return askHost('consent/request', { ...(lease === undefined ? {} : { lease }), ...input })
+  },
+  use: (token) => {
+    const lease = capabilityLease.getStore()
+    return askHost('consent/use', { ...(lease === undefined ? {} : { lease }), token })
+  },
+})
 
 /** `ctx.forge` for plugins in this process: the seat and the record live with the host, so every verb crosses. */
 const suggestionForgeLease = new AsyncLocalStorage<string | undefined>()
@@ -516,7 +547,8 @@ const handlers: Handlers = {
       withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope))))),
   }),
   'tool/invoke': (params) => withCapabilityLease(params.capabilityLease, () =>
-    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null)))),
+    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () =>
+      withUpstreamConsent(params.consent, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null))))),
   'hooks/run': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHooks(params.invocation)))),
   'hooks/runOne': (params) => {

@@ -39,6 +39,17 @@ import type { ShellResult } from './capabilities.js'
 export interface HarnessContext {
   /** See and operate native Mac apps. Requires the `computer` permission. */
   readonly computer: ComputerCapability
+  /**
+   * The person's say before a declared step (manifest `actions`): Off refuses,
+   * Observe answers `observe` for a dry run, Ask puts it to the person, Act
+   * goes ahead — by the project's policy. Answers only during one of the
+   * plugin's own tool calls. A yes carries a single-use token to spend with
+   * `use` right before the part that cannot be taken back.
+   */
+  readonly consent: {
+    request(input: import('./consent.js').ConsentRequest): Promise<import('./consent.js').ConsentResponse>
+    use(token: string): Promise<boolean>
+  }
   /** Tools any agent can call. */
   readonly tools: { register(spec: ToolSpec): () => void }
   /** Observe or veto points in the agent's loop. */
