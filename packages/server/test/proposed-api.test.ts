@@ -69,6 +69,21 @@ test('a build run from source always allows proposed APIs', async (t) => {
   assert.equal(stateOf(), 'active')
 })
 
+test('only the switch writes the choice, and setting it again puts the plugins right', async (t) => {
+  const { host, state, stateOf } = await start(t)
+  await assert.rejects(host.call('app/state/set', { patch: { [ProposedApiSwitch.PREFERENCE]: true } }), /its own control/)
+  assert.equal(stateOf(), 'failed', 'an ordinary preference write turns nothing on')
+
+  await host.call('plugin/proposedApi/set', { allowed: true })
+  assert.equal(stateOf(), 'active')
+  // Saved behind the switch's back, as a hand edit would: the plugin still
+  // runs, and turning the switch off has to stop it all the same.
+  await state.setPreferences({ [ProposedApiSwitch.PREFERENCE]: false })
+  assert.equal(stateOf(), 'active')
+  await host.call('plugin/proposedApi/set', { allowed: false })
+  assert.equal(stateOf(), 'failed')
+})
+
 test('a backup cannot turn proposed APIs on', async (t) => {
   const { host, stateOf } = await start(t)
   const backup = await host.call('backup/export', {})

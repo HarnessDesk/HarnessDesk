@@ -551,6 +551,12 @@ export interface ProposedApiState {
   readonly allowed: boolean
 }
 
+/**
+ * The host preference that keeps the switch. Only `plugin/proposedApi/set`
+ * writes it, because that is what starts and stops the plugins it decides.
+ */
+export const PROPOSED_API_PREFERENCE = 'allowProposedApi'
+
 // -------------------------------------------------------------------- events
 
 /** Kernel state changes, streamed to the UI the same way agent events are. */

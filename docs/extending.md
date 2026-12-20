@@ -1004,8 +1004,9 @@ A plugin asks for one by name in its manifest:
 - A released build runs a plugin that names any proposal only while **Allow
   proposed APIs** is on in Customize › Plugins. Until then the plugin is
   listed as failed with that reason, and can be uninstalled; turning the
-  switch on starts it at once. The choice is kept on this machine and is not
-  part of a backup.
+  switch on starts it at once. The choice is kept on this machine, is set
+  only through its own method (`plugin/proposedApi/set`, never as an ordinary
+  window preference), and is not part of a backup.
 - A build run from source always allows proposed APIs: that is where plugins
   and proposals are written.
 - Built-ins are held to the same rule as installed plugins.

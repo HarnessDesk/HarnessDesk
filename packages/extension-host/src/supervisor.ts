@@ -2242,7 +2242,8 @@ export class SupervisedExtensionHost {
       // and the reason is the plugin's failure.
       const proposedApi = pkg.manifest.proposedApi ?? []
       member.proposedApi = proposedApi
-      if (proposedApi.length && !(this.#options.proposedApiAllowed?.() ?? false)) {
+      member.proposalsAllowed = this.#proposalsAllowed()
+      if (proposedApi.length && !member.proposalsAllowed) {
         throw new Error(proposalsRefusedSentence(member.identity.name, proposedApi))
       }
       if (!current()) return
@@ -2583,18 +2584,26 @@ export class SupervisedExtensionHost {
   }
 
   /**
-   * Asks again whether plugins that name proposed APIs may run, after the
-   * answer to `proposedApiAllowed` changed: built-ins through the kernel, and
-   * each installed plugin that is on by starting it over, which either
-   * starts it or lists it as refused. Plugins that name none are not touched.
+   * Asks again whether plugins that name proposed APIs may run: built-ins
+   * through the kernel, and each installed plugin that is on and last started
+   * under the other answer by starting it over, which either starts it or
+   * lists it as refused. A plugin whose answer is unchanged, or that names
+   * none, is not touched, so asking with nothing changed starts nothing over.
    */
   async reconsiderProposedApis(): Promise<void> {
     await this.#kernel.reconsiderProposedApis()
+    const changed = (member: Member): boolean =>
+      member.enabled && !member.uninstalling && this.#members.get(member.id) === member &&
+      Boolean(member.proposedApi?.length) && member.proposalsAllowed !== this.#proposalsAllowed()
     await Promise.all([...this.#members.values()]
-      .filter((member) => member.enabled && !member.uninstalling && member.proposedApi?.length)
+      .filter(changed)
       .map((member) => this.#serially(member.id, async () => {
-        if (member.enabled && !member.uninstalling && this.#members.get(member.id) === member) await this.#start(member)
+        if (changed(member)) await this.#start(member)
       })))
+  }
+
+  #proposalsAllowed(): boolean {
+    return this.#options.proposedApiAllowed?.() ?? false
   }
 
   async #setEnabled(member: Member, enabled: boolean): Promise<void> {
@@ -2904,6 +2913,8 @@ interface Member {
   generation: number
   /** The proposed APIs its manifest named when it last started. */
   proposedApi?: readonly string[]
+  /** Whether proposed APIs were allowed when it last started. */
+  proposalsAllowed?: boolean
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> & object =>

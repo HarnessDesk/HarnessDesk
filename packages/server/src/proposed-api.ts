@@ -1,4 +1,4 @@
-import type { ProposedApiState } from '@harnessdesk/protocol'
+import { PROPOSED_API_PREFERENCE, type ProposedApiState } from '@harnessdesk/protocol'
 
 /**
  * Allow proposed APIs: whether a plugin that names proposed APIs may run.
@@ -10,7 +10,8 @@ import type { ProposedApiState } from '@harnessdesk/protocol'
  * Built-in plugins are held to the same answer as installed ones.
  */
 export class ProposedApiSwitch {
-  static readonly PREFERENCE = 'allowProposedApi'
+  /** Written only through `set`: `app/state/set` refuses it. */
+  static readonly PREFERENCE = PROPOSED_API_PREFERENCE
 
   constructor(
     private readonly options: {
@@ -18,7 +19,10 @@ export class ProposedApiSwitch {
       readonly packaged?: boolean
       readonly preferences: () => Readonly<Record<string, unknown>>
       readonly save: (patch: Record<string, unknown>) => Promise<void>
-      /** Starts or stops the plugins the answer decides; called when it changes. */
+      /**
+       * Starts or stops the plugins the answer decides. Called on every set:
+       * it touches only a plugin that last started under the other answer.
+       */
       readonly reconsider: () => Promise<void>
     },
   ) {}
@@ -34,10 +38,10 @@ export class ProposedApiSwitch {
   }
 
   async set(allowed: boolean): Promise<ProposedApiState> {
-    const before = this.allowed()
     await this.options.save({ [ProposedApiSwitch.PREFERENCE]: allowed })
-    // A running plugin is started over only when the answer it ran under changed.
-    if (this.allowed() !== before) await this.options.reconsider()
+    // Asked whatever the saved value was before: the plugins hold the answer
+    // they started under, and only one that differs from this one moves.
+    await this.options.reconsider()
     return this.read()
   }
 }

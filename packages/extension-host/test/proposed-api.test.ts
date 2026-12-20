@@ -59,6 +59,11 @@ test('a plugin that names a proposed API is listed as failed until proposed APIs
     /proposedApi names "probe", which this version of HarnessDesk does not offer/,
     'its own process was started, and refused the test-only name itself',
   )
+  const updates: string[] = []
+  const stop = host.subscribe((event) => { if (event.type === 'plugin/updated') updates.push(event.plugin.identity.id) })
+  await host.reconsiderProposedApis()
+  stop()
+  assert.deepEqual(updates, [], 'asked again with the same answer, nothing is started over')
 
   allowed = false
   await host.reconsiderProposedApis()
