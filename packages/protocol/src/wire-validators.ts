@@ -2113,6 +2113,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/proposedApi/read': isObject,
   'plugin/proposedApi/set': shape({ allowed: isBoolean }),
+  // Answered on the client surface too, so nothing beyond the id is taken.
+  'plugin/api': goalShape({}),
+  'plugin/describe': goalShape({ pluginId: atMost(64, isFilled) }),
   'capability/list': shape({
     kind: literalUnion('tool', 'hook', 'context', 'command', 'ui', 'agent', 'resource'),
     workspaceRoot: optional(isString),

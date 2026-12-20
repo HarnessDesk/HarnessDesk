@@ -633,6 +633,58 @@ export interface ProposedApiState {
  */
 export const PROPOSED_API_PREFERENCE = 'allowProposedApi'
 
+/**
+ * What this desk offers plugins (`plugin/api`), as `harnessdesk plugin
+ * inspect` lists it: the plugin API version a manifest's
+ * `engines.harnessdesk` is held to, the members of `ctx` every plugin gets,
+ * and each proposed API with whether a plugin that names it runs here.
+ */
+export interface PluginApiOffer {
+  readonly apiVersion: string
+  readonly services: readonly string[]
+  readonly proposals: readonly {
+    readonly name: string
+    readonly description: string
+    readonly allowed: boolean
+  }[]
+}
+
+/**
+ * One plugin, as `harnessdesk plugin inspect <id>` shows it
+ * (`plugin/describe`): names and schemas only. It carries the names of the
+ * secrets the plugin may read but never a value, and the schema of its
+ * settings but never what is stored in them.
+ */
+export interface PluginDescription {
+  readonly id: string
+  readonly name: string
+  readonly version: string | null
+  readonly description: string | null
+  readonly source: PluginSource
+  readonly enabled: boolean
+  readonly state: PluginState
+  readonly permissions: PluginPermissions
+  /** `permissions` as the sentences the install dialog shows. */
+  readonly grants: readonly string[]
+  readonly tools: readonly {
+    readonly name: string
+    readonly namespace: string
+    readonly title: string | null
+    readonly description: string
+    readonly inputSchema: JsonSchema
+    readonly requiresApproval: boolean
+    readonly action: string | null
+  }[]
+  readonly jobs: readonly {
+    readonly name: string
+    readonly title: string
+    readonly description: string | null
+    readonly inputSchema: JsonSchema
+  }[]
+  readonly actions: readonly import('./plugin-actions.js').PluginAction[]
+  readonly settingsSchema: JsonSchema | null
+}
+
 // -------------------------------------------------------------------- events
 
 /** Kernel state changes, streamed to the UI the same way agent events are. */

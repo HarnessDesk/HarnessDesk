@@ -48,6 +48,7 @@ export {
   type PluginPackage,
 } from './manifest.js'
 export { PLUGIN_API_VERSION, pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+export { harnessServices } from './context-members.js'
 export {
   defineProposal,
   proposal,
