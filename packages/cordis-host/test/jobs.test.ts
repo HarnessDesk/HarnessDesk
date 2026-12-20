@@ -279,6 +279,26 @@ test('a forgotten job keeps no log: lines still on their way are dropped, and a 
   await next.dispose()
 })
 
+test('a jobs record that cannot be read is kept aside, and so are the logs it may name', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  await mkdir(join(directory, 'logs'), { recursive: true })
+  await writeFile(join(directory, 'jobs.json'), 'not a record')
+  await writeFile(join(directory, 'logs', 'job_from_before.log'), 'lines\n')
+  const reported: string[] = []
+  for (let start = 0; start < 2; start++) {
+    const board = new JobBoard({ directory, onError: (message) => reported.push(message) })
+    await board.load()
+    board.setRunner(async () => null)
+    await board.settled(board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' }).id)
+    await board.dispose()
+  }
+  assert.match(reported[0]!, /could not be read; it was copied to/)
+  const aside = (await readdir(directory)).filter((name) => name.startsWith('jobs.json.damaged-'))
+  assert.equal(aside.length, 1)
+  assert.equal(await readFile(join(directory, aside[0]!), 'utf8'), 'not a record')
+  assert.ok((await readdir(join(directory, 'logs'))).includes('job_from_before.log'), 'the second start, over a good record, still keeps it')
+})
+
 test('a desk that restarts says the job was interrupted', async (t) => {
   const directory = await temporary(t, 'hd-jobs-')
   const first = new JobBoard({ directory, concurrency: 1 })

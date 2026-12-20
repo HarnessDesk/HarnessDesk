@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import {
   isFinishedJobState,
@@ -175,8 +175,11 @@ export class JobBoard {
     }
     // Work folders are a job's alone; none outlives the desk that made it.
     await rm(join(this.#options.directory, 'work'), { recursive: true, force: true }).catch(() => undefined)
-    // A log no job names is one a forgotten job left behind.
-    if (damaged === null) {
+    // A log no job names is one a forgotten job left behind — unless a record
+    // that could not be read was kept aside, whose jobs may be the ones named.
+    const keptAside = (await readdir(this.#options.directory).catch(() => [] as string[]))
+      .some((name) => name.startsWith(`${basename(this.#file)}.damaged-`))
+    if (damaged === null && !keptAside) {
       for (const name of await readdir(join(this.#options.directory, 'logs')).catch(() => [] as string[])) {
         const id = name.endsWith('.log') ? name.slice(0, -4) : null
         if (id !== null && !this.#jobs.has(id)) await rm(join(this.#options.directory, 'logs', name), { force: true }).catch(() => undefined)
