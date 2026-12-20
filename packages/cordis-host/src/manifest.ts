@@ -89,16 +89,26 @@ const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
 export const isPluginId = (value: string): boolean => ID_PATTERN.test(value)
 
 /**
+ * Why a parsed manifest's `actions` were dropped, for the host's log. Kept
+ * beside the manifest rather than on it: the reason is the host's, and
+ * `PluginManifest` is a type plugins see.
+ */
+const actionsProblems = new WeakMap<PluginManifest, string>()
+
+/** Why `parseManifest` gave this manifest no actions, when it dropped a list it could not read in full. */
+export const manifestActionsProblem = (manifest: PluginManifest): string | undefined => actionsProblems.get(manifest)
+
+/**
  * The steps a plugin says wait for a person (`plugin-actions.ts`). Read in
  * full or not at all: a list with one thing wrong in it gives the plugin no
  * actions, and the reason is kept for the log, so its tools that name one are
  * asked about as unknown steps, every time — never under a looser default.
  * The plugin still loads; what it may do is unchanged.
  */
-const readActions = (value: unknown): Pick<PluginManifest, 'actions' | 'actionsProblem'> => {
+const readActions = (value: unknown): { readonly actions?: PluginManifest['actions']; readonly problem?: string } => {
   if (value === undefined) return {}
   const read = readPluginActions(value)
-  if (read.problem) return { actions: [], actionsProblem: read.problem }
+  if (read.problem) return { actions: [], problem: read.problem }
   return {
     actions: read.actions.map((action, index) => {
       const declared = (value as readonly Record<string, unknown>[])[index]!
@@ -166,6 +176,7 @@ export const parseManifest = (
     proposedApi = [...new Set(raw['proposedApi'] as string[])].sort()
   }
 
+  const actions = readActions(raw['actions'])
   const manifest: PluginManifest = {
     id,
     name,
@@ -181,8 +192,9 @@ export const parseManifest = (
       ? { configSchema: raw['configSchema'] as JsonSchema }
       : {}),
     ...(proposedApi?.length ? { proposedApi } : {}),
-    ...readActions(raw['actions']),
+    ...(actions.actions ? { actions: actions.actions } : {}),
   }
+  if (actions.problem) actionsProblems.set(manifest, actions.problem)
 
   return { manifest, entry, directory: context.directory }
 }

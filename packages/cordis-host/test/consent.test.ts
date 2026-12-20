@@ -7,6 +7,7 @@ import {
   CONSENT_NOT_RECORDED,
   ConsentLedger,
   ExtensionKernel,
+  manifestActionsProblem,
   parseManifest,
   setConsentPort,
   withToolCall,
@@ -313,7 +314,8 @@ test('the ledger redeems a token once, for its owner and target, before it expir
 test('a manifest’s actions are read in full or not at all, and a lasting yes needs an action that allows one', () => {
   const read = (actions: unknown) => parseManifest({ id: 'p', name: 'P', main: './index.js', actions }, { directory: '/plugins/p', path: '/plugins/p/harnessdesk.plugin.json' } as never).manifest
   const good = read(ACTIONS)
-  assert.equal(good.actionsProblem, undefined)
+  assert.equal(manifestActionsProblem(good), undefined)
+  assert.equal('actionsProblem' in good, false, 'the reason is the host’s: it is kept beside the manifest, never on it')
   const actions = readPluginActions(good.actions).actions
   assert.deepEqual(actions.map((action) => [action.id, action.audience, action.defaultMode, action.fromNowOn]), [
     ['upload-testing', 'private', 'ask', true],
@@ -329,7 +331,8 @@ test('a manifest’s actions are read in full or not at all, and a lasting yes n
   ]) {
     const manifest = read(broken)
     assert.deepEqual(manifest.actions, [], JSON.stringify(broken))
-    assert.ok(manifest.actionsProblem, JSON.stringify(broken))
+    assert.ok(manifestActionsProblem(manifest), JSON.stringify(broken))
+    assert.deepEqual(Object.keys(manifest).filter((key) => key.startsWith('actions')), ['actions'], JSON.stringify(broken))
   }
   // A public step that cannot be undone never gets a lasting yes, whatever it declares.
   const [risky] = readPluginActions([{ id: 'post', sentence: 'Post it', undoable: false, audience: 'public', default: 'act', fromNowOn: true }]).actions

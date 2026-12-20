@@ -17,6 +17,7 @@ export {
   MANIFEST_FILENAME,
   ManifestError,
   describePermissions,
+  manifestActionsProblem,
   parseManifest,
   readPermissions,
   type PluginPackage,

@@ -18,6 +18,7 @@ import {
   ConsentRecord,
   consentPath,
   listInstalled,
+  manifestActionsProblem,
   mergePermissions,
   pluginsRoot,
   proposalsRefusedSentence,
@@ -38,6 +39,7 @@ import {
   type BrowserSettings,
   type EditorEngine,
   type ExtensionKernel,
+  type PluginManifest,
   type ForgeEngine,
   type ForgeScope,
   type TeamEngine,
@@ -2985,9 +2987,9 @@ export class SupervisedExtensionHost {
 
   /** The proc that answers a namespaced id, by the prefix it carries. */
   /** A manifest's actions, read by the one rule; a list the host cannot read in full gives none. */
-  #readActions(manifest: { readonly id: string; readonly actions?: unknown; readonly actionsProblem?: string }): readonly PluginAction[] {
+  #readActions(manifest: PluginManifest): readonly PluginAction[] {
     const read = readPluginActions(manifest.actions)
-    const problem = manifest.actionsProblem ?? read.problem
+    const problem = manifestActionsProblem(manifest) ?? read.problem
     if (problem) this.#logger.warn?.('a plugin declares actions the host cannot read, so it has none', { plugin: manifest.id, problem })
     return read.actions
   }

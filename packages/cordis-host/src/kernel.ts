@@ -65,7 +65,7 @@ import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
-import { describePermissions } from './manifest.js'
+import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
 import { notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
 import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
@@ -125,8 +125,6 @@ export interface PluginManifest {
    * needs them; a list it cannot read in full gives the plugin none.
    */
   readonly actions?: readonly PluginActionDeclaration[]
-  /** Why `actions` was dropped when the manifest was read, for the log. */
-  readonly actionsProblem?: string
   /** Proposed APIs the plugin uses, by name; see `proposals.ts`. */
   readonly proposedApi?: readonly string[]
 }
@@ -400,7 +398,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   /** A built-in's actions are read by the same rule as an installed plugin's: one it cannot read in full gives none. */
   #readActions(manifest: PluginManifest): readonly PluginAction[] {
     const read = readPluginActions(manifest.actions)
-    const problem = manifest.actionsProblem ?? read.problem
+    const problem = manifestActionsProblem(manifest) ?? read.problem
     if (problem) this.#logger.warn?.('a plugin declares actions the host cannot read, so it has none', { plugin: manifest.id, problem })
     return read.actions
   }
