@@ -79,6 +79,48 @@ test('a turn with a start and no end, left by a crash, reads as cut at the last 
   })
 })
 
+test('a turn left without an end that the backend replays as stopped reads as cut, and its time stays where it was cut (#2701)', async () => {
+  await withStore(async (store) => {
+    // A command waiting on its approval when the desk went; the backend's replay has no word of it and no end time.
+    const items = [item('u', 'userMessage'), item('c', 'command', { status: 'inProgress' })]
+    store.record(session([turn('t1', items, { status: 'inProgress', startedAt: T0 })]), { now: true })
+    await store.flush()
+    const replayed = await store.enrich(session([turn('t1', [item('u', 'userMessage')], { status: 'interrupted', startedAt: T0 })]))
+    const read = replayed.turns[0]!
+    assert.ok(isCutOff(read), 'cut, as the host saw it')
+    assert.equal(read.error?.message, QUIT_CUT_MESSAGE)
+    assert.equal(typeof read.completedAt, 'number', 'an end, so nothing counts on')
+    assert.equal(read.durationMs, read.completedAt! - T0)
+    assert.deepEqual(read.interruptedItems, ['c'])
+  })
+})
+
+test('a turn the quit cut stays cut, with its time, when the backend replays it as stopped (#2701)', async () => {
+  await withStore(async (store) => {
+    const items = [item('u', 'userMessage'), item('c', 'command', { status: 'inProgress' })]
+    store.record(session([cutTurn(turn('t1', items, { status: 'inProgress', startedAt: T0 }), T0 + 33_000)]), { now: true })
+    await store.flush()
+    const replayed = await store.enrich(session([turn('t1', [item('u', 'userMessage')], { status: 'interrupted', startedAt: T0 })]))
+    const read = replayed.turns[0]!
+    assert.ok(isCutOff(read))
+    assert.equal(read.durationMs, 33_000)
+    assert.equal(read.completedAt, T0 + 33_000)
+    assert.deepEqual(read.interruptedItems, ['c'])
+  })
+})
+
+test('a turn the person stopped is left as the backend read it', async () => {
+  await withStore(async (store) => {
+    const items = [item('u', 'userMessage'), item('a', 'assistantMessage')]
+    const stopped = turn('t1', items, { status: 'interrupted', startedAt: T0, completedAt: T0 + 5_000 })
+    store.record(session([stopped]), { now: true })
+    await store.flush()
+    const read = (await store.enrich(session([turn('t1', items, { status: 'interrupted', startedAt: T0 })]))).turns[0]!
+    assert.equal(read.status, 'interrupted')
+    assert.equal(read.completedAt, T0 + 5_000)
+  })
+})
+
 test('a turn the host still has running is never read as cut', async () => {
   await withStore(async (store) => {
     const items = [item('u', 'userMessage'), item('c', 'command')]
