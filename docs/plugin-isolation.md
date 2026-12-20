@@ -351,7 +351,12 @@ command the host runs for a plugin is ended when that plugin's process
 exits, is turned off or is uninstalled. It does not finish for a plugin that
 is gone.
 
-**Secrets are used in the host, not handed over.** A request a plugin asks
+**Secrets are used in the host, not handed over.** Secrets are the `secrets`
+proposed API, so the first check is the parent's own record of whether it gave
+the plugin that proposal (`PluginCapabilityHost.assertProposal`): a
+`secrets` call, or an `http` call carrying `auth`, from a process whose
+manifest did not name `"secrets"` in `proposedApi` is refused there, whatever
+the process sends, before anything is read or sent. A request a plugin asks
 to have signed (`ctx.http.fetch(url, { auth: { secret } })`) is checked,
 signed and made in the host: the secret must be declared, the host must be
 in the network grant and in the secret's pinned hosts if it has any, the

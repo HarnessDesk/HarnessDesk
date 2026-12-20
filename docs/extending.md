@@ -68,8 +68,7 @@ never runs half-wired.
 | `ctx.commands` | Slash commands |
 | `ctx.ui` | Panels, rows, and settings sections |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
-| `ctx.http` | Network access, limited to declared hosts; `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
-| `ctx.secrets` | Whether a declared secret is set, whose it is and its role (`describe`); its value only with the separate read grant (`read`) |
+| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
@@ -111,6 +110,29 @@ A plugin that talks to a service with a credential declares the secret, and
 the person enters it on the plugin's page in Plugins. The value is stored
 encrypted by the host, the way saved sign-ins are, and is never sent back to
 the window, to an agent, or to the plugin.
+
+Using a secret is the `secrets` [proposed API](#proposed-apis): a signed
+request and `ctx.secrets` are reached only by a plugin that names it in its
+manifest, beside the declarations:
+
+```json
+{
+  "id": "acme-deploy",
+  "proposedApi": ["secrets"],
+  "permissions": {
+    "network": { "hosts": ["api.acme.dev"] },
+    "secrets": [{ "name": "deploy", "label": "Deploy token", "kind": "bearer" }]
+  }
+}
+```
+
+A released build runs such a plugin only while **Allow proposed APIs** is on in
+Customize › Plugins; a build run from source always does. For a plugin that
+does not name it, `ctx.secrets` is absent and touching it throws `ctx.secrets
+is a proposed API. Add "secrets" to proposedApi in harnessdesk.plugin.json to
+use it.`, and `ctx.http.fetch` with `auth` is refused with the same sentence
+before anything is read or sent. The declarations themselves,
+`permissions.secrets`, are part of the versioned manifest.
 
 ```ts
 secrets: [
@@ -158,8 +180,9 @@ still loads; each name is read as a `bearer` secret labelled with its name.
 An unknown `kind`, an invalid name or a name declared twice is refused when
 the manifest is read.
 
-Secrets are a proposed API while their shape settles: the host serves them
-only in a build that turns the `secrets` proposal on.
+`ctx.secrets` and `auth` may change while the proposal settles; the
+[report](../packages/cordis-host/plugin-api.md) lists `ctx.secrets` under
+**Proposed**.
 
 Built-in plugins are held to their manifests exactly like third-party ones. That
 is deliberate: a permission model only stays correct if the code you ship every
@@ -1020,6 +1043,7 @@ Which step a change needs:
 | The change | The step |
 | --- | --- |
 | A new service, method, property or manifest field | minor (`1.1` → `1.2`) |
+| A manifest field that comes to accept more than it did, every value it took still meaning the same (`string[]` → `(string \| Secret)[]`) | minor |
 | A member marked `@deprecated` | minor; it is still there |
 | A member removed, renamed, or its type, parameters, `readonly` or `?` changed | major (`1` → `2`) |
 | A doc comment, or code behind an unchanged surface | none |
@@ -1028,7 +1052,9 @@ Which step a change needs:
 records the version in
 [`plugin-api-history.json`](../packages/cordis-host/plugin-api-history.json):
 a digest of the whole surface and a hash for every line, so the next change
-can be measured against it. It refuses to record a changed surface under a
+can be measured against it. A manifest field that takes a union also records
+the hash of each narrower type it accepts, which is how a widened field is
+told from a changed one. It refuses to record a changed surface under a
 version the upstream branches already record, and says which version to set
 instead. `node script/plugin-api-report.mjs --check`, which `pnpm verify`,
 `pnpm check:push` and CI run, fails when the report is stale, when its version
@@ -1073,8 +1099,13 @@ answer is that plugin's member. It is told the plugin's id, permissions and
 permission gate, so a proposal consults the gate at the point of use as every
 service does, and `onDispose` runs when the plugin stops. A proposal whose
 service is served from the host for an installed plugin's process checks
-`PluginCapabilityHost.assertProposal` there first. This version defines no
-proposals.
+`PluginCapabilityHost.assertProposal` there first.
+
+This version defines one proposal:
+
+| Name | What it adds |
+| --- | --- |
+| `secrets` | `ctx.secrets`, and `auth` on `ctx.http.fetch`: requests the host signs with the secrets the plugin declares ([Secrets](#secrets)) |
 
 ### Installation and development
 

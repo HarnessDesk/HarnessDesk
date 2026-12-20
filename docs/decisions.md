@@ -9294,3 +9294,36 @@ needs a proposal on a released build is a reason to settle the proposal.
 Rule: a change to what a plugin can reach runs `pnpm plugin-api` and takes
 the step it names; a new service starts as a proposal unless its shape is
 already settled.
+
+## Plugin secrets are a proposal, and a manifest field may widen with a minor step — 2026-12-20
+
+Signing a request with a plugin's secret, and `ctx.secrets`, are new and
+will change once plugins use them, so they are the first proposal rather than
+members of `HarnessContext`: `defineProposal('secrets', …)` in
+`packages/cordis-host/src/secrets.ts`, with `ctx.secrets` declared on `ProposedApis`
+beside it. A signed request goes through `ctx.http.fetch`, a stable member,
+so `auth` is held to the proposal where it is used: the host refuses it, with
+the proposal's own sentence, for a plugin whose start was not given
+`secrets`, and the parent of a plugin's process checks its own record
+(`assertProposal`) before it serves a `secrets` call or an `http` call with
+`auth`. The child's refusal is a courtesy; the parent's is the check.
+
+The declarations, `permissions.secrets`, are the versioned manifest. They
+were a list of names; they are now a list of names or objects, and a name
+still reads as a bearer token. Every manifest that was valid still is and
+still means the same, which is a minor step by what the version promises, but
+the gate counted any changed line as major. The manifest is the one part a
+plugin only writes and the host only reads, so there, and only there, a line
+now records the hash each narrower type it accepts would have had, and a
+changed line whose old hash is among them is a widening: a minor step.
+Narrowing, a field becoming required, or widening a type a plugin reads is
+still a change.
+
+- **Rejected:** a major step for the widening (it would refuse every plugin
+  made for 1.x over a change none of them can notice); keeping `auth` off
+  `HttpRequestInit` and offering signing on `ctx.secrets` instead (a second
+  way to make a request, with its own grant checks to keep in step).
+
+Rule: a service that is part of a proposal but reached through a stable
+member checks the plugin's granted proposals at that member, and the parent
+checks again for a plugin's process.

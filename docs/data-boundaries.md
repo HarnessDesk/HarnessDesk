@@ -138,7 +138,11 @@ See [Saved sign-ins](browser-control.md#saved-sign-ins).
 ### Plugin secrets
 
 A plugin may declare secrets: an API token, a username and password, an App
-Store Connect API key, or a Google service account key. The person enters
+Store Connect API key, or a Google service account key. Using one is the
+`secrets` proposed API: only a plugin that names `"secrets"` in its manifest's
+`proposedApi` can have a request signed or ask about a secret, and a released
+build runs such a plugin only with Allow proposed APIs on in Customize ›
+Plugins. The person enters
 each one on the plugin's page in Plugins. The window sends it once over the
 local connection to the credential broker, which encrypts it with the same
 desktop cipher as saved sign-ins and keeps it in `credentials.json` in the
