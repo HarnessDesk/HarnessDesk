@@ -360,6 +360,7 @@ import {
 import { defaultArea, permits } from '../panels/views'
 import { applyLoginAwaitsCode, applyLoginCompleted, startedLogin, type LoginState } from './login'
 import { readCustomPresets, type AgentPreset } from './presets'
+import { readHiddenApps } from './app-pages'
 import { Transport, transportUrl } from '../lib/transport'
 import { requestChangesReveal } from '../lib/changes-reveal'
 import { HostClockController } from './host-clock'
@@ -11327,6 +11328,7 @@ export class AppStore {
         profile,
         appIcon,
         customPresets: readCustomPresets(preferences['customPresets']),
+        hiddenApps: readHiddenApps(preferences['hiddenApps']),
         planEdits,
         listPrefs,
         teamsPrefs: readTeamsPrefs(preferences['teamsPrefs']),
@@ -12742,6 +12744,35 @@ export class AppStore {
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+  }
+
+  /** Hides a plugin's own screen from the sidebar, or shows it again; it stays in Customize › Plugins either way. */
+  async setAppHidden(pluginId: string, hidden: boolean): Promise<void> {
+    const rest = this.#snapshot.hiddenApps.filter(id => id !== pluginId)
+    const hiddenApps = hidden ? [...rest, pluginId] : rest
+    this.#patch({ hiddenApps })
+    try {
+      await this.transport.request('app/state/set', { patch: { hiddenApps } })
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /** Starts a plugin's process again: off and on, which also clears a crash the desk stopped restarting. */
+  async restartPlugin(pluginId: string): Promise<void> {
+    try {
+      await this.transport.request('plugin/setEnabled', { pluginId, enabled: false })
+      await this.transport.request('plugin/setEnabled', { pluginId, enabled: true })
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    } finally {
+      await this.loadPlugins()
+    }
+  }
+
+  /** What a plugin's process wrote to stderr lately, and how it ended. */
+  async readPluginLog(pluginId: string): Promise<readonly string[]> {
+    return (await this.transport.request('plugin/log', { pluginId })).lines
   }
 
   async uninstallPlugin(pluginId: string): Promise<void> {

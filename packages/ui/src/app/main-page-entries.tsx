@@ -11,6 +11,7 @@ import { AgentsWindow } from '../components/AgentsWindow'
 import { TeamsWindow } from '../components/TeamsWindow'
 import { ChangesReview } from '../components/ChangesReview'
 import { LeadPage } from '../components/LeadPage'
+import { AppPage } from '../components/AppPage'
 
 const DashboardEntry = lazy(() => import('../components/Usage').then(({ DashboardEntry }) => ({ default: DashboardEntry })))
 const Settings = lazy(() => import('../components/Settings').then(({ Settings }) => ({ default: Settings })))
@@ -61,6 +62,7 @@ export const MAIN_PAGE_ENTRIES: Partial<Record<PageDestination['kind'], (input: 
     ? <Page width={page.id === null ? 'wide' : 'reading'}><PluginsSection section={page.section} id={page.id}
         onSection={section => visit({ kind: 'plugins', section, id: null })}
         onPlugin={id => visit({ kind: 'plugins', section: 'installed', id })} /></Page> : null,
+  app: ({ page }) => page.kind === 'app' ? <AppPage key={page.id} id={page.id} /> : null,
   'changes-review': ({ page }) => page.kind === 'changes-review'
     ? <ChangesReview root={page.root} returnTo={page.returnTo} /> : null,
   settings: ({page,visit,onSignIn}) => page.kind === 'settings'

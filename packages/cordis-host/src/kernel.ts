@@ -35,6 +35,7 @@ import { browserAccess, BrowserService, setBrowserSettings, type BrowserSettings
 import { inForgeInvocation } from './forge-invocation.js'
 import { runBrowserInvocation, type BrowserIdentity } from './browser-scopes.js'
 import { EditorService } from './editor.js'
+import { AppService } from './app.js'
 import { TeamService } from './team.js'
 import { AgentsService } from './agents.js'
 import { PicturesService, type PictureEngine } from './pictures.js'
@@ -99,6 +100,16 @@ export interface PluginManifest {
   /** Anything not declared is denied. */
   readonly permissions?: Partial<PluginPermissions>
   readonly configSchema?: JsonSchema
+  /** The screen it declares, under the `app` grant (`app.ts`). */
+  readonly app?: PluginAppManifest
+}
+
+/** A plugin's own screen: paths inside its folder, checked by `parseManifest`. */
+export interface PluginAppManifest {
+  /** The page, an `.html` file; its folder is everything the page's origin serves. */
+  readonly entry: string
+  /** An SVG or PNG the desk draws on the sidebar row in its own ink. */
+  readonly icon?: string
 }
 
 /** A Cordis plugin plus the manifest that governs what it may do. */
@@ -155,6 +166,7 @@ export const mergePermissions = (
   team: requested?.team ?? false,
   forge: requested?.forge ?? false,
   secrets: requested?.secrets ?? [],
+  app: requested?.app ?? false,
 })
 
 export class ExtensionKernel implements CapabilityRegistry {
@@ -239,6 +251,11 @@ export class ExtensionKernel implements CapabilityRegistry {
       }
     })
     this.#install(class extends EditorService {
+      constructor(ctx: Context) {
+        super(ctx, runtime)
+      }
+    })
+    this.#install(class extends AppService {
       constructor(ctx: Context) {
         super(ctx, runtime)
       }

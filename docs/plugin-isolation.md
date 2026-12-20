@@ -475,6 +475,63 @@ request.
 
 Install, uninstall and enable or disable of one plugin run one at a time, in the order they were asked for, so none of them acts on a plugin another has changed under it.
 
+## A plugin's own screen
+
+A plugin granted `app` declares a page in its manifest, and the desk shows
+that page as a destination of its own, under an **Apps** group in the
+sidebar. It is the one place a plugin's own code draws, so the page is sealed
+from everything but its own plugin process.
+
+**What the page gets:**
+- **An origin of its own,** `harnessdesk-app://<plugin id>`, in a browsing
+  session of its own that keeps nothing on disk. The origin serves the folder
+  of the page's entry file, inside the plugin's own directory, and the desk's
+  kit (its design tokens as CSS, a few controls and the bridge script).
+- **One message port,** handed to it by the desk. Each message is JSON text,
+  at most 1 MB. A message names a method of its own plugin process, and the
+  process answers; the process can post events back. Nothing else travels on
+  the port.
+
+**What the page cannot do:**
+- **Reach the network.** Every request that is not to its own origin is
+  refused by its session, whatever the page's code or content policy says.
+  Its content policy also admits only its own origin, and no inline script.
+- **See the desk.** It runs in Chromium's sandbox with context isolation and
+  no Node. Its only global from the desk asks for the port, once; the desk's
+  page, the wire, its token and the file system are out of reach.
+- **Reach another plugin.** Another plugin's origin is refused like any other
+  host, and its storage is in another session. A message from one plugin's
+  page is delivered to that plugin's process and no other: the desk binds a
+  port to the plugin whose origin asked for it.
+- **Open windows, dialogs or downloads.** New windows, navigation away from
+  its own origin, `alert` and its kin, permission prompts and downloads are
+  all refused.
+- **Draw the desk's own chrome.** The top bar, the sidebar row's state and
+  every ask the desk puts to the person are drawn by the desk, outside the
+  page. The page cannot set a badge, a count or a colour on its row, and it
+  cannot draw or imitate a consent ask: while the desk asks, the page is
+  dimmed and takes no input.
+
+**The bridge adds no authority.** A method a page calls runs in its plugin's
+process, with that plugin's grants, checked at the point of use like every
+other call. A page can ask its plugin to do only what the plugin could do
+anyway.
+
+**A plugin with no `app` gets no web view at all.** Its pages are never
+created, and the scheme does not answer for it.
+
+**When something fails:**
+- If only the page fails, Reload brings it back; the process keeps running.
+- If the process quits, the desk restarts it once. A second quit within five
+  minutes leaves it stopped, with Restart and its log.
+- If the plugin is refused at start (its manifest changed since the person
+  agreed, it needs a newer HarnessDesk, or its files are not as installed),
+  the desk shows why in the page's place, and no page is created.
+
+The desk UI also runs in a plain browser: the preview harness and the
+website's demos. There is no sandbox to give a page there, so an app's page
+says it opens in the HarnessDesk app.
+
 ## Every plane, and how it is attributed
 
 | Plane | Manifest permission | Where the work happens | Identity | Conversation and checkout |
@@ -484,6 +541,8 @@ Install, uninstall and enable or disable of one plugin run one at a time, in the
 | Automatic context, chips | — | plugin process | pipe | lease (actor *context*) |
 | Slash commands | — | plugin process | pipe | lease (actor *person*) |
 | Panels and UI blocks | `ui.contribute` | renderer, as data | pipe | — |
+| The plugin's own page | `app` | a sealed web view on the plugin's own origin ([below](#a-plugins-own-screen)) | the page's port, bound to its plugin by the desk | — |
+| `ctx.app` | `app` | plugin process, answering its own page | pipe | — |
 | `ctx.workspace` | — | host, as data | pipe | lease's checkout, else the open workspace |
 | `ctx.fs` | `workspace.read` / `write` | host | pipe | lease's checkout, else the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |
@@ -529,7 +588,9 @@ context is additive.
 | A hook whose plugin is down | The hook denies. |
 | Context from a plugin that is down | It is absent. |
 | A capability request that cannot be attributed | It is refused, and the refusal says why: wrong pipe, closed lease or no lease. |
-| A plugin whose manifest no longer matches its record | The plugin does not start, and Settings says why. |
+| A plugin whose manifest no longer matches its record | The plugin does not start, and Settings says why. So does its app page, in its own place. |
+| A plugin's page | Reload brings it back; its process keeps running. |
+| A plugin process with a page, twice within five minutes | It stays stopped, and its page offers Restart and its log. |
 
 None of these affects any other plugin.
 
@@ -604,7 +665,12 @@ Some extensions are not code plugins, and do not belong here:
 - **Skills, MCP servers and agent settings** belong to the agent, which keeps
   them in its own directories ([architecture.md](architecture.md)).
 - **Panels** are data, rendered by the host's own components. No plugin code
-  runs in the renderer.
+  runs in the desk's renderer.
+- **A plugin's own screen** is the one exception to panels being data, and it
+  is declared: a plugin granted `app` draws its own page, in a sealed web view
+  of its own ([above](#a-plugins-own-screen)), never in the desk's renderer.
+  Its authority stays on the host's side of the pipe: the page reaches only
+  its plugin's process.
 
 A future kind of code extension plugs in behind the same pipe. A plugin
 compiled to WebAssembly, or one that runs on another machine, would each be

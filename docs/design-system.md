@@ -1274,6 +1274,38 @@ start to now (or the last end). A working bar reaches the right edge and
 breathes; a finished one is its outcome's colour. Lanes are data geometry —
 their offsets are the measured times, not a layout.
 
+### `AppMark`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+An app's icon, drawn as a mask in the desk's own ink: a plugin names the
+shape, never the colour, so it sits in the sidebar like every other row and
+follows the theme. Without a drawable icon it draws `fallback`.
+
+### `AppStage`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The whole main area under the desk's own top bar. `notice` is the desk's
+own line above the page, such as being offline, never the page's; the page
+fills the place below it, and a state the desk draws there covers the page
+and never the notice.
+
+### `AppGuest`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The page itself, in Electron's guest tag (JSX has no type for it, so it is
+made by name, as `ToolPaneGuest` makes the browser pane's).
+
+### `AppCover`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+A state the desk draws in the page's place: refused, stopped, starting, not
+answering, not available here. The page under it is not drawn
+(`AppGuest` with `under="cover"`), so nothing it paints sits beside it.
+
 ### `ApprovalReason`
 
 `packages/ui/src/design/patterns/ApprovalDialog.tsx`

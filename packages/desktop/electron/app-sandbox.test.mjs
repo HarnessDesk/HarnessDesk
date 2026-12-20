@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
+
+import {
+  APP_CSP,
+  APP_KIT_PATH,
+  appFileFor,
+  appOrigin,
+  appPartition,
+  appPluginOfPartition,
+  appPluginOfUrl,
+  appSchemePrivileges,
+  appWebPreferences,
+  guardAppGuest,
+  hardenAppSession,
+  readTokens,
+  serveAppRequest,
+  tokensCss,
+} from './app-sandbox.mjs'
+
+/**
+ * The walls around a plugin's page, held without Electron: which origin is a
+ * plugin's, what its session answers and refuses, what its web view runs
+ * with. `script/app-sandbox-proof.mjs` holds the same in a real Chromium.
+ */
+
+const kitDirectory = join(dirname(fileURLToPath(import.meta.url)), 'assets', 'app-kit')
+
+const folder = async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-app-sandbox-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const page = join(root, 'studio', 'app')
+  await mkdir(join(page, 'parts'), { recursive: true })
+  await writeFile(join(page, 'index.html'), '<!doctype html><title>Studio</title>')
+  await writeFile(join(page, 'parts', 'main.js'), 'console.log(1)')
+  await writeFile(join(root, 'studio', 'harnessdesk.plugin.json'), '{"secret":true}')
+  await mkdir(join(root, 'other'), { recursive: true })
+  await writeFile(join(root, 'other', 'private.txt'), 'another plugin')
+  return { root, page }
+}
+
+test("a plugin's origin is its id on the app scheme, and nothing else is", () => {
+  assert.equal(appOrigin('studio'), 'harnessdesk-app://studio')
+  assert.equal(appPluginOfUrl('harnessdesk-app://studio/index.html'), 'studio')
+  for (const url of [
+    'https://studio/', 'harnessdesk-app://Studio_X/', 'harnessdesk-app://user@studio/', 'harnessdesk-app://studio:8080/',
+    'file:///studio', 'not a url', 'harnessdesk-app://-studio/',
+  ]) assert.equal(appPluginOfUrl(url), null, url)
+  assert.equal(appPluginOfPartition(appPartition('studio')), 'studio')
+  assert.equal(appPluginOfPartition('persist:harnessdesk-app-studio'), null, 'a page keeps nothing on disk')
+  assert.equal(appPluginOfPartition('persist:browser'), null)
+  const { privileges } = appSchemePrivileges()
+  assert.equal(privileges.standard, true)
+  assert.equal(privileges.bypassCSP, false)
+  assert.equal(privileges.allowServiceWorkers, false)
+})
+
+test('the content policy admits its own origin only, and no inline script', () => {
+  const rules = new Map(APP_CSP.split('; ').map(rule => [rule.split(' ')[0], rule.split(' ').slice(1)]))
+  assert.deepEqual(rules.get('default-src'), ["'none'"])
+  assert.deepEqual(rules.get('script-src'), ["'self'"])
+  assert.deepEqual(rules.get('connect-src'), ["'self'"])
+  assert.deepEqual(rules.get('frame-src'), ["'none'"])
+  assert.deepEqual(rules.get('form-action'), ["'none'"])
+  assert.doesNotMatch(APP_CSP, /unsafe-eval|https?:|\*/)
+})
+
+test("a request reaches only a file inside the page's own folder", async (t) => {
+  const { page, root } = await folder(t)
+  assert.equal(await appFileFor(page, '/', 'index.html'), await appFileFor(page, '/index.html', 'index.html'))
+  assert.match(await appFileFor(page, '/parts/main.js', 'index.html') ?? '', /main\.js$/)
+  for (const path of ['/../harnessdesk.plugin.json', '/%2e%2e/harnessdesk.plugin.json', '/parts/../../harnessdesk.plugin.json', '/..%2f..%2fother/private.txt', '/parts', '/a%00b', '/..\\harnessdesk.plugin.json', '/%E0%A4%A']) {
+    assert.equal(await appFileFor(page, path, 'index.html'), null, path)
+  }
+  await symlink(join(root, 'other', 'private.txt'), join(page, 'link.txt'))
+  await symlink(join(root, 'other'), join(page, 'elsewhere'))
+  assert.equal(await appFileFor(page, '/link.txt', 'index.html'), null, 'a link out is not followed')
+  assert.equal(await appFileFor(page, '/elsewhere/private.txt', 'index.html'), null)
+})
+
+test('the scheme answers its own plugin, under the content policy, and refuses the rest', async (t) => {
+  const { page } = await folder(t)
+  let agreed = { ok: true, root: page, entry: 'index.html' }
+  const serve = request => serveAppRequest(request, {
+    pluginId: 'studio',
+    page: async () => agreed,
+    kitDirectory,
+    tokens: () => ({ '--hd-background': '#fff', '--hd-evil': 'url(https://example.com/x)', '--hd-escape': 'red; } body { display: none' }),
+  })
+  const index = await serve(new Request('harnessdesk-app://studio/'))
+  assert.equal(index.status, 200)
+  assert.equal(index.headers.get('content-security-policy'), APP_CSP)
+  assert.equal(index.headers.get('x-content-type-options'), 'nosniff')
+  assert.match(await index.text(), /Studio/)
+
+  assert.equal((await serve(new Request('harnessdesk-app://other/'))).status, 404, "another plugin's origin is not this session's")
+  assert.equal((await serve(new Request('harnessdesk-app://studio/', { method: 'POST', body: 'x' }))).status, 405)
+
+  const kit = await serve(new Request(`harnessdesk-app://studio${APP_KIT_PATH}kit.css`))
+  assert.equal(kit.status, 200)
+  assert.match(await kit.text(), /hd-button/)
+  assert.equal((await serve(new Request(`harnessdesk-app://studio${APP_KIT_PATH}../../../index.html`))).status, 200, 'normalised by URL to the page itself')
+  assert.equal((await serve(new Request(`harnessdesk-app://studio${APP_KIT_PATH}secret.json`))).status, 404)
+  const tokens = await (await serve(new Request(`harnessdesk-app://studio${APP_KIT_PATH}tokens.css`))).text()
+  assert.match(tokens, /--hd-background: #fff;/)
+  assert.doesNotMatch(tokens, /url\(|display: none|--hd-evil|--hd-escape/)
+
+  agreed = { ok: false, reason: 'It is turned off.' }
+  const refused = await serve(new Request('harnessdesk-app://studio/'))
+  assert.equal(refused.status, 403)
+  assert.equal(await refused.text(), 'It is turned off.')
+  assert.equal(refused.headers.get('content-security-policy'), APP_CSP)
+})
+
+test('tokens lent to a page are plain values under the desk prefix', () => {
+  assert.deepEqual(readTokens({
+    '--hd-accent': 'oklch(0.6 0.1 250)',
+    '--hd-font-family': '"Inter", system-ui, sans-serif',
+    '--hd-shadow': '0 1px 2px rgb(0 0 0 / 0.1)',
+    '--other': 'red',
+    '--hd-image': 'image-set("x.png" 1x)',
+    '--hd-import': '@import',
+    '--hd-escape': 'a\\62 c',
+    '--hd-brace': 'red}',
+    '--hd-number': 3,
+  }), {
+    '--hd-accent': 'oklch(0.6 0.1 250)',
+    '--hd-font-family': '"Inter", system-ui, sans-serif',
+    '--hd-shadow': '0 1px 2px rgb(0 0 0 / 0.1)',
+  })
+  assert.deepEqual(readTokens(null), {})
+  assert.equal(tokensCss({ '--hd-x': '1px' }), ':root {\n  --hd-x: 1px;\n}\n')
+})
+
+const fakeSession = () => {
+  const ses = new EventEmitter()
+  ses.handlers = {}
+  ses.protocol = { handle: (scheme, handler) => { ses.handlers[scheme] = handler } }
+  ses.webRequest = { onBeforeRequest: (listener) => { ses.beforeRequest = listener } }
+  ses.setProxy = async (config) => { ses.proxy = config }
+  ses.setPermissionRequestHandler = (handler) => { ses.permissionRequest = handler }
+  ses.setPermissionCheckHandler = (handler) => { ses.permissionCheck = handler }
+  ses.setDevicePermissionHandler = (handler) => { ses.devicePermission = handler }
+  ses.setDisplayMediaRequestHandler = (handler) => { ses.displayMedia = handler }
+  ses.setSpellCheckerEnabled = (on) => { ses.spellcheck = on }
+  return ses
+}
+
+test("a plugin's session reaches its own origin and nothing else", () => {
+  const ses = fakeSession()
+  hardenAppSession(ses, 'studio', () => new Response('ok'))
+  assert.equal(typeof ses.handlers['harnessdesk-app'], 'function')
+  const cancelled = (url) => {
+    let decision
+    ses.beforeRequest({ url }, (answer) => { decision = answer })
+    return decision.cancel
+  }
+  assert.equal(cancelled('harnessdesk-app://studio/index.html'), false)
+  assert.equal(cancelled('harnessdesk-app://studio'), false)
+  for (const url of [
+    'harnessdesk-app://other/index.html', 'harnessdesk-app://studio.other/', 'https://example.com/', 'http://127.0.0.1:3000/',
+    'ws://127.0.0.1:9000/', 'wss://example.com/', 'file:///etc/hosts', 'harnessdesk://new', 'devtools://devtools/',
+  ]) assert.equal(cancelled(url), true, url)
+  assert.equal(ses.proxy.mode, 'fixed_servers')
+  let granted
+  ses.permissionRequest(null, 'media', (answer) => { granted = answer })
+  assert.equal(granted, false)
+  for (const permission of ['clipboard-sanitized-write', 'notifications', 'fullscreen', 'pointerLock', 'geolocation']) {
+    assert.equal(ses.permissionCheck(null, permission), false, permission)
+  }
+  assert.equal(ses.devicePermission({}), false)
+  let shared
+  ses.displayMedia({}, (answer) => { shared = answer })
+  assert.deepEqual(shared, {})
+  const download = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+  ses.emit('will-download', download)
+  assert.equal(download.defaultPrevented, true)
+})
+
+test("the web view runs with the desk's settings, not the element's", () => {
+  const asked = {
+    partition: 'harnessdesk-app-other', preload: '/tmp/evil.js', nodeIntegration: true, contextIsolation: false,
+    sandbox: false, webSecurity: false, enableBlinkFeatures: 'Something', nodeIntegrationInSubFrames: true, disablePopups: false,
+  }
+  const settled = appWebPreferences(asked, { pluginId: 'studio', preload: '/desk/app-preload.cjs' })
+  assert.equal(settled, asked, 'changed in place, as will-attach-webview requires')
+  assert.equal(settled.partition, 'harnessdesk-app-studio')
+  assert.equal(settled.preload, '/desk/app-preload.cjs')
+  assert.equal(settled.nodeIntegration, false)
+  assert.equal(settled.nodeIntegrationInSubFrames, false)
+  assert.equal(settled.contextIsolation, true)
+  assert.equal(settled.sandbox, true)
+  assert.equal(settled.webSecurity, true)
+  assert.equal(settled.disablePopups, true)
+  assert.equal(settled.disableDialogs, true)
+  assert.equal('enableBlinkFeatures' in settled, false)
+})
+
+test('a page stays on its own origin', () => {
+  const guest = new EventEmitter()
+  guest.setWindowOpenHandler = (handler) => { guest.open = handler }
+  guest.setWebRTCIPHandlingPolicy = (policy) => { guest.webrtc = policy }
+  guardAppGuest(guest, 'studio')
+  assert.deepEqual(guest.open({ url: 'harnessdesk-app://studio/x' }), { action: 'deny' })
+  assert.equal(guest.webrtc, 'disable_non_proxied_udp')
+  const navigate = (name, url) => {
+    const event = { url, defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+    guest.emit(name, event, url)
+    return event.defaultPrevented
+  }
+  for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
+    assert.equal(navigate(name, 'harnessdesk-app://studio/next.html'), false, name)
+    assert.equal(navigate(name, 'https://example.com/'), true, name)
+    assert.equal(navigate(name, 'harnessdesk-app://other/'), true, name)
+  }
+})

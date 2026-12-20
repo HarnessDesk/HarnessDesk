@@ -36,6 +36,7 @@ import { TeamFrame } from './frames-team-frame'
 import { FrameWall } from './frames-frame-wall'
 import { RunDockFrame } from './frames-run-dock'
 import { IconFollowupsFrames } from './frames-icon-followups'
+import { AppTierFrames } from './frames-app-tier'
 import { TurnPolishFrames } from './frames-turn-polish'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { CompactPanelFrames, compactAgentsStore, compactChangesStore, shapeChangesStore } from './compact-panels-fixture'
@@ -756,6 +757,7 @@ const PreviewContent = () => {
   if (new URLSearchParams(window.location.search).has('storage')) return <StorageFrames />
   if (new URLSearchParams(window.location.search).has('history')) return <HistoryFrames />
   if (new URLSearchParams(window.location.search).has('icon-followups')) return <IconFollowupsFrames />
+  if (new URLSearchParams(window.location.search).has('app-tier')) return <AppTierFrames />
   if (new URLSearchParams(window.location.search).has('turn-polish')) return <TurnPolishFrames />
   return (
     <div className="min-h-full bg-background p-4 text-foreground">

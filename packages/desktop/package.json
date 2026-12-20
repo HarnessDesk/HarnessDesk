@@ -23,7 +23,8 @@
     "dist": "electron-builder --mac --publish never -c.mac.notarize=false",
     "dist:notarized": "node script/preflight-notarize.mjs && electron-builder --mac --publish never -c.mac.notarize=true && node script/staple-dmgs.mjs",
     "pack:win": "electron-builder --win dir --x64 --publish never",
-    "dist:win": "electron-builder --win nsis --x64 --publish never"
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "test:app": "node script/app-sandbox-proof.mjs"
   },
   "devDependencies": {
     "electron": "^42.11.16",

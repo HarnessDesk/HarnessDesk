@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest'
+import { NO_PERMISSIONS, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
+
+import {
+  APP_TOKENS, appPageState, appRowState, appSourceLabel, crashSentence, deskTokens, installedApps, QUIET, readHiddenApps,
+  runningTitle, sidebarApps,
+} from './app-pages'
+import { readDestination } from './destinations'
+
+const app = (id: string, name: string, patch: Partial<PluginInstance> = {}): PluginInstance => ({
+  instanceId: id,
+  identity: { id, name, source: { kind: 'local', path: `/plugins/${id}` } },
+  state: { type: 'active' },
+  revision: 1,
+  permissions: { ...NO_PERMISSIONS, app: true },
+  injects: [],
+  provides: [],
+  contributions: [],
+  enabled: true,
+  app: { icon: null },
+  ...patch,
+}) as unknown as PluginInstance
+
+const failed = (message: string): PluginState => ({ type: 'failed', message }) as PluginState
+
+describe('the Apps group', () => {
+  it('lists only plugins with a screen, turned on and not hidden, by name', () => {
+    const plain = { ...app('plain', 'Plain'), app: undefined } as PluginInstance
+    const plugins = [app('zeta', 'Zeta notes'), plain, app('video', 'Video Studio'), app('off', 'Archive', { enabled: false }), app('alpha', 'alpha board')]
+    expect(sidebarApps(plugins, []).map(one => one.id)).toEqual(['alpha', 'video', 'zeta'])
+    expect(sidebarApps(plugins, ['video']).map(one => one.id)).toEqual(['alpha', 'zeta'])
+    expect(sidebarApps([plain], [])).toEqual([])
+  })
+
+  it('finds a hidden app by name anyway', () => {
+    expect(installedApps([app('video', 'Video Studio')]).map(one => one.name)).toEqual(['Video Studio'])
+  })
+
+  it('reads the hidden list as ids, each once', () => {
+    expect(readHiddenApps(['video', 'video', 3, '', 'notes'])).toEqual(['video', 'notes'])
+    expect(readHiddenApps('video')).toEqual([])
+  })
+})
+
+describe('a row’s mark', () => {
+  const running = { title: 'Rendering Launch cut', progress: 0.42, left: 'about 3 min left' }
+  const failure = { title: 'Export', reason: 'the disk is full' }
+
+  it('puts Needs you first, then a failure, then a job running', () => {
+    const plugin = app('video', 'Video Studio')
+    expect(appRowState(plugin, { asks: 1, failed: failure, running }, false).kind).toBe('needs-you')
+    expect(appRowState(plugin, { asks: 0, failed: failure, running }, false)).toEqual({ kind: 'failed', title: 'Export failed: the disk is full' })
+    expect(appRowState(plugin, { asks: 0, failed: null, running }, false)).toEqual({ kind: 'running', title: 'Rendering Launch cut · 42% · about 3 min left' })
+  })
+
+  it('says stopped for a refused or crashed plugin, then open or idle', () => {
+    expect(appRowState(app('video', 'Video Studio', { state: failed('Its manifest has changed since it was installed.') }), QUIET, false).kind).toBe('stopped')
+    expect(appRowState(app('video', 'Video Studio', { app: { icon: null, stopped: { at: 0, code: 1, signal: null } } }), QUIET, true).kind).toBe('stopped')
+    expect(appRowState(app('video', 'Video Studio'), QUIET, true)).toEqual({ kind: 'open' })
+    expect(appRowState(app('video', 'Video Studio'), QUIET, false)).toEqual({ kind: 'idle' })
+  })
+
+  it('writes a job’s hover with what it knows', () => {
+    expect(runningTitle({ title: 'Uploading', progress: null, left: null })).toBe('Uploading')
+    expect(runningTitle({ title: 'Rendering', progress: 1.4, left: null })).toBe('Rendering · 100%')
+  })
+})
+
+describe('the page’s place', () => {
+  it('names why a plugin did not start', () => {
+    expect(appPageState(app('a', 'A', { state: failed('Its manifest has changed since it was installed. Install it again to review what it asks for; it stays off until then.') }))).toMatchObject({ kind: 'refused', reason: 'changed' })
+    expect(appPageState(app('a', 'A', { state: failed('Plugin "a" is a link that leads outside the plugin directory') }))).toMatchObject({ kind: 'refused', reason: 'link' })
+    expect(appPageState(app('a', 'A', { state: failed('this plugin needs plugin API ^9') }))).toMatchObject({ kind: 'refused', reason: 'version' })
+    expect(appPageState(app('a', 'A', { state: failed('Its app file is missing.') }))).toMatchObject({ kind: 'refused', reason: 'missing' })
+  })
+
+  it('refuses a screen that was never agreed to', () => {
+    expect(appPageState(app('a', 'A', { permissions: NO_PERMISSIONS }))).toMatchObject({ kind: 'refused' })
+  })
+
+  it('tells a crash from a refusal, starting from running, and off from both', () => {
+    expect(appPageState(app('a', 'A', { app: { icon: null, stopped: { at: 1, code: 1, signal: null } } }))).toEqual({ kind: 'crashed', at: 1, code: 1, signal: null })
+    expect(appPageState(app('a', 'A', { state: { type: 'loading' } as PluginState }))).toEqual({ kind: 'starting' })
+    expect(appPageState(app('a', 'A'))).toEqual({ kind: 'running' })
+    expect(appPageState(app('a', 'A', { enabled: false }))).toEqual({ kind: 'off' })
+  })
+
+  it('says when and how the process quit', () => {
+    const at = new Date(2026, 11, 19, 14, 31).getTime()
+    expect(crashSentence({ kind: 'crashed', at, code: 1, signal: null }, 'en-US')).toBe('Its process quit at 2:31 PM (exit code 1).')
+    expect(crashSentence({ kind: 'crashed', at, code: null, signal: 'SIGKILL' }, 'en-US')).toBe('Its process quit at 2:31 PM (SIGKILL).')
+  })
+
+  it('names where a plugin came from, not what it claims', () => {
+    expect(appSourceLabel(app('a', 'A'))).toBe('Local')
+    const npm = (specifier: string) => appSourceLabel(app('a', 'A', { identity: { id: 'a', name: 'A', source: { kind: 'npm', specifier } } as PluginInstance['identity'] }))
+    expect(npm('@acme.dev/video-studio@1.2.0')).toBe('acme.dev')
+    expect(npm('@acme.dev/video-studio')).toBe('acme.dev')
+    expect(npm('video-studio@1.2.0')).toBe('video-studio')
+  })
+
+  it('is a destination that survives a restart only under a plugin id', () => {
+    expect(readDestination({ kind: 'app', id: 'video-studio' })).toEqual({ kind: 'app', id: 'video-studio' })
+    expect(readDestination({ kind: 'app', id: '../desk' })).toBeNull()
+    expect(readDestination({ kind: 'app' })).toBeNull()
+  })
+})
+
+it('lends pages only the listed tokens, resolved', () => {
+  const values: Record<string, string> = { '--hd-foreground': ' #111 ', '--hd-secret': 'x', '--hd-background': '' }
+  const tokens = deskTokens({ getPropertyValue: name => values[name] ?? '' })
+  expect(tokens).toEqual({ '--hd-foreground': '#111' })
+  expect(APP_TOKENS.every(name => name.startsWith('--hd-'))).toBe(true)
+})

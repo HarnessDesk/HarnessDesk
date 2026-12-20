@@ -30,6 +30,9 @@ import { leadEnabled } from './lead-feature.mjs'
 import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
+import { MessageChannelMain, protocol } from 'electron'
+import { createAppPages } from './app-pages.mjs'
+import { appSchemePrivileges } from './app-sandbox.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
@@ -142,6 +145,16 @@ const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut,
 app.once('will-quit', () => computerIndicator.dispose())
 let logger = null
 let extensions = null
+// A plugin's own screen (`app-pages.mjs`). Its scheme is registered before the
+// app is ready, as Chromium requires; its pages attach as web views below.
+protocol.registerSchemesAsPrivileged([appSchemePrivileges()])
+const appPages = createAppPages({
+  session, ipcMain, MessageChannelMain, BrowserWindow,
+  kitDirectory: join(assetsDir, 'app-kit'),
+  preload: join(here, 'app-preload.cjs'),
+  extensions: () => extensions,
+  logger: { warn: (message, data) => logger?.warn(message, data) },
+})
 /** The app menu's update item — `app-updates.mjs` decides what it says. */
 let updateMenuItem = null
 let repairMode = false
@@ -210,6 +223,7 @@ const createWindow = async (url) => {
   })
 
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (appPages.attach(event, webPreferences, params)) return
     delete webPreferences.preload
     webPreferences.nodeIntegration = false
     webPreferences.contextIsolation = true
@@ -227,6 +241,7 @@ const createWindow = async (url) => {
   // what a browser does, and the reason the pane has tabs — or leaves for the
   // OS browser. The renderer keeps `linksInPane` and tells us on every change.
   window.webContents.on('did-attach-webview', (_event, guest) => {
+    if (appPages.adopt(guest)) return
     const profile = browserEngine.profileOfSession(guest.session)
     if (profile === undefined) {
       guest.close()

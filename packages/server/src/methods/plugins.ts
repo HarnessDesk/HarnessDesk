@@ -76,6 +76,8 @@ export const pluginMethods = {
     return null
   },
 
+  'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
+
   'capability/list': (ctx, params) => {
     const { kind, ...scope } = params
     const listed = ctx.extensions().list(kind, scope)

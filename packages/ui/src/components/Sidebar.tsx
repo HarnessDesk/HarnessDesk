@@ -1,4 +1,5 @@
 import { LeadSidebarEntry } from './LeadSidebarEntry'
+import { SidebarApps } from './SidebarApps'
 import { defaultRuntimeOf } from '../state/snapshot'
 import { describeStrip, type StripMeter } from '../lib/plan-strip'
 import { SidebarUpdate } from './SidebarUpdate'
@@ -93,6 +94,7 @@ export const Sidebar = ({
   onSignIn,
   onSearch,
   activeDestination = null,
+  activeApp = null,
   active = true, settings, listFilter, sessionsOwner = true,
 }: {
   onOpenSettings: (section?: Section) => void
@@ -112,6 +114,8 @@ export const Sidebar = ({
   listFilter?: { value: string; onChange: (value: string) => void }
   sessionsOwner?: boolean
   activeDestination?: 'teams' | 'flows' | 'agents' | 'library' | 'plugins' | 'dashboard' | 'lead' | null
+  /** The plugin whose own screen is in front, by id. */
+  activeApp?: string | null
 }) => {
   const collaboration = useContext(CollaborationSidebar)
   const layout = useContext(LeftColumnLayout)
@@ -175,7 +179,7 @@ export const Sidebar = ({
     <HarnessMark size={14} />
     <Text role="wordmark" truncate title={snapshot.workspace?.path ?? undefined}>HarnessDesk</Text>
   </Bar>
-  const destinations = (
+  const destinations = (<>
       <LeftColumnGroup label="Main sections" heading={false}>
         {!collaboration && snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} />}
         {pageDoors.map(door => <LeftColumnRow key={door.id} label={door.label} icon={door.icon}
@@ -184,7 +188,8 @@ export const Sidebar = ({
           trailing={door.count > 0 ? { kind: 'count', value: door.count,
             label: `${door.count} Runtimes need attention` } : undefined} />)}
       </LeftColumnGroup>
-  )
+      <SidebarApps selected={activeApp} />
+  </>)
   const sessionsHead = (
     <LeftColumnNavigation>
       {/* Usable before any folder is chosen: a conversation can start without
@@ -212,7 +217,7 @@ export const Sidebar = ({
       <SessionTree
         projectsHead={collaboration ? projectsHead : undefined}
         now={now}
-        suppressSelection={activeDestination !== null}
+        suppressSelection={activeDestination !== null || activeApp !== null}
         searching={searchQuery.length > 0}
         filter={searchQuery}
         searchEmptyState={searchQuery && !snapshot.historyLoading ? (

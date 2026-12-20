@@ -1,0 +1,77 @@
+// Native proof of a plugin's own screen, in a real Chromium.
+//
+// Starts Electron on script/fixtures/app-sandbox/child.mjs with an owned,
+// throwaway profile, and holds what the pages found: no Node, no desk API,
+// no network, no other plugin's files, no dialogs, no inline script; a call
+// reaches its own plugin and an event reaches its own page only; a plugin
+// with no screen grant gets no page; the desk's offline state arrives.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import electron from 'electron'
+
+const profile = await mkdtemp(join(tmpdir(), 'hd-app-proof-'))
+const fixture = fileURLToPath(new URL('./fixtures/app-sandbox/child.mjs', import.meta.url))
+
+const run = () => new Promise((resolve, reject) => {
+  const child = spawn(electron, [...(process.platform === 'linux' ? ['--no-sandbox'] : []), fixture], {
+    env: {
+      HOME: profile, TMPDIR: profile, PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8',
+      HD_APP_PROFILE: profile,
+      ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
+      ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let out = ''
+  child.stdout.on('data', chunk => { out += chunk })
+  child.stderr.pipe(process.stderr, { end: false })
+  const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('the proof timed out')) }, 60_000)
+  child.once('error', reject)
+  child.once('close', (code) => {
+    clearTimeout(timer)
+    const line = out.split('\n').find(text => text.startsWith('HD_APP_PROOF '))
+    if (code !== 0 || !line) reject(new Error(`the proof exited ${code}\n${out}`))
+    else resolve(JSON.parse(line.slice('HD_APP_PROOF '.length)))
+  })
+})
+
+try {
+  const facts = await run()
+  const { studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits } = facts
+  for (const page of [studio, otherFirst]) {
+    assert.equal(page.error, undefined, page.error)
+    assert.equal(page.require, 'undefined', 'no Node')
+    assert.equal(page.process, 'undefined', 'no Node')
+    assert.equal(page.desk, 'undefined', "no desk API")
+    assert.deepEqual(page.bridgeKeys, ['connect'], 'the bridge is one function')
+    assert.equal(page.inline, 'blocked', 'no inline script')
+    assert.equal(page.eval, 'blocked', 'no eval')
+    assert.equal(page.opener, 'blocked', 'no windows')
+    assert.equal(page.isTop, true, 'the page is its own top frame, with no way to the desk page')
+    assert.equal(page.alertReturnedAtOnce, true, 'no dialogs')
+    for (const way of ['fetchLoopback', 'fetchOther', 'imageOther', 'image', 'socket', 'stylesheet', 'storageOther']) assert.equal(page[way], 'blocked', way)
+    assert.equal(page.fetchOwn, 'reached', 'its own files load')
+    assert.equal(page.worker, 'blocked', 'no workers from blobs')
+    assert.equal(page.connectAgain, true)
+    assert.match(page.missing, /does not answer "missing"/)
+  }
+  assert.deepEqual(hits, [], 'nothing a page did reached the network')
+  assert.deepEqual(studio.reply, { pong: { from: 'studio' }, by: 'studio' }, "studio's page reached studio's plugin")
+  assert.deepEqual(otherFirst.reply, { pong: { from: 'other' }, by: 'other' })
+  assert.deepEqual(studio.heard, [{ from: 'plugin' }], "studio's page heard its plugin's event")
+  assert.deepEqual(other.heard, [], "the other page heard nothing of studio's plugin")
+  assert.equal(studioOnline, false, 'the page heard the desk go offline')
+  assert.equal(offline, true)
+  assert.equal(refused.length, 1, "one plugin's origin on another's partition is refused before it exists")
+  assert.match(refused[0], /^harnessdesk-app-studio harnessdesk-app:\/\/other\//)
+  assert.match(plain, /It has no screen of its own\./)
+  assert.ok(notes.some(note => note.pluginId === 'studio' && note.state === 'ready'), 'the desk heard the page was ready')
+  assert.ok(!notes.some(note => note.pluginId === 'plain'), 'the plain plugin never connected')
+  console.log('App sandbox: no Node, no desk, no network, no other plugin, one line to its own plugin — passed.')
+} finally {
+  await rm(profile, { recursive: true, force: true })
+}

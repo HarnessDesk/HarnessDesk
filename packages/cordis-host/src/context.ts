@@ -1,5 +1,6 @@
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability } from './ios-types.js'
+import type { AppJson } from './app.js'
 import type {
   CommandSpec,
   ContextSpec,
@@ -158,6 +159,17 @@ export interface HarnessContext {
    * A plugin that wants content reads it with `ctx.fs`, under the gate that
    * governs every other read it makes.
    */
+  /**
+   * The plugin's side of its own screen. Requires the `app` permission and
+   * an `app` in the manifest. The page calls a method by name and gets the
+   * handler's answer; `post` sends an event to every open page. JSON only,
+   * both ways, and no authority of its own: a handler acts with this
+   * plugin's grants. See `app.ts`.
+   */
+  readonly app: {
+    onMessage(method: string, handler: (params: AppJson) => unknown): () => void
+    post(name: string, data?: unknown): Promise<number>
+  }
   readonly editor: {
     open(path: string): Promise<void>
     decorate(path: string, decorations: readonly UiDecoration[]): Promise<void>

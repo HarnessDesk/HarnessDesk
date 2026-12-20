@@ -1,0 +1,211 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NO_PERMISSIONS, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
+
+import { MAIN_PAGE_ENTRIES } from '../app/main-page-entries'
+import type { AppPageEvent } from '../lib/desktop'
+import { DestinationPageScope } from '../panels/destination-page'
+import { TopBarOutlet, TopBarProvider } from '../panels/top-bar'
+import { StoreProvider } from '../state/context'
+import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { AppPage } from './AppPage'
+import { SidebarApps } from './SidebarApps'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const studio = (patch: Partial<PluginInstance> = {}): PluginInstance => ({
+  instanceId: 'video-studio',
+  identity: { id: 'video-studio', name: 'Video Studio', source: { kind: 'local', path: '/plugins/video-studio' } },
+  state: { type: 'active' },
+  revision: 1,
+  permissions: { ...NO_PERMISSIONS, app: true },
+  injects: [],
+  provides: [],
+  contributions: [],
+  enabled: true,
+  app: { icon: null },
+  ...patch,
+}) as unknown as PluginInstance
+
+let container: HTMLDivElement
+let root: Root
+let pageEvents: ((event: AppPageEvent) => void) | null
+let setDesk: ReturnType<typeof vi.fn>
+
+const shell = () => {
+  setDesk = vi.fn()
+  ;(window as { harnessdesk?: unknown }).harnessdesk = {
+    appPages: { setDesk, onEvent: (handler: (event: AppPageEvent) => void) => { pageEvents = handler; return () => { pageEvents = null } } },
+  }
+}
+
+const storeWith = (plugins: readonly PluginInstance[], patch: Partial<AppSnapshot> = {}) => {
+  const snapshot = { ...emptySnapshot(), status: 'open', plugins, ...patch } as AppSnapshot
+  return {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    restartPlugin: vi.fn(async () => {}),
+    readPluginLog: vi.fn(async () => ['plugin started', 'Error: render failed']),
+    setPluginEnabled: vi.fn(async () => {}),
+    openDestination: vi.fn(),
+    uninstallPlugin: vi.fn(async () => {}),
+    setAppHidden: vi.fn(async () => {}),
+    loadPlugins: vi.fn(async () => {}),
+  } as unknown as AppStore & { restartPlugin: ReturnType<typeof vi.fn>; openDestination: ReturnType<typeof vi.fn> }
+}
+
+const mountPage = (store: AppStore) => act(() => root.render(<StoreProvider store={store}><TopBarProvider>
+  <TopBarOutlet owner="destination:app" fallback={{ place: 'nothing', more: () => null }} />
+  <DestinationPageScope owner="destination:app" active><AppPage id="video-studio" /></DestinationPageScope>
+</TopBarProvider></StoreProvider>))
+
+const text = () => container.textContent ?? ''
+const guest = () => container.querySelector('webview')
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  pageEvents = null
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  delete (window as { harnessdesk?: unknown }).harnessdesk
+  vi.useRealTimers()
+})
+
+it('is a main destination', () => {
+  expect(MAIN_PAGE_ENTRIES.app).toBeTypeOf('function')
+})
+
+describe('the app page', () => {
+  it('keeps the desk’s bar: the app’s name, where it came from, and Reload', () => {
+    shell()
+    mountPage(storeWith([studio()]))
+    const reload = container.querySelector<HTMLButtonElement>('[aria-label="Reload Video Studio"]')
+    expect(reload).toBeTruthy()
+    expect(text()).toContain('Video Studio')
+    expect(text()).toContain('Local')
+  })
+
+  it('fills the main area with its page, on its own origin and partition', () => {
+    shell()
+    mountPage(storeWith([studio()]))
+    expect(guest()?.getAttribute('src')).toBe('harnessdesk-app://video-studio/')
+    expect(guest()?.getAttribute('partition')).toBe('harnessdesk-app-video-studio')
+  })
+
+  it('says it is starting after half a second, and not answering after fifteen', () => {
+    vi.useFakeTimers()
+    shell()
+    mountPage(storeWith([studio()]))
+    expect(text()).not.toContain('Starting Video Studio…')
+    act(() => { vi.advanceTimersByTime(500) })
+    expect(text()).toContain('Starting Video Studio…')
+    act(() => { vi.advanceTimersByTime(14_500) })
+    expect(text()).toContain('Video Studio is not answering')
+    expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Restart')).toBe(true)
+  })
+
+  it('shows the page once it says it is ready', () => {
+    vi.useFakeTimers()
+    shell()
+    mountPage(storeWith([studio()]))
+    act(() => { vi.advanceTimersByTime(600) })
+    act(() => pageEvents?.({ pluginId: 'other', state: 'ready' }))
+    expect(text()).toContain('Starting Video Studio…')
+    act(() => pageEvents?.({ pluginId: 'video-studio', state: 'ready' }))
+    expect(text()).not.toContain('Starting Video Studio…')
+    expect(guest()?.hasAttribute('inert')).toBe(false)
+  })
+
+  it('offers Reload when only the page failed', () => {
+    shell()
+    mountPage(storeWith([studio()]))
+    act(() => pageEvents?.({ pluginId: 'video-studio', state: 'page-gone' }))
+    expect(text()).toContain('Video Studio’s page stopped'.replace('’', "'"))
+    expect(text()).toContain('Its process is still running.')
+  })
+
+  it('draws a refusal in the page’s place, with the way back', () => {
+    shell()
+    mountPage(storeWith([studio({ state: { type: 'failed', message: 'Its manifest has changed since it was installed. Install it again to review what it asks for; it stays off until then.' } as PluginState })]))
+    expect(text()).toContain("Video Studio didn't start")
+    const labels = [...container.querySelectorAll('button')].map(button => button.textContent)
+    expect(labels).toContain('Review and allow')
+    expect(labels).toContain('Uninstall')
+    expect(guest()).toBeNull()
+  })
+
+  it('draws a crash with when it quit, Restart and its log', async () => {
+    shell()
+    const store = storeWith([studio({ state: { type: 'failed', message: 'crashed repeatedly' } as PluginState, app: { icon: null, stopped: { at: new Date(2026, 11, 19, 14, 31).getTime(), code: 1, signal: null } } })])
+    mountPage(store)
+    expect(text()).toContain('Video Studio stopped')
+    expect(text()).toMatch(/Its process quit at .*\(exit code 1\)/)
+    const restart = [...container.querySelectorAll('button')].find(button => button.textContent === 'Restart')!
+    act(() => restart.click())
+    expect(store.restartPlugin).toHaveBeenCalledWith('video-studio')
+    const log = [...container.querySelectorAll('button')].find(button => button.textContent === 'Show its log')!
+    await act(async () => log.click())
+    expect(document.body.textContent).toContain('Error: render failed')
+  })
+
+  it('carries the desk’s offline notice, and tells its pages', () => {
+    shell()
+    mountPage(storeWith([studio()]))
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    act(() => { window.dispatchEvent(new Event('offline')) })
+    expect(text()).toContain("You're offline.")
+    expect(setDesk).toHaveBeenCalledWith({ online: false })
+    online.mockRestore()
+  })
+
+  it('lends its pages the desk’s tokens when it opens', () => {
+    shell()
+    mountPage(storeWith([studio()]))
+    expect(setDesk).toHaveBeenCalledWith(expect.objectContaining({ tokens: expect.any(Object) }))
+  })
+
+  it('says where it opens in a plain browser, with no page at all', () => {
+    mountPage(storeWith([studio()]))
+    expect(text()).toContain('Video Studio opens in the HarnessDesk app')
+    expect(guest()).toBeNull()
+  })
+
+  it('says an uninstalled app is gone', () => {
+    shell()
+    mountPage(storeWith([]))
+    expect(text()).toContain('This app is not installed')
+  })
+})
+
+describe('the sidebar’s Apps group', () => {
+  const mountGroup = (store: AppStore, selected: string | null = null) =>
+    act(() => root.render(<StoreProvider store={store}><SidebarApps selected={selected} /></StoreProvider>))
+  const group = () => container.querySelector('[aria-label="Apps"]')
+
+  it('is not there until an app is installed', () => {
+    mountGroup(storeWith([{ ...studio(), app: undefined } as PluginInstance]))
+    expect(group()).toBeNull()
+    mountGroup(storeWith([studio()]))
+    expect(group()?.textContent).toContain('Video Studio')
+  })
+
+  it('leaves out a hidden app', () => {
+    mountGroup(storeWith([studio()], { hiddenApps: ['video-studio'] }))
+    expect(group()).toBeNull()
+  })
+
+  it('marks a stopped app with the word, and opens the app on a press', () => {
+    const store = storeWith([studio({ state: { type: 'failed', message: 'Its app file is missing.' } as PluginState })])
+    mountGroup(store)
+    expect(group()?.textContent).toContain('Stopped')
+    const row = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Video Studio'))!
+    act(() => row.click())
+    expect(store.openDestination).toHaveBeenCalledWith({ kind: 'app', id: 'video-studio' })
+  })
+})

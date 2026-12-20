@@ -33,6 +33,7 @@ export interface TopBarProps {
   readonly parent?: { readonly label: string; readonly run: () => void }
   readonly parents?: readonly { readonly label: string; readonly run: () => void }[]
   readonly placeAvatar?: ReactNode
+  /** A small glyph before the title, in the title's own gap: a plugin app's icon. */
   readonly mark?: ReactNode
   readonly place: ReactNode
   /** The subject's own verbs: the title becomes a menu button with a ⌄. */
@@ -150,6 +151,7 @@ export const TopBar = (props: TopBarProps) => {
       <div data-topbar="place" className={styles.place}>
         {!props.placeAvatar && props.state && <div data-topbar="state" className={styles.fixed}>{props.state}</div>}
         {props.place != null && <div data-topbar-title className={styles.title} title={props.placeTitle}>
+          {props.mark != null && !props.placeMenu && <span data-topbar="mark" className="inline-flex shrink-0" aria-hidden="true">{props.mark}</span>}
           {props.placeMenu ? <Popover title={props.placeTitle} triggerVariant={{ variant: 'ghost', size: 'sm', className: 'border-0 px-2' }} icons="all" panelWidth={props.placeAvatar ? 'wide' : 'content'}
             label={<span data-topbar-place-menu className={styles.placeMenu}>{props.placeAvatar && <span className="inline-flex shrink-0" aria-hidden="true">{props.placeAvatar}</span>}<Text role={props.placeAvatar ? 'section' : 'subject'} truncate>{props.place}</Text><CaretIcon /></span>}>
             {close => <Menu close={close}>{props.placeMenu?.(close)}</Menu>}

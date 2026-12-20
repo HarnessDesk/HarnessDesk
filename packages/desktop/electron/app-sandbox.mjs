@@ -1,0 +1,234 @@
+import { createReadStream } from 'node:fs'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { extname, isAbsolute, join, relative } from 'node:path'
+import { Readable } from 'node:stream'
+
+/**
+ * A plugin's own screen: where its page comes from, and the walls around it.
+ *
+ * Each plugin granted `app` gets one origin, `harnessdesk-app://<plugin id>`,
+ * in a session of its own that keeps nothing on disk. That session answers
+ * the scheme for its own plugin's folder and nothing else, and refuses every
+ * request that is not to its own origin, so the page has no network and
+ * cannot load another plugin's files or the desk's. The page runs with no
+ * Node, context isolation and the Chromium sandbox, under a content policy
+ * that admits only its own origin. Its one way out is the message port the
+ * desk hands it (`app-bridge.mjs`).
+ *
+ * Everything here takes Electron's objects as arguments, so the walls are
+ * tested without starting Electron (`app-sandbox.test.mjs`), and proven with
+ * it in `script/app-sandbox-proof.mjs`.
+ */
+
+export const APP_SCHEME = 'harnessdesk-app'
+
+/** The kit's folder on every page's origin, versioned with the plugin API's major. */
+export const APP_KIT_PATH = '/.harnessdesk/kit/1/'
+
+const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
+
+/** No `persist:` prefix: an app page's session keeps nothing on disk. Its state lives in its plugin process. */
+export const appPartition = (pluginId) => `harnessdesk-app-${pluginId}`
+
+export const appPluginOfPartition = (partition) => {
+  const match = /^harnessdesk-app-(.+)$/.exec(typeof partition === 'string' ? partition : '')
+  return match && PLUGIN_ID.test(match[1]) ? match[1] : null
+}
+
+export const appOrigin = (pluginId) => `${APP_SCHEME}://${pluginId}`
+
+/** The plugin whose origin a URL is on, or null for any other URL. */
+export const appPluginOfUrl = (url) => {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== `${APP_SCHEME}:` || parsed.username || parsed.password || parsed.port) return null
+    return PLUGIN_ID.test(parsed.hostname) ? parsed.hostname : null
+  } catch {
+    return null
+  }
+}
+
+/** Registered before the app is ready: a standard, secure scheme, so the page has a real origin of its own. */
+export const appSchemePrivileges = () => ({
+  scheme: APP_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: false, allowServiceWorkers: false, bypassCSP: false, codeCache: false },
+})
+
+/**
+ * The page's content policy: its own origin, and nothing else. Inline style
+ * is allowed (the kit's controls and most page builders set it); inline
+ * script is not.
+ */
+export const APP_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "manifest-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ')
+
+const HEADERS = {
+  'Content-Security-Policy': APP_CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'X-DNS-Prefetch-Control': 'off',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Cache-Control': 'no-store',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), payment=(), display-capture=(), fullscreen=(), clipboard-read=()',
+}
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm',
+}
+
+const answer = (status, body, type = 'text/plain; charset=utf-8') =>
+  new Response(body, { status, headers: { ...HEADERS, 'Content-Type': type } })
+
+const within = (root, path) => {
+  const step = relative(root, path)
+  return step === '' || (!step.startsWith('..') && !isAbsolute(step))
+}
+
+/**
+ * The file a request path names inside a page's folder, followed through
+ * links and refused when it lands outside; null when there is none.
+ */
+export const appFileFor = async (root, pathname, entry) => {
+  let decoded
+  try { decoded = decodeURIComponent(pathname) } catch { return null }
+  if (decoded === '/' || decoded === '') decoded = `/${entry}`
+  if (/[\0\\]/.test(decoded)) return null
+  const parts = decoded.split('/').filter(Boolean)
+  if (parts.some(part => part === '.' || part === '..')) return null
+  try {
+    const real = await realpath(join(root, ...parts))
+    if (!within(await realpath(root), real)) return null
+    return (await stat(real)).isFile() ? real : null
+  } catch {
+    return null
+  }
+}
+
+/** A token's value, as the desk lends it: plain CSS, nothing that loads, nothing that escapes its declaration. */
+const TOKEN_NAME = /^--hd-[a-z0-9-]{1,64}$/
+const TOKEN_VALUE = /^[\w\s#%(),.+\-/'"*!]{0,240}$/
+export const readTokens = (raw) => {
+  const tokens = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return tokens
+  for (const [name, value] of Object.entries(raw).slice(0, 800)) {
+    if (!TOKEN_NAME.test(name) || typeof value !== 'string') continue
+    const trimmed = value.trim()
+    if (!TOKEN_VALUE.test(trimmed) || /url\s*\(|image\s*\(|image-set|expression|@|\\/i.test(trimmed)) continue
+    tokens[name] = trimmed
+  }
+  return tokens
+}
+
+export const tokensCss = (tokens) =>
+  `:root {\n${Object.entries(readTokens(tokens)).map(([name, value]) => `  ${name}: ${value};`).join('\n')}\n}\n`
+
+/**
+ * Answers one request on a plugin's origin.
+ *
+ * `page()` is asked every time: the plugin must be on, running and agreed to
+ * as it is now, not as it was when the page first loaded. The kit's folder
+ * is the desk's and cannot be shadowed by a file of the plugin's.
+ */
+export const serveAppRequest = async (request, { pluginId, page, kitDirectory, tokens }) => {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return answer(405, 'Not allowed.')
+  let url
+  try { url = new URL(request.url) } catch { return answer(400, 'Not a page address.') }
+  if (appPluginOfUrl(request.url) !== pluginId) return answer(404, 'Not found.')
+  if (url.pathname.startsWith(APP_KIT_PATH)) {
+    const name = url.pathname.slice(APP_KIT_PATH.length)
+    if (name === 'tokens.css') return answer(200, tokensCss(tokens()), TYPES['.css'])
+    if (name !== 'kit.css' && name !== 'kit.js') return answer(404, 'Not found.')
+    return answer(200, await readFile(join(kitDirectory, name)), TYPES[extname(name)])
+  }
+  const served = await page(pluginId)
+  if (!served?.ok) return answer(403, served?.reason ?? 'This screen is not available.')
+  const file = await appFileFor(served.root, url.pathname, served.entry)
+  if (!file) return answer(404, 'Not found.')
+  const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
+  if (request.method === 'HEAD') return answer(200, null, type)
+  return answer(200, Readable.toWeb(createReadStream(file)), type)
+}
+
+/**
+ * The walls of one plugin's session. Called once per session, before the
+ * page's web view attaches, so nothing loads before they stand.
+ */
+export const hardenAppSession = (ses, pluginId, serve) => {
+  const own = appOrigin(pluginId)
+  ses.protocol.handle(APP_SCHEME, request => serve(request))
+  // The network, every scheme of it: only its own origin is answered.
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !(details.url === own || details.url.startsWith(`${own}/`)) })
+  })
+  // A request that got past the line above would meet a proxy that is not there.
+  void ses.setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1', proxyBypassRules: '' })?.catch?.(() => {})
+  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
+  ses.setDevicePermissionHandler?.(() => false)
+  ses.setDisplayMediaRequestHandler?.((_request, callback) => callback({}))
+  ses.setSpellCheckerEnabled?.(false)
+  ses.on('will-download', event => event.preventDefault())
+}
+
+/**
+ * The web view's own settings for an app page, whatever the window's element
+ * asked for: the plugin's own partition, the desk's minimal bridge preload
+ * and nothing else; no Node, isolated, sandboxed, no popups, and no dialogs a
+ * page could dress as the desk's.
+ */
+export const appWebPreferences = (webPreferences, { pluginId, preload }) => {
+  for (const key of Object.keys(webPreferences)) delete webPreferences[key]
+  Object.assign(webPreferences, {
+    partition: appPartition(pluginId),
+    preload,
+    nodeIntegration: false,
+    nodeIntegrationInWorker: false,
+    nodeIntegrationInSubFrames: false,
+    contextIsolation: true,
+    sandbox: true,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    experimentalFeatures: false,
+    webviewTag: false,
+    plugins: false,
+    disablePopups: true,
+    disableDialogs: true,
+    navigateOnDragDrop: false,
+    spellcheck: false,
+    enableWebSQL: false,
+    autoplayPolicy: 'document-user-activation-required',
+    disableHtmlFullscreenWindowResize: true,
+  })
+  return webPreferences
+}
+
+/** Keeps a page on its own origin: no windows, no navigation away, no frames elsewhere. */
+export const guardAppGuest = (guest, pluginId) => {
+  const ownUrl = url => appPluginOfUrl(url) === pluginId
+  guest.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // Electron passes the address on the event; older builds passed it second.
+  for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
+    guest.on(name, (event, url) => { if (!ownUrl(event?.url ?? url)) event.preventDefault() })
+  }
+  guest.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
+}

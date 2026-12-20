@@ -1,0 +1,114 @@
+import { useEffect, useMemo, useState } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { NO_PERMISSIONS, pluginInstanceId, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
+
+import { CameraIcon } from '../components/Icons'
+import { InstallPlugin } from '../components/InstallPlugin'
+import type { AppPageEvent, DesktopBridge } from '../lib/desktop'
+import type { AppSnapshot } from '../state/store'
+import { useTheme } from '../state/theme'
+import { Mount, previewStore, store } from './harness'
+import { Frame } from './main'
+import { PagePreview } from './page-preview'
+
+/**
+ * A plugin's own screen, framed (`preview.html?app-tier`, `&theme=dark`).
+ *
+ * The desk's whole window, on a public synthetic store, with two apps
+ * installed: the sidebar's Apps group under the desk's own rows, the app's
+ * top bar, and each state the desk draws in the page's place. A plain browser
+ * has no sandbox to give a page, so this module stands in a shell bridge
+ * with only the app-page channel; the states below are the desk's, not a page's.
+ */
+
+const params = new URLSearchParams(window.location.search)
+const theme: AppSnapshot['theme'] = params.get('theme') === 'dark' ? 'dark' : 'light'
+
+/**
+ * A plugin's manifest icon, as the host reads it: a data: image the desk tints.
+ * Any shape will do for a frame, so it borrows one of the desk's own glyphs.
+ */
+const camera = `data:image/svg+xml;base64,${btoa(renderToStaticMarkup(<CameraIcon size={24} />))}`
+
+const app = (id: string, name: string, patch: Partial<PluginInstance> = {}): PluginInstance => ({
+  instanceId: pluginInstanceId(id),
+  identity: { id, name, version: '1.2.0', source: { kind: 'npm', specifier: `@acme.dev/${id}@1.2.0` } },
+  state: { type: 'active' },
+  revision: 1,
+  permissions: { ...NO_PERMISSIONS, app: true, workspace: { read: true, write: true } },
+  injects: [],
+  provides: [],
+  contributions: [],
+  enabled: true,
+  app: { icon: camera },
+  ...patch,
+}) as PluginInstance
+
+const changed: PluginState = { type: 'failed', message: 'Its manifest has changed since it was installed. Install it again to review what it asks for; it stays off until then.' }
+const stopped = { at: new Date(2026, 11, 19, 14, 31).getTime(), code: 1, signal: null }
+
+const SCENES = {
+  running: [app('video-studio', 'Video Studio'), app('field-notes', 'Field Notes', { app: { icon: null } })],
+  refused: [app('video-studio', 'Video Studio', { state: changed }), app('field-notes', 'Field Notes', { app: { icon: null } })],
+  crashed: [app('video-studio', 'Video Studio', { state: { type: 'failed', message: 'crashed repeatedly' }, app: { icon: camera, stopped } }), app('field-notes', 'Field Notes', { app: { icon: null } })],
+} satisfies Record<string, PluginInstance[]>
+
+/**
+ * The desktop shell's bridge, as far as these frames need one: pages exist,
+ * and none of them has said it is ready, so the desk's own waiting states show.
+ * Its other required members do nothing; the optional ones are left out.
+ */
+const listeners = new Set<(event: AppPageEvent) => void>()
+const shellStandIn: DesktopBridge = {
+  platform: 'darwin',
+  openExternal: () => {},
+  setTitle: () => {},
+  onShortcut: () => () => {},
+  appPages: { setDesk: () => {}, onEvent: (handler: (event: AppPageEvent) => void) => { listeners.add(handler); return () => { listeners.delete(handler) } } },
+}
+if (params.has('app-tier') && !params.has('plain')) (window as { harnessdesk?: unknown }).harnessdesk = shellStandIn
+
+const AppDesk = ({ plugins, offline = false, ready = false }: { readonly plugins: readonly PluginInstance[]; readonly offline?: boolean; readonly ready?: boolean }) => {
+  const fixture = useMemo(() => previewStore({ ...store.getSnapshot(), plugins: [...store.getSnapshot().plugins, ...plugins], theme }), [plugins])
+  useEffect(() => {
+    if (!offline) return
+    const real = Object.getOwnPropertyDescriptor(Navigator.prototype, 'onLine')
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false })
+    window.dispatchEvent(new Event('offline'))
+    return () => { if (real) Object.defineProperty(navigator, 'onLine', real) }
+  }, [offline])
+  useEffect(() => {
+    if (!ready) return
+    const timer = window.setTimeout(() => listeners.forEach(one => one({ pluginId: 'video-studio', state: 'ready' })), 50)
+    return () => window.clearTimeout(timer)
+  }, [ready])
+  return <div className="relative h-[560px]" style={{ transform: 'translateZ(0)' }}><PagePreview fixture={fixture} page={{ kind: 'app', id: 'video-studio' }} /></div>
+}
+
+const installStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app('video-studio', 'Video Studio', { permissions: { ...NO_PERMISSIONS, workspace: { read: true, write: true } }, app: undefined })] })
+;(installStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
+  request: async (method: string) => method === 'plugin/inspect'
+    ? { id: 'video-studio', name: 'Video Studio', description: 'Cut, caption and render short videos.', version: '1.3.0', permissions: ['Read files in the open project', 'Change files in the open project', 'Show its own screen'], alreadyInstalled: true, manifestDigest: 'd'.repeat(64) }
+    : undefined,
+}
+
+/** The dialog alone has no App to put the theme on the page, so this frame puts it there itself. */
+const Themed = () => { useTheme(); return null }
+
+export const AppTierFrames = () => {
+  const scene = params.get('scene')
+  const [install, setInstall] = useState(true)
+  const show = (name: string) => !scene || scene === name
+  return <div className="grid gap-4 bg-background p-4 text-foreground">
+    {show('install') && <Frame id="app-install" title="Update that adds a screen — the new line, marked New">
+      <div className="relative h-[700px]" style={{ transform: 'translateZ(0)' }}>
+        <Mount with={installStore}><Themed />{install && <InstallPlugin source="@acme.dev/video-studio" onClose={() => setInstall(false)} />}</Mount>
+      </div>
+    </Frame>}
+    {show('ready') && <Frame id="app-ready" title={params.has('plain') ? 'In a plain browser — no sandbox, so no page' : "Apps group and the desk's bar (the page itself draws only in the desktop app)"}><AppDesk plugins={SCENES.running} ready /></Frame>}
+    {show('starting') && <Frame id="app-starting" title="Starting after half a second; not answering after fifteen"><AppDesk plugins={SCENES.running} /></Frame>}
+    {show('refused') && <Frame id="app-refused" title="Refused — it changed since it was installed"><AppDesk plugins={SCENES.refused} /></Frame>}
+    {show('crashed') && <Frame id="app-crashed" title="Crashed — stopped after the one restart"><AppDesk plugins={SCENES.crashed} /></Frame>}
+    {show('offline') && <Frame id="app-offline" title="Offline — the desk's notice"><AppDesk plugins={SCENES.running} offline ready /></Frame>}
+  </div>
+}

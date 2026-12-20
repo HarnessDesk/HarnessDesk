@@ -9243,3 +9243,40 @@ this minor version. Arbitrary npm ranges would let a manifest claim
 compatibility with versions that did not exist when it was written. A
 manifest without the field loads as before, because every plugin installed
 today predates it.
+
+## A plugin may draw its own screen, sealed — 2026-12-19
+
+Plugin panels are data, drawn by the desk's own components, so no plugin
+code runs where the desk's interface does. That holds for nearly everything a
+plugin shows, and it stays the rule. It does not hold for work whose
+interface is the work itself, such as a video timeline, a canvas or a form
+that changes as you type: nine blocks cannot draw those, and a plugin that
+needed one had nowhere to put it. So a plugin may declare a screen of its own
+(`app` in its manifest, under the `app` grant the person agrees to at
+install), and for that declared tier its own code draws.
+
+What makes that acceptable is where the code runs. The page never runs in
+the desk's renderer. It runs in a web view of its own, on an origin of its
+own, in a session that keeps nothing on disk, with no Node, context
+isolation, the Chromium sandbox and a content policy that admits only its
+own origin; its session refuses every other request. Its one way out is a
+message port the desk hands it. JSON crosses that port, each message naming
+a method of its own plugin process, and the desk forwards it to that process
+and no other. The bridge adds no authority: the plugin answers with the
+grants it already has, checked at the point of use. A page can therefore
+make its plugin do only what the plugin could do without a page. A plugin
+with no `app` gets no web view at all.
+
+The desk keeps its own chrome around the page, and that is part of the
+decision. The top bar, the sidebar row's state, the states shown in the
+page's place (refused, stopped, starting, not answering, offline) and every
+question the desk puts to the person are drawn by the desk, outside the page,
+so the person can trust them: a page cannot set its own badge or colour, and
+cannot draw or imitate an ask. The desk lends its look instead, as its tokens
+and a small kit of controls versioned with the plugin API, with no dialogs or
+overlays in it.
+
+An app page exists only in the desktop app. The same interface in a plain
+browser has no sandbox to give a page and says so, and the phone shows no
+app pages. Rule: a plugin's own code draws only in its sealed page, under a
+grant the person agreed to; everything outside the page is the desk's.

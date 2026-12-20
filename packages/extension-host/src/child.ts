@@ -18,6 +18,8 @@ import {
   setBrowserAccess,
   currentBrowserIdentity,
   setEditorEngine,
+  setAppEngine,
+  answerAppCall,
   setTeamEngine,
   setAgentsEngine,
   setForgeEngine,
@@ -327,6 +329,15 @@ const remoteEditorEngine: EditorEngine = {
 setEditorEngine(remoteEditorEngine)
 
 /**
+ * `ctx.app.post` in this process: the event goes to the parent, which knows
+ * which pages are open and delivers it to this plugin's alone. The plugin it
+ * names is ignored there; the pipe says who is speaking.
+ */
+setAppEngine({
+  post: async (_pluginId, name, data) => (await askHost('app/post', { name, data })).delivered,
+})
+
+/**
  * `ctx.team` for plugins in this process: every verb forwarded to the
  * parent, which owns the board and routes the messages. Like the editor
  * plane there is no local fallback and no flag — a claim decided in this
@@ -540,6 +551,9 @@ const handlers: Handlers = {
   'context/suggest': (params) => suggestionForgeLease.run(params.forgeLease, () =>
     withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
       withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope)))))),
+  // A page's call. The parent sends only calls from this plugin's own page;
+  // the process answers only with the plugin it is bound to.
+  'app/call': (params) => answerAppCall(onlyBound().id, params.method, params.params),
   'workspace/set': (params) => {
     kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
     return null
