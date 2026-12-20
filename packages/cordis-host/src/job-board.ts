@@ -148,29 +148,33 @@ export class JobBoard {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') damaged = error
     }
+    const jobs = (stored as { jobs?: unknown } | null)?.jobs
+    const read = Array.isArray(jobs) ? jobs.map(readStoredJob) : []
+    // A job in it that cannot be read is damage too: the record is kept as it was, and so are the logs.
+    const unread = read.filter((job) => job === null).length
+    if (damaged === null && unread > 0) damaged = new Error(`${unread} of its jobs could not be read.`)
+    let keptAsIs = false
     if (damaged !== null) {
       // Kept aside before anything writes over it; and its logs are kept too, since nothing here can say whose they are.
       const saved = `${this.#file}.damaged-${this.#now}`
-      await copyFile(this.#file, saved).catch(() => undefined)
+      keptAsIs = await copyFile(this.#file, saved).then(() => true, () => false)
       this.#report(`the jobs record could not be read; it was copied to ${saved}`, damaged)
     }
-    const jobs = (stored as { jobs?: unknown } | null)?.jobs
-    let changed = false
-    if (Array.isArray(jobs)) {
-      for (const raw of jobs) {
-        const job = readStoredJob(raw)
-        if (!job || this.#jobs.has(job.id)) continue
-        if (!isFinishedJobState(job.state)) {
-          changed = true
-          this.#jobs.set(job.id, {
-            ...job,
-            state: 'interrupted',
-            endedAt: this.#now,
-            error: job.state === 'queued' ? RESTARTED_WHILE_QUEUED : RESTARTED_WHILE_RUNNING,
-          })
-        } else {
-          this.#jobs.set(job.id, job)
-        }
+    // Once the record is kept as it was, what could be read is written back at
+    // once, so the next start does not keep the same record aside again.
+    let changed = unread > 0 && keptAsIs
+    for (const job of read) {
+      if (!job || this.#jobs.has(job.id)) continue
+      if (!isFinishedJobState(job.state)) {
+        changed = true
+        this.#jobs.set(job.id, {
+          ...job,
+          state: 'interrupted',
+          endedAt: this.#now,
+          error: job.state === 'queued' ? RESTARTED_WHILE_QUEUED : RESTARTED_WHILE_RUNNING,
+        })
+      } else {
+        this.#jobs.set(job.id, job)
       }
     }
     // Work folders are a job's alone; none outlives the desk that made it.

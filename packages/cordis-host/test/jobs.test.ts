@@ -325,6 +325,37 @@ test('a jobs record that cannot be read is kept aside, and so are the logs it ma
   assert.ok((await readdir(join(directory, 'logs'))).includes('job_from_before.log'), 'the second start, over a good record, still keeps it')
 })
 
+test('a job in the record that cannot be read keeps the record aside and every log, and the rest of the record loads', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  await mkdir(join(directory, 'logs'), { recursive: true })
+  const first = new JobBoard({ directory })
+  await first.load()
+  first.setRunner(async () => null)
+  const kept = first.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  const damaged = first.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  await Promise.all([first.settled(kept.id), first.settled(damaged.id)])
+  await first.dispose()
+  const record = JSON.parse(await readFile(join(directory, 'jobs.json'), 'utf8')) as { jobs: Record<string, unknown>[] }
+  const original = JSON.stringify({ ...record, jobs: record.jobs.map((job) => job['id'] === damaged.id ? { ...job, title: null } : job) })
+  await writeFile(join(directory, 'jobs.json'), original)
+  await writeFile(join(directory, 'logs', `${damaged.id}.log`), 'damaged\n')
+
+  const reported: string[] = []
+  for (let start = 0; start < 2; start++) {
+    const board = new JobBoard({ directory, onError: (message) => reported.push(message) })
+    await board.load()
+    assert.equal(board.get(kept.id)?.state, 'succeeded', 'the jobs that can be read load')
+    assert.equal(board.get(damaged.id), undefined)
+    await board.dispose()
+  }
+  assert.equal(reported.length, 1, 'kept aside once, then written back with what could be read')
+  assert.match(reported[0]!, /could not be read; it was copied to/)
+  const aside = (await readdir(directory)).filter((name) => name.startsWith('jobs.json.damaged-'))
+  assert.equal(aside.length, 1)
+  assert.equal(await readFile(join(directory, aside[0]!), 'utf8'), original, 'the record as it was')
+  assert.ok((await readdir(join(directory, 'logs'))).includes(`${damaged.id}.log`), 'the log of the job that could not be read is kept')
+})
+
 test('a desk that restarts says the job was interrupted', async (t) => {
   const directory = await temporary(t, 'hd-jobs-')
   const first = new JobBoard({ directory, concurrency: 1 })
