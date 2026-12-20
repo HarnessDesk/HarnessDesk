@@ -959,6 +959,17 @@ test.describe('preview coverage', () => {
       for (const component of (await collectCoverage(page)).covered) covered.add(component)
     })
 
+    test('coverage plugin review a save opens', async () => {
+      const page = getPage()
+      // A save whose manifest asks for more opens the update review over the window by itself.
+      await page.goto('/preview.html?frame-wall=plugins&frame-plugin-page=installed&frame-plugin-review=1')
+      const dialog = page.getByRole('dialog', { name: 'Update from source' })
+      await expect(dialog.getByText('Sample plugin changed what it asks for. The new code loads once you agree here.')).toBeVisible()
+      const result = await collectCoverage(page)
+      expect(result.covered).toContain('components/PluginReview.tsx#PluginReview')
+      for (const component of result.covered) covered.add(component)
+    })
+
     for (const [item, scene] of (['comparison', 'investigation']).entries()) test(`coverage page 5: scene ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto(`/preview.html?run-shapes=${scene}`)
