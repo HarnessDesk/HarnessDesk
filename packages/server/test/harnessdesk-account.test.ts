@@ -46,6 +46,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
   let approved = options.approved ?? false; let denied = false; let name = 'Studio Mac'; let deskId = ''; let revoked = false
   let waitPath: string | null = null; let releasePath: (() => void) | null = null; let requestWait: Promise<void> | null = null
   let refuse = false; let deferPoll: (() => void) | null = null; let pollWait: Promise<void> | null = null
+  let noBrowser = false
   const request: typeof fetch = async (input, init) => {
     const url = new URL(String(input)); const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
     calls.push({ path: url.pathname, body })
@@ -92,7 +93,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     if (url.pathname === '/v1/desks/revoke') { assert.equal(body.deskId, deskId); cloudRevoked = true; return Response.json({ ok: true }) }
     throw new Error('unexpected fake route')
   }
-  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now,
+  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { if (noBrowser) throw new Error('no browser'); opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now,
     setTimer: (fn: () => Promise<void>, ms: number) => { timers.push(fn); scheduled.push({ fn, at: now + ms, ms }); return fn },
     clearTimer: (timer: unknown) => { const at = scheduled.findIndex(one => one.fn === timer); if (at >= 0) scheduled.splice(at, 1) } })
   /** Moves the test's clock on by `ms`, running each timer that falls due on the way, in order, as it comes due. */
@@ -110,7 +111,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     now = end
   }
   if (options.watchPhones !== false) service.watchPhones(true)
-  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline', headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
+  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline', headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, noBrowser: (value: boolean) => { noBrowser = value }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
 test('browser sign-in shows matching code, proves key, polls, and persists only encrypted secrets', async () => {
@@ -132,6 +133,27 @@ test('browser sign-in shows matching code, proves key, polls, and persists only 
   assert.equal(JSON.stringify(signedIn).includes('fake-desk-session'), false)
   assert.ok(r.changes.length >= 2); r.service.close()
 })
+test('says when the page could not be opened, keeps saying it while pending, and stops once it opens', async () => {
+  const r = await rig()
+  r.noBrowser(true)
+  const pending = await r.service.signIn()
+  assert.equal(pending.status, 'pending'); assert.equal(pending.pending?.openFailed, true)
+  assert.equal(pending.pending?.verifyUrl, 'https://cloud.example.com/link#code=ABCD-EFGH')
+  assert.equal(pending.error, undefined)
+  // Polling while nobody has approved yet leaves the card as it is.
+  await r.timers.shift()!()
+  assert.equal((await r.service.status()).pending?.openFailed, true)
+  // Trying again where there is still no browser changes nothing and is not an error.
+  assert.equal((await r.service.openSignIn()).pending?.openFailed, true)
+  r.noBrowser(false)
+  const opened = await r.service.openSignIn()
+  assert.equal(opened.pending?.openFailed, undefined); assert.equal(opened.pending?.userCode, 'ABCD-EFGH')
+  assert.deepEqual(r.opened, ['https://cloud.example.com/link#code=ABCD-EFGH'])
+  r.approve(); await r.timers.shift()!()
+  assert.equal((await r.service.status()).status, 'signedIn')
+  r.service.close()
+})
+
 test('turning Mobile on reads the account once, within a second, and sets nothing to read it again', async () => {
   const r = await rig({ watchPhones: false })
   try {

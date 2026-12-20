@@ -387,17 +387,27 @@ export class HarnessDeskAccount {
       this.#emit({ status: 'pending', desk: this.#desk(), phones: [], pending: { userCode: started.userCode, verifyUrl: page.href, expiresAt: started.expiresAt } })
       this.#schedule(() => this.#poll(generation), Math.min(30, Math.max(1, started.intervalSeconds)))
       try { await this.#options.openExternal(page.href) }
-      catch { if (this.#current(generation)) this.#emit({ ...this.#snapshot, error: 'The browser could not be opened. Open the page again.' }) }
+      catch { if (this.#current(generation)) this.#openFailed(true) }
       return this.#snapshot
     })
   }
   openSignIn() { return this.#serialize(async () => {
     if (this.#pending && this.#options.openExternal) {
+      const generation = this.#generation
+      let failed = false
       try { await this.#options.openExternal(this.#pending.verifyUrl) }
-      catch { throw new Error('The browser could not be opened. Try again.') }
+      catch { failed = true }
+      if (this.#current(generation)) this.#openFailed(failed)
     }
     return this.#snapshot
   }) }
+  /** Whether the page could be opened here. When it could not, the card offers its link to open on another device. */
+  #openFailed(failed: boolean) {
+    const pending = this.#snapshot.pending
+    if (this.#snapshot.status !== 'pending' || !pending || !!pending.openFailed === failed) return
+    const { openFailed: _, ...rest } = pending
+    this.#emit({ ...this.#snapshot, pending: failed ? { ...rest, openFailed: true } : rest })
+  }
   async #session(generation: number, fresh = false): Promise<Session | undefined> {
     if (!fresh && this.#secrets?.session && this.#secrets.session.expiresAt > this.#now() + 60) return this.#secrets.session
     const key = await this.#key(); const deskId = await idFromPub(key.pub)

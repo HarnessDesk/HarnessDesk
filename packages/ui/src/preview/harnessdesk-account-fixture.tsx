@@ -30,12 +30,13 @@ export const HarnessDeskAccountPreview = () => {
   const params = new URLSearchParams(window.location.search)
   const stage = params.get('desk-account')
   const store = useMemo(() => {
-    const pending = stage === 'pending' || stage === 'pending-staging'
+    // `pending-no-browser`: the desk could not open the page, so the card leads with its link.
+    const pending = stage === 'pending' || stage === 'pending-staging' || stage === 'pending-no-browser'
     const status: HarnessDeskAccountStatus = {
       status: pending ? 'pending' : stage === 'signed-out' ? 'signedOut' : 'signedIn',
       desk: { name: 'Work Mac', reachable: true },
       phones: stage === 'signed-out' || pending ? [] : [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', lastSeenAt: Math.floor(Date.now() / 1000) - 120 }],
-      ...(pending ? { pending: { userCode: 'ABCD-EFGH', verifyUrl: `https://${stage === 'pending-staging' ? 'staging.example.com' : 'app.harnessdesk.app'}/link#code=ABCD-EFGH`, expiresAt: Math.floor(Date.now() / 1000) + 600 } }
+      ...(pending ? { pending: { userCode: 'ABCD-EFGH', verifyUrl: `https://${stage === 'pending-staging' ? 'staging.example.com' : 'app.harnessdesk.app'}/link#code=ABCD-EFGH`, expiresAt: Math.floor(Date.now() / 1000) + 600, ...(stage === 'pending-no-browser' ? { openFailed: true } : {}) } }
         : stage === 'signed-out' ? {} : { account: { id: 'jane', name: 'Jane Doe', nickname: 'Jane at work', email: 'jane@example.com', pictureUrl: null } }),
       ...(stage === 'settings-offline' ? { error: 'Your account is unavailable. Retrying when connected.' } : {}),
     }
