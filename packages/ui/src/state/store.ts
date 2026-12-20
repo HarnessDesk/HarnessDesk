@@ -10996,7 +10996,8 @@ export class AppStore {
     if (!key) return 'unsupported'
     const owner = address(key).runtime
     const runtime = this.#snapshot.runtimes.find(entry => entry.id === owner)
-    if (runtime ? !runtime.capabilities.backgroundTasks : this.#runtimeAbsent(owner)) return 'unsupported'
+    // An agent that keeps no list of its own still has the desk's: the plugin jobs and servers the host runs for it.
+    if (!runtime && this.#runtimeAbsent(owner)) return 'unsupported'
     try {
       // As with seat metadata, do not interrupt an already-running restore or
       // start one just to read the task list.

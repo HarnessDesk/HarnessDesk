@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { HostMethodName, PluginJob } from '@harnessdesk/protocol'
+import { runtimeId, sessionKey, type BackgroundTask, type HostMethodName, type PluginJob, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { AppStore } from './store'
 
@@ -58,5 +58,15 @@ describe('plugin jobs in the store', () => {
     await Promise.resolve()
     expect(jobReads()).toBe(0)
     expect(store.getSnapshot().pluginJobs).toBeNull()
+  })
+
+  it('reads the task list of an agent that keeps none of its own, for the jobs the desk keeps for it', async () => {
+    const quiet = { id: runtimeId('quiet'), presentation: { name: 'Quiet' }, capabilities: { backgroundTasks: false } } as unknown as RuntimeInfo
+    Object.assign(store.getSnapshot(), { runtimes: [quiet] })
+    const card: BackgroundTask = { id: 'job_1', label: 'Archive the app', kind: 'other', state: 'stopped', startedAt: 1_000, summary: 'The desk restarted while this job was running.', job: { plugin: 'acme.builds', kind: 'archive', state: 'interrupted' }, stoppable: false }
+    answers['tasks/list'] = [card]
+    const key = sessionKey(quiet.id, 's1')
+    expect(await store.refreshTasks(key)).toBe('loaded')
+    expect(store.getSnapshot().tasks.get(key)?.map((task) => task.id)).toEqual(['job_1'])
   })
 })

@@ -255,11 +255,10 @@ export class ArtifactStore {
   /** Newest first. */
   list(filter: { readonly plugin?: string; readonly project?: string; readonly kind?: ArtifactKind; readonly job?: string } = {}): ArtifactFacts[] {
     const projects = filter.project === undefined ? [...this.#projects.values()] : [this.#projects.get(ArtifactStore.projectKey(filter.project))].filter((entry): entry is Project => entry !== undefined)
-    return projects.flatMap((project) => [...project.artifacts.values()])
+    return newestFirst(projects.flatMap((project) => [...project.artifacts.values()])
       .filter((facts) => filter.plugin === undefined || facts.plugin === filter.plugin)
       .filter((facts) => filter.kind === undefined || facts.kind === filter.kind)
-      .filter((facts) => filter.job === undefined || facts.job === filter.job)
-      .sort((left, right) => right.createdAt - left.createdAt)
+      .filter((facts) => filter.job === undefined || facts.job === filter.job))
   }
 
   /** Bytes of an artifact, all of them or a range. */
@@ -299,8 +298,7 @@ export class ArtifactStore {
         }
         const gone: ArtifactFacts[] = []
         for (const list of groups.values()) {
-          list.sort((left, right) => right.createdAt - left.createdAt || (right.id < left.id ? -1 : 1))
-          list.forEach((facts, index) => {
+          newestFirst(list).forEach((facts, index) => {
             const expired = 'days' in facts.retention ? now - facts.createdAt > facts.retention.days * DAY_MS : index >= facts.retention.keep
             if (expired) gone.push(facts)
           })
@@ -345,6 +343,15 @@ export class ArtifactStore {
     await rename(temporary, file)
   }
 }
+
+/**
+ * Newest first, from a list in the order its artifacts were kept. Two kept in
+ * the same millisecond stay in the order they were kept, the later first: the
+ * record holds them in that order, on disk and after a restart, so retention
+ * never removes the one a put is about to answer with.
+ */
+const newestFirst = (kept: readonly ArtifactFacts[]): ArtifactFacts[] =>
+  [...kept].reverse().sort((left, right) => right.createdAt - left.createdAt)
 
 const formatBytes = (bytes: number): string =>
   bytes >= 1024 ** 3 ? `${Math.round(bytes / 1024 ** 3)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`

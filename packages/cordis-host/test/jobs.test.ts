@@ -244,6 +244,20 @@ test('retention keeps the newest N of a kind, or a number of days, and removes t
   await assert.rejects(store.put({ plugin: 'p', name: 'x.bin', retention: { keep: 0 }, source: { bytes: Buffer.from('') } }), /Retention/)
 })
 
+test('retention keeps the one just put when several are kept in the same millisecond', async (t) => {
+  const directory = await temporary(t, 'hd-artifacts-')
+  const store = new ArtifactStore({ directory, now: () => 5_000 })
+  for (let index = 0; index < 20; index++) {
+    const put = await store.put({ plugin: 'acme.render', project: '/p', name: `v${index}.mp4`, retention: { keep: 1 }, source: { bytes: Buffer.from(`video ${index}`) } })
+    assert.equal(store.get(put.id)?.name, `v${index}.mp4`, `put ${index} answers with an artifact that is still kept`)
+  }
+  assert.deepEqual(store.list({ plugin: 'acme.render' }).map((facts) => facts.name), ['v19.mp4'])
+  const reopened = new ArtifactStore({ directory, now: () => 5_000 })
+  await reopened.load()
+  await reopened.put({ plugin: 'acme.render', project: '/p', name: 'v20.mp4', retention: { keep: 1 }, source: { bytes: Buffer.from('video 20') } })
+  assert.deepEqual(reopened.list({ plugin: 'acme.render' }).map((facts) => facts.name), ['v20.mp4'], 'the order survives a restart')
+})
+
 test('a put racing a cleanup never leaves a record whose bytes were swept', async (t) => {
   const directory = await temporary(t, 'hd-artifacts-')
   const store = new ArtifactStore({ directory })

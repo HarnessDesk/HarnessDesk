@@ -93,10 +93,12 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
 
   // Opening the panel is the moment the held list is most likely to be out
   // of date: a job running since before this window opened has had no reason
-  // to be announced, because nothing about it has changed.
+  // to be announced, because nothing about it has changed. An agent that keeps
+  // no list of its own is read too: the desk keeps its plugin jobs, and a
+  // restarted desk has no other way to put them back here.
   useEffect(() => {
     let held = true
-    if (!key || !runtime.capabilities.backgroundTasks) {
+    if (!key) {
       setRead({ key, state: 'unsupported' })
       return
     }
@@ -105,7 +107,7 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
       if (held) setRead({ key, state: result ?? 'failed' })
     }, () => { if (held) setRead({ key, state: 'failed' }) })
     return () => { held = false }
-  }, [key, store, runtime.capabilities.backgroundTasks, readAgain])
+  }, [key, store, readAgain])
 
   // Only tick while something is actually running — the reason an idle app
   // has no timer at all.
