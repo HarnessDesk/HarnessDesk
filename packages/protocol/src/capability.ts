@@ -180,9 +180,10 @@ export interface CommandContribution extends ContributionBase {
   readonly description: string
   readonly argumentHint?: string
   /**
-   * The declared action (manifest `actions`) this command performs. A button
-   * that names it asks the person first, with the action's sentence, on the
-   * desk and on a phone alike, and runs only after a yes.
+   * The declared action (manifest `actions`) this command performs. A panel
+   * control that names it (a button, a tree row, a code block's save) asks
+   * the person first, with the action's sentence, on the desk and on a phone
+   * alike, and runs only after a yes to the step as it still is.
    */
   readonly action?: string
 }

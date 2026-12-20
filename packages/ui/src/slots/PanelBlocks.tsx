@@ -32,9 +32,9 @@ import {
   Text,
   TextMark,
 } from '../design'
-import { Suspense, useContext, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
+import { Suspense, useContext, useEffect, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
 
-import { actionLabel, type PluginAction, type UiAction, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
+import { actionLabel, type PluginAction, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
 import { useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -70,40 +70,15 @@ import styles from './PanelBlocks.module.css'
 const isPanelData = (value: unknown): value is UiPanelData =>
   typeof value === 'object' && value !== null && Array.isArray((value as UiPanelData).blocks)
 
-/** Runs a block's action, whatever kind of control carried it. */
-const useRunner = (): ((action: UiAction | undefined) => void) => {
-  const store = useStore()
-  return (action) => {
-    if (!action) return
-    void store.runCommand(action.command, action.argument ?? '')
-  }
-}
-
-type ActionButton = Extract<UiBlock, { type: 'actions' }>['actions'][number]
-
-/**
- * An actions block's button: a command runs in the plugin host, a job is
- * started by the desk as the person's, for the panel's own plugin. A job
- * button outside a plugin's panel has no plugin to start it for, and does
- * nothing.
- */
-const useActionButton = (): ((action: ActionButton) => void) => {
-  const store = useStore()
-  const run = useRunner()
-  const owner = useContext(PanelOwner)
-  return (action) => {
-    // A panel's button runs its own plugin's command, never another's of the same name.
-    if ('command' in action) { if (owner) void store.runCommand(action.command, action.argument ?? '', owner); else run(action); return }
-    if (owner) void store.startJob(owner, action.job, action.input)
-  }
-}
 
 /**
  * The declared action a panel button's command performs, when it has one:
  * the desk asks the person first, with the action's own sentence, and the
  * command runs only after a yes. The phone app asks the same question.
  */
-const useDeclaredAction = (): ((command: string) => { readonly action: PluginAction; readonly plugin: string } | null) => {
+interface DeclaredStep { readonly action: PluginAction; readonly plugin: string }
+
+const useDeclaredAction = (): ((command: string) => DeclaredStep | null) => {
   const { contributions, plugins } = useSnapshot()
   const owner = useContext(PanelOwner)
   return (command) => {
@@ -121,10 +96,67 @@ const useDeclaredAction = (): ((command: string) => { readonly action: PluginAct
   }
 }
 
+/** Whether a question still shows the step a command performs now: its action, its sentence, whether it can be undone, and who asks. */
+const sameStep = (shown: DeclaredStep, now: DeclaredStep | null): boolean =>
+  now !== null && shown.action.id === now.action.id && shown.plugin === now.plugin
+  && actionLabel(shown.action.sentence) === actionLabel(now.action.sentence) && shown.action.undoable === now.action.undoable
+
+interface Asking { readonly command: string; readonly argument: string; readonly label: string; readonly step: DeclaredStep }
+
+/**
+ * Runs a panel control's command; every control that names one (a button, a
+ * tree row, a code block's save) comes through here. A command that performs
+ * one of the plugin's declared steps asks first, in the step's own sentence,
+ * and runs, as the panel's own plugin's, only after a yes. The question is to
+ * the step it showed: a plugin that changes the step while the question is
+ * open withdraws it, and a yes is checked against the step again before
+ * anything runs. Any other command runs at once, as its own plugin's when
+ * `own` says so.
+ */
+const useCommandPress = (): {
+  readonly press: (command: string, argument: string, label: string, options?: { readonly own?: boolean }) => void
+  readonly question: ReactNode
+} => {
+  const store = useStore()
+  const owner = useContext(PanelOwner)
+  const stepOf = useDeclaredAction()
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const stale = asking !== null && !sameStep(asking.step, stepOf(asking.command))
+  useEffect(() => { if (stale) setAsking(null) }, [stale])
+  const press = (command: string, argument: string, label: string, options?: { readonly own?: boolean }): void => {
+    const step = stepOf(command)
+    if (step) { setAsking({ command, argument, label, step }); return }
+    // A panel's button runs its own plugin's command, never another's of the same name.
+    void (options?.own && owner ? store.runCommand(command, argument, owner) : store.runCommand(command, argument))
+  }
+  const question = asking && !stale ? (
+    <ConfirmDialog
+      title={`${actionLabel(asking.step.action.sentence)}?`}
+      confirmLabel={asking.label}
+      cancelLabel="Don't"
+      onConfirm={() => {
+        const held = asking
+        setAsking(null)
+        if (owner && sameStep(held.step, stepOf(held.command))) void store.runCommand(held.command, held.argument, owner)
+      }}
+      onCancel={() => setAsking(null)}
+    >
+      {`Asked by ${asking.step.plugin}, from its panel. ${asking.step.action.undoable ? 'It can be undone.' : 'It cannot be undone.'}`}
+    </ConfirmDialog>
+  ) : null
+  return { press, question }
+}
+
+/**
+ * An actions block's button: a command runs in the plugin host, a job is
+ * started by the desk as the person's, for the panel's own plugin. A job
+ * button outside a plugin's panel has no plugin to start it for, and does
+ * nothing.
+ */
 const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> }) => {
-  const press = useActionButton()
-  const declared = useDeclaredAction()
-  const [asking, setAsking] = useState<{ readonly button: ActionButton; readonly action: PluginAction; readonly plugin: string } | null>(null)
+  const store = useStore()
+  const owner = useContext(PanelOwner)
+  const { press, question } = useCommandPress()
   return (
     <RowEdge><div className={styles.actions}>
       {block.actions.map((action, index) => (
@@ -133,25 +165,14 @@ const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> 
           type="button"
           variant="ghost" size="sm"
           onClick={() => {
-            const asks = 'command' in action ? declared(action.command) : null
-            if (asks) setAsking({ button: action, ...asks })
-            else press(action)
+            if ('command' in action) press(action.command, action.argument ?? '', action.label, { own: true })
+            else if (owner) void store.startJob(owner, action.job, action.input)
           }}
         >
           {action.label}
         </Button>
       ))}
-      {asking && (
-        <ConfirmDialog
-          title={`${actionLabel(asking.action.sentence)}?`}
-          confirmLabel={asking.button.label}
-          cancelLabel="Don't"
-          onConfirm={() => { const button = asking.button; setAsking(null); press(button) }}
-          onCancel={() => setAsking(null)}
-        >
-          {`Asked by ${asking.plugin}, from its panel. ${asking.action.undoable ? 'It can be undone.' : 'It cannot be undone.'}`}
-        </ConfirmDialog>
-      )}
+      {question}
     </div></RowEdge>
   )
 }
@@ -220,7 +241,7 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
   const theme = useTheme()
   const { editorPrefs } = useSnapshot()
   const appearance = useMemo(() => editorLook(editorPrefs), [editorPrefs])
-  const run = useRunner()
+  const { press, question } = useCommandPress()
   const [draft, setDraft] = useState<string | null>(null)
 
   // A block that says it is editable but names nothing to run on save would
@@ -265,7 +286,7 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
                     // The whole text is the argument: a command contribution
                     // takes one string, and a patch would need the plugin to
                     // know what it had already been sent.
-                    run({ ...onSave, argument: draft ?? block.text })
+                    press(onSave.command, draft ?? block.text, 'Save')
                   },
                 }
               : {})}
@@ -273,6 +294,7 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
           />
         </Suspense>
       </CardViewport>
+      {question}
     </FlatBlock>
   )
 }
@@ -320,7 +342,7 @@ const TreeText = ({ node }: { node: UiTreeNode }) => (
 )
 
 const TreeNode = ({ node }: { node: UiTreeNode }) => {
-  const run = useRunner()
+  const { press, question } = useCommandPress()
   const children = node.children ?? []
   const [open, setOpen] = useState(node.expanded === true)
   const hasChildren = children.length > 0
@@ -348,13 +370,14 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
           <span className={styles.treeSpacer} aria-hidden="true" />
         )}
         {actionable ? (
-          <Button type="button" variant="row" size="row" className={styles.treeRow} onClick={() => run(node.action)}>
+          <Button type="button" variant="row" size="row" className={styles.treeRow} onClick={() => { if (node.action) press(node.action.command, node.action.argument ?? '', node.label) }}>
             <TreeText node={node} />
           </Button>
         ) : (
           <TreeText node={node} />
         )}
       </div>
+      {question}
       {hasChildren && open && (
         <ul className={styles.treeChildren}>
           {children.map((child, index) => (

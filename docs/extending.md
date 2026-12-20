@@ -750,9 +750,13 @@ ctx.commands.register({
 list.
 
 `action` names one of the manifest's declared `actions` (see [steps that wait
-for a person](#steps-that-wait-for-a-person)). A panel button that runs the
-command then asks the person first, in the action's own sentence, on the desk
-and in the phone app alike, and the command runs only after a yes. A button on
+for a person](#steps-that-wait-for-a-person)). A panel control that runs the
+command (a button, a tree row, a code block's save) then asks the person
+first, in the action's own sentence, on the desk and in the phone app alike,
+and the command runs only after a yes. The question is to the step it showed:
+if the plugin changes the command's action, or the action's sentence or
+undo, while the question is open, the question is withdrawn and the next
+press asks about the step as it is. A button on
 a phone card is the only way a phone reaches a plugin, so a command that moves
 money, publishes or deletes should carry one. A press is the person's own act,
 so it is asked every time and leaves no lasting yes behind.

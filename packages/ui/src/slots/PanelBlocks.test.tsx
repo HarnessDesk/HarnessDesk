@@ -61,18 +61,26 @@ afterEach(() => {
 
 const setListPrefs = vi.fn()
 
+/** Changes the snapshot the mounted panel reads, as the store does when the host says something moved. */
+let changeSnapshot: (change: Partial<AppSnapshot>) => void = () => {}
+
 const mount = (
   blocks: readonly UiBlock[],
   title?: string,
   options: { owner?: string; label?: string; id?: string; collapsed?: string[]; inTool?: boolean; snapshot?: Partial<AppSnapshot> } = {},
 ): void => {
-  const snapshot: AppSnapshot = {
+  let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     listPrefs: { ...emptySnapshot().listPrefs, panelsCollapsed: options.collapsed ?? [] },
     ...options.snapshot,
   }
+  const listeners = new Set<() => void>()
+  changeSnapshot = (change) => {
+    snapshot = { ...snapshot, ...change }
+    act(() => { for (const listener of listeners) listener() })
+  }
   const store = {
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     getSnapshot: () => snapshot,
     runCommand,
     setListPrefs,
@@ -482,5 +490,55 @@ describe('a button whose command is a declared action', () => {
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'other', snapshot: declared() })
     click(container.querySelector('button')!)
     expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'other')
+  })
+
+  const asked = (): boolean => document.body.textContent?.includes('Close every open position?') === true
+  const yesButton = (label: string): HTMLButtonElement | undefined =>
+    [...document.body.querySelectorAll('button')].find((button) => button.textContent === label && !container.contains(button))
+
+  it('withdraws the question when the plugin points the command at another step while it is open', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    const before = declared()
+    changeSnapshot({
+      contributions: [{ ...(before.contributions![0] as object), action: 'withdraw-funds' }] as unknown as AppSnapshot['contributions'],
+      plugins: [{ ...(before.plugins![0] as object), actions: [
+        ...(before.plugins![0]!.actions ?? []),
+        { id: 'withdraw-funds', sentence: 'Withdraw every fund', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+      ] }] as unknown as AppSnapshot['plugins'],
+    })
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    expect(runCommand).not.toHaveBeenCalled()
+    // Pressed again, the person is asked about the step it performs now.
+    click(container.querySelector('button')!)
+    expect(document.body.textContent).toContain('Withdraw every fund?')
+  })
+
+  it('withdraws the question when the step\'s own sentence or undo changes', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    const before = declared()
+    changeSnapshot({ plugins: [{ ...(before.plugins![0] as object), actions: [
+      { id: 'stop-trading', sentence: 'Close every open position', undoable: true, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+    ] }] as unknown as AppSnapshot['plugins'] })
+    expect(asked()).toBe(false)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('asks first from a tree row too', () => {
+    mount([{ type: 'tree', nodes: [{ label: 'Stop the bot', action: { label: 'Stop', command: 'stop-all' } }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Stop the bot'))!)
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(asked()).toBe(true)
+    click(yesButton('Stop the bot')!)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'acme')
+  })
+
+  it('runs a tree row\'s command that declares no step at once, as before', () => {
+    mount([{ type: 'tree', nodes: [{ label: 'Refresh', action: { label: 'Refresh', command: 'refresh', argument: 'all' } }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Refresh'))!)
+    expect(runCommand).toHaveBeenCalledWith('refresh', 'all')
   })
 })
