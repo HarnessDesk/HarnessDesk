@@ -45,7 +45,7 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
-import { ArtifactsService, JobsService, JobWiring, type JobRunRequest, type PluginWork } from './jobs.js'
+import { ArtifactsService, JobsService, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
@@ -479,6 +479,7 @@ export class ExtensionKernel implements CapabilityRegistry {
    */
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     const admission = await this.#shellScope(request.scope)
+    sameJobProject(request.scope, admission.scope)
     const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
     return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) =>
       this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, body)), admission.enterCheckout))

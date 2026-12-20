@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { ArtifactStore, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
+import { ArtifactStore, JOB_PROJECT_MOVED, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
 import { runtimeId, sessionId } from '@harnessdesk/protocol'
 
 import { Hosts } from './hosts.js'
@@ -162,6 +162,18 @@ test('stopping an installed plugin’s job ends the program it asked the host to
   // Not left to its two-minute timeout: the job's Stop reaches the program.
   await until(() => !alive(), 5000)
   assert.equal((await board.settled(id)).state, 'cancelled')
+})
+
+test('an installed plugin’s job that waited while the open project changed fails, rather than run in the other one', async (t) => {
+  const { host, board, project } = await setup(t)
+  const elsewhere = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-elsewhere-')))
+  t.after(() => rm(elsewhere, { recursive: true, force: true }))
+  host.setShellWorkspaceResolver(async () => ({ root: elsewhere, enterCheckout: false }))
+  const job = board.start({ plugin: 'clips', kind: 'wait', title: 'Wait', startedBy: 'person', scope: { workspaceRoot: project } })
+  const ended = await board.settled(job.id)
+  assert.equal(ended.state, 'failed')
+  assert.equal(ended.error, JOB_PROJECT_MOVED)
+  assert.equal((await board.readLog(job.id)).text.includes('waiting'), false, 'its code never ran')
 })
 
 test('a job’s status tool answers only for the plugin’s own jobs', async (t) => {

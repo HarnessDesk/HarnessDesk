@@ -1,6 +1,6 @@
 import { answerComputerCall } from './computer.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
-import type { ArtifactPut, JobRunRequest, PluginWork } from '@harnessdesk/cordis-host'
+import { sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
@@ -2598,8 +2598,11 @@ export class SupervisedExtensionHost {
     const member = this.#members.get(request.plugin)
     if (!member) return this.#kernel.runJob(request, signal)
     if (!member.enabled || !member.proc) throw new Error('The plugin is not running.')
-    // Admitted here, as a tool call's scope is: the job's checkout is the one the host resolves, never a hint.
-    return member.proc.runJob({ ...request, scope: await this.#shellScope(request.scope) }, signal)
+    // Admitted here, as a tool call's scope is: the job's checkout is the one the host resolves, never a hint,
+    // and it must still be the one the job was started in.
+    const scope = await this.#shellScope(request.scope)
+    sameJobProject(request.scope, scope)
+    return member.proc.runJob({ ...request, scope }, signal)
   }
 
   /** Resolve in the parent: installed plugins never get a shell-root setter. */

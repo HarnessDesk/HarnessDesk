@@ -121,6 +121,25 @@ export interface JobRunRequest {
   readonly startedBy: PluginJobStarter
 }
 
+/**
+ * A job runs in the project it was started in, or not at all. One that waited
+ * its turn is admitted again when its slot frees, and the open project may
+ * have changed meanwhile: a job started with no conversation follows the open
+ * project, and a conversation's checkout can be closed. Running it in another
+ * would put that project's files under a record, and artifacts, that name the
+ * first.
+ */
+export const JOB_PROJECT_MOVED = 'The project this job was started in is no longer the one it would run in. Open it again and start the job there.'
+
+/**
+ * Refuses a run whose admitted checkout is not the one the job was started
+ * in. A job started in no project names none, and runs where the host admits.
+ */
+export const sameJobProject = (started: ScopeQuery, admitted: ScopeQuery): void => {
+  if (started.workspaceRoot === undefined) return
+  if (admitted.workspaceRoot === undefined || resolve(admitted.workspaceRoot) !== resolve(started.workspaceRoot)) throw new Error(JOB_PROJECT_MOVED)
+}
+
 /** The manifest id an instance id belongs to: `acme.render#3` is `acme.render`. */
 export const pluginIdOf = (instanceId: string): string => pluginIdOfOwner(instanceId)
 

@@ -9,6 +9,7 @@ import { runtimeId, sessionId, type PluginJob } from '@harnessdesk/protocol'
 import {
   ArtifactStore,
   ExtensionKernel,
+  JOB_PROJECT_MOVED,
   JobBoard,
   PluginWorkHost,
   RESTARTED_WHILE_QUEUED,
@@ -478,6 +479,37 @@ test('ctx.jobs: a job’s Stop ends the program it is running, rather than leavi
   assert.ok(Date.now() - stopped < 5000)
   assert.equal(answer!.exitCode, -1)
   assert.match(answer!.stderr, /was stopped with its job/)
+})
+
+test('ctx.jobs: a job that waited its turn runs in the project it was started in, or fails rather than run in another', async (t) => {
+  const { board, store, project } = await workHost(t)
+  const elsewhere = await temporary(t, 'hd-elsewhere-')
+  const kernel = new ExtensionKernel()
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Build' }) }))
+  // The open project, as the host admits a scope with no conversation: it can change while a job waits.
+  let open = project
+  kernel.setShellWorkspaceResolver(async () => ({ root: open, enterCheckout: false }))
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  const ran: string[] = []
+  await kernel.load({
+    manifest: { id: 'acme.build', name: 'Build' },
+    plugin: {
+      name: 'acme-build',
+      inject: ['jobs'],
+      apply(ctx: HarnessContext) {
+        ctx.jobs.define('build', { title: 'Build', run: async (_input, job) => { ran.push(job.id); return null } })
+      },
+    },
+  })
+  const there = board.start({ plugin: 'acme.build', kind: 'build', title: 'Build', startedBy: 'person', scope: { workspaceRoot: project } })
+  assert.equal((await board.settled(there.id)).state, 'succeeded')
+  open = elsewhere
+  const moved = board.start({ plugin: 'acme.build', kind: 'build', title: 'Build', startedBy: 'person', scope: { workspaceRoot: project } })
+  const ended = await board.settled(moved.id)
+  assert.equal(ended.state, 'failed')
+  assert.equal(ended.error, JOB_PROJECT_MOVED)
+  assert.deepEqual(ran, [there.id], 'its code never ran in the other project')
 })
 
 test('ctx.jobs refuses before the host is there, and refuses a kind with a bad name', async (t) => {

@@ -757,8 +757,10 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 A job runs where your tool calls run — in its own process for an installed
 plugin — under your manifest's grants, as whoever started it. It outlives the
 turn and the conversation that started it. At most two jobs of one plugin run
-at a time; the rest wait their turn as `queued`. If the desk quits or
-restarts while a job runs, the job ends `interrupted`, with that reason,
+at a time; the rest wait their turn as `queued`, and run in the project they
+were started in — if that project has closed or another has opened in its
+place meanwhile, the job fails with that reason rather than run elsewhere. If
+the desk quits or restarts while a job runs, the job ends `interrupted`, with that reason,
 rather than staying `running` forever: start it again to finish it.
 
 A person sees a job in two places. In the conversation that started it, it
