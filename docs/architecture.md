@@ -329,9 +329,9 @@ sample.
   `HARNESSDESK_CLOUD_URL` selects an HTTPS origin (HTTP loopback is allowed
   for local rigs). Without it, a packaged app or an installed host uses
   `https://app.harnessdesk.app` and a build run from source uses
-  `https://app-staging.harnessdesk.app`, unless its desk directory already
-  holds a production sign-in and no staging one
-  (`packages/server/src/cloud-origin.ts`).
+  `https://app-staging.harnessdesk.app`, but stays on production while its
+  production sign-in holds a finished session and its staging one does not
+  (`packages/server/src/cloud-origin.ts`, `staySignedInAt`).
   Polling and metadata refresh stop with the host. Cancel fences queued and
   in-flight approval work. The `harnessdesk://` protocol only focuses the app,
   except `harnessdesk://new`, which only fills a draft (docs/decisions.md);

@@ -61,6 +61,12 @@ interface Options {
   cipher?: CredentialCipher
   /** The service's origin, as the launcher chose it (`accountCloudUrl`); absent, `HARNESSDESK_CLOUD_URL` or production. */
   cloudUrl?: string
+  /**
+   * A service this desk stays on instead of `cloudUrl` while its sealed sign-in there holds a finished session and the
+   * one for `cloudUrl` does not (`accountStayCloudUrl`). An identity saved by a sign-in that never finished does not
+   * count. Signing out there returns the desk to `cloudUrl`.
+   */
+  staySignedInAt?: string
   openExternal?: (url: string) => Promise<void>
   changed: (status: HarnessDeskAccountStatus) => void
   fetch?: typeof fetch
@@ -103,9 +109,12 @@ export type PhonePushStatus = 'sent' | 'unregistered' | 'throttled' | 'rejected'
 /** Host-only account lifecycle. Nothing here depends on a runtime or gives a secret to a renderer. */
 export class HarnessDeskAccount {
   readonly #options: Options
-  readonly #base: URL
+  /** The service in use: `cloudUrl`, or `staySignedInAt` while the desk is signed in there. */
+  #base: URL
+  readonly #configured: URL
+  readonly #stay: URL | undefined
   readonly #fetch: typeof fetch
-  readonly #file: string
+  #file: string
   #storageBlocked = false
   #loaded: Promise<void> | undefined
   #identity: SigningIdentity | undefined
@@ -137,6 +146,8 @@ export class HarnessDeskAccount {
     if ((this.#base.protocol !== 'https:' && !(loopback && this.#base.protocol === 'http:')) || this.#base.username || this.#base.password || this.#base.pathname !== '/' || this.#base.search || this.#base.hash) {
       throw new Error('HARNESSDESK_CLOUD_URL must be an HTTPS origin (HTTP loopback is allowed for local development).')
     }
+    this.#configured = this.#base
+    this.#stay = options.staySignedInAt === undefined ? undefined : new URL(options.staySignedInAt)
     this.#file = accountSecretsFile(options.state.directory, this.#base.origin)
     this.#fetch = options.fetch ?? fetch
     this.#snapshot = this.#signedOut()
@@ -191,6 +202,13 @@ export class HarnessDeskAccount {
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { this.#blockStorage(); break } }
         }
         return
+      }
+      if (this.#stay && this.#stay.origin !== this.#base.origin) {
+        const kept = accountSecretsFile(this.#options.state.directory, this.#stay.origin)
+        if (!await this.#holdsSession(this.#file, this.#base.origin) && await this.#holdsSession(kept, this.#stay.origin)) {
+          this.#base = this.#stay
+          this.#file = kept
+        }
       }
       let bytes: Buffer
       let legacy = false
@@ -249,6 +267,13 @@ export class HarnessDeskAccount {
         if (cleaned && this.#current(generation) && this.#secrets) { delete this.#secrets.pending; await this.#persist() }
       }
     })()
+  }
+  /** Whether `file` is a readable sign-in to `origin` that finished: it holds a desk session, not only a saved key. */
+  async #holdsSession(file: string, origin: string): Promise<boolean> {
+    try {
+      const data = JSON.parse(this.#encrypted().decrypt(await readFile(file))) as Partial<Secrets>
+      return data?.version === 1 && data.origin === origin && typeof data.session?.token === 'string'
+    } catch { return false }
   }
   async #removeLegacyDuplicate() {
     if (!this.#secrets) return
@@ -735,6 +760,12 @@ export class HarnessDeskAccount {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('HarnessDesk could not clear its encrypted account storage.') }
     }
     this.#identity = undefined; this.#secrets = undefined; this.#pictureSource = undefined
+    if (this.#base.origin !== this.#configured.origin) {
+      // Signed out of the service it stayed on: the next sign-in is on its own, read afresh from its own file.
+      this.#base = this.#configured
+      this.#file = accountSecretsFile(this.#options.state.directory, this.#base.origin)
+      this.#loaded = undefined
+    }
     this.#emit(this.#signedOut(this.#blocked()))
     return this.#snapshot
   }

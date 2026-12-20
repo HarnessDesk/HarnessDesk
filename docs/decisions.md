@@ -9618,12 +9618,16 @@ production's database. A desk that was already signed in to production before
 that default arrived would otherwise have lost its sign-in and every phone it
 had linked, and been asked to set `HARNESSDESK_CLOUD_URL` to get them back.
 
-So the launcher looks first. When the desk directory holds a sealed sign-in for
-production and none for staging, a desk run from source stays on production;
-once it signs out there, the file is gone and the next start is on staging. A
-desk signed in to both goes to staging, the default. The check is the account's own file for each service
-(`accountSecretsFile`), so it reads nothing sealed and needs no key; the
-environment variable still wins over it, and a released build is never asked.
+So a launcher running from source names production as the service the desk
+may stay on (`accountStayCloudUrl`), and the account decides when it loads.
+It can open both sealed files, so it asks of each whether a sign-in there
+finished: a file holding a desk session. A sealed key is not enough. The
+account saves its key before the first request of a sign-in, and a sign-in
+that was cancelled, declined or expired leaves that key behind. The desk stays
+on production while production holds a finished sign-in and staging does not.
+A desk that finished on both goes to staging, the default. Signing out of
+production returns it to staging at once, so the next sign-in is a staging one.
+`HARNESSDESK_CLOUD_URL` still wins, and a released build is never asked.
 
 Rule: a desk keeps its account and phone links across a change of default
 service; the default applies to the next sign-in, not to one already made.

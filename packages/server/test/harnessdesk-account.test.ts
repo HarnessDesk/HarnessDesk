@@ -342,6 +342,56 @@ test('revocation detected on metadata refresh clears the stored session', async 
   r.refuse(); await assert.rejects(r.service.refreshPhones())
   assert.equal((await r.service.status()).status, 'signedOut'); r.service.close()
 })
+/** A desk run from source: its own service is staging, and it stays on production (the rig's service) while it may. */
+const STAYING = { cloudUrl: 'https://staging.example.com', staySignedInAt: 'https://cloud.example.com' }
+const reopenStaying = (r: Awaited<ReturnType<typeof rig>>) => {
+  const origins: string[] = []
+  const fetch: typeof globalThis.fetch = (input, init) => { origins.push(new URL(String(input)).origin); return r.request(input, init) }
+  return { origins, service: new HarnessDeskAccount({ state: r.state, cipher: r.cipher, ...STAYING, now: () => 1_000_000, fetch, openExternal: async () => {}, changed: () => {} }) }
+}
+/** Seals a copy of the rig's sign-in as one to `origin`, with or without its finished session. */
+const sealAs = async (r: Awaited<ReturnType<typeof rig>>, origin: string, finished: boolean) => {
+  const data = JSON.parse(r.cipher.decrypt(await readFile(accountSecretsFile(r.dir, 'https://cloud.example.com')))) as Record<string, unknown>
+  data['origin'] = origin
+  if (!finished) delete data['session']
+  await writeFile(accountSecretsFile(r.dir, origin), r.cipher.encrypt(JSON.stringify(data)))
+}
+
+test('a desk stays on the service where its sign-in finished, and returns to its own once it signs out there', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const { origins, service } = reopenStaying(r)
+  assert.equal((await service.status()).status, 'signedIn')
+  await service.refreshPhones()
+  assert.deepEqual([...new Set(origins)], ['https://cloud.example.com'])
+  await service.signOut(true)
+  origins.length = 0
+  // Its own service answers with a page the rig made for the other one, so this sign-in goes no further.
+  await service.signIn().catch(() => {})
+  assert.deepEqual([...new Set(origins)], ['https://staging.example.com'])
+  service.close()
+})
+
+test('a sign-in that never finished keeps no desk off its own service', async () => {
+  const r = await rig(); await r.service.signIn(); r.deny(); await r.timers.shift()!(); r.service.close()
+  assert.equal((await readdir(r.dir)).filter(file => file.endsWith('.sealed')).length, 1, 'the declined sign-in left its key sealed')
+  const { origins, service } = reopenStaying(r)
+  assert.equal((await service.status()).status, 'signedOut')
+  assert.ok(origins.every(origin => origin === 'https://staging.example.com'), origins.join(', '))
+  service.close()
+})
+
+test('a desk signed in to production stays there past an unfinished sign-in on its own service, not past a finished one', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  await sealAs(r, 'https://staging.example.com', false)
+  const kept = reopenStaying(r)
+  assert.equal((await kept.service.status()).status, 'signedIn')
+  assert.deepEqual([...new Set(kept.origins)], ['https://cloud.example.com']); kept.service.close()
+  await sealAs(r, 'https://staging.example.com', true)
+  const own = reopenStaying(r)
+  assert.equal((await own.service.status()).status, 'signedIn')
+  assert.deepEqual([...new Set(own.origins)], ['https://staging.example.com']); own.service.close()
+})
+
 test('saved desk preferences are visible before any sign-in', async () => {
   const r = await rig(); r.service.close()
   await r.state.setPreferences({ accountDeskName: 'Office Mac', accountReachable: true })
