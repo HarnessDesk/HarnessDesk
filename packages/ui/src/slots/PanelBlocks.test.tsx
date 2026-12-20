@@ -516,6 +516,24 @@ describe('a button whose command is a declared action', () => {
     expect(document.body.textContent).toContain('Withdraw every fund?')
   })
 
+  it('withdraws the question when the desk moves to another conversation while it is open', () => {
+    const here = sessionKey('codex' as RuntimeId, 'chat-a' as SessionId)
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: { ...declared(), activeSessionKey: here } })
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    // The same step is declared everywhere, but the command would now run in the other conversation.
+    changeSnapshot({ activeSessionKey: sessionKey('codex' as RuntimeId, 'chat-b' as SessionId) })
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    expect(runCommand).not.toHaveBeenCalled()
+    // Back where it was asked, nothing old comes back: the next press asks again, and a yes runs it there.
+    changeSnapshot({ activeSessionKey: here })
+    expect(asked()).toBe(false)
+    click(container.querySelector('button')!)
+    click(yesButton('Stop all trading')!)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'acme')
+  })
+
   it('withdraws the question when the step\'s own sentence or undo changes', () => {
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
     click(container.querySelector('button')!)

@@ -34,7 +34,7 @@ import {
 } from '../design'
 import { Suspense, useContext, useEffect, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
 
-import { actionLabel, type PluginAction, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
+import { actionLabel, type PluginAction, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
 import { commandScope, contributionsHere } from '../lib/contributions'
 import { useSnapshot, useStore } from '../state/context'
@@ -104,16 +104,19 @@ const sameStep = (shown: DeclaredStep, now: DeclaredStep | null): boolean =>
   now !== null && shown.action.id === now.action.id && shown.plugin === now.plugin
   && actionLabel(shown.action.sentence) === actionLabel(now.action.sentence) && shown.action.undoable === now.action.undoable
 
-interface Asking { readonly command: string; readonly argument: string; readonly label: string; readonly step: DeclaredStep }
+/** A question as it was opened: the command, the step it showed, and the conversation the desk addressed, where the command would run. */
+interface Asking { readonly command: string; readonly argument: string; readonly label: string; readonly step: DeclaredStep; readonly at: SessionKey | null }
 
 /**
  * Runs a panel control's command; every control that names one (a button, a
  * tree row, a code block's save) comes through here. A command that performs
  * one of the plugin's declared steps asks first, in the step's own sentence,
  * and runs, as the panel's own plugin's, only after a yes. The question is to
- * the step it showed: a plugin that changes the step while the question is
- * open withdraws it, and a yes is checked against the step again before
- * anything runs. Any other command runs at once, as its own plugin's when
+ * the step it showed, in the conversation it was opened in: a plugin that
+ * changes the step, or the desk moving to another conversation, while the
+ * question is open withdraws it, and a yes is checked against both again
+ * before anything runs, since the command runs in the conversation the desk
+ * addresses then. Any other command runs at once, as its own plugin's when
  * `own` says so.
  */
 const useCommandPress = (): {
@@ -122,13 +125,14 @@ const useCommandPress = (): {
 } => {
   const store = useStore()
   const owner = useContext(PanelOwner)
+  const { activeSessionKey } = useSnapshot()
   const stepOf = useDeclaredAction()
   const [asking, setAsking] = useState<Asking | null>(null)
-  const stale = asking !== null && !sameStep(asking.step, stepOf(asking.command))
+  const stale = asking !== null && (asking.at !== activeSessionKey || !sameStep(asking.step, stepOf(asking.command)))
   useEffect(() => { if (stale) setAsking(null) }, [stale])
   const press = (command: string, argument: string, label: string, options?: { readonly own?: boolean }): void => {
     const step = stepOf(command)
-    if (step) { setAsking({ command, argument, label, step }); return }
+    if (step) { setAsking({ command, argument, label, step, at: activeSessionKey }); return }
     // A panel's button runs its own plugin's command, never another's of the same name.
     void (options?.own && owner ? store.runCommand(command, argument, owner) : store.runCommand(command, argument))
   }
@@ -140,7 +144,10 @@ const useCommandPress = (): {
       onConfirm={() => {
         const held = asking
         setAsking(null)
-        if (owner && sameStep(held.step, stepOf(held.command))) void store.runCommand(held.command, held.argument, owner)
+        // The store's own address, read at the click: the command runs where the desk is then, so that must be where it was asked.
+        if (owner && held.at === store.getSnapshot().activeSessionKey && sameStep(held.step, stepOf(held.command))) {
+          void store.runCommand(held.command, held.argument, owner)
+        }
       }}
       onCancel={() => setAsking(null)}
     >
