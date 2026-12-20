@@ -158,9 +158,16 @@ test('a screen\'s process is restarted once by itself; a second crash soon after
   for (;;) {
     try { await page.call('ping', null); break } catch (error) { if (Date.now() > deadline) throw error; await new Promise((resolve) => setTimeout(resolve, 50)) }
   }
+  const told: unknown[] = []
+  const unsubscribe = host.subscribe((event) => {
+    if (event.type === 'plugin/updated' && event.plugin.identity.id === 'studio' && event.plugin.app?.stopped) told.push(event.plugin.app.stopped)
+  })
+  t.after(unsubscribe)
   await page.call('crash', null)
   await until(() => studio()?.app?.stopped !== undefined, 'the stop')
+  await until(() => told.length > 0, 'every window told of the stop')
   const stopped = studio()?.app?.stopped
+  assert.deepEqual(told[0], stopped, 'what the windows were told is what the host holds')
   assert.equal(stopped?.code, 1)
   assert.ok(Math.abs((stopped?.at ?? 0) - Date.now()) < 10_000)
   assert.equal(studio()?.state.type, 'failed')

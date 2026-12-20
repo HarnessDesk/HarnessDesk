@@ -60,6 +60,8 @@ const rig = () => {
           calls.push({ pluginId, method, params })
           if (slow) await slow
           if (method === 'fail') throw new Error('It failed.')
+          if (method === 'huge') return 'x'.repeat(PAGE_MESSAGE_LIMIT - 2)
+          if (method === 'hugeFail') throw new Error('y'.repeat(PAGE_MESSAGE_LIMIT))
           return { pluginId, method }
         },
         close: () => closed.push(pluginId),
@@ -152,4 +154,18 @@ test('a page cannot pile up calls without limit', async () => {
   await settle()
   await settle()
   assert.equal(studio.port.sent.filter(message => message.t === 'reply' && message.result).length, PAGE_CALLS_IN_FLIGHT)
+})
+
+test('an answer too large to send still answers its call, with an error', async () => {
+  const { page } = rig()
+  const studio = page(1, 'studio')
+  studio.say(JSON.stringify({ t: 'call', id: 4, method: 'huge' }))
+  studio.say(JSON.stringify({ t: 'call', id: 5, method: 'hugeFail' }))
+  await settle()
+  const replies = studio.port.sent.filter(message => message.t === 'reply')
+  assert.deepEqual(replies.map(message => message.id).sort(), [4, 5])
+  for (const message of replies) {
+    assert.equal(message.result, undefined)
+    assert.match(message.error, /more than 1 MB/)
+  }
 })

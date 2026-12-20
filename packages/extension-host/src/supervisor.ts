@@ -2316,7 +2316,13 @@ export class SupervisedExtensionHost {
         ...(this.#engines.agents ? { agentsEngine: this.#engines.agents } : {}),
         onAppPost: (name, data) => this.#deliverToPages(member.id, name, data),
         onLog: (line) => remember(member.log, line),
-        onExit: (exit) => { member.lastExit = exit },
+        onExit: (exit) => {
+          member.lastExit = exit
+          // An exit that stops it until the person acts changes what every
+          // window draws (its screen's Stopped state, its row's chip): say so
+          // now, not at the next unrelated change.
+          if (proc && member.proc === proc && proc.failed) this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
+        },
         // A plugin with a screen of its own is restarted once by itself; a
         // second crash within five minutes waits for the person's Restart.
         ...(member.app ? { restarts: { count: 1, withinMs: 5 * 60_000 } } : {}),

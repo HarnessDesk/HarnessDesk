@@ -23,6 +23,9 @@ export const PAGE_CALLS_IN_FLIGHT = 64
 
 const NAME = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/
 
+/** The answer a page gets when its plugin's own answer is over the limit. */
+const TOO_LARGE = 'Its plugin answered with more than 1 MB, so the answer was not sent.'
+
 /** One message from a page, read; null for anything that is not one. */
 export const readPageMessage = (data, ports = []) => {
   if (ports.length > 0 || typeof data !== 'string' || data.length > PAGE_MESSAGE_LIMIT) return null
@@ -64,13 +67,20 @@ export const createAppBridge = ({ connect, notify = () => {}, makeChannel, logge
     close(guestId)
     const { port1: port, port2 } = makeChannel()
     let inFlight = 0
+    /** Sends a message; false when it was over the limit and was not sent. */
     const send = (message) => {
       const text = writePageMessage(message)
       if (text === null) {
         logger?.warn?.('a message for a screen was over the limit and was dropped', { plugin: pluginId })
-        return
+        return false
       }
       try { port.postMessage(text) } catch { /* the page went away */ }
+      return true
+    }
+    // Every call is answered: an answer too large to send becomes an error
+    // for the same call, so a page never waits on a reply that will not come.
+    const reply = (id, answer) => {
+      if (!send({ t: 'reply', id, ...answer })) send({ t: 'reply', id, error: TOO_LARGE })
     }
     const link = connect(pluginId, (name, data) => send({ t: 'event', name, data }))
     const line = { pluginId, port, link, send }
@@ -83,15 +93,15 @@ export const createAppBridge = ({ connect, notify = () => {}, makeChannel, logge
         return
       }
       if (inFlight >= PAGE_CALLS_IN_FLIGHT) {
-        send({ t: 'reply', id: message.id, error: 'Its plugin is busy. Try again in a moment.' })
+        reply(message.id, { error: 'Its plugin is busy. Try again in a moment.' })
         return
       }
       inFlight += 1
       void Promise.resolve()
         .then(() => link.call(message.method, message.params))
         .then(
-          result => send({ t: 'reply', id: message.id, result: result === undefined ? null : result }),
-          error => send({ t: 'reply', id: message.id, error: error instanceof Error ? error.message : String(error) }),
+          result => reply(message.id, { result: result === undefined ? null : result }),
+          error => reply(message.id, { error: error instanceof Error ? error.message : String(error) }),
         )
         .finally(() => { inFlight -= 1 })
     })
