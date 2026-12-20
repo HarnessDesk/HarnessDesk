@@ -94,6 +94,12 @@ test('a card name the plugin gives is kept', async (t) => {
 test('the block calls write the JSON a panel holds, absent options left out', () => {
   assert.deepEqual(keyValue({ Profit: '+4.2%', Open: 12 }), { type: 'keyValue', entries: [{ label: 'Profit', value: '+4.2%' }, { label: 'Open', value: '12' }] })
   assert.deepEqual(list(['One', { label: 'Two', done: true, hint: 'today' }]), { type: 'list', items: [{ label: 'One' }, { label: 'Two', hint: 'today', done: true }] })
+  // An item not yet done is a task still open, not a plain bullet: false is kept, on the desk and on the phone.
+  const open = list([{ label: 'Pending step', done: false }])
+  assert.deepEqual(open, { type: 'list', items: [{ label: 'Pending step', done: false }] })
+  const card = phoneCardOf({ blocks: [open] })
+  assert.ok(card.ok)
+  assert.deepEqual(card.body.blocks, [{ type: 'list', items: [{ label: 'Pending step', done: false }] }])
   assert.deepEqual(table({ columns: ['A', { key: 'b', label: 'B', align: 'end' }], rows: [['1', 2], { A: 'x', b: 'y' }] }), {
     type: 'table',
     columns: [{ key: 'A', label: 'A' }, { key: 'b', label: 'B', align: 'end' }],

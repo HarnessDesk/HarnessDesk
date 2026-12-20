@@ -50,6 +50,7 @@ const BLOCKS: readonly UiBlock[] = [
   { type: 'progress', label: 'Settling trades', fraction: null },
   { type: 'chart', kind: 'line', label: 'Profit this week', value: '+4.2%', points: [0, 0.8, 0.5, 1.9, 2.6, 3.1, 4.2].map((value) => ({ value })) },
   { type: 'chart', kind: 'bar', label: 'Trades a day', value: '38', points: [['Mon', 24], ['Tue', 31], ['Wed', 18], ['Thu', 38], ['Fri', 27]].map(([label, value]) => ({ label: label as string, value: value as number })) },
+  { type: 'chart', kind: 'bar', label: 'Profit a day', value: '+1.6%', points: [['Mon', 1.2], ['Tue', -0.8], ['Wed', 0.6], ['Thu', -0.3], ['Fri', 0.9]].map(([label, value]) => ({ label: label as string, value: value as number })) },
   { type: 'table', columns: [{ key: 'name', label: 'Entrant' }, { key: 'profit', label: 'Profit', align: 'end' }], rows: [{ name: 'Jane Doe', profit: '+6.1%' }, { name: 'Acme fund', profit: '+2.4%' }] },
   { type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] },
 ]

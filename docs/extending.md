@@ -881,7 +881,7 @@ Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-
 | `image` | A picture you keep as an artifact | `artifact: 'artifact:<id>'`, `alt`, `caption`; a click shows it larger |
 | `video` | A video you keep as an artifact | `artifact`, `caption`; played in place with the platform's controls |
 | `progress` | How far one piece of work has got | `label`, `fraction` from 0 to 1 or `null` when it cannot be told, and `value`, your own figure for it (`42%`, `3 of 8`) |
-| `chart` | A short series of numbers | `kind: 'line' \| 'bar'`, `label`, `points: [{ value, label? }]`, and `value`, the figure that leads it; drawn by the desk, in its colours |
+| `chart` | A short series of numbers | `kind: 'line' \| 'bar'`, `label`, `points: [{ value, label? }]`, and `value`, the figure that leads it; drawn by the desk, in its colours, a bar below zero hanging from a zero line |
 
 `ctx.ui.blocks` writes each block for you, so a panel reads as what it shows
 rather than as JSON:

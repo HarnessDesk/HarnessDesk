@@ -120,7 +120,7 @@ export const PANEL_BLOCKS: PanelBlocks = Object.freeze({
   }),
   list: (items: readonly (string | PanelListItem)[]): PanelBlock => ({
     type: 'list',
-    items: items.map((item) => (typeof item === 'string' ? { label: item } : present({ label: item.label, hint: item.hint, done: item.done === true ? true : undefined }))),
+    items: items.map((item) => (typeof item === 'string' ? { label: item } : present({ label: item.label, hint: item.hint, done: typeof item.done === 'boolean' ? item.done : undefined }))),
   }),
   table,
   actions: (buttons: readonly PanelButton[]): PanelBlock => ({

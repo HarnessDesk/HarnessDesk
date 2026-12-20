@@ -435,6 +435,17 @@ describe('chart', () => {
     expect(bars.textContent).toBe('MonWed')
   })
 
+  it('draws a loss below a zero line, to the same scale as the gains', () => {
+    mount([{ type: 'chart', kind: 'bar', label: 'Profit a day', points: [{ value: 3 }, { value: -1 }, { value: -2 }] }])
+    const bars = container.querySelector('[data-slot="bars"]')!
+    expect(bars.getAttribute('aria-label')).toBe('Profit a day: 3 points, from 3 to -2')
+    const drawn = [...bars.querySelectorAll<HTMLElement>('[data-bar]')]
+    expect(drawn.map((bar) => bar.style.height)).toEqual(['60%', '20%', '40%'])
+    // The gain stands on the zero line, three fifths of the way down; the losses hang from it.
+    expect(drawn[0]!.style.bottom).toBe('40%')
+    expect(drawn.slice(1).map((bar) => bar.style.top)).toEqual(['60%', '60%'])
+  })
+
   it('draws an empty frame for a series with no points rather than throwing', () => {
     mount([{ type: 'chart', kind: 'line', label: 'Nothing', points: 'none' as unknown as [] }])
     expect(container.querySelector('[data-slot="sparkline"]')!.getAttribute('aria-label')).toBe('Nothing: no points')

@@ -209,7 +209,7 @@ const ChartBlock = ({ block }: { block: Extract<UiBlock, { type: 'chart' }> }) =
       </ChartCard>
       <ChartCard>
         {block.kind === 'bar'
-          ? <Bars values={values.map((value) => Math.max(0, value))} {...(labels ? { labels } : {})} height={64} role="img" aria-label={`${block.label}: ${said}`} />
+          ? <Bars values={values} {...(labels ? { labels } : {})} height={64} role="img" aria-label={`${block.label}: ${said}`} />
           : <Sparkline values={values} height={48} aria-label={`${block.label}: ${said}`} />}
       </ChartCard>
     </ChartFrame>

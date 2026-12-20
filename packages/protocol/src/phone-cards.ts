@@ -163,7 +163,7 @@ const block = (raw: unknown, at: number, options: PhoneCardOptions): PhoneBlock 
           return defined({
             label: text(one['label'], `${named} item ${index + 1} label`),
             hint: optionalText(one['hint'], `${named} item ${index + 1} hint`),
-            done: one['done'] === true ? true : undefined,
+            done: typeof one['done'] === 'boolean' ? one['done'] : undefined,
           })
         }),
       }
