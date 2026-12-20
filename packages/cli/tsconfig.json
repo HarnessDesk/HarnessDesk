@@ -2,5 +2,5 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": ".", "outDir": "dist", "tsBuildInfoFile": "dist/.tsbuildinfo" },
   "include": ["src/**/*.ts", "test/**/*.ts"],
-  "references": [{ "path": "../client" }, { "path": "../protocol" }, { "path": "../server" }]
+  "references": [{ "path": "../client" }, { "path": "../cordis-host" }, { "path": "../protocol" }, { "path": "../server" }]
 }

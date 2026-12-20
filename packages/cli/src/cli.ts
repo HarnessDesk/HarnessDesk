@@ -3,6 +3,7 @@ import { connect, WireCallError, type Client, type ClientEvent, type ClientTrans
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
 import { checkoutWait, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin } from './plugin-author.js'
 import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
@@ -338,6 +339,42 @@ export const COMMANDS = [
       143: 'Terminated (with `--watch`).',
     },
   },
+  {
+    name: 'plugin new', tier: 'read', methods: [], flags: ['target'], execute: pluginNew,
+    usage: 'plugin new <id>',
+    description: 'Starts a plugin in a new folder named for its id. The folder holds a manifest, an `index.js` with one example tool, a `package.json`, a README and a test that loads the plugin the way the host does. What it writes passes `plugin check`. It never reaches a desk, and it refuses an id a plugin cannot have and a folder that already exists.',
+    arguments: [{ name: 'id', description: 'The plugin id: lowercase letters, digits and hyphens, starting with a letter or digit.' }],
+    options: [],
+    json: 'A single object: `id`, `directory` and `files` (the names written).',
+    exits: { 0: 'Written.', 1: 'The id is not a plugin id, or the folder already exists.' },
+  },
+  {
+    name: 'plugin check', tier: 'read', methods: [], flags: ['target'], execute: pluginCheck,
+    usage: 'plugin check [<dir>]',
+    description: "Says what to change in a plugin folder before it installs. It reads the folder the way an install does: the manifest as the host parses it (so a field the host learns is checked from the day it lands), whether `main` is a file that parses, whether a link leads outside the folder, and whether the package is one the installer accepts. Nothing in the plugin runs. One line for each problem.",
+    arguments: [{ name: 'dir', description: 'The plugin folder, the one that holds `harnessdesk.plugin.json`. The current folder when left out.' }],
+    options: [],
+    json: 'A single object: `directory`, `id` (null when the manifest cannot be read), `ok` and `problems`, one string for each line the text form prints.',
+    exits: { 0: 'Nothing to change.', 1: 'At least one problem, or the folder cannot be read.' },
+  },
+  {
+    name: 'plugin pack', tier: 'read', methods: [], flags: ['target', 'out'], execute: pluginPack,
+    usage: 'plugin pack [<dir>] [--out FILE]',
+    description: 'Packs a plugin that passes `plugin check` into a tarball, and proves it. The tarball is unpacked as the installer unpacks one from npm, checked again, and its manifest read with the installer\'s `inspect`. Its `.git` folder and earlier tarballs are left out; `node_modules` is packed as it is, since the bundled dependencies are what the plugin runs on. The tarball is `<id>-<version>.tgz` in the current folder unless `--out` says where.',
+    arguments: [{ name: 'dir', description: 'The plugin folder. The current folder when left out.' }],
+    options: [{ flag: '--out', value: 'FILE', description: 'Where to write the tarball.' }],
+    json: 'A single object: `id`, `version`, `file`, `bytes` and `manifestDigest`, the sha256 of the manifest an install will show.',
+    exits: { 0: 'Packed and proved.', 1: 'The folder has problems (they are listed), or the tarball did not pass.' },
+  },
+  {
+    name: 'plugin dev', tier: 'read', methods: [], flags: ['target'], execute: pluginDev,
+    usage: 'plugin dev [<dir>]',
+    description: 'Checks a plugin folder on every save, until you interrupt it. A mistake shows when you make it, not when you install. It does not install into or reload a desk: the command line has no door to a desk\'s plugins, because installing is a consent the person gives in the app. After a clean check, press **Update from source** on the plugin\'s page in Customize › Plugins.',
+    arguments: [{ name: 'dir', description: 'The plugin folder. The current folder when left out.' }],
+    options: [],
+    json: 'One object per line, each with `type` (`clean`, `problems`, `failed` or `note`), `at` and `line`. It never ends by itself.',
+    exits: { 0: 'Never, until interrupted: then 130 or 143.', 130: 'Interrupted with Ctrl-C.', 143: 'Terminated.' },
+  },
 ] as const satisfies readonly Command[]
 
 class UsageError extends Error {
@@ -394,6 +431,8 @@ function suggestion(value: string, choices: readonly string[]): string {
 // The reason is one line, whatever it was made of: it can carry a name the person typed, or one a flow file declared.
 function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeHuman(reason)}`) }
 /** The flags every command takes, as the keys the parser stores them under. */
+/** Commands whose one positional value is optional: the folder, which is the current one when left out. */
+const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev'])
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats'])
 /** Every flag's spelling, and the key the parser stores it under. */
@@ -414,7 +453,7 @@ export function parseArgs(argv: readonly string[]): Arguments {
         const name = `${result['command']} ${arg}`
         if (!names.includes(name)) unknown(name)
         result['command'] = name
-      } else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      } else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'].includes(String(result['command'])) && !result['target']) result['target'] = arg
       else if (String(result['command']).startsWith('card ') && !result['team']) result['team'] = arg
       else if (String(result['command']).startsWith('card ') && !result['card']) result['card'] = arg
       else if (result['command'] === 'card answer' && !result['outcome']) result['outcome'] = arg
@@ -445,7 +484,7 @@ export function parseArgs(argv: readonly string[]): Arguments {
     if (key !== 'command' && !GLOBAL_FLAG_KEYS.includes(key) && !(command.flags as readonly string[]).includes(key)) usage(`${Object.keys(FLAG_KEYS).find(flag => FLAG_KEYS[flag] === key) ?? key} is not available on ${command.name}`)
   }
   if (['team', 'run', 'project'].filter(key => result[key] !== undefined).length > 1) usage('Choose only one of --team, --run, --project')
-  if ((command.flags as readonly string[]).includes('target') && !result['target']) usage(`${command.name} requires a target`)
+  if ((command.flags as readonly string[]).includes('target') && !result['target'] && !OPTIONAL_TARGET.has(command.name)) usage(`${command.name} requires a target`)
   if (result['kind'] !== undefined && result['kind'] !== 'skill' && result['kind'] !== 'mcp') usage('--kind must be skill or mcp')
   if (result['text'] && result['json']) usage('--text cannot be combined with --json')
   if (command.name.startsWith('card ') && (!result['team'] || !result['card'] || !/^\d+$/.test(String(result['card'])) || !Number.isSafeInteger(Number(result['card'])))) usage(`${command.name} requires a team and numeric card id`)
@@ -812,6 +851,56 @@ async function projectOf(args: Arguments): Promise<string> {
   try {
     return await repositoryRoot()
   } catch { return usage('Outside a repository, give --project PATH') }
+}
+
+const pluginFolder = (args: Arguments): string => args.target ?? '.'
+
+/** What a plugin-author command could not do, as a failure the command line prints and exits 1 on. */
+const pluginFailure = (error: unknown): never => {
+  if (error instanceof PluginAuthorError) throw new Error(error.message)
+  throw error
+}
+
+async function pluginNew(args: Arguments, io: CommandIo): Promise<number> {
+  const made = await scaffoldPlugin(args.target!, '.').catch(pluginFailure)
+  output(io, args, made, () => {
+    line(io, [`Wrote ${made.directory}`])
+    for (const file of made.files) line(io, [`  ${file}`])
+    line(io, [`Next: cd ${made.id} && harnessdesk plugin check`])
+  })
+  return 0
+}
+
+async function pluginCheck(args: Arguments, io: CommandIo): Promise<number> {
+  const result = await checkPlugin(pluginFolder(args)).catch(pluginFailure)
+  const ok = result.problems.length === 0
+  output(io, args, { directory: result.directory, id: result.id, ok, problems: result.problems }, () => {
+    if (ok) line(io, [`${result.id}: nothing to change`])
+    else for (const problem of result.problems) line(io, [problem])
+  })
+  return ok ? 0 : 1
+}
+
+async function pluginPack(args: Arguments, io: CommandIo): Promise<number> {
+  const packed = await packPlugin(pluginFolder(args), args.out).catch(pluginFailure)
+  output(io, args, packed, () => line(io, [packed.file, `${packed.bytes} bytes`, `manifest ${packed.manifestDigest.slice(0, 12)}`]))
+  return 0
+}
+
+async function pluginDev(args: Arguments, io: CommandIo): Promise<number> {
+  const controller = new AbortController()
+  let code = 0
+  const release = onInterrupt(io, () => { code ||= 130; controller.abort() }, () => { code ||= 143; controller.abort() })
+  try {
+    await devPlugin(pluginFolder(args), {
+      signal: controller.signal,
+      report: (text, type) => {
+        if (args.json) jsonLine(io, { v: 1, type, at: new Date().toISOString(), line: text })
+        else line(io, [type === 'clean' ? `✓ ${text}` : text])
+      },
+    }).catch(pluginFailure)
+    return code
+  } finally { release() }
 }
 
 async function openProject(args: Arguments, io: CommandIo): Promise<number> {
