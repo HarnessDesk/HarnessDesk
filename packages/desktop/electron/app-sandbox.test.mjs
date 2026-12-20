@@ -173,7 +173,15 @@ test('tokens lent to a page are plain values under the desk prefix', () => {
 const fakeSession = () => {
   const ses = new EventEmitter()
   ses.handlers = {}
-  ses.protocol = { handle: (scheme, handler) => { ses.handlers[scheme] = handler } }
+  // As Electron's: a scheme handled already is refused, not replaced.
+  ses.protocol = {
+    handle: (scheme, handler) => {
+      if (ses.handlers[scheme]) throw new Error(`The scheme has been registered: ${scheme}`)
+      ses.handlers[scheme] = handler
+    },
+    isProtocolHandled: (scheme) => scheme in ses.handlers,
+    unhandle: (scheme) => { delete ses.handlers[scheme] },
+  }
   ses.webRequest = { onBeforeRequest: (listener) => { ses.beforeRequest = listener } }
   ses.setProxy = async (config) => { ses.proxy = config }
   ses.setPermissionRequestHandler = (handler) => { ses.permissionRequest = handler }
@@ -219,10 +227,18 @@ test("a plugin's session reaches its own origin and nothing else", async () => {
   assert.equal(download.defaultPrevented, true)
 })
 
-test("a session whose proxy could not be set is not ready, and says so", async () => {
+test("a session whose proxy could not be set is not ready, says so, and is sealed when asked again", async () => {
   const ses = fakeSession()
+  const setProxy = ses.setProxy
   ses.setProxy = async () => { throw new Error('no proxy') }
-  await assert.rejects(hardenAppSession(ses, 'studio', () => new Response('ok')), /no proxy/)
+  await assert.rejects(hardenAppSession(ses, 'studio', () => new Response('first')), /no proxy/)
+
+  // Electron hands back the same session; its walls go up again on it.
+  ses.setProxy = setProxy
+  await hardenAppSession(ses, 'studio', () => new Response('second'))
+  assert.deepEqual(ses.proxy, APP_PROXY)
+  assert.equal(await (await ses.handlers['harnessdesk-app']()).text(), 'second', 'the handler is the one it was asked again with')
+  assert.equal(ses.listenerCount('will-download'), 1, 'one refusal of downloads, however often it was asked')
 })
 
 test("the web view runs with the desk's settings, not the element's", () => {

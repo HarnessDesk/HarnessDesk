@@ -198,13 +198,22 @@ export const serveAppRequest = async (request, { pluginId, page, kitDirectory, t
  */
 export const APP_PROXY = Object.freeze({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1', proxyBypassRules: '<-loopback>' })
 
+/** A page's session saves nothing to disk. */
+const refuseDownload = event => event.preventDefault()
+
 /**
  * The walls of one plugin's session. Resolves once every wall stands, the
  * proxy included, and rejects when one could not be put up; the desk lets a
  * page attach only to a session whose walls stood (`app-pages.mjs`).
+ *
+ * Safe to run again on the same session: Electron keeps a partition's
+ * session for the life of the desk, so the desk asks again after a failure
+ * on the session it already has, and each wall is put up afresh rather than
+ * refused as one that is already there.
  */
 export const hardenAppSession = async (ses, pluginId, serve) => {
   const own = appOrigin(pluginId)
+  if (ses.protocol.isProtocolHandled(APP_SCHEME)) ses.protocol.unhandle(APP_SCHEME)
   ses.protocol.handle(APP_SCHEME, request => serve(request))
   // The network, every scheme of it: only its own origin is answered.
   ses.webRequest.onBeforeRequest((details, callback) => {
@@ -215,7 +224,8 @@ export const hardenAppSession = async (ses, pluginId, serve) => {
   ses.setDevicePermissionHandler?.(() => false)
   ses.setDisplayMediaRequestHandler?.((_request, callback) => callback({}))
   ses.setSpellCheckerEnabled?.(false)
-  ses.on('will-download', event => event.preventDefault())
+  ses.removeListener('will-download', refuseDownload)
+  ses.on('will-download', refuseDownload)
   // What sends without a request the line above sees, a WebRTC socket or a
   // preconnect, meets the proxy; WebRTC sends nothing that bypasses it
   // (`guardAppGuest`).
