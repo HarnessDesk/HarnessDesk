@@ -160,6 +160,32 @@ test('overlapping reconsiderations start a plugin once, and turning off leaves n
   assert.deepEqual(disposed, ['named'])
 })
 
+test('a plugin turned off while proposals are reconsidered stays off', async (t) => {
+  defineProbe(t)
+  const named = keeper('named', ['probe'])
+  let allowed = false
+  let turningOff: Promise<void> | undefined
+  let offDuringCheck = false
+  const kernel: ExtensionKernel = new ExtensionKernel({
+    proposedApiAllowed: () => {
+      // Turned off just after the check that found it may now start.
+      if (offDuringCheck) { offDuringCheck = false; queueMicrotask(() => { turningOff = kernel.setEnabled('named', false) }) }
+      return allowed
+    },
+  })
+  t.after(() => kernel.dispose())
+  await kernel.load(named.definition)
+  assert.equal(stateOf(kernel, 'named')?.type, 'failed')
+
+  allowed = true
+  offDuringCheck = true
+  await kernel.reconsiderProposedApis()
+  await turningOff
+  assert.ok(turningOff, 'the plugin was turned off during the reconsideration')
+  assert.equal(named.seen(), undefined, 'nothing of it ran')
+  assert.equal(kernel.plugins().find((plugin) => plugin.identity.id === 'named')?.enabled, false)
+})
+
 test('the kernel refuses proposals unless its host says otherwise', async (t) => {
   defineProbe(t)
   const kernel = new ExtensionKernel()

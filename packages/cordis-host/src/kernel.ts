@@ -463,6 +463,8 @@ export class ExtensionKernel implements CapabilityRegistry {
       const allowed = this.#proposalRefusal(entry.definition.manifest) === null
       if (allowed === !entry.refused) continue
       await this.#stop(entry)
+      // Turned off or removed while it stopped: left as that left it.
+      if (this.#plugins.get(entry.identity.id) !== entry || !entry.enabled) continue
       await this.#start(entry)
       this.#store.emit({ type: 'plugin/updated', plugin: this.#describe(entry) })
     }
