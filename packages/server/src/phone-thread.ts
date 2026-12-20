@@ -768,9 +768,24 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
   return shown.reverse()
 }
 
-const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, shown: CommandShown = NOTHING_SHOWN): PhoneWorkStep => {
+/**
+ * A command a stop, or the desk or its agent going, cut before it finished: still marked in flight, or named by the
+ * cut, and with no exit code. It may never have started (it was waiting on its approval) or have been killed partway,
+ * so it is said to have stopped, as the desk's row says, and never "Ran …" (#2701).
+ */
+const cutOffRun = (item: CommandItem, turn: Turn | undefined): boolean =>
+  turn !== undefined && turnWasStopped(turn) && typeof item.exitCode !== 'number' &&
+  (cutOffByStop(item, turn) || (turn.interruptedItems ?? []).some(id => String(id) === String(item.id)))
+
+/** The opening of a cut-off command's step, which the phone reads as a sentence rather than a command. */
+const CUT_OFF_RUN = 'Stopped before '
+
+const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, shown: CommandShown = NOTHING_SHOWN, turn?: Turn): PhoneWorkStep => {
   // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
   if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
+  if (cutOffRun(item, turn)) {
+    return step(String(item.id), 'run', `${CUT_OFF_RUN}${commandTitle(item.command)} finished`, { output: outputTail(item.output ?? '', cwd, noteTruncated) })
+  }
   const action = item.actions[0]
   const failed = typeof item.exitCode === 'number' ? item.exitCode !== 0 : item.status === 'failed'
   const common: Partial<PhoneWorkStep> = {
@@ -796,7 +811,7 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
   switch (item.type) {
     // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
     // a step here would read "Ran" beside them.
-    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated, shown)
+    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated, shown, turn)
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
       const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
@@ -1012,7 +1027,9 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
-    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, item)
+    // A command the cut stopped is not counted as one the turn ran, as a step still running is not.
+    const counted = item.type === 'command' && cutOffRun(item, turn) ? undefined : item
+    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, counted)
   }
   close()
   if (plan) { into({ id: `${turn.id}:plan` }, plan); close() }

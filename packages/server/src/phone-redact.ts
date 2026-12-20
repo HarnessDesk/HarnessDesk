@@ -17,8 +17,11 @@ const TEXT_LIMIT = 4000
 
 const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
 const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
-// Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below.
-const PATH = /(?<![\w:/])(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
+// Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below. A path
+// begins a token: a slash glued to a word, a glob's `*`, a closing bracket (`${root}/src`) or a `.` or `..` that
+// opens its own token continues a relative path, and rewriting it would show code that is not what the agent wrote.
+// A full stop glued to a path (`file.txt./home/…`) does not make it relative.
+const PATH = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
 const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
 const REGEX = /(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/[dgimsuvy]*(?=[\s,);.\]}]|$)/g
 const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')
