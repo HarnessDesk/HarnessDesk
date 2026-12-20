@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Windows packaged-app smoke: start the built app on a throwaway desk and walk
- * the path a person takes on a first run, step by step, recording each one.
+ * Windows and Linux packaged-app smoke: start the built app on a throwaway desk
+ * and walk the path a person takes on a first run, step by step, recording each
+ * one.
  *
  *   1. the desk starts and its window mounts the interface;
  *   2. every bridge and shipped Agent this build promises is on disk;
@@ -15,13 +16,20 @@
  *
  * The agent is the scripted stand-in the tests use
  * (`packages/adapter-codex/test/fixtures/fake-codex.mjs`), run by the Node
- * this build bundles through a `.cmd` launcher — the same shape as an
- * npm-installed agent on Windows, so step 5 also exercises the batch-file
- * launch (`launch.ts`). The phone is the repository's own phone simulator,
- * which ships in the app. No account, credential or network service is used.
+ * this build bundles through a launcher: a `.cmd` on Windows — the same shape
+ * as an npm-installed agent there, so step 5 also exercises the batch-file
+ * launch (`launch.ts`) — and a shell script on Linux. The phone is the
+ * repository's own phone simulator, which ships in the app. No account,
+ * credential or network service is used.
  *
  *   pnpm --filter @harnessdesk/desktop run pack:win      # on Windows
- *   node packages/desktop/script/smoke-windows.mjs [path\to\HarnessDesk.exe]
+ *   node packages/desktop/script/smoke-windows-linux.mjs [path\to\HarnessDesk.exe]
+ *   pnpm --filter @harnessdesk/desktop run pack:linux    # on Linux, under a display (xvfb-run on a runner)
+ *   node packages/desktop/script/smoke-windows-linux.mjs [path/to/harnessdesk]
+ *
+ * On Linux the app keeps credentials with Chromium's basic store
+ * (`--password-store=basic`), so a keyring that would ask to be unlocked never
+ * holds up a machine with no one at it.
  *
  * Options: `--fake-codex PATH` names the stand-in agent when the script runs
  * outside a checkout; `--record FILE` writes the steps as JSON; `--frames DIR`
@@ -52,9 +60,11 @@ const { values, positionals } = parseArgs({
 })
 const source = values.source
 const windows = process.platform === 'win32'
+const linux = process.platform === 'linux'
+const system = windows ? 'Windows' : linux ? 'Linux' : process.platform
 const exe = source
   ? resolve(root, 'packages/desktop/node_modules/.bin', windows ? 'electron.cmd' : 'electron')
-  : resolve(positionals[0] ?? join(here, '../release/win-unpacked/HarnessDesk.exe'))
+  : resolve(positionals[0] ?? join(here, windows ? '../release/win-unpacked/HarnessDesk.exe' : '../release/linux-unpacked/harnessdesk'))
 const resources = source ? null : join(dirname(exe), 'resources')
 const fakeCodex = resolve(values['fake-codex'] ?? join(root, 'packages/adapter-codex/test/fixtures/fake-codex.mjs'))
 const q = (value) => JSON.stringify(value)
@@ -87,7 +97,7 @@ const skip = (name, why) => {
 }
 
 if (!existsSync(exe)) {
-  console.error(`smoke: no app at ${exe} — run \`pnpm --filter @harnessdesk/desktop run pack:win\` first`)
+  console.error(`smoke: no app at ${exe} — run \`pnpm --filter @harnessdesk/desktop run ${windows ? 'pack:win' : 'pack:linux'}\` first`)
   process.exit(1)
 }
 if (!existsSync(fakeCodex)) {
@@ -100,7 +110,7 @@ const layout = leadNodeLayout(process.platform, process.arch)
 const bundledNode = resources && layout ? join(resources, layout.resource) : null
 const agentNode = bundledNode && existsSync(bundledNode) ? bundledNode : process.execPath
 
-const scratch = mkdtempSync(join(tmpdir(), 'hd-win-smoke-'))
+const scratch = mkdtempSync(join(tmpdir(), 'hd-desk-smoke-'))
 const home = join(scratch, 'home'), profile = join(scratch, 'profile'), project = join(scratch, 'acme-api')
 for (const dir of [home, profile, project, join(home, 'codex-home'), join(scratch, 'user')]) mkdirSync(dir, { recursive: true })
 writeFileSync(join(project, 'README.md'), '# acme-api\n\nA folder for the smoke test.\n')
@@ -148,7 +158,8 @@ const watchdog = setTimeout(async () => {
 
 try {
   const started = await step('the desk starts and mounts its window', async () => {
-    child = spawn(exe, deskArgs({ executable: source ? undefined : exe, port: 0, userDataDir: profile }), {
+    const args = [...deskArgs({ executable: source ? undefined : exe, port: 0, userDataDir: profile }), ...(linux ? ['--password-store=basic'] : [])]
+    child = spawn(exe, args, {
       cwd: source ? join(root, 'packages/desktop') : dirname(exe),
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -207,7 +218,7 @@ try {
     if (ran.status !== 0) throw new Error(`the probe did not run: ${(ran.stderr || ran.error?.message || '').slice(-500)}`)
     const verdict = JSON.parse(ran.stdout)
     if (!verdict.supported) throw new Error(`the bundled Node fails the Lead probe: ${verdict.reason}`)
-    return `Node ${LEAD_NODE.version} at resources\\${layout.resource.replaceAll('/', '\\')}`
+    return `Node ${LEAD_NODE.version} at ${windows ? `resources\\${layout.resource.replaceAll('/', '\\')}` : `resources/${layout.resource}`}`
   })
 
   const opened = await step('a project folder opens', async () => {
@@ -223,7 +234,7 @@ try {
     key = await evalIn(`${STORE}.newSession(${q({ cwd: project, runtime: 'codex' })})`, 180_000)
     if (!key) throw new Error('the agent would not start a session')
     await waitForSnapshot(() => evalIn(`${STORE}.getSnapshot().sessions.has(${q(key)})`), Boolean, { attempts: 60 })
-    await evalIn(`${STORE}.send([{ type: 'text', text: 'Say hello from Windows.' }], ${q(key)})`, 60_000)
+    await evalIn(`${STORE}.send([{ type: 'text', text: ${q(`Say hello from ${system}.`)} }], ${q(key)})`, 60_000)
     const deadline = Date.now() + 120_000
     let status = null
     while (Date.now() < deadline) {
@@ -243,7 +254,7 @@ try {
     await evalIn(`${STORE}.openSession(${q(sessionId)}, ${q({ runtime })})`, 60_000)
     const answer = await json(`(${STORE}.getSnapshot().sessions.get(${q(key)})?.turns.at(-1)?.items ?? []).filter((item) => item.type === 'assistantMessage').map((item) => item.text).join(' ')`)
     const probe = answer.trim().split(/\s+/).slice(0, 4).join(' ')
-    await waitForSnapshot(() => evalIn(`document.body.innerText.includes('Say hello from Windows.')`), Boolean, { attempts: 30 })
+    await waitForSnapshot(() => evalIn(`document.body.innerText.includes(${q(`Say hello from ${system}.`)})`), Boolean, { attempts: 30 })
     // A working note is folded under the turn's "Worked" line; open it as a person would.
     const shown = () => evalIn(`document.body.innerText.includes(${q(probe)})`)
     if (!(await shown())) {
@@ -298,8 +309,8 @@ try {
     const screen = await request('screen/state')
     const found = [`computer use: ${computer.available ? 'available' : computer.reason ?? 'off, no reason'}`,
       `phone window view: ${screen.available ? 'available' : screen.reason ?? 'off, no reason'}`]
-    if (windows && (computer.available || !computer.reason)) throw new Error(found[0])
-    if (windows && (screen.available || screen.reason !== 'macos')) throw new Error(found[1])
+    if ((windows || linux) && (computer.available || !computer.reason)) throw new Error(found[0])
+    if ((windows || linux) && (screen.available || screen.reason !== 'macos')) throw new Error(found[1])
     return found.join('; ')
   })
 } catch (error) {
