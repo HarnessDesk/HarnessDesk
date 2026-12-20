@@ -8,6 +8,7 @@ import { Client, start, stop } from './fixtures/harness.js'
 import { StateStore } from '../src/state.js'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { HarnessDeskAccount, accountRefusalStatus, relayOrigin } from '../src/harnessdesk-account.js'
+import { accountSecretsFile } from '../src/cloud-origin.js'
 
 const directories: string[] = []
 after(async () => { for (const dir of directories) await rm(dir, { recursive: true, force: true }) })
@@ -124,6 +125,8 @@ test('browser sign-in shows matching code, proves key, polls, and persists only 
   assert.equal(signedIn.status, 'signedIn'); assert.deepEqual(signedIn.account, account)
   const files = (await readdir(r.dir)).filter(file => file.endsWith('.sealed'))
   assert.equal(files.length, 1)
+  // The file a launcher looks for to keep a desk on the service it is signed in to (`accountCloudUrl`).
+  assert.equal(join(r.dir, files[0]!), accountSecretsFile(r.dir, 'https://cloud.example.com'))
   const persisted = await readFile(join(r.dir, files[0]!))
   const syntheticSecrets = JSON.parse(cipher.decrypt(persisted)) as { key: string }
   assert.equal(persisted.includes(syntheticSecrets.key), false)

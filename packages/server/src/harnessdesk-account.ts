@@ -1,6 +1,5 @@
 import { loadAccountPicture, isAccountPictureDataUrl } from './account-picture.js'
 import { mkdir, readFile, rename, writeFile, unlink, stat } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,7 +12,7 @@ import {
 } from '@harnessdesk/crypto'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { accountUserActor, type HarnessDeskAccountStatus } from '@harnessdesk/protocol'
-import { accountCloudUrl } from './cloud-origin.js'
+import { accountCloudUrl, accountSecretsFile } from './cloud-origin.js'
 import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
@@ -138,7 +137,7 @@ export class HarnessDeskAccount {
     if ((this.#base.protocol !== 'https:' && !(loopback && this.#base.protocol === 'http:')) || this.#base.username || this.#base.password || this.#base.pathname !== '/' || this.#base.search || this.#base.hash) {
       throw new Error('HARNESSDESK_CLOUD_URL must be an HTTPS origin (HTTP loopback is allowed for local development).')
     }
-    this.#file = join(options.state.directory, `account-${createHash('sha256').update(this.#base.origin).digest('hex')}.sealed`)
+    this.#file = accountSecretsFile(options.state.directory, this.#base.origin)
     this.#fetch = options.fetch ?? fetch
     this.#snapshot = this.#signedOut()
   }

@@ -838,8 +838,9 @@ const start = async () => {
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),
-    // A build run out of a checkout signs in to staging, a released app to production; HARNESSDESK_CLOUD_URL wins.
-    accountCloudUrl: accountCloudUrl({ source: !app.isPackaged, env: process.env }),
+    // A build run out of a checkout signs in to staging, unless it is signed in to production already; a released app,
+    // to production. HARNESSDESK_CLOUD_URL wins.
+    accountCloudUrl: accountCloudUrl({ source: !app.isPackaged, env: process.env, stateDir }),
     deskName: systemDeskName(),
     // At-rest protection for stored credentials comes from the OS: the
     // macOS Keychain, or the keystore Windows or Linux provides. Only the

@@ -9609,3 +9609,21 @@ is never offered Observe or held to one.
 Rule: a plugin step that changes something outside the conversation is a
 declared action, and a public step that cannot be undone is never answered
 once for all.
+
+## A desk run from source keeps the service it is signed in to — 2026-12-20
+
+A desktop or host run from a checkout signs in to the staging account service,
+so development and test desks never create production accounts or wake
+production's database. A desk that was already signed in to production before
+that default arrived would otherwise have lost its sign-in and every phone it
+had linked, and been asked to set `HARNESSDESK_CLOUD_URL` to get them back.
+
+So the launcher looks first. When the desk directory holds a sealed sign-in for
+production and none for staging, a desk run from source stays on production;
+once it signs out there, the file is gone and the next start is on staging. A
+desk signed in to both goes to staging, the default. The check is the account's own file for each service
+(`accountSecretsFile`), so it reads nothing sealed and needs no key; the
+environment variable still wins over it, and a released build is never asked.
+
+Rule: a desk keeps its account and phone links across a change of default
+service; the default applies to the next sign-in, not to one already made.

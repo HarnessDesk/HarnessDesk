@@ -87,8 +87,9 @@ const main = async (): Promise<number> => {
       syntheticScreen: !managed && process.env['HD_SCREEN_SYNTHETIC'] === '1',
       // The installed host service is a release; a run from a checkout is not.
       packaged: managed,
-      // A host run out of a checkout signs in to staging; one installed from the archive, to production.
-      accountCloudUrl: accountCloudUrl({ source: runsFromCheckout(here), env: process.env }),
+      // A host run out of a checkout signs in to staging, unless it is signed in to production already; one installed
+      // from the archive, to production.
+      accountCloudUrl: accountCloudUrl({ source: runsFromCheckout(here), env: process.env, stateDir: home }),
     })
     let running
     let door
