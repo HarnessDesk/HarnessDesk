@@ -108,6 +108,26 @@ const readApp = (raw: Record<string, unknown>, granted: boolean, path: string): 
   return { entry, ...(icon ? { icon } : {}) }
 }
 
+/**
+ * The name and screen a manifest declares, read on their own, for a manifest
+ * refused for some other reason (made for another plugin API, say): the desk
+ * still shows the app it is, and why it did not start, rather than nothing.
+ * Null unless the manifest names `id` and declares a well-formed screen under
+ * its grant; nothing read here runs or serves anything.
+ */
+export const declaredScreen = (
+  raw: unknown,
+  id: string,
+  path: string,
+): { readonly name: string; readonly app: PluginAppManifest } | null => {
+  if (!isRecord(raw) || raw['id'] !== id) return null
+  const granted = isRecord(raw['permissions']) && raw['permissions']['app'] === true
+  let app: PluginAppManifest | undefined
+  try { app = readApp(raw, granted, path) } catch { return null }
+  if (!app) return null
+  return { name: typeof raw['name'] === 'string' && raw['name'].trim() ? raw['name'] : id, app }
+}
+
 /** A plugin id has to be safe as a directory name and as a tool namespace. */
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
 

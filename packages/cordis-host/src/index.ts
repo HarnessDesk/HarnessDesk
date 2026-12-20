@@ -30,6 +30,7 @@ export {
   listInstalled,
   loadInstalled,
   pluginsRoot,
+  readDeclaredScreen,
   readInstalledManifest,
   redactCredentials,
   sanitise,

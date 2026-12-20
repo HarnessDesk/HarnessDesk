@@ -22,6 +22,7 @@ import {
   listInstalled,
   mergePermissions,
   pluginsRoot,
+  readDeclaredScreen,
   readInstalledManifest,
   withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
@@ -2258,6 +2259,7 @@ export class SupervisedExtensionHost {
     member.proc = null
     await previous?.dispose()
     let proc: PluginHostProcess | null = null
+    let screenRead = false
     try {
       const { package: pkg, bytes } = await readInstalledManifest(member.directory)
       if (!current()) return
@@ -2275,6 +2277,7 @@ export class SupervisedExtensionHost {
       // Read whether or not the screen was agreed to: a refused plugin's row
       // says why it did not start. The page itself is served only under the grant.
       member.app = await readAppInfo(member.directory, pkg.manifest.app)
+      screenRead = true
       if (!current()) return
       if (this.#kernelPluginIds().has(member.id)) {
         member.enabled = false
@@ -2388,6 +2391,17 @@ export class SupervisedExtensionHost {
       member.proc = null
       await proc?.dispose()
       this.#logger.error?.('installed plugin failed to start', { plugin: member.id, error: member.problem })
+      if (!screenRead) {
+        // A manifest refused before its screen was read (one made for another
+        // plugin API, say) still names the app it is, so its row and its page
+        // say why it did not start rather than that nothing is installed.
+        // Nothing of it is served: a page is only for a running plugin.
+        const screen = await readDeclaredScreen(member.directory, member.id)
+        if (!current()) return
+        member.app = screen ? await readAppInfo(member.directory, screen.app) : null
+        if (!current()) return
+        if (screen && !member.identity) member.identity = { id: member.id, name: screen.name, source: { kind: 'local', path: member.directory } }
+      }
     }
     this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
   }
@@ -2469,7 +2483,7 @@ export class SupervisedExtensionHost {
     const member = this.#members.get(pluginId)
     if (!member?.app) return { ok: false, reason: 'It has no screen of its own.' }
     if (!member.enabled) return { ok: false, reason: 'It is turned off.' }
-    if (member.permissions?.app !== true) return { ok: false, reason: 'Its screen was not agreed to.' }
+    if (member.permissions?.app !== true) return { ok: false, reason: member.problem ?? 'Its screen was not agreed to.' }
     if (!member.proc?.alive) return { ok: false, reason: member.problem ?? 'It is not running.' }
     try {
       const { bytes } = await readInstalledManifest(member.directory)

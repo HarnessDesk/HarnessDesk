@@ -53,6 +53,7 @@ const harness = async (t: TestContext) => {
     other: await install(store, 'other', screen, studio('other')),
     plain: await install(store, 'plain', {}, plain),
     missing: await install(store, 'missing', screen, studio('missing'), false),
+    newer: await install(store, 'newer', { ...screen, name: 'Newer Studio', engines: { harnessdesk: '^9.0' } }, studio('newer')),
   }
   const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, env: { HARNESSDESK_PLUGINS: store } })
   t.after(async () => {
@@ -134,6 +135,19 @@ test('the page is served from its own folder while the plugin runs as agreed, an
   const changed = await host.appPage('studio')
   assert.equal(changed.ok, false)
   assert.match(changed.ok ? '' : changed.reason, /manifest has changed/)
+})
+
+test('an app refused for its manifest is still listed as the app it is, refused, and gets no page', async (t) => {
+  const { host } = await harness(t)
+  const newer = host.plugins().find((plugin) => plugin.identity.id === 'newer')
+  assert.ok(newer, 'it is listed')
+  assert.equal(newer.identity.name, 'Newer Studio')
+  assert.match(newer.app?.icon ?? '', /^data:image\/svg\+xml;base64,/)
+  assert.equal(newer.state.type, 'failed')
+  assert.match(newer.state.type === 'failed' ? newer.state.message : '', /newer HarnessDesk|plugin API/)
+  const page = await host.appPage('newer')
+  assert.equal(page.ok, false)
+  assert.match(page.ok ? '' : page.reason, /plugin API/)
 })
 
 test('a screen\'s process is restarted once by itself; a second crash soon after waits, and says when and how', async (t) => {

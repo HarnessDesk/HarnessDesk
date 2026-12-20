@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { ExtensionKernel, answerAppCall, asAppJson, setAppEngine, type AppEngine } from '../src/index.js'
-import { ManifestError, parseManifest } from '../src/manifest.js'
+import { ManifestError, declaredScreen, parseManifest } from '../src/manifest.js'
 
 /**
  * `ctx.app` behind its grant, and the manifest that declares a screen.
@@ -36,6 +36,17 @@ test('a screen and its grant are declared together, inside the plugin folder', (
   refused({ permissions: { app: true }, app: { entry: 'app/index.html', icon: 'https://example.com/i.svg' } }, /app\.icon/)
   refused({ permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.gif' } }, /app\.icon/)
   refused({ permissions: { app: true }, app: 'app/index.html' }, /must be an object/)
+})
+
+test('a refused manifest still says which screen it declares, and only a well-formed one under its grant', () => {
+  const newer = { id: 'studio', name: 'Video Studio', engines: { harnessdesk: '^9.0' }, permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.svg' } }
+  assert.throws(() => parseManifest(newer, context), ManifestError)
+  assert.deepEqual(declaredScreen(newer, 'studio', context.path), { name: 'Video Studio', app: { entry: 'app/index.html', icon: 'app/icon.svg' } })
+  assert.equal(declaredScreen(newer, 'other', context.path), null, 'a manifest naming another id declares nothing for this one')
+  assert.equal(declaredScreen({ ...newer, permissions: {} }, 'studio', context.path), null)
+  assert.equal(declaredScreen({ ...newer, app: { entry: '../elsewhere.html' } }, 'studio', context.path), null)
+  assert.equal(declaredScreen({ id: 'studio' }, 'studio', context.path), null)
+  assert.equal(declaredScreen('not a manifest', 'studio', context.path), null)
 })
 
 test('only a plugin granted a screen answers its page, and a call reaches only its own handlers', async (t) => {
