@@ -47,6 +47,11 @@ export interface PhonePushOptions {
    * Said once for a phone until the account says something new, since the phone is left alone until then.
    */
   readonly onUnlinked?: (deviceId: string) => void
+  /**
+   * The account refused this desk's own session (401): it may have been signed out elsewhere. Pushes wait a while
+   * either way; reading the account finds out, and signs the desk out here if so.
+   */
+  readonly onDeskRefused?: () => void
 }
 
 export const PUSH_TITLE_CHARS = 80
@@ -398,8 +403,9 @@ export class PhonePushSender {
     } catch (error) {
       const refused = (this.#options.refusalStatus ?? accountRefusalStatus)(error)
       if (refused === 429 || refused === 401) this.#pausedUntil = now + PUSH_PAUSE_MS
+      if (refused === 401) this.#options.onDeskRefused?.()
       // Not linked to this desk after all: left alone until the account says something has changed, which reading it does.
-      else if (refused === 403) { this.#skip.set(device.id, Number.POSITIVE_INFINITY); this.#options.onUnlinked?.(device.id) }
+      if (refused === 403) { this.#skip.set(device.id, Number.POSITIVE_INFINITY); this.#options.onUnlinked?.(device.id) }
       this.#options.log('phone push failed', { device: device.id, ...(refused ? { status: refused } : { error: error instanceof Error ? error.name : 'error' }) })
     }
   }

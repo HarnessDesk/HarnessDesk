@@ -276,12 +276,15 @@ export class HarnessDeskAccount {
   watchPhones(on: boolean) {
     if (this.#watchPhones === on) return
     this.#watchPhones = on
-    if (on && !this.#closed && this.#secrets?.session && !this.#pending) {
-      const generation = this.#generation
-      // A retry already waiting, perhaps for many minutes, gives way to this read, and the waits start again.
-      this.#failures = 0
-      this.#scheduleRead(generation, 1)
-    }
+    if (on) this.#readPhonesSoon()
+  }
+  /** Reads the account within a second, while phones are watched and the desk is signed in. */
+  #readPhonesSoon() {
+    if (!this.#watchPhones || this.#closed || !this.#secrets?.session || this.#pending) return
+    const generation = this.#generation
+    // A retry already waiting, perhaps for many minutes, gives way to this read, and the waits start again.
+    this.#failures = 0
+    this.#scheduleRead(generation, 1)
   }
   #serialize<T>(fn: () => Promise<T>, remote = true): Promise<T> {
     const next = this.#mutations.catch(() => {}).then(async () => {
@@ -608,8 +611,13 @@ export class HarnessDeskAccount {
     this.#emit({ ...this.#snapshot, desk: this.#desk() }); return this.#snapshot
   }) }
   setReachable(reachable: boolean) { return this.#serialize(async () => {
+    const was = this.#desk().reachable
     await this.#options.state.setPreferences({ accountReachable: reachable })
-    this.#emit({ ...this.#snapshot, desk: this.#desk() }); return this.#snapshot
+    this.#emit({ ...this.#snapshot, desk: this.#desk() })
+    // Turned on, the relay starts listening again: what the account did while it was not, such as unlink a phone that
+    // was not connected, is read now, as turning Mobile on does. The relay's first connect counts on this read.
+    if (reachable && !was) this.#readPhonesSoon()
+    return this.#snapshot
   }) }
   /**
    * The relay socket's credentials, while this desk is signed in and Reachable from your phone is on. `fresh` renews

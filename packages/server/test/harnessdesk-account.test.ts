@@ -274,6 +274,25 @@ for (const path of ['/desk/challenge', '/desk-link/start']) test(`sign-in explai
     assert.equal(r.opened.length, 1)
   } finally { r.service.close() }
 })
+test('turning Reachable from your phone on reads the account within a second, since nothing was listening on the relay', async () => {
+  const r = await rig()
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    assert.equal((await r.service.status()).status, 'signedIn')
+    await r.advance(5000)
+    const reads = () => r.calls.filter(c => c.path === '/v1/desk/account').length
+    const before = reads()
+    assert.equal(r.scheduled.length, 0)
+    await r.service.setReachable(true)
+    assert.deepEqual(r.scheduled.map(one => one.ms), [1000])
+    await r.advance(1000); assert.equal(reads(), before + 1)
+    // Saying on again, or turning it off, reads nothing.
+    await r.service.setReachable(true)
+    await r.service.setReachable(false)
+    assert.equal(r.scheduled.length, 0)
+    await r.advance(60_000); assert.equal(reads(), before + 1)
+  } finally { r.service.close() }
+})
 test('rename, reachable preference, unlink, and sign out use this desk scope', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
   assert.equal((await r.service.renameDesk('Office Mac')).desk.name, 'Office Mac')

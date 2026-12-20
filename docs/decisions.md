@@ -9305,8 +9305,8 @@ never slept: with one person testing on one desk, these reads alone kept it
 awake all month, for a list that changes a few times a year. Nothing on the
 desk reads the account on a timer now.
 
-The desk reads it when Mobile is turned on, and then when something says the
-list may have moved. The relay lets a connected phone go with the revoked
+The desk reads it when Mobile or Reachable from your phone is turned on, and
+then when something says the list may have moved. The relay lets a connected phone go with the revoked
 code, or names a phone whose link was revoked (`revoked`, sent whether or not
 that phone is connected), which is how an unlink from another device reaches
 it; one revocation told both ways is one read, and a phone the list no longer
@@ -9324,7 +9324,11 @@ refuses a push because the phone is not linked to this desk. A paired phone
 the last read did not name asks about alerts or signs in through the relay, as
 before. Reasons that arrive before a read starts share it, and one that
 arrives while a read is under way gets the next, so a burst of them, such as
-every phone let go at once, costs one or two reads rather than one each. A
+every phone let go at once, costs one or two reads rather than one each. Reads
+for what the relay or the service said (a phone revoked, this desk refused, a
+push refused) are at least a minute apart however often it is said, and one
+asked for sooner happens when the minute ends, so a relay that keeps saying it
+cannot keep the database awake and the last thing said is still read. A
 failed read is tried again after 30 seconds, then twice as long each time up
 to 15 minutes, and the waits start over once a read succeeds. The desk session
 is still renewed only when something uses it. A renewal for the relay, an

@@ -167,10 +167,10 @@ export interface PhoneLinkOptions {
   /** The desk's HarnessDesk account. With it, phones away from this network reach the desk through the relay. */
   readonly account?: PhoneRelayAccount
   /** For tests. */
-  readonly relay?: { readonly heartbeatMs?: number; readonly random?: () => number; readonly maxBackoffMs?: number }
+  readonly relay?: { readonly heartbeatMs?: number; readonly random?: () => number; readonly maxBackoffMs?: number; readonly now?: () => number }
   /** For tests: how long changes are gathered before the Inbox is read for pushes. */
   readonly pushDelayMs?: number
-  /** For tests: the clock the relay's reconnect reads are spaced by, and the timer that holds one back. */
+  /** For tests: the clock the account reads are spaced by (a reconnect's ten minutes, an event's minute), and the timers that hold one back. */
   readonly now?: () => number
   readonly setTimer?: (fn: () => void, ms: number) => unknown
   readonly clearTimer?: (timer: unknown) => void
@@ -341,16 +341,39 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     clearTimer(laterRead)
     laterRead = undefined
   }
+  /** When `readAccount` last read the account, and a read held to the end of the minute after it (`EVENT_READ_MS`). */
+  let readAt = Number.NEGATIVE_INFINITY
+  let eventRead: unknown
+  const dropEventRead = () => {
+    if (eventRead === undefined) return
+    clearTimer(eventRead)
+    eventRead = undefined
+  }
   /**
    * Reads the account's list of phones again because something says it may have moved. Nothing reads it on a timer:
    * each read wakes the account's database, which otherwise sleeps (docs/decisions.md, "The desk reads its account
    * when something happened").
    */
   const readAccount = (why: string): void => {
-    // Whatever asked for this read, it finds what a reconnect read held back for later would have found.
+    // Whatever asked for this read, it finds what a read held back for later would have found.
     dropLaterRead()
+    dropEventRead()
     if (closed || !account?.refreshPhones) return
+    readAt = now()
     void account.refreshPhones().catch(error => log.info('account read failed', { why, error: error instanceof Error ? error.name : 'error' }))
+  }
+  /**
+   * `readAccount` for something the relay or the account service said: a phone's link revoked, this desk refused, a
+   * push refused. However often that is said, these reads are at least a minute apart, so a relay that keeps saying
+   * it cannot keep the account's database awake. What is said inside the minute is read once when it ends, so the last
+   * of it is never lost; any read before then finds it, and that held read is dropped.
+   */
+  const readForEvent = (why: string): void => {
+    if (closed) return
+    // Never more than the minute, so a clock set back cannot hold the read for longer.
+    const wait = Math.min(EVENT_READ_MS, readAt + EVENT_READ_MS - now())
+    if (wait <= 0) return readAccount(why)
+    if (eventRead === undefined) eventRead = setTimer(() => { eventRead = undefined; readAccount(why) }, wait)
   }
   // Account-linked phones can hear what newly needs the person and when a Team finishes.
   const push = account ? new PhonePushSender({
@@ -362,7 +385,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     ...(options.approvalRisk ? { approvalRisk: options.approvalRisk } : {}),
     ...(options.pushDelayMs === undefined ? {} : { delayMs: options.pushDelayMs }),
     // The account refused a push because the phone is not linked to this desk: its list here is out of date.
-    onUnlinked: () => readAccount('push refused'),
+    onUnlinked: () => readForEvent('push refused'),
+    // The account refused this desk's own session for a push: a read finds whether it was signed out elsewhere.
+    onDeskRefused: () => readForEvent('push refused this desk'),
   }) : null
   // What a phone's `screen/state` turns on, as last heard from the window; a change to it is what `screenState` reports.
   let screenKey: string | undefined
@@ -440,8 +465,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     }
   }
   let relayState: PhoneRelayState = 'off'
-  // When the account was last read because the relay came back, or when the relay was turned on, which follows a read
-  // of the account (Mobile on, a sign-in, Reachable from your phone turned on). Reconnect reads are spaced from it.
+  // When the account was last read because the relay came back, or when the relay was turned on, which comes with a read
+  // of the account (Mobile on, a sign-in, Reachable from your phone turned on: `HarnessDeskAccount.setReachable`).
+  // Reconnect reads are spaced from it.
   let reconnectReadAt = now()
   // When the relay was last turned on, and whether it has connected since.
   let relayStartedAt = now()
@@ -473,14 +499,14 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
         }
       }
       // The relay refused this desk: the account may have signed it out elsewhere, which a read finds and follows here.
-      if (next === 'refused') readAccount('relay refused')
+      if (next === 'refused') readForEvent('relay refused')
       changed()
     },
     // The account unlinked a phone, connected or not. A phone the list no longer names is already known here: this
     // desk unlinked it itself, or a read since has dropped it.
     onPhoneRevoked: dev => {
       if (accountStatus?.status === 'signedIn' && !accountStatus.phones.some(phone => phone.deviceId === dev)) return
-      readAccount('phone unlinked')
+      readForEvent('phone unlinked')
     },
     log: (message, fields) => log.info(message, fields),
     ...options.relay,
@@ -639,7 +665,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   return {
     service, control,
     noticeRequest: pushId => push?.noticeRequest(pushId) ?? null,
-    close: async (reason = 'desk-closed') => { closed = true; dropLaterRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
+    close: async (reason = 'desk-closed') => { closed = true; dropLaterRead(); dropEventRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }
 
@@ -738,6 +764,8 @@ class UnlinkOutbox {
 const LINK_CHECK_MS = 5_000
 /** The least time between two account reads made because the relay came back after a drop; one sooner waits for it. */
 const RECONNECT_READ_MS = 10 * 60_000
+/** The least time between two account reads made because the relay or the account service said something; one sooner waits for it. */
+const EVENT_READ_MS = 60_000
 /** How long after the relay is turned on its first connect still counts as following the read that turned it on. */
 const FIRST_CONNECT_MS = 60_000
 /** How long a phone's ask waits for that read before it is answered from what the account said last. */

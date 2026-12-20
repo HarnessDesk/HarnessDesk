@@ -412,6 +412,61 @@ test('a reconnect read waiting for its ten minutes is dropped by another read, R
   assert.equal(account.reads, 1)
 })
 
+/** The relay's own clock moves with the test's, so its ten seconds for one revocation's echo pass when the test says. */
+const withRelayClock = (clock: ReturnType<typeof handClock>): Partial<PhoneLinkOptions> =>
+  ({ ...clock.options, relay: { heartbeatMs: 40, random: () => 0, maxBackoffMs: 20, now: clock.options.now } })
+
+test('a relay that keeps naming listed phones as revoked has the account read once now and once when the minute ends', async () => {
+  const clock = handClock()
+  await start(withRelayClock(clock))
+  account.reachable(true)
+  await relayIs('connected')
+  const phones = await Promise.all([0, 1, 2].map(() => PhoneSim.create()))
+  account.emit({ phones: phones.map(phone => ({ deviceId: phone.id, name: 'Phone', lastSeenAt: null })) })
+  await settle()
+  assert.equal(account.reads, 0)
+  // Every phone, again and again, each time past the relay's ten seconds for one phone's echo.
+  for (let round = 0; round < 4; round++) {
+    for (const phone of phones) relay.notifyRevoked(phone.id)
+    if (round === 0) await until(() => account.reads === 1, 'the first read')
+    await settle()
+    clock.advance(11_000)
+  }
+  assert.equal(account.reads, 1, 'one read at once')
+  assert.equal(clock.waiting, 1, 'and one held for the end of the minute')
+  clock.advance(60_000 - 44_000)
+  await settle()
+  assert.equal(account.reads, 2, 'the held read finds the last of them')
+  assert.equal(clock.waiting, 0)
+  clock.advance(10 * 60_000)
+  await settle()
+  assert.equal(account.reads, 2, 'nothing more without something new said')
+  // Said again after the minute: read at once.
+  relay.notifyRevoked(phones[0]!.id)
+  await until(() => account.reads === 3, 'a read for a revocation after the minute')
+})
+
+test('a read held for the minute is dropped by a read for another reason before then', async () => {
+  const clock = handClock()
+  await start(withRelayClock(clock))
+  account.reachable(true)
+  await relayIs('connected')
+  const phones = await Promise.all([0, 1].map(() => PhoneSim.create()))
+  account.emit({ phones: phones.map(phone => ({ deviceId: phone.id, name: 'Phone', lastSeenAt: null })) })
+  // Ten minutes on, so the relay coming back is read at once.
+  clock.advance(11 * 60_000)
+  relay.notifyRevoked(phones[0]!.id)
+  await until(() => account.reads === 1, 'the first read')
+  relay.notifyRevoked(phones[1]!.id)
+  await until(() => clock.waiting === 1, 'a read held for the minute')
+  await dropAndReturn(clock, 0)
+  assert.equal(account.reads, 2, 'the relay coming back is read at once')
+  assert.equal(clock.waiting, 0, 'and that read finds what the held one would have')
+  clock.advance(60_000)
+  await settle()
+  assert.equal(account.reads, 2)
+})
+
 test('a phone the account unlinks elsewhere while connected through the relay has the account read once', async () => {
   const phone = await start()
   account.reachable(true)
