@@ -43,6 +43,7 @@ import type { UsageMeter } from './usage/meter.js'
 import { Logger } from './log.js'
 import { StateStore, defaultStateDir } from './state.js'
 import { ProposedApiSwitch } from './proposed-api.js'
+import { PluginReloadSwitch } from './plugin-reload.js'
 import { UpdateChecker } from './updates.js'
 import { ComputerControl } from './computer-control.js'
 import { ComputerSettingsStore } from './computer-settings.js'
@@ -351,6 +352,12 @@ export const createDefaultHost = (
     reconsider: () => extensions.reconsiderProposedApis(),
   })
   const proposedApiAllowed = () => proposedApi.allowed()
+  // Reload from the command line: on in a build run from source, the person's in a released one.
+  const pluginReload = new PluginReloadSwitch({
+    ...(options.packaged === false ? { packaged: false } : {}),
+    preferences: () => state.state.preferences,
+    save: (patch) => state.setPreferences(patch),
+  })
   const extensions = new SupervisedExtensionHost(
     new ExtensionKernel({ logger: logger.child('extensions'), proposedApiAllowed, ...(native ? { iosEngine, computerEngine } : {}) }),
     {
@@ -845,6 +852,7 @@ export const createDefaultHost = (
     version: options.version ?? '0.1.0',
     extensions,
     proposedApi,
+    pluginReload,
     startToolGateway: () => gateway.start(),
     ...(updates ? { updates } : {}),
     // Minutes between re-asking each agent what it offers; 0 turns the timer

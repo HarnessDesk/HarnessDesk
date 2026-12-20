@@ -46,10 +46,12 @@ interface Inspected {
   readonly manifestDigest: string
 }
 
-export const InstallPlugin = ({ onClose, source }: {
+export const InstallPlugin = ({ onClose, source, reason }: {
   onClose: () => void
   /** An installed plugin's source folder: reads it at once, to update from it. */
   source?: string
+  /** Why the dialog opened by itself, when the person did not open it: said above what it shows. */
+  reason?: string
 }) => {
   const store = useStore()
   const plugins = useSnapshot().plugins
@@ -129,6 +131,7 @@ export const InstallPlugin = ({ onClose, source }: {
         </>
       }
     >
+      {reason && <Note ink="muted">{reason}</Note>}
       {!inspected ? (
         <>
           <Field label="Plugin folder or package">{control =>

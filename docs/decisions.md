@@ -9609,3 +9609,53 @@ is never offered Observe or held to one.
 Rule: a plugin step that changes something outside the conversation is a
 declared action, and a public step that cannot be undone is never answered
 once for all.
+
+## A save reloads a plugin only through the person's switch — 2026-12-20
+
+`harnessdesk plugin dev` checks a plugin folder on every save, and on a desk
+that allows it the desk loads each save that passes. The door it uses,
+`plugin/reload`, can only reload. It reaches a plugin the person installed by
+path from that same folder, matched by real path, and only one that is on. It
+loads a copy whose manifest is byte for byte the one the person agreed to; a
+manifest that differs loads nothing, and the window opens the same review as
+Update from source, so a manifest never moves without the person. It never
+installs, never turns a plugin on and never widens what a plugin may reach.
+
+Who may call it follows from what it carries. A plugin runs with the grants
+the person agreed to at install, and an agent runs with the reach its own
+conversation gives it; the two are separate on purpose. Before this door, an
+edit to a plugin's source folder ran only after the person pressed Update
+from source. With it, the edit runs at the next save. The command line holds
+the `run` tier by default and an agent's shell can run the command line, so
+on a desk where anyone at a shell can reload, an edit made from a
+conversation becomes code running under the plugin's grants. That is the
+loop an author wants and a choice the person should make, so it is the
+person's switch: **Reload from the command line**, in Customize › Plugins
+under Developer, off in a released build and always on in a build run from
+source, where plugins are written. Like Allow proposed APIs it is
+machine-local, only its own control writes it, and a backup neither carries
+it nor restores it. The method answers only the command line: an agent's
+tools over MCP and the Lead's door refuse it, since neither is an author at a
+terminal. Each call is in the desk's audit of client calls, and each reload
+is written to the plugin's log with the folder it came from.
+
+A reload is a stop and a start. The running process stops as at any stop, so
+a call in flight fails with that reason rather than finishing on code that is
+gone, and jobs behave as they do when a plugin is turned off. The folder is
+fingerprinted before and after it is copied, so a save written in two steps
+is read again rather than loaded half written. When the new code fails to
+start, the plugin stays stopped with the reason on its page; the old code is
+not kept running.
+
+- **Rejected:** a card for each reload (a save loop asks every few seconds,
+  and a card answered that often is no longer read); loading a changed
+  manifest and showing its grants afterwards (what the person agrees to is
+  the manifest, so it moves only with them); keeping the old code running
+  when the new code fails (the page would show a plugin running code its
+  author has replaced, and the next save would race it); matching the folder
+  by the path the record names (a link would let one folder answer for
+  another plugin's); offering the door to agents' tools (the loop is for an
+  author at a terminal, and an agent that needs a reload can ask the person).
+
+Rule: a door that loads a plugin's code never changes its manifest, never
+turns it on, and opens only on the person's own switch.

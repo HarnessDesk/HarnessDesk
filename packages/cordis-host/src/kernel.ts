@@ -185,6 +185,8 @@ interface Loaded {
   readonly actions: readonly PluginAction[]
   /** Why the kernel did not start it, listed as its failure; set at each start. */
   refused?: string | null
+  /** What its `apply` threw at its last start, which its failure names; cleared at each start. */
+  loadFailure?: string | null
   /** What the proposed APIs it was given asked to run when it stops. */
   proposalDisposers?: (() => void | Promise<void>)[]
 }
@@ -423,6 +425,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   async #start(entry: Loaded): Promise<void> {
+    entry.loadFailure = null
     // A plugin that names proposed APIs this host may not run is refused
     // before anything of it runs, and listed as failed with the reason.
     entry.refused = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin)
@@ -455,6 +458,9 @@ export class ExtensionKernel implements CapabilityRegistry {
       entry.fiber = fiber
       await Promise.resolve(fiber)
     } catch (error) {
+      // Kept for its failure: the fiber does not always hold the error, and
+      // "failed to load" alone sends the person hunting for the reason.
+      entry.loadFailure = error instanceof Error ? error.message : String(error)
       this.#logger.error?.('plugin failed to load', {
         plugin: entry.identity.id,
         error: String(error),
@@ -1060,7 +1066,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       case FIBER.ACTIVE:
         return { type: 'active' }
       case FIBER.FAILED:
-        return { type: 'failed', message: String(fiber.error ?? 'plugin failed to load') }
+        return { type: 'failed', message: String(fiber.error ?? (entry.loadFailure ? `It failed to load: ${entry.loadFailure}` : 'plugin failed to load')) }
       case FIBER.UNLOADING:
         return { type: 'unloading' }
       default:

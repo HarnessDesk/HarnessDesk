@@ -1323,7 +1323,7 @@ command line then keeps it honest ([the reference](cli.md)):
 
 ```sh
 harnessdesk plugin check [dir]   # what to change before it installs, one line each
-harnessdesk plugin dev [dir]     # the same check, again on every save
+harnessdesk plugin dev [dir]     # the same check on every save, and the desk reloads it
 harnessdesk plugin pack [dir]    # <id>-<version>.tgz, proved acceptable
 ```
 
@@ -1509,20 +1509,74 @@ fetched with `npm pack`, so package install scripts never run. Installation
 copies the directory into `~/.harnessdesk/plugins/<id>` (or
 `$HARNESSDESK_PLUGINS`) and records where it came from.
 
-**The development loop:** edit your plugin where it lives, with
-`harnessdesk plugin dev` checking each save (it does not reach the desk: an
-install is a consent given in the app, so the command line has no door to it),
-then press
-**Update from source** in the More menu of its page in Customize › Plugins
-(offered for a plugin installed from a local path). The manifest in your
-folder is read and shown, as for a first install; once you agree, the copy is
-refreshed and the module reloaded — imports are cache-busted, so the new code
-is really the code that runs.
+**The development loop:** install the plugin once by path, then edit it
+where it lives with `harnessdesk plugin dev` running in its folder. Each save
+is checked, and a save that passes is loaded by the desk:
+
+```
+$ harnessdesk plugin dev
+Watching /work/plugins/sample for changes. Press Ctrl-C to stop.
+No problems found.
+✓ Sample plugin: reloaded.
+```
+
+Saves are gathered for a quarter of a second, and the folder is read again
+after it is copied, so a file written in two steps never loads half written:
+a folder that changed while it was copied is read again, and after three tries
+the command waits for your next save.
+
+**The manifest is the line.** A save that leaves `harnessdesk.plugin.json`
+exactly as you agreed to it reloads with nothing to answer. A save that
+changes it loads nothing: the desk opens the same review as **Update from
+source**, with what the plugin now asks for, and the command says it is
+waiting for you. Agree there and the new code loads; close it and the old code
+goes on running, and that manifest is not put to you again.
+
+What the command can reach is narrow. It reloads only a plugin installed by
+path from that same folder, compared by real path, so a link elsewhere does
+not point it at another plugin. It never installs a plugin, never turns on one
+you turned off, and never loads a manifest you did not agree to. It answers
+every other case with one line:
+
+| It prints | Because |
+| --- | --- |
+| `Sample plugin: reloaded.` | the new code is running |
+| `Waiting for you in the desk: …` | the manifest changed; the review is open |
+| `No plugin on this desk was installed from this folder. …` | install it once by path first |
+| `… was not reloaded: … is off …` | turn it on in Customize › Plugins |
+| `… the new code did not start. …` | see below |
+| `Reload from the command line is off on this desk. …` | see below |
+| `No desk is running, so it is only checked.` | it goes on checking, and reloads once a desk answers |
+
+A call that is running when a save lands is not cut short by the copy: the
+plugin is stopped as at any stop, so the call fails with that reason rather
+than mixing old and new code, and a job behaves as it does when a plugin is
+turned off. When the new code fails to start, the old code does not go on
+running: the plugin stays stopped, with the reason on its page and in its log,
+until a save loads code that starts. When the copy itself is refused (a link
+that leaves the folder, a manifest that no longer parses), nothing is
+replaced and the old code runs on.
+
+**Reload from the command line** is a switch in Customize › Plugins, under
+Developer. A released build has it off; a build run from source has it always
+on. With it off, `plugin dev` still checks every save and says the desk did
+not reload. The command is one only the command line can use: an agent's
+tools and the Lead cannot call it (see
+[the decision](decisions.md#a-save-reloads-a-plugin-only-through-the-persons-switch--2026-12-20)).
+Each reload is recorded in the plugin's log and in the desk's audit of
+commands.
+
+**Update from source**, in the More menu of a path-installed plugin's page,
+does the same without the command line. The manifest in your folder is read
+and shown, as for a first install; once you agree, the copy is refreshed and
+the module reloaded. Either way, imports are cache-busted, so the new code is
+really the code that runs.
 
 What is installed is what was shown. The dialog carries back the digest of
 the manifest it displayed, the copy is checked against it before it replaces
 the installed one, and a manifest that changed in between is refused. That
-digest is what the host records as agreed to.
+digest is what the host records as agreed to, and it is the digest a reload
+from the command line compares against.
 
 [`examples/browser-plugin`](../examples/browser-plugin) is all of the above as
 one working plugin — install it by path and read it side by side with this

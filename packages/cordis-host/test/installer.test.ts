@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,9 @@ import {
   MANIFEST_FILENAME,
   ManifestError,
   describePermissions,
+  folderFingerprint,
   install,
+  installedFrom,
   inspect,
   listInstalled,
   loadInstalled,
@@ -603,6 +605,51 @@ test('a copy from npm records the version and integrity npm packed, and keeps th
   assert.deepEqual((await listInstalled())[0]?.source, { kind: 'npm', specifier: '@acme/sample@^1', version: '1.2.0', integrity: 'sha512-abc' })
   await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@^1', version: '', integrity: 5 }))
   assert.deepEqual((await listInstalled())[0]?.source, { kind: 'npm', specifier: '@acme/sample@^1' })
+})
+
+test('an install from a folder records its real path, which only the reload door reads', async (t) => {
+  const root = await withPluginsRoot(t)
+  const work = await mkdtemp(join(tmpdir(), 'harnessdesk-source-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await cp(FIXTURE, join(work, 'plugin'), { recursive: true })
+  await symlink(join(work, 'plugin'), join(work, 'named'))
+  await install(join(work, 'named'))
+  const real = await realpath(join(work, 'plugin'))
+  assert.deepEqual(await installedFrom(join(root, 'sample')), { path: join(work, 'named'), real })
+  assert.deepEqual((await listInstalled())[0]?.source, { kind: 'local', path: join(work, 'named') }, 'a page shows the path as it was named')
+  const record = join(root, 'sample', '.harnessdesk-source.json')
+  await writeFile(record, JSON.stringify({ kind: 'local', path: join(work, 'named') }))
+  assert.deepEqual(await installedFrom(join(root, 'sample')), { path: join(work, 'named'), real: null }, 'an older record has no real path')
+  await writeFile(record, JSON.stringify({ kind: 'local', path: join(work, 'named'), real: 'relative/path' }))
+  assert.deepEqual(await installedFrom(join(root, 'sample')), { path: join(work, 'named'), real: null }, 'nor one that is not absolute')
+  await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@1.2.0' }))
+  assert.equal(await installedFrom(join(root, 'sample')), null, 'a copy from npm was installed from no folder')
+})
+
+test('a folder fingerprint changes with every write, and not with the folder\'s history', async (t) => {
+  const work = await mkdtemp(join(tmpdir(), 'harnessdesk-fingerprint-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await cp(FIXTURE, work, { recursive: true })
+  const first = await folderFingerprint(work)
+  assert.match(first, /^[0-9a-f]{64}$/)
+  assert.equal(await folderFingerprint(work), first, 'a folder left alone keeps its fingerprint')
+  await mkdir(join(work, '.git'), { recursive: true })
+  await writeFile(join(work, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  assert.equal(await folderFingerprint(work), first, 'its .git is not part of it')
+  const steps: Array<() => Promise<unknown>> = [
+    () => writeFile(join(work, 'notes.txt'), 'one'),
+    () => writeFile(join(work, 'notes.txt'), 'one more'),
+    () => mkdir(join(work, 'lib')),
+    () => symlink('notes.txt', join(work, 'link')),
+    () => rm(join(work, 'link')).then(() => symlink('index.js', join(work, 'link'))),
+  ]
+  const seen = new Set([first])
+  for (const step of steps) {
+    await step()
+    const now = await folderFingerprint(work)
+    assert.ok(!seen.has(now), 'each write gives a new fingerprint')
+    seen.add(now)
+  }
 })
 
 test('a record calling an installed plugin built in is not taken', async (t) => {

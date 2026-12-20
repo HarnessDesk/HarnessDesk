@@ -48,10 +48,16 @@ const failed = { ...first, instanceId: 'fixture-failed' as typeof first.instance
 // Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source.
 const source = query.get('frame-proposed-api') === 'source'
 let proposedSaved = false
+// Reload from the command line: the same two builds, beside it in Developer.
+let reloadSaved = false
 Object.assign(snapshot, {
   plugins: [configured, ...snapshot.plugins.slice(1), failed], contributions: configured.contributions,
   proposedApi: { packaged: !source, saved: false, allowed: source },
+  pluginReload: { packaged: !source, saved: false, allowed: source },
 })
+// A save from `harnessdesk plugin dev` whose manifest now asks for more: the window shows the update review.
+const review = query.get('frame-plugin-review') === '1'
+if (review) Object.assign(snapshot, { pluginReview: { pluginId: 'sample', name: 'Sample plugin', source: '/work/plugins/sample', manifestDigest: '1'.repeat(64) } })
 const store = frameDestinationStore(fixture)
 const request = store.transport.request.bind(store.transport)
 store.transport.request = (async (method, params) => {
@@ -59,12 +65,18 @@ store.transport.request = (async (method, params) => {
     if (query.get('frame-plugin-pending') === '1') return new Promise(() => {})
     return snapshot.contributions.filter(contribution => contribution.kind === (params as { kind: string }).kind)
   }
-  if (method === 'plugin/inspect') return { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
+  if (method === 'plugin/inspect') return review
+    ? { id: 'sample', name: 'Sample plugin', description: 'Synthetic permissions example.', source: { kind: 'local', path: '/work/plugins/sample' }, permissions: ['Read workspace files', 'Run shell commands'], alreadyInstalled: true, manifestDigest: '1'.repeat(64) }
+    : { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
   if (method === 'plugin/list') return snapshot.plugins
   if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/setEnabled' || method === 'plugin/uninstall') return undefined
   if (method === 'plugin/proposedApi/read' || method === 'plugin/proposedApi/set') {
     if (method === 'plugin/proposedApi/set') proposedSaved = (params as { allowed: boolean }).allowed
     return { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved }
+  }
+  if (method === 'plugin/reload/read' || method === 'plugin/reload/allow') {
+    if (method === 'plugin/reload/allow') reloadSaved = (params as { allowed: boolean }).allowed
+    return { packaged: !source, saved: reloadSaved, allowed: source || reloadSaved }
   }
   return request(method, params as never)
 }) as typeof store.transport.request
