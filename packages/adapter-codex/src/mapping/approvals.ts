@@ -10,7 +10,8 @@ import {
 } from '@harnessdesk/protocol'
 import type { CodexProtocol } from '@harnessdesk/codex'
 
-import { mapFileChange } from './items.js'
+import { mapCommandActions, mapFileChange } from './items.js'
+import { typedCommand } from './windows-command.js'
 
 /**
  * Approval translation.
@@ -231,22 +232,10 @@ export const mapCommandApproval = (
       ...base(params, requestId),
       ...(extraGrants.length ? { extraGrants } : {}),
       type: 'command',
-      command: params.command ?? '(unknown command)',
+      // On Windows, as a person would type it: each backslash once (#2699).
+      command: params.command == null ? '(unknown command)' : typedCommand(params.command, params.cwd),
       cwd: params.cwd ?? '',
-      actions: (params.commandActions ?? []).map((action) =>
-        action.type === 'read'
-          ? { type: 'read', command: action.command, name: action.name, path: action.path }
-          : action.type === 'listFiles'
-            ? { type: 'listFiles', command: action.command, path: action.path ?? undefined }
-            : action.type === 'search'
-              ? {
-                  type: 'search',
-                  command: action.command,
-                  query: action.query ?? undefined,
-                  path: action.path ?? undefined,
-                }
-              : { type: 'unknown', command: action.command },
-      ),
+      actions: mapCommandActions(params.commandActions ?? [], params.cwd),
       options,
     },
     raw,
