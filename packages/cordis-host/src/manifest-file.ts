@@ -1,4 +1,4 @@
-import type { JsonSchema, PluginSecretKind } from '@harnessdesk/protocol'
+import type { JsonSchema, PluginActionDeclaration, PluginSecretKind } from '@harnessdesk/protocol'
 
 /**
  * `harnessdesk.plugin.json`, as a plugin author writes it.
@@ -42,6 +42,12 @@ export interface PluginManifestFile {
    * row. Its process answers the page through the proposed `ctx.app`.
    */
   readonly app?: { readonly entry: string; readonly icon?: string }
+  /**
+   * The steps the plugin takes that wait for a person's say, each with the
+   * sentence the person reads (`plugin-actions.ts` in the protocol). A list
+   * the host cannot read in full gives the plugin none.
+   */
+  readonly actions?: readonly PluginActionDeclaration[]
 }
 
 /** The `permissions` block of `harnessdesk.plugin.json`. */

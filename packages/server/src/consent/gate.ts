@@ -1,0 +1,310 @@
+import type { ConsentAnswer, ConsentPort, ConsentQuestion, ConsentSpend } from '@harnessdesk/cordis-host'
+import {
+  actionLabel,
+  consentModeAllowed,
+  type ApprovalOption,
+  type ConsentAnsweredBy,
+  type ConsentMode,
+  type ConsentRecordEntry,
+  type PluginAction,
+  type ScopeQuery,
+} from '@harnessdesk/protocol'
+
+import type { HeldQuestion } from '../ceilings/gate.js'
+
+/**
+ * The host's answer to a plugin step that waits for a person.
+ *
+ * The mode comes from the project's table — the person's choice for that
+ * action there, or the plugin's declared default until they make one — and
+ * never from the plugin or the agent: Off refuses, Observe answers with a dry
+ * run, Act goes ahead, and Ask puts the step on the person's card in the
+ * calling conversation, which the phone shows too. An Ask that nobody answers
+ * by the step's deadline is a no. Every answer is recorded.
+ *
+ * A step a plugin did not declare — a tool that asks before every call, or one
+ * that names an action its manifest does not have — is asked about every
+ * time, with no lasting yes on offer. So is any step in a conversation whose
+ * project the host cannot name: there is no table to read, so neither a
+ * lasting yes nor the plugin's default applies.
+ *
+ * A question lives as long as the call that asked it. When the call is gone —
+ * cancelled, timed out, its turn over — the card is withdrawn and recorded so,
+ * and an answer after that is acted on by nobody. The same step asked again in
+ * the same conversation, with the same details, takes over the card already
+ * showing rather than adding a second one.
+ */
+
+export type HeldAnswer = 'allowed' | 'standing' | 'refused' | 'unanswered'
+
+export interface ConsentGateOptions {
+  readonly policy: {
+    /** The person's mode for one row; undefined where they chose none. A lasting yes the plugin no longer matches reads as Ask. */
+    modeFor(project: string, plugin: string, action: PluginAction): Promise<ConsentMode | undefined>
+    /** The person's "from now on": Act for this row, tied to the plugin as it is now. */
+    standing(project: string, plugin: string, action: PluginAction): Promise<void>
+  }
+  readonly record: { append(entry: ConsentRecordEntry): Promise<void> }
+  /** The project a conversation works in — the main checkout of its folder — or null when it has none. */
+  readonly projectOf: (scope: ScopeQuery) => Promise<string | null>
+  /** The question on the person's card in the calling conversation, waiting up to `waitMs`. */
+  readonly ask: (scope: { readonly runtime: string; readonly sessionId: string }, question: HeldQuestion, waitMs: number, signal?: AbortSignal) => Promise<HeldAnswer>
+  readonly now?: () => number
+  /** How a deadline is said on the card and in a refusal. */
+  readonly formatTime?: (at: number) => string
+  readonly logger?: { warn(message: string, fields?: Record<string, unknown>): void }
+}
+
+interface Waiter {
+  readonly signal?: AbortSignal
+  resolve(said: HeldAnswer | 'superseded'): void
+  reject(error: unknown): void
+}
+interface Showing {
+  take(waiter: Waiter): void
+}
+
+const WITHDRAWN = (sentence: string): string =>
+  `Not done: the question was withdrawn before an answer could be acted on — the call or its conversation ended. ${sentence}.`
+
+export const CONSENT_ALLOW = 'allow'
+export const CONSENT_STANDING = 'standing'
+export const CONSENT_REFUSE = 'refuse'
+/** What a lasting yes does, under its button: the row it sets, and where it is changed back. */
+export const FROM_NOW_ON_HINT = 'Goes ahead without asking in this project from now on. Change it in Settings › Lead.'
+
+const defaultFormatTime = (at: number): string =>
+  new Date(at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+export class ConsentGate implements ConsentPort {
+  readonly #options: ConsentGateOptions
+  readonly #now: () => number
+  readonly #formatTime: (at: number) => string
+  /** Cards showing now, by the step they ask about: a retry of the same step takes over its card. */
+  readonly #showing = new Map<string, Showing>()
+
+  constructor(options: ConsentGateOptions) {
+    this.#options = options
+    this.#now = options.now ?? Date.now
+    this.#formatTime = options.formatTime ?? defaultFormatTime
+  }
+
+  async decide(question: ConsentQuestion): Promise<ConsentAnswer> {
+    const project = await this.#options.projectOf(question.scope).catch(() => null)
+    const action = question.action
+    const chosen = action && project !== null ? await this.#options.policy.modeFor(project, question.plugin, action) : undefined
+    // No project, no table: nothing lasting applies, and a default the person never saw stands for nothing more than
+    // Ask. Off is kept — refusing is never looser than asking.
+    let mode: ConsentMode = !action ? 'ask' : project === null ? (action.defaultMode === 'off' ? 'off' : 'ask') : chosen ?? action.defaultMode
+    // A lasting yes only where the action allows one, and a dry run only for a step that can be undone, whatever the
+    // table says: anything else is asked.
+    if (action && !consentModeAllowed(action, mode)) mode = 'ask'
+    const entry = (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra: Partial<ConsentRecordEntry> = {}): ConsentRecordEntry => ({
+      at: this.#now(),
+      project,
+      plugin: question.plugin,
+      action: action?.id ?? question.named ?? null,
+      sentence: question.sentence,
+      details: question.details,
+      mode,
+      answer,
+      by,
+      deadlineAt: question.deadlineAt,
+      ...(question.scope.runtime ? { runtime: String(question.scope.runtime) } : {}),
+      ...(question.scope.sessionId ? { sessionId: String(question.scope.sessionId) } : {}),
+      ...extra,
+    })
+
+    switch (mode) {
+      case 'off':
+        return this.#no(entry('no', 'policy', { reason: `Off in this project’s policy` }),
+          `Refused: this project’s policy has “${this.#label(question)}” set to Off, so it was not done.`)
+      case 'observe':
+        return this.#yes(entry('observe', 'policy'), { answer: 'observe', mode })
+      case 'act':
+        return this.#yes(entry('yes', 'policy'), { answer: 'yes', mode })
+      case 'ask':
+        return this.#ask(question, project, entry)
+    }
+  }
+
+  /**
+   * Where a plugin spent a yes it asked for: one line in the record, beside the answer it came from, written before
+   * the step goes ahead. Throws when the line cannot be written, and the spend is refused (`spendConsentToken`).
+   */
+  async spent(spend: ConsentSpend): Promise<void> {
+    const project = await this.#options.projectOf(spend.scope).catch(() => null)
+    await this.#options.record.append({
+      at: this.#now(),
+      project,
+      plugin: spend.plugin,
+      action: spend.action,
+      sentence: spend.sentence,
+      details: spend.details,
+      mode: spend.mode,
+      answer: 'spent',
+      by: 'host',
+      ...(spend.scope.runtime ? { runtime: String(spend.scope.runtime) } : {}),
+      ...(spend.scope.sessionId ? { sessionId: String(spend.scope.sessionId) } : {}),
+    }).catch((error: unknown) => {
+      this.#options.logger?.warn('a consent spend could not be recorded, so it was refused', { error: error instanceof Error ? error.message : String(error) })
+      throw error
+    })
+  }
+
+  async #ask(
+    question: ConsentQuestion,
+    project: string | null,
+    entry: (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra?: Partial<ConsentRecordEntry>) => ConsentRecordEntry,
+  ): Promise<ConsentAnswer> {
+    const now = this.#now()
+    const when = this.#formatTime(question.deadlineAt)
+    if (question.deadlineAt <= now) {
+      return this.#no(entry('no', 'deadline', { reason: 'deadline passed before asking' }),
+        `Refused: the step’s deadline (${when}) had passed, so it was not asked and not done.`)
+    }
+    const runtime = question.scope.runtime, sessionId = question.scope.sessionId
+    if (!runtime || !sessionId) {
+      return this.#no(entry('no', 'host', { reason: 'no conversation to ask in' }),
+        'Refused: this step waits for a person, and the call came from no conversation the question could be put in.')
+    }
+    if (question.signal?.aborted) {
+      return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before it was asked' }), WITHDRAWN(question.sentence))
+    }
+    const action = question.action
+    const standing = action !== null && action.fromNowOn && project !== null
+    const options: ApprovalOption[] = [
+      { id: CONSENT_ALLOW, label: 'Allow once', intent: 'approve' },
+      ...(standing ? [{ id: CONSENT_STANDING, label: 'From now on', intent: 'approveAlways' as const, description: FROM_NOW_ON_HINT }] : []),
+      { id: CONSENT_REFUSE, label: 'Refuse', intent: 'deny' },
+    ]
+    const undoable = action ? action.undoable : null
+    const held: HeldQuestion = {
+      summary: question.sentence,
+      reason: [
+        `${question.pluginName} waits for your say before this step.`,
+        ...(action && project === null ? ['The host could not tell which project this conversation works in, so no project setting applies: it is asked.'] : []),
+        undoable === true ? 'It can be undone.' : undoable === false ? 'It cannot be undone.' : 'The plugin does not say whether it can be undone.',
+        `No answer by ${when} is a no.`,
+      ].join(' '),
+      ...(question.details.length ? { facts: question.details } : {}),
+      options,
+      asks: 'action',
+      step: { plugin: question.pluginName, undoable, deadlineAt: question.deadlineAt, ...(question.parts ? { parts: question.parts } : {}) },
+    }
+    let said: HeldAnswer | 'superseded'
+    // The call's own clock stands still while its card is open, and only then.
+    question.waiting?.(true)
+    try {
+      said = await this.#held(question, { runtime: String(runtime), sessionId: String(sessionId) }, held, question.deadlineAt - now)
+    } catch (error) {
+      return this.#no(entry('no', 'host', { reason: 'the question could not be asked' }),
+        `Refused: the question could not be put to the person (${error instanceof Error ? error.message : String(error)}).`)
+    } finally {
+      question.waiting?.(false)
+    }
+    if (said === 'superseded') {
+      return this.#no(entry('withdrawn', 'host', { reason: 'asked again; the newer call took the question' }),
+        `Not done: the same step was asked again in this conversation, and the newer call waits for the answer. ${question.sentence}.`)
+    }
+    // The call that asked is gone: whatever the card said, nobody is waiting to act on it.
+    if (question.signal?.aborted && said !== 'refused') {
+      return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before an answer it could act on' }), WITHDRAWN(question.sentence))
+    }
+    switch (said) {
+      case 'allowed':
+        return this.#yes(entry('yes', 'person'), { answer: 'yes', mode: 'ask' })
+      case 'standing': {
+        if (standing && action && project) {
+          try {
+            await this.#options.policy.standing(project, question.plugin, action)
+            return this.#yes(entry('yes', 'person', { fromNowOn: true }), { answer: 'yes', mode: 'ask' })
+          } catch (error) {
+            // The row could not be saved: the person's yes still stands for this once, and the record says so.
+            this.#options.logger?.warn('a lasting yes could not be saved, so it counts once', { error: error instanceof Error ? error.message : String(error) })
+            return this.#yes(entry('yes', 'person', { reason: 'from now on could not be saved; allowed once' }), { answer: 'yes', mode: 'ask' })
+          }
+        }
+        // Never offered here, so never taken as more than this once.
+        return this.#yes(entry('yes', 'person'), { answer: 'yes', mode: 'ask' })
+      }
+      case 'refused':
+        return this.#no(entry('no', 'person'), `Refused by the person: ${question.sentence}. It was not done.`)
+      case 'unanswered':
+        if (this.#now() >= question.deadlineAt - 1_000) {
+          return this.#no(entry('no', 'deadline', { reason: 'no answer by the deadline' }),
+            `No answer by ${when}, so it was not done: ${question.sentence}.`)
+        }
+        return this.#no(entry('withdrawn', 'host', { reason: 'question withdrawn before an answer' }), WITHDRAWN(question.sentence))
+    }
+  }
+
+  /**
+   * The card for one question, shared with a retry of the same step: the retry takes the card over and the earlier
+   * call hears `superseded`, so one answer goes to one call. The card is withdrawn when the call waiting on it is gone.
+   * The same step is the same digest — every value in full — never the shortened facts the card shows, so a value
+   * that differs only past where the card cuts it is another step, with a card of its own.
+   */
+  #held(
+    question: ConsentQuestion,
+    caller: { readonly runtime: string; readonly sessionId: string },
+    held: HeldQuestion,
+    waitMs: number,
+  ): Promise<HeldAnswer | 'superseded'> {
+    const key = JSON.stringify([caller.runtime, caller.sessionId, question.plugin, question.action?.id ?? question.named ?? null, question.digest])
+    return new Promise((resolve, reject) => {
+      const waiter: Waiter = { resolve, reject, ...(question.signal ? { signal: question.signal } : {}) }
+      const showing = this.#showing.get(key)
+      if (showing) {
+        showing.take(waiter)
+        return
+      }
+      const card = new AbortController()
+      let current: Waiter = waiter
+      const follow = (): void => { if (current.signal?.aborted) card.abort() }
+      const next: Showing = {
+        take: (taker) => {
+          const previous = current
+          previous.signal?.removeEventListener('abort', follow)
+          current = taker
+          taker.signal?.addEventListener('abort', follow, { once: true })
+          previous.resolve('superseded')
+          follow()
+        },
+      }
+      this.#showing.set(key, next)
+      current.signal?.addEventListener('abort', follow, { once: true })
+      const settle = (): Waiter => {
+        if (this.#showing.get(key) === next) this.#showing.delete(key)
+        current.signal?.removeEventListener('abort', follow)
+        return current
+      }
+      this.#options.ask(caller, held, waitMs, card.signal).then(
+        (said) => settle().resolve(said),
+        (error: unknown) => settle().reject(error),
+      )
+    })
+  }
+
+  #label(question: ConsentQuestion): string {
+    return question.action ? actionLabel(question.action.sentence) : question.sentence
+  }
+
+  /** A yes or a dry run stands only once it is recorded. */
+  async #yes(record: ConsentRecordEntry, answer: ConsentAnswer): Promise<ConsentAnswer> {
+    try {
+      await this.#options.record.append(record)
+    } catch (error) {
+      this.#options.logger?.warn('a consent answer could not be recorded, so it was not given', { error: error instanceof Error ? error.message : String(error) })
+      return { answer: 'no', mode: answer.mode, reason: 'Refused: the answer could not be recorded, so it was not acted on.' }
+    }
+    return answer
+  }
+
+  async #no(record: ConsentRecordEntry, reason: string): Promise<ConsentAnswer> {
+    await this.#options.record.append({ ...record, reason: record.reason ?? reason }).catch((error: unknown) => {
+      this.#options.logger?.warn('a consent refusal could not be recorded', { error: error instanceof Error ? error.message : String(error) })
+    })
+    return { answer: 'no', mode: record.mode, reason }
+  }
+}

@@ -104,6 +104,11 @@ export interface ToolContribution extends ContributionBase {
   readonly inputSchema: JsonSchema
   /** Ask the user before every call, regardless of the plugin's granted permissions. */
   readonly requiresApproval?: boolean
+  /**
+   * The declared action this tool performs (`PluginAction.id`). The host decides every call by the project's mode
+   * for that action before the plugin sees it; a name the plugin did not declare is asked about every time.
+   */
+  readonly action?: string
 }
 
 /** Points in the agent's loop a plugin can observe or veto. */
@@ -490,7 +495,11 @@ export type PluginSource =
   /** Ships with HarnessDesk. */
   | { readonly kind: 'builtin' }
   | { readonly kind: 'local'; readonly path: string }
-  | { readonly kind: 'npm'; readonly specifier: string }
+  /**
+   * From npm. `version` and `integrity` are what was installed, as `npm pack` reported them: a lasting yes is tied to
+   * them, so a different copy of the package is asked about again.
+   */
+  | { readonly kind: 'npm'; readonly specifier: string; readonly version?: string; readonly integrity?: string }
   /** A DeepSeek Harness plugin running under the compatibility layer. */
 
 export interface PluginIdentity {
@@ -589,6 +598,8 @@ export interface PluginInstance {
   /** Schema for the plugin's own configuration, rendered as a settings form. */
   readonly configSchema?: JsonSchema
   readonly config?: Readonly<Record<string, unknown>>
+  /** The actions its manifest declares, as the host read them (`plugin-actions.ts`). */
+  readonly actions?: readonly import('./plugin-actions.js').PluginAction[]
   /**
    * The screen its manifest declares, for the sidebar's Apps group. Present
    * whether or not the screen was agreed to, so a refused plugin's row can

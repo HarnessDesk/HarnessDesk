@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.2.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.4.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -68,6 +68,11 @@ ComputerModifier: type = "command" | "control" | "option" | "shift"
 ComputerPoint: interface
 readonly ComputerPoint.x: number
 readonly ComputerPoint.y: number
+ConsentDetail: interface
+readonly ConsentDetail.full?: string
+readonly ConsentDetail.key: string
+readonly ConsentDetail.label: string
+readonly ConsentDetail.value: string
 ConsoleEntry: interface
 readonly ConsoleEntry.level: string
 readonly ConsoleEntry.line?: number
@@ -519,7 +524,11 @@ readonly HookSpec.priority?: number
 readonly HookSpec.scope?: CapabilityScope
 readonly HookSpec.timeoutMs?: number
 HookVerdictLike: type = void | { decision: "allow" } | { decision: "ask"; reason: string } | { decision: "deny"; reason: string }
+HttpAuth: interface
+readonly HttpAuth.scopes?: readonly string[]
+readonly HttpAuth.secret: string
 HttpRequestInit: interface
+readonly HttpRequestInit.auth?: HttpAuth
 readonly HttpRequestInit.body?: string
 readonly HttpRequestInit.headers?: Readonly<Record<string, string>>
 readonly HttpRequestInit.method?: string
@@ -605,10 +614,18 @@ readonly PlayReport.tester: string
 readonly PlayReport.title: string
 readonly PlayReport.turn: string
 readonly PlayReport.where: string
+PluginActionDeclaration: interface
+readonly PluginActionDeclaration.audience?: "private" | "public"
+readonly PluginActionDeclaration.default?: "act" | "ask" | "observe" | "off"
+readonly PluginActionDeclaration.fromNowOn?: boolean
+readonly PluginActionDeclaration.id: string
+readonly PluginActionDeclaration.sentence: string
+readonly PluginActionDeclaration.undoable: boolean
 PluginAppManifest: interface
 readonly PluginAppManifest.entry: string
 readonly PluginAppManifest.icon?: string
 PluginManifest: interface
+readonly PluginManifest.actions?: readonly PluginActionDeclaration[]
 readonly PluginManifest.app?: PluginAppManifest
 readonly PluginManifest.configSchema?: Readonly<Record<string, unknown>>
 readonly PluginManifest.description?: string
@@ -628,7 +645,7 @@ readonly PluginManifest.permissions.forge?: boolean | { readonly publish?: boole
 readonly PluginManifest.permissions.ios?: boolean
 readonly PluginManifest.permissions.network?: {…}
 readonly PluginManifest.permissions.network.hosts: readonly string[]
-readonly PluginManifest.permissions.secrets?: readonly string[]
+readonly PluginManifest.permissions.secrets?: readonly (PluginSecretDeclaration | string)[]
 readonly PluginManifest.permissions.shell?: boolean
 readonly PluginManifest.permissions.team?: boolean
 readonly PluginManifest.permissions.ui?: {…}
@@ -641,6 +658,7 @@ readonly PluginManifest.source?: PluginSource
 readonly PluginManifest.toolsDescription?: string
 readonly PluginManifest.version?: string
 PluginManifestFile: interface
+readonly PluginManifestFile.actions?: readonly PluginActionDeclaration[]
 readonly PluginManifestFile.app?: {…}
 readonly PluginManifestFile.app.entry: string
 readonly PluginManifestFile.app.icon?: string
@@ -667,7 +685,7 @@ readonly PluginManifestPermissions.forge?: boolean | { readonly publish?: boolea
 readonly PluginManifestPermissions.ios?: boolean
 readonly PluginManifestPermissions.network?: {…}
 readonly PluginManifestPermissions.network.hosts?: readonly string[]
-readonly PluginManifestPermissions.secrets?: readonly string[]
+readonly PluginManifestPermissions.secrets?: readonly (PluginManifestSecret | string)[]
 readonly PluginManifestPermissions.shell?: boolean
 readonly PluginManifestPermissions.team?: boolean
 readonly PluginManifestPermissions.ui?: {…}
@@ -675,7 +693,19 @@ readonly PluginManifestPermissions.ui.contribute?: boolean
 readonly PluginManifestPermissions.workspace?: {…}
 readonly PluginManifestPermissions.workspace.read?: boolean
 readonly PluginManifestPermissions.workspace.write?: boolean
-PluginSource: type = { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string } | { readonly kind: "npm"; readonly specifier: string }
+PluginManifestSecret: interface
+readonly PluginManifestSecret.hosts?: readonly string[]
+readonly PluginManifestSecret.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+readonly PluginManifestSecret.label?: string
+readonly PluginManifestSecret.name: string
+readonly PluginManifestSecret.read?: boolean
+PluginSecretDeclaration: interface
+readonly PluginSecretDeclaration.hosts?: readonly string[]
+readonly PluginSecretDeclaration.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+readonly PluginSecretDeclaration.label: string
+readonly PluginSecretDeclaration.name: string
+readonly PluginSecretDeclaration.read?: true
+PluginSource: type = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 PointerOptions: interface
 readonly PointerOptions.button?: "left" | "middle" | "right"
 readonly PointerOptions.count?: number
@@ -760,11 +790,17 @@ TimedPoint: type = {…}
 TimedPoint.tMs: number
 TimedPoint.x: number
 TimedPoint.y: number
+ToolConsent: interface
+readonly ToolConsent.action: null | string
+readonly ToolConsent.details: readonly ConsentDetail[]
+readonly ToolConsent.mode: "act" | "observe"
+readonly ToolConsent.sentence: string
 ToolResult: type = { readonly content: readonly ToolResultPart[]; readonly ok: true } | { readonly error: string; readonly ok: false }
 ToolResultPart: type = { readonly mimeType?: string; readonly type: "image"; readonly url: string } | { readonly text: string; readonly type: "text" }
 ToolSpec: interface
+readonly ToolSpec.action?: string
 readonly ToolSpec.description: string
-ToolSpec.execute: (args: never, scope: ScopeQuery) => unknown
+ToolSpec.execute: (args: never, scope: ScopeQuery, consent?: ToolConsent) => unknown
 readonly ToolSpec.inputSchema: Readonly<Record<string, unknown>>
 readonly ToolSpec.name: string
 readonly ToolSpec.namespace?: string
@@ -840,9 +876,27 @@ ArtifactsApi: interface
 ArtifactsApi.list: (filter?: { readonly job?: string; readonly kind?: ArtifactKind }) => Promise<readonly ArtifactFacts[]>
 ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Array<ArrayBufferLike>>
 ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
+ConsentApi: interface
+ConsentApi.request: (input: ConsentRequest) => Promise<ConsentResponse>
+ConsentApi.use: (token: string, spend: ConsentSpendRequest) => Promise<boolean>
+ConsentRequest: interface
+readonly ConsentRequest.action: string
+readonly ConsentRequest.deadline?: number | string
+readonly ConsentRequest.details?: Readonly<Record<string, boolean | number | string>>
+ConsentResponse: interface
+readonly ConsentResponse.answer: ConsentVerdict
+readonly ConsentResponse.mode: "act" | "ask" | "observe" | "off"
+readonly ConsentResponse.reason?: string
+readonly ConsentResponse.token?: string
+ConsentSpendRequest: interface
+readonly ConsentSpendRequest.action: string
+readonly ConsentSpendRequest.details?: Readonly<Record<string, boolean | number | string>>
+ConsentVerdict: type = "no" | "observe" | "yes"
 readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
+readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.jobs: JobsApi
+readonly HarnessContext.secrets: SecretsApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
 JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
@@ -891,4 +945,14 @@ readonly PluginJobStatus.artifacts: readonly ArtifactFacts[]
 readonly PluginJobStatus.job: PluginJob
 readonly PluginJobStatus.log: string
 readonly PluginJobStatus.logTruncated: boolean
+PluginSecretDescription: interface
+readonly PluginSecretDescription.owner?: PluginSecretOwner
+readonly PluginSecretDescription.ownerName?: string
+readonly PluginSecretDescription.role?: string
+readonly PluginSecretDescription.set: boolean
+PluginSecretOwner: type = "lead" | "person"
+PluginSecretValue: type = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+SecretsApi: interface
+SecretsApi.describe: (name: string) => Promise<PluginSecretDescription>
+SecretsApi.read: (name: string) => Promise<PluginSecretValue>
 ```

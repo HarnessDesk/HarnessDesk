@@ -20,7 +20,7 @@ type Block<T> = Exclude<NonNullable<T>, boolean>
 
 const FILE = {
   id: true, name: true, main: true, engines: true, description: true, toolsDescription: true,
-  version: true, permissions: true, configSchema: true, proposedApi: true, app: true,
+  version: true, permissions: true, configSchema: true, proposedApi: true, app: true, actions: true,
 } as const satisfies Fields<PluginManifestFile>
 const ENGINES = { harnessdesk: true } as const satisfies Fields<Block<PluginManifestFile['engines']>>
 const APP = { entry: true, icon: true } as const satisfies Fields<Block<PluginManifestFile['app']>>
@@ -89,6 +89,7 @@ const everything: PluginManifestFile = {
   configSchema: { type: 'object', properties: {} },
   proposedApi: [],
   app: { entry: 'app/index.html', icon: 'app/icon.svg' },
+  actions: [{ id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', default: 'ask', fromNowOn: true }],
 }
 
 const at = { path: '/plugins/probe/harnessdesk.plugin.json', directory: '/plugins/probe', source: { kind: 'local' as const, path: '/plugins/probe' } }

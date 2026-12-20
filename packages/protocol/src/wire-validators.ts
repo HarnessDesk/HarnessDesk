@@ -58,6 +58,7 @@ import { parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecid
 import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
 import { SCREEN_LIMITS, type ScreenInput, type ScreenModifier, type ScreenOpen, type ScreenRegion, type ScreenStartParams, type ScreenViewport } from './screen.js'
 import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch } from './lead-memory.js'
+import { parseConsentPolicyDecline, parseConsentPolicyPropose, parseConsentPolicyRead, parseConsentPolicySet } from './plugin-actions.js'
 
 /**
  * Validators for messages the host accepts from a renderer.
@@ -2241,6 +2242,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/autonomy/propose': parseLeadAutonomyPropose,
   'lead/rules/propose': parseLeadRulesPropose,
   'lead/settings/decide': parseLeadSettingsDecide,
+  'consent/policy/read': parseConsentPolicyRead,
+  'consent/policy/set': parseConsentPolicySet,
+  'consent/policy/propose': parseConsentPolicyPropose,
+  'consent/policy/decline': parseConsentPolicyDecline,
 }
 
 export const knownMethods = Object.keys(paramsValidators) as HostMethodName[]

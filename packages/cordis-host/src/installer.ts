@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { cp, mkdir, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -144,8 +144,8 @@ export const inspect = async (specifier: string): Promise<InspectedPackage> => {
   // An npm package has to be fetched before its manifest can be read; `npm pack`
   // downloads the tarball without running install scripts.
   const staging = join(pluginsRoot(), '.staging', sanitise(specifier))
-  await fetchFromNpm(specifier, staging)
-  return inspectAt(staging, { kind: 'npm', specifier }, true)
+  const packed = await fetchFromNpm(specifier, staging)
+  return inspectAt(staging, { kind: 'npm', specifier, ...packed }, true)
 }
 
 const isLocalPath = (specifier: string): boolean =>
@@ -189,23 +189,52 @@ export const redactCredentials = (text: string): string =>
  * package's install scripts, so nothing from the registry runs before the user
  * has seen what it is asking for.
  */
-const fetchFromNpm = async (specifier: string, target: string): Promise<void> => {
+const fetchFromNpm = async (specifier: string, target: string): Promise<{ readonly version?: string; readonly integrity?: string }> => {
   await rm(target, { recursive: true, force: true })
   await mkdir(target, { recursive: true })
   try {
-    const { stdout } = await run('npm', ['pack', specifier, '--silent', '--pack-destination', target], {
+    const { stdout } = await run('npm', ['pack', specifier, '--json', '--silent', '--pack-destination', target], {
       timeout: 120_000,
     })
-    const tarball = stdout.trim().split('\n').pop()
+    const { tarball, version, integrity } = npmPackResult(stdout)
     if (!tarball) throw new InstallError(redactCredentials(`npm pack produced nothing for ${specifier}`))
     await run('tar', ['-xzf', join(target, tarball), '-C', target, '--strip-components', '1'], {
       timeout: 120_000,
     })
     await rm(join(target, tarball), { force: true })
+    return { ...(version ? { version } : {}), ...(integrity ? { integrity } : {}) }
   } catch (error) {
     if (error instanceof InstallError) throw error
     throw new InstallError(redactCredentials(`Could not fetch ${specifier} from npm: ${String(error)}`))
   }
+}
+
+/**
+ * What `npm pack --json` says it made: the tarball's file name, and the version and integrity of the package in it.
+ * An npm that prints only the file name — one too old for `--json` — gives that and nothing else.
+ */
+export const npmPackResult = (stdout: string): { readonly tarball?: string; readonly version?: string; readonly integrity?: string } => {
+  const text = stdout.trim()
+  try {
+    const parsed: unknown = JSON.parse(text)
+    const first: unknown = Array.isArray(parsed) ? parsed[0] : undefined
+    if (typeof first === 'object' && first !== null) {
+      const entry = first as { filename?: unknown; version?: unknown; integrity?: unknown }
+      const word = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? value : undefined
+      const tarball = word(entry.filename)
+      return {
+        // A scoped package's file is named without its @ or slash: `@acme/sample` packs to `acme-sample-1.2.0.tgz`,
+        // which some npm versions still report by the package's own name. Only a file name is ever taken.
+        ...(tarball ? { tarball: basename(tarball.replace(/^@([^/]+)\//, '$1-')) } : {}),
+        ...(word(entry.version) ? { version: word(entry.version)! } : {}),
+        ...(word(entry.integrity) ? { integrity: word(entry.integrity)! } : {}),
+      }
+    }
+  } catch {
+    // Not JSON: an older npm, which prints the file name on the last line.
+  }
+  const last = text.split('\n').pop()?.trim()
+  return last ? { tarball: last } : {}
 }
 
 export interface InstalledPlugin {
@@ -369,6 +398,17 @@ const isPluginSource = (value: unknown): value is PluginSource => {
   return false
 }
 
+/** A recorded origin with only the fields it may carry: an npm record's version and integrity are kept when they are words. */
+const cleanSource = (source: PluginSource): PluginSource => {
+  if (source.kind !== 'npm') return source
+  const { specifier, version, integrity } = source as { specifier: string; version?: unknown; integrity?: unknown }
+  return {
+    kind: 'npm', specifier,
+    ...(typeof version === 'string' && version.trim() !== '' ? { version } : {}),
+    ...(typeof integrity === 'string' && integrity.trim() !== '' ? { integrity } : {}),
+  }
+}
+
 /**
  * Where an installed copy came from, as `install()` wrote it down. One
  * installed before origins were recorded, or whose record is not one, knows
@@ -377,7 +417,7 @@ const isPluginSource = (value: unknown): value is PluginSource => {
 const recordedSource = async (directory: string): Promise<PluginSource> => {
   try {
     const recorded: unknown = JSON.parse(await readFile(join(directory, SOURCE_FILENAME), 'utf8'))
-    if (isPluginSource(recorded)) return recorded
+    if (isPluginSource(recorded)) return cleanSource(recorded)
   } catch {
     // Installed before origins were recorded.
   }
