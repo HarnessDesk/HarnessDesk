@@ -37,6 +37,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
   const scheduled: { fn: () => Promise<void>; at: number; ms: number }[] = []
   let now = 1_000_000
   const faults = new Map<string, number | 'offline'>()
+  const faultHeaders = new Map<string, Record<string, string>>()
   let pollDeskId: string | undefined
   let lostDeleteReply: 'offline' | 500 | undefined
   let cloudRevoked = false
@@ -51,7 +52,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     if (url.pathname === waitPath && requestWait) { const waiting = requestWait; requestWait = null; await waiting }
     const fault = faults.get(url.pathname)
     if (fault === 'offline') throw new Error('offline')
-    if (fault) return Response.json({ error: { code: 'fake_failure' } }, { status: fault })
+    if (fault) return Response.json({ error: { code: 'fake_failure' } }, { status: fault, headers: faultHeaders.get(url.pathname) })
     if (url.pathname === '/v1/desk/challenge') return Response.json({ challenge: 'A'.repeat(43), expiresAt: 99999 })
     if (url.pathname === '/v1/desk-link/start') {
       deskId = await idFromPub(fromB64u(body.deskPub!))
@@ -109,7 +110,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     now = end
   }
   if (options.watchPhones !== false) service.watchPhones(true)
-  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => faults.delete('/v1' + path), loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline') => faults.set('/v1' + path, status), wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
+  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline', headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
 test('browser sign-in shows matching code, proves key, polls, and persists only encrypted secrets', async () => {
@@ -679,6 +680,61 @@ test('the relay gets its own token and a proof only while signed in and reachabl
   await assert.rejects(r.service.relayAccess(), /Reachable/)
   await r.service.signOut()
   await assert.rejects(access.prove(challenge), /signed out/)
+  r.service.close()
+})
+/** What an account that cannot answer now sends: a paused database's 503 with Retry-After, a limit, an outage, no network. */
+const unreachable = [[503, { 'retry-after': '30' }], [429, { 'retry-after': '60' }], [500, undefined], ['offline', undefined]] as const
+test('a renewal the account cannot answer now leaves the desk signed in, and the next one goes through', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  await r.service.relayAccess()
+  const heard = r.changes.length
+  for (const [status, headers] of unreachable) {
+    r.fault('/desk/session', status, headers)
+    await assert.rejects(r.service.relayAccess(true), `a ${status} renewal for the relay fails, and the relay link tries again later`)
+    assert.equal((await r.service.status()).status, 'signedIn', `a ${status} is not a refusal`)
+  }
+  assert.equal(r.changes.length, heard, 'nothing was said to the phone link, so the relay is not stopped')
+  r.clearFault('/desk/session')
+  assert.equal((await r.service.relayAccess(true)).token, 'fake-relay-session')
+  r.service.close()
+})
+test('a push that renews the session through a paused database is not sent, and the desk stays signed in', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  r.setNow(200_000_000)
+  const push = { deviceId, kid: 1, nonce: 'n'.repeat(16), ciphertext: 'c'.repeat(64), priority: 'high' as const, collapse: 'abc_-1' }
+  for (const [status, headers] of unreachable) {
+    r.fault('/desk/session', status, headers)
+    await assert.rejects(r.service.sendPush(push))
+    assert.equal((await r.service.status()).status, 'signedIn', `a ${status} is not a refusal`)
+  }
+  assert.equal(r.calls.some(c => c.path === '/v1/push/send'), false)
+  r.clearFault('/desk/session')
+  assert.equal(await r.service.sendPush(push), 'sent')
+  r.service.close()
+})
+test('a desk signed out elsewhere is signed out here when the relay renews its session', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  await r.service.relayAccess()
+  r.fault('/desk/session', 401)
+  await assert.rejects(r.service.relayAccess(true))
+  const status = await r.service.status()
+  assert.equal(status.status, 'signedOut')
+  assert.match(status.error ?? '', /signed out/)
+  assert.equal(r.changes.at(-1), status, 'the phone link hears it, and stops the relay')
+  await assert.rejects(r.service.relayAccess(), /Sign in/)
+  r.service.close()
+})
+test('a push that has to renew the session follows a refusal the same way, and sends nothing', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  r.setNow(200_000_000)
+  r.fault('/desk/session', 401)
+  await assert.rejects(r.service.sendPush({ deviceId, kid: 1, nonce: 'n'.repeat(16), ciphertext: 'c'.repeat(64), priority: 'high', collapse: 'abc_-1' }))
+  assert.equal((await r.service.status()).status, 'signedOut')
+  assert.equal(r.calls.some(c => c.path === '/v1/push/send'), false)
   r.service.close()
 })
 test('a cloud that names no relay token leaves the relay off rather than sending it the account token', async () => {

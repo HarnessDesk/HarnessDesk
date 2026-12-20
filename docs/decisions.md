@@ -9276,7 +9276,11 @@ arrives while a read is under way gets the next, so a burst of them, such as
 every phone let go at once, costs one or two reads rather than one each. A
 failed read is tried again after 30 seconds, then twice as long each time up
 to 15 minutes, and the waits start over once a read succeeds. The desk session
-is still renewed only when something uses it.
+is still renewed only when something uses it. A renewal for the relay, an
+invite or a push that the account refuses is treated as a refused read: the
+desk was signed out elsewhere, and it is signed out here. Without the poll,
+that refusal may be the first the desk hears of it, such as when the desk was
+ended while its relay was down.
 
 What this gives up: a phone unlinked elsewhere while this desk is not on the
 relay stays on this desk's list until the next of those reasons or a restart

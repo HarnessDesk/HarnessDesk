@@ -421,6 +421,17 @@ describe('the relay link', () => {
     assert.ok(asked.length > 3, `tried ${asked.length} times`)
   })
 
+  test('credentials the account cannot give now are asked for again, and the link connects once it can', async () => {
+    // The account answering 503 while its database sleeps, or no network: the desk is still signed in and backs off.
+    let fails = 3
+    const give = credentials()
+    startLink({ credentials: async fresh => { if (fails-- > 0) throw new Error('account unreachable'); return give(fresh) }, maxBackoffMs: 20 })
+    await until(() => link!.state === 'connected', 'connected after the account answered')
+    assert.equal(fails, -1, 'asked three times before it could, then once more')
+    assert.equal(states.includes('refused'), false)
+    assert.equal(states.includes('off'), false)
+  })
+
   test('an account that names no relay leaves the link off instead of asking again and again', async () => {
     let calls = 0
     startLink({ credentials: async () => { calls++; throw new RelayUnavailableError('no relay') }, maxBackoffMs: 20 })

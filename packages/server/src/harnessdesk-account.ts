@@ -426,11 +426,27 @@ export class HarnessDeskAccount {
       // Nothing schedules the next read: the session is renewed when something uses it, and the phone list is read
       // again when something says it may have moved (docs/decisions.md, "The desk reads its account when something happened").
     } catch (error) {
-      if (this.#current(generation) && error instanceof CloudError && error.status === 401) {
-        if (this.#secrets) { delete this.#secrets.session; delete this.#secrets.cached; delete this.#secrets.picture; this.#pictureSource = undefined; await this.#persist() }
-        if (!this.#current(generation)) return
-        this.#emit(this.#signedOut('This desk was signed out. Sign in again.'))
-      }
+      if (this.#current(generation) && error instanceof CloudError && error.status === 401) await this.#refusedHere(generation)
+      throw error
+    }
+  }
+  /**
+   * The account refused this desk: it was signed out elsewhere, from the website, a phone or another desk. The saved
+   * session goes and the desk says it is signed out, which stops whatever was using the session.
+   */
+  async #refusedHere(generation: number) {
+    if (this.#secrets) { delete this.#secrets.session; delete this.#secrets.cached; delete this.#secrets.picture; this.#pictureSource = undefined; await this.#persist() }
+    if (!this.#current(generation)) return
+    this.#emit(this.#signedOut('This desk was signed out. Sign in again.'))
+  }
+  /**
+   * A session renewed for the relay, an invite or a push. Nothing reads the account on a timer, so a refusal here may
+   * be the first the desk hears of being signed out elsewhere, and it is followed the way a refused read is.
+   */
+  async #renew(generation: number, fresh: boolean): Promise<Session | undefined> {
+    try { return await this.#session(generation, fresh) }
+    catch (error) {
+      if (this.#current(generation) && error instanceof CloudError && error.status === 401) await this.#refusedHere(generation)
       throw error
     }
   }
@@ -655,7 +671,7 @@ export class HarnessDeskAccount {
   async #relaySession(generation: number, fresh: boolean): Promise<Session & { relayUrl: string; relayToken: string }> {
     if (!this.#secrets?.session || this.#snapshot.status !== 'signedIn') throw new Error('Sign in to HarnessDesk first.')
     const saved = this.#secrets.session
-    const session = await this.#session(generation, fresh || !saved.relayUrl || !saved.relayToken)
+    const session = await this.#renew(generation, fresh || !saved.relayUrl || !saved.relayToken)
     if (!session || !this.#current(generation)) throw new Error('This desk signed out.')
     // A token that is not plain header text could never be sent, and one equal to the account token must never be.
     if (!session.relayUrl || !session.relayToken || !RELAY_TOKEN.test(session.relayToken) || session.relayToken === session.token) {
@@ -676,7 +692,7 @@ export class HarnessDeskAccount {
     const body = SendPushRequest.parse(push)
     const generation = this.#generation
     const saved = this.#secrets.session
-    const session = saved.expiresAt > this.#now() + 60 ? saved : await this.#serialize(() => this.#session(generation), false)
+    const session = saved.expiresAt > this.#now() + 60 ? saved : await this.#serialize(() => this.#renew(generation, false), false)
     if (!session || !this.#current(generation)) throw new Error('This desk signed out.')
     // Renewal waits behind other account changes; Reachable may have been turned off meanwhile.
     if (!this.#desk().reachable) throw new Error('Reachable from your phone is off.')
