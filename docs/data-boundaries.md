@@ -302,7 +302,10 @@ key-shaped strings and addresses redacted. A serialized thread is capped at
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
 is matched against the target session’s pending requests on the desk, and an
-ambiguous alias or legacy ID is refused.
+ambiguous alias or legacy ID is refused. A deny may carry the person's typed
+reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
+to that session as the person's next message, the way a deny with a reason on
+the desk's own card does, and refuses one on a Team seat's request.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
 turn. Session starts and replies may include up to four JPEGs for an agent
