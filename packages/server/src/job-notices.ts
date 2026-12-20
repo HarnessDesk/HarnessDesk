@@ -76,12 +76,12 @@ export type NoticeStanding =
 
 export interface JobNoticePort {
   standing(runtime: string, sessionId: string): NoticeStanding
-  /** Desk context into the running turn. */
-  steer(runtime: string, sessionId: string, text: string): Promise<void>
   /**
-   * Desk context as a new turn. `refuse` is read at the effect boundary,
-   * after the last await, and a reason it gives stops the send.
+   * Desk context into the running turn. `refuse` is read at the effect
+   * boundary, after the last await, and a reason it gives stops the steer.
    */
+  steer(runtime: string, sessionId: string, text: string, refuse: () => string | null): Promise<void>
+  /** Desk context as a new turn, with `refuse` read the same way. */
   wake(runtime: string, sessionId: string, text: string, refuse: () => string | null): Promise<void>
   /** A desk note in the conversation; false when it has no turn to hold one yet. */
   say(runtime: string, sessionId: string, text: string): boolean
@@ -261,12 +261,22 @@ export class JobNotices {
       return
     }
     const owed = [...pending.jobs.values()]
+    // Composing reads logs, and a send can wait on a reopen: the agent may read a job's end meanwhile, and then
+    // this notice is stale. Checked after composing and again at the send's own boundary.
+    const read = (): string | null => this.#pending.get(key) === pending && owed.every((one) => pending.jobs.has(one.job.id))
+      ? null : 'The agent read a job’s end first.'
+    const stale = (): boolean => {
+      if (read() === null) return false
+      if (this.#pending.get(key) === pending) this.#later(pending, NUDGE_MS)
+      return true
+    }
     if (standing.kind === 'running') {
       // Into the running turn, or, while it waits on the person or cannot take input, after it moves on.
       if (!standing.steer || standing.waiting) return
       const text = await this.#compose(owed, false)
+      if (stale()) return
       try {
-        await this.port.steer(runtime, sessionId, text)
+        await this.port.steer(runtime, sessionId, text, read)
       } catch {
         if (pending.retries++ < RETRIES) this.#later(pending, RETRY_MS)
         return
@@ -284,8 +294,12 @@ export class JobNotices {
       if (!refused) {
         const written = this.#written.get(key) ?? 0
         const text = await this.#compose(owed, true)
+        if (stale()) return
+        // The person's message, their switch and the agent's own read are each looked at again where the turn starts.
+        const refuse = (): string | null => (this.#written.get(key) ?? 0) !== written ? 'You sent a message first.'
+          : !this.port.wakeOn() ? 'Waking the agent for job ends was turned off.' : read()
         try {
-          await this.port.wake(runtime, sessionId, text, () => (this.#written.get(key) ?? 0) !== written ? 'You sent a message first.' : null)
+          await this.port.wake(runtime, sessionId, text, refuse)
         } catch {
           // Overtaken by the person's own message, or the send did not go: looked at again, as a running turn now.
           if (pending.retries++ < RETRIES) this.#later(pending, RETRY_MS)

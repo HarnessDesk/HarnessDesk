@@ -9618,8 +9618,10 @@ tells the conversation once, when the job ends. It does this through paths it
 already had, so nothing new can speak into a conversation. During a turn, the
 notice goes in as a relayed steer, the way a Team's message reaches a running
 seat. An idle conversation gets one turn through the same send a carry-on
-uses, as desk context, so the transcript shows "Context added · Background job
-ended" and never the person's message. When nobody may be woken, the desk adds
+uses. Both carry the notice as labelled desk context, so the transcript shows
+"Context added · Background job ended" and never the person's message. The
+person's own messages, the switch and whether the agent has meanwhile read
+the job's end are all checked again just before the steer or the send. When nobody may be woken, the desk adds
 a note line to the conversation, which never reaches the model. Jobs that end
 within a second and a half of each other share one notice.
 

@@ -2953,13 +2953,16 @@ export class Host {
     this.#jobNotices = new JobNotices({
       standing: (runtime, sessionId) => this.#jobNoticeStanding(runtime, sessionId),
       // Into a running turn as relayed desk context, the way a Team message is steered.
-      steer: async (runtime, sessionId, text) => {
+      steer: async (runtime, sessionId, text, refuse) => {
         const at = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
         await this.#holdDispatch(at, async () => {
           const live = this.registry.get(at.runtime, at.sessionId)?.live
           if (!live || !this.registry.get(at.runtime, at.sessionId)?.running.size) throw new Error('The turn ended before the notice went in.')
           this.#assertDispatchable(at)
-          await live.steer([deskContextContent(text)], { relayed: true })
+          const reason = refuse()
+          if (reason) throw new Error(reason)
+          // Labelled desk context, as a wake is: a steer is recorded as a user message, and the label is what shows it as the desk's.
+          await live.steer([deskContextContent(wrapContext(JOB_NOTICE_SOURCE, text))], { relayed: true })
         })
       },
       // A new turn as desk context, the way carry-on's continue is sent: the person's own message overtakes it at the boundary.

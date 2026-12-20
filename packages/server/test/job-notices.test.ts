@@ -141,6 +141,9 @@ test('a job that ends during a turn goes into that turn, and no other turn start
   assert.equal(steer.relayed, true, 'relayed, never the person’s steer')
   const part = steer.input[0] as Extract<UserContent, { type: 'text' }>
   assert.equal(part.deskContext?.prefixLength, part.text.length)
+  // Labelled as the wake is: a steer is recorded as a user message, and the label shows it as the desk's.
+  const split = splitContext(part.text, { prefixLength: part.text.length })
+  assert.deepEqual([split.injections.map((one) => one.label), split.text], [[JOB_NOTICE_SOURCE], ''])
   assert.match(part.text, new RegExp(`${id}: succeeded`))
   assert.doesNotMatch(part.text, /Carry on with the work/, 'a running turn is not told to carry on')
   desk.session().finish('Tidied.')
@@ -404,5 +407,50 @@ test('a conversation the Lead or a Team run holds, or one no agent may reopen, h
     assert.match(notes.gone!, /The agent was not woken: its agent cannot reopen it\./)
     assert.deepEqual([woke, steered], [[], []])
     assert.deepEqual(told.sort(), ['job_gone', 'job_lead', 'job_team'])
+  } finally { notices.dispose() }
+})
+
+test('a notice the agent made stale while it was written, by reading the end or turning waking off, is not sent', async () => {
+  const { JobNotices } = await import('../src/job-notices.js')
+  const job = (id: string): PluginJob => ({
+    id, plugin: 'acme.builds', kind: 'build', title: `Build ${id}`, state: 'failed', error: 'Exit 1', startedBy: 'agent',
+    createdAt: 1, endedAt: 2, artifacts: [], conversation: { runtime: 'fixture', sessionId: 's1' },
+  } as unknown as PluginJob)
+  const said: string[] = [], woke: string[] = []
+  let on = true, logs = 0
+  let release: (() => void) | undefined
+  const notices = new JobNotices({
+    standing: () => ({ kind: 'idle' }),
+    steer: async () => { throw new Error('unused') },
+    // As the host does: the refusal is read where the turn would start.
+    wake: async (_runtime, _sessionId, text, refuse) => { const reason = refuse(); if (reason) throw new Error(reason); woke.push(text) },
+    say: (_runtime, _sessionId, text) => { said.push(text); return true },
+    wakeOn: () => on,
+    warn: () => {},
+  }, {
+    has: () => true,
+    logEnd: async () => { logs++; await new Promise<void>((resolve) => { release = resolve }); return 'line\n' },
+    artifacts: () => [],
+    told: () => {},
+  })
+  try {
+    // The agent reads the end while the notice is being written: nothing goes.
+    notices.settled(job('job_read'))
+    await until(() => release !== undefined, 10_000, 'the log read')
+    notices.saw(job('job_read'), { runtime: 'fixture' as never, sessionId: 's1' as never })
+    release!()
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    assert.deepEqual([woke, said], [[], []])
+    assert.deepEqual(notices.owed('fixture', 's1'), [])
+    // The person turns waking off while the notice is being written: a note, and no turn.
+    release = undefined
+    notices.settled(job('job_off'))
+    await until(() => release !== undefined, 10_000, 'the second log read')
+    on = false
+    release!()
+    await until(() => said.length === 1, 10_000, 'the note')
+    assert.deepEqual(woke, [])
+    assert.match(said[0]!, /The agent was not woken: waking the agent for job ends is off in Settings › Permissions\./)
+    assert.ok(logs >= 2)
   } finally { notices.dispose() }
 })
