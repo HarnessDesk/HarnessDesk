@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { chromium, expect } from '@playwright/test'
-import { Host, Logger, StateStore, serve } from '../../packages/server/dist/src/index.js'
+import { Host, Logger, STAGING_CLOUD_URL, StateStore, serve } from '../../packages/server/dist/src/index.js'
 import { CodexRuntime } from '../../packages/adapter-codex/dist/src/index.js'
 
 mkdirSync('/tmp/gone-rooms', { recursive: true })
@@ -14,7 +14,8 @@ const aliasPhase = process.env.ROOM_FOLDERS_ALIAS_PHASE
 mkdirSync(out, { recursive: true })
 process.env.HARNESSDESK_HOME = join(scratch, 'home')
 const logger = new Logger('room-folders-frames', { level: 'error', console: false })
-const host = new Host({ logger, state: new StateStore(join(scratch, 'home/state.json')),
+// A rig runs from a checkout: should anyone press Sign in, it goes to the staging service, never production.
+const host = new Host({ logger, accountCloudUrl: STAGING_CLOUD_URL, state: new StateStore(join(scratch, 'home/state.json')),
   builtinAgents: join(scratch, 'builtins'), libraryHome: join(scratch, 'person'), catalogRefreshMs: 0 })
 const runtime = new CodexRuntime({ binaryPath: resolve('packages/adapter-codex/test/fixtures/fake-codex.mjs'),
   codexHome: join(scratch, 'agent-home') })

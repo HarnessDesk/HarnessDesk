@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { approvalId, itemId, sessionId, turnId } from '../../packages/protocol/dist/src/index.js'
-import { Host, Logger, StateStore, serve } from '../../packages/server/dist/src/index.js'
+import { Host, Logger, STAGING_CLOUD_URL, StateStore, serve } from '../../packages/server/dist/src/index.js'
 import { SessionIndex } from '../../packages/server/dist/src/session-index.js'
 import { startPhoneLink } from '../../packages/server/dist/src/phone-link.js'
 import { FakeRuntime } from '../../packages/server/dist/test/fixtures/fake-runtime.js'
@@ -42,7 +42,8 @@ export async function createPhoneSessionRig() {
   const logger = new Logger('phone-session-rig', { level: 'error', console: false })
   const state = new StateStore(join(home, 'state.json'))
   await state.setPreferences({ activeRuntime: runtime.info.id, chatsFolder: join(home, 'chats') })
-  const host = new Host({ state, logger, catalogRefreshMs: 0, builtinAgents: join(home, 'agents'), libraryHome: join(home, 'person') })
+  // A rig runs from a checkout: should anyone press Sign in, it goes to the staging service, never production.
+  const host = new Host({ state, logger, accountCloudUrl: STAGING_CLOUD_URL, catalogRefreshMs: 0, builtinAgents: join(home, 'agents'), libraryHome: join(home, 'person') })
   host.register(runtime)
   const receipts = []
   const timers = new Set()

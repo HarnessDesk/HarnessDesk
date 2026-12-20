@@ -28,6 +28,8 @@ export class RelaySim {
   down = false
   #desk: WebSocket | null = null
   #phones = new Map<number, WebSocket>()
+  /** The device each phone connection signed in as. */
+  #devices = new Map<number, string>()
   #next = 1
   readonly #server: Server
   readonly #wss = new WebSocketServer({ noServer: true })
@@ -107,16 +109,38 @@ export class RelaySim {
     if (!desk) return void ws.close(CloseCode.DESK_OFFLINE, 'desk offline')
     const conn = this.#next++
     this.#phones.set(conn, ws)
+    this.#devices.set(conn, dev)
     desk.send(JSON.stringify({ t: 'open', conn, dev }))
     ws.on('message', data => {
       const bytes = data as Buffer
       desk.send(encodeDeskFrame(conn, new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)))
     })
     ws.on('close', code => {
+      this.#devices.delete(conn)
       if (this.#phones.get(conn) !== ws) return
       this.#phones.delete(conn)
       if (desk.readyState === desk.OPEN) desk.send(JSON.stringify({ t: 'gone', conn, code }))
     })
+  }
+
+  /**
+   * Ends a device's phone sockets as the account does when it unlinks the phone elsewhere: each is closed with
+   * `REVOKED`, and the desk is told once, with the same code.
+   */
+  revoke(dev: string): void {
+    const desk = this.#desk
+    for (const [conn, ws] of [...this.#phones]) {
+      if (this.#devices.get(conn) !== dev) continue
+      this.#phones.delete(conn)
+      ws.close(CloseCode.REVOKED, 'revoked')
+      if (desk && desk.readyState === desk.OPEN) desk.send(JSON.stringify({ t: 'gone', conn, code: CloseCode.REVOKED }))
+    }
+  }
+
+  /** Names a phone whose link the account revoked, as the relay tells the desk whether or not that phone is connected. */
+  notifyRevoked(dev: string): void {
+    const desk = this.#desk
+    if (desk && desk.readyState === desk.OPEN) desk.send(JSON.stringify({ t: 'revoked', dev }))
   }
 
   /** The ticket the account would hand this phone after redeeming an invite. */

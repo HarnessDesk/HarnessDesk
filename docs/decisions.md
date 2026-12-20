@@ -9422,3 +9422,66 @@ An app page exists only in the desktop app. The same interface in a plain
 browser has no sandbox to give a page and says so, and the phone shows no
 app pages. Rule: a plugin's own code draws only in its sealed page, under a
 grant the person agreed to; everything outside the page is the desk's.
+
+## The desk reads its account when something happened — 2026-12-19
+
+While Mobile was on, the desk read `GET /v1/desk/account` once a minute, so a
+phone unlinked from another device would leave this desk's list. Each read is
+a query on the account service's database, which sleeps when nothing asks it
+anything and is billed for the time it is awake. A read every minute meant it
+never slept: with one person testing on one desk, these reads alone kept it
+awake all month, for a list that changes a few times a year. Nothing on the
+desk reads the account on a timer now.
+
+The desk reads it when Mobile or Reachable from your phone is turned on, and
+then when something says the list may have moved. The relay lets a connected phone go with the revoked
+code, or names a phone whose link was revoked (`revoked`, sent whether or not
+that phone is connected), which is how an unlink from another device reaches
+it; one revocation told both ways is one read, and a phone the list no longer
+names, such as one this desk unlinked itself, reads nothing. The relay refuses
+the desk itself; if the account ended this desk, the read finds that and signs
+it out here. The relay comes back after a drop, such as the computer sleeping,
+or first connects more than a minute after it was turned on, and whatever the
+account did meanwhile left no other trace. Those reads are at least ten
+minutes apart however often the socket returns: a return sooner than that is
+read when the ten minutes end, one read for every return inside them, and none
+if something else read the account first. A first connect within a minute of
+the relay being turned on reads nothing, since turning it on followed a read
+(Mobile on, a sign-in, Reachable turned on). The service
+refuses a push because the phone is not linked to this desk. A paired phone
+the last read did not name asks about alerts or signs in through the relay, as
+before. Reasons that arrive before a read starts share it, and one that
+arrives while a read is under way gets the next, so a burst of them, such as
+every phone let go at once, costs one or two reads rather than one each. Reads
+for what the relay or the service said (a phone revoked, this desk refused, a
+push refused) are at least a minute apart however often it is said, and one
+asked for sooner happens when the minute ends, so a relay that keeps saying it
+cannot keep the database awake and the last thing said is still read. A
+failed read is tried again after 30 seconds, then twice as long each time up
+to 15 minutes, and the waits start over once a read succeeds. The desk session
+is still renewed only when something uses it. A renewal for the relay, an
+invite or a push that the account refuses is treated as a refused read: the
+desk was signed out elsewhere, and it is signed out here. Without the poll,
+that refusal may be the first the desk hears of it, such as when the desk was
+ended while its relay was down.
+
+What this gives up: a phone unlinked elsewhere while this desk is not on the
+relay stays on this desk's list until the next of those reasons or a restart
+when Reachable is off, and for up to ten minutes when the desk dropped off and
+came back soon after the last read for a return. Until the relay sends
+`revoked`, so does a phone unlinked while it is not connected. The list only decides whom a push is
+addressed to and what a phone's row in Settings › Mobile says. The service
+refuses the push and the relay refuses the phone on their own records, so a
+stale entry authorizes nothing.
+
+Rejected: a slower poll. Any interval shorter than the time the database takes
+to fall asleep keeps it awake as the one-minute poll did, and a longer one
+still wakes it many times a day on every desk to learn, almost always, that
+nothing changed. Also rejected: a channel from the service to the desk that
+announces account changes. The relay socket already carries the one change
+that matters, a revoked phone, and a second long-lived connection per desk
+would cost the service more than the reads it saves, with a new protocol to
+secure.
+
+A timer on the desk never reads the account service; every read has a reason a
+reviewer can name.

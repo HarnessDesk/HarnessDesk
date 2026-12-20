@@ -5,6 +5,28 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
+test('the archive carries none of the host\'s source, which is how a host knows it was installed rather than run from a checkout', async t => {
+  const { stageHeadless } = await import('./package-headless.mjs')
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'hd-package-source-')))
+  t.after(() => rm(fixture, { recursive: true, force: true }))
+  const host = join(fixture, 'packages/server')
+  const put = async (path, body) => {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, body)
+  }
+  // The real host's published files, so a change to them that would carry the source fails here.
+  const { files } = JSON.parse(await readFile(new URL('../packages/server/package.json', import.meta.url), 'utf8'))
+  await put(join(host, 'package.json'), JSON.stringify({ name: '@harnessdesk/server', type: 'module', files }))
+  for (const file of files) await put(join(host, file, 'kept'), 'published')
+  await put(join(host, 'dist/src/bin.js'), '')
+  await put(join(host, 'src/bin.ts'), 'source')
+  await put(join(fixture, 'packages/ui/dist/index.html'), 'interface')
+  const dest = join(fixture, 'stage')
+  await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: 'linux-x64' })
+  assert.equal(await readFile(join(dest, 'packages/server/dist/src/bin.js'), 'utf8'), '')
+  await assert.rejects(readFile(join(dest, 'packages/server/src/bin.ts')), { code: 'ENOENT' })
+})
+
 test('the headless staging tree contains UI and resolved production dependencies, excluding native and test artifacts', async t => {
   const { stageHeadless } = await import('./package-headless.mjs')
   const fixture = await realpath(await mkdtemp(join(tmpdir(), 'hd-package-test-')))

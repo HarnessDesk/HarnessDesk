@@ -489,9 +489,10 @@ test('a 403 leaves that phone alone until the account changes, and a 429 holds e
   const account = new FakeAccount(signedIn([linked, other]))
   let inbox = inboxOf()
   let clock = 1_000_000
+  const unlinked: string[] = []
   const sender = new PhonePushSender({
     account, devices: () => [linked, other], inbox: async () => inbox, leadName: async () => 'Dex', log: () => {}, delayMs: 1,
-    now: () => clock, refusalStatus: error => (error as { status?: number }).status,
+    now: () => clock, refusalStatus: error => (error as { status?: number }).status, onUnlinked: id => { unlinked.push(id) },
   })
   const round = async (next: LeadInbox) => { inbox = next; sender.poke(); await new Promise(resolve => setTimeout(resolve, 10)); await sender.settled() }
   const refuse = (status: number) => Object.assign(new Error('refused'), { status })
@@ -501,23 +502,67 @@ test('a 403 leaves that phone alone until the account changes, and a 429 holds e
   account.answer = async push => { if (push.deviceId === linked.id) throw refuse(403); return 'sent' }
   await round(add('team:a'))
   assert.equal(account.sent.length, 2)
-  // Refused as not linked: that phone is left alone, the other still hears.
+  // Refused as not linked: the account's list is out of date, which is said once so it can be read again.
+  assert.deepEqual(unlinked, [linked.id])
+  // That phone is left alone, the other still hears.
   await round(add('team:b'))
   assert.deepEqual(account.sent.slice(2).map(one => one.push.deviceId), [other.id])
+  assert.deepEqual(unlinked, [linked.id], 'a phone left alone is not refused again')
   // The account says something new: the refused phone is tried again.
   account.answer = async () => 'sent'
   sender.accountChanged()
   await round(add('team:c'))
   assert.deepEqual(account.sent.slice(3).map(one => one.push.deviceId).sort(), [linked.id, other.id].sort())
-  // Too many: nothing more goes out for a minute, then pushes resume.
+  // Too many: nothing more goes out for a minute, then pushes resume. That is not a phone unlinked.
   account.answer = async () => { throw refuse(429) }
   await round(add('team:d'))
+  assert.deepEqual(unlinked, [linked.id])
   const before = account.sent.length
   account.answer = async () => 'sent'
   await round(add('team:e'))
   assert.equal(account.sent.length, before)
   clock += 61_000
   await round(add('team:f'))
+  assert.equal(account.sent.length, before + 2)
+  sender.dispose()
+})
+
+test('a 401 for this desk\'s own session holds every push back and asks for the account to be read, which a 429 does not', async () => {
+  const linked = device('Linked phone')
+  const other = device('Other phone')
+  const account = new FakeAccount(signedIn([linked, other]))
+  let inbox = inboxOf()
+  let clock = 1_000_000
+  let deskRefused = 0
+  const unlinked: string[] = []
+  const sender = new PhonePushSender({
+    account, devices: () => [linked, other], inbox: async () => inbox, leadName: async () => 'Dex', log: () => {}, delayMs: 1,
+    now: () => clock, refusalStatus: error => (error as { status?: number }).status,
+    onUnlinked: id => { unlinked.push(id) }, onDeskRefused: () => { deskRefused++ },
+  })
+  const round = async (next: LeadInbox) => { inbox = next; sender.poke(); await new Promise(resolve => setTimeout(resolve, 10)); await sender.settled() }
+  const refuse = (status: number) => Object.assign(new Error('refused'), { status })
+  const items: LeadInboxItem[] = []
+  const add = (id: string) => { items.push(waiting(id, 'team', id)); return inboxOf(...items) }
+  await round(inboxOf())
+  account.answer = async () => { throw refuse(429) }
+  await round(add('team:a'))
+  assert.equal(deskRefused, 0, 'too many is not a refused desk')
+  clock += 61_000
+  // The account no longer accepts this desk's session: it may have been signed out elsewhere, which a read finds.
+  account.answer = async () => { throw refuse(401) }
+  await round(add('team:b'))
+  assert.ok(deskRefused >= 1)
+  assert.deepEqual(unlinked, [], 'a refused desk is not an unlinked phone')
+  // Pushes wait a minute either way, and so do the reads they would ask for.
+  const asked = deskRefused
+  const before = account.sent.length
+  account.answer = async () => 'sent'
+  await round(add('team:c'))
+  assert.equal(account.sent.length, before)
+  assert.equal(deskRefused, asked)
+  clock += 61_000
+  await round(add('team:d'))
   assert.equal(account.sent.length, before + 2)
   sender.dispose()
 })
