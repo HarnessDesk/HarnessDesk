@@ -1,9 +1,10 @@
 {
   "name": "@harnessdesk/desktop",
   "productName": "HarnessDesk",
+  "desktopName": "harnessdesk.desktop",
   "version": "0.7.3",
   "private": true,
-  "description": "HarnessDesk for macOS and Windows.",
+  "description": "HarnessDesk for macOS, Windows and Linux.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/HarnessDesk/HarnessDesk.git",
@@ -24,6 +25,8 @@
     "dist:notarized": "node script/preflight-notarize.mjs && electron-builder --mac --publish never -c.mac.notarize=true && node script/staple-dmgs.mjs",
     "pack:win": "electron-builder --win dir --x64 --publish never",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "pack:linux": "electron-builder --linux dir --x64 --publish never",
+    "dist:linux": "electron-builder --linux deb --x64 --publish never",
     "test:app": "node script/app-sandbox-proof.mjs"
   },
   "devDependencies": {
@@ -186,6 +189,48 @@
           ]
         }
       ]
+    },
+    "linux": {
+      "icon": "electron/assets/dockIcon.png",
+      "executableName": "harnessdesk",
+      "syncDesktopName": true,
+      "description": "One desk for your coding agents.",
+      "category": "Development",
+      "synopsis": "One desk for your coding agents",
+      "maintainer": "HarnessDesk contributors <agent@harnessdesk.app>",
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "protocols": [
+        {
+          "name": "HarnessDesk",
+          "schemes": [
+            "harnessdesk"
+          ]
+        }
+      ],
+      "files": [
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-*/**"
+      ],
+      "extraResources": [
+        {
+          "from": ".lead-node/linux-${arch}",
+          "to": "lead-node",
+          "filter": [
+            "bin/node",
+            "LICENSE"
+          ]
+        }
+      ]
+    },
+    "deb": {
+      "packageName": "harnessdesk"
     },
     "nsis": {
       "oneClick": false,
