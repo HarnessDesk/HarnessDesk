@@ -89,6 +89,10 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`card answer`](#harnessdesk-card-answer) | Answers a card a flow addressed to a person, with one of its role's outcomes. | answer |
 | [`card abandon`](#harnessdesk-card-abandon) | Abandons a card. | run |
 | [`waiting`](#harnessdesk-waiting) | Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. | read |
+| [`plugin new`](#harnessdesk-plugin-new) | Starts a plugin in a new folder named for its id. | none |
+| [`plugin check`](#harnessdesk-plugin-check) | Says what to change in a plugin folder before it installs. | none |
+| [`plugin pack`](#harnessdesk-plugin-pack) | Packs a plugin that passes `plugin check` into a tarball, and proves it. | none |
+| [`plugin dev`](#harnessdesk-plugin-dev) | Checks a plugin folder on every save, until you interrupt it. | none |
 
 ### `harnessdesk desks`
 
@@ -669,6 +673,103 @@ A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`c
 - `130`: Interrupted with Ctrl-C (with `--watch`).
 - `143`: Terminated (with `--watch`).
 
+### `harnessdesk plugin new`
+
+```
+harnessdesk plugin new <id>
+```
+
+Starts a plugin in a new folder named for its id. The folder holds a manifest, an `index.js` with one example tool, a `package.json`, a README and a test that loads the plugin the way the host does. What it writes passes `plugin check`. It never reaches a desk, and it refuses an id a plugin cannot have and a folder that already exists.
+
+Works on files on this computer and never reaches a desk, so it needs no tier.
+
+**Arguments**
+
+- `<id>`: The plugin id: lowercase letters, digits and hyphens, starting with a letter or digit.
+
+**With `--json`**
+
+A single object: `id`, `directory` and `files` (the names written).
+
+**Exit codes**
+
+- `0`: Written.
+- `1`: The id is not a plugin id, or the folder already exists.
+
+### `harnessdesk plugin check`
+
+```
+harnessdesk plugin check [<dir>]
+```
+
+Says what to change in a plugin folder before it installs. It reads the folder the way an install does: the manifest as the host parses it (so a field the host learns is checked from the day it lands), whether `main` is a file that parses, whether a link leads outside the folder, and whether the package is one the installer accepts. Nothing in the plugin runs. One line for each problem.
+
+Works on files on this computer and never reaches a desk, so it needs no tier.
+
+**Arguments**
+
+- `<dir>`: The plugin folder, the one that holds `harnessdesk.plugin.json`. The current folder when left out.
+
+**With `--json`**
+
+A single object: `directory`, `id` (null when the manifest cannot be read), `ok` and `problems`, one string for each line the text form prints.
+
+**Exit codes**
+
+- `0`: Nothing to change.
+- `1`: At least one problem, or the folder cannot be read.
+
+### `harnessdesk plugin pack`
+
+```
+harnessdesk plugin pack [<dir>] [--out FILE]
+```
+
+Packs a plugin that passes `plugin check` into a tarball, and proves it. The tarball is unpacked as the installer unpacks one from npm, checked again, and its manifest read with the installer's `inspect`. Its `.git` folder and earlier tarballs are left out; `node_modules` is packed as it is, since the bundled dependencies are what the plugin runs on. The tarball is `<id>-<version>.tgz` in the current folder unless `--out` says where.
+
+Works on files on this computer and never reaches a desk, so it needs no tier.
+
+**Arguments**
+
+- `<dir>`: The plugin folder. The current folder when left out.
+
+**Flags**
+
+- `--out FILE`: Where to write the tarball.
+
+**With `--json`**
+
+A single object: `id`, `version`, `file`, `bytes` and `manifestDigest`, the sha256 of the manifest an install will show.
+
+**Exit codes**
+
+- `0`: Packed and proved.
+- `1`: The folder has problems (they are listed), or the tarball did not pass.
+
+### `harnessdesk plugin dev`
+
+```
+harnessdesk plugin dev [<dir>]
+```
+
+Checks a plugin folder on every save, until you interrupt it. A mistake shows when you make it, not when you install. It does not install into or reload a desk: the command line has no door to a desk's plugins, because installing is a consent the person gives in the app. After a clean check, press **Update from source** on the plugin's page in Customize › Plugins.
+
+Works on files on this computer and never reaches a desk, so it needs no tier.
+
+**Arguments**
+
+- `<dir>`: The plugin folder. The current folder when left out.
+
+**With `--json`**
+
+One object per line, each with `type` (`clean`, `problems`, `failed` or `note`), `at` and `line`. It never ends by itself.
+
+**Exit codes**
+
+- `0`: Never, until interrupted: then 130 or 143.
+- `130`: Interrupted with Ctrl-C.
+- `143`: Terminated.
+
 ## A first session
 
 ```sh
@@ -737,3 +838,7 @@ Each command listed below is one tool. Its schema describes the available argume
 - **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: mcpStartsOff: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.
 - **No `watch` tool:** it streams forever; use run_wait or status.
 - **No `run start` tool:** it starts an ordinary conversation with local permission choices.
+- **No `plugin new` tool:** it writes a folder on the person's machine; plugin work is done at the command line.
+- **No `plugin check` tool:** it reads a folder on the person's machine; plugin work is done at the command line.
+- **No `plugin pack` tool:** it writes a tarball on the person's machine; plugin work is done at the command line.
+- **No `plugin dev` tool:** it watches a folder until interrupted.
