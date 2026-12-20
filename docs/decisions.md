@@ -9485,3 +9485,50 @@ secure.
 
 A timer on the desk never reads the account service; every read has a reason a
 reviewer can name.
+
+## A change that breaks no plugin is a minor plugin API step — 2026-12-20
+
+The plugin API gate called every changed line a major step, and two kinds of
+change break no plugin. An object type that gains optional properties, or a
+function that gains optional parameters after its last one, still fits every
+plugin made for it. That holds on both sides: a plugin building the object
+need not set the property, and one reading it may find the property missing.
+A plugin calling the function passes the old arguments, and one implementing
+it ignores the new ones. A type a plugin only writes and the host only reads
+may also come to accept more, such as a union gaining a member or a field
+that may now be left out, and every manifest or argument the plugin wrote is
+still accepted. Both now count as minor steps, each named by its rule:
+**optional addition** and **wider input**. Anything else that changes stays
+major.
+
+To read a change, the history has to keep what each line said, not only a
+hash of it. `plugin-api-history.json` is now format 2: every line's text, and
+a digest computed exactly as before. The 1.0.0, 1.1.0 and 1.2.0 records were
+rewritten from the sources whose hashes they matched, and they kept their
+digests. The gate refuses any other format, and any entry that is not the
+text of its member.
+
+Which way a value goes is worked out from the recorded lines, not from a list
+someone keeps. Each root has a known side: a plugin reads `ctx`, and writes its
+definition and its manifest. An argument goes the other way from its function.
+A named type takes the way of every place a line names it. A type named on
+both sides counts as read. A generic whose arguments could go either way, such
+as one of our own, keeps its arguments as they are. So a field in the manifest
+may widen, as may an argument a plugin passes to `ctx`. A value `ctx` returns
+may not, and neither may an argument the host passes to a method a plugin
+implements. Narrowing is always a change.
+
+- **Rejected:** a fixed list of manifest types that may widen. It misses the
+  arguments of every method a plugin calls, and nothing stops it going stale
+  when a manifest type is later also returned to a plugin. Also rejected:
+  recording, for each manifest line, the hash of every narrower type it
+  accepts. That covers widening only, grows with the number of union members,
+  and cannot read an optional addition.
+- **Known limit:** parameter names are not in a line. An optional parameter
+  inserted before another, where its type accepts the argument it displaced,
+  therefore reads as one added at the end. The guide says to add parameters
+  only at the end.
+
+Rule: `--check` and `pnpm plugin-api` print each line they counted as minor,
+with its rule and what it gained, so a reviewer reads the claim rather than
+trusting it.
