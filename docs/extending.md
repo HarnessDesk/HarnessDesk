@@ -132,6 +132,17 @@ start a program on its own, so `ctx.fs`, `ctx.http`, `ctx.shell` and
 `ctx.android` are the only way to reach them, and the host serves each call.
 A plugin package may not contain a symbolic link that leads outside it, and
 an installed plugin with one does not start.
+
+An installed plugin's process is held to 1 GB of memory, and its runtime's
+heap limit is set to the same figure, so a plugin that holds large files in
+memory should stream them instead. Its process also answers a question from
+the host every few seconds, from its own event loop, which your code never
+sees. Work you were asked to do — a call, a job, however long — is never
+counted against you, but code that blocks the loop for half a minute while
+nothing is asked of it gets its process stopped and started again. Either
+stop is shown on the plugin's page, and any call or job in flight fails with
+the reason. A computation that takes long belongs in a job that yields, not a
+loop at the top level of your module or in a timer.
 [Plugin isolation](plugin-isolation.md) is the full design, including what
 confinement does not cover.
 

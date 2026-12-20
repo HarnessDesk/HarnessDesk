@@ -45,11 +45,17 @@ const configured = { ...first, identity: { ...first.identity, id: 'browser', nam
 const failed = { ...first, instanceId: 'fixture-failed' as typeof first.instanceId,
   identity: { ...first.identity, id: 'fixture-failed', name: 'Unavailable helper', source: { kind: 'local' as const, path: '/work/plugins/sample' } },
   state: { type: 'failed' as const, message: 'Synthetic manifest could not be loaded.' } }
+// A plugin the desk stopped for its memory and started again: only on its own frame, so the list frames keep their rows.
+const stoppedFrame = query.get('frame-plugin-page') === 'stopped'
+const stopped = { ...first, instanceId: 'fixture-stopped' as typeof first.instanceId,
+  identity: { ...first.identity, id: 'clip-maker', name: 'Clip Maker', description: 'Cuts long recordings into short clips.', source: { kind: 'local' as const, path: '/work/plugins/clip-maker' } },
+  contributions: [],
+  lastStop: { at: new Date(2026, 11, 20, 14, 31).getTime(), cause: 'memory' as const, reason: 'Clip Maker used 1.2 GB of memory, more than its limit of 1 GB, so HarnessDesk stopped it.' } }
 // Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source.
 const source = query.get('frame-proposed-api') === 'source'
 let proposedSaved = false
 Object.assign(snapshot, {
-  plugins: [configured, ...snapshot.plugins.slice(1), failed], contributions: configured.contributions,
+  plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(stoppedFrame ? [stopped] : [])], contributions: configured.contributions,
   proposedApi: { packaged: !source, saved: false, allowed: source },
 })
 const store = frameDestinationStore(fixture)
@@ -70,6 +76,7 @@ store.transport.request = (async (method, params) => {
 }) as typeof store.transport.request
 const route = framePageRoute(query, framePageIds(snapshot))
 if (route) store.openDestination(query.get('frame-plugin-page') === 'failed'
-  ? { kind: 'plugins', section: 'installed', id: failed.instanceId } : route)
+  ? { kind: 'plugins', section: 'installed', id: failed.instanceId }
+  : stoppedFrame ? { kind: 'plugins', section: 'installed', id: stopped.instanceId } : route)
 return store
 }

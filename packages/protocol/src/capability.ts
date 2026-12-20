@@ -600,7 +600,17 @@ export interface PluginInstance {
    * say why it did not start; the desk serves the page only under the grant.
    */
   readonly app?: PluginAppInfo
+  /**
+   * The last time the host stopped its process for passing a limit — its
+   * memory, or no longer answering — and the sentence that says so. Kept
+   * after the restart that follows, until the plugin is turned off, updated
+   * or removed.
+   */
+  readonly lastStop?: { readonly at: number; readonly cause: 'memory' | 'unresponsive'; readonly reason: string }
 }
+
+/** Why the desk stopped a plugin's process itself, rather than it quitting. */
+export type PluginStopCause = 'would-not-stop' | 'memory' | 'unresponsive'
 
 /** What the desk draws for a plugin's screen: the rest of the row is the desk's own. */
 export interface PluginAppInfo {
@@ -611,9 +621,10 @@ export interface PluginAppInfo {
    * when (ms since the epoch) and how. A first crash is restarted by itself;
    * a second within five minutes waits for the person. `cause` is
    * `would-not-stop` when it was stopped instead because calls from its page
-   * went on past their stop, again and again.
+   * went on past their stop, again and again; `memory` or `unresponsive` when
+   * the host stopped it for a limit, and `reason` is then its sentence.
    */
-  readonly stopped?: { readonly at: number; readonly code: number | null; readonly signal: string | null; readonly cause?: 'would-not-stop' }
+  readonly stopped?: { readonly at: number; readonly code: number | null; readonly signal: string | null; readonly cause?: PluginStopCause; readonly reason?: string }
 }
 
 /**

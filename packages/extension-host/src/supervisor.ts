@@ -7,6 +7,7 @@ import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
+import { DEFAULT_PLUGIN_LIMITS, HEAP_FULL, Heartbeat, memorySize, onBeat, sharedResident, type PluginLimits, type ResidentReader } from './limits.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
@@ -315,18 +316,49 @@ export interface PluginHostOptions {
   readonly restarts?: { readonly count: number; readonly withinMs: number }
   /** The process quit on its own: when, and how. */
   readonly onExit?: (exit: PluginExit) => void
+  /**
+   * What the plugin's process is held to: its memory, and whether it still
+   * answers (`limits.ts`). Any field left out takes the default; null turns
+   * the limits off. Never applied to the installer.
+   */
+  readonly limits?: Partial<PluginLimits> | null
+  /**
+   * Where memory readings come from. Absent: the operating system's, where
+   * one is built. Null: none, and the process's own report is used.
+   */
+  readonly readResident?: ResidentReader | null
 }
 
-/** How a plugin's process last quit on its own, or was stopped for calls from its page that would not stop. */
+/**
+ * How a plugin's process last quit on its own, or was stopped: for calls from
+ * its page that would not stop, for its memory (`memory`) or for no longer
+ * answering (`unresponsive`). A stop for a limit carries its sentence.
+ */
 export interface PluginExit {
   readonly at: number
   readonly code: number | null
   readonly signal: string | null
-  readonly cause?: 'would-not-stop'
+  readonly cause?: 'would-not-stop' | 'memory' | 'unresponsive'
+  readonly reason?: string
 }
 
 /** How a plugin's process is held, as its stats report it. */
 export type PluginConfinement = { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
+
+/** A running plugin process's limits, as the host watches them (`PluginHostProcess`, "limits"). */
+interface LimitWatch {
+  readonly child: ChildProcess
+  readonly limits: PluginLimits
+  readonly heartbeat: Heartbeat
+  readonly off: () => void
+  /** The id of the question out, while one is. */
+  question: number | null
+  /** Readings in a row over the memory limit. */
+  over: number
+  /** The process's own last report of its memory, used where the system's cannot be read. */
+  reported: number | null
+  reading: boolean
+}
 
 /** How long a browser call's say may take before it is taken to be waiting on the person. */
 const BROWSER_HOLD_AFTER_MS = 250
@@ -663,6 +695,7 @@ export class PluginHostProcess {
     const plugin = this.#options.plugin
     if (this.#stoppedForAppCalls) return `${plugin?.identity.name ?? 'Its plugin'} was stopped because calls from its page would not stop. Turn it off and on again to retry.`
     if (this.#crashes <= this.#restartLimit) return null
+    if (this.#lastLimit) return `${this.#lastLimit} It happened again after it was restarted, so it waits for you. Turn it off and on again to retry.`
     return plugin
       ? `${plugin.identity.name} crashed repeatedly and has been stopped. Turn it off and on again to retry.`
       : 'The plugin installer crashed repeatedly and has been stopped. Restart HarnessDesk.'
@@ -795,6 +828,8 @@ export class PluginHostProcess {
       }
       this.#confinement = { confined: false, reason }
     }
+    // The memory limit reaches the plugin's heap from the start (`limits.ts`).
+    args = [...this.#heapArgs(), ...args]
     const child = spawn(command, [...args], { stdio: ['pipe', 'pipe', 'pipe'], env })
     this.#child = child
     this.#reportedInstanceId = null
@@ -812,11 +847,17 @@ export class PluginHostProcess {
     errors.on('line', (line) => {
       this.#logger.debug?.('plugin host', { line })
       this.#options.onLog?.(line)
+      if (HEAP_FULL.test(line)) this.#heapFull = child
     })
 
     child.on('exit', (code, signal) => {
       if (this.#child !== child) return
       this.#child = null
+      this.#watchEnd()
+      const limit = this.#limitOf(child)
+      this.#lastLimit = limit?.reason ?? null
+      if (this.#limitStop?.child === child) this.#limitStop = null
+      if (this.#heapFull === child) this.#heapFull = null
       // A program the process started dies with it, as it did when the
       // process ran it itself.
       this.#capabilityRuns.abort()
@@ -833,7 +874,8 @@ export class PluginHostProcess {
       const stopped = this.#restartedForAppCall === child
       this.#restartedForAppCall = null
       const reason = new Error(
-        stopped
+        limit ? limit.reason
+        : stopped
           ? `A call from ${bound?.identity.name ?? 'a plugin'}'s page would not stop, so its process was restarted.`
           : bound
           ? `${bound.identity.name} exited${how}. Its tools are unavailable until it restarts.`
@@ -881,7 +923,7 @@ export class PluginHostProcess {
       this.#crashes += 1
       this.#logger.warn?.('plugin host exited', { code, signal, crashes: this.#crashes })
       this.#options.onLog?.(`${new Date().toISOString()} ${reason.message}`)
-      this.#options.onExit?.({ at: this.#lastCrashAt, code, signal })
+      this.#options.onExit?.({ at: this.#lastCrashAt, code, signal, ...(limit ? { cause: limit.cause, reason: limit.reason } : {}) })
       this.#options.onEvent?.({
         type: 'extension/log',
         owner: this.instanceId ?? pluginInstanceId('plugin-host'),
@@ -932,6 +974,7 @@ export class PluginHostProcess {
         : {}),
     })
     this.#logger.info?.('plugin host ready', { pid: hello.pid, plugin: this.#options.plugin?.id })
+    this.#watchStart(child)
     // A restarted child must reach the same state the crashed one had; a
     // fresh, empty child answering hook or tool calls would silently allow
     // what a loaded plugin might have denied. That includes its settings.
@@ -948,6 +991,7 @@ export class PluginHostProcess {
         // shown as failed until someone starts it again.
         if (this.#child === child) {
           this.#child = null
+          this.#watchEnd()
           child.kill('SIGKILL')
           const reason = error instanceof Error ? error : new Error(String(error))
           for (const pending of this.#pending.values()) {
@@ -2480,6 +2524,147 @@ export class PluginHostProcess {
     })
   }
 
+  // ------------------------------------------------------------ limits
+  //
+  // Memory and the heartbeat, checked from this side on a beat shared by every
+  // process (`limits.ts`). A process past either is killed here and restarted
+  // on the crash ladder; its sentence is what its callers, its jobs and its
+  // page are told.
+
+  /** The limits this process is held to; null for the installer, and when they are off. */
+  get #limits(): PluginLimits | null {
+    if (!this.#options.plugin || this.#options.limits === null) return null
+    return { ...DEFAULT_PLUGIN_LIMITS, ...this.#options.limits }
+  }
+
+  /** The running process's watch: its heartbeat, the question out, its readings. Null while none runs. */
+  #watch: LimitWatch | null = null
+
+  /** A process this host stopped for a limit, and why. */
+  #limitStop: { readonly child: ChildProcess; readonly cause: 'memory' | 'unresponsive'; readonly reason: string } | null = null
+
+  /** A process that said, as it ended, that its JavaScript heap was full. */
+  #heapFull: ChildProcess | null = null
+
+  /** The sentence of the last stop for a limit, while the crash it counted as is the latest. */
+  #lastLimit: string | null = null
+
+  /** The flag that gives a plugin's JavaScript heap the memory limit; none for the installer. */
+  #heapArgs(): readonly string[] {
+    const limits = this.#limits
+    return limits ? [`--max-old-space-size=${Math.max(16, Math.floor(limits.memoryBytes / 2 ** 20))}`] : []
+  }
+
+  /** Starts watching a process that has just come up. */
+  #watchStart(child: ChildProcess): void {
+    const limits = this.#limits
+    if (!limits || this.#child !== child) return
+    this.#watchEnd()
+    const watch: LimitWatch = {
+      child,
+      limits,
+      heartbeat: new Heartbeat(limits.heartbeatMs, limits.missedHeartbeats),
+      off: onBeat(limits.heartbeatMs, () => this.#onBeat(watch)),
+      question: null,
+      over: 0,
+      reported: null,
+      reading: false,
+    }
+    this.#watch = watch
+  }
+
+  #watchEnd(): void {
+    const watch = this.#watch
+    this.#watch = null
+    watch?.off()
+  }
+
+  #onBeat(watch: LimitWatch): void {
+    if (this.#watch !== watch) return watch.off()
+    if (this.#child !== watch.child) return this.#watchEnd()
+    // A call in flight explains a busy process; the heartbeat's own question does not.
+    const busy = [...this.#pending.keys()].some((id) => id !== watch.question)
+    const next = watch.heartbeat.beat({ mono: performance.now(), wall: Date.now() }, busy)
+    if (next === 'stop') {
+      const seconds = Math.max(1, Math.round((watch.limits.heartbeatMs * watch.limits.missedHeartbeats) / 1000))
+      this.#stopForLimit(watch.child, 'unresponsive', `${this.#name} stopped answering for ${seconds} second${seconds === 1 ? '' : 's'} while it was doing nothing it had been asked to, so HarnessDesk stopped it.`)
+      return
+    }
+    if (next === 'ask') this.#ask(watch)
+    void this.#readMemory(watch)
+  }
+
+  /** The heartbeat's question: the stats call, sent past the call deadline, which a silent process must not reach. */
+  #ask(watch: LimitWatch): void {
+    const stdin = watch.child.stdin
+    if (!stdin?.writable) return
+    const id = ++this.#nextId
+    this.#pending.set(id, {
+      resolve: (result) => {
+        if (watch.question !== id) return
+        watch.question = null
+        watch.heartbeat.answered()
+        const rss = (result as { rssBytes?: unknown } | null)?.rssBytes
+        if (typeof rss === 'number' && Number.isFinite(rss)) watch.reported = rss
+      },
+      reject: () => {},
+      timer: null,
+    })
+    watch.question = id
+    watch.heartbeat.asked()
+    stdin.write(`${JSON.stringify({ id, method: 'host/stats', params: {} })}\n`)
+  }
+
+  async #readMemory(watch: LimitWatch): Promise<void> {
+    const pid = watch.child.pid
+    if (watch.reading || pid === undefined) return
+    watch.reading = true
+    let bytes: number | undefined
+    try {
+      const given = this.#options.readResident
+      bytes = given === undefined
+        ? await sharedResident()?.(pid)
+        : given === null ? undefined : (await given([pid]).catch(() => new Map<number, number>())).get(pid)
+    } finally {
+      watch.reading = false
+    }
+    if (this.#watch !== watch) return
+    // The process's own report only where the system's could not be read.
+    const used = bytes ?? watch.reported
+    if (used === undefined || used === null) return
+    if (used <= watch.limits.memoryBytes) {
+      watch.over = 0
+      return
+    }
+    watch.over += 1
+    if (watch.over < watch.limits.overMemoryReadings) return
+    this.#stopForLimit(watch.child, 'memory', `${this.#name} used ${memorySize(used)} of memory, more than its limit of ${memorySize(watch.limits.memoryBytes)}, so HarnessDesk stopped it.`)
+  }
+
+  /** Kills a process past a limit. Its exit is a crash, with this reason. */
+  #stopForLimit(child: ChildProcess, cause: 'memory' | 'unresponsive', reason: string): void {
+    if (this.#child !== child || this.#limitStop?.child === child) return
+    this.#limitStop = { child, cause, reason }
+    this.#watchEnd()
+    this.#logger.warn?.('plugin host stopped for a limit', { plugin: this.#options.plugin?.id, cause })
+    child.kill('SIGKILL')
+  }
+
+  /** Why an ended process was stopped for a limit, if it was. */
+  #limitOf(child: ChildProcess): { readonly cause: 'memory' | 'unresponsive'; readonly reason: string } | null {
+    if (this.#limitStop?.child === child) return this.#limitStop
+    if (this.#heapFull === child) {
+      const limits = this.#limits
+      return { cause: 'memory', reason: `${this.#name} ran out of memory${limits ? ` at its limit of ${memorySize(limits.memoryBytes)}` : ''}, so it stopped.` }
+    }
+    return null
+  }
+
+  /** The plugin's name, as a sentence starts with it. */
+  get #name(): string {
+    return this.#options.plugin?.identity.name ?? 'The plugin'
+  }
+
   /** Where pages open. Kept, so a child that restarts is told again. */
   setBrowserSettings(settings: BrowserSettingsWire): void {
     this.#browser = settings
@@ -2488,6 +2673,7 @@ export class PluginHostProcess {
 
   async dispose(): Promise<void> {
     this.#disposed = true
+    this.#watchEnd()
     const folders = [...this.#pdfFolders]
     this.#pdfFolders.clear()
     await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })))
@@ -2553,6 +2739,10 @@ export interface SupervisedExtensionHostOptions {
   readonly runtimes?: readonly PluginRuntime[]
   /** False runs every plugin unconfined. Tests that drive a plugin's own I/O turn it off. */
   readonly confine?: boolean
+  /** What each installed plugin's process is held to; see `PluginHostOptions.limits`. */
+  readonly limits?: Partial<PluginLimits> | null
+  /** Where memory readings come from; see `PluginHostOptions.readResident`. */
+  readonly readResident?: ResidentReader | null
   /** Replaces the probe, for tests. */
   readonly probeRuntime?: PluginRuntimeProber
   /**
@@ -2773,6 +2963,8 @@ export class SupervisedExtensionHost {
         ...(this.#options.appCallRestarts ? { appCallRestarts: this.#options.appCallRestarts } : {}),
         ...(this.#options.requestTimeoutScale !== undefined ? { requestTimeoutScale: this.#options.requestTimeoutScale } : {}),
         ...(this.#options.env ? { env: this.#options.env } : {}),
+        ...(this.#options.limits !== undefined ? { limits: this.#options.limits } : {}),
+        ...(this.#options.readResident !== undefined ? { readResident: this.#options.readResident } : {}),
         ...(this.#options.computerEngine ? { computerEngine: this.#options.computerEngine } : {}),
         ...(this.#options.iosEngine ? { iosEngine: this.#options.iosEngine } : {}),
         ...(this.#engines.browser ? { browserEngine: this.#engines.browser } : {}),
@@ -2789,10 +2981,14 @@ export class SupervisedExtensionHost {
         onLog: (line) => remember(member.log, line),
         onExit: (exit) => {
           member.lastExit = exit
+          // A stop for a limit stays on the plugin's page past the restart
+          // that follows it, so the person can read why it happened.
+          const limited = exit.cause === 'memory' || exit.cause === 'unresponsive'
+          if (limited && proc && member.proc === proc) member.lastStop = { at: exit.at, cause: exit.cause as 'memory' | 'unresponsive', reason: exit.reason ?? '' }
           // An exit that stops it until the person acts changes what every
           // window draws (its screen's Stopped state, its row's chip): say so
           // now, not at the next unrelated change.
-          if (proc && member.proc === proc && proc.failed) this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
+          if (proc && member.proc === proc && (proc.failed || limited)) this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
         },
         // A plugin with a screen of its own is restarted once by itself; a
         // second crash within five minutes waits for the person's Restart.
@@ -2881,6 +3077,7 @@ export class SupervisedExtensionHost {
    */
   async #stop(member: Member): Promise<void> {
     member.generation += 1
+    member.lastStop = null
     this.#retireLines(member.id)
     const proc = member.proc
     member.proc = null
@@ -2914,6 +3111,7 @@ export class SupervisedExtensionHost {
       ...(member.identity ? { identity: member.identity } : {}),
       actions: member.actions,
       ...(member.app ? { app: appInfo(member) } : {}),
+      ...(member.lastStop ? { lastStop: member.lastStop } : {}),
     }
   }
 
@@ -2939,6 +3137,7 @@ export class SupervisedExtensionHost {
       ...(member.config ? { config: member.config } : {}),
       ...(member.actions.length ? { actions: member.actions } : {}),
       ...(member.app ? { app: appInfo(member) } : {}),
+      ...(member.lastStop ? { lastStop: member.lastStop } : {}),
     }
   }
 
@@ -3719,6 +3918,8 @@ interface Member {
   app: MemberApp | null
   /** How its process last quit on its own; drawn only once the desk has stopped restarting it. */
   lastExit: PluginExit | null
+  /** The last stop for a limit, kept past the restart until the plugin is turned off, updated or removed. */
+  lastStop?: { readonly at: number; readonly cause: 'memory' | 'unresponsive'; readonly reason: string } | null
   /** Its process's recent stderr and exits, newest last, for Show its log. */
   log: string[]
   /** Why the screen its manifest declares is not shown: it does not name `ctx.app` in `proposedApi`. */

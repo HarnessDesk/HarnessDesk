@@ -105,9 +105,10 @@ The promises come in two kinds:
 ### What a plugin can do without asking
 
 5. **A failing plugin fails alone.** A crash takes down one process. So does
-   a call that overruns its deadline, because the host kills the process from
-   its own side. The other plugins keep working, and the host restarts the
-   failed one with backoff.
+   a call that overruns its deadline, a process that goes over its memory
+   limit, and one that stops answering while it has nothing to do, because
+   the host stops the process from its own side. The other plugins keep
+   working, and the host restarts the failed one with backoff.
 6. **A confined plugin cannot reach the machine except through the host.**
    Under [layer 5](#5-the-runtime-is-confined), the plugin process cannot
    open files, connect to the network, start programs or load native code on
@@ -155,11 +156,11 @@ The promises come in two kinds:
   user. What is sensitive stays out of their reach by keeping it in the
   host: plugin processes get an environment built from scratch, and
   credentials never leave the host.
-- **Resource exhaustion and timing channels are out of scope.** The host
-  does not cap a plugin's CPU, memory or disk. It does report each plugin
-  process's memory, so a heavy plugin is visible and attributed. A plugin
-  that spins with no call in flight is not detected until the host next
-  calls it.
+- **CPU time, disk use and timing channels are out of scope.** The host caps
+  each plugin process's memory and stops one that no longer answers while it
+  has nothing to do, as [Lifecycle](#lifecycle) says. It does not cap the
+  CPU time a plugin uses while it answers, nor the disk it fills through the
+  capabilities it was granted.
 
 ## The layers
 
@@ -176,6 +177,10 @@ one plugin, from its installed directory, and refuses to load a second.
   only once its code has run, so the host cannot wait until a tool is first
   called.
 - **Restarted:** after a crash, on the backoff in [Lifecycle](#lifecycle).
+- **Held to limits:** a memory limit, 1 GB unless the host says otherwise,
+  and an answer heartbeat. Both are in [Lifecycle](#lifecycle). The runtime
+  gets a heap limit of the same figure, so a plugin that fills its heap
+  stops at the limit even between the host's readings.
 - **Stopped:** when the plugin is disabled or uninstalled, and when the host
   shuts down. A disabled plugin has no process, and costs nothing.
 - **Fresh environment:** the process gets an environment built from a short
@@ -469,6 +474,8 @@ request.
 | **Enable / disable** | Enabling starts the process. Disabling stops it and withdraws its contributions. The plugin stays listed in Settings either way, under the same instance id, showing the access it gets back when it is turned on: the grants of the agreed manifest, or none when the manifest is no longer that one. |
 | **Configure** | The setting goes to that plugin's process only. The host keeps the stored value and replays it after every restart. |
 | **Crash** | The calls in flight on that pipe fail at once and their leases close. A plugin gets three restarts, after 250 ms, 1 s and 4 s. A fourth crash with no healthy run in between marks it failed, with the reason, and it stays stopped until the person enables it again. A healthy run is 30 s up, or any event from the plugin. No other plugin is affected. |
+| **Memory** | Every 5 s the host reads each plugin process's memory from the operating system on macOS and Linux. Two readings in a row over the limit, 1 GB unless the host says otherwise, and the host kills the process from its own side. The runtime's heap limit is set to the same figure, so a heap that fills between readings stops the process there too; on Windows, where the host has no reader of its own yet, that heap limit is what holds the figure. The calls and jobs in flight fail with the reason, the plugin's page says it under *Last stopped* until the plugin is turned off, updated or removed, and the crash path then takes over: a plugin stopped this way again after its restarts waits for the person, with that reason. |
+| **Silence** | Every 5 s the host asks each plugin process a question it answers from its own loop. A process that leaves six questions in a row unanswered (30 s) while the host has nothing else in flight with it is killed from the host's side, with the reason on its page, and the crash path takes over. A call or a job in flight, however long, is the plugin working, so it never counts; nor does a question that went out late because the machine slept or the host was itself held up. |
 | **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash; after three such restarts within ten minutes, the next stops the plugin until the person starts it again. |
 | **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
@@ -638,14 +645,16 @@ context is additive.
 | A plugin whose manifest no longer matches its record | The plugin does not start, and Settings says why. So does its app page, in its own place. |
 | A plugin's page | Reload brings it back; its process keeps running. |
 | A plugin process with a page, twice within five minutes | It stays stopped, and its page offers Restart and its log. |
+| A plugin process over its memory limit, or silent with nothing to do | It is stopped and restarted, and its page says why. Any call or job in flight fails with that reason. |
 
 None of these affects any other plugin.
 
 ## What it costs
 
-- **Memory.** Each plugin process is a separate runtime. The plugin host
-  reports each process's memory, so the cost of a heavy plugin is visible
-  and attributed.
+- **Memory.** Each plugin process is a separate runtime. Measured idle, an
+  installed plugin's process holds 72 to 88 MB, depending on the runtime
+  that runs it. The plugin host reports each process's memory, so the cost
+  of a heavy plugin is visible and attributed, and holds each to its limit.
 - **Start-up.** Plugin processes start in parallel. A slow plugin delays its
   own tools, not the others' and not the host's.
 - **Brokered work crosses a pipe.** A file read or an HTTP request costs one
@@ -744,6 +753,7 @@ side of the pipe is what makes that possible.
 | 3. The host holds the authority, including the consent record | built |
 | 4. Capabilities are served, not handed over | built |
 | 5. The runtime is confined | built |
+| Limits per plugin process: memory and an answer heartbeat | built |
 | An operating-system sandbox per plugin process | planned |
 
 The record of this choice, its costs and its alternatives is in

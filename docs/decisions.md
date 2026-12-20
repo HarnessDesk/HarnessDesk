@@ -9638,3 +9638,50 @@ only its version changed.
 
 **The rule:** a Cordis version is changed alone, pinned exactly, and only
 after its published diff has been read and summarised here.
+
+## A plugin process is held to a memory limit and an answer heartbeat — 2026-12-20
+
+An installed plugin's process is stopped from the host's side when it goes
+over its memory limit, or when it stops answering while nothing it was asked
+to do explains the silence. Either stop is a crash: its calls and jobs in
+flight fail with the reason, it is restarted on the usual backoff, and its
+page says what happened under *Last stopped*. Built-ins run in the host and
+are not plugin processes; the installer's short-lived inspection process is
+never held to either limit.
+
+**Memory: 1 GB, two readings in a row.** Measured idle on macOS (arm64), an
+installed plugin's process holds 72 to 88 MB as the operating system counts
+it: about 73 to 75 MB on a Node 26 the host found, confined or not, and 87 to
+88 MB on the Node the packaged app bundles. 1 GB is about twelve times the
+largest of those, room for a plugin that holds a large document while it works
+and still small on a machine that runs several. A plugin's runtime reports a
+different figure from the operating system's on some builds, so the host
+reads the operating system's: `/proc/<pid>/status` on Linux, one `ps` for
+every process on macOS, at each beat. Windows has no reader of its own yet,
+so there the heap limit below is what holds the figure. Two readings over the
+limit, not one, so that a peak the runtime is about to collect does not stop a
+plugin.
+
+**Heap limit of the same figure.** The runtime is started with its old
+generation capped at the memory limit, so a heap that fills between readings
+ends there instead of growing until the next one. A process that runs out of
+heap that way is told apart from any other crash by its last words on stderr,
+and its page says it ran out of memory at its limit.
+
+**Heartbeat: every 5 s, six unanswered (30 s).** The question is the existing
+`host/stats` request, which the plugin process answers from its own event
+loop, so the protocol does not move. 30 s matches the deadline a single call
+already has. A beat counts as missed only when it was on time and nothing else
+was in flight on that pipe: a call or a job, however long, is the plugin
+working, and a beat that went out late — measured on both the monotonic and
+the wall clock, so that sleep and a starved host both show — resets the count
+rather than adding to it. One timer per interval serves every process, so the
+cost does not grow with the number of plugins.
+
+The figures live in `DEFAULT_PLUGIN_LIMITS`
+(`packages/extension-host/src/limits.ts`); a host can pass its own, or turn
+them off, through the supervisor's options.
+
+**The rule:** a plugin process is stopped only for what the host itself
+measured, never for a guess at how long work should take, and a change to the
+default limit comes with new measurements recorded here.
