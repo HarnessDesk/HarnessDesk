@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after as afterAll, test, type TestContext } from 'node:test'
@@ -267,6 +267,28 @@ test('a call under way when the plugin reloads ends cleanly, as at any stop', as
   assert.equal((ended as { ok: boolean }).ok, false, 'the call fails rather than hangs')
   assert.match(JSON.stringify(ended), /exited|unavailable/)
   assert.equal((await which()).copy, 'second')
+})
+
+test('a save read before the plugin was installed again from another folder does not undo that install', async (t) => {
+  const { host, dir, store, source, which, reload } = await rig(t, 'reload: reinstalled elsewhere')
+  const other = join(dir, 'other')
+  await mkdir(join(other, 'pages'), { recursive: true })
+  await writeFile(join(other, 'harnessdesk.plugin.json'), JSON.stringify(MANIFEST))
+  await writeFile(join(other, 'index.js'), pluginCode('other'))
+  // Enough files that the install is still copying when the save is read.
+  for (let i = 0; i < 1500; i++) await writeFile(join(other, 'pages', `${i}.txt`), String(i))
+  await writeFile(join(source, 'index.js'), pluginCode('second'))
+
+  const installing = host.installPlugin(other, (await host.inspectPlugin(other)).manifestDigest)
+  const staging = join(store, '.staging')
+  await until(async () => (await readdir(staging).catch(() => [] as string[])).some((name) => name.startsWith('reloadable.install-')), 10_000)
+  const result = await reload()
+  await installing
+  assert.equal(result.outcome, 'refused', result.message)
+  assert.match(result.message, /installed again from another folder/)
+  assert.equal((await which()).copy, 'other', 'the install the person made last is what runs')
+  const record = JSON.parse(await readFile(join(store, 'reloadable', '.harnessdesk-source.json'), 'utf8')) as { path: string; real: string }
+  assert.equal(record.real, await realpath(other))
 })
 
 test('an uninstall asked for with a reload leaves the plugin removed', async (t) => {

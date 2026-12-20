@@ -3596,14 +3596,9 @@ export class SupervisedExtensionHost {
     for (const member of this.#members.values()) {
       const from = await installedFrom(member.directory)
       if (!from) continue
-      if (from.real !== null) {
-        if (from.real === real) reached.push(member)
-        continue
-      }
-      // Installed before real paths were recorded: only a path that leads
-      // nowhere else today can be taken for the one the person named.
-      const now = await realpath(from.path).catch(() => null)
-      if (now === real) (now === from.path ? reached : unproven).push(member)
+      const match = await sourceMatch(from, real)
+      if (match === 'same') reached.push(member)
+      else if (match === 'unproven') unproven.push(member)
     }
     if (reached.length === 0 && unproven.length > 0) {
       return this.#reloadRefused(unproven[0]!, 'it was installed before HarnessDesk recorded which folder a plugin came from. Install it again from this folder once, in Customize › Plugins, and saves reload it from then on')
@@ -3632,8 +3627,13 @@ export class SupervisedExtensionHost {
     if (!member.enabled) {
       return { outcome: 'refused', plugin, message: `${name} is off, so nothing was loaded. Turn it on in Customize › Plugins to reload it.` }
     }
+    // Read again in the queue: an install from another folder that went
+    // ahead of this reload is the person's later word, and stands.
     const from = await installedFrom(member.directory)
     if (!from) return this.#reloadRefused(member, 'where it was installed from is no longer recorded')
+    if (await sourceMatch(from, real) !== 'same') {
+      return this.#reloadRefused(member, 'it was installed again from another folder while this save was read')
+    }
     if (manifestId !== member.id || !(await this.#consent.agreedTo(member.id, digest).catch(() => false))) {
       this.#emit({ type: 'plugin/review', pluginId: member.id, name, source: real, manifestDigest: digest })
       return {
@@ -3859,6 +3859,20 @@ const appInfo = (member: Member): PluginAppInfo => ({
   icon: member.app?.icon ?? null,
   ...(member.proc?.failed && member.lastExit ? { stopped: member.lastExit } : {}),
 })
+
+/**
+ * Whether a plugin's recorded source is the folder whose real path is `real`.
+ * A record with a real path is compared by it. One written before real paths
+ * were recorded is the same folder only while its path leads nowhere else;
+ * a path that leads to `real` through a link is `unproven`, and refused.
+ */
+const sourceMatch = async (from: { readonly path: string; readonly real: string | null }, real: string): Promise<'same' | 'unproven' | 'other'> => {
+  if (from.real !== null) return from.real === real ? 'same' : 'other'
+  const now = await realpath(from.path).catch(() => null)
+  if (now !== real) return 'other'
+  return now === from.path ? 'same' : 'unproven'
+}
+
 /** Text that ends as a sentence does, so another can follow it. */
 const sentence = (text: string): string => {
   const trimmed = text.trim()
