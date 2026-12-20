@@ -25,9 +25,13 @@ export const LEAD_NODE = Object.freeze({
   win32: Object.freeze({
     x64: 'b3efd5c70cba3308ed46e7e699a9b8aac075bbc6b027fcb39c84c31acc25e2b4',
   }),
+  /** The Linux archives (`node-v…-linux-<arch>.tar.gz`), by architecture. */
+  linux: Object.freeze({
+    x64: '0fd1eb7770598f52a21995edf6ed35fc690400fa437c2386af329519e9143132',
+  }),
 })
 
-/** Where the bundled binary sits under a macOS app's resources folder. */
+/** Where the bundled binary sits under a macOS or Linux app's resources folder. */
 export const LEAD_NODE_RESOURCE = 'lead-node/bin/node'
 
 /**
@@ -35,7 +39,7 @@ export const LEAD_NODE_RESOURCE = 'lead-node/bin/node'
  * the fetch keeps it in under `.lead-node/`, the binary inside that folder, and
  * the path under the app's resources that `build.<platform>.extraResources`
  * copies it to. A Windows archive is a zip whose `node.exe` sits at its top; a
- * macOS one is a tarball with `bin/node`. The macOS folder stays the bare
+ * macOS or Linux one is a tarball with `bin/node`. The macOS folder stays the bare
  * architecture, so a cache fetched before Windows existed is still the cache.
  * Null for a platform or architecture the app bundles no Node for. `pin` is
  * a parameter so a test can stand in its own archive.
@@ -48,6 +52,10 @@ export const leadNodeLayout = (platform, arch, pin = LEAD_NODE) => {
   if (platform === 'darwin') {
     const sha256 = pin.sha256?.[arch]
     return sha256 ? { sha256, folder: arch, binary: 'bin/node', resource: LEAD_NODE_RESOURCE, archive: `node-v${pin.version}-darwin-${arch}`, extension: 'tar.gz' } : null
+  }
+  if (platform === 'linux') {
+    const sha256 = pin.linux?.[arch]
+    return sha256 ? { sha256, folder: `linux-${arch}`, binary: 'bin/node', resource: LEAD_NODE_RESOURCE, archive: `node-v${pin.version}-linux-${arch}`, extension: 'tar.gz' } : null
   }
   return null
 }
