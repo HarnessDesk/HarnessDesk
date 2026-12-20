@@ -373,6 +373,76 @@ test('an item is pushed once: not again while it waits, nor when it comes back s
   assert.equal(account.sent.length, 1)
 })
 
+const asks = (id: string, command: string, session = 's1'): AgentEvent => ({
+  type: 'approval/requested',
+  approval: { type: 'command', id, sessionId: session, requestedAt: 1, command, cwd: '/tmp/project', actions: [], options: [] },
+} as unknown as AgentEvent)
+const settles = (id: string, outcome: 'decided' | 'timedOut' | 'expired', session = 's1'): AgentEvent => ({
+  type: 'approval/resolved', sessionId: session, approvalId: id,
+  resolution: outcome === 'decided' ? { outcome, decision: { type: 'accept' } } : { outcome },
+} as unknown as AgentEvent)
+
+test('a new request after the person answered the last one is pushed, while a wait that flaps unanswered is not', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf())
+  const chat = waiting('chat:codex:s1', 'chat', 'Fix the health check', { target: 'codex:s1' })
+  sender.noteEvent('codex', asks('a1', 'node --test'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 1)
+  // Answered on the desk; the chat leaves Needs you, and a minute later asks for something else.
+  sender.noteEvent('codex', settles('a1', 'decided'))
+  await round(inboxOf())
+  sender.noteEvent('codex', asks('a2', 'npm run lint'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  const second = await open(linked, account.sent[1]!.push) as { body: string; card?: string }
+  assert.equal(second.body, 'Asks to run npm run lint')
+  assert.equal(second.card, phoneApprovalId('a2'))
+  // A request that timed out is no answer: the chat coming back soon after is the same wait, and stays quiet.
+  sender.noteEvent('codex', settles('a2', 'timedOut'))
+  await round(inboxOf())
+  sender.noteEvent('codex', asks('a3', 'npm run lint'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  // Nor does a chat that drops out of the list and returns with nothing answered.
+  await round(inboxOf())
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+})
+
+test('an answer followed at once by a new request is pushed before a read sees the chat stop waiting, and only the last answer counts', async () => {
+  const linked = device('Linked phone')
+  const { account, round, sender } = rig([linked], [linked])
+  await round(inboxOf())
+  const chat = waiting('chat:codex:s1', 'chat', 'Fix the health check', { target: 'codex:s1' })
+  sender.noteEvent('codex', asks('a1', 'node --test'))
+  await round(inboxOf(chat))
+  // The answer and the next request land between two reads, which both list the chat.
+  sender.noteEvent('codex', settles('a1', 'decided'))
+  sender.noteEvent('codex', asks('a2', 'npm run lint'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  // An answer the Inbox has not caught up with yet, and no new request: nothing to push.
+  sender.noteEvent('codex', settles('a2', 'decided'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 2)
+  await round(inboxOf())
+  // Two requests at once; answering one leaves the chat waiting on the other, which is not news.
+  sender.noteEvent('codex', asks('b1', 'git status'))
+  sender.noteEvent('codex', asks('b2', 'git diff'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 3)
+  sender.noteEvent('codex', settles('b1', 'decided'))
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 3)
+  // Another session's answer does nothing for this one.
+  sender.noteEvent('codex', settles('x1', 'decided', 's9'))
+  await round(inboxOf())
+  await round(inboxOf(chat))
+  assert.equal(account.sent.length, 3)
+})
+
 test('a chat that waits on an approval says what it asks for, trimmed to one line', async () => {
   const linked = device('Linked phone')
   const { account, round, sender } = rig([linked], [linked])
