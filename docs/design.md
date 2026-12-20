@@ -774,6 +774,15 @@ label line rather than its sentence, and a fact the adapter states about a whole
 list (what Manual still runs without asking, or that Workspace write asks before
 each edit on a Windows desk whose sandbox is not ready) is one note under it.
 
+**A row that is only waiting says nothing.** A boolean `disabled` shows the
+row's `title` as its reason, which is right for a refusal and wrong for a row
+greyed because another of the menu's actions is running: the Git pane's More
+menu printed all five of its hovers the moment a fetch began, and every agent
+under *Installed on this Mac* printed its Add sentence while another was being
+added. Such a row is `busy`: out of reach, no line, its title still on hover.
+The row that is running already says what is happening ("Adding…",
+"Refreshing models…"), and a refusal the row has of its own still shows.
+
 ### An earned line has to arrive whole
 
 A line that passes the test still fails if it cannot be read. Two of them were

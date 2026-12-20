@@ -9634,6 +9634,13 @@ computer stays in view: Codex states that Workspace write asks before each
 edit where its Windows sandbox is not ready as one option note under the
 list, rather than as that row's second line.
 
+The same audit found menus whose rows grew a line only while something
+ran: a boolean `disabled` shows `title` as the reason, so rows greyed for a
+moment printed every hover at once. Changing what `disabled` does would have
+silenced the many refusals that are written as titles, so a row that is only
+waiting is a separate state, `busy`, which disables it and shows nothing.
+
 Rule: a composer menu row has no second line unless it is a refusal; a
 choice's meaning is its `title`, and a level that widens the agent the most
-is marked with a chip, not a sentence.
+is marked with a chip, not a sentence. A row greyed only while another of
+its menu's actions runs is `busy`, never a refusal.

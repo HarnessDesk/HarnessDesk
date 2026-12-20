@@ -296,7 +296,14 @@ export interface MenuItemProps {
   /** Exposes a row-owned disclosure without surrendering menu keyboard behavior. */
   readonly expanded?: boolean
   readonly danger?: boolean
+  /** Refused: a string is the reason, shown under the label; `true` shows `title` as the reason. */
   readonly disabled?: string | boolean
+  /**
+   * Out of reach only while another of this menu's actions runs. There is
+   * nothing to explain — the running row says what is happening — so unlike
+   * `disabled` it shows no reason, and `title` stays a hover.
+   */
+  readonly busy?: boolean
   readonly keepOpen?: boolean
   readonly onSelect: () => void
   /** Pointer or keyboard intent, before the row is chosen. */
@@ -323,6 +330,7 @@ export const MenuItem = ({
   expanded,
   danger,
   disabled,
+  busy,
   keepOpen,
   onSelect,
   onHighlight,
@@ -330,11 +338,12 @@ export const MenuItem = ({
   const scope = useScope()
   const reason = typeof disabled === 'string' ? disabled : disabled ? title : undefined
   const reasonId = useId()
+  const off = Boolean(disabled) || Boolean(busy)
   return (
     <DropdownMenuItem
       data-team-page={teamPage}
       ref={ref}
-      render={<button type="button" disabled={Boolean(disabled)} />}
+      render={<button type="button" disabled={off} />}
       nativeButton
       role={selected === undefined ? 'menuitem' : 'menuitemradio'}
       {...(selected === undefined ? {} : { 'aria-checked': selected })}
@@ -344,7 +353,9 @@ export const MenuItem = ({
       {...(reason ? { 'aria-describedby': reasonId } : {})}
       label={name ? <span data-menu-name="" data-truncate-from={truncateNameFrom}><bdi>{label}</bdi></span> : label}
       icon={icon}
-      hint={reason ?? hint}
+      // `false`, not nothing, for a busy row: the row underneath reads a
+      // disabled row's title as its reason when no line is given.
+      hint={reason ?? hint ?? (busy ? false : undefined)}
       hintId={reason ? reasonId : hintId}
       badge={typeof badge === 'string' ? <Chip size="sm" tone="neutral">{badge}</Chip> : badge}
       meter={meter}
@@ -353,7 +364,7 @@ export const MenuItem = ({
         {selected !== undefined && (!shortcut || selected) && <span data-menu-check="" aria-hidden="true">{selected && <CheckIcon size={16} />}</span>}
         {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
       </> : undefined)}
-      disabled={Boolean(disabled)}
+      disabled={off}
       title={name && (reason ?? title) ? `${name} · ${reason ?? title}` : name ?? reason ?? title}
       closeOnClick={!keepOpen}
       onFocus={onHighlight}

@@ -1268,7 +1268,7 @@ const RuntimeBuildNote = () => {
         icon={<RetryIcon size={14} />}
         label={refreshing ? 'Refreshing models…' : 'Refresh models'}
         title={['Ask the runtime again what it offers; picks up models added since.', build].filter(Boolean).join('\n')}
-        disabled={refreshing}
+        busy={refreshing}
         onSelect={() => void store.refreshCatalog()}
       />
       {update && <MenuItem
@@ -1466,7 +1466,7 @@ const InstalledOfferRows = () => {
           label={offer.name}
           value={<Text role="meta">{installed.busy === offer.key ? 'Adding…' : 'Add'}</Text>}
           title={`Adds ${offer.name} to your agents here, using its own sign-in, and starts this conversation with it. Nothing is installed.`}
-          disabled={installed.busy !== null && installed.busy !== offer.key}
+          busy={installed.busy !== null && installed.busy !== offer.key}
           keepOpen
           onSelect={() => {
             if (installed.busy !== null) return
@@ -1532,7 +1532,7 @@ const ConversationAgentRows = ({
           icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
           label={offer.name}
           title={`Adds ${offer.name} to your agents here, using its own sign-in, then ${verb}. Nothing is installed.`}
-          disabled={installed.busy !== null}
+          busy={installed.busy !== null}
           onSelect={() => addThen(offer.key, then)}
         />
       ))}
@@ -1723,8 +1723,7 @@ export const AgentControl = () => {
                     switchTo={others.length > 0 && canSwitchConversation(snapshot, session) ? <Submenu
                       label="Switch this chat to"
                       icon={<SwapIcon size={16} />}
-                      hint="Your next message shares recent conversation context with the agent you choose."
-                      title="This conversation goes on with the agent you choose, in the same sidebar entry."
+                      title="This conversation goes on with the agent you choose, in the same sidebar entry. Your next message shares recent conversation context with it."
                       wide
                       icons="all"
                     >
