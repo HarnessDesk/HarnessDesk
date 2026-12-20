@@ -51,8 +51,10 @@ export const PluginStepSettings = () => {
     return () => { live = false }
   }, [active, project, store])
   const shown = answer && answer.project === project ? answer.view : null
+  // Only rows the answer actually carries are drawn; an answer without them is a table with nothing in it.
+  const rows: readonly ConsentPolicyRow[] = shown && Array.isArray(shown.rows) ? shown.rows : []
   // No installed plugin declares a step: there is nothing to set, so the page says nothing about it.
-  if (!project || !error && (!shown || shown.rows.length === 0)) return null
+  if (!project || !error && rows.length === 0) return null
   const change = async (row: ConsentPolicyRow, run: () => Promise<ConsentPolicyView>) => {
     setPending(rowKey(row)); setError(null)
     try { setAnswer({ project, view: await run() }) } catch (failure) { setError(failureText(failure)) } finally { setPending(null) }
@@ -67,8 +69,8 @@ export const PluginStepSettings = () => {
         {projects.map(one => <option key={one.path} value={one.path} title={one.path}>{one.name}</option>)}
       </NativeSelect>} />
     </Rows>}
-    {shown && shown.rows.length > 0 && <Rows aria-label="Plugin steps">
-      {shown.rows.map(row => {
+    {rows.length > 0 && <Rows aria-label="Plugin steps">
+      {rows.map(row => {
         const key = rowKey(row), label = actionLabel(row.action.sentence)
         return <Row key={key} kind="record" title={label} data-lead-settings-focus={`steps:${row.plugin}.${row.action.id}`} tabIndex={-1}
           titleChip={<>
@@ -90,7 +92,7 @@ export const PluginStepSettings = () => {
           </InlineParts>} />
       })}
     </Rows>}
-    {shown && shown.rows.length > 0 && <Text role="muted">{`Act is offered only where the plugin allows it, and never for a public step that cannot be undone. Every answer is recorded; ${called} can propose a mode, and only you change one.`}</Text>}
+    {rows.length > 0 && <Text role="muted">{`Act is offered only where the plugin allows it, and never for a public step that cannot be undone. Every answer is recorded; ${called} can propose a mode, and only you change one.`}</Text>}
     {error && <Text role="muted">{error}</Text>}
   </Section>
 }
