@@ -142,6 +142,25 @@ const phonePageLimit: Validator<number> = (value, path = '') => {
   return limit
 }
 
+const phoneSearchVersion: Validator<1> = (value, path = '') => {
+  if (value !== 1) throw new ValidationError(path, 'expected 1')
+  return 1
+}
+
+/** What a phone looks for in its conversations' words: 2 to 120 characters once trimmed, trimmed as it arrives. */
+const phoneSearchQuery: Validator<string> = (value, path = '') => {
+  const query = isString(value, path).trim()
+  if ([...query].length < 2 || [...query].length > 120) throw new ValidationError(path, 'expected 2 to 120 characters')
+  return query
+}
+
+const phoneSearchLimit: Validator<number> = (value, path = '') => {
+  const limit = isNumber(value, path)
+  if (!Number.isInteger(limit) || limit < 1) throw new ValidationError(path, 'expected a positive integer')
+  // The desk caps what a phone may ask for; asking for more is not an error.
+  return Math.min(limit, 50)
+}
+
 /** Phone controls accept only choices that the surface actually exposes. */
 const phoneShape = <T extends Record<string, unknown>>(fields: { [K in keyof T]: Validator<T[K]> }): Validator<T> => (value, path = '') => {
   const source = isObject(value, path)
@@ -1365,6 +1384,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
+  'phone/sessions/search': shape({ v: phoneSearchVersion, query: phoneSearchQuery, limit: optional(phoneSearchLimit), archived: optional(isBoolean) }),
   'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
   'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),

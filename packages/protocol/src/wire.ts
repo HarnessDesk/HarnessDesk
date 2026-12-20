@@ -1108,6 +1108,12 @@ export interface HostMethods {
   /** What a paired phone reads of spend and seats for a range. */
   'phone/dashboard/read': { params: { readonly range?: PhoneRange }; result: PhoneDashboard }
   /**
+   * The words a paired phone looks for inside the conversations it lists: the host's own transcript search, one line
+   * for each conversation, redacted like a thread. Never a runtime's own history search, which reaches conversations
+   * the phone does not list.
+   */
+  'phone/sessions/search': { params: import('./phone.js').PhoneSessionSearchParams; result: import('./phone.js').PhoneSessionSearchResult }
+  /**
    * Everything a paired phone's Sessions, Teams and Dashboard tabs draw, in the shapes the phone decodes. Pushed whole
    * on the `workspace` topic when it changes. Not the window's `workspace/*` file methods: those are folders and files.
    */
