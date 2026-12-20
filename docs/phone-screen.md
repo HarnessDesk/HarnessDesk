@@ -43,8 +43,11 @@ the app has no window left.
 
 Switching to another app on the phone — a password manager, Messages for a code
 — pauses the picture; it does not stop. The phone's keyboard offers AutoFill
-(user name, password, one-time code) and a Paste key. Coming back within a
-minute picks up where it was; after a minute away the desk ends the session.
+(user name, password, one-time code) and a Paste key. Coming back within five
+minutes picks up where it was; after five minutes away the desk ends the
+session. All that time the phone still holds the computer: the desk's indicator
+stays up, an agent that asks for the computer is told it is busy, and Esc at the
+desk, or **Stop** in Settings › Mobile, ends the session at once.
 
 While a phone holds the session the desk's pointer is the phone's: a tap moves
 the real pointer to the point and clicks there, as a mouse would, so every app
@@ -66,11 +69,51 @@ into a trackpad for small targets.
 | Keyboard button | The phone's own keyboard types into the focused field, input methods, dictation and AutoFill included |
 | A tap on a text field | The phone's keyboard comes up by itself, once, when the desk reports that a text field took the keyboard after the person's own input, with the password keyboard for a field that hides its text; it goes down when no field has the keyboard any more. A field that only moved (the page scrolled) or handed the keyboard to another field does not raise it again, a field that already had the keyboard when the window opened does not raise it, and a keyboard the person put down stays down until they tap the field again. The picture is not shrunk: it moves up just far enough to keep the field (in a document, the line that was touched) above the keyboard, and back when the keyboard goes |
 | Paste key | Types the phone's clipboard into the focused field |
-| Keys row | Esc, Tab, ⌘ ⌥ ⌃ ⇧ (latched for the next key), arrows, Return, Delete |
+| Keys row | Esc, Tab, ⌘ ⌥ ⌃ ⇧ (latched for the next key), arrows, Return, Delete, then the phone's shortcuts, one tap each (below) |
 | **Trackpad** | Touches move the pointer instead of acting where they land (table below); it stays on for the next window |
 | **Aa** | Text size: the window is refitted at 75 %, 100 %, 125 %, 150 % or 200 % |
 | Turning the phone | The window is refitted to the new shape |
 | Back | The same as Stop: the session ends and the window goes back |
+
+The keys row ends with shortcuts, each a whole combination in one tap: to
+start, ⌘L, ⌘R, ⌘Z, ⌘A, ⌘C and ⌘V — the address bar, reload, undo, select all,
+and copy and paste on the computer, for signing in and quick fixes. A shortcut
+goes as one `key` input with its modifiers and any latched on the row, which is
+what a latched ⌘ and a typed letter already send in two, so the desk needs
+nothing new for it. **Shortcuts**, in the row's settings menu, reorders and
+removes them, adds up to ten from a fixed list that stays inside the app (redo,
+cut, find and find next, save, new and reopened tab, close, new window, open,
+zoom in, out and back to actual size, back, forward and the app's Settings), and
+**Restore defaults** puts the six back. The phone keeps the list, the same for
+every computer. What would leave the one app on the phone is never offered: ⌘Tab
+and ⌘\` (switch away), ⌘H, ⌥⌘H and ⌘M (hide the window), ⌘Q (quit), ⌃⌘F (full
+screen over the fit), and the computer's own ⌘Space, ⌃⌘Q, ⇧⌘3, ⇧⌘4, ⇧⌘5 and
+⌥⌘Esc, which, sent to the app alone as every key is, would not do what they
+say. The phone checks the combination it is about to send, not only the list:
+a latch that makes one of these with a shortcut or a typed letter (⌃ with ⌘F,
+⌘ with Q) sends nothing, and the line over the picture says why ("⌘Q would quit
+the app, so it isn't sent."). ⌘W is offered but not a default: in the app's
+last window it ends the session in one tap.
+
+The bar's second line carries a quiet chip after the window's name while the
+picture runs: how the phone reaches the computer, the frames a second it shows
+and the round trip, **Local network · 24 fps · 18 ms**, or **Via relay · …**
+through the account. The phone measures all of it. The path is its own link's
+route, the one the stream's frame rate follows; the frames are those it drew
+in the last second, so a still window shows 0, since nothing is sent then; the
+round trip is the time from each `screen/stats` it sends anyway, at least four
+a second, to the desk's answer: the median of the last three, or longer while
+an answer is overdue, so a link that stops answering climbs instead of keeping
+its last good number. A call that fails is no answer: it goes on counting as
+overdue until a later one is answered, so a link that fails fast climbs too. No call is added for it. It is read once a second, in the
+faintest ink, and takes the warning tone from 300 ms, where a tap's effect comes
+back a third of a second late (the local network answers in tens of
+milliseconds, the relay in one or two hundred), until it is back under 200 ms.
+The frame rate never warns on its own, since a still window rightly shows none.
+A narrow bar shortens it (**Local · 24 fps · 18 ms**, then **Local · 18 ms**)
+before it cuts the window's name; it never takes a line of its own, so the
+picture keeps its height. A second line that tells the person what to do
+(Trackpad, zoom, Retry fit) keeps the line to itself.
 
 In **Trackpad** mode a ring on the picture marks where the phone has put the
 pointer, ahead of the pointer the picture carries:
@@ -455,8 +498,11 @@ screen/stop ──────────────────────�
    runs out and the desk sends nothing. A phone that comes back sends
    `screen/keyframe` for its stream (and `screen/viewport` if its pane changed)
    and carries on; media and `screen` events go to whichever connection the
-   phone has now.
-9. **Stop.** On stop, 60 seconds without `screen/stats` from the phone, Esc at
+   phone has now. The session keeps the computer-use lease while the phone is
+   away, so for up to five minutes agents' computer calls are busy, the
+   indicator stays up on every display with Esc registered, and Esc there ends
+   it at once.
+9. **Stop.** On stop, five minutes without `screen/stats` from the phone, Esc at
    the desk, revocation, the switch turned off, or the app having no window
    left: capture ends, the lease is released, and every window fitted during the
    session goes back.
@@ -519,7 +565,8 @@ keeps painting while covered. The wire contract below does not change.
 - **One owner.** The phone session holds the computer-use lease as
   `phone:<device>` with the phone's name. While an agent holds it, a start is
   refused with `busy` unless the phone asks to take over, which stops the agent's
-  control as Esc would. While a phone holds it, agents' computer calls are busy.
+  control as Esc would. While a phone holds it, agents' computer calls are busy,
+  also while the phone is in the background, for up to five minutes.
   One phone session per desk; a second phone is refused with `phoneBusy`, which
   `takeOver` never ends: one phone cannot take the computer from another.
 - **Esc at the desk wins** and ends the phone session.
@@ -585,7 +632,8 @@ type ScreenStarted = { stream: number; window: ScreenWindow;
   size: { width: number; height: number }     // the window in desk points, after the fit
   pixels: { width: number; height: number }   // the video
   fitted: boolean                             // false: full screen, or the app refused the size
-  fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused' }  // beside fitted: false
+  fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused'   // beside fitted: false
+  awayMs?: number }  // how long a quiet phone keeps the session; absent from an older desk (one minute)
 type ScreenRegion = { x: number; y: number; width: number; height: number }  // 0–1 of the window, from its top-left
 type ScreenViewportResult = { size; pixels;
   fitted?: boolean; fitReason?: 'minimumSize' | 'fixedSize' | 'fullScreen' | 'refused'
@@ -691,8 +739,12 @@ The window's Stop (`screen/stop` without `device`) ends the session as
 
 A session belongs to the device, not the connection: losing the connection does
 not end it, and the session, its stream id and its events carry over to the
-phone's next connection. `phoneAway` ends it after 60 seconds without
-`screen/stats`. The phone does not call `screen/stop` when it goes to the
+phone's next connection. `phoneAway` ends it after five minutes without
+`screen/stats` (`SCREEN_FLOW.awayMs`), and the start answers that time as
+`awayMs`, so the phone words the end from the desk it is on: "Ended after five
+minutes away from the app." A desk older than the field sends none and ends
+after one minute, and the phone says only "Ended while you were away from the
+app." The phone does not call `screen/stop` when it goes to the
 background; only Stop and leaving the viewer do. Coming back, it sends
 `screen/keyframe` (and `screen/viewport` if its pane changed).
 
@@ -728,7 +780,9 @@ The host starts the helper with two credits and returns one when a frame was
 handed to the transport **and** the transport holds less than 512 KiB **and**
 fewer than 8 frames are unacknowledged by the phone's `screen/stats` (which the
 phone sends at least every 250 ms while streaming; its `seq` acknowledges that
-frame and every one before it, and 0 acknowledges none). Unacknowledged frames
+frame and every one before it, and 0 acknowledges none). The host answers each
+at once, so the phone also times them for the round trip on its connection
+chip. Unacknowledged frames
 holding the credit for 2 s halve the bitrate (floor 300 kbit/s); 2 s without a
 stall raise it by a quarter (ceiling 8 Mbit/s on the local network, 3 Mbit/s
 through the relay). A decode error on the phone asks `screen/keyframe`, which
