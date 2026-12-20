@@ -9652,3 +9652,36 @@ settling also changes a stable line, that line is breaking like any other.
   author needs to know why and what to write instead.
 
 Rule: whoever makes a major step writes its guide in the same change.
+
+## A phone card is data the desk builds again, and its buttons are names — 2026-12-20
+
+A plugin can show a panel on the phone, so the question was what the phone
+gets: the plugin's panel as it arrived, or something the desk makes from it.
+The desk makes it. On every read it takes the plugin's panel, checks it again
+against the blocks the phone knows, and writes a card from those fields alone,
+with its words scrubbed as the phone's other text is. A plugin that sends an
+extra field, an odd value or a card too large for a phone loses the card, not
+the phone; the plugin was told why when it showed the panel.
+
+A button reaches the phone as its label and a short name derived from its
+command and argument, never as the command. A press names the button, and the
+desk looks for it on the card as it is at that moment and runs the command it
+finds there, for that plugin only. A card that changed under the person's thumb
+answers that the button is gone rather than running what used to be there, and
+the phone cannot name a command the card does not show.
+
+Reading a card and pressing a button are different tiers, so a phone can be
+allowed to look without being allowed to act. A button whose command performs
+one of the plugin's declared steps asks first, on the phone that pressed it,
+and the answer needs the Answer tier, as every answer from a phone does. The
+desk has no question to show without a conversation, and mirroring the phone's
+question onto the desk would leave two places to say yes to one press. The
+answer is written to the consent record with the desk's own answers, a yes
+that cannot be written runs nothing, a question waits five minutes and is
+then a no, and no card offers a lasting yes.
+
+The phone says which block set it draws, and the desk never sends a block
+from a newer one; it counts what it left out, so an older phone can say that
+part of the card needs a newer app instead of guessing. Media comes from the
+plugin's own kept artifacts, in pieces small enough for one frame, and only
+while the card shows them.

@@ -1,0 +1,412 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { PhoneSim } from '@harnessdesk/phone-link/sim'
+import { PHONE_CARD_ASK_MS, PHONE_CARD_MEDIA_PIECE_BYTES, type ConsentRecordEntry, type PhoneTier, type PluginInstance, type WireNotification } from '@harnessdesk/protocol'
+import { Logger } from '../src/log.js'
+import { dispatch, type HostContext } from '../src/methods/index.js'
+import { PhoneCards, phoneButtonName } from '../src/phone-cards.js'
+import { PHONE_POLICY, startPhoneLink } from '../src/phone-link.js'
+
+// ------------------------------------------------------------ fixtures
+
+type Contribution = Record<string, unknown>
+
+const permissions = (phone: boolean) => ({
+  workspace: { read: false, write: false }, shell: false, network: { hosts: [] }, agents: { invoke: false },
+  ui: { contribute: true, phone },
+})
+
+const plugin = (id: string, contributions: (owner: string) => readonly Contribution[], options: {
+  readonly phone?: boolean
+  readonly enabled?: boolean
+  readonly name?: string
+  readonly actions?: PluginInstance['actions']
+} = {}): PluginInstance => {
+  const owner = `${id}#1`
+  return {
+    instanceId: owner,
+    identity: { id, name: options.name ?? id, source: { type: 'local', path: 'plugins/' + id } },
+    state: { type: 'active' },
+    revision: 1,
+    permissions: permissions(options.phone ?? true),
+    injects: [], provides: [],
+    contributions: contributions(owner),
+    enabled: options.enabled ?? true,
+    ...(options.actions ? { actions: options.actions } : {}),
+  } as unknown as PluginInstance
+}
+
+let ids = 0
+const panel = (owner: string, label: string, data: unknown, extra: Contribution = {}): Contribution => ({
+  kind: 'ui', id: `ui-${ids++}`, owner, revision: 1, scope: {}, slot: 'sidebar.panel', label, order: 0, component: 'hd.panel',
+  data, surfaces: ['desk', 'phone'], ...extra,
+})
+const command = (owner: string, name: string, action?: string): Contribution => ({
+  kind: 'command', id: `cmd-${ids++}`, owner, revision: 1, scope: {}, name, description: name, ...(action ? { action } : {}),
+})
+
+const STOP = { id: 'stop-trading', sentence: 'Close every open position', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false } as const
+
+const arena = (overrides: { readonly data?: unknown; readonly extra?: Contribution } = {}) => plugin('acme-arena', owner => [
+  panel(owner, 'Arena today', overrides.data ?? {
+    title: 'Arena · day 3 of 5',
+    blocks: [
+      { type: 'keyValue', entries: [{ label: 'Profit', value: '+4.2%' }] },
+      { type: 'chart', kind: 'line', label: 'Profit', points: [{ value: 1 }, { value: 3 }] },
+      { type: 'table', columns: [{ key: 'who', label: 'Entrant' }, { key: 'p', label: 'Profit' }, { key: 't', label: 'Trades' }, { key: 'x', label: 'Extra' }],
+        rows: [{ who: 'Jane Doe', p: '+6.1%', t: '41', x: 'hidden' }] },
+      { type: 'image', artifact: 'artifact:abc123', alt: 'Equity curve' },
+      { type: 'actions', actions: [{ label: 'Refresh', command: 'refresh' }, { label: 'Stop all trading', command: 'stop-all' }] },
+    ],
+  }, overrides.extra),
+  command(owner, 'refresh'),
+  command(owner, 'stop-all', 'stop-trading'),
+], { name: 'Arena', actions: [STOP] })
+
+interface Fake {
+  plugins: PluginInstance[]
+  ran: { name: string; argument: string; owner: string }[]
+  records: ConsentRecordEntry[]
+  now: number
+  recordFails: boolean
+  artifacts: Map<string, { mimeType: string; bytes: Uint8Array; plugin: string }>
+  cards: PhoneCards
+}
+
+const fake = (plugins: PluginInstance[] = [arena()]): Fake => {
+  const f = { plugins, ran: [], records: [], now: 1_000_000, recordFails: false, artifacts: new Map() } as unknown as Fake
+  f.artifacts.set('artifact:abc123', { mimeType: 'image/png', bytes: new Uint8Array(PHONE_CARD_MEDIA_PIECE_BYTES + 10).fill(7), plugin: 'acme-arena#1' })
+  f.cards = new PhoneCards({
+    plugins: () => f.plugins,
+    runCommand: async (name, argument, owner) => {
+      const has = f.plugins.some(one => String(one.instanceId) === owner && one.contributions.some(c => c.kind === 'command' && c.name === name))
+      if (has) f.ran.push({ name, argument, owner })
+      return has
+    },
+    readArtifact: async ({ owner, reference, offset, length }) => {
+      const found = f.artifacts.get(reference)
+      if (!found || found.plugin !== owner) throw new Error(`No artifact ${reference}.`)
+      const piece = found.bytes.subarray(offset, offset + length)
+      return {
+        facts: { id: reference.slice(9), reference, kind: 'image', name: 'curve.png', mimeType: found.mimeType, size: found.bytes.length, sha256: 'ab'.repeat(32),
+          plugin: owner.split('#')[0]!, project: '/home/dev/acme', createdAt: 0 } as never,
+        offset, data: Buffer.from(piece).toString('base64'),
+      }
+    },
+    record: async entry => { if (f.recordFails) throw new Error('disk full'); f.records.push(entry) },
+    now: () => f.now,
+  })
+  return f
+}
+
+const codeOf = async (work: Promise<unknown>): Promise<string | null> => {
+  try { await work; return null } catch (error) { return (error as { wireCode?: string }).wireCode ?? 'none' }
+}
+
+// ------------------------------------------------------------ the service
+
+test('a phone panel of a plugin with the grant is listed, and read as the phone draws it', async () => {
+  const f = fake()
+  const list = await f.cards.list({})
+  assert.equal(list.v, 1)
+  assert.equal(list.blockSet, 1)
+  assert.deepEqual(list.plugins.map(one => [one.plugin, one.name, one.cards.map(card => card.card)]), [['acme-arena', 'Arena', ['arena-today']]])
+  const card = await f.cards.read({ plugin: 'acme-arena', card: 'arena-today' })
+  assert.equal(card.title, 'Arena · day 3 of 5')
+  assert.equal(card.omitted, 0)
+  assert.deepEqual(card.blocks.map(block => block.type), ['keyValue', 'chart', 'table', 'media', 'actions'])
+  const table = card.blocks[2] as Extract<typeof card.blocks[number], { type: 'table' }>
+  assert.deepEqual(table.columns.map(column => column.label), ['Entrant', 'Profit', 'Trades'])
+  assert.equal(table.moreColumns, 1)
+  assert.equal(JSON.stringify(table.rows).includes('hidden'), false, 'a column past the third is not sent')
+  const actions = card.blocks[4] as Extract<typeof card.blocks[number], { type: 'actions' }>
+  assert.deepEqual(actions.actions, [
+    { label: 'Refresh', button: phoneButtonName('refresh', ''), asks: false },
+    { label: 'Stop all trading', button: phoneButtonName('stop-all', ''), asks: true },
+  ])
+  assert.equal(JSON.stringify(card).includes('stop-all'), false, 'a button carries no command')
+  assert.equal(card.revision, list.plugins[0]!.cards[0]!.revision)
+})
+
+test('only a running, turned-on plugin that holds ui.phone shows cards, from panels that list the desk and the phone', async () => {
+  const f = fake([
+    arena(),
+    plugin('no-grant', owner => [panel(owner, 'Quiet', { blocks: [] })], { phone: false }),
+    plugin('turned-off', owner => [panel(owner, 'Off', { blocks: [] })], { enabled: false }),
+    plugin('desk-only', owner => [panel(owner, 'Desk', { blocks: [] }, { surfaces: undefined })]),
+    plugin('phone-only', owner => [panel(owner, 'Phone', { blocks: [] }, { surfaces: ['phone'] })]),
+    plugin('not-a-panel', owner => [panel(owner, 'Odd', { blocks: [] }, { component: 'acme.widget' })]),
+    plugin('twice', owner => [panel(owner, 'Same', { blocks: [{ type: 'markdown', text: 'first' }] }), panel(owner, 'Same', { blocks: [{ type: 'markdown', text: 'second' }] })]),
+  ])
+  const list = await f.cards.list({})
+  assert.deepEqual(list.plugins.map(one => [one.plugin, one.cards.length]), [['acme-arena', 1], ['twice', 1]])
+  const twice = await f.cards.read({ plugin: 'twice', card: 'same' })
+  assert.deepEqual(twice.blocks, [{ type: 'markdown', text: 'first' }], 'a second panel with a card name already used is left out')
+  for (const one of ['no-grant', 'turned-off', 'desk-only', 'phone-only', 'not-a-panel']) {
+    assert.equal(await codeOf(f.cards.read({ plugin: one, card: one })), 'cardGone', one)
+  }
+})
+
+test('a card is read again on the desk: a desk-only block, an unknown block, odd data or a foreign button leaves it out', async () => {
+  const getter = { blocks: [] as unknown[] }
+  Object.defineProperty(getter, 'title', { enumerable: true, get() { throw new Error('boom') } })
+  const cycle: Record<string, unknown> = { blocks: [] }
+  ;(cycle['blocks'] as unknown[]).push(cycle)
+  const hostile: readonly [string, unknown][] = [
+    ['desk-only', { blocks: [{ type: 'code', code: 'x' }] }],
+    ['unknown', { blocks: [{ type: 'iframe', src: 'https://acme.dev' }] }],
+    ['getter', getter],
+    ['cycle', cycle],
+    ['nan', { blocks: [{ type: 'progress', label: 'x', fraction: Number.NaN }] }],
+    ['string', 'not a panel'],
+    ['huge', { blocks: [{ type: 'markdown', text: 'x'.repeat(70 * 1024) }] }],
+    ['foreign', { blocks: [{ type: 'actions', actions: [{ label: 'Theirs', command: 'stop-all' }] }] }],
+  ]
+  const f = fake(hostile.map(([name, data]) => plugin(name, owner => [panel(owner, name, data)])))
+  const list = await f.cards.list({})
+  assert.deepEqual(list.plugins, [], 'no card from any of them')
+  for (const [name] of hostile) assert.equal(await codeOf(f.cards.read({ plugin: name, card: name })), 'cardGone', name)
+})
+
+test('a field the phone does not know is never sent, and words are scrubbed as the phone\'s other text is', async () => {
+  const f = fake([plugin('acme-notes', owner => [
+    panel(owner, 'Notes', {
+      title: 'Saved to /home/dev/acme/notes.txt',
+      script: 'alert(1)',
+      blocks: [
+        { type: 'markdown', text: 'Mail dev@example.com about it', onClick: 'run()' },
+        { type: 'list', items: [{ label: 'Open the books', done: true }, { label: 'Settle trades', done: false }, { label: 'A note' }] },
+        { type: 'keyValue', entries: [{ label: 'Token', value: 'api_key=sk-12345678901234567890', style: 'red' }] }, // hd-secrets-ok: a lookalike the scrub must redact
+      ],
+    }),
+  ])])
+  const card = await f.cards.read({ plugin: 'acme-notes', card: 'notes' })
+  const sent = JSON.stringify(card)
+  for (const leak of ['script', 'alert', 'onClick', 'style', '/home/dev', 'dev@example.com', 'sk-1234']) assert.equal(sent.includes(leak), false, leak)
+  assert.deepEqual(card.blocks[1], { type: 'list', items: [{ label: 'Open the books', done: true }, { label: 'Settle trades', done: false }, { label: 'A note' }] }, 'an open task stays one')
+})
+
+test('a phone that draws a newer set is sent the desk\'s own; one that says nothing draws the first', async () => {
+  const f = fake()
+  assert.equal((await f.cards.list({ blockSet: 7 })).blockSet, 1)
+  assert.equal((await f.cards.read({ plugin: 'acme-arena', card: 'arena-today', blockSet: 7 })).blockSet, 1)
+  assert.equal((await f.cards.read({ plugin: 'acme-arena', card: 'arena-today' })).blockSet, 1)
+})
+
+test('a press runs the plugin\'s own command, never another plugin\'s of the same name', async () => {
+  const other = plugin('other', owner => [command(owner, 'refresh')])
+  const f = fake([other, arena()])
+  assert.deepEqual(await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('refresh', '') }), { status: 'ran' })
+  assert.deepEqual(f.ran, [{ name: 'refresh', argument: '', owner: 'acme-arena#1' }])
+  assert.equal(await codeOf(f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('refresh', 'x') })), 'buttonGone')
+  assert.equal(await codeOf(f.cards.press({ plugin: 'other', card: 'arena-today', button: phoneButtonName('refresh', '') })), 'cardGone')
+})
+
+test('a button whose command is a declared step asks first; a yes runs it, a no does not, and each answer is recorded', async () => {
+  const f = fake()
+  const button = phoneButtonName('stop-all', '')
+  const pressed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  assert.equal(pressed.status, 'ask')
+  if (pressed.status !== 'ask') return
+  assert.equal(pressed.ask.sentence, 'Close every open position')
+  assert.equal(pressed.ask.undoable, false)
+  assert.equal(pressed.ask.name, 'Arena')
+  assert.equal(pressed.ask.expiresAt, f.now + PHONE_CARD_ASK_MS)
+  assert.deepEqual(f.ran, [], 'nothing runs before the answer')
+  const again = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  assert.equal(again.status === 'ask' && again.ask.ask, pressed.ask.ask, 'the same question, not a second one')
+
+  assert.deepEqual(await f.cards.answer({ ask: pressed.ask.ask, yes: false }), { status: 'declined' })
+  assert.deepEqual(f.ran, [])
+  assert.equal(await codeOf(f.cards.answer({ ask: pressed.ask.ask, yes: true })), 'askGone', 'an answered question is gone')
+
+  const second = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  if (second.status !== 'ask') return assert.fail('asked')
+  assert.deepEqual(await f.cards.answer({ ask: second.ask.ask, yes: true }), { status: 'ran' })
+  assert.deepEqual(f.ran, [{ name: 'stop-all', argument: '', owner: 'acme-arena#1' }])
+  assert.deepEqual(f.records.map(entry => [entry.plugin, entry.action, entry.answer, entry.by]), [
+    ['acme-arena', 'stop-trading', 'no', 'person'],
+    ['acme-arena', 'stop-trading', 'yes', 'person'],
+  ])
+})
+
+test('a question nobody answers in time is a no, and a yes that cannot be recorded is not acted on', async () => {
+  const f = fake()
+  const button = phoneButtonName('stop-all', '')
+  const pressed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  if (pressed.status !== 'ask') return assert.fail('asked')
+  f.now += PHONE_CARD_ASK_MS
+  assert.equal(await codeOf(f.cards.answer({ ask: pressed.ask.ask, yes: true })), 'askGone')
+  assert.deepEqual(f.records.map(entry => [entry.answer, entry.by]), [['no', 'deadline']])
+  assert.deepEqual(f.ran, [])
+
+  const next = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  if (next.status !== 'ask') return assert.fail('asked')
+  f.recordFails = true
+  await assert.rejects(f.cards.answer({ ask: next.ask.ask, yes: true }), /disk full/)
+  assert.deepEqual(f.ran, [], 'not run without its record')
+})
+
+test('a plugin removed while its card is open takes the card, its media and its question with it', async () => {
+  const f = fake()
+  await f.cards.read({ plugin: 'acme-arena', card: 'arena-today' })
+  const pressed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('stop-all', '') })
+  if (pressed.status !== 'ask') return assert.fail('asked')
+  f.plugins = []
+  assert.equal(await codeOf(f.cards.read({ plugin: 'acme-arena', card: 'arena-today' })), 'cardGone')
+  assert.equal(await codeOf(f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123' })), 'cardGone')
+  assert.equal(await codeOf(f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('refresh', '') })), 'cardGone')
+  assert.equal(await codeOf(f.cards.answer({ ask: pressed.ask.ask, yes: true })), 'askGone')
+  assert.deepEqual(f.ran, [])
+  assert.deepEqual(f.records.map(entry => [entry.answer, entry.by]), [['withdrawn', 'host']])
+  assert.deepEqual((await f.cards.list({})).plugins, [])
+})
+
+test('the list withdraws the questions of a plugin that stopped', async () => {
+  const f = fake()
+  const pressed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('stop-all', '') })
+  if (pressed.status !== 'ask') return assert.fail('asked')
+  f.plugins = [plugin('acme-arena', () => [], { enabled: false })]
+  await f.cards.list({})
+  assert.deepEqual(f.records.map(entry => [entry.answer, entry.by, entry.reason]), [['withdrawn', 'host', 'the plugin stopped']])
+})
+
+test('media comes from the card\'s own artifacts, in bounded pieces, and only as the kind its block names', async () => {
+  const f = fake()
+  const facts = await f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123' })
+  assert.deepEqual({ ...facts }, { artifact: 'artifact:abc123', mimeType: 'image/png', size: PHONE_CARD_MEDIA_PIECE_BYTES + 10, sha256: 'ab'.repeat(32), offset: 0, data: '' })
+  assert.equal(JSON.stringify(facts).includes('/home/dev'), false, 'no project path')
+  const first = await f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123', length: PHONE_CARD_MEDIA_PIECE_BYTES })
+  assert.equal(Buffer.from(first.data, 'base64').length, PHONE_CARD_MEDIA_PIECE_BYTES)
+  const rest = await f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123', offset: PHONE_CARD_MEDIA_PIECE_BYTES, length: PHONE_CARD_MEDIA_PIECE_BYTES })
+  assert.equal(Buffer.from(rest.data, 'base64').length, 10)
+  assert.equal(await codeOf(f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:other' })), 'mediaGone', 'not on the card')
+  f.artifacts.set('artifact:abc123', { mimeType: 'text/html', bytes: new Uint8Array(4), plugin: 'acme-arena#1' })
+  assert.equal(await codeOf(f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123', length: 4 })), 'mediaGone', 'an image block plays images only')
+  f.artifacts.delete('artifact:abc123')
+  assert.equal(await codeOf(f.cards.media({ plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123' })), 'mediaGone', 'no longer kept')
+})
+
+test('a card\'s revision and changedAt move only when it does', async () => {
+  const f = fake()
+  const before = (await f.cards.list({})).plugins[0]!.cards[0]!
+  f.now += 5000
+  const same = (await f.cards.list({})).plugins[0]!.cards[0]!
+  assert.deepEqual(same, before)
+  f.plugins = [arena({ data: { title: 'Arena · day 4 of 5', blocks: [] } })]
+  f.now += 5000
+  const after = (await f.cards.list({})).plugins[0]!.cards[0]!
+  assert.notEqual(after.revision, before.revision)
+  assert.equal(after.changedAt, f.now)
+})
+
+// ------------------------------------------------------------ through the phone link
+
+test('the policy gives reading cards the read tier, a press run and an answer the answer tier', () => {
+  assert.deepEqual(['list', 'read', 'media', 'press', 'answer'].map(verb => PHONE_POLICY.methods[`phone/cards/${verb}`]), ['read', 'read', 'read', 'run', 'answer'])
+  assert.equal(PHONE_POLICY.topics['cards'], 'read')
+})
+
+const door = async (f: Fake) => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-phone-cards-'))
+  let broadcast: ((notification: WireNotification) => void) | null = null
+  const ctx = { phoneCards: f.cards } as unknown as HostContext
+  const host = {
+    call: (method: string, params: unknown) => dispatch(ctx, method as never, params as never),
+    addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => { broadcast = null } },
+    attachPhoneLink: () => {},
+  }
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', cardsIntervalMs: 20 })
+  const pair = async (tiers: readonly PhoneTier[]) => {
+    const code = await running.control.pairing()
+    const phone = await PhoneSim.fromCode(code.url)
+    await phone.open(running.service.port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    for (let i = 0; i < 200 && running.control.state().pending.length === 0; i++) await new Promise(r => setTimeout(r, 10))
+    running.control.allow(running.control.state().pending[0]!.id, tiers)
+    await phone.next(m => m.t === 'enroll.ok')
+    return phone
+  }
+  const changed = () => broadcast?.({ method: 'extension', params: { event: { type: 'plugin/removed', instanceId: 'acme-arena#1' } } } as never)
+  return { pair, changed, done: async () => { await running.close(); await rm(home, { recursive: true, force: true }) } }
+}
+
+test('over the link: a phone that may only read cannot press or answer, and one that may run cannot answer', async () => {
+  const f = fake()
+  const d = await door(f)
+  try {
+    const reader = await d.pair(['read'])
+    const list = await reader.request('phone/cards/list', { blockSet: 1 })
+    assert.equal(list.ok, true, JSON.stringify(list))
+    assert.equal(list.result.plugins[0].plugin, 'acme-arena')
+    const card = await reader.request('phone/cards/read', { plugin: 'acme-arena', card: 'arena-today' })
+    assert.equal(card.ok, true, JSON.stringify(card))
+    const button = phoneButtonName('stop-all', '')
+    assert.equal((await reader.request('phone/cards/press', { plugin: 'acme-arena', card: 'arena-today', button })).error.code, 'tierNotGranted')
+    assert.equal((await reader.request('phone/cards/answer', { ask: 'x', yes: true })).error.code, 'tierNotGranted')
+    reader.close()
+
+    const runner = await d.pair(['read', 'run'])
+    const pressed = await runner.request('phone/cards/press', { plugin: 'acme-arena', card: 'arena-today', button })
+    assert.equal(pressed.ok, true, JSON.stringify(pressed))
+    assert.equal(pressed.result.status, 'ask')
+    assert.equal((await runner.request('phone/cards/answer', { ask: pressed.result.ask.ask, yes: true })).error.code, 'tierNotGranted')
+    assert.deepEqual(f.ran, [])
+    runner.close()
+
+    const full = await d.pair(['read', 'run', 'answer'])
+    const answered = await full.request('phone/cards/answer', { ask: pressed.result.ask.ask, yes: true })
+    assert.equal(answered.ok, true, JSON.stringify(answered))
+    assert.deepEqual(f.ran, [{ name: 'stop-all', argument: '', owner: 'acme-arena#1' }])
+    full.close()
+  } finally { await d.done() }
+})
+
+test('over the link: a refusal arrives as its code, and malformed requests are refused before any work', async () => {
+  const f = fake()
+  const d = await door(f)
+  try {
+    const phone = await d.pair(['read', 'run', 'answer'])
+    assert.equal((await phone.request('phone/cards/read', { plugin: 'acme-arena', card: 'nothing-here' })).error.code, 'cardGone')
+    assert.equal((await phone.request('phone/cards/press', { plugin: 'acme-arena', card: 'arena-today', button: '0'.repeat(16) })).error.code, 'buttonGone')
+    assert.equal((await phone.request('phone/cards/answer', { ask: 'not-a-question', yes: true })).error.code, 'askGone')
+    for (const [method, params] of [
+      ['phone/cards/read', { plugin: 'acme-arena', card: 'Not A Name' }],
+      ['phone/cards/read', { plugin: 'acme-arena', card: 'arena-today', extra: true }],
+      ['phone/cards/press', { plugin: 'acme-arena', card: 'arena-today', button: 'stop-all' }],
+      ['phone/cards/press', { plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('refresh', ''), command: 'stop-all' }],
+      ['phone/cards/media', { plugin: 'acme-arena', card: 'arena-today', artifact: 'artifact:abc123', length: PHONE_CARD_MEDIA_PIECE_BYTES + 1 }],
+      ['phone/cards/list', { blockSet: 0 }],
+      ['phone/cards/answer', { ask: 'x', yes: 'yes' }],
+    ] as const) {
+      const reply = await phone.request(method, params)
+      assert.equal(reply.ok, false, `${method} ${JSON.stringify(params)}`)
+      assert.equal(reply.error.code, 'badRequest', `${method} ${JSON.stringify(params)}`)
+    }
+    assert.deepEqual(f.ran, [])
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('over the link: a plugin change is said on the cards topic once, naming the plugin, and never its words', async () => {
+  const f = fake()
+  const d = await door(f)
+  try {
+    const phone = await d.pair(['read'])
+    // The first read is the baseline: the plugin is named once.
+    d.changed()
+    const first = await phone.next(m => m.t === 'evt' && m.topic === 'cards')
+    assert.deepEqual(first.data, { v: 1, plugins: ['acme-arena'] })
+    // Many changes inside the second are said once, and a change that leaves the cards as they were says nothing.
+    f.plugins = []
+    for (let i = 0; i < 5; i++) d.changed()
+    const gone = await phone.next(m => m.t === 'evt' && m.topic === 'cards')
+    assert.deepEqual(gone.data, { v: 1, plugins: ['acme-arena'] })
+    d.changed()
+    await assert.rejects(phone.next(m => m.t === 'evt' && m.topic === 'cards', 200))
+    phone.close()
+  } finally { await d.done() }
+})

@@ -968,6 +968,12 @@ update a panel, by registering it again; the phone hears at most one change a
 second. When your plugin stops or is removed, its cards leave the phone with
 it.
 
+On a phone, a button whose command performs one of your declared steps asks
+the person there first, in the step's sentence, and the answer is recorded
+with the desk's. The text of a card is scrubbed on its way to the phone as the
+phone's other text is, so a path or an address shows as redacted there.
+[phone-cards.md](phone-cards.md) is what the phone app is sent.
+
 ### Jobs and artifacts
 
 Some work takes minutes and ends in a file: archiving an app build, rendering

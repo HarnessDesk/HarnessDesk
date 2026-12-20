@@ -1,5 +1,6 @@
 import { signInSite } from './browser-access.js'
 import { validPhonePhotos } from './phone.js'
+import { PHONE_CARD_BUTTON, PHONE_CARD_MEDIA_PIECE_BYTES, PHONE_CARD_NAME } from './phone-cards.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
@@ -1311,6 +1312,34 @@ const screenStart: Validator<ScreenStartParams> = (value, path = '') => {
   if ((start.window === undefined) === (start.open === undefined)) throw new ValidationError(path, 'expected exactly one of window and open')
   return start as ScreenStartParams
 }
+/** Phone cards: the block set a phone draws, a card's name, a button's name and a piece of an artifact. */
+const phoneBlockSet: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 1 || number > 1000) throw new ValidationError(path, 'expected a whole number from 1 to 1000')
+  return number
+}
+const phoneCardName: Validator<string> = (value, path = '') => {
+  const text = isString(value, path)
+  if (!PHONE_CARD_NAME.test(text)) throw new ValidationError(path, 'expected a card name')
+  return text
+}
+const phoneCardButton: Validator<string> = (value, path = '') => {
+  const text = isString(value, path)
+  if (!PHONE_CARD_BUTTON.test(text)) throw new ValidationError(path, 'expected a button name')
+  return text
+}
+const phoneMediaOffset: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 0) throw new ValidationError(path, 'expected a whole number from 0')
+  return number
+}
+const phoneMediaLength: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 0 || number > PHONE_CARD_MEDIA_PIECE_BYTES) {
+    throw new ValidationError(path, `expected a whole number from 0 to ${PHONE_CARD_MEDIA_PIECE_BYTES}`)
+  }
+  return number
+}
 const phoneTriageLimit: Validator<number> = (value, path = '') => {
   const number = isNumber(value, path)
   if (!Number.isSafeInteger(number) || number < 1 || number > 100) throw new ValidationError(path, 'expected a whole number from 1 to 100')
@@ -1365,6 +1394,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
+  'phone/cards/list': phoneShape({ blockSet: optional(phoneBlockSet) }),
+  'phone/cards/read': phoneShape({ plugin: phoneText(128), card: phoneCardName, blockSet: optional(phoneBlockSet) }),
+  'phone/cards/media': phoneShape({ plugin: phoneText(128), card: phoneCardName, artifact: phoneText(128), offset: optional(phoneMediaOffset),
+    length: optional(phoneMediaLength) }),
+  'phone/cards/press': phoneShape({ plugin: phoneText(128), card: phoneCardName, button: phoneCardButton }),
+  'phone/cards/answer': phoneShape({ ask: phoneText(64), yes: isBoolean }),
   'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
   'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),

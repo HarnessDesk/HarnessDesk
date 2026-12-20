@@ -1263,6 +1263,19 @@ one frame of credit at a time while the phone's connection keeps up and its
 `screen/stats` acknowledgements arrive, so the helper drops frames before
 encoding rather than queueing them.
 
+Plugins' cards reach a phone through `PhoneCards`
+(`packages/server/src/phone-cards.ts`, [phone cards](phone-cards.md)), which
+the handlers reach as `ctx.phoneCards`. It holds narrow ports, not the
+supervisor: the plugin list, running one plugin's command, reading one of its
+artifacts and appending to the consent record. Every read builds the cards
+again from the running plugins' `hd.panel` contributions that list the phone,
+through `phoneCardOf` in `packages/protocol`, so a card stopped, removed or
+changed is never served from a copy. `PHONE_POLICY` gives `phone/cards/list`,
+`read` and `media` to `read`, `press` to `run` and `answer` to `answer`; the
+`cards` topic (`read`) is `PhoneCardsFeed` in the phone link, which reads the
+list again a second after a plugin event and names the plugins whose cards
+differ.
+
 The phone's `workspace/read` snapshot carries capabilities, Teams and recent
 sessions, and its usage. Every `PhoneWorkItem` carries the host's `stage` and
 `stageReason`: `you-answer`, `you-review`, `you-blocked`, `working`, `queued`
