@@ -176,6 +176,23 @@ describe('the app page', () => {
     expect(guest()).toBeNull()
   })
 
+  it('offers Show in sidebar under More only while the app is hidden', async () => {
+    shell()
+    const items = async () => {
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-topbar="more"] button')!.click())
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    }
+    mountPage(storeWith([studio()]))
+    expect((await items()).map(one => one.textContent?.trim())).not.toContain('Show in sidebar')
+    act(() => root.unmount())
+    root = createRoot(container)
+    const store = storeWith([studio()], { hiddenApps: ['video-studio'] })
+    mountPage(store)
+    const show = (await items()).find(one => one.textContent?.trim() === 'Show in sidebar')!
+    act(() => show.click())
+    expect(store.setAppHidden).toHaveBeenCalledWith('video-studio', false)
+  })
+
   it('says an uninstalled app is gone', () => {
     shell()
     mountPage(storeWith([]))

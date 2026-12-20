@@ -13,6 +13,10 @@
 (() => {
   'use strict'
   const TOKEN = /^--hd-[a-z0-9-]{1,64}$/
+  // What the desk reads from a page: anything else it drops unanswered, so a
+  // call that could not be read is refused here rather than left waiting.
+  const LIMIT = 1024 * 1024
+  const METHOD = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/
   const applyTokens = (tokens) => {
     if (!tokens || typeof tokens !== 'object') return
     for (const [name, value] of Object.entries(tokens)) {
@@ -50,9 +54,23 @@
     return Object.freeze({
       /** Calls a method its plugin answers with `ctx.app.onMessage`; resolves to the answer. */
       call: (method, params) => new Promise((resolve, reject) => {
+        if (typeof method !== 'string' || !METHOD.test(method)) {
+          reject(new Error('A method is a name of letters, digits and _ . : - that starts with a letter, at most 64 long.'))
+          return
+        }
         const id = next++
+        let text
+        try { text = JSON.stringify({ t: 'call', id, method, params: params === undefined ? null : params }) } catch { text = undefined }
+        if (typeof text !== 'string') {
+          reject(new Error('A call carries JSON only, and these parameters are not.'))
+          return
+        }
+        if (text.length > LIMIT) {
+          reject(new Error('A call is at most 1 MB as JSON, and this one is larger, so it was not sent.'))
+          return
+        }
         waiting.set(id, { resolve, reject })
-        send({ t: 'call', id, method, params: params === undefined ? null : params })
+        port.postMessage(text)
       }),
       /** Hears an event its plugin sends with `ctx.app.post`. Returns a function that stops. */
       on: (name, listener) => {

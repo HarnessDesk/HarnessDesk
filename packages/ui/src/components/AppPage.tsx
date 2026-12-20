@@ -15,7 +15,7 @@ import {
 import { useSnapshot, useStore } from '../state/context'
 import { sidebarPlacement } from '../state/workbench'
 import { InstallPlugin } from './InstallPlugin'
-import { PluginIcon, RefreshIcon, RetryIcon, SettingsIcon, TranscriptIcon, TrashIcon } from './Icons'
+import { PluginIcon, RefreshIcon, RetryIcon, SettingsIcon, SidebarIcon, TranscriptIcon, TrashIcon } from './Icons'
 import { WindowControls } from './WindowControls'
 
 /**
@@ -79,6 +79,7 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
   const reviewSource = appReviewSource(plugin)
 
   const away = sidebarPlacement(snapshot) !== 'column'
+  const hidden = snapshot.hiddenApps.includes(id)
   useTopBar(scope.owner, {
     lead: <WindowControls />,
     corner: away,
@@ -94,6 +95,8 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
         disabled={!plugin.enabled && 'It is turned off.'} onSelect={() => { restart(); close() }} />
       <MenuItem label="Show its log" icon={<TranscriptIcon size={16} />} onSelect={() => { setLog(true); close() }} />
       <MenuItem label="Plugin settings…" icon={<SettingsIcon size={16} />} onSelect={() => { settings(); close() }} />
+      {hidden && <MenuItem label="Show in sidebar" icon={<SidebarIcon size={16} />} title={`Put ${name} back in the sidebar's Apps group`}
+        onSelect={() => { void store.setAppHidden(id, false); close() }} />}
       {plugin.identity.source.kind !== 'builtin' && <>
         <MenuSeparator />
         <MenuItem label="Uninstall…" icon={<TrashIcon size={16} />} danger onSelect={() => { setUninstall(true); close() }} />

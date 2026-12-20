@@ -616,7 +616,8 @@ for plugins that ask the person and run jobs: **Needs you** first, then a
 failed job, then a running one, with a spinner whose hover names the job, its
 progress and the time left. Right-click (or **⋯**) offers
 Open, Plugin settings…, Hide from sidebar and Uninstall…. A hidden app stays
-installed, in Customize › Plugins and in ⌘K (**Open Video Studio**). An app's
+installed, in Customize › Plugins and in ⌘K (**Open Video Studio**), and its
+page's **⋯** offers Show in sidebar; uninstalling it forgets the choice. An app's
 page keeps the desk's top bar (the app's icon and name, a chip naming where it
 came from, Reload, and **⋯** with Restart, Show its log, Plugin settings… and
 Uninstall…) and fills the main area below it. The desk draws every state in

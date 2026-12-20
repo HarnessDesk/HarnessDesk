@@ -12779,6 +12779,8 @@ export class AppStore {
     try {
       await this.transport.request('plugin/uninstall', { pluginId })
       await this.loadPlugins()
+      // Hiding an app is a choice about this copy: one installed again starts shown.
+      if (this.#snapshot.hiddenApps.includes(pluginId)) await this.setAppHidden(pluginId, false)
       this.resultNotice('info', 'Plugin uninstalled.')
     } catch (error) {
       this.resultNotice('error', describe(error))
