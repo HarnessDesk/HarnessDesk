@@ -474,9 +474,10 @@ write, a loopback connection to a listener the host owns, starting a
 program, and a signal to the host. Only a runtime the kernel refuses all
 six is run under the sandbox. Where the first candidate that confines
 cannot run under it, the first later candidate that confines and can is
-used instead. The Node the app bundles is self-contained and passes; a runtime that loads its libraries from outside its own folder,
-as some package managers' builds of Node do, does not start under the
-profile and fails the probe.
+used instead. The Node the app bundles is self-contained and passes; a
+runtime that loads its libraries from outside its own folder, as some
+package managers' builds of Node do, does not start under the profile and
+fails the probe.
 
 **When the sandbox cannot be applied,** because a runtime fails that probe,
 the plugin runs confined without it, as layer 5 alone. This follows layer
