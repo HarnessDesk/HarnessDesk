@@ -375,6 +375,12 @@ export class JobWiring {
   readonly kinds = new Map<string, DefinedKind>()
   readonly #statusTools = new Map<string, { count: number; dispose: () => void }>()
   work: PluginWork | null = null
+  /**
+   * The open project, as the host admits it for no conversation: what a job
+   * started outside a person's or an agent's call names, so that it runs
+   * there or not at all. The kernel sets it; none until then.
+   */
+  openProject: () => Promise<ScopeQuery | undefined> = async () => undefined
 
   static key(plugin: string, kind: string): string {
     return `${plugin}\u0000${kind}`
@@ -673,10 +679,15 @@ export class JobsService implements JobsApi {
 
   start(kind: string, input: Record<string, unknown> = {}): Promise<PluginJob> {
     const ref = refOf(this.owner)
-    // A call's own scope first; inside this plugin's running job, whose call has ended, the job's.
+    const host = this.wiring.host()
+    const startedBy = starterNow()
+    const started = (scope: ScopeQuery | undefined): Promise<PluginJob> =>
+      host.startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy })
+    // A call's own scope first; inside this plugin's running job, whose call has ended, the job's;
+    // outside both (its page's call, its own background work), the open project and no conversation.
     const running = currentJob.getStore()
     const scope = liveInvocationScope(String(this.owner.instanceId)) ?? (running?.plugin === ref.id ? running.scope : undefined)
-    return this.wiring.host().startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy: starterNow() })
+    return scope ? started(scope) : this.wiring.openProject().then(started)
   }
 
   status(jobId: string): Promise<PluginJobStatus> {

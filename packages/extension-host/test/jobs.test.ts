@@ -231,10 +231,21 @@ test('an installed plugin’s job puts a project file only from where the plugin
   assert.deepEqual(artifacts.list({ plugin: 'clips' }).map((facts) => facts.name), ['notes.md'])
 })
 
-/** A screen whose page asks its plugin to keep a file, or bytes, and answers how it went. */
+/** A screen whose page asks its plugin to keep a file, or bytes, or to start a job that keeps one, and answers how it went. */
 const KEEPS_FROM_PAGE = `export const plugin = {
   name: 'keeper',
   apply(ctx) {
+    ctx.jobs.define('keep', {
+      title: 'Keep a file',
+      run: async ({ path }, job) => {
+        try {
+          return { kept: (await job.artifacts.put({ name: 'kept.txt', path })).name }
+        } catch (error) {
+          return { refused: error.message }
+        }
+      },
+    })
+    ctx.app.onMessage('start', async ({ path }) => (await ctx.jobs.start('keep', { path })).id)
     ctx.app.onMessage('put', async ({ path }) => {
       try {
         const kept = await ctx.artifacts.put(path ? { name: 'kept.txt', path } : { name: 'bytes.txt', bytes: new TextEncoder().encode('bytes') })
@@ -246,7 +257,7 @@ const KEEPS_FROM_PAGE = `export const plugin = {
   },
 }`
 
-test('a page’s call puts a file only from the folder open, and with none open puts only bytes', async (t) => {
+const pageKeeper = async (t: { after(fn: () => unknown): void }) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-page-put-')))
   const store = join(base, 'plugins')
   const project = join(base, 'project')
@@ -255,7 +266,7 @@ test('a page’s call puts a file only from the folder open, and with none open 
   await Promise.all([mkdir(app, { recursive: true }), mkdir(join(plugin, 'app'), { recursive: true })])
   await writeFile(join(plugin, 'harnessdesk.plugin.json'), JSON.stringify({
     id: 'keeper', name: 'Keeper', version: '1.0.0', main: './index.js',
-    permissions: { app: true, workspace: { read: true } }, app: { entry: 'app/index.html' }, proposedApi: ['app', 'artifacts'],
+    permissions: { app: true, workspace: { read: true } }, app: { entry: 'app/index.html' }, proposedApi: ['app', 'jobs', 'artifacts'],
   }))
   await writeFile(join(plugin, 'index.js'), KEEPS_FROM_PAGE)
   await writeFile(join(plugin, 'app', 'index.html'), '<!doctype html><title>page</title>')
@@ -265,7 +276,10 @@ test('a page’s call puts a file only from the folder open, and with none open 
   const artifacts = new ArtifactStore({ directory: join(base, 'state', 'artifacts') })
   await board.load()
   const host = hosts.make('page-put', { env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
-  host.setPluginWork(new PluginWorkHost({ board, store: artifacts, describeKind: () => null }))
+  host.setPluginWork(new PluginWorkHost({ board, store: artifacts, describeKind: (id, kind) => host.definesJob(id, kind) ? { title: 'Keep a file' } : null }))
+  board.setRunner((run) => host.runJob({
+    plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
+  }, run.signal))
   t.after(async () => {
     await board.dispose()
     await host.dispose()
@@ -274,6 +288,11 @@ test('a page’s call puts a file only from the folder open, and with none open 
   await host.loadInstalledPlugins()
   const page = host.connectApp('keeper', () => {})
   t.after(() => page.close())
+  return { host, board, artifacts, project, app, page }
+}
+
+test('a page’s call puts a file only from the folder open, and with none open puts only bytes', async (t) => {
+  const { host, artifacts, project, app, page } = await pageKeeper(t)
 
   // No folder open: a path is refused, absolute or relative, and bytes are kept for no project.
   assert.match(String((await page.call('put', { path: join(app, 'notes.md') }) as { refused?: string }).refused), /outside the project/)
@@ -286,6 +305,28 @@ test('a page’s call puts a file only from the folder open, and with none open 
   assert.deepEqual(await page.call('put', { path: 'notes.md' }), { kept: 'kept.txt', project: app }, 'a relative path is the open folder’s')
   assert.match(String((await page.call('put', { path: join(project, 'above.txt') }) as { refused?: string }).refused), /outside the project/)
   assert.deepEqual(artifacts.list({ plugin: 'keeper' }).map((facts) => facts.name).sort(), ['bytes.txt', 'kept.txt', 'kept.txt'])
+})
+
+test('a job a page’s call starts names the open project and no conversation, and puts that project’s files', async (t) => {
+  const { host, board, artifacts, project, page } = await pageKeeper(t)
+  const notes = join(project, 'app', 'notes.md')
+
+  // With nothing open the job names no project, and a project's file is not its to put.
+  const alone = board.get(String(await page.call('start', { path: notes })))
+  assert.equal(alone?.project, undefined)
+  assert.match(String(((await board.settled(alone!.id)).result as { refused?: string }).refused), /outside the project/)
+
+  // The host admits the open project for no conversation, as the desk does.
+  host.setWorkspace({ root: project, branch: 'main' })
+  host.setShellWorkspaceResolver(async (scope) => scope.runtime === undefined ? { root: project, enterCheckout: false } : undefined)
+  const job = board.get(String(await page.call('start', { path: notes })))
+  assert.equal(job?.project, project, 'the record names the project it was started in')
+  assert.equal(job?.conversation, undefined, 'and no conversation: a page is not one')
+  assert.equal(job?.startedBy, 'plugin')
+  const done = await board.settled(job!.id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.deepEqual(done.result, { kept: 'kept.txt' })
+  assert.deepEqual(artifacts.list({ plugin: 'keeper' }).map((facts) => facts.project), [project])
 })
 
 test('stopping an installed plugin’s job reaches its signal in the plugin’s process', async (t) => {

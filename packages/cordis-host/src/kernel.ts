@@ -310,6 +310,10 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Plugin jobs and artifacts: the host's record behind `setPluginWork`,
     // which the `jobs` and `artifacts` proposals reach through this runtime.
     attachJobWiring(runtime, this.#jobs)
+    this.#jobs.openProject = async () => {
+      const { workspaceRoot } = (await this.#shellScope({})).scope
+      return workspaceRoot === undefined ? undefined : { workspaceRoot }
+    }
 
     // Proposed APIs. One a plugin named is an own property of its scope
     // (`#grantProposals`), so reading it never gets here; one it did not name

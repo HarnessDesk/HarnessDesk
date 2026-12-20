@@ -276,6 +276,12 @@ export interface PluginHostOptions {
   /** The host's record of jobs and artifacts (`ctx.jobs`, `ctx.artifacts`). Host-owned, as the planes above. */
   readonly pluginWork?: PluginWork | null
   /**
+   * The open project, as the host admits it for no conversation: what a job
+   * started outside a person's or an agent's call (its page's, its own
+   * background work) names, so that it runs there or not at all.
+   */
+  readonly openProject?: () => Promise<ScopeQuery | undefined>
+  /**
    * Where the plugin's `ctx.app.post` events go: its open pages, counted.
    * Only a process bound to a plugin granted `app` reaches it.
    */
@@ -537,13 +543,16 @@ export class PluginHostProcess {
       return value as number
     }
     switch (method) {
-      case 'jobs/start':
+      case 'jobs/start': {
+        const kind = text('kind')
+        const scope = leased?.started ? leased.started.scope : await this.#options.openProject?.()
         return work.startJob(plugin, {
-          kind: text('kind'),
+          kind,
           ...(params['input'] !== undefined ? { input: params['input'] } : {}),
-          ...(leased?.started ? { scope: leased.started.scope } : {}),
+          ...(scope ? { scope } : {}),
           startedBy: leased?.started?.by ?? 'plugin',
         })
+      }
       case 'jobs/status': return work.jobStatus(plugin, text('jobId'))
       case 'jobs/list': return work.listJobs(plugin)
       case 'jobs/stop': return work.stopJob(plugin, text('jobId'))
@@ -2685,6 +2694,10 @@ export class SupervisedExtensionHost {
         ...(this.#engines.forge ? { forgeEngine: this.#engines.forge } : {}),
         ...(this.#engines.agents ? { agentsEngine: this.#engines.agents } : {}),
         ...(this.#pluginWork ? { pluginWork: this.#pluginWork } : {}),
+        openProject: async () => {
+          const { workspaceRoot } = await this.#shellScope({})
+          return workspaceRoot === undefined ? undefined : { workspaceRoot }
+        },
         onAppPost: (name, data) => this.#deliverToPages(member.id, name, data),
         onLog: (line) => remember(member.log, line),
         onExit: (exit) => {

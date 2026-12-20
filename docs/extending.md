@@ -769,7 +769,7 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | `job.log(line)` | A line in the job's log |
 | `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
 | `job.workDir` | A folder the desk made for this job alone, removed when it ends |
-| `job.project` | The project the job was started in, or `null` |
+| `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
 | `job.artifacts.put(spec)` | Keeps a file this job made (below) |
 
 A job runs where your tool calls run — in its own process for an installed

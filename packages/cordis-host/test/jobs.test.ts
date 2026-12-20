@@ -923,6 +923,44 @@ test('ctx.jobs: a job its code starts belongs to the same conversation and proje
   assert.equal((await board.settled(child.id)).state, 'succeeded')
 })
 
+test('ctx.jobs: a job started outside any call names the open project and no conversation, and puts that project’s files', async (t) => {
+  const { board, store, project } = await workHost(t)
+  await writeFile(join(project, 'notes.md'), '# notes')
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: (_plugin, kind) => ({ title: kind }) }))
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  let jobs: HarnessContext['jobs'] | undefined
+  await kernel.load({
+    manifest: { id: 'acme.keep', name: 'Keep', proposedApi: ['jobs', 'artifacts'], permissions: { workspace: { read: true, write: false } } },
+    plugin: {
+      name: 'acme-keep',
+      apply(ctx: HarnessContext) {
+        jobs = ctx.jobs
+        ctx.jobs.define('keep', {
+          title: 'Keep the notes',
+          run: async (_input, job) => (await job.artifacts.put({ name: 'notes.md', path: join(project, 'notes.md') })).name,
+        })
+      },
+    },
+  })
+  // Nothing open: the job names no project, and the project's file is not its to put.
+  const alone = await jobs!.start('keep')
+  assert.equal(alone.project, undefined)
+  assert.match((await board.settled(alone.id)).error ?? '', /outside the project/)
+
+  // The host admits the open project for no conversation, as the desk does.
+  kernel.setWorkspace({ root: project, branch: 'main' })
+  kernel.setShellWorkspaceResolver(async (scope) => scope.runtime === undefined ? { root: project, enterCheckout: false } : undefined)
+  const job = await jobs!.start('keep')
+  assert.equal(job.project, project, 'the record names the project it was started in')
+  assert.equal(job.conversation, undefined)
+  assert.equal(job.startedBy, 'plugin')
+  const done = await board.settled(job.id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.deepEqual(store.list({ plugin: 'acme.keep' }).map((facts) => facts.project), [project])
+})
+
 test('ctx.jobs refuses before the host is there, and refuses a kind with a bad name', async (t) => {
   const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   t.after(() => kernel.dispose())
