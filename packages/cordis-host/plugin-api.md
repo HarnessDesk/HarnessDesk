@@ -808,5 +808,87 @@ AppCall: interface
 readonly AppCall.signal: AbortSignal
 AppHandler: type = (params: AppJson, call: AppCall) => unknown
 AppJson: type = boolean | null | number | readonly AppJson[] | string | { readonly [key: string]: AppJson }
+ArtifactFacts: interface
+readonly ArtifactFacts.build?: string
+readonly ArtifactFacts.commit?: string
+readonly ArtifactFacts.createdAt: number
+readonly ArtifactFacts.id: string
+readonly ArtifactFacts.job?: string
+readonly ArtifactFacts.kind: ArtifactKind
+readonly ArtifactFacts.mimeType: string
+readonly ArtifactFacts.name: string
+readonly ArtifactFacts.plugin: string
+readonly ArtifactFacts.project?: string
+readonly ArtifactFacts.reference: string
+readonly ArtifactFacts.retention: ArtifactRetention
+readonly ArtifactFacts.sha256: string
+readonly ArtifactFacts.size: number
+ArtifactKind: type = "archive" | "audio" | "document" | "image" | "other" | "video"
+ArtifactPutSpec: interface
+readonly ArtifactPutSpec.build?: string
+readonly ArtifactPutSpec.bytes?: Uint8Array<ArrayBufferLike>
+readonly ArtifactPutSpec.kind?: ArtifactKind
+readonly ArtifactPutSpec.mimeType?: string
+readonly ArtifactPutSpec.name: string
+readonly ArtifactPutSpec.path?: string
+readonly ArtifactPutSpec.retention?: ArtifactRetention
+ArtifactRange: interface
+readonly ArtifactRange.length?: number
+readonly ArtifactRange.offset?: number
+ArtifactRetention: type = { readonly days: number } | { readonly keep: number }
+ArtifactsApi: interface
+ArtifactsApi.list: (filter?: { readonly job?: string; readonly kind?: ArtifactKind }) => Promise<readonly ArtifactFacts[]>
+ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Array<ArrayBufferLike>>
+ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
 readonly HarnessContext.app: AppApi
+readonly HarnessContext.artifacts: ArtifactsApi
+readonly HarnessContext.jobs: JobsApi
+JobHandle: interface
+readonly JobHandle.artifacts: {…}
+JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
+readonly JobHandle.id: string
+JobHandle.log: (line: string) => void
+JobHandle.progress: (fraction: null | number, message?: string) => void
+readonly JobHandle.project: null | string
+readonly JobHandle.signal: AbortSignal
+readonly JobHandle.workDir: string
+JobKindSpec: interface
+readonly JobKindSpec.description?: string
+readonly JobKindSpec.inputSchema?: Readonly<Record<string, unknown>>
+JobKindSpec.run: (input: Record<string, unknown>, job: JobHandle) => unknown
+readonly JobKindSpec.title: string
+JobsApi: interface
+JobsApi.define: (kind: string, spec: JobKindSpec) => () => void
+JobsApi.list: () => Promise<readonly PluginJob[]>
+JobsApi.start: (kind: string, input?: Record<string, unknown>) => Promise<PluginJob>
+JobsApi.status: (jobId: string) => Promise<PluginJobStatus>
+JobsApi.stop: (jobId: string) => Promise<boolean>
+PluginJob: interface
+readonly PluginJob.artifacts: readonly string[]
+readonly PluginJob.conversation?: {…}
+readonly PluginJob.conversation.runtime: string
+readonly PluginJob.conversation.sessionId: string
+readonly PluginJob.createdAt: number
+readonly PluginJob.endedAt?: number
+readonly PluginJob.error?: string
+readonly PluginJob.id: string
+readonly PluginJob.kind: string
+readonly PluginJob.plugin: string
+readonly PluginJob.progress?: PluginJobProgress
+readonly PluginJob.project?: string
+readonly PluginJob.result?: unknown
+readonly PluginJob.startedAt?: number
+readonly PluginJob.startedBy: PluginJobStarter
+readonly PluginJob.state: PluginJobState
+readonly PluginJob.title: string
+PluginJobProgress: interface
+readonly PluginJobProgress.fraction: null | number
+readonly PluginJobProgress.message?: string
+PluginJobStarter: type = "agent" | "flow" | "person" | "plugin"
+PluginJobState: type = "cancelled" | "failed" | "interrupted" | "queued" | "running" | "succeeded"
+PluginJobStatus: interface
+readonly PluginJobStatus.artifacts: readonly ArtifactFacts[]
+readonly PluginJobStatus.job: PluginJob
+readonly PluginJobStatus.log: string
+readonly PluginJobStatus.logTruncated: boolean
 ```
