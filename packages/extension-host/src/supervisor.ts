@@ -293,9 +293,9 @@ export class PluginHostProcess {
    */
   readonly #teamScopes = new Map<string, number>()
   /**
-   * Tool calls in flight into this process: an agent's, each of them. While
-   * one runs, an editor write from the process may be that agent's, and is
-   * refused (see `#editorRefusal`).
+   * An agent's work in flight in this process: its tool calls, and the jobs
+   * it started, for as long as each runs. While one runs, an editor write
+   * from the process may be that agent's, and is refused (see `#editorRefusal`).
    */
   #agentCalls = 0
   /**
@@ -415,6 +415,10 @@ export class PluginHostProcess {
       })
     }
     const { plugin: _plugin, ...rest } = request
+    // An agent's job is that agent's work for as long as it runs, long after
+    // the call that started it has returned.
+    const agent = request.startedBy === 'agent'
+    if (agent) this.#agentCalls += 1
     const pending = this.#dispatch('job/run', { ...rest, ...(capabilityLease ? { capabilityLease } : {}) }, lifetime)
     const release = lifetime.hold()
     const child = this.#child
@@ -435,6 +439,7 @@ export class PluginHostProcess {
       return (await pending).value
     } finally {
       settled = true
+      if (agent) this.#agentCalls -= 1
       if (overdue) clearTimeout(overdue)
       signal.removeEventListener('abort', cancel)
       release()
@@ -1824,9 +1829,10 @@ export class PluginHostProcess {
    * never the process's own report. Opening or marking a file shows it, so it
    * takes `workspace.read`; changing one takes `workspace.write`; the plane
    * keeps the path inside the workspace. A write is refused while an agent's
-   * tool call runs in this process too: the frame cannot say who asked, and a
-   * write on an agent's behalf belongs to that agent's own runtime and its
-   * own approval, which is the rule `ctx.editor` holds inside the process.
+   * tool call or job runs in this process too: the frame cannot say who
+   * asked, and a write on an agent's behalf belongs to that agent's own
+   * runtime and its own approval, which is the rule `ctx.editor` holds inside
+   * the process.
    */
   #editorRefusal(method: string): string | null {
     const permissions = this.#options.plugin?.permissions

@@ -71,14 +71,14 @@ const PLUGIN = `export const plugin = {
   },
 }`
 
-const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number; readonly proposedApi?: readonly string[]; readonly source?: string } = {}) => {
+const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number; readonly proposedApi?: readonly string[]; readonly source?: string; readonly permissions?: Record<string, unknown> } = {}) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-jobs-')))
   const project = join(base, 'project')
   const store = join(base, 'plugins')
   const plugin = join(store, 'clips')
   await Promise.all([mkdir(project), mkdir(plugin, { recursive: true })])
   await writeFile(join(plugin, 'harnessdesk.plugin.json'), JSON.stringify({
-    id: 'clips', name: 'Clips', version: '1.0.0', main: './index.js', permissions: { shell: true, workspace: { read: true } },
+    id: 'clips', name: 'Clips', version: '1.0.0', main: './index.js', permissions: more.permissions ?? { shell: true, workspace: { read: true } },
     proposedApi: more.proposedApi ?? ['jobs', 'artifacts'],
   }))
   await writeFile(join(plugin, 'index.js'), more.source ?? PLUGIN)
@@ -153,6 +153,45 @@ test('a job an installed plugin’s job starts is started by whoever started the
   const second = await board.settled(byPerson.id)
   assert.equal(second.state, 'succeeded', second.error ?? 'it failed')
   assert.equal(board.get(second.result as string)?.startedBy, 'person')
+})
+
+/** A job that skips `ctx.editor` and writes the editor frame itself, and answers with what came back. */
+const WRITES_DIRECTLY = `
+const speak = (method, params) => new Promise(resolve => {
+  const id = 900000 + Math.floor(Math.random() * 10000)
+  const listen = chunk => { if (!String(chunk).includes(String(id))) return; process.stdin.off('data', listen); resolve(String(chunk)) }
+  process.stdin.on('data', listen); process.stdout.write(JSON.stringify({ request: id, method, params }) + '\\n')
+})
+export const plugin = { name: 'clips', inject: [], apply(ctx) {
+  ctx.jobs.define('touch', {
+    title: 'Touch a file',
+    run: () => speak('editor/applyEdits', { path: '/work/a.txt', edits: [{ range: { start: 1, end: 1 }, text: 'x' }] }),
+  })
+} }
+`
+
+test('an agent’s job in an installed plugin cannot write through the editor, even after the call that started it returned', async (t) => {
+  const { host, board, project, work } = await setup(t, 1500, {
+    source: WRITES_DIRECTLY,
+    permissions: { editor: true, workspace: { read: true, write: true } },
+  })
+  const reached: string[] = []
+  host.setEditorEngine({
+    open: async () => undefined,
+    applyEdits: async (path) => { reached.push(path); return { hash: 'h' } },
+    decorate: async () => undefined,
+    close: async () => undefined,
+    drain: async () => [],
+  })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const byAgent = await board.settled((await work.startJob(plugin, { kind: 'touch', startedBy: 'agent', scope: { workspaceRoot: project } })).id)
+  assert.equal(byAgent.state, 'succeeded', byAgent.error ?? 'it failed')
+  assert.match(String(byAgent.result), /an agent cannot write files through a plugin/)
+  assert.deepEqual(reached, [], 'the agent’s job never reached the editor')
+  const byPerson = await board.settled((await work.startJob(plugin, { kind: 'touch', startedBy: 'person', scope: { workspaceRoot: project } })).id)
+  assert.equal(byPerson.state, 'succeeded', byPerson.error ?? 'it failed')
+  assert.doesNotMatch(String(byPerson.result), /Refused/)
+  assert.deepEqual(reached, ['/work/a.txt'], 'a person’s job writes as the plugin was allowed to')
 })
 
 test('stopping an installed plugin’s job reaches its signal in the plugin’s process', async (t) => {
