@@ -139,6 +139,8 @@ const DEFAULT_INVOKE_TIMEOUT_MS = 30_000
 const BACKOFF_MS = [250, 1000, 4000]
 /** How long a page call stopped at its deadline may run on before its process is restarted. */
 const DEFAULT_APP_CALL_GRACE_MS = 5_000
+/** Restarts for page calls that would not stop a process may have in a window before it waits for the person. */
+const DEFAULT_APP_CALL_RESTARTS = { count: 3, withinMs: 10 * 60_000 } as const
 const IOS_NOT_GRANTED = 'This plugin has no simulator access: it was not granted when the plugin was installed, or its manifest has changed since.'
 
 interface ForgeLease {
@@ -189,6 +191,12 @@ export interface PluginHostOptions {
    * before the process is restarted for it (not counted as a crash).
    */
   readonly appCallGraceMs?: number
+  /**
+   * How many of those restarts a process may have within the window; the
+   * next one stops it until the person starts it again, as repeated
+   * crashes do. Three in ten minutes when absent.
+   */
+  readonly appCallRestarts?: { readonly count: number; readonly withinMs: number }
   /** Scale request clocks in deadline tests; production uses one. */
   readonly requestTimeoutScale?: number
   readonly logger?: KernelLogger
@@ -273,11 +281,12 @@ export interface PluginHostOptions {
   readonly onExit?: (exit: PluginExit) => void
 }
 
-/** How a plugin's process last quit on its own. */
+/** How a plugin's process last quit on its own, or was stopped for calls from its page that would not stop. */
 export interface PluginExit {
   readonly at: number
   readonly code: number | null
   readonly signal: string | null
+  readonly cause?: 'would-not-stop'
 }
 
 /** How a plugin's process is held, as its stats report it. */
@@ -367,6 +376,10 @@ export class PluginHostProcess {
   #crashes = 0
   /** A process this host stopped itself, for a page call that would not stop: its exit is not a crash. */
   #restartedForAppCall: ChildProcess | null = null
+  /** When this host restarted its process for page calls that would not stop, within the window. */
+  #appCallRestarts: number[] = []
+  /** Stopped for page calls that would not stop, until the person starts it again. */
+  #stoppedForAppCalls = false
   #browser: BrowserSettingsWire | null = null
   #startedAt = 0
   #lastCrashAt = 0
@@ -437,7 +450,17 @@ export class PluginHostProcess {
 
   /** Whether it crashed too often and is stopped until someone starts it again. */
   get failed(): boolean {
-    return this.#crashes > this.#restartLimit
+    return this.#crashes > this.#restartLimit || this.#stoppedForAppCalls
+  }
+
+  /** Why it is stopped until someone starts it again, in a sentence; null when it is not. */
+  get failure(): string | null {
+    const plugin = this.#options.plugin
+    if (this.#stoppedForAppCalls) return `${plugin?.identity.name ?? 'Its plugin'} was stopped because calls from its page would not stop. Turn it off and on again to retry.`
+    if (this.#crashes <= this.#restartLimit) return null
+    return plugin
+      ? `${plugin.identity.name} crashed repeatedly and has been stopped. Turn it off and on again to retry.`
+      : 'The plugin installer crashed repeatedly and has been stopped. Restart HarnessDesk.'
   }
 
   get #restartLimit(): number {
@@ -503,14 +526,8 @@ export class PluginHostProcess {
   async ensure(): Promise<void> {
     if (this.#disposed) throw new Error('The plugin host has been disposed.')
     if (this.alive) return
-    if (this.#crashes > this.#restartLimit) {
-      const plugin = this.#options.plugin
-      throw new Error(
-        plugin
-          ? `${plugin.identity.name} crashed repeatedly and has been stopped. Turn it off and on again to retry.`
-          : 'The plugin installer crashed repeatedly and has been stopped. Restart HarnessDesk.',
-      )
-    }
+    const failure = this.failure
+    if (failure) throw new Error(failure)
     this.#starting ??= this.#start().finally(() => {
       this.#starting = null
     })
@@ -626,6 +643,21 @@ export class PluginHostProcess {
       if (stopped) {
         // Not a crash: the host stopped it, and starts it again at once. Its
         // pages keep their lines, as after any restart of the same start.
+        // Past its allowance in the window it waits for the person instead,
+        // as a plugin that keeps crashing does.
+        const at = Date.now()
+        const allowed = this.#options.appCallRestarts ?? DEFAULT_APP_CALL_RESTARTS
+        this.#appCallRestarts = [...this.#appCallRestarts.filter((then) => at - then < allowed.withinMs), at]
+        if (this.#appCallRestarts.length > allowed.count) {
+          this.#stoppedForAppCalls = true
+          const name = bound?.identity.name ?? 'Its plugin'
+          const message = `${name} was stopped: calls from its page would not stop, ${this.#appCallRestarts.length} times in ${Math.round(allowed.withinMs / 60_000) || 1} minutes. It waits for you to restart it.`
+          this.#logger.error?.('plugin host stopped for page calls that would not stop')
+          this.#options.onLog?.(`${new Date(at).toISOString()} ${message}`)
+          this.#options.onExit?.({ at, code, signal, cause: 'would-not-stop' })
+          this.#options.onEvent?.({ type: 'extension/log', owner: this.instanceId ?? pluginInstanceId('plugin-host'), level: 'error', message })
+          return
+        }
         this.#logger.warn?.('plugin host restarted for a page call that would not stop')
         this.#options.onLog?.(`${new Date().toISOString()} ${reason.message}`)
         this.#options.onEvent?.({ type: 'extension/log', owner: this.instanceId ?? pluginInstanceId('plugin-host'), level: 'warn', message: reason.message })
@@ -2199,6 +2231,8 @@ export interface SupervisedExtensionHostOptions {
   readonly invokeTimeoutMs?: number
   /** See `PluginHostOptions.appCallGraceMs`. */
   readonly appCallGraceMs?: number
+  /** See `PluginHostOptions.appCallRestarts`. */
+  readonly appCallRestarts?: { readonly count: number; readonly withinMs: number }
   readonly requestTimeoutScale?: number
   readonly env?: Readonly<Record<string, string>>
   /** The parent's native Mac capability for child plugins' `ctx.computer`; see `PluginHostOptions`. */
@@ -2421,6 +2455,7 @@ export class SupervisedExtensionHost {
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
         ...(this.#options.appCallGraceMs ? { appCallGraceMs: this.#options.appCallGraceMs } : {}),
+        ...(this.#options.appCallRestarts ? { appCallRestarts: this.#options.appCallRestarts } : {}),
         ...(this.#options.requestTimeoutScale !== undefined ? { requestTimeoutScale: this.#options.requestTimeoutScale } : {}),
         ...(this.#options.env ? { env: this.#options.env } : {}),
         ...(this.#options.computerEngine ? { computerEngine: this.#options.computerEngine } : {}),
@@ -2564,7 +2599,7 @@ export class SupervisedExtensionHost {
     const proc = member.proc
     const reported = proc?.plugins[0]
     const problem = proc?.problem
-      ?? (proc?.failed ? `${member.identity?.name ?? member.id} crashed repeatedly and has been stopped. Turn it off and on again to retry.` : null)
+      ?? proc?.failure
       ?? (proc ? null : member.problem)
     if (reported && !problem) return this.#hostLifecycle(member, reported)
     return {
@@ -2672,7 +2707,7 @@ export class SupervisedExtensionHost {
             throw new Error(stale)
           }
           const proc = line.member?.proc
-          if (!proc?.alive) throw new Error('Its plugin is not running.')
+          if (!proc?.alive) throw new Error(proc?.failure ?? 'Its plugin is not running.')
           const json = asAppJson(params)
           handed = true
           return await proc.callApp(method, json, settled)

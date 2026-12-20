@@ -469,7 +469,7 @@ request.
 | **Enable / disable** | Enabling starts the process. Disabling stops it and withdraws its contributions. The plugin stays listed in Settings either way, under the same instance id, showing the access it gets back when it is turned on: the grants of the agreed manifest, or none when the manifest is no longer that one. |
 | **Configure** | The setting goes to that plugin's process only. The host keeps the stored value and replays it after every restart. |
 | **Crash** | The calls in flight on that pipe fail at once and their leases close. A plugin gets three restarts, after 250 ms, 1 s and 4 s. A fourth crash with no healthy run in between marks it failed, with the reason, and it stays stopped until the person enables it again. A healthy run is 30 s up, or any event from the plugin. No other plugin is affected. |
-| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash. |
+| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash; after three such restarts within ten minutes, the next stops the plugin until the person starts it again. |
 | **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
 
@@ -557,7 +557,9 @@ created, and the scheme does not answer for it.
 - If a call from the page passes its deadline, the page is answered then and
   the handler is told to stop. A handler that has not ended five seconds
   later has its process restarted, which the log records as a call that
-  would not stop, not as a crash.
+  would not stop, not as a crash. After three such restarts within ten
+  minutes, the next one stops the plugin instead, and the page's place
+  says why, with Restart, as after repeated crashes.
 - If the process quits, the desk restarts it once. A second quit within five
   minutes leaves it stopped, with Restart and its log.
 - If the plugin is refused at start (its manifest changed since the person

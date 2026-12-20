@@ -561,9 +561,11 @@ export interface PluginAppInfo {
   /**
    * Its process quit on its own and the desk has stopped starting it again:
    * when (ms since the epoch) and how. A first crash is restarted by itself;
-   * a second within five minutes waits for the person.
+   * a second within five minutes waits for the person. `cause` is
+   * `would-not-stop` when it was stopped instead because calls from its page
+   * went on past their stop, again and again.
    */
-  readonly stopped?: { readonly at: number; readonly code: number | null; readonly signal: string | null }
+  readonly stopped?: { readonly at: number; readonly code: number | null; readonly signal: string | null; readonly cause?: 'would-not-stop' }
 }
 
 // -------------------------------------------------------------------- events

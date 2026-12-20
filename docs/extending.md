@@ -784,7 +784,8 @@ apply(ctx) {
   on, and answers its other calls. A handler that has not ended five
   seconds after its `signal` aborted, because it ignores the signal or holds
   the whole process, gets its process restarted; the log says a call would
-  not stop. Until a handler ends, its call counts towards the page's 64 at
+  not stop. After three such restarts within ten minutes, the next one
+  stops the plugin until the person restarts it. Until a handler ends, its call counts towards the page's 64 at
   once. Work that takes longer is not a call: answer at once, do the work in
   the process, and report it to the page with `post` (and, once plugins can
   run jobs, as a job of the desk's own).

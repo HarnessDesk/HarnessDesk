@@ -19,6 +19,70 @@ const CLOSE_WAIT_MS = 1500
 const GATE_IDLE_MS = 30_000
 
 /**
+ * Each plugin's gate (`app-line.mjs`): one process per plugin with a page
+ * open, and for a while after its last, so a reload does not start another.
+ * `gate(pluginId, page, desk, onLost)` hands it a page's port and the desk's
+ * end of that page's line, and returns the release; `onLost` is called if
+ * the process stops while the line is held. A hand-over that fails holds
+ * nothing: no line is counted and no `onLost` kept, so the process still
+ * goes once its last real line is released.
+ */
+export const createGates = ({ utilityProcess, linePath, idleMs = GATE_IDLE_MS, logger }) => {
+  const gates = new Map()
+  const start = (pluginId) => {
+    const child = utilityProcess.fork(linePath, [], {
+      serviceName: 'HarnessDesk page line',
+      // Nothing of the desk's environment: it reads pages, and needs none of it.
+      env: Object.fromEntries(['SystemRoot', 'windir'].filter(key => process.env[key]).map(key => [key, process.env[key]])),
+    })
+    const made = { child, lines: 0, idle: null, losers: new Set() }
+    child.once('exit', (code) => {
+      clearTimeout(made.idle)
+      if (gates.get(pluginId) === made) gates.delete(pluginId)
+      if (made.losers.size > 0) logger?.warn?.("a screen's line process stopped", { plugin: pluginId, code })
+      for (const lost of [...made.losers]) lost()
+    })
+    gates.set(pluginId, made)
+    return made
+  }
+  /** Lets the process go once it has held no line for `idleMs`. */
+  const idle = (held, pluginId) => {
+    if (held.lines > 0) return
+    clearTimeout(held.idle)
+    held.idle = setTimeout(() => {
+      if (held.lines > 0) return
+      if (gates.get(pluginId) === held) gates.delete(pluginId)
+      held.child.kill()
+    }, idleMs)
+    held.idle.unref?.()
+  }
+  const gate = (pluginId, page, desk, onLost) => {
+    const held = gates.get(pluginId) ?? start(pluginId)
+    clearTimeout(held.idle)
+    held.idle = null
+    try {
+      held.child.postMessage('harnessdesk-app:line', [page, desk])
+    } catch (error) {
+      // Not handed over: nothing is held for it, and a process that holds
+      // nothing else goes as if its last line had been released.
+      idle(held, pluginId)
+      throw error
+    }
+    held.lines += 1
+    held.losers.add(onLost)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      held.losers.delete(onLost)
+      held.lines -= 1
+      idle(held, pluginId)
+    }
+  }
+  return { gate, size: () => gates.size }
+}
+
+/**
  * Plugins' own screens, in the desk's window.
  *
  * The desk draws an app page as a `<webview>` on the plugin's partition. This
@@ -63,46 +127,8 @@ export const createAppPages = ({
     if (pluginId !== undefined) guard(contents, pluginId)
   })
 
-  /** Each plugin's gate, while it has a page open (and a while after, for a reload): `{ child, lines, idle, losers }`. */
-  const gates = new Map()
-  const gate = (pluginId, page, desk, onLost) => {
-    let entry = gates.get(pluginId)
-    if (!entry) {
-      const child = utilityProcess.fork(linePath, [], {
-        serviceName: 'HarnessDesk page line',
-        // Nothing of the desk's environment: it reads pages, and needs none of it.
-        env: Object.fromEntries(['SystemRoot', 'windir'].filter(key => process.env[key]).map(key => [key, process.env[key]])),
-      })
-      const made = { child, lines: 0, idle: null, losers: new Set() }
-      child.once('exit', (code) => {
-        if (gates.get(pluginId) === made) gates.delete(pluginId)
-        if (made.losers.size > 0) logger?.warn?.("a screen's line process stopped", { plugin: pluginId, code })
-        for (const lost of [...made.losers]) lost()
-      })
-      gates.set(pluginId, made)
-      entry = made
-    }
-    const held = entry
-    clearTimeout(held.idle)
-    held.idle = null
-    held.lines += 1
-    held.losers.add(onLost)
-    held.child.postMessage('harnessdesk-app:line', [page, desk])
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      held.losers.delete(onLost)
-      held.lines -= 1
-      if (held.lines > 0) return
-      held.idle = setTimeout(() => {
-        if (held.lines > 0) return
-        if (gates.get(pluginId) === held) gates.delete(pluginId)
-        held.child.kill()
-      }, gateIdleMs)
-      held.idle.unref?.()
-    }
-  }
+  /** Each plugin's gate, while it has a page open (and a while after, for a reload). */
+  const { gate } = createGates({ utilityProcess, linePath, idleMs: gateIdleMs, logger })
 
   /** Tells the window that draws a page about it, and no other window. */
   const tell = (guest, message) => {

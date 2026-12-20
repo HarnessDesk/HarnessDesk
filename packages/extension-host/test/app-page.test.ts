@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
-import { SupervisedExtensionHost } from '../src/index.js'
+import { SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '../src/index.js'
 
 /**
  * A plugin's own screen, from the host's side (docs/plugin-isolation.md).
@@ -57,7 +57,7 @@ const install = async (store: string, id: string, manifest: Record<string, unkno
   return directory
 }
 
-const harness = async (t: TestContext) => {
+const harness = async (t: TestContext, options: Partial<SupervisedExtensionHostOptions> = {}) => {
   const root = await mkdtemp(join(tmpdir(), 'hd-app-page-'))
   const store = join(root, 'plugins')
   const screen = { permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.svg' } }
@@ -68,7 +68,7 @@ const harness = async (t: TestContext) => {
     missing: await install(store, 'missing', screen, studio('missing'), false),
     newer: await install(store, 'newer', { ...screen, name: 'Newer Studio', engines: { harnessdesk: '^9.0' } }, studio('newer')),
   }
-  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, appCallGraceMs: 1500, env: { HARNESSDESK_PLUGINS: store } })
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, appCallGraceMs: 1500, env: { HARNESSDESK_PLUGINS: store }, ...options })
   t.after(async () => {
     await host.dispose()
     await rm(root, { recursive: true, force: true })
@@ -318,6 +318,39 @@ test('a handler that does not hear its call stopped keeps its place until it end
     try { await page.call('ping', null); return true } catch { return false }
   }, 'the restart after its first crash')
   assert.equal(studio()?.app?.stopped, undefined, 'one crash, restarted')
+})
+
+test('a plugin restarted too often for page calls that would not stop is stopped, and waits for the person, saying why', async (t) => {
+  // One restart allowed in the window, so the second stops it: the same rule as the default three in ten minutes.
+  const { host } = await harness(t, { appCallRestarts: { count: 1, withinMs: 60_000 } })
+  const studio = () => host.plugins().find((plugin) => plugin.identity.id === 'studio')
+  const page = host.connectApp('studio', () => {})
+  t.after(() => page.close())
+  const first = await page.call('pid', null)
+  const deaf = tracked(page, 'deaf', 20_000)
+  await until(() => deaf.state.settled, 'the first restart')
+  let second: unknown = first
+  await until(async () => {
+    try { second = await page.call('pid', null); return second !== first } catch { return false }
+  }, 'the restarted process to answer')
+  assert.equal(studio()?.app?.stopped, undefined, 'one restart, allowed')
+
+  const again = tracked(page, 'deaf', 20_000)
+  await until(() => again.state.settled, 'the second time it would not stop')
+  await until(() => studio()?.app?.stopped !== undefined, 'the stop')
+  assert.equal(studio()?.app?.stopped?.cause, 'would-not-stop')
+  const state = studio()?.state
+  assert.equal(state?.type, 'failed')
+  assert.match(state?.type === 'failed' ? state.message : '', /was stopped because calls from its page would not stop/)
+  assert.ok(host.pluginLog('studio').some((line) => /was stopped: calls from its page would not stop, 2 times in 1 minutes\. It waits for you/.test(line)))
+  // Nothing starts it again by itself, and a call says why.
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  await assert.rejects(page.call('ping', null), /would not stop/)
+  // The person's off and on starts it afresh.
+  await host.setEnabled('studio', false)
+  await host.setEnabled('studio', true)
+  await until(() => studio()?.state.type === 'active', 'the fresh start')
+  assert.equal(studio()?.app?.stopped, undefined)
 })
 
 test("a page's line binds to the plugin its page was served for: one turned off and on since is refused", async (t) => {

@@ -77,7 +77,7 @@ export type RefusalReason = 'changed' | 'version' | 'link' | 'missing' | 'other'
 export type AppPageState =
   | { readonly kind: 'off' }
   | { readonly kind: 'refused'; readonly reason: RefusalReason; readonly message: string }
-  | { readonly kind: 'crashed'; readonly at: number | null; readonly code: number | null; readonly signal: string | null }
+  | { readonly kind: 'crashed'; readonly at: number | null; readonly code: number | null; readonly signal: string | null; readonly cause?: 'would-not-stop' }
   | { readonly kind: 'starting' }
   | { readonly kind: 'running' }
 
@@ -118,6 +118,15 @@ export const crashSentence = (state: Extract<AppPageState, { kind: 'crashed' }>,
   if (state.at === null) return `Its process quit more than once${how}.`
   const at = new Date(state.at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })
   return `Its process quit at ${at}${how}.`
+}
+
+/** The Stopped state's sentence: why the desk stopped starting it, and that it waits for the person. */
+export const stoppedSentence = (state: Extract<AppPageState, { kind: 'crashed' }>, locale?: string): string => {
+  if (state.cause === 'would-not-stop') {
+    const at = state.at === null ? '' : ` at ${new Date(state.at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}`
+    return `Calls from its page kept running after they were stopped, again and again, so HarnessDesk stopped it${at}. It waits for you.`
+  }
+  return `${crashSentence(state, locale)} It was started again once and stopped again, so it waits for you. If only its page fails, Reload brings the page back while the process keeps running.`
 }
 
 /** How long the page may take before the desk says it is starting, and before it says it is not answering. */

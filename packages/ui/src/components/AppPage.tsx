@@ -9,8 +9,8 @@ import { appPageAddress, hasAppPages, onAppPageEvent, prepareAppPage, setAppDesk
 import { useDestinationPage } from '../panels/destination-page'
 import { useTopBar } from '../panels/top-bar'
 import {
-  APP_LOADING_SHOWN_MS, APP_NOT_ANSWERING_MS, appPageState, appReviewSource, appSourceLabel, appSourceTitle, crashSentence, deskTokens,
-  pageClosedSentence, QUIET, refusalSentence, type AppActivity, type AppPageClosed,
+  APP_LOADING_SHOWN_MS, APP_NOT_ANSWERING_MS, appPageState, appReviewSource, appSourceLabel, appSourceTitle, deskTokens,
+  pageClosedSentence, QUIET, refusalSentence, stoppedSentence, type AppActivity, type AppPageClosed,
 } from '../state/app-pages'
 import { useSnapshot, useStore } from '../state/context'
 import { sidebarPlacement } from '../state/workbench'
@@ -151,7 +151,7 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
         </>
       </Stated>
     : state.kind === 'crashed' ? <Stated title={`${name} stopped`}
-        description={`${crashSentence(state)} It was started again once and stopped again, so it waits for you. If only its page fails, Reload brings the page back while the process keeps running.`}>
+        description={stoppedSentence(state)}>
         <>
           <Button onClick={restart}>Restart</Button>
           <Button variant="secondary" onClick={() => setLog(true)}>Show its log</Button>

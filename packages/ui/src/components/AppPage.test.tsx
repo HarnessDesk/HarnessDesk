@@ -191,6 +191,18 @@ describe('the app page', () => {
     expect(document.body.textContent).toContain('Error: render failed')
   })
 
+  it('says when it was stopped because calls from its page would not stop, with Restart', async () => {
+    shell()
+    const store = storeWith([studio({ state: { type: 'failed', message: 'Video Studio was stopped because calls from its page would not stop.' } as PluginState, app: { icon: null, stopped: { at: new Date(2026, 11, 19, 14, 31).getTime(), code: null, signal: 'SIGKILL', cause: 'would-not-stop' } } })])
+    await mountPage(store)
+    expect(text()).toContain('Video Studio stopped')
+    expect(text()).toContain('Calls from its page kept running after they were stopped, again and again, so HarnessDesk stopped it at')
+    expect(text()).not.toContain('Its process quit')
+    const restart = [...container.querySelectorAll('button')].find(button => button.textContent === 'Restart')!
+    act(() => restart.click())
+    expect(store.restartPlugin).toHaveBeenCalledWith('video-studio')
+  })
+
   it('carries the desk’s offline notice, and tells its pages', async () => {
     shell()
     await mountPage(storeWith([studio()]))

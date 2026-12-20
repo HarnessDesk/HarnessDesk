@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { NO_PERMISSIONS, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
 
 import {
-  APP_TOKENS, appPageState, appRowState, appSourceLabel, appSourceTitle, crashSentence, deskTokens, installedApps, pageClosedSentence, QUIET,
+  APP_TOKENS, appPageState, appRowState, appSourceLabel, appSourceTitle, crashSentence, deskTokens, installedApps, pageClosedSentence, QUIET, stoppedSentence,
   readHiddenApps, runningTitle, sidebarApps,
 } from './app-pages'
 import { readDestination } from './destinations'
@@ -80,6 +80,7 @@ describe('the page’s place', () => {
 
   it('tells a crash from a refusal, starting from running, and off from both', () => {
     expect(appPageState(app('a', 'A', { app: { icon: null, stopped: { at: 1, code: 1, signal: null } } }))).toEqual({ kind: 'crashed', at: 1, code: 1, signal: null })
+    expect(appPageState(app('a', 'A', { app: { icon: null, stopped: { at: 1, code: null, signal: 'SIGKILL', cause: 'would-not-stop' } } }))).toEqual({ kind: 'crashed', at: 1, code: null, signal: 'SIGKILL', cause: 'would-not-stop' })
     expect(appPageState(app('a', 'A', { state: { type: 'loading' } as PluginState }))).toEqual({ kind: 'starting' })
     expect(appPageState(app('a', 'A'))).toEqual({ kind: 'running' })
     expect(appPageState(app('a', 'A', { enabled: false }))).toEqual({ kind: 'off' })
@@ -89,6 +90,9 @@ describe('the page’s place', () => {
     const at = new Date(2026, 11, 19, 14, 31).getTime()
     expect(crashSentence({ kind: 'crashed', at, code: 1, signal: null }, 'en-US')).toBe('Its process quit at 2:31 PM (exit code 1).')
     expect(crashSentence({ kind: 'crashed', at, code: null, signal: 'SIGKILL' }, 'en-US')).toBe('Its process quit at 2:31 PM (SIGKILL).')
+    expect(stoppedSentence({ kind: 'crashed', at, code: 1, signal: null }, 'en-US')).toMatch(/^Its process quit at 2:31 PM \(exit code 1\)\. It was started again once/)
+    expect(stoppedSentence({ kind: 'crashed', at, code: null, signal: 'SIGKILL', cause: 'would-not-stop' }, 'en-US'))
+      .toBe('Calls from its page kept running after they were stopped, again and again, so HarnessDesk stopped it at 2:31 PM. It waits for you.')
   })
 
   it('names where a plugin was installed from, never a publisher it claims', () => {

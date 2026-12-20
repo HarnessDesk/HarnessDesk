@@ -51,6 +51,7 @@ const SCENES = {
   running: [app('video-studio', 'Video Studio'), app('field-notes', 'Field Notes', { app: { icon: null } })],
   refused: [app('video-studio', 'Video Studio', { state: changed }), app('field-notes', 'Field Notes', { app: { icon: null } })],
   crashed: [app('video-studio', 'Video Studio', { state: { type: 'failed', message: 'crashed repeatedly' }, app: { icon: camera, stopped } }), app('field-notes', 'Field Notes', { app: { icon: null } })],
+  stuck: [app('video-studio', 'Video Studio', { state: { type: 'failed', message: 'Video Studio was stopped because calls from its page would not stop.' }, app: { icon: camera, stopped: { ...stopped, code: null, signal: 'SIGKILL', cause: 'would-not-stop' } } }), app('field-notes', 'Field Notes', { app: { icon: null } })],
 } satisfies Record<string, PluginInstance[]>
 
 /**
@@ -110,6 +111,7 @@ export const AppTierFrames = () => {
     {show('starting') && <Frame id="app-starting" title="Starting after half a second; not answering after fifteen"><AppDesk plugins={SCENES.running} /></Frame>}
     {show('refused') && <Frame id="app-refused" title="Refused — it changed since it was installed"><AppDesk plugins={SCENES.refused} /></Frame>}
     {show('crashed') && <Frame id="app-crashed" title="Crashed — stopped after the one restart"><AppDesk plugins={SCENES.crashed} /></Frame>}
+    {show('stuck') && <Frame id="app-stuck" title="Stopped — calls from its page would not stop"><AppDesk plugins={SCENES.stuck} /></Frame>}
     {show('closed') && <Frame id="app-closed" title="Closed by the desk — its page sent too many messages"><AppDesk plugins={SCENES.running} closed /></Frame>}
     {show('offline') && <Frame id="app-offline" title="Offline — the desk's notice"><AppDesk plugins={SCENES.running} offline ready /></Frame>}
   </div>
