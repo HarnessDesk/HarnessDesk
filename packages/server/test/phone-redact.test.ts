@@ -37,6 +37,43 @@ test('project line scrubbing preserves comments, regex literals, slash runs and 
   assert.equal(scrubProjectText('/etc/config/app.conf', cwd), 'app.conf')
 })
 
+test('relative paths reach the phone as written, in code, diff lines and prose', () => {
+  // A slash glued to a relative prefix (`..`, `.`, a glob, a closing bracket) continues that path; it never starts one.
+  for (const text of [
+    "const { health } = require('../src/health');",
+    "+const { health } = require('../src/health');",
+    "import x from './lib/util'",
+    'Create it again, but require ../src/health instead.',
+    'See ../../packages/ui/src/index.ts.',
+    'node --test ./test/health.test.js',
+    'Run the specs in src/**/test/*.ts and skip **/node_modules/**.',
+    'const file = `${root}/src/health.js`',
+    'cat $(pwd)/src/health.js',
+    'cat ${dirs[0]}/src/health.js',
+    'open dirs[0]/src/health.js',
+    'node src/../lib/util.js',
+    'Edit src/server/index.ts and ./test/health.test.ts.',
+    '-import { route } from "../../api/routes/v1"',
+    String.raw`dir ..\src\health`,
+  ]) {
+    assert.equal(scrubProjectText(text, cwd), text, text)
+    assert.equal(scrubText(text), text, text)
+  }
+})
+
+test('an absolute path is still shortened at every place one can begin', () => {
+  assert.equal(scrubProjectText("require('/Users/jane/other/health')", cwd), "require('health')")
+  assert.equal(scrubProjectText('const p = "/Users/jane/proj/src/a.ts"', cwd), 'const p = "src/a.ts"')
+  assert.equal(scrubProjectText('--out=/Users/jane/secret/a.txt', cwd), '--out=a.txt')
+  assert.equal(scrubProjectText('(see /etc/config/app.conf)', cwd), '(see app.conf)')
+  assert.equal(scrubProjectText('+/Users/jane/other/x.ts', cwd), '+x.ts')
+  assert.equal(scrubText('Saved to /Users/jane/notes/a.md.'), 'Saved to ….')
+  // A full stop glued to a path is punctuation, not a relative prefix.
+  assert.equal(scrubText('Saved file.txt./Users/jane/secret/a.txt'), 'Saved file.txt.…')
+  assert.equal(scrubText('Loading.../home/jane/.ssh/id_rsa'), 'Loading...…')
+  assert.equal(scrubText(String.raw`Wrote C:\Users\jane\acme\a.txt`), 'Wrote …')
+})
+
 test('quoted secret keys and values are redacted in structured output', () => {
   assert.equal(scrubProjectText('{"password": "placeholder", "DB_TOKEN": "short"}', cwd), '{"password": …, "DB_TOKEN": …}')
 })
@@ -126,26 +163,4 @@ test('the home directory never becomes a project display name', () => {
   assert.equal(folderName(homedir()) === null, true)
   assert.equal(folderName(`${homedir()}/`) === null, true)
   assert.equal(folderName('/workspace/alpha'), 'alpha')
-})
-
-test('relative paths in code, diffs and prose pass through whole', () => {
-  // A phone approval that shows different code from what the agent wrote gets the wrong answer.
-  const lines = [
-    "const { health } = require('../src/health');",
-    "import x from './lib/util'",
-    "+const { health } = require('../src/health')",
-    '-import { route } from "../../api/routes/v1"',
-    'Create it again, but require ../src/health instead.',
-    'Edit src/server/index.ts and ./test/health.test.ts.',
-  ]
-  for (const line of lines) {
-    assert.equal(scrubProjectText(line, cwd), line, line)
-    assert.equal(scrubText(line), line, line)
-  }
-})
-
-test('absolute paths are still shortened next to relative ones', () => {
-  const shown = scrubText("require('../src/health') and /Users/jane/proj/secret/notes.md")
-  assert.ok(shown.startsWith("require('../src/health') and "), shown)
-  assert.ok(!shown.includes('/Users/jane'), shown)
 })
