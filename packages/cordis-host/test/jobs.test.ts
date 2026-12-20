@@ -494,13 +494,13 @@ test('a plugin puts files from its job’s folder or, with workspace.read, from 
     'without workspace.read the project is not the plugin’s to copy from')
   await assert.rejects(work.putArtifact(other, { name: 'notes.md', bytes: Buffer.from('x'), job: job.id }), /No job/,
     'a job is its own plugin’s: another plugin naming it is refused')
-  assert.equal((await work.putArtifact(reader, { name: 'notes.md', path: join(project, 'notes.md') }, project)).kind, 'document')
-  await assert.rejects(work.putArtifact(reader, { name: 's.txt', path: join(outside, 'secret.txt') }, project), /outside the project/)
-  await assert.rejects(work.putArtifact(reader, { name: 's.txt', path: join(project, 'link.txt') }, project), /outside the project/,
+  assert.equal((await work.putArtifact(reader, { name: 'notes.md', path: join(project, 'notes.md') }, project, project)).kind, 'document')
+  await assert.rejects(work.putArtifact(reader, { name: 's.txt', path: join(outside, 'secret.txt') }, project, project), /outside the project/)
+  await assert.rejects(work.putArtifact(reader, { name: 's.txt', path: join(project, 'link.txt') }, project, project), /outside the project/,
     'a link inside the project that leads out is outside it')
-  await assert.rejects(work.putArtifact(reader, { name: 'x', path: join(state, 'jobs', 'jobs.json') }, project), /outside the project/,
+  await assert.rejects(work.putArtifact(reader, { name: 'x', path: join(state, 'jobs', 'jobs.json') }, project, project), /outside the project/,
     'the desk’s own data is not a plugin’s to copy')
-  await assert.rejects(work.putArtifact(reader, { name: 'x' }, project), /one of the two/)
+  await assert.rejects(work.putArtifact(reader, { name: 'x' }, project, project), /one of the two/)
 
   const status = await work.jobStatus(blind, job.id)
   assert.deepEqual(status.job.artifacts, [fromJob.reference])
@@ -817,6 +817,53 @@ test('ctx.jobs: a job that waited its turn runs in the project it was started in
   assert.equal(ended.state, 'failed')
   assert.equal(ended.error, JOB_PROJECT_MOVED)
   assert.deepEqual(ran, [there.id], 'its code never ran in the other project')
+})
+
+test('ctx.jobs: a job puts a project file only from where its plugin reads, which a subfolder opened in a larger checkout narrows', async (t) => {
+  const { board, store, project } = await workHost(t)
+  const app = join(project, 'app')
+  await mkdir(app)
+  await writeFile(join(project, 'above.txt'), 'the checkout above the folder opened')
+  await writeFile(join(app, 'notes.md'), '# app')
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Collect' }) }))
+  // Opened at a subfolder: a run is admitted to the repository, and reads stay in the subfolder.
+  kernel.setWorkspace({ root: app, branch: 'main', admitted: [project] })
+  kernel.setShellWorkspaceResolver(async () => ({ root: project, enterCheckout: false }))
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  const outcomes: Record<string, string> = {}
+  const attempt = async (label: string, body: () => Promise<unknown>): Promise<void> => {
+    try { await body(); outcomes[label] = 'kept' } catch (error) { outcomes[label] = error instanceof Error ? error.message : String(error) }
+  }
+  await kernel.load({
+    manifest: { id: 'acme.collect', name: 'Collect', proposedApi: ['jobs', 'artifacts'], permissions: { workspace: { read: true, write: false } } },
+    plugin: {
+      name: 'acme-collect',
+      inject: ['fs'],
+      apply(ctx: HarnessContext) {
+        ctx.jobs.define('collect', {
+          title: 'Collect',
+          run: async (_input, job) => {
+            await attempt('fs', () => ctx.fs.read(join(project, 'above.txt')))
+            await attempt('job', () => job.artifacts.put({ name: 'above.txt', path: join(project, 'above.txt') }))
+            await attempt('ctx', () => ctx.artifacts.put({ name: 'above.txt', path: join(project, 'above.txt') }))
+            await attempt('app', () => job.artifacts.put({ name: 'notes.md', path: join(app, 'notes.md') }))
+            return null
+          },
+        })
+      },
+    },
+  })
+  const job = board.start({ plugin: 'acme.collect', kind: 'collect', title: 'Collect', startedBy: 'person', scope: { workspaceRoot: project } })
+  const done = await board.settled(job.id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.equal(done.project, project, 'the job is the repository’s')
+  assert.match(outcomes['fs'] ?? '', /outside/, 'ctx.fs reads only the folder opened')
+  assert.match(outcomes['job'] ?? '', /outside the project/, 'nor does a put copy from above it')
+  assert.match(outcomes['ctx'] ?? '', /outside the project/)
+  assert.equal(outcomes['app'], 'kept', 'a file in the folder opened is put')
+  assert.deepEqual(store.list({ plugin: 'acme.collect' }).map((facts) => facts.name), ['notes.md'])
 })
 
 test('ctx.jobs: a job its code starts belongs to the same conversation and project', async (t) => {

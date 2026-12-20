@@ -594,7 +594,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     sameJobProject(request.scope, admission.scope)
     const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
     return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) =>
-      this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, body)), admission.enterCheckout))
+      this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined))), admission.enterCheckout))
   }
 
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined

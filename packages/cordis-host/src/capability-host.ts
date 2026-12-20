@@ -169,6 +169,11 @@ export class PluginCapabilityHost {
     this.#runtime.setWorkspace(state)
   }
 
+  /** The folder this plugin's file reads are held to under a lease, as `fs` serves them here. */
+  readsUnder(lease: CapabilityLease | undefined): string | undefined {
+    return this.#runtime.withContextWorkspace(lease?.root, () => this.#runtime.workspace.root ?? undefined, lease?.enterCheckout ?? false)
+  }
+
   /** `job` is the signal of the job the call belongs to, when it belongs to one: its Stop ends the call's program. */
   serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal): Promise<unknown> {
     const request = readCapabilityRequest(raw)

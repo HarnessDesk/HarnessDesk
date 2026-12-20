@@ -73,7 +73,7 @@ export interface JobStartRequest {
 export interface ArtifactPutSpec {
   /** The file name a person sees, extension included. */
   readonly name: string
-  /** A file to copy in: inside the job's own folder, or inside the project with `workspace.read`. */
+  /** A file to copy in: inside the job's own folder, or, with `workspace.read`, one `ctx.fs` could read. */
   readonly path?: string
   readonly bytes?: Uint8Array
   /** Worked out from the name when left out. */
@@ -107,8 +107,14 @@ export interface PluginWork {
   stopJob(plugin: PluginRef, jobId: string): Promise<boolean>
   jobProgress(plugin: PluginRef, jobId: string, progress: PluginJobProgress): Promise<void>
   jobLog(plugin: PluginRef, jobId: string, line: string): Promise<void>
-  /** `root` is the checkout the call runs in, as its caller admitted it. */
-  putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string): Promise<ArtifactFacts>
+  /**
+   * `root` is the checkout the call runs in, as its caller admitted it.
+   * `reads` is the folder the plugin's own file reads are held to in that
+   * call, as `ctx.fs` holds them: the workspace as it was opened, which a
+   * subfolder opened in a larger checkout keeps narrower than the checkout.
+   * Without one, a file is put only from the job's own folder.
+   */
+  putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string, reads?: string): Promise<ArtifactFacts>
   listArtifacts(plugin: PluginRef, filter?: { readonly kind?: ArtifactKind; readonly job?: string }): Promise<readonly ArtifactFacts[]>
   openArtifact(plugin: PluginRef, reference: string, range?: ArtifactRange): Promise<Uint8Array>
 }
@@ -215,7 +221,7 @@ export class PluginWorkHost implements PluginWork {
     this.options.board.log(job.id, typeof line === 'string' ? line : String(line))
   }
 
-  async putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string): Promise<ArtifactFacts> {
+  async putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string, reads?: string): Promise<ArtifactFacts> {
     const job = request.job === undefined ? undefined : this.#ownJob(plugin, request.job)
     if (job && isFinishedJobState(job.state)) throw new Error('That job has ended; an artifact is put while its job runs.')
     const project = job ? job.project : root
@@ -224,7 +230,7 @@ export class PluginWorkHost implements PluginWork {
     if (hasPath === hasBytes) throw new Error('Put an artifact from a `path` or from `bytes`, one of the two.')
     if (hasBytes && request.bytes!.byteLength > ARTIFACT_BYTES_LIMIT) throw new Error('Bytes are put up to 64 MB; write a larger file and put its path.')
     // A file is opened once, here, and copied from that handle: what is read is what was checked.
-    const handle = hasBytes ? undefined : await this.#openReadable(plugin, request.path!, job, project)
+    const handle = hasBytes ? undefined : await this.#openReadable(plugin, request.path!, job, project, reads)
     try {
       const commit = project ? await this.options.commitOf?.(project).catch(() => undefined) : undefined
       const facts = await this.options.store.put({
@@ -248,18 +254,20 @@ export class PluginWorkHost implements PluginWork {
 
   /**
    * A file a plugin may hand over: one in the job's own folder, which the
-   * host made for that job, or one in the project, which takes
-   * `workspace.read`, the grant that reads the project anyway. Both sides are
-   * resolved through the filesystem, so a link cannot lead out.
+   * host made for that job, or one it could read anyway: with
+   * `workspace.read`, inside the project and inside the folder its reads are
+   * held to, which for a subfolder opened in a larger checkout is that
+   * subfolder. Both sides are resolved through the filesystem, so a link
+   * cannot lead out.
    *
    * The file is opened without following a link at its end, and the path,
    * resolved again once it is open, must still name that same file inside the
    * same folder: a file swapped for a link between the check and the read is
    * refused, and one swapped after the open is not what gets read.
    */
-  async #openReadable(plugin: PluginRef, path: string, job: PluginJob | undefined, project: string | undefined): Promise<FileHandle> {
+  async #openReadable(plugin: PluginRef, path: string, job: PluginJob | undefined, project: string | undefined, reads: string | undefined): Promise<FileHandle> {
     const workDir = job ? this.options.board.workDir(job.id) : undefined
-    const base = workDir ?? project
+    const base = workDir ?? reads
     const target = isAbsolute(path) ? path : base ? resolve(base, path) : null
     if (!target) throw new PermissionDenied('workspace', 'a relative path needs a job or an open project')
     const inWorkDir = workDir !== undefined && pathWithin(workDir, target)
@@ -267,11 +275,11 @@ export class PluginWorkHost implements PluginWork {
       if (!plugin.permissions.workspace.read) {
         throw new PermissionDenied('workspace.read', 'this plugin cannot read the workspace; put the file in the job’s own folder, or put bytes')
       }
-      if (!project || !pathWithin(project, target)) {
+      if (!project || !reads || !pathWithin(project, target) || !pathWithin(reads, target)) {
         throw new PermissionDenied('workspace', `${path} is outside the project and outside the job’s own folder`)
       }
     }
-    const root = inWorkDir ? workDir! : project!
+    const root = inWorkDir ? workDir! : reads!
     const real = await realpath(target).catch(() => {
       throw new Error(`No file at ${path}.`)
     })
@@ -395,15 +403,19 @@ export class JobWiring {
     }
   }
 
-  /** Runs a kind's code for a job the host started. */
-  async run(request: JobRunRequest, signal: AbortSignal, enter: <T>(root: string | undefined, body: () => T) => Promise<T>): Promise<unknown> {
+  /**
+   * Runs a kind's code for a job the host started. `enter` runs the body in
+   * the job's checkout and hands it the folder the plugin's reads are held
+   * to there.
+   */
+  async run(request: JobRunRequest, signal: AbortSignal, enter: <T>(root: string | undefined, body: (reads: string | undefined) => T) => Promise<T>): Promise<unknown> {
     const defined = this.kinds.get(JobWiring.key(request.plugin, request.kind))
     if (!defined) throw new Error(`The plugin no longer defines the job kind ${request.kind}.`)
     const ref = refOf(defined.owner)
     const work = this.host()
     const project = request.scope.workspaceRoot ?? null
     const quiet = (promise: Promise<unknown>): void => { promise.catch(() => undefined) }
-    const handle: JobHandle = Object.freeze({
+    const handleFor = (reads: string | undefined): JobHandle => Object.freeze({
       id: request.jobId,
       signal,
       workDir: request.workDir,
@@ -413,13 +425,13 @@ export class JobWiring {
       },
       log: (line: string) => { quiet(work.jobLog(ref, request.jobId, String(line))) },
       artifacts: Object.freeze({
-        put: (spec: ArtifactPutSpec) => work.putArtifact(ref, { ...readPutSpec(spec), job: request.jobId }, project ?? undefined),
+        put: (spec: ArtifactPutSpec) => work.putArtifact(ref, { ...readPutSpec(spec), job: request.jobId }, project ?? undefined, reads),
       }),
     })
     const input = (typeof request.input === 'object' && request.input !== null ? request.input : {}) as Record<string, unknown>
     if (signal.aborted) throw new Error('Stopped before it started.')
     const running = { id: request.jobId, plugin: request.plugin, scope: request.scope }
-    return enter(project ?? undefined, () => currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handle))))
+    return enter(project ?? undefined, (reads) => currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handleFor(reads)))))
   }
 }
 
@@ -690,7 +702,9 @@ export class ArtifactsService implements ArtifactsApi {
 
   put(spec: ArtifactPutSpec): Promise<ArtifactFacts> {
     const job = currentJob.getStore()?.id
-    return this.wiring.host().putArtifact(refOf(this.owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, this.runtime.workspace.root ?? undefined)
+    // The call's own workspace: where it runs, and the folder its reads are held to.
+    const root = this.runtime.workspace.root ?? undefined
+    return this.wiring.host().putArtifact(refOf(this.owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, root, root)
   }
 
   list(filter: { readonly kind?: ArtifactKind; readonly job?: string } = {}): Promise<readonly ArtifactFacts[]> {

@@ -194,6 +194,43 @@ test('an agent’s job in an installed plugin cannot write through the editor, e
   assert.deepEqual(reached, ['/work/a.txt'], 'a person’s job writes as the plugin was allowed to')
 })
 
+/** A job that tries to read and to put a file above the folder opened, and one inside it, and answers how each went. */
+const COLLECTS = `export const plugin = {
+  name: 'clips', inject: ['fs'],
+  apply(ctx) {
+    const tried = async (body) => { try { await body(); return 'kept' } catch (error) { return error.message } }
+    ctx.jobs.define('collect', {
+      title: 'Collect',
+      run: async (input, job) => ({
+        fs: await tried(() => ctx.fs.read(input.above)),
+        job: await tried(() => job.artifacts.put({ name: 'above.txt', path: input.above })),
+        ctx: await tried(() => ctx.artifacts.put({ name: 'above.txt', path: input.above })),
+        app: await tried(() => job.artifacts.put({ name: 'notes.md', path: input.inside })),
+      }),
+    })
+  },
+}`
+
+test('an installed plugin’s job puts a project file only from where the plugin reads, which a subfolder opened in a larger checkout narrows', async (t) => {
+  const { host, board, artifacts, project, work } = await setup(t, 1500, { source: COLLECTS, permissions: { workspace: { read: true } } })
+  const app = join(project, 'app')
+  await mkdir(app)
+  await writeFile(join(project, 'above.txt'), 'the checkout above the folder opened')
+  await writeFile(join(app, 'notes.md'), '# app')
+  // Opened at a subfolder: the job runs for the repository, and reads stay in the subfolder.
+  host.setWorkspace({ root: app, branch: 'main', admitted: [project] })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const started = await work.startJob(plugin, { kind: 'collect', startedBy: 'person', input: { above: join(project, 'above.txt'), inside: join(app, 'notes.md') }, scope: { workspaceRoot: project } })
+  const done = await board.settled(started.id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  const outcomes = done.result as Record<string, string>
+  assert.match(outcomes['fs'] ?? '', /outside/, 'ctx.fs reads only the folder opened')
+  assert.match(outcomes['job'] ?? '', /outside the project/, 'nor does a put copy from above it')
+  assert.match(outcomes['ctx'] ?? '', /outside the project/)
+  assert.equal(outcomes['app'], 'kept', 'a file in the folder opened is put')
+  assert.deepEqual(artifacts.list({ plugin: 'clips' }).map((facts) => facts.name), ['notes.md'])
+})
+
 test('stopping an installed plugin’s job reaches its signal in the plugin’s process', async (t) => {
   const { host, board } = await setup(t)
   const start = host.list('tool').find((tool) => tool.name === 'start_wait')!

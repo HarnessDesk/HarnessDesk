@@ -512,7 +512,7 @@ export class PluginHostProcess {
         }
         const release = leased?.hold()
         try {
-          return await work.putArtifact(plugin, put, leased ? leased.lease.root : this.#openRoot ?? undefined)
+          return await work.putArtifact(plugin, put, leased ? leased.lease.root : this.#openRoot ?? undefined, this.#capabilities.readsUnder(leased?.lease))
         } finally {
           release?.()
         }

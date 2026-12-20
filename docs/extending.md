@@ -800,9 +800,11 @@ that made it, the commit checked out in the project and a `build` when you
 give one, when it was made, and how long it is kept. `retention` is `{ keep:
 N }` — the newest N of that kind from your plugin in that project — or `{
 days: N }`; the default is `{ keep: 10 }`, and the desk clears the rest on its
-own. A `path` is read from the job's own folder, or from the project with
-`workspace.read`; bytes go up to 64 MB, and `open` reads up to 32 MB at a
-time. You list and open only your own artifacts.
+own. A `path` is read from the job's own folder, or, with `workspace.read`,
+from a file `ctx.fs` could read there — so a project opened at a subfolder
+of a repository puts files from that subfolder, not from the repository
+around it; bytes go up to 64 MB, and `open` reads up to 32 MB at a time. You
+list and open only your own artifacts.
 
 An agent is never handed an artifact's bytes: `job_status` gives it the
 reference, `artifact:<id>`, with the facts above. A panel shows one with an
