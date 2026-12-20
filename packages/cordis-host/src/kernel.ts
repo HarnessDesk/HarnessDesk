@@ -438,14 +438,27 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   // ------------------------------------------------------------ proposed APIs
 
+  /** The reconsideration under way, which the next one waits for. */
+  #reconsidering: Promise<void> = Promise.resolve()
+
   /**
    * Asks again, for every plugin that names proposed APIs, whether it may
    * run: called when the answer `proposedApiAllowed` gives has changed. One
    * that now may is started, one that no longer may is stopped, and each is
    * listed as it now stands. Plugins that name none are not touched.
+   *
+   * One runs at a time, each looking at the plugins as the one before left
+   * them, so two overlapping asks never start the same plugin twice.
    */
-  async reconsiderProposedApis(): Promise<void> {
+  reconsiderProposedApis(): Promise<void> {
+    const run = this.#reconsidering.then(() => this.#reconsiderProposedApis())
+    this.#reconsidering = run.catch(() => {})
+    return run
+  }
+
+  async #reconsiderProposedApis(): Promise<void> {
     for (const entry of [...this.#plugins.values()]) {
+      if (this.#plugins.get(entry.identity.id) !== entry) continue
       if (!entry.enabled || !entry.definition.manifest.proposedApi?.length) continue
       const allowed = this.#proposalRefusal(entry.definition.manifest) === null
       if (allowed === !entry.refused) continue

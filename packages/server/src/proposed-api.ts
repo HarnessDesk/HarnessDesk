@@ -37,11 +37,18 @@ export class ProposedApiSwitch {
     return { packaged, saved, allowed: !packaged || saved }
   }
 
-  async set(allowed: boolean): Promise<ProposedApiState> {
-    await this.options.save({ [ProposedApiSwitch.PREFERENCE]: allowed })
-    // Asked whatever the saved value was before: the plugins hold the answer
-    // they started under, and only one that differs from this one moves.
-    await this.options.reconsider()
-    return this.read()
+  /** The set under way: sets apply in the order they arrive, one at a time. */
+  #setting: Promise<unknown> = Promise.resolve()
+
+  set(allowed: boolean): Promise<ProposedApiState> {
+    const run = this.#setting.then(async () => {
+      await this.options.save({ [ProposedApiSwitch.PREFERENCE]: allowed })
+      // Asked whatever the saved value was before: the plugins hold the answer
+      // they started under, and only one that differs from this one moves.
+      await this.options.reconsider()
+      return this.read()
+    })
+    this.#setting = run.catch(() => {})
+    return run
   }
 }

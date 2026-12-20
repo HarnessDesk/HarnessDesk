@@ -82,6 +82,15 @@ test('only the switch writes the choice, and setting it again puts the plugins r
   assert.equal(stateOf(), 'active')
   await host.call('plugin/proposedApi/set', { allowed: false })
   assert.equal(stateOf(), 'failed')
+
+  // Two windows answering at once: each set applies in turn, the last one wins.
+  const answers = await Promise.all([
+    host.call('plugin/proposedApi/set', { allowed: true }),
+    host.call('plugin/proposedApi/set', { allowed: false }),
+    host.call('plugin/proposedApi/set', { allowed: true }),
+  ])
+  assert.deepEqual(answers.map((answer) => answer.allowed), [true, false, true])
+  assert.equal(stateOf(), 'active')
 })
 
 test('a backup cannot turn proposed APIs on', async (t) => {

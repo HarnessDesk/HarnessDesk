@@ -129,6 +129,37 @@ test('a host that does not allow proposals lists the plugin as failed, and allow
   assert.equal(stateOf(kernel, 'named')?.type, 'failed', 'turning the switch off stops it again')
 })
 
+test('overlapping reconsiderations start a plugin once, and turning off leaves no service behind', async (t) => {
+  const { disposed } = defineProbe(t)
+  let made = 0
+  let applied = 0
+  t.after(defineProposal('counted', 'Counts the services it makes; exists only in tests.', (scope) => {
+    made += 1
+    scope.onDispose(() => { made -= 1 })
+    return {}
+  }))
+  let allowed = false
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => allowed })
+  t.after(() => kernel.dispose())
+  await kernel.load({
+    manifest: { id: 'named', name: 'named', proposedApi: ['probe', 'counted'] },
+    plugin: { name: 'named', async apply() { applied += 1; await new Promise((resolve) => setTimeout(resolve, 20)) } },
+  })
+  assert.equal(stateOf(kernel, 'named')?.type, 'failed')
+
+  allowed = true
+  await Promise.all([kernel.reconsiderProposedApis(), kernel.reconsiderProposedApis(), kernel.reconsiderProposedApis()])
+  assert.equal(stateOf(kernel, 'named')?.type, 'active')
+  assert.equal(applied, 1, 'started once')
+  assert.equal(made, 1, 'one service of each proposal')
+
+  allowed = false
+  await Promise.all([kernel.reconsiderProposedApis(), kernel.reconsiderProposedApis()])
+  assert.equal(stateOf(kernel, 'named')?.type, 'failed')
+  assert.equal(made, 0, 'every service it was given is disposed')
+  assert.deepEqual(disposed, ['named'])
+})
+
 test('the kernel refuses proposals unless its host says otherwise', async (t) => {
   defineProbe(t)
   const kernel = new ExtensionKernel()
