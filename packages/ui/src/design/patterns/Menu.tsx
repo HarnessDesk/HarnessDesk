@@ -273,9 +273,17 @@ export interface MenuItemProps {
   readonly name?: string
   /** Which end of a long choice name gives way. The start gives way by default. */
   readonly truncateNameFrom?: 'start' | 'end'
+  /**
+   * A visible second line, earned only by a consequence the label cannot
+   * carry, a fact that varies per row, or a name with no meaning of its own
+   * (AGENTS.md rule 9). A refusal arrives through `disabled`. A sentence on
+   * every row of a group is one `MenuNote`; a state that fits in a word is a
+   * `badge`. Anything else is `title`.
+   */
   readonly hint?: ReactNode
   readonly shortcut?: string
   readonly value?: ReactNode
+  /** What the row means, on hover and as its accessible description: where a row's sentence goes by default. */
   readonly title?: string
   readonly badge?: ReactNode
   readonly trailing?: ReactNode

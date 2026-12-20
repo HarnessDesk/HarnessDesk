@@ -9609,3 +9609,31 @@ is never offered Observe or held to one.
 Rule: a plugin step that changes something outside the conversation is a
 declared action, and a public step that cannot be undone is never answered
 once for all.
+
+## The Permissions menu lists names; a risky level wears one word — 2026-12-20
+
+Reverses "A permission level says under its name what it lets through"
+(2026-12-09) for the menu, not for the chip. With every level's sentence
+under its name, the Permissions menu of an agent with sandbox levels,
+profiles, approvals and a reviewer ran past the window's height and read
+as a manual: eleven rows, nine of them two or three lines tall. Every
+other composer menu already lists names only (the pass of 2026-11-25 in
+docs/design.md), and the reason round 18 gave, that a name cannot say what
+the level lets through, is answered once the person hovers, and on the
+chip, whose name and hover open on "Permissions:" and carry the chosen
+level's sentence.
+
+So a permission choice keeps its runtime's sentence on hover only, where it
+is also the row's accessible description. A choice the adapter marks
+`risk: 'high'` (full access, never asking, bypassing permissions) wears a
+**Risky** chip on its label line: the one fact a person must not miss,
+said in a word, at no row height. The note over the menu says whom the
+setting is for in a few words ("For this chat."); how a level carries to
+the project's next chat stays on the chip's hover. A fact that varies by
+computer stays in view: Codex states that Workspace write asks before each
+edit where its Windows sandbox is not ready as one option note under the
+list, rather than as that row's second line.
+
+Rule: a composer menu row has no second line unless it is a refusal; a
+choice's meaning is its `title`, and a level that widens the agent the most
+is marked with a chip, not a sentence.

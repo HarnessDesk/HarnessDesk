@@ -573,6 +573,13 @@ const choiceLabel = (option: ConfigOption, choice: OptionChoice) => (
 )
 
 /**
+ * The word a permission level wears when its adapter marks it as the widest
+ * (`risk: 'high'`: full access, never asking, bypassing permissions). The
+ * menu shows no row icons, so without it nothing in the list set these apart.
+ */
+const RISKY = <Chip size="sm" tone="danger">Risky</Chip>
+
+/**
  * One select's choices, as radio rows. A disabled choice still lists so the
  * reason can be read; it just refuses clicks. Choices that declare a
  * `group` are listed under it.
@@ -610,14 +617,14 @@ const ChoiceRows = ({
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
               name={option.category === 'model' ? choice.label : undefined}
-              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default' : undefined}
-              /* What a choice means is the hover's to say: a menu is a list of names. A
-                 permission level is the exception (blind test round 18): "Auto" or "Accept
-                 edits" cannot say what the agent then does without asking, a consequence the
-                 label cannot carry (rule 9), so the runtime's line shows under it. A named
-                 profile is the person's own and keeps its words on hover. */
-              {...(choice.description ? (option.category === '_permissions' && !choice.group
-                ? { hint: choice.description, title: choice.description } : { title: choice.description }) : {})}
+              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default'
+                : option.category === '_permissions' && choice.risk === 'high' ? RISKY : undefined}
+              /* What a choice means is the hover's to say, and the row's accessible
+                 description: a menu is a list of names (rule 9). With every permission
+                 level's sentence under it, the menu ran past the window (2026-12-20), so a
+                 level says what it lets through on hover, as the chip does, and the widest
+                 wear one word instead of a sentence. */
+              {...(choice.description ? { title: choice.description } : {})}
               disabled={option.disabled || choice.disabled}
               onSelect={() => void (key ? store.setOption(option.id, choice.value, key) : store.setOption(option.id, choice.value))}
             />
@@ -758,14 +765,16 @@ export const PermissionControl = () => {
         : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
   // Whom the setting is for, said once at the top of its menu: the chip never
   // said whether it moved this chat or every chat (blind test round 24). One
-  // line for the group, not a hint on every row (AGENTS.md rule 9).
+  // line for the group, not a hint on every row (AGENTS.md rule 9), and a few
+  // words: how a level carries to the next chat is `origin`, on the chip's
+  // hover and in its accessible description (2026-12-20).
   const scope = first?.id === HOST_APPROVALS_OPTION_ID
-    ? 'This project. Its next chat starts on the same choice.'
+    ? 'For this project.'
     : live
-      ? 'This chat. New chats in this project start at the same level when it is a careful one.'
+      ? 'For this chat.'
       : carried
-        ? `This chat. ${CARRIED_NOTE}`
-        : 'This chat, and new chats with this agent.'
+        ? CARRIED_NOTE
+        : 'For this chat and new chats with this agent.'
   // Name and hover both open on "Permissions:", so a chip reading only "Auto"
   // says which setting it is before what it is set to (blind test round 18).
   const what = current && current !== 'Permissions' && meaning ? `Permissions: ${current} — ${meaning}`

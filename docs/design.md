@@ -768,7 +768,11 @@ submenu's `title`. A runtime that describes every choice well still gets one
 line per row, because the person opening the menu already knows what they came
 to pick, and a menu that explains itself on every row has explained nothing. The
 lines that stay are not explanations: a refusal (the reason a row is greyed),
-"Nothing matches" in a filter, and a model the agent can no longer serve.
+"Nothing matches" in a filter, and a model the agent can no longer serve. A
+permission level the adapter marks `risk: 'high'` wears a **Risky** chip on its
+label line rather than its sentence, and a fact the adapter states about a whole
+list (what Manual still runs without asking, or that Workspace write asks before
+each edit on a Windows desk whose sandbox is not ready) is one note under it.
 
 ### An earned line has to arrive whole
 
