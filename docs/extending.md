@@ -1241,21 +1241,53 @@ Which step a change needs:
 | The change | The step |
 | --- | --- |
 | A new service, method, property or manifest field | minor (`1.1` → `1.2`) |
+| A required member added to a type a plugin writes, such as a manifest field or a property of a spec it passes in | major |
 | A member marked `@deprecated` | minor; it is still there |
-| A member removed, renamed, or its type, parameters, `readonly` or `?` changed | major (`1` → `2`) |
+| An optional addition: optional properties added to an object type, or optional parameters added after a function's last one | minor |
+| A wider input: a type a plugin only writes comes to accept more — a union gains a member, a property or argument may now be left out | minor |
+| A member removed, renamed, or its type, parameters, `readonly` or `?` changed in any other way | major (`1` → `2`) |
 | A doc comment, or code behind an unchanged surface | none |
+
+Both minor changes leave every plugin made for the old line working. An
+object a plugin builds need not set the new optional property, and one it
+reads may lack it. A function it calls still takes the old arguments, and one
+it implements may ignore the new ones. A manifest or an argument the plugin
+wrote before is still accepted. Widening is a minor step only where the
+plugin writes and the host reads: in the manifest, in the plugin definition,
+and in the arguments a plugin passes to the methods it calls. Where a plugin
+reads a type, such as a value `ctx` returns or an argument the host passes to
+a method the plugin implements, a widened type can hand the plugin a value it
+never handled, so that change is major. A type a plugin both writes and reads
+counts as read. Narrowing is always major. The report works out which way a
+value goes from the lines themselves. It starts from what each root is: `ctx`
+is read, and the plugin definition and the manifest file are written. An
+argument goes the other way from its function, and a named type takes the
+way of every place that names it.
+
+Some types are used where their exact shape matters: a record's keys, each
+of them a property the record must have, or an argument to a generic type of
+our own, which may use it in any way. In those positions every change is
+major, even an optional addition. So is any change to a named type used
+there.
+
+Parameter names are not part of a line, so an optional parameter inserted
+before another one of a type that accepts the old argument looks like one
+added at the end. Insert a parameter only at the end.
 
 `pnpm plugin-api` reads the surface from the sources, writes the report, and
 records the version in
 [`plugin-api-history.json`](../packages/cordis-host/plugin-api-history.json):
-a digest of the whole surface and a hash for every line, so the next change
-can be measured against it. It refuses to record a changed surface under a
+the text of every line and a digest over them, so the next change can be
+measured against it, and so a changed line can be read for the rule it
+follows. It refuses to record a changed surface under a
 version the upstream branches already record, and says which version to set
 instead. `node script/plugin-api-report.mjs --check`, which `pnpm verify`,
 `pnpm check:push` and CI run, fails when the report is stale, when its version
 is not `PLUGIN_API_VERSION`, when the surface is not the one recorded for that
 version, or when a step between two recorded versions is too small for what
-changed. Each failure names the version to set and the command to run.
+changed. Each failure names the version to set and the command to run. Both
+commands print each line they counted as a minor change, the rule it
+followed, and what it gained.
 
 ### Proposed APIs
 

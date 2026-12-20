@@ -16,14 +16,21 @@ import { PLUGIN_API_VERSION } from '../src/index.js'
 
 interface Entry { readonly path: string; readonly line: string; readonly shape: string; readonly deprecated?: boolean }
 interface SurfaceRecord { readonly digest: string; readonly entries: Readonly<Record<string, string>> }
-interface History { readonly versions: readonly { readonly version: string; readonly digest: string; readonly entries: Readonly<Record<string, string>> }[] }
+interface History { readonly format?: number; readonly versions: readonly { readonly version: string; readonly digest: string; readonly entries: Readonly<Record<string, string>> }[] }
 type Step = 'major' | 'minor' | 'none'
+interface Diff { added: string[]; removed: string[]; changed: string[]; required: string[]; compatible: { path: string; rule: string; reason: string }[]; step: Step }
+type Direction = 'input' | 'read' | 'both' | 'fixed'
 interface Gate {
   readonly REPORT: string
   readonly HISTORY: string
+  readonly FORMAT: number
   readSurface(root: string, options: object): { stable: Entry[]; proposed: Entry[] }
   recordOf(entries: readonly Entry[]): SurfaceRecord
-  diffSurfaces(before: SurfaceRecord['entries'], after: SurfaceRecord['entries']): { added: string[]; removed: string[]; changed: string[]; step: Step }
+  digestOf(entries: SurfaceRecord['entries']): string
+  diffSurfaces(before: SurfaceRecord['entries'], after: SurfaceRecord['entries']): Diff
+  compatibleChange(path: string, before: string, after: string, direction?: Direction): { rule: string; reason: string } | null
+  directions(entries: SurfaceRecord['entries']): Record<string, Direction>
+  lastStepReport(history: History): string
   checkSurface(input: { version: string; record: SurfaceRecord; history: History; report: string | null; expectedReport: string }): string[]
   recordVersion(history: History, version: string, record: SurfaceRecord, options?: { replaceable?: (version: string) => boolean }): { history: History; recorded: boolean }
   renderReport(input: { version: string; stable: readonly Entry[]; proposed: readonly Entry[] }): string
@@ -47,7 +54,7 @@ export interface Jobs { run(name: string): Promise<void> }
 export interface ProposedApis { readonly jobs?: Jobs }`,
 }
 
-const surfaceOf = async (files: Record<string, string>) => {
+const surfaceOf = async (files: Record<string, string>, roots = [{ file: 'src/context.ts', name: 'HarnessContext' }]) => {
   const root = await mkdtemp(join(tmpdir(), 'plugin-api-'))
   try {
     for (const [file, text] of Object.entries(files)) {
@@ -55,7 +62,7 @@ const surfaceOf = async (files: Record<string, string>) => {
       await writeFile(join(root, file), text)
     }
     return gate.readSurface(root, {
-      roots: [{ file: 'src/context.ts', name: 'HarnessContext' }],
+      roots,
       proposed: { file: 'src/proposals.ts', name: 'ProposedApis' },
       own: ['src'],
       sources: {},
@@ -72,6 +79,7 @@ const edited = (from: string, to: string) => {
 }
 
 const historyOf = (...versions: [string, SurfaceRecord][]): History => ({
+  format: 2,
   versions: versions.map(([version, record]) => ({ version, ...record })),
 })
 
@@ -132,7 +140,7 @@ test('a changed surface without a version step is refused, and the refusal names
   assert.equal(problems.length, 1)
   assert.match(problems[0]!, /changed, but PLUGIN_API_VERSION is still 1\.0\.0/)
   assert.match(problems[0]!, /set PLUGIN_API_VERSION in packages\/cordis-host\/src\/plugin-api\.ts to 2\.0\.0, then run `pnpm plugin-api`/)
-  assert.match(problems[0]!, /removed {2}HarnessContext\.tools/)
+  assert.match(problems[0]!, /removed +HarnessContext\.tools/)
 
   assert.throws(() => gate.recordVersion(historyOf(['1.0.0', before]), '1.0.0', after),
     /1\.0\.0 is already recorded\. The change needs a major step.*to 2\.0\.0/s,
@@ -182,8 +190,269 @@ test('a stale report, a report for another version, and a hand-edited history ar
   assert.match(check({ report: report.replace('Version 1.0.0', 'Version 0.9.0') }).join('\n'), /is the report for 0\.9\.0, and PLUGIN_API_VERSION is 1\.0\.0/)
   assert.match(check({ report: null }).join('\n'), /is missing/)
   assert.match(check({ version: '1.2.0' }).join('\n'), /PLUGIN_API_VERSION is 1\.2\.0, which .* does not record\. Run `pnpm plugin-api`/)
-  const tampered = { versions: [{ version: '1.0.0', digest: record.digest, entries: { ...record.entries, 'Tools.extra': '0'.repeat(16) } }] }
+  const tampered = { format: 2, versions: [{ version: '1.0.0', digest: record.digest, entries: { ...record.entries, 'Tools.extra': 'Tools.extra: string' } }] }
   assert.match(check({ history: tampered }).join('\n'), /digest that does not match its entries/)
+  const hashed = { format: 2, versions: [{ version: '1.0.0', digest: record.digest, entries: { ...record.entries, 'Tools.register': '0'.repeat(16) } }] }
+  assert.match(check({ history: hashed }).join('\n'), /records 1\.0\.0 with a line that is not the text of its member \(Tools\.register\)/)
+  const unmarked = { versions: historyOf(['1.0.0', record]).versions }
+  assert.deepEqual(check({ history: unmarked }), [`${gate.HISTORY} is not in format 2, which records each line's text. The file is written by \`pnpm plugin-api\`; restore it rather than editing it.`])
+  assert.throws(() => gate.recordVersion(unmarked, '1.0.0', record), /is not in format 2/, 'pnpm plugin-api reads no other format either')
+})
+
+/**
+ * A second miniature, for the changes that break no plugin: a context a
+ * plugin reads and a manifest it writes, a union of object types (as
+ * `PluginSource` is) that both reach, a spec a plugin hands the host with a
+ * method the host calls (as `ToolSpec.execute` is), methods a plugin calls,
+ * records, and a type used inside a generic of our own.
+ */
+const SHAPES = {
+  'src/context.ts': `
+import type { ProposedApis } from './proposals.js'
+export type Source = { readonly kind: 'builtin' } | { readonly kind: 'npm'; readonly specifier: string }
+export interface Consent { readonly granted: boolean }
+export interface ToolSpec {
+  readonly name: string
+  execute(args: never, scope: string): unknown
+}
+export interface Tools {
+  register(spec: ToolSpec): void
+  sources(filter?: string): readonly Source[]
+}
+export interface HarnessContext extends ProposedApis {
+  readonly tools: Tools
+  readonly names: readonly string[]
+}
+export interface Options { readonly depth?: number }
+export interface Box<T> { readonly value: T }
+export interface PluginManifestFile {
+  readonly id: string
+  readonly secrets?: readonly string[]
+  readonly mode?: 'fast' | 'slow'
+  readonly source?: Source
+  readonly labels?: Record<'a', string>
+  readonly limits?: Record<string, 'low' | 'high'>
+  readonly box?: Box<Options>
+}`,
+  'src/proposals.ts': 'export interface ProposedApis {}',
+}
+const SHAPE_ROOTS = [{ file: 'src/context.ts', name: 'HarnessContext' }, { file: 'src/context.ts', name: 'PluginManifestFile' }]
+
+const shapesEdited = (...edits: [string, string][]) => {
+  let text = SHAPES['src/context.ts']
+  for (const [from, to] of edits) {
+    assert.ok(text.includes(from), `the fixture says ${from}`)
+    text = text.replace(from, to)
+  }
+  return { ...SHAPES, 'src/context.ts': text }
+}
+const shapesBase = async () => gate.recordOf((await surfaceOf(SHAPES, SHAPE_ROOTS)).stable)
+const shapesDiff = async (base: SurfaceRecord, ...edits: [string, string][]) =>
+  gate.diffSurfaces(base.entries, gate.recordOf((await surfaceOf(shapesEdited(...edits), SHAPE_ROOTS)).stable).entries)
+
+const NPM = "{ readonly kind: 'npm'; readonly specifier: string }"
+const EXECUTE = 'execute(args: never, scope: string): unknown'
+
+test('which way a value goes is read from the lines: what a plugin writes, what it reads, and what it does both with', async () => {
+  const directions = gate.directions((await shapesBase()).entries)
+  assert.equal(directions['PluginManifestFile.secrets'], 'input', 'the manifest is written by the plugin')
+  assert.equal(directions['ToolSpec.name'], 'input', 'a spec the plugin hands to a method it calls')
+  assert.equal(directions['HarnessContext.names'], 'read')
+  assert.equal(directions['Tools.sources'], 'read')
+  assert.equal(directions['Source'], 'both', 'the manifest names it, and the plugin reads a list of them')
+  assert.equal(directions['Options.depth'], 'fixed', 'a generic of our own may use its argument in any way, so its exact shape matters')
+  assert.equal(directions['Box.value'], 'input')
+})
+
+test('a line that only gains optional properties or trailing optional parameters is a minor step; any other change is major', async () => {
+  const base = await shapesBase()
+  const diff = (...edits: [string, string][]) => shapesDiff(base, ...edits)
+
+  const optionalProperty = await diff([NPM, "{ readonly kind: 'npm'; readonly specifier: string; readonly version?: string; readonly integrity?: string }"])
+  assert.equal(optionalProperty.step, 'minor', 'an optional property added')
+  assert.deepEqual(optionalProperty.changed, [])
+  assert.deepEqual(optionalProperty.compatible, [{
+    path: 'Source',
+    rule: 'optional addition',
+    reason: 'adds optional properties readonly integrity?: string, readonly version?: string to { readonly kind: "npm"; … }',
+  }])
+
+  const requiredProperty = await diff([NPM, "{ readonly kind: 'npm'; readonly specifier: string; readonly version: string }"])
+  assert.equal(requiredProperty.step, 'major', 'a required property added')
+  assert.deepEqual(requiredProperty.changed, ['Source'])
+  assert.deepEqual(requiredProperty.compatible, [])
+
+  const removedProperty = await diff([NPM, "{ readonly kind: 'npm' }"])
+  assert.equal(removedProperty.step, 'major', 'a property removed')
+  assert.deepEqual(removedProperty.changed, ['Source'])
+
+  const changedType = await diff([NPM, "{ readonly kind: 'npm'; readonly specifier: number }"])
+  assert.equal(changedType.step, 'major', 'a property whose type changed')
+  assert.deepEqual(changedType.changed, ['Source'])
+
+  const addedAndChanged = await diff([NPM, "{ readonly kind: 'npm'; readonly specifier: number; readonly version?: string }"])
+  assert.equal(addedAndChanged.step, 'major', 'an optional property does not excuse a change beside it')
+  assert.deepEqual(addedAndChanged.compatible, [])
+
+  const optionalParameter = await diff([EXECUTE, 'execute(args: never, scope: string, consent?: Consent): unknown'])
+  assert.equal(optionalParameter.step, 'minor', 'an optional trailing parameter added')
+  assert.deepEqual(optionalParameter.compatible, [{ path: 'ToolSpec.execute', rule: 'optional addition', reason: 'adds optional trailing parameter 3 (Consent)' }])
+  assert.deepEqual(optionalParameter.added, ['Consent', 'Consent.granted'], 'the type it brings is added beside it')
+
+  const requiredParameter = await diff([EXECUTE, 'execute(args: never, scope: string, consent: Consent): unknown'])
+  assert.equal(requiredParameter.step, 'major', 'a required parameter added')
+  assert.deepEqual(requiredParameter.changed, ['ToolSpec.execute'])
+
+  const inserted = await diff(['sources(filter?: string)', 'sources(limit?: number, filter?: string)'])
+  assert.equal(inserted.step, 'major', 'an optional parameter inserted before an existing one')
+  assert.deepEqual(inserted.changed, ['Tools.sources'])
+
+  const returned = await diff(['readonly Source[]\n', 'readonly Source[] | undefined\n'])
+  assert.equal(returned.step, 'major', 'a return type that changed')
+
+  const nested = await diff(['register(spec: ToolSpec): void', 'register(spec: ToolSpec, options?: { readonly replace?: boolean }): void'])
+  assert.equal(nested.step, 'minor')
+  assert.deepEqual(nested.compatible, [{ path: 'Tools.register', rule: 'optional addition', reason: 'adds optional trailing parameter 2 ({ readonly replace?: boolean })' }])
+
+  const both = await diff([NPM, "{ readonly kind: 'npm'; readonly specifier: string; readonly version?: string }"], [EXECUTE, 'execute(args: never, scope: string, consent?: Consent): unknown'])
+  assert.deepEqual(both.compatible.map((one) => one.path), ['Source', 'ToolSpec.execute'])
+  assert.equal(both.step, 'minor')
+})
+
+test('a type a plugin writes may come to accept more as a minor step; one it reads may not, and nothing may come to accept less', async () => {
+  const base = await shapesBase()
+  const diff = (...edits: [string, string][]) => shapesDiff(base, ...edits)
+
+  const list = await diff(['secrets?: readonly string[]', 'secrets?: readonly (string | { readonly name: string })[]'])
+  assert.equal(list.step, 'minor', 'every manifest that was valid still is')
+  assert.deepEqual(list.compatible, [{ path: 'PluginManifestFile.secrets', rule: 'wider input', reason: 'accepts { readonly name: string } as well' }])
+
+  const union = await diff(["'fast' | 'slow'", "'fast' | 'slow' | 'later'"])
+  assert.equal(union.step, 'minor')
+  assert.deepEqual(union.compatible, [{ path: 'PluginManifestFile.mode', rule: 'wider input', reason: 'accepts "later" as well' }])
+
+  const leftOut = await diff(['readonly id: string', 'readonly id?: string'])
+  assert.equal(leftOut.step, 'minor', 'a manifest field that may now be left out')
+  assert.deepEqual(leftOut.compatible, [{ path: 'PluginManifestFile.id', rule: 'wider input', reason: 'lets id be left out' }])
+
+  const argument = await diff(['sources(filter?: string)', 'sources(filter?: string | RegExp)'])
+  assert.equal(argument.step, 'minor', 'an argument a plugin passes to a method it calls is written by the plugin')
+  assert.deepEqual(argument.compatible, [{ path: 'Tools.sources', rule: 'wider input', reason: 'accepts RegExp as well' }])
+
+  const narrowed = await diff(["'fast' | 'slow'", "'fast'"])
+  assert.equal(narrowed.step, 'major', 'a manifest that said slow is no longer valid')
+  assert.deepEqual(narrowed.changed, ['PluginManifestFile.mode'])
+
+  const required = await diff(['readonly mode?:', 'readonly mode:'])
+  assert.equal(required.step, 'major', 'a field that became required accepts less')
+
+  const replaced = await diff(['secrets?: readonly string[]', 'secrets?: readonly number[]'])
+  assert.equal(replaced.step, 'major')
+
+  const read = await diff(['names: readonly string[]', 'names: readonly (string | number)[]'])
+  assert.equal(read.step, 'major', 'a type a plugin reads is a change when it widens: the plugin may meet a value it never handled')
+  assert.deepEqual(read.compatible, [])
+
+  const handed = await diff([EXECUTE, 'execute(args: never, scope: string | number): unknown'])
+  assert.equal(handed.step, 'major', 'what the host passes to a method a plugin implements is read by the plugin')
+
+  const shared = await diff(["{ readonly kind: 'builtin' } |", "{ readonly kind: 'builtin' } | { readonly kind: 'local'; readonly path: string } |"])
+  assert.equal(shared.step, 'major', 'a type a plugin both writes and reads does not widen')
+  assert.deepEqual(shared.changed, ['Source'])
+
+  const recordValue = await diff(["Record<string, 'low' | 'high'>", "Record<string, 'low' | 'high' | 'max'>"])
+  assert.equal(recordValue.step, 'minor', "a record's values go the way the record does")
+  assert.deepEqual(recordValue.compatible, [{ path: 'PluginManifestFile.limits', rule: 'wider input', reason: 'accepts "max" as well' }])
+
+  const recordKey = await diff(["Record<'a', string>", "Record<'a' | 'b', string>"])
+  assert.equal(recordKey.step, 'major', 'a key added to a record is a property every manifest must now have')
+  assert.deepEqual(recordKey.required, ['PluginManifestFile.labels.b'])
+
+  const keyed = gate.compatibleChange('A.b', 'readonly A.b: Record<string, number>', 'readonly A.b: Record<number | string, number>', 'input')
+  assert.equal(keyed, null, "a record's keys are never widened")
+
+  const boxed = await diff(['readonly depth?: number', 'readonly depth?: number | string'])
+  assert.equal(boxed.step, 'major', 'a type inside a generic of our own does not widen')
+  assert.deepEqual(boxed.changed, ['Options.depth'])
+})
+
+test('a member added to a type a plugin writes is a major step unless it is optional', async () => {
+  const base = await shapesBase()
+  const diff = (...edits: [string, string][]) => shapesDiff(base, ...edits)
+
+  const required = await diff(['  readonly name: string\n', '  readonly name: string\n  readonly title: string\n'])
+  assert.equal(required.step, 'major', 'every spec a plugin hands over now lacks it')
+  assert.deepEqual(required.required, ['ToolSpec.title'])
+  assert.deepEqual(required.added, [])
+  const titled = gate.recordOf((await surfaceOf(shapesEdited(['  readonly name: string\n', '  readonly name: string\n  readonly title: string\n']), SHAPE_ROOTS)).stable)
+  assert.throws(() => gate.recordVersion(historyOf(['1.0.0', base]), '1.1.0', titled),
+    /1\.0\.0 → 1\.1\.0 is too small a step\. The change needs a major step: .*a member a plugin writes now has to be supplied.*to 2\.0\.0.*required {4}ToolSpec\.title/s)
+
+  const optional = await diff(['  readonly name: string\n', '  readonly name: string\n  readonly title?: string\n'])
+  assert.equal(optional.step, 'minor')
+  assert.deepEqual(optional.added, ['ToolSpec.title'])
+  assert.deepEqual(optional.required, [])
+
+  const read = await diff(['  readonly names: readonly string[]\n', '  readonly names: readonly string[]\n  readonly count: number\n'])
+  assert.equal(read.step, 'minor', 'a plugin only reads ctx, so the host is the one to supply it')
+  assert.deepEqual(read.added, ['HarnessContext.count'])
+
+  const fixed = await diff(['readonly depth?: number', 'readonly depth?: number; readonly width?: number'])
+  assert.equal(fixed.step, 'major', 'where the exact shape matters, even an optional member is a change')
+  assert.deepEqual(fixed.required, ['Options.width'])
+
+  const grouped = await diff(["readonly labels?: Record<'a', string>", "readonly labels?: Record<'a', string>\n  readonly extra?: { readonly name: string }"])
+  assert.equal(grouped.step, 'minor', 'a required member of a new optional group is not required of anyone who leaves the group out')
+  assert.deepEqual(grouped.added, ['PluginManifestFile.extra', 'PluginManifestFile.extra.name'])
+})
+
+test('only the text of the line decides, and anything the rules do not know is a change', () => {
+  const minor = (path: string, before: string, after: string, direction?: Direction) => gate.compatibleChange(path, before, after, direction)?.reason ?? null
+  assert.equal(minor('A.b', 'readonly A.b: (_: string) => void', 'A.b: (_: string, _?: number) => void'), null, 'readonly dropped')
+  assert.equal(minor('A.b', 'A.b: (_: string) => void', 'A.b?: (_: string, _?: number) => void'), null, 'made optional, where the plugin may read it')
+  assert.equal(minor('A.b', 'A.b: (..._: string[]) => void', 'A.b: (..._: string[], _?: number) => void'), null, 'after a rest parameter')
+  assert.equal(minor('A.b', 'A.b: (_: string) => void', 'A.b: (_: string, ..._: number[]) => void'), null, 'a rest parameter is not an optional one')
+  assert.equal(minor('A.b', 'A.b: <T>(_: T) => void', 'A.b: <T extends string>(_: T, _?: number) => void'), null, 'a type parameter changed')
+  assert.equal(minor('A.b', 'A.b: "a" | { x: string }', 'A.b: "a" | "b" | { x: string; y?: string }'), null, 'a union member added, where the plugin may read it')
+  assert.equal(minor('A.b', 'A.b: Box<string>', 'A.b: Box<string | number>', 'input'), null, "a generic whose argument's direction is unknown")
+  assert.equal(minor('A', 'A: interface', 'A: interface<T>'), null)
+  assert.equal(minor('A.b', 'A.b: {…}', 'A.b: string'), null)
+  assert.equal(minor('A.b', '0123456789abcdef', 'A.b: string'), null, 'a format 1 hash is not a line')
+  assert.equal(minor('A.b', 'A.b: Promise<{ x: string }>', 'A.b: Promise<{ x: string; y?: number }>'), 'adds optional property y?: number to { x: string }')
+  assert.equal(minor('A', 'A: type<T> = { x: T } | null', 'A: type<T> = { x: T; y?: T } | null'), 'adds optional property y?: T to { x: T }')
+  assert.equal(minor('A', 'A: type<T> = { x: T }', 'A: type<T, U> = { x: T; y?: U }'), null, 'its type parameters changed')
+  assert.equal(minor('A.b', 'A.b: Promise<string>', 'A.b: Promise<string | number>', 'input'), 'accepts number as well')
+  assert.equal(minor('A.b', 'readonly A.b: {…}', 'readonly A.b?: {…}', 'input'), 'lets b be left out', 'a group a plugin writes may become optional')
+  assert.equal(minor('A.b', 'readonly A.b: {…}', 'readonly A.b?: {…}', 'read'), null, 'one it reads may not')
+  assert.equal(minor('A.b', 'readonly A.b?: string', 'readonly A.b: string', 'input'), null, 'nor may anything become required')
+  assert.deepEqual(gate.compatibleChange('A.b', 'A.b: { x: string } | "a"', 'A.b: { x: string; y?: string } | "a" | "b"', 'input'),
+    { rule: 'optional addition and wider input', reason: 'adds optional property y?: string to { x: string }; accepts "b" as well' })
+})
+
+test('a compatible change still needs its step, and both commands say which lines they counted, by which rule and why', async () => {
+  const before = await shapesBase()
+  const surface = await surfaceOf(shapesEdited([EXECUTE, 'execute(args: never, scope: string, consent?: Consent): unknown'], ["'fast' | 'slow'", "'fast' | 'slow' | 'later'"]), SHAPE_ROOTS)
+  const after = gate.recordOf(surface.stable)
+  const report = gate.renderReport({ version: '1.0.0', ...surface })
+
+  const unstepped = gate.checkSurface({ version: '1.0.0', record: after, history: historyOf(['1.0.0', before]), report, expectedReport: report })
+  assert.equal(unstepped.length, 1)
+  assert.match(unstepped[0]!, /needs at least a minor step: lines were only added, or changed in a way no plugin depends on: set PLUGIN_API_VERSION .* to 1\.1\.0/)
+  assert.match(unstepped[0]!, /compatible {2}PluginManifestFile\.mode \(wider input\): accepts "later" as well/)
+  assert.match(unstepped[0]!, /compatible {2}ToolSpec\.execute \(optional addition\): adds optional trailing parameter 3 \(Consent\)/)
+
+  assert.throws(() => gate.recordVersion(historyOf(['1.0.0', before]), '1.0.1', after), /1\.0\.0 → 1\.0\.1 is too small a step/)
+  const recorded = gate.recordVersion(historyOf(['1.0.0', before]), '1.1.0', after)
+  assert.equal(recorded.history.format, 2)
+  assert.equal(gate.lastStepReport(recorded.history), [
+    '1.0.0 → 1.1.0 counts 2 changed lines as compatible, a minor step:',
+    '  PluginManifestFile.mode (wider input): accepts "later" as well',
+    '  ToolSpec.execute (optional addition): adds optional trailing parameter 3 (Consent)',
+  ].join('\n'))
+  const stepped = gate.renderReport({ version: '1.1.0', ...surface })
+  assert.deepEqual(gate.checkSurface({ version: '1.1.0', record: after, history: recorded.history, report: stepped, expectedReport: stepped }), [])
+  const onlyAdded = gate.recordOf((await surfaceOf(shapesEdited(['  readonly name: string\n', '  readonly name: string\n  readonly title?: string\n']), SHAPE_ROOTS)).stable)
+  assert.equal(gate.lastStepReport(historyOf(['1.0.0', before], ['1.1.0', onlyAdded])), '', 'a step that only added lines counted nothing as compatible')
 })
 
 test('the checked-in report and history are for PLUGIN_API_VERSION', async () => {
@@ -192,5 +461,8 @@ test('the checked-in report and history are for PLUGIN_API_VERSION', async () =>
   assert.match(report, new RegExp(`^Version ${PLUGIN_API_VERSION.replaceAll('.', '\\.')}\\.`, 'm'))
   assert.equal(history.versions.at(-1)?.version, PLUGIN_API_VERSION)
   assert.equal(history.versions[0]?.version, '1.0.0', 'the baseline is the surface before the version was checked')
+  assert.equal(history.format, gate.FORMAT)
+  for (const version of history.versions) assert.equal(gate.digestOf(version.entries), version.digest, `${version.version} is recorded whole`)
+  assert.equal(history.versions.find((one) => one.version === '1.0.0')?.digest, 'ad60390d121b61b7c01e5f3c', 'a version keeps the digest it was first recorded with')
   assert.ok(report.includes('readonly PluginManifestFile.proposedApi?: readonly string[]'))
 })
