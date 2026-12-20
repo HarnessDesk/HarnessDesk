@@ -617,23 +617,6 @@ export interface PluginAppInfo {
 }
 
 /**
- * Whether plugins that name proposed APIs may run here. A build run from
- * source always lets them (`packaged` false); a released build only while
- * the person's switch, `saved`, is on.
- */
-export interface ProposedApiState {
-  readonly packaged: boolean
-  readonly saved: boolean
-  readonly allowed: boolean
-}
-
-/**
- * The host preference that keeps the switch. Only `plugin/proposedApi/set`
- * writes it, because that is what starts and stops the plugins it decides.
- */
-export const PROPOSED_API_PREFERENCE = 'allowProposedApi'
-
-/**
  * What this desk offers plugins (`plugin/api`), as `harnessdesk plugin
  * inspect` lists it: the plugin API version a manifest's
  * `engines.harnessdesk` is held to, the members of `ctx` every plugin gets,
@@ -684,6 +667,23 @@ export interface PluginDescription {
   readonly actions: readonly import('./plugin-actions.js').PluginAction[]
   readonly settingsSchema: JsonSchema | null
 }
+
+/**
+ * Whether plugins that name proposed APIs may run here. A build run from
+ * source always lets them (`packaged` false); a released build only while
+ * the person's switch, `saved`, is on.
+ */
+export interface ProposedApiState {
+  readonly packaged: boolean
+  readonly saved: boolean
+  readonly allowed: boolean
+}
+
+/**
+ * The host preference that keeps the switch. Only `plugin/proposedApi/set`
+ * writes it, because that is what starts and stops the plugins it decides.
+ */
+export const PROPOSED_API_PREFERENCE = 'allowProposedApi'
 
 // -------------------------------------------------------------------- events
 

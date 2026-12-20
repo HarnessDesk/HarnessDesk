@@ -340,6 +340,15 @@ export const COMMANDS = [
     },
   },
   {
+    name: 'plugin inspect', tier: 'read', methods: ['plugin/api', 'plugin/describe'], flags: ['target'], execute: pluginInspect,
+    usage: 'plugin inspect [<id>]',
+    description: 'Shows what the desk offers plugins, or one plugin. Without an id: the plugin API version a manifest is held to, the services every plugin\'s `ctx` has, and each proposed API with whether a plugin that names it runs here. With an id: that plugin\'s state and the reason for it, what it may do, its tools, job kinds, the steps it asks the person about, and the shape of its settings. Names and schemas only: never what is stored in a plugin\'s settings, and secrets by name, never by value.',
+    arguments: [{ name: 'id', description: 'A plugin id, as its manifest names it. Left out, the desk itself is shown.' }],
+    options: [],
+    json: 'Without an id, a single object: `apiVersion`, `services` and `proposals` (`name`, `description`, `allowed`). With one, a single object: `id`, `name`, `version`, `description`, `source`, `enabled`, `state`, `permissions`, `grants` (the permissions as the install dialog words them), `tools`, `jobs`, `actions` and `settingsSchema`, each schema whole.',
+    exits: { 0: 'Shown.', 1: 'The desk has no plugin with that id.' },
+  },
+  {
     name: 'plugin new', tier: 'read', methods: [], flags: ['target'], execute: pluginNew,
     usage: 'plugin new <id>',
     description: 'Starts a plugin in a new folder named for its id. The folder holds a manifest, an `index.js` with one example tool, a `package.json`, a README and a test that loads the plugin the way the host does. What it writes passes `plugin check`. It never reaches a desk, and it refuses an id a plugin cannot have and a folder that already exists.',
@@ -374,15 +383,6 @@ export const COMMANDS = [
     options: [],
     json: 'One object per line, each with `type` (`clean`, `problems`, `failed` or `note`), `at` and `line`. It never ends by itself.',
     exits: { 0: 'Never, until interrupted: then 130 or 143.', 130: 'Interrupted with Ctrl-C.', 143: 'Terminated.' },
-  },
-  {
-    name: 'plugin inspect', tier: 'read', methods: ['plugin/api', 'plugin/describe'], flags: ['target'], execute: pluginInspect,
-    usage: 'plugin inspect [<id>]',
-    description: 'Shows what the desk offers plugins, or one plugin. Without an id: the plugin API version a manifest is held to, the services every plugin\'s `ctx` has, and each proposed API with whether a plugin that names it runs here. With an id: that plugin\'s state and the reason for it, what it may do, its tools, job kinds, the steps it asks the person about, and the shape of its settings. Names and schemas only: never what is stored in a plugin\'s settings, and secrets by name, never by value.',
-    arguments: [{ name: 'id', description: 'A plugin id, as its manifest names it. Left out, the desk itself is shown.' }],
-    options: [],
-    json: 'Without an id, a single object: `apiVersion`, `services` and `proposals` (`name`, `description`, `allowed`). With one, a single object: `id`, `name`, `version`, `description`, `source`, `enabled`, `state`, `permissions`, `grants` (the permissions as the install dialog words them), `tools`, `jobs`, `actions` and `settingsSchema`, each schema whole.',
-    exits: { 0: 'Shown.', 1: 'The desk has no plugin with that id.' },
   },
 ] as const satisfies readonly Command[]
 

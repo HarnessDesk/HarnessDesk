@@ -44,9 +44,9 @@ import type {
   ContextImage,
   ContextSuggestion,
   ContributionKind,
-  ExtensionEvent,
   PluginApiOffer,
   PluginDescription,
+  ExtensionEvent,
   PluginInstance,
   ProposedApiState,
   PluginSource,
@@ -3541,15 +3541,15 @@ export interface HostMethods {
   }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
+  /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
+  'plugin/api': { params: Record<string, never>; result: PluginApiOffer }
+  /** One installed or built-in plugin by id, names and schemas only; null when the desk has none by that id. */
+  'plugin/describe': { params: { readonly pluginId: string }; result: PluginDescription | null }
   'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }
   /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */
   'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
   /** Allow proposed APIs: plugins that name them start or stop at once. */
   'plugin/proposedApi/set': { params: { readonly allowed: boolean }; result: ProposedApiState }
-  /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
-  'plugin/api': { params: Record<string, never>; result: PluginApiOffer }
-  /** One installed or built-in plugin by id, names and schemas only; null when the desk has none by that id. */
-  'plugin/describe': { params: { readonly pluginId: string }; result: PluginDescription | null }
 
   'capability/list': {
     params: { readonly kind: ContributionKind } & ScopeQuery

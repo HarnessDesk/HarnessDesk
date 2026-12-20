@@ -2110,12 +2110,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/inspect': shape({ specifier: isString }),
   'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
   'plugin/uninstall': shape({ pluginId: isString }),
-  'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
-  'plugin/proposedApi/read': isObject,
-  'plugin/proposedApi/set': shape({ allowed: isBoolean }),
   // Answered on the client surface too, so nothing beyond the id is taken.
   'plugin/api': goalShape({}),
   'plugin/describe': goalShape({ pluginId: atMost(64, isFilled) }),
+  'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
+  'plugin/proposedApi/read': isObject,
+  'plugin/proposedApi/set': shape({ allowed: isBoolean }),
   'capability/list': shape({
     kind: literalUnion('tool', 'hook', 'context', 'command', 'ui', 'agent', 'resource'),
     workspaceRoot: optional(isString),

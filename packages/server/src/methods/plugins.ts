@@ -77,15 +77,15 @@ export const pluginMethods = {
     return null
   },
 
+  'plugin/api': (ctx) => pluginApiOffer(ctx.proposedApi.read().allowed),
+
+  'plugin/describe': (ctx, params) => describePlugin(ctx.extensions().plugins(), params.pluginId),
+
   'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
 
   'plugin/proposedApi/read': (ctx) => ctx.proposedApi.read(),
 
   'plugin/proposedApi/set': (ctx, params) => ctx.proposedApi.set(params.allowed),
-
-  'plugin/api': (ctx) => pluginApiOffer(ctx.proposedApi.read().allowed),
-
-  'plugin/describe': (ctx, params) => describePlugin(ctx.extensions().plugins(), params.pluginId),
 
   'capability/list': (ctx, params) => {
     const { kind, ...scope } = params
