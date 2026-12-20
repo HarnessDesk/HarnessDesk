@@ -101,7 +101,7 @@ A press names a button by its `button`, which the card gave the phone. The desk 
 }
 ```
 
-The phone shows the question as the desk's: the sentence as its title, who asked (the plugin's `name`) and whether it can be undone, with **Don't** and a button that says what the step does. The answer goes back as `phone/cards/answer` `{ "ask": "0b6f…", "yes": true }`; a yes runs the command and answers `{ "status": "ran" }`, a no answers `{ "status": "declined" }`. Every answer is recorded with the desk's other answers to plugin steps, and a yes that cannot be recorded is not acted on. Pressing the same button again while its question waits gives back the same question. A question waits five minutes (`PHONE_CARD_ASK_MS`); after that it is a no, and an answer is refused with `askGone`. Nothing on a card offers a lasting yes: the next press asks again.
+The phone shows the question as the desk's: the sentence as its title, who asked (the plugin's `name`) and whether it can be undone, with **Don't** and a button that says what the step does. The answer goes back as `phone/cards/answer` `{ "ask": "0b6f…", "yes": true }`; a yes runs the command and answers `{ "status": "ran" }`, a no answers `{ "status": "declined" }`. Every answer is recorded with the desk's other answers to plugin steps, and a yes that cannot be recorded is not acted on. Pressing the same button again while its question waits gives back the same question. A question is to the step it showed: if the plugin changes what the button performs before the answer (another declared step, or the same step with a new sentence or undo), the question is withdrawn, an answer is refused with `askGone`, and the next press asks about the step as it is. A question waits five minutes (`PHONE_CARD_ASK_MS`); after that it is a no, and an answer is refused with `askGone`. Nothing on a card offers a lasting yes: the next press asks again.
 
 Cards take no typed input. A button is the only control.
 
@@ -168,7 +168,7 @@ The phone says the newest set it draws as `blockSet` on `phone/cards/list` and `
 | --- | --- | --- |
 | `cardGone` | The plugin stopped, was removed, or no longer shows that card. | Drop the card. |
 | `buttonGone` | The card changed and no longer has that button, or its command went. | Read the card again. |
-| `askGone` | The question expired, was answered, or its card or button went. | Close the question; read the card again. |
+| `askGone` | The question expired, was answered, its card or button went, or the step the button performs changed. | Close the question; read the card again. |
 | `mediaGone` | The card no longer shows that artifact, the desk no longer keeps it, or it is not the kind its block names. | Show the block's `alt` or caption without the file. |
 | `tierNotGranted` | The phone may not do this (its tiers). | Say so; the person changes tiers at the desk. |
 | `badRequest` | A param is missing, malformed, or not one of the method's. | A bug in the phone app. |

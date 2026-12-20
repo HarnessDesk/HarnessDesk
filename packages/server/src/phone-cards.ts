@@ -81,6 +81,17 @@ interface Ask {
   readonly action: string | null
 }
 
+/** The step a declared action's question is about, as the person was shown it. */
+interface Step {
+  readonly action: string | null
+  readonly sentence: string
+  readonly undoable: boolean
+}
+
+/** Whether a waiting question still asks about this step: a command whose action, sentence or undo changed is a new step. */
+const sameStep = (held: Ask, step: Step): boolean =>
+  step.action !== null && held.action === step.action && held.view.sentence === step.sentence && held.view.undoable === step.undoable
+
 /** At most this many questions wait at once; a new one past it withdraws the oldest. */
 const ASKS_HELD = 32
 /** Text on a card is scrubbed, never shortened: the card's size was checked when the plugin showed it. */
@@ -157,16 +168,22 @@ export class PhoneCards {
       if (!await this.#ports.runCommand(command, argument, one.owner)) throw refuse('buttonGone', 'That button no longer does anything; read the card again.')
       return { status: 'ran' }
     }
-    // The same button asked about again shows the question already waiting, rather than a second one.
+    const step = this.#step(one, command)
+    // The same button asked about again shows the question already waiting, rather than a second one, while it still
+    // asks about the same step; a step that changed under it withdraws it, and the person is asked about the new one.
     const key = `${one.plugin}/${one.card}/${params.button}`
-    for (const held of this.#asks.values()) if (held.key === key) return { status: 'ask', ask: held.view }
-    const declared = one.actions?.find(action => action.id === contribution.action)
+    for (const held of [...this.#asks.values()]) {
+      if (held.key !== key) continue
+      if (sameStep(held, step)) return { status: 'ask', ask: held.view }
+      this.#asks.delete(held.view.ask)
+      await this.#answered(held, 'withdrawn', 'host', 'the step the button performs changed before the answer')
+    }
     const view: PhoneCardAsk = {
       ask: randomUUID(),
-      sentence: words(declared ? actionLabel(declared.sentence) : `Run /${command}`),
+      sentence: step.sentence,
       plugin: one.plugin,
       name: words(one.name),
-      undoable: declared?.undoable === true,
+      undoable: step.undoable,
       expiresAt: this.#now() + PHONE_CARD_ASK_MS,
     }
     while (this.#asks.size >= ASKS_HELD) {
@@ -174,7 +191,7 @@ export class PhoneCards {
       this.#asks.delete(oldest!.view.ask)
       await this.#answered(oldest!, 'withdrawn', 'host', 'more questions were waiting than the desk holds').catch(() => {})
     }
-    this.#asks.set(view.ask, { view, key, owner: one.owner, card: one.card, button: params.button, command, argument, action: declared?.id ?? contribution.action })
+    this.#asks.set(view.ask, { view, key, owner: one.owner, card: one.card, button: params.button, command, argument, action: step.action })
     return { status: 'ask', ask: view }
   }
 
@@ -186,9 +203,14 @@ export class PhoneCards {
     // The answer is to the button as it was shown: a card that changed under it, or a plugin that stopped, withdraws it.
     const one = this.#served().find(served => served.plugin === held.view.plugin && served.card === held.card && served.owner === held.owner)
     const still = one ? this.#buttons(one).find(button => button.name === held.button) : undefined
-    if (!one || !still || still.command !== held.command || still.argument !== held.argument || one.commands.get(held.command)?.action === undefined) {
+    if (!one || !still || still.command !== held.command || still.argument !== held.argument) {
       await this.#answered(held, 'withdrawn', 'host', 'the card or its button was gone before the answer')
       throw refuse('askGone', 'That button is no longer on the card.')
+    }
+    // The answer is to the step the question showed: its action, its sentence and whether it can be undone, as declared now.
+    if (!sameStep(held, this.#step(one, held.command))) {
+      await this.#answered(held, 'withdrawn', 'host', 'the step the button performs changed before the answer')
+      throw refuse('askGone', 'That button now performs a different step; press it again to be asked about it.')
     }
     if (!params.yes) {
       await this.#answered(held, 'no', 'person')
@@ -198,6 +220,14 @@ export class PhoneCards {
     await this.#answered(held, 'yes', 'person')
     if (!await this.#ports.runCommand(held.command, held.argument, held.owner)) throw refuse('buttonGone', 'That button no longer does anything; read the card again.')
     return { status: 'ran' }
+  }
+
+  /** The step a command performs now, as its question shows it; `action` is null for a command that declares none. */
+  #step(one: Served, command: string): Step {
+    const action = one.commands.get(command)?.action
+    if (action === undefined) return { action: null, sentence: '', undoable: false }
+    const declared = one.actions?.find(each => each.id === action)
+    return { action, sentence: words(declared ? actionLabel(declared.sentence) : `Run /${command}`), undoable: declared?.undoable === true }
   }
 
   /** Withdraws the questions of plugins that are gone: the list is read again whenever a plugin changes. */
@@ -359,13 +389,23 @@ export interface PhoneCardsFeedOptions {
   readonly onError?: (error: unknown) => void
 }
 
+/** Each plugin's cards as one string that differs whenever a card is added, taken away, renamed or changed. */
+const signatures = (list: PhoneCardsList): Map<string, string> =>
+  new Map(list.plugins.map(plugin => [plugin.plugin, JSON.stringify([plugin.name, plugin.cards.map(card => [card.card, card.revision])])]))
+
 export class PhoneCardsFeed {
   readonly #options: PhoneCardsFeedOptions
   #last = new Map<string, string>()
   #timer: ReturnType<typeof setTimeout> | undefined
   #closed = false
 
-  constructor(options: PhoneCardsFeedOptions) { this.#options = options }
+  /** The cards as they were when the feed started, so the first change after it, a removal included, is told. */
+  readonly #ready: Promise<void>
+
+  constructor(options: PhoneCardsFeedOptions) {
+    this.#options = options
+    this.#ready = options.build().then(list => { this.#last = signatures(list) }).catch(error => options.onError?.(error))
+  }
 
   poke(): void {
     if (this.#closed || this.#timer !== undefined) return
@@ -380,9 +420,9 @@ export class PhoneCardsFeed {
   }
 
   async #run(): Promise<void> {
+    await this.#ready
     try {
-      const list = await this.#options.build()
-      const next = new Map(list.plugins.map(plugin => [plugin.plugin, JSON.stringify([plugin.name, plugin.cards.map(card => [card.card, card.revision])])]))
+      const next = signatures(await this.#options.build())
       const moved = [...new Set([...next.keys(), ...this.#last.keys()])].filter(plugin => next.get(plugin) !== this.#last.get(plugin))
       this.#last = next
       if (!this.#closed && moved.length > 0 && this.#options.listening()) this.#options.publish(moved)

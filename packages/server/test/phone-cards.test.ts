@@ -233,6 +233,35 @@ test('a button whose command is a declared step asks first; a yes runs it, a no 
   ])
 })
 
+test('a question is to the step it showed: a button whose step changes under it withdraws the question', async () => {
+  const PREVIEW = { id: 'preview-close', sentence: 'Preview closing every position', undoable: true, audience: 'public', defaultMode: 'ask', fromNowOn: false } as const
+  const withStep = (action: string, actions: PluginInstance['actions']) => plugin('acme-arena', owner => [
+    panel(owner, 'Arena today', { blocks: [{ type: 'actions', actions: [{ label: 'Go', command: 'go' }] }] }),
+    command(owner, 'go', action),
+  ], { name: 'Arena', actions })
+  const f = fake([withStep('preview-close', [PREVIEW, STOP])])
+  const button = phoneButtonName('go', '')
+  const asked = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  assert.equal(asked.status === 'ask' && asked.ask.sentence, 'Preview closing every position')
+  // The plugin rebuilds its commands: the same button now performs another declared step.
+  f.plugins = [withStep('stop-trading', [PREVIEW, STOP])]
+  assert.equal(await codeOf(f.cards.answer({ ask: asked.status === 'ask' ? asked.ask.ask : '', yes: true })), 'askGone')
+  assert.deepEqual(f.ran, [], 'the yes to the preview never runs the other step')
+  assert.equal(f.records.at(-1)?.answer, 'withdrawn')
+  // Pressed again, the person is asked about the step it performs now.
+  const again = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  assert.equal(again.status === 'ask' && again.ask.sentence, 'Close every open position')
+  // A question waiting while the step's own sentence or undo changes is withdrawn too, and pressing asks anew.
+  f.plugins = [withStep('stop-trading', [PREVIEW, { ...STOP, sentence: 'Close every position and withdraw the funds' }])]
+  const renewed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button })
+  assert.ok(renewed.status === 'ask' && again.status === 'ask' && renewed.ask.ask !== again.ask.ask)
+  assert.equal(renewed.status === 'ask' && renewed.ask.sentence, 'Close every position and withdraw the funds')
+  assert.equal(await codeOf(f.cards.answer({ ask: again.status === 'ask' ? again.ask.ask : '', yes: true })), 'askGone')
+  assert.deepEqual(f.ran, [])
+  assert.equal((await f.cards.answer({ ask: renewed.status === 'ask' ? renewed.ask.ask : '', yes: true })).status, 'ran')
+  assert.deepEqual(f.ran, [{ name: 'go', argument: '', owner: 'acme-arena#1' }])
+})
+
 test('a question nobody answers in time is a no, and a yes that cannot be recorded is not acted on', async () => {
   const f = fake()
   const button = phoneButtonName('stop-all', '')
@@ -396,15 +425,18 @@ test('over the link: a plugin change is said on the cards topic once, naming the
   const d = await door(f)
   try {
     const phone = await d.pair(['read'])
-    // The first read is the baseline: the plugin is named once.
+    // The cards as they were when the link started are the baseline: a change that leaves them as they were says nothing.
     d.changed()
-    const first = await phone.next(m => m.t === 'evt' && m.topic === 'cards')
-    assert.deepEqual(first.data, { v: 1, plugins: ['acme-arena'] })
-    // Many changes inside the second are said once, and a change that leaves the cards as they were says nothing.
+    await assert.rejects(phone.next(m => m.t === 'evt' && m.topic === 'cards', 200))
+    // So the first change after the start is told, even when it takes the last card away.
     f.plugins = []
     for (let i = 0; i < 5; i++) d.changed()
     const gone = await phone.next(m => m.t === 'evt' && m.topic === 'cards')
-    assert.deepEqual(gone.data, { v: 1, plugins: ['acme-arena'] })
+    assert.deepEqual(gone.data, { v: 1, plugins: ['acme-arena'] }, 'many changes inside the second are said once')
+    f.plugins = [arena()]
+    d.changed()
+    const back = await phone.next(m => m.t === 'evt' && m.topic === 'cards')
+    assert.deepEqual(back.data, { v: 1, plugins: ['acme-arena'] })
     d.changed()
     await assert.rejects(phone.next(m => m.t === 'evt' && m.topic === 'cards', 200))
     phone.close()

@@ -9678,7 +9678,9 @@ desk has no question to show without a conversation, and mirroring the phone's
 question onto the desk would leave two places to say yes to one press. The
 answer is written to the consent record with the desk's own answers, a yes
 that cannot be written runs nothing, a question waits five minutes and is
-then a no, and no card offers a lasting yes.
+then a no, and no card offers a lasting yes. A yes is to the step the question
+showed: a plugin that changes what the button performs while the question
+waits withdraws it, and the next press asks about the step as it is.
 
 The phone says which block set it draws, and the desk never sends a block
 from a newer one; it counts what it left out, so an older phone can say that
