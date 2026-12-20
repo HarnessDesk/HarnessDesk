@@ -18,6 +18,8 @@ import {
   setBrowserAccess,
   currentBrowserIdentity,
   setEditorEngine,
+  setAppEngine,
+  answerAppCall,
   setTeamEngine,
   setAgentsEngine,
   setForgeEngine,
@@ -43,6 +45,7 @@ import {
   type PluginHostNotification,
 } from '@harnessdesk/extension-protocol'
 import type { PluginPermissions } from '@harnessdesk/protocol'
+import type { PluginWork } from '@harnessdesk/cordis-host'
 
 /**
  * A plugin host process.
@@ -203,6 +206,8 @@ const PERSON_METHODS: ReadonlySet<string> = new Set([
   'browser/handoff',
 ])
 const PERSON_REPLY_TIMEOUT_MS = 35 * 60_000
+/** Copying a large file into the artifact store is the host's work, and can take minutes. */
+const ARTIFACT_PUT_TIMEOUT_MS = 15 * 60_000
 let requestTimeoutScale = 1
 
 const askHost = <M extends keyof ChildToHostMethods>(
@@ -216,7 +221,7 @@ const askHost = <M extends keyof ChildToHostMethods>(
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined
     // A computer call can wait for the person's approval before it works, so
     // it is held to its own end-to-end bound rather than the generic one.
-    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
+    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : method === 'artifacts/put' ? ARTIFACT_PUT_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)
       reject(new Error(`The host did not answer ${method} in time.`))
@@ -257,6 +262,8 @@ const withBrowser = <T>(identity: { readonly invocation: string; readonly profil
  */
 const capabilityLease = new AsyncLocalStorage<string | undefined>()
 const withCapabilityLease = <T>(lease: string | undefined, body: () => T): T => capabilityLease.run(lease, body)
+/** Page calls under way, by the host's name for each: `app/cancel` aborts one. */
+const appCalls = new Map<string, AbortController>()
 
 const DENIED = /^Permission denied: ([^\n]+?) — ([\s\S]*)$/
 
@@ -328,6 +335,15 @@ const remoteEditorEngine: EditorEngine = {
 }
 
 setEditorEngine(remoteEditorEngine)
+
+/**
+ * `ctx.app.post` in this process: the event goes to the parent, which knows
+ * which pages are open and delivers it to this plugin's alone. The plugin it
+ * names is ignored there; the pipe says who is speaking.
+ */
+setAppEngine({
+  post: async (_pluginId, name, data) => (await askHost('app/post', { name, data })).delivered,
+})
 
 /**
  * `ctx.team` for plugins in this process: every verb forwarded to the
@@ -402,6 +418,41 @@ const remoteForgeEngine: ForgeEngine = {
 }
 
 setForgeEngine(remoteForgeEngine)
+
+// ------------------------------------------------------- jobs and artifacts
+
+/**
+ * `ctx.jobs` and `ctx.artifacts` in this process: forwarded, holding no
+ * policy. The parent answers for this process's own plugin, whatever the
+ * plugin argument here says, and takes a start's conversation and starter
+ * from the lease of the call it belongs to.
+ */
+const leaseParams = (): { lease?: string } => {
+  const lease = capabilityLease.getStore()
+  return lease === undefined ? {} : { lease }
+}
+const remoteWork: PluginWork = {
+  startJob: (_plugin, request) => askHost('jobs/start', { ...leaseParams(), kind: request.kind, ...(request.input !== undefined ? { input: request.input } : {}) }),
+  jobStatus: (_plugin, jobId) => askHost('jobs/status', { jobId }),
+  listJobs: () => askHost('jobs/list', {}),
+  stopJob: (_plugin, jobId) => askHost('jobs/stop', { jobId }),
+  jobProgress: async (_plugin, jobId, progress) => { await askHost('jobs/progress', { jobId, progress }) },
+  jobLog: async (_plugin, jobId, line) => { await askHost('jobs/log', { jobId, line }) },
+  putArtifact: (_plugin, request) => {
+    const { bytes, ...rest } = request
+    return askHost('artifacts/put', {
+      ...leaseParams(),
+      spec: { ...rest, ...(bytes ? { bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') } : {}) },
+    })
+  },
+  listArtifacts: (_plugin, filter) => askHost('artifacts/list', { ...(filter?.kind ? { kind: filter.kind } : {}), ...(filter?.job ? { job: filter.job } : {}) }),
+  openArtifact: async (_plugin, reference, range) =>
+    new Uint8Array(Buffer.from(await askHost('artifacts/open', { reference, ...(range?.offset !== undefined ? { offset: range.offset } : {}), ...(range?.length !== undefined ? { length: range.length } : {}) }), 'base64')),
+}
+kernel.setPluginWork(remoteWork)
+
+/** The jobs this process runs now, by id, so `job/cancel` reaches the right signal. */
+const runningJobs = new Map<string, AbortController>()
 
 const snapshot = (): void => {
   const plugins = kernel.plugins()
@@ -544,8 +595,52 @@ const handlers: Handlers = {
   'context/suggest': (params) => suggestionForgeLease.run(params.forgeLease, () =>
     withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
       withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope)))))),
+  // A page's call. The parent sends only calls from this plugin's own page;
+  // the process answers only with the plugin it is bound to.
+  'app/call': async (params) => {
+    // The host names each page call, so it can abort the handler once the
+    // page has stopped waiting; the handler reads that as `call.signal`.
+    const controller = new AbortController()
+    const call = typeof params.call === 'string' ? params.call : undefined
+    if (call) appCalls.set(call, controller)
+    try {
+      return await withCapabilityLease(params.capabilityLease, () => answerAppCall(onlyBound().id, params.method, params.params, controller.signal))
+    } finally {
+      if (call && appCalls.get(call) === controller) appCalls.delete(call)
+    }
+  },
+  'app/cancel': (params) => {
+    const controller = appCalls.get(params.call)
+    appCalls.delete(params.call)
+    controller?.abort(new Error('The page stopped waiting for this call.'))
+    return null
+  },
   'workspace/set': (params) => {
     kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
+    return null
+  },
+  'job/run': async (params) => {
+    const plugin = onlyBound()
+    if (runningJobs.has(params.jobId)) throw new Error(`This process already runs ${params.jobId}.`)
+    const controller = new AbortController()
+    runningJobs.set(params.jobId, controller)
+    try {
+      const value = await withCapabilityLease(params.capabilityLease, () => kernel.runJob({
+        plugin: plugin.id,
+        kind: params.kind,
+        jobId: params.jobId,
+        input: params.input,
+        scope: params.scope,
+        workDir: params.workDir,
+        startedBy: params.startedBy,
+      }, controller.signal))
+      return value === undefined ? {} : { value }
+    } finally {
+      runningJobs.delete(params.jobId)
+    }
+  },
+  'job/cancel': (params) => {
+    runningJobs.get(params.jobId)?.abort(new Error('Stopped.'))
     return null
   },
   'host/stats': () => ({

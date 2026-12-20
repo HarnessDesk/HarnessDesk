@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { deskPlatform, PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
@@ -31,6 +31,8 @@ export interface PhoneLinkOptions {
   readonly confirmTimeoutMs?: number
   readonly maxSockets?: number
   readonly log?: (message: string, fields?: Record<string, unknown>) => void
+  /** Node's name for the platform this desk runs on, told to phones as a word they have; `process.platform` by default. */
+  readonly platform?: string
 }
 
 export interface PendingEnrollment extends Enrollment {
@@ -159,6 +161,10 @@ export class PhoneLinkService {
   get deskPub(): string { return this.identity.pub }
   get name(): string { return (typeof this.options.name === 'function' ? this.options.name() : this.options.name) ?? hostname() }
   #now(): number { return (this.options.now ?? Date.now)() }
+  #platform(): { platform?: NonNullable<ReturnType<typeof deskPlatform>> } {
+    const platform = deskPlatform(this.options.platform ?? process.platform)
+    return platform ? { platform } : {}
+  }
 
   onChange(listener: (change: PhoneLinkChange) => void): () => void {
     this.#listeners.add(listener)
@@ -400,6 +406,7 @@ export class PhoneLinkService {
     const endpoint: PhoneEndpoint = new PhoneEndpoint({
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
+      ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment),
       onCodeUsed: () => this.#changed('codes'),
       onPaired: () => { if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') } },

@@ -74,6 +74,56 @@ test('an active seat permits a read and one decision, never a chat send or stand
   await assert.rejects(r.work.threadRead({ id: key }), /not a session/)
 })
 
+test('a deny from the phone carries its reason to the agent as the next message, after the refusal (#2702)', async () => {
+  const order: string[] = []
+  const queued: any[] = []
+  const r = rig({
+    respond: async params => { order.push('respond'); r.responded.push(params); r.setPending([]) },
+    queue: async params => { order.push('queue'); queued.push(params); return { queuedId: null, sent: true } },
+  })
+  r.setPending([command('pnpm db:reset')])
+  const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: '  Use the staging database instead.  ' }), {})
+  assert.deepEqual(order, ['respond', 'queue'])
+  assert.equal(r.responded[0].decision.optionId, 'deny')
+  assert.deepEqual(queued, [{ runtime: RT, sessionId: SID, input: [{ type: 'text', text: 'I declined that: Use the staging database instead.' }] }])
+  const receipt = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.equal(receipt.type === 'approval' && receipt.state, 'denied')
+})
+
+test('a reason the desk could not send goes back to the phone, and the refusal stands (#2702)', async () => {
+  const r = rig({ queue: async () => { throw new Error('Earlier replies are paused. Continue them on the desk before replying.') } })
+  r.setPending([command('pnpm db:reset')])
+  const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })
+  assert.equal(r.responded.length, 1)
+  assert.equal(r.responded[0].decision.optionId, 'deny')
+  // A request that left before the answer refused nothing, so its reason is kept too.
+  const gone = rig({ respond: async () => ({ outcome: 'expired' }) as any, queue: async () => { throw new Error('never sent') } })
+  gone.setPending([command('pnpm db:reset')])
+  const late = (await gone.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.deepEqual(await gone.work.approvalDecide({ id: late.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })
+})
+
+test('a reason goes with a deny only, and never to a Team seat (#2702)', async () => {
+  const queued: any[] = []
+  const r = rig({ queue: async params => { queued.push(params); return { queuedId: null, sent: true } } })
+  r.setPending([command('pnpm test')])
+  const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  await assert.rejects(r.work.approvalDecide({ id: ask.id, session: key, allow: true, reason: 'Go ahead.' }), /deny only/)
+  await assert.rejects(r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: '   ' }), /deny only/)
+  const seat = rig({ isOwn: () => false, isSeat: (runtime, id) => runtime === RT && id === SID, queue: async params => { queued.push(params); return { queuedId: null, sent: true } } })
+  seat.setPending([command('pnpm test')])
+  const seatAsk = (await seat.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  await assert.rejects(seat.work.approvalDecide({ id: seatAsk.id, session: key, allow: false, reason: 'Not yet.' }), /Team seat/)
+  assert.equal(r.responded.length + seat.responded.length, 0)
+  assert.deepEqual(queued, [])
+  // Without a reason a deny sends nothing after it.
+  await r.work.approvalDecide({ id: ask.id, session: key, allow: false })
+  assert.equal(r.responded.length, 1)
+  assert.deepEqual(queued, [])
+})
+
 test('a seat removed during a read cannot return its body', async () => {
   let active = true
   const r = rig({ isOwn: () => false, isSeat: () => active, read: async () => { active = false; return session([]) } })
@@ -417,7 +467,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never

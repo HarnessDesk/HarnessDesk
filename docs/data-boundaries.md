@@ -36,6 +36,30 @@ checkout can read the log. Tool results enter the conversation like other
 command output. Clearing finished tasks, replacing an exited server, archiving
 or deleting its conversation, or quitting the host releases that buffer.
 
+## Plugin jobs and artifacts
+
+A plugin's job is recorded in the `jobs` folder of the desk's state folder:
+its plugin, kind, title, the input it was started with (up to 64 KB), its
+state, progress, times, the conversation and project it ran for, its result
+(up to 64 KB) and the references of what it made. Its log is a file beside
+the record, cut at 4 MB, and the job has its own working folder there,
+removed when it ends. The newest 200 finished jobs are kept; a conversation's
+Clear forgets the finished jobs it started. Files a job keeps go to
+`artifacts/` in the same state folder, never into the checkout, stored once
+by their SHA-256 with a record of name, kind, size, plugin, job, project,
+commit and build. Each plugin's artifacts are kept by kind until the newest
+ten, or for the number of days the plugin chose; the bytes go with the last
+record that names them. A record that is there but cannot be read is copied
+aside beside it, and nothing in that project's folder is removed until that
+copy is gone. An agent is told an artifact's reference and facts,
+never its bytes. The desk reads bytes to its own window over the same
+token-gated loopback connection as everything else, for the plugin that made
+them. `jobs/start` and `artifacts/read` act as the person who holds that
+connection's token, for any installed plugin that is turned on, naming it as
+the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
+the network only through the plugin's granted `ctx.http`, as any plugin call
+does.
+
 ## Insight observations
 
 Insight reads agent-owned transcript corpora and foreign database snapshots;
@@ -306,7 +330,10 @@ key-shaped strings and addresses redacted. A serialized thread is capped at
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
 is matched against the target session’s pending requests on the desk, and an
-ambiguous alias or legacy ID is refused.
+ambiguous alias or legacy ID is refused. A deny may carry the person's typed
+reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
+to that session as the person's next message, the way a deny with a reason on
+the desk's own card does, and refuses one on a Team seat's request.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
 turn. Session starts and replies may include up to four JPEGs for an agent
@@ -350,7 +377,7 @@ automatically allowed file change adds its exact bounded diff to that rule’s
 retained entries in `savedApprovals`. The paired phone receives this bounded
 history, including read-only revoked rows and an uncertainty flag for unacknowledged dispatches; it is excluded from the Lead provider conversation. Each paired phone also gets a push key of its own when it pairs, inside the
 encrypted session, and again on every later sign-in, so a phone that did not keep it has it again; the desk seals
-that phone's pushes with it (see the account section) and no service ever holds it. The desk identity, paired-device keys and push keys, grants, revocations and port
+that phone's pushes with it (see the account section) and no service ever holds it. The same two welcome messages (`enroll.ok` when a phone pairs, `auth.ok` on every sign-in) also say what the desk runs on, as one word, `mac`, `windows` or `linux`, so the phone can call it a Mac or a PC; a desk on any other platform leaves the word out. The desk identity, paired-device keys and push keys, grants, revocations and port
 live under `phone-link/` in the local state folder, with each phone's name, when
 it paired and when it was last seen (the time its last connection ended, or
 signed in while it is connected). Removing a phone closes its
@@ -363,7 +390,7 @@ the same identity and pairings. Account sign-out and deletion do not remove this
 separate registry or change the Mobile choice. Relay access retains its own
 account sign-in and Reachable requirements.
 
-A phone can also ask whether a notification can reach it while its app is closed (`phone/alerts/read`, read tier, named with the calling phone the same way). With the ask the phone may say three things about itself: whether iOS lets the app notify (`allowed`, `denied` or `notAsked`), whether the account service took its push registration for the device id it uses here (`registered`), and whether it is signed in to a HarnessDesk account at all (`account`: `signedIn` or `signedOut`). The desk keeps the latest of those per paired phone in memory only, never on disk and never sent on, and forgets it when the phone is removed; Settings › Mobile shows the same answer on that phone's row. The account service tells the desk nothing about a phone's push registration (no request reads it), so the answer rests on the desk's own facts and the phone's word alone. The answer is a yes or no, one of seven reasons (no account on the computer, Reachable off, the phone not linked by that account, the phone signed in but not linked by the account this computer uses, no push key for the phone, notifications not allowed on the phone, the phone not registered with the account), a flag when the yes is unconfirmed because the phone said nothing of itself, and one sentence; it carries no account name, address or token. When a paired phone that has not said it is signed out asks, or signs in through the relay, and the account's last-read list of linked phones does not name it, the desk reads that list again at once (`GET /v1/desk/account`, the same request the scheduled read makes, at most once in five seconds for one phone) rather than wait for the next scheduled read. When any paired phone's answer changes — the computer's account or Reachable, a link, a phone's own report — the desk sends the topic `alerts` (read tier) with `{ v: 1 }` and nothing else, and each phone asks again for its own answer.
+A phone can also ask whether a notification can reach it while its app is closed (`phone/alerts/read`, read tier, named with the calling phone the same way). With the ask the phone may say three things about itself: whether iOS lets the app notify (`allowed`, `denied` or `notAsked`), whether the account service took its push registration for the device id it uses here (`registered`), and whether it is signed in to a HarnessDesk account at all (`account`: `signedIn` or `signedOut`). The desk keeps the latest of those per paired phone in memory only, never on disk and never sent on, and forgets it when the phone is removed; Settings › Mobile shows the same answer on that phone's row. The account service tells the desk nothing about a phone's push registration (no request reads it), so the answer rests on the desk's own facts and the phone's word alone. The answer is a yes or no, one of seven reasons (no account on the computer, Reachable off, the phone not linked by that account, the phone signed in but not linked by the account this computer uses, no push key for the phone, notifications not allowed on the phone, the phone not registered with the account), a flag when the yes is unconfirmed because the phone said nothing of itself, and one sentence; it carries no account name, address or token. When a paired phone that has not said it is signed out asks, or signs in through the relay, and the account's last-read list of linked phones does not name it, the desk reads that list again at once (`GET /v1/desk/account`, the same request as every other read of the account, at most once in five seconds for one phone), since nothing reads it on a timer. When any paired phone's answer changes — the computer's account or Reachable, a link, a phone's own report — the desk sends the topic `alerts` (read tier) with `{ v: 1 }` and nothing else, and each phone asks again for its own answer.
 
 ### Optional phone use of this computer's apps
 
@@ -892,7 +919,7 @@ and its sizes in bytes, never the words.
 ## HarnessDesk account — only after you choose Sign in
 
 The host sends its public key and desk name to the configured HarnessDesk
-service (`app.harnessdesk.app` by default). The browser shows that name and a
+service (`app.harnessdesk.app` for a released app or an installed host; a desktop or host run from source uses `app-staging.harnessdesk.app`; `HARNESSDESK_CLOUD_URL` overrides either). The browser shows that name and a
 short code matching the desktop. Linking requires an explicit approval on
 that page. The host polls the result, proves its key to obtain a desk session,
 and reads account name, email, picture URL and linked-phone metadata. The
@@ -903,7 +930,7 @@ agent credential or project path is sent through this lane; a push to a linked p
 below, and the service cannot read it.
 
 The desktop host's complete account request inventory is below. Paths are
-relative to `https://app.harnessdesk.app` by default. JSON requests carry
+relative to that origin. JSON requests carry
 `Content-Type: application/json`; authenticated rows carry the renewable desk
 token as `Authorization: Bearer …`. Host JSON requests have a ten-second deadline; picture downloads have a
 five-second deadline. Both refuse redirects. The browser handles its own sign-in session; its cookies
@@ -915,8 +942,8 @@ never become the desktop's desk token.
 | `POST /v1/desk-link/start` | Desk public key, desk name, challenge and signature proving the desk key | After choosing Sign in, once the challenge arrives |
 | Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser |
 | `POST /v1/desk-link/poll` | The pending request's poll secret | While approval is pending, at the service's interval clamped to 1–30 seconds; also during best-effort unfinished-sign-in cleanup on Cancel or startup |
-| `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge |
-| `GET /v1/desk/account` | Desk bearer token; no body | After approval and on restoring an existing sign-in; then, only while Mobile is on, at intervals of 1–60 seconds, bounded by session renewal, so a phone unlinked elsewhere leaves this desk's list. Turning Mobile on starts that within a second; turning it off lets the pending check be the last. Also at once when a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above). Transient background failures retry after 30 seconds |
+| `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge. A refusal signs this desk out here, as a refused account read does |
+| `GET /v1/desk/account` | Desk bearer token; no body | After approval, on restoring an existing sign-in, and within a second of turning Mobile on, or of turning Reachable from your phone on while Mobile runs. Never on a timer: while Mobile runs, the desk reads it again only when something says its list of linked phones may have moved — the relay lets a connected phone go because the account ended its link or names a phone whose link the account ended, connected or not (one read for a phone however many ways the relay says it, and none for a phone the list no longer names), the relay refuses this desk, the relay comes back after a drop such as the computer sleeping, or first connects more than a minute after it was turned on (reads for a return are at least ten minutes apart: a return sooner is read once when the ten minutes end, unless another read came first, and a wait for it ends with sign-out, or with Reachable or Mobile turned off), the service refuses a push because the phone is not linked to this desk or no longer accepts this desk's session, or a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above). Reasons that arrive before a read starts share it. Reads for what the relay or the service said (a phone revoked, this desk refused, a push refused) are at least a minute apart however often it is said: one asked for sooner is read once when the minute ends, unless another read came first. A failed read is tried again while Mobile is on, or until a restored sign-in first reaches the service: after 30 seconds, then twice as long each time up to 15 minutes, starting over once a read succeeds; turning Mobile off lets a retry already waiting be the last |
 | Picture `GET` to the returned HTTPS picture URL | Raster accept header; no cookies, credentials or referrer | When account metadata names a picture not already cached; the host validates the public address and bounded image before supplying local image data |
 | `POST /v1/account/profile` | Desk bearer token and exactly `{nickname: string \| null}`; no account target or provider fields | When Display name Save is confirmed; blank editor values reset with null. Updated id/nickname/provider metadata is cached only in this origin’s encrypted account file |
 | `POST /v1/desk/rename` | Desk bearer token and new desk name | When Rename is confirmed while signed in; a signed-out rename only saves locally |
@@ -925,7 +952,7 @@ never become the desktop's desk token.
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
 | `POST /v1/invites` | Desk bearer token and an empty JSON object | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
 | `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
-| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id) | When something newly needs you in the Inbox or a Team's Run finishes with completion alerts enabled. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes. The desk sends at most 30 a minute and 12 a minute per phone, holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A failure is logged and dropped |
+| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id) | When something newly needs you in the Inbox or a Team's Run finishes with completion alerts enabled. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes, unless you answered it in between: a conversation whose last open request you answered is pushed again when it asks for something new. The desk sends at most 30 a minute and 12 a minute per phone, holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A push refused with 401, the service no longer accepting this desk's session, also holds pushes for a minute and has the account read, which signs the desk out here if the read is refused too. A failure is logged and dropped |
 
 New room user actors may record the host-known account id and the nickname or provider display name at the initiating action. Email addresses, credentials and pictures never enter an actor. Historical user actors without recorded identity remain anonymous; later sign-ins never relabel them. This stamp reads current host metadata synchronously and makes no account request.
 
@@ -980,6 +1007,20 @@ that connects through the relay must prove the device key the relay names as
 linked, and the session is pinned to the desk key from the pairing code; a new
 phone still waits for **Allow this phone?** on the desk.
 
+The relay is also how the desk hears of account changes, since nothing reads the
+account on a timer. When the account ends a phone's link, the relay closes that
+phone's connection and names the phone (`revoked`), whether or not it is
+connected. `revoked` is a later addition that older relays do not send: with one
+of those, a phone unlinked while it was disconnected is noticed at the desk's
+next account read. When the account ends this desk, from another device or by
+deleting the account, the relay closes the desk's connection for good, and the
+account read that follows signs the desk out here. With Reachable from your
+phone off, or no relay connection, the desk hears of an account change at its
+next session renewal (for the relay, an invite or a push), sign-in or restart. A
+renewal refused with 401 signs the desk out here. A 503 with Retry-After (the
+service's database paused), a 429, another 5xx or no network leaves it signed
+in, and the renewal is tried again later.
+
 After initial load, reading ordinary account status returns host state. The
 initial load refreshes an existing sign-in or cleans up an unfinished one.
 Reachable from your phone opens the relay connection above when the desk is signed in and the phone link runs; it is off until turned on. A fresh signed-out desk
@@ -1000,7 +1041,7 @@ Cancel or startup using the desk key, best effort.
 revocation records; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
-identity and stops account polling. If the cloud cannot be reached or fails,
+identity and drops any account read waiting to retry. If the cloud cannot be reached or fails,
 sign-out still clears the local identity, and the desk stays listed on the
 account until it is removed from another device.
 An already-revoked cloud identity does not prevent local sign-out. A local

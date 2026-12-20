@@ -2413,8 +2413,6 @@ class PreviewStore {
   refreshTasks = async (key: SessionKey | null = this.#snapshot.activeSessionKey): Promise<'loaded' | 'unsupported'> => {
     if (!key) return 'unsupported'
     const address = splitSessionKey(key)
-    const runtime = this.#snapshot.runtimes.find(one => one.id === address.runtime)
-    if (runtime && !runtime.capabilities.backgroundTasks) return 'unsupported'
     const tasks = await this.transport.request('tasks/list', { runtime: address.runtime, sessionId: address.id }) as readonly BackgroundTask[]
     const next = new Map(this.#snapshot.tasks)
     if (tasks.length === 0) next.delete(key)

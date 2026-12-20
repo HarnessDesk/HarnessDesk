@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import { b64u } from '@harnessdesk/crypto'
+import { AuthOk, EnrollOk } from '@harnessdesk/contract'
 import {
-  DeviceRegistry, EventRing, PhoneCallError, PhoneLinkService, USED_OFFERS_KEPT, loadOrCreateDeskIdentity,
+  DeviceRegistry, EventRing, PhoneCallError, PhoneLinkService, USED_OFFERS_KEPT, deskPlatform, loadOrCreateDeskIdentity,
   type PhoneLinkChange, type PhonePolicy,
 } from '../src/index.js'
 import { PhoneSim } from '../src/sim.js'
@@ -220,6 +221,30 @@ describe('the LAN link', () => {
     assert.equal(offer.name, 'Test desk')
     assert.ok(offer.lan!.some(a => a.host === '127.0.0.1' && a.port === service.port))
     assert.ok(offer.exp > Date.now() / 1000)
+  })
+
+  test('the welcome says what the desk runs on, in a word the phone has, and leaves it out for any other platform', async () => {
+    for (const [node, word] of [['darwin', 'mac'], ['win32', 'windows'], ['linux', 'linux'], ['freebsd', undefined]] as const) {
+      await start({ platform: node })
+      const phone = await pair()
+      await allowNext()
+      const enrolled = await phone.next(m => m.t === 'enroll.ok')
+      assert.equal(enrolled.platform, word, `${node} pairs as ${word}`)
+      assert.ok(EnrollOk.safeParse(enrolled).success)
+      phone.close()
+      // A later sign-in says it again, so a phone that paired before the desk said it learns it.
+      const back = await PhoneSim.create(phone.key)
+      await back.open(service.port, service.deskPub)
+      await back.auth()
+      const signedIn = await back.next(m => m.t === 'auth.ok')
+      assert.equal(signedIn.platform, word, `${node} signs in as ${word}`)
+      assert.equal('platform' in signedIn, word !== undefined)
+      assert.ok(AuthOk.safeParse(signedIn).success)
+      back.close()
+      await service.close()
+    }
+    assert.equal(deskPlatform(process.platform) !== undefined, ['darwin', 'win32', 'linux'].includes(process.platform))
+    assert.equal(AuthOk.safeParse({ t: 'auth.ok', platform: 'amiga', epoch: 'e', seq: 0 }).success, false)
   })
 
   test('a new phone waits for the person, then is in', async () => {

@@ -23,6 +23,11 @@ import { dirname } from 'node:path'
 export interface CredentialCipher {
   /** A human answer to "how is this protected", e.g. `macOS Keychain`. */
   readonly protection: string
+  /**
+   * Set when this cipher is a fallback because the OS keystore cannot be used: a sentence that names what is missing
+   * and what fixes it, such as an unlocked keyring. A refusal that needs the keystore says it in place of its own.
+   */
+  readonly unavailable?: string
   encrypt(plaintext: string): Buffer
   decrypt(blob: Buffer): string
 }

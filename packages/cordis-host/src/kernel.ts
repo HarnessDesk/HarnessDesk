@@ -46,10 +46,11 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
+import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
-import { notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
+import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
 import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import {
   CommandsService,
@@ -106,8 +107,18 @@ export interface PluginManifest {
     readonly secrets?: readonly (string | PluginSecretDeclaration)[]
   }
   readonly configSchema?: JsonSchema
+  /** The screen it declares, under the `app` grant (`app.ts`). */
+  readonly app?: PluginAppManifest
   /** Proposed APIs the plugin uses, by name; see `proposals.ts`. */
   readonly proposedApi?: readonly string[]
+}
+
+/** A plugin's own screen: paths inside its folder, checked by `parseManifest`. */
+export interface PluginAppManifest {
+  /** The page, an `.html` file; its folder is everything the page's origin serves. */
+  readonly entry: string
+  /** An SVG or PNG the desk draws on the sidebar row in its own ink. */
+  readonly icon?: string
 }
 
 /** A Cordis plugin plus the manifest that governs what it may do. */
@@ -174,6 +185,7 @@ export const mergePermissions = (
   forge: requested?.forge ?? false,
   // A built-in written for the first shape lists names: each is a bearer token.
   secrets: (requested?.secrets ?? []).map((one) => typeof one === 'string' ? { name: one, label: one, kind: 'bearer' as const } : one),
+  app: requested?.app ?? false,
 })
 
 export class ExtensionKernel implements CapabilityRegistry {
@@ -302,6 +314,13 @@ export class ExtensionKernel implements CapabilityRegistry {
         super(ctx, runtime)
       }
     })
+    // Plugin jobs and artifacts: the host's record behind `setPluginWork`,
+    // which the `jobs` and `artifacts` proposals reach through this runtime.
+    attachJobWiring(runtime, this.#jobs)
+    this.#jobs.openProject = async () => {
+      const { workspaceRoot } = (await this.#shellScope({})).scope
+      return workspaceRoot === undefined ? undefined : { workspaceRoot }
+    }
 
     // Proposed APIs. One a plugin named is an own property of its scope
     // (`#grantProposals`), so reading it never gets here; one it did not name
@@ -377,7 +396,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   async #start(entry: Loaded): Promise<void> {
     // A plugin that names proposed APIs this host may not run is refused
     // before anything of it runs, and listed as failed with the reason.
-    entry.refused = this.#proposalRefusal(entry.definition.manifest)
+    entry.refused = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin)
     if (entry.refused) {
       this.#logger.warn?.('plugin not started', { plugin: entry.identity.id, error: entry.refused })
       return
@@ -472,7 +491,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     for (const entry of [...this.#plugins.values()]) {
       if (this.#plugins.get(entry.identity.id) !== entry) continue
       if (!entry.enabled || !entry.definition.manifest.proposedApi?.length) continue
-      const allowed = this.#proposalRefusal(entry.definition.manifest) === null
+      const allowed = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin) === null
       if (allowed === !entry.refused) continue
       await this.#stop(entry)
       // Turned off or removed while it stopped: left as that left it.
@@ -483,7 +502,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   /** Why a plugin may not run for the proposed APIs it names, or null. */
-  #proposalRefusal(manifest: PluginManifest): string | null {
+  #proposalRefusal(manifest: PluginManifest, plugin: unknown): string | null {
+    // A proposed API is on `ctx` from the start, not a service Cordis can
+    // wait for: one listed in `inject` would leave the plugin pending for good.
+    const injected = normaliseInject(plugin).filter((name) => proposal(name) !== undefined)
+    if (injected.length) return injectedProposalSentence(manifest.name, injected)
     const named = manifest.proposedApi ?? []
     if (named.length === 0) return null
     // Checked here too: a built-in's manifest is never parsed from a file.
@@ -506,6 +529,8 @@ export class ExtensionKernel implements CapabilityRegistry {
         permissions: entry.permissions,
         gate: registered.gate,
         onDispose: (dispose) => { disposers.push(dispose) },
+        runtime: this.#runtime,
+        registered,
       })
     }
     return granted
@@ -577,6 +602,31 @@ export class ExtensionKernel implements CapabilityRegistry {
   #serverEngine: ServerEngine = async () => { throw new Error('Development servers need a running host.') }
 
   setServerEngine(engine: ServerEngine): void { this.#serverEngine = engine }
+
+  // ------------------------------------------------------------ plugin jobs
+
+  readonly #jobs = new JobWiring()
+
+  /** The host's record of jobs and artifacts. Until it is set, `ctx.jobs` and `ctx.artifacts` refuse. */
+  setPluginWork(work: PluginWork | null): void { this.#jobs.work = work }
+
+  /** True when a plugin loaded here defines the kind: the host asks before it runs a job here. */
+  definesJob(plugin: string, kind: string): boolean {
+    return this.#jobs.kinds.has(JobWiring.key(plugin, kind))
+  }
+
+  /**
+   * Runs a job's code, for a job the host started. It runs where the plugin's
+   * tool calls run — the checkout the host admits for the job's scope — as
+   * the person or the agent that started it, and only until its signal.
+   */
+  async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
+    const admission = await this.#shellScope(request.scope)
+    sameJobProject(request.scope, admission.scope)
+    const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
+    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) =>
+      this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined))), admission.enterCheckout))
+  }
 
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }

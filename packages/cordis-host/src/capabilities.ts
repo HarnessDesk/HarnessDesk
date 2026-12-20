@@ -1,13 +1,12 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import { promisify } from 'node:util'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 import { PermissionGate } from './permissions.js'
-import { currentShellWorkspace } from './shell-workspace.js'
+import { currentJobSignal, currentShellWorkspace } from './shell-workspace.js'
 import { assertSecretsProposal, signedFetch, type HttpAuth, type SecretsMethod } from './secrets.js'
 
 /**
@@ -142,8 +141,19 @@ export interface HttpResponse {
   body: string
 }
 
+/** How many redirects one plugin request may follow before it is refused. */
+export const MAX_PLUGIN_REDIRECTS = 5
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
 /**
  * Fetches a URL the plugin's manifest allows.
+ *
+ * Redirects are followed here, one hop at a time, rather than by `fetch`:
+ * each hop's address is held to the plugin's network grant before it is
+ * requested, so a request never ends up at a host the plugin was not granted.
+ * A hop to another origin drops the plugin's `Authorization` and `Cookie`
+ * headers, as a browser does.
  *
  * Timeouts are mandatory rather than optional: a plugin awaiting a hung
  * request inside a tool call would stall the agent's turn. `stopped` ends it
@@ -155,18 +165,54 @@ export const httpFetch = async (owner: RegisteredPlugin, url: string, init: Http
   owner.gate.assertNetwork(url)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000)
+  const signal = stopped ? AbortSignal.any([controller.signal, stopped]) : controller.signal
   try {
-    const response = await fetch(url, {
-      method: init.method ?? 'GET',
-      ...(init.headers ? { headers: init.headers } : {}),
-      ...(init.body === undefined ? {} : { body: init.body }),
-      signal: stopped ? AbortSignal.any([controller.signal, stopped]) : controller.signal,
-    })
-    const headers: Record<string, string> = {}
-    response.headers.forEach((value, key) => {
-      headers[key] = value
-    })
-    return { status: response.status, headers, body: await response.text() }
+    let target = url
+    let method = init.method ?? 'GET'
+    let body = init.body
+    let headers: Record<string, string> | undefined = init.headers ? { ...init.headers } : undefined
+    for (let hops = 0; ; hops += 1) {
+      const response = await fetch(target, {
+        method,
+        ...(headers ? { headers } : {}),
+        ...(body === undefined ? {} : { body }),
+        redirect: 'manual',
+        signal,
+      })
+      const location = response.headers.get('location')
+      if (!REDIRECTS.has(response.status) || location === null) {
+        const seen: Record<string, string> = {}
+        response.headers.forEach((value, key) => {
+          seen[key] = value
+        })
+        return { status: response.status, headers: seen, body: await response.text() }
+      }
+      await response.body?.cancel()
+      if (hops >= MAX_PLUGIN_REDIRECTS) {
+        throw new Error(`${new URL(url).host} redirected more than ${MAX_PLUGIN_REDIRECTS} times; the request was stopped.`)
+      }
+      let next: URL
+      try {
+        next = new URL(location, target)
+      } catch {
+        throw new Error(`${new URL(target).host} redirected to something that is not an address.`)
+      }
+      owner.gate.assertNetwork(next.href)
+      // As fetch does: a 303 (except to a HEAD), or a 301 or 302 after a POST,
+      // becomes a GET without its body, and without the headers that described it.
+      const verb = method.toUpperCase()
+      if ((response.status === 303 && verb !== 'HEAD') || ((response.status === 301 || response.status === 302) && verb === 'POST')) {
+        method = 'GET'
+        body = undefined
+        if (headers) {
+          headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !['content-type', 'content-length'].includes(key.toLowerCase())))
+        }
+      }
+      if (headers && next.origin !== new URL(target).origin) {
+        headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !['authorization', 'cookie'].includes(key.toLowerCase())))
+      }
+      target = next.href
+    }
   } finally {
     clearTimeout(timer)
   }
@@ -198,10 +244,35 @@ export class HttpService extends Service {
   }
 }
 
-const run = promisify(execFile)
-
-/** How much a command may write before `execFile` cuts it off. */
+/** How much a command may write, to each of its two streams, before it is cut off. */
 const MAX_OUTPUT = 16 * 1024 * 1024
+/** How long a program asked to stop has before it is killed outright. */
+const STOP_GRACE_MS = 2_000
+
+/**
+ * Ends a program and everything it started. A program runs as the leader of
+ * its own process group (POSIX) so the group can be signalled as one: a
+ * `sh -c "xcodebuild …"` stopped by its direct child alone left the build
+ * running, holding the pipe the answer waits on. Asked first, then killed
+ * after a grace. On Windows the tree is taken by `taskkill /T`.
+ */
+const endProgram = (child: ChildProcess): void => {
+  const pid = child.pid
+  if (pid === undefined) return
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/T', '/F', '/PID', String(pid)], { windowsHide: true }, () => undefined)
+    return
+  }
+  const group = (signal: NodeJS.Signals): void => {
+    try {
+      process.kill(-pid, signal)
+    } catch {
+      // The group has gone already.
+    }
+  }
+  group('SIGTERM')
+  setTimeout(() => group('SIGKILL'), STOP_GRACE_MS).unref?.()
+}
 
 export interface ShellResult {
   readonly stdout: string
@@ -267,50 +338,104 @@ export const shellRun = async (
   })
   // Gateway credential configuration is never inherited by a plugin shell.
   const env = Object.fromEntries(Object.entries(host.env ?? process.env).filter(([key]) => !/^(?:GH_TOKEN|GITHUB_TOKEN|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG.*|GIT_CREDENTIAL.*)$/i.test(key)))
-  const pending = run(command, [...args], {
+  // A program a job started ends with the job's Stop, as well as with its process.
+  const jobSignal = currentJobSignal()
+  const signal = host.signal && jobSignal ? AbortSignal.any([host.signal, jobSignal]) : host.signal ?? jobSignal
+  /* Its own process group, so a stop or a timeout ends what it started too.
+     `spawn` rather than `execFile`, which takes no process group and whose
+     deadline and signal end the direct child alone. */
+  const child = spawn(command, [...args], {
     env,
     ...(cwd ? { cwd } : {}),
-    timeout: timeoutMs,
-    maxBuffer: MAX_OUTPUT,
-    ...(host.signal ? { signal: host.signal } : {}),
+    ...(process.platform === 'win32' ? {} : { detached: true }),
   })
-  const stopped = `${named} stopped after ${timeoutMs / 1000} s`
+  let ended = false
+  const end = (): void => {
+    if (ended) return
+    ended = true
+    endProgram(child)
+  }
+  const deadline = setTimeout(end, timeoutMs)
+  signal?.addEventListener('abort', end, { once: true })
+  if (signal?.aborted) end()
+  const stopped = (): string => jobSignal?.aborted ? `${named} was stopped with its job` : `${named} stopped after ${timeoutMs / 1000} s`
   try {
-    const result = await pending
+    const ran = await collect(child, () => { end() })
+    const stdout = ran.stdout
+    const stderr = ran.stderr
+    // Past the output limit the program and what it started were ended, as at the deadline.
+    if (ran.overflow) return without(stdout, stderr, `${named}'s output passed ${MAX_OUTPUT / (1024 * 1024)} MB and was cut there`)
     /* Stopped at its deadline, whatever it exited with: a child that traps
        SIGTERM exits with its own code, 0 included, and read as that code a
        command cut off at its timeout was an ordinary answer (review of
        #239, round 1). */
-    if (pending.child.killed) return without(result.stdout.toString(), result.stderr.toString(), stopped)
-    return { stdout: result.stdout.toString(), stderr: result.stderr.toString(), exitCode: 0 }
-  } catch (error) {
-    const failure = error as {
-      stdout?: string
-      stderr?: string
-      code?: number | string | null
-      killed?: boolean
-      signal?: string | null
-    }
-    const stdout = failure.stdout?.toString() ?? ''
-    const stderr = failure.stderr?.toString() ?? ''
-    /* In this order. Past the output limit, Node kills the child itself, so
-       `child.killed` is true there as well as at the deadline; the error's
-       own code is what tells them apart. */
-    if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-      return without(stdout, stderr, `${named}'s output passed ${MAX_OUTPUT / (1024 * 1024)} MB and was cut there`)
-    }
-    if (failure.killed || pending.child.killed) return without(stdout, stderr, stopped)
+    if (ended) return without(stdout, stderr, stopped())
+    if (ran.error) return without(stdout, stderr, `${named} could not be run${typeof ran.error.code === 'string' ? ` (${ran.error.code})` : ''}`)
     // A non-zero exit is information, not an exception: plugins routinely
     // run commands that legitimately fail.
-    if (typeof failure.code === 'number') return { stdout, stderr, exitCode: failure.code }
+    if (typeof ran.code === 'number') return { stdout, stderr, exitCode: ran.code }
     /* Said in a line of its own, not with Node's message, which repeats the
        command line and its stderr: an OOM-killed search answered with the
        whole ripgrep command line over its stderr twice (review of #239,
        round 1). */
-    if (failure.signal) return without(stdout, stderr, `${named} was killed by ${failure.signal}`)
-    return without(stdout, stderr, `${named} could not be run${typeof failure.code === 'string' ? ` (${failure.code})` : ''}`)
+    if (ran.signal) return without(stdout, stderr, `${named} was killed by ${ran.signal}`)
+    return without(stdout, stderr, `${named} could not be run`)
+  } finally {
+    clearTimeout(deadline)
+    signal?.removeEventListener('abort', end)
   }
 }
+
+/** What a program said and how it ended. */
+interface Ran {
+  readonly stdout: string
+  readonly stderr: string
+  readonly code: number | null
+  readonly signal: NodeJS.Signals | null
+  /** It wrote more than `MAX_OUTPUT` to one stream; `overflowed` was called and the rest was not kept. */
+  readonly overflow: boolean
+  readonly error?: NodeJS.ErrnoException
+}
+
+/** Collects a program's output, up to `MAX_OUTPUT` a stream, until its streams close. */
+const collect = (child: ChildProcess, overflowed: () => void): Promise<Ran> => new Promise((resolve) => {
+  const out: Buffer[] = []
+  const err: Buffer[] = []
+  const sizes = { out: 0, err: 0 }
+  let overflow = false
+  let error: NodeJS.ErrnoException | undefined
+  const take = (into: Buffer[], which: 'out' | 'err') => (chunk: Buffer): void => {
+    if (overflow) return
+    const room = MAX_OUTPUT - sizes[which]
+    into.push(chunk.length > room ? chunk.subarray(0, room) : chunk)
+    sizes[which] += chunk.length
+    if (sizes[which] > MAX_OUTPUT) {
+      overflow = true
+      overflowed()
+    }
+  }
+  child.stdout?.on('data', take(out, 'out'))
+  child.stderr?.on('data', take(err, 'err'))
+  let settled = false
+  const done = (code: number | null, signal: NodeJS.Signals | null): void => {
+    if (settled) return
+    settled = true
+    resolve({
+      stdout: Buffer.concat(out).toString('utf8'),
+      stderr: Buffer.concat(err).toString('utf8'),
+      code,
+      signal,
+      overflow,
+      ...(error ? { error } : {}),
+    })
+  }
+  child.on('error', (failure: NodeJS.ErrnoException) => {
+    error = failure
+    // A program that never started has no streams to close.
+    if (child.pid === undefined) done(null, null)
+  })
+  child.on('close', done)
+})
 
 /**
  * Running a program, for plugins that declare `shell`.

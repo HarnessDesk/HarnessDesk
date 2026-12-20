@@ -28,6 +28,7 @@ import {
   PlanIcon,
   PluginIcon,
   ResourceIcon,
+  JobIcon,
   ResponsiveIcon,
   RetryIcon,
   SearchIcon,
@@ -87,6 +88,8 @@ export const contributionIcon = (kind: CapabilityContribution['kind'], size = 14
       return <AgentIcon size={size} />
     case 'resource':
       return <ResourceIcon size={size} />
+    case 'job':
+      return <JobIcon size={size} />
   }
 }
 
@@ -107,6 +110,8 @@ export const describeContribution = (contribution: CapabilityContribution): stri
       return contribution.displayName
     case 'resource':
       return contribution.label
+    case 'job':
+      return contribution.title
   }
 }
 
@@ -147,6 +152,7 @@ const KIND_LABEL: Record<CapabilityContribution['kind'], [string, string]> = {
   ui: ['panel', 'panels'],
   agent: ['agent', 'agents'],
   resource: ['resource', 'resources'],
+  job: ['job', 'jobs'],
 }
 
 const kindLabel = (kind: CapabilityContribution['kind'], count: number): string =>
@@ -161,6 +167,7 @@ const KIND_HEADING: Record<CapabilityContribution['kind'], string> = {
   ui: 'Panels',
   agent: 'Agents',
   resource: 'Resources',
+  job: 'Jobs it can run',
 }
 
 export const stateLabel = (state: PluginState): string => {

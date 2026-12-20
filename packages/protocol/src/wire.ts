@@ -2,6 +2,7 @@ import type { WalkthroughAddress, WalkthroughView } from './walkthrough.js'
 import type { ComputerState, ComputerSettings, ComputerPermission } from './computer.js'
 import type { IosFrame, SimulatorState } from './ios.js'
 import type { DeskFeatureState } from './features.js'
+import type { ArtifactFacts, PluginJob, PluginJobStatus } from './plugin-jobs.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
@@ -1151,9 +1152,14 @@ export interface HostMethods {
     params: { readonly session: string; readonly id: string; readonly answers: readonly { choices: readonly string[]; text?: string }[] }
     result: Record<string, never>
   }
+  /**
+   * A phone's answer to one waiting approval. A deny may carry `reason`, which the desk sends after the refusal as the
+   * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one. `unsentReason`
+   * means the refusal went but the reason did not, so the phone keeps the words for the person to send (#2702).
+   */
   'workspace/approval/decide': {
-    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string }
-    result: Record<string, never>
+    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string; readonly reason?: string }
+    result: { readonly unsentReason?: true }
   }
   /**
    * Wraps one Team a Lead started, once the person has accepted its result and every card is finished or dropped.
@@ -2244,6 +2250,51 @@ export interface HostMethods {
   'tasks/clear': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
     result: null
+  }
+
+  /**
+   * Plugin jobs (`plugin-jobs.ts`): every job on the desk, running and queued
+   * ones first. A read for the Jobs list's first paint; `jobs/changed` keeps
+   * it current after that.
+   */
+  'jobs/list': {
+    params: Record<string, never>
+    result: readonly PluginJob[]
+  }
+  /**
+   * Starts a job from a plugin's panel, as the person's. `owner` is the
+   * panel's plugin; the kind must be one it defined. Answered at once, with
+   * the job queued or running. With a conversation, the job is that
+   * conversation's and runs in its checkout.
+   */
+  'jobs/start': {
+    params: {
+      readonly owner: string
+      readonly kind: string
+      readonly input?: Readonly<Record<string, unknown>>
+      readonly runtime?: RuntimeId
+      readonly sessionId?: SessionId
+    }
+    result: PluginJob
+  }
+  /** Stops a job. `stopped` is false when it had already ended. */
+  'jobs/stop': {
+    params: { readonly jobId: string }
+    result: { readonly stopped: boolean }
+  }
+  /** One job: its record, the end of its log, and the facts of what it made. */
+  'jobs/read': {
+    params: { readonly jobId: string }
+    result: PluginJobStatus
+  }
+  /**
+   * A piece of an artifact's bytes, as base64, for a panel's `image` or
+   * `video` block. `owner` is the panel's plugin: a block shows only what its
+   * own plugin made. At most 8 MiB a read; a preview reads in steps.
+   */
+  'artifacts/read': {
+    params: { readonly owner: string; readonly reference: string; readonly offset?: number; readonly length?: number }
+    result: { readonly facts: ArtifactFacts; readonly offset: number; readonly data: string }
   }
 
   'approval/respond': {
@@ -3487,6 +3538,8 @@ export interface HostMethods {
     result: { readonly pluginId: string }
   }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
+  /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
+  'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }
   /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */
   'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
   /** Allow proposed APIs: plugins that name them start or stop at once. */
@@ -3874,6 +3927,11 @@ export type WireNotification =
   | {
       readonly method: 'runtime/healthChanged'
       readonly params: { readonly runtime: RuntimeId; readonly health: RuntimeHealth }
+    }
+  | {
+      /** The desk's plugin jobs changed: the whole list, as `jobs/list` answers it. */
+      readonly method: 'jobs/changed'
+      readonly params: { readonly jobs: readonly PluginJob[] }
     }
   | {
       /**

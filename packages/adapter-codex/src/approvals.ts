@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+
 import type { CodexProtocol, ServerRequestResponder } from '@harnessdesk/codex'
 import {
   approvalId as makeApprovalId,
@@ -44,10 +46,26 @@ export type FileChangeLookup = (
 /** Look up the command a stdin approval's item started, which the request does not repeat. */
 export type CommandLookup = (threadId: string, itemId: string) => string | undefined
 
+/**
+ * A name for one app-server process's requests. Codex numbers the requests it
+ * sends from 0 in every process, so after a restart — of the agent, or of the
+ * desk with it — a new approval can carry the number an old one had, and
+ * anything that remembers an answer by approval (a phone's thread, a push it
+ * was sent) took the old answer for the new question (#2707). Random rather
+ * than counted, because a counter would start again with the desk.
+ */
+const generation = (): string => randomBytes(4).toString('hex')
+
 export class ApprovalRouter {
   readonly #pending = new Map<string, Entry>()
+  #generation = generation()
 
   constructor(private readonly emit: (event: AgentEvent) => void) {}
+
+  /** The approval id for a request of the current app-server process: its number, named for the process. */
+  #key(requestId: string | number): string {
+    return `${this.#generation}-${String(requestId)}`
+  }
 
   /** Returns false when the request is not an approval this router owns. */
   handle(
@@ -56,7 +74,7 @@ export class ApprovalRouter {
     lookupChanges: FileChangeLookup,
     lookupCommand: CommandLookup = () => undefined,
   ): boolean {
-    const key = String(request.id)
+    const key = this.#key(request.id)
 
     switch (request.method) {
       case 'item/commandExecution/requestApproval': {
@@ -247,7 +265,7 @@ export class ApprovalRouter {
    * more, so it is dropped without a reply and every card for it closes.
    */
   settledByServer(requestId: string | number): void {
-    const key = String(requestId)
+    const key = this.#key(requestId)
     const entry = this.#pending.get(key)
     if (entry) this.#drop(key, entry, 'The request was settled before it was answered here.')
   }
@@ -314,6 +332,8 @@ export class ApprovalRouter {
   abandonAll(reason: string): void {
     const entries = [...this.#pending.entries()]
     this.#pending.clear()
+    // Whatever asks next is a new process's request, numbered from 0 again.
+    this.#generation = generation()
     for (const [, entry] of entries) {
       if (!entry.answered) {
         entry.answered = true

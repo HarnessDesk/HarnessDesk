@@ -9,7 +9,31 @@
 export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
-export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginManifest } from './kernel.js'
+export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
+export { JobBoard, RESTARTED_WHILE_QUEUED, RESTARTED_WHILE_RUNNING, SHUT_DOWN_WHILE_RUNNING, type JobRun, type JobRunner, type JobStart } from './job-board.js'
+export {
+  ARTIFACT_BYTES_LIMIT,
+  ARTIFACTS_PROPOSAL,
+  JOBS_PROPOSAL,
+  PluginWorkHost,
+  artifactForAgent,
+  jobForAgent,
+  JOB_PROJECT_MOVED,
+  pluginIdOf,
+  sameJobProject,
+  type ArtifactPut,
+  type ArtifactPutSpec,
+  type ArtifactsApi,
+  type JobsApi,
+  type ArtifactRange,
+  type JobHandle,
+  type JobKindSpec,
+  type JobRunRequest,
+  type JobStartRequest,
+  type PluginRef,
+  type PluginWork,
+} from './jobs.js'
+export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, signedFetch, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
 export { ContributionStore } from './store.js'
@@ -18,6 +42,7 @@ export {
   MANIFEST_FILENAME,
   ManifestError,
   describePermissions,
+  isPluginId,
   parseManifest,
   readPermissions,
   type PluginPackage,
@@ -41,6 +66,7 @@ export {
   listInstalled,
   loadInstalled,
   pluginsRoot,
+  readDeclaredScreen,
   readInstalledManifest,
   redactCredentials,
   sanitise,
@@ -113,6 +139,7 @@ export {
   type WaitOptions,
 } from './browser.js'
 export { EditorService, setEditorEngine, type EditorEngine } from './editor.js'
+export { APP_MESSAGE_LIMIT, answerAppCall, asAppJson, assertAppEventFits, createAppApi, isAppName, namesAppProposal, screenWithoutProposalSentence, setAppEngine, type AppApi, type AppCall, type AppEngine, type AppHandler, type AppJson } from './app.js'
 export { TeamService, setTeamEngine, type TeamEngine, type TeamScope } from './team.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'
 export {

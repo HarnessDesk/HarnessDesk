@@ -30,6 +30,8 @@ export type PageDestination =
   | { readonly kind: 'library'; readonly section: 'mcp' | 'changes'; readonly id?: never }
   | { readonly kind: 'plugins'; readonly section: 'installed' | 'capabilities'; readonly id: string | null }
   | { readonly kind: 'changes-review'; readonly root: string | null; readonly returnTo: WorkView }
+  /** A plugin's own screen, by plugin id (docs/plugin-isolation.md). */
+  | { readonly kind: 'app'; readonly id: string }
 export type Destination = PageDestination | { readonly kind: 'work'; readonly view: WorkView }
 export interface DestinationHistory {
   readonly current: Destination
@@ -186,6 +188,7 @@ export const readDestination = (raw: unknown, leadAvailable = false): Destinatio
       ? { kind: 'plugins', section: data.section, id: data.id } : null
     case 'changes-review': { const view = workView(data.returnTo); return nullable(data.root) && view
       ? { kind: 'changes-review', root: data.root, returnTo: view } : null }
+    case 'app': return string(data.id) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(data.id) ? { kind: 'app', id: data.id } : null
     default: return null
   }
 }

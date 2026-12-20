@@ -15,7 +15,7 @@ import {
 } from './capabilities.js'
 import { notNamedSentence, proposal } from './proposals.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
-import { inShellWorkspace } from './shell-workspace.js'
+import { inJobSignal, inShellWorkspace } from './shell-workspace.js'
 import { describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL } from './secrets.js'
 import { ContributionStore } from './store.js'
 
@@ -178,7 +178,13 @@ export class PluginCapabilityHost {
     this.#runtime.setWorkspace(state)
   }
 
-  serve(raw: unknown, lease: CapabilityLease | undefined): Promise<unknown> {
+  /** The folder this plugin's file reads are held to under a lease, as `fs` serves them here. */
+  readsUnder(lease: CapabilityLease | undefined): string | undefined {
+    return this.#runtime.withContextWorkspace(lease?.root, () => this.#runtime.workspace.root ?? undefined, lease?.enterCheckout ?? false)
+  }
+
+  /** `job` is the signal of the job the call belongs to, when it belongs to one: its Stop ends the call's program. */
+  serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal): Promise<unknown> {
     const request = readCapabilityRequest(raw)
     // `ctx.secrets` and a signed request belong to the `secrets` proposal.
     // Whether this plugin was given it is the host's record, never the
@@ -196,7 +202,7 @@ export class PluginCapabilityHost {
       return Promise.reject(new Error('Refused: a plugin reaches Android devices only while one of its calls runs, not in the background.'))
     }
     const root = lease?.root
-    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => this.#run(request)), lease?.enterCheckout ?? false)
+    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => this.#run(request))), lease?.enterCheckout ?? false)
   }
 
   async #run(request: CapabilityRequest): Promise<unknown> {

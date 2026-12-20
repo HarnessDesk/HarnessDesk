@@ -65,3 +65,14 @@ it('draws a picture as the img itself: a lone one contained under the image toke
   expect(tile?.className).not.toContain('max-h-(--hd-image-max-height)')
   expect(tile?.hasAttribute('data-fill')).toBe(true)
 })
+
+it('draws a video as the video itself: the platform’s controls, nothing loaded past its metadata, under the same ceiling as a lone picture', () => {
+  act(() => root.render(<AttachmentMedia variant="video" src="blob:clip" aria-label="Launch film" data-case="video" />))
+  const video = container.querySelector<HTMLVideoElement>('[data-case="video"]')
+  expect(video?.tagName).toBe('VIDEO')
+  expect(video?.hasAttribute('controls')).toBe(true)
+  expect(video?.getAttribute('preload')).toBe('metadata')
+  expect(video?.getAttribute('aria-label')).toBe('Launch film')
+  expect(video?.className).toContain('max-h-(--hd-image-max-height)')
+  expect(video?.className).toContain('max-w-full')
+})

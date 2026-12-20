@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
+import { accountCloudUrl, createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -26,10 +26,14 @@ import { createDockIconSetter, defaultIconPath } from './dock-icon.mjs'
 import { menuBarItemDecision, readMenuBarPreference, writeMenuBarPreference } from './menu-bar-policy.mjs'
 import { trayMenuTemplate } from './tray-menu.mjs'
 import { systemDeskName } from './desk-name.mjs'
+import { openKeystore } from './keystore.mjs'
 import { leadEnabled } from './lead-feature.mjs'
 import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
+import { MessageChannelMain, protocol, utilityProcess } from 'electron'
+import { createAppPages } from './app-pages.mjs'
+import { appSchemePrivileges } from './app-sandbox.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
@@ -142,6 +146,16 @@ const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut,
 app.once('will-quit', () => computerIndicator.dispose())
 let logger = null
 let extensions = null
+// A plugin's own screen (`app-pages.mjs`). Its scheme is registered before the
+// app is ready, as Chromium requires; its pages attach as web views below.
+protocol.registerSchemesAsPrivileged([appSchemePrivileges()])
+const appPages = createAppPages({
+  app, session, ipcMain, MessageChannelMain, utilityProcess,
+  kitDirectory: join(assetsDir, 'app-kit'),
+  preload: join(here, 'app-preload.cjs'),
+  extensions: () => extensions,
+  logger: { warn: (message, data) => logger?.warn(message, data) },
+})
 /** The app menu's update item — `app-updates.mjs` decides what it says. */
 let updateMenuItem = null
 let repairMode = false
@@ -210,6 +224,7 @@ const createWindow = async (url) => {
   })
 
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (appPages.attach(event, webPreferences, params)) return
     delete webPreferences.preload
     webPreferences.nodeIntegration = false
     webPreferences.contextIsolation = true
@@ -227,6 +242,7 @@ const createWindow = async (url) => {
   // what a browser does, and the reason the pane has tabs — or leaves for the
   // OS browser. The renderer keeps `linksInPane` and tells us on every change.
   window.webContents.on('did-attach-webview', (_event, guest) => {
+    if (appPages.adopt(guest)) return
     const profile = browserEngine.profileOfSession(guest.session)
     if (profile === undefined) {
       guest.close()
@@ -637,12 +653,12 @@ const sendShortcut = (name) => {
 
 /**
  * A zoom key. A page in the browser pane that has focus zooms itself, by the
- * step Electron's own zoom roles take; anywhere else it is the app's Text
- * size, which the renderer remembers.
+ * step Electron's own zoom roles take; anywhere else, a plugin's own screen
+ * included, it is the app's Text size, which the renderer remembers.
  */
 const zoomShortcut = (name) => {
   const focused = webContents.getFocusedWebContents()
-  sendShortcut(focused?.getType() === 'webview' ? `browser-${name}:${focused.id}` : name)
+  sendShortcut(focused?.getType() === 'webview' && !appPages.owns(focused) ? `browser-${name}:${focused.id}` : name)
 }
 
 /**
@@ -793,6 +809,9 @@ const start = async () => {
     await openInstallationRepair()
     return
   }
+  // Asked before the host, which reads stored credentials as it starts. On Linux this waits a few seconds at most
+  // for a keyring that cannot answer, where the synchronous question would wait 20 to 28; see keystore.mjs.
+  const keystore = await openKeystore({ safeStorage, platform: process.platform })
   const bootstrap = createDefaultHost({
     leadEnabled: leadEnabled(process.env),
     mobileEnabled: process.env['HARNESSDESK_PHONE_LINK'] === '1',
@@ -819,17 +838,13 @@ const start = async () => {
     // The host pins the service origin and sign-in path before calling this.
     // Cloud sign-in always leaves the embedded pane for the system browser.
     accountOpenExternal: url => shell.openExternal(url),
+    // A build run out of a checkout signs in to staging, a released app to production; HARNESSDESK_CLOUD_URL wins.
+    accountCloudUrl: accountCloudUrl({ source: !app.isPackaged, env: process.env }),
     deskName: systemDeskName(),
-    // At-rest protection for stored credentials comes from the OS —
-    // safeStorage keys live in the macOS Keychain. This is the only file in
-    // the repository allowed to touch a keystore API; CI enforces that.
-    credentialCipher: safeStorage.isEncryptionAvailable()
-      ? {
-          protection: process.platform === 'darwin' ? 'macOS Keychain' : 'OS keystore',
-          encrypt: (plaintext) => safeStorage.encryptString(plaintext),
-          decrypt: (blob) => safeStorage.decryptString(blob),
-        }
-      : undefined,
+    // At-rest protection for stored credentials comes from the OS: the
+    // macOS Keychain, or the keystore Windows or Linux provides. Only the
+    // Electron main process may touch a keystore API; CI enforces that.
+    credentialCipher: keystore.cipher,
     logLevel: process.env['HARNESSDESK_LOG_LEVEL'] ?? 'info',
     // Packaged apps have no terminal to write to, and the NDJSON file is what
     // the diagnostics bundle ships anyway.
@@ -841,6 +856,15 @@ const start = async () => {
   host = bootstrap.host
   logger = bootstrap.logger
   extensions = bootstrap.extensions
+  // Settings says it where Sign in is refused; this puts it in the diagnostics bundle.
+  if (keystore.problem) {
+    logger.warn('The keyring cannot be used: stored credentials have file permissions only, and Sign in is refused', {
+      reason: keystore.problem, desktop: process.env['XDG_CURRENT_DESKTOP'] ?? null,
+    })
+  }
+  void keystore.late?.then((open) => {
+    if (open) logger?.info('The keyring was unlocked after start; HarnessDesk uses it from its next start')
+  })
 
   // The built-in plugins are what give every agent its tools — browser,
   // simulators, tests, search. The standalone host loads them in bin.ts;

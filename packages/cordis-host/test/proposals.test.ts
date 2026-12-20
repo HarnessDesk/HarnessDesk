@@ -7,9 +7,9 @@ import { ExtensionKernel, ManifestError, PluginCapabilityHost, defineProposal, m
  * Proposed APIs (`proposals.ts`): a service a plugin reaches only by naming
  * it, and only where the host allows proposals at all.
  *
- * The registry ships with the host's own proposals (`secrets`, whose tests
- * are `plugin-secrets.test.ts`). Each test here defines its own proposal,
- * `probe`, and withdraws it again when it ends.
+ * The registry ships with the host's own proposals (`app`, `artifacts`, `jobs`
+ * and `secrets`, whose tests are `plugin-secrets.test.ts`), so each test
+ * defines one of its own, `probe`, and withdraws it again when it ends.
  */
 
 const at = { path: '/plugins/demo/harnessdesk.plugin.json', directory: '/plugins/demo', source: { kind: 'local' as const, path: '/plugins/demo' } }
@@ -44,12 +44,12 @@ const keeper = (id: string, proposedApi?: readonly string[]): { definition: Harn
 
 const stateOf = (kernel: ExtensionKernel, id: string) => kernel.plugins().find((plugin) => plugin.identity.id === id)?.state
 
-test('the registry ships the host\'s own proposals, and a manifest naming an unknown proposal is refused with the reason', () => {
-  assert.deepEqual(proposals().map((one) => one.name), ['secrets'], 'the host offers secrets')
+test('the registry holds the host\'s own proposals, and a manifest naming an unknown proposal is refused with the reason', () => {
+  assert.deepEqual(proposals().map((one) => one.name), ['app', 'artifacts', 'jobs', 'secrets'], 'the host defines only its own proposals')
   assert.throws(
-    () => parseManifest({ id: 'demo', proposedApi: ['jobs'] }, at),
+    () => parseManifest({ id: 'demo', proposedApi: ['telepathy'] }, at),
     (error: unknown) => error instanceof ManifestError &&
-      error.message.includes('proposedApi names "jobs", which this version of HarnessDesk does not offer'),
+      error.message.endsWith('proposedApi names "telepathy", which this version of HarnessDesk does not offer (it offers app, artifacts, jobs, secrets)'),
   )
   assert.throws(() => parseManifest({ id: 'demo', proposedApi: 'jobs' }, at), /proposedApi must be a list of proposal names/)
   assert.equal(parseManifest({ id: 'demo' }, at).manifest.proposedApi, undefined)
@@ -60,7 +60,7 @@ test('a manifest may name a proposal the host offers', (t) => {
   defineProbe(t)
   assert.deepEqual(parseManifest({ id: 'demo', proposedApi: ['probe', 'probe'] }, at).manifest.proposedApi, ['probe'])
   assert.deepEqual(proposals().filter((one) => one.name === 'probe').map((one) => [one.name, one.description]), [['probe', 'Says which plugin it was made for; exists only in tests.']])
-  assert.deepEqual(proposals().map((one) => one.name), ['probe', 'secrets'], 'listed by name')
+  assert.deepEqual(proposals().map((one) => one.name), ['app', 'artifacts', 'jobs', 'probe', 'secrets'], 'by name')
 })
 
 test('defineProposal refuses a name that is not a ctx member, a missing description, and a duplicate', (t) => {
@@ -200,11 +200,11 @@ test('the kernel refuses proposals unless its host says otherwise', async (t) =>
 test('a built-in naming a proposal the host does not offer is listed as failed with the reason', async (t) => {
   const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   t.after(() => kernel.dispose())
-  const named = keeper('named', ['jobs'])
+  const named = keeper('named', ['telepathy'])
   await kernel.load(named.definition)
   assert.deepEqual(stateOf(kernel, 'named'), {
     type: 'failed',
-    message: 'proposedApi names "jobs", which this version of HarnessDesk does not offer (it offers secrets)',
+    message: 'proposedApi names "telepathy", which this version of HarnessDesk does not offer (it offers app, artifacts, jobs, secrets)',
   })
   assert.equal(named.seen(), undefined)
 })

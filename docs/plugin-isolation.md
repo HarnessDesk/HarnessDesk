@@ -233,9 +233,9 @@ The consequences:
   request frame itself, so the host checks each one against the grants it
   holds before any engine sees it. An `editor/*` request needs `editor`, plus
   `workspace.read` to show or mark a file and `workspace.write` to change one,
-  and a change is refused while an agent's tool call runs in that process:
-  the frame cannot say who asked, and an agent's edits belong to its own
-  runtime and its own approval.
+  and a change is refused while an agent's tool call, or a job an agent
+  started, runs in that process: the frame cannot say who asked, and an
+  agent's edits belong to its own runtime and its own approval.
 
 ### 3. The host holds the authority
 
@@ -486,11 +486,115 @@ request.
 | **Enable / disable** | Enabling starts the process. Disabling stops it and withdraws its contributions. The plugin stays listed in Settings either way, under the same instance id, showing the access it gets back when it is turned on: the grants of the agreed manifest, or none when the manifest is no longer that one. |
 | **Configure** | The setting goes to that plugin's process only. The host keeps the stored value and replays it after every restart. |
 | **Crash** | The calls in flight on that pipe fail at once and their leases close. A plugin gets three restarts, after 250 ms, 1 s and 4 s. A fourth crash with no healthy run in between marks it failed, with the reason, and it stays stopped until the person enables it again. A healthy run is 30 s up, or any event from the plugin. No other plugin is affected. |
-| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. |
+| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash; after three such restarts within ten minutes, the next stops the plugin until the person starts it again. |
 | **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
 
 Install, uninstall and enable or disable of one plugin run one at a time, in the order they were asked for, so none of them acts on a plugin another has changed under it.
+
+## A plugin's own screen
+
+A plugin granted `app` declares a page in its manifest, and the desk shows
+that page as a destination of its own, under an **Apps** group in the
+sidebar. It is the one place a plugin's own code draws, so the page is sealed
+from everything but its own plugin process.
+
+**What the page gets:**
+- **An origin of its own,** `harnessdesk-app://<plugin id>`, in a browsing
+  session of its own that keeps nothing on disk. The origin serves the folder
+  of the page's entry file, inside the plugin's own directory, and the desk's
+  kit (its design tokens as CSS, a few controls and the bridge script). It
+  never serves the plugin's manifest, a hidden file or folder (which includes
+  what the desk writes into the plugin's directory), or `node_modules`. The
+  session's walls are all in place before the page's web view is attached;
+  a web view on a session that is not yet sealed is refused. The page's own
+  walls (no windows, no navigation away, WebRTC only through the proxy) are
+  set when its web contents are made, before it loads anything.
+- **One message port,** handed to it by the desk. Each message is JSON text,
+  at most 1 MB; a page sends at most 300 messages and 4 MB of text a second.
+  A message names a method of its own plugin process, and the process
+  answers; the process can post events back. Nothing else travels on the
+  port. A page that sends anything else (not text, too large, or too much)
+  is closed at its first such message: its port and its web view are
+  closed, and the desk draws why in its place.
+- **A reader of its own.** The page's port is read in a process of its own
+  for each plugin, never in the desk's main process, and that process passes
+  the desk only messages that keep to the port's rules. However large a
+  message a page sends, the desk's window does not wait on it.
+- **A bounded number of calls.** A page has at most 64 calls running in its
+  plugin at once, and a call keeps its place until its handler has ended,
+  not only until it is answered, so reloading the page frees none. Past
+  that, a call is answered "busy".
+
+**What the page cannot do:**
+- **Reach the network.** Every request that is not to its own origin is
+  refused by its session, whatever the page's code or content policy says.
+  What does not pass as a request, such as a preconnect or hyperlink
+  auditing, goes to a proxy that answers nothing, with no exception for
+  local addresses, and WebRTC sends nothing but through that proxy. Its
+  content policy also admits only its own origin, and no inline script.
+- **See the desk.** It runs in Chromium's sandbox with context isolation and
+  no Node. Its only global from the desk asks for the port, once; the desk's
+  page, the wire, its token and the file system are out of reach.
+- **Reach another plugin.** Another plugin's origin is refused like any other
+  host, and its storage is in another session. A message from one plugin's
+  page is delivered to that plugin's process and no other: the desk binds a
+  port to the plugin whose origin asked for it.
+- **Outlive the plugin it was opened for.** A port is bound to the plugin as
+  it was when the desk checked the page's grant and served it, not as it is
+  when the port is handed over. If the plugin is turned off, restarted,
+  installed again or removed, or its grant changes, before or after, the
+  port is closed and every call on it is refused; Reload opens the page for
+  the plugin as it is now.
+- **Open windows, dialogs or downloads.** New windows, navigation away from
+  its own origin, `alert` and its kin, permission prompts and downloads are
+  all refused.
+- **Draw the desk's own chrome.** The top bar, the sidebar row's state and
+  every ask the desk puts to the person are drawn by the desk, outside the
+  page. The chip beside the app's name says where it was installed from, from
+  the desk's own record, never a name the plugin gives itself. The page
+  cannot set a badge, a count or a colour on its row, and it
+  cannot draw or imitate a consent ask: while the desk asks, the page is
+  dimmed and takes no input.
+
+**The bridge adds no authority.** A method a page calls runs in its plugin's
+process, with that plugin's grants, checked at the point of use like every
+other call. A page can ask its plugin to do only what the plugin could do
+anyway.
+
+**The plugin's side is a proposed API.** A plugin answers its page with
+`ctx.app` only if its manifest names `app` in `proposedApi`, and a released
+build starts such a plugin only while Allow proposed APIs is on. A screen
+needs that name end to end: for a manifest that declares `app` without it,
+the desk lists no app, serves no page and makes no line, whether or not
+proposed APIs are allowed. The desk checks both the `app` grant and that name
+itself, against the manifest it started the plugin with, before it passes on
+an event for the plugin's pages.
+
+**A plugin with no `app` gets no web view at all.** Its pages are never
+created, and the scheme does not answer for it.
+
+**When something fails:**
+- If only the page fails, Reload brings it back; the process keeps running.
+- If the page breaks the port's rules, the desk closes it and draws why, with
+  Reload; the process keeps running. A closed page is given time to go on
+  its own, so another page sharing its renderer is not stopped with it;
+  one still standing after that has its renderer stopped.
+- If a call from the page passes its deadline, the page is answered then and
+  the handler is told to stop. A handler that has not ended five seconds
+  later has its process restarted, which the log records as a call that
+  would not stop, not as a crash. After three such restarts within ten
+  minutes, the next one stops the plugin instead, and the page's place
+  says why, with Restart, as after repeated crashes.
+- If the process quits, the desk restarts it once. A second quit within five
+  minutes leaves it stopped, with Restart and its log.
+- If the plugin is refused at start (its manifest changed since the person
+  agreed, it needs a newer HarnessDesk, or its files are not as installed),
+  the desk shows why in the page's place, and no page is created.
+
+The desk UI also runs in a plain browser: the preview harness and the
+website's demos. There is no sandbox to give a page there, so an app's page
+says it opens in the HarnessDesk app.
 
 ## Every plane, and how it is attributed
 
@@ -501,6 +605,8 @@ Install, uninstall and enable or disable of one plugin run one at a time, in the
 | Automatic context, chips | — | plugin process | pipe | lease (actor *context*) |
 | Slash commands | — | plugin process | pipe | lease (actor *person*) |
 | Panels and UI blocks | `ui.contribute` | renderer, as data | pipe | — |
+| The plugin's own page | `app` | a sealed web view on the plugin's own origin ([below](#a-plugins-own-screen)) | the page's port, bound to its plugin by the desk | — |
+| `ctx.app` (proposed) | `app`, and `app` in `proposedApi` | plugin process, answering its own page | pipe | none: its capability calls run in the open workspace, for no conversation |
 | `ctx.workspace` | — | host, as data | pipe | lease's checkout, else the open workspace |
 | `ctx.fs` | `workspace.read` / `write` | host | pipe | lease's checkout, else the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |
@@ -546,7 +652,9 @@ context is additive.
 | A hook whose plugin is down | The hook denies. |
 | Context from a plugin that is down | It is absent. |
 | A capability request that cannot be attributed | It is refused, and the refusal says why: wrong pipe, closed lease or no lease. |
-| A plugin whose manifest no longer matches its record | The plugin does not start, and Settings says why. |
+| A plugin whose manifest no longer matches its record | The plugin does not start, and Settings says why. So does its app page, in its own place. |
+| A plugin's page | Reload brings it back; its process keeps running. |
+| A plugin process with a page, twice within five minutes | It stays stopped, and its page offers Restart and its log. |
 
 None of these affects any other plugin.
 
@@ -621,7 +729,12 @@ Some extensions are not code plugins, and do not belong here:
 - **Skills, MCP servers and agent settings** belong to the agent, which keeps
   them in its own directories ([architecture.md](architecture.md)).
 - **Panels** are data, rendered by the host's own components. No plugin code
-  runs in the renderer.
+  runs in the desk's renderer.
+- **A plugin's own screen** is the one exception to panels being data, and it
+  is declared: a plugin granted `app` draws its own page, in a sealed web view
+  of its own ([above](#a-plugins-own-screen)), never in the desk's renderer.
+  Its authority stays on the host's side of the pipe: the page reaches only
+  its plugin's process.
 
 A future kind of code extension plugs in behind the same pipe. A plugin
 compiled to WebAssembly, or one that runs on another machine, would each be

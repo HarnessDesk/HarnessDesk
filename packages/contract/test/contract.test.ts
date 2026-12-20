@@ -33,6 +33,11 @@ describe('contract', () => {
     // The relay names the phone; anything but a device id is not a phone.
     assert.equal(RelayToDesk.safeParse({ t: 'open', conn: 1, dev: 'd' }).success, false)
     assert.equal(RelayToDesk.safeParse({ t: 'open', conn: 1, dev: 'x'.repeat(5000) }).success, false)
+    // A revoked phone is named by its device id alone, whether or not it is connected.
+    assert.equal(RelayToDesk.safeParse({ t: 'revoked', dev }).success, true)
+    assert.equal(RelayToDesk.safeParse({ t: 'revoked', dev: 'd' }).success, false)
+    assert.equal(RelayToDesk.safeParse({ t: 'revoked' }).success, false)
+    assert.equal(RelayToDesk.safeParse({ t: 'renamed', dev }).success, false)
     assert.equal(DeskToRelay.safeParse({ t: 'close', conn: 1, code: 4401 }).success, true)
     assert.equal(DeskToRelay.safeParse({ t: 'close', conn: 1, code: 1000 }).success, false)
     assert.equal(DeskToRelay.safeParse({ t: 'nope' }).success, false)

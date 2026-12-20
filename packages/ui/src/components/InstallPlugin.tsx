@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { describePermissions, permissionHint, type PluginInstance } from '@harnessdesk/protocol'
 
 import {
   ActionError,
   Button,
+  Chip,
   CodeText,
   Dialog,
   Input,
@@ -12,7 +14,7 @@ import {
   Note,
   Text,
 } from '../design'
-import { useStore } from '../state/context'
+import { useSnapshot, useStore } from '../state/context'
 import { AlertIcon, FolderIcon } from './Icons'
 
 /**
@@ -50,6 +52,7 @@ export const InstallPlugin = ({ onClose, source }: {
   source?: string
 }) => {
   const store = useStore()
+  const plugins = useSnapshot().plugins
   const [specifier, setSpecifier] = useState(source ?? '')
   const [inspected, setInspected] = useState<Inspected | null>(null)
   const [busy, setBusy] = useState(false)
@@ -154,7 +157,11 @@ export const InstallPlugin = ({ onClose, source }: {
 
           <Rows>
             <Row title="This plugin will be able to" />
-            {inspected.permissions.map((line, index) => <Row key={`${index}:${line}`} title={line} />)}
+            {inspected.permissions.map((line, index) => {
+              const hint = permissionHint(line)
+              return <Row key={`${index}:${line}`} title={line} {...(hint ? { desc: hint } : {})}
+                {...(agreedLines(plugins, inspected)?.has(line) === false ? { titleChip: <Chip tone="info" variant="quiet" size="sm" label="New" /> } : {})} />
+            })}
           </Rows>
 
           <Note ink="muted" icon={<AlertIcon size={13} />}>
@@ -175,4 +182,16 @@ export const InstallPlugin = ({ onClose, source }: {
       )}
     </Dialog>
   )
+}
+
+/**
+ * What the installed copy was agreed to do, when an update replaces one that
+ * is running as agreed: a line the new version adds is marked New, and the
+ * plugin stays stopped until this dialog is agreed to. Null when there is
+ * nothing agreed to compare with.
+ */
+const agreedLines = (plugins: readonly PluginInstance[], inspected: Inspected): ReadonlySet<string> | null => {
+  if (!inspected.alreadyInstalled) return null
+  const installed = plugins.find(one => one.identity.id === inspected.id)
+  return installed && installed.enabled && installed.state.type !== 'failed' ? new Set(describePermissions(installed.permissions)) : null
 }

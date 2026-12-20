@@ -1398,7 +1398,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     id: phoneText(120), session: phoneText(300),
     answers: arrayOf(phoneShape({ choices: arrayOf(phoneText(4)), text: optional(phoneText(10_000)) })),
   }),
-  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)) }),
+  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)), reason: optional(phoneText(TYPED_ANSWER_MAX)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {
     if (value === undefined) return undefined
@@ -1701,6 +1701,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'tasks/list': shape({ runtime: isString, sessionId: isString }),
   'tasks/stop': shape({ runtime: isString, sessionId: isString, taskId: isString }),
   'tasks/clear': shape({ runtime: isString, sessionId: isString }),
+
+  'jobs/list': isObject,
+  'jobs/start': shape({ owner: atMost(200), kind: atMost(40), input: optional(isObject), runtime: optional(isString), sessionId: optional(isString) }),
+  'jobs/stop': shape({ jobId: atMost(80) }),
+  'jobs/read': shape({ jobId: atMost(80) }),
+  'artifacts/read': shape({ owner: atMost(200), reference: atMost(80), offset: optional(nonNegativeSafeInteger), length: optional(nonNegativeSafeInteger) }),
 
   'approval/respond': shape({
     runtime: isString,
@@ -2117,6 +2123,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/inspect': shape({ specifier: isString }),
   'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
   'plugin/uninstall': shape({ pluginId: isString }),
+  'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/secrets/list': goalShape({ pluginId: atMost(64, isFilled) }),
   'plugin/secrets/set': goalShape({
     pluginId: atMost(64, isFilled),

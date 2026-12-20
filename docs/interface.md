@@ -606,6 +606,33 @@ remains a reading. A plan card with one window names it beside the headline
 reading and draws its meter once. Multiple windows keep their named meter rows.
 A row fills when its destination window is open.
 
+**Apps** follows those five rows once a plugin with a screen of its own is
+installed, and is absent until then. Each app is a row, sorted by name, with
+the name and icon its manifest gives; the desk tints the icon and draws the
+row's state itself, so a page cannot set a badge, a count or a colour. A
+plugin that was refused at start or stopped after crashing reads **Stopped**
+beside its name. The row's marks follow the conversation rows' order, ready
+for plugins that ask the person and run jobs: **Needs you** first, then a
+failed job, then a running one, with a spinner whose hover names the job, its
+progress and the time left. Right-click (or **⋯**) offers
+Open, Plugin settings…, Hide from sidebar and Uninstall…. A hidden app stays
+installed, in Customize › Plugins and in ⌘K (**Open Video Studio**), and its
+page's **⋯** offers Show in sidebar; uninstalling it forgets the choice. An app's
+page keeps the desk's top bar (the app's icon and name, a chip saying where it
+was installed from — **Built in**, **From npm** or **From a folder**, with the
+package or folder on hover — Reload, and **⋯** with Restart, Show its log,
+Plugin settings… and Uninstall…) and fills the main area below it. The desk
+draws every state in the page's place: **Starting…** after half a second,
+**Not answering** with Restart after fifteen, refused with the reason
+(**Review and allow** when it changed since it was installed), stopped with
+the time it quit, its exit code, Restart and Show its log, **page was closed**
+with why and Reload when the desk closed the page, and an offline notice
+above the page. The desk shows
+any question it asks for the app in its own chrome above the page, with the
+page dimmed. In a plain browser an app's page says it opens in the HarnessDesk
+app, and the phone shows no app pages. [Extending](extending.md#a-screen-of-its-own) is the
+author's side.
+
 The magnifier beside the brand says **Search everything (⌘K)** and opens the
 search palette across sessions, files, agents and commands. The funnel beside
 **Projects** filters the conversation list by title. Its field is named **Filter
@@ -1355,6 +1382,26 @@ lines between turns. While something is running, every
 door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab, and
 the conversation's row in the sidebar — so background work is noticed from
 wherever you are. See [background-tasks.md](background-tasks.md).
+
+**A plugin's job is one of those cards, and Activity lists them all.** A job
+an agent or a panel button started — a build, a render, an export a plugin
+runs for minutes ([jobs and artifacts](extending.md#jobs-and-artifacts)) —
+is a card among its conversation's background tasks: *Job*, its state in
+words (Waiting, Running, Done, Failed, Stopped, Interrupted), how far along
+it is as a figure, what it is doing on the line under its name, its log, and
+Stop while it runs. Once it is done that line names the files it made; a job
+that did not succeed says why, whole. Activity heads its tasks with the
+desk's **Jobs** card: every job on the desk, whoever started it and from
+wherever, each with its plugin's name, Stop on the live ones and **Log**,
+which reads the end of the job's log and the names of what it made when
+asked. The card is absent while there are none, and opens itself while a job
+runs or one needs a look. A job the desk's restart cut short reads
+**Interrupted**, with that reason, rather than running forever.
+
+A plugin's panel can show a picture or a video it keeps as an artifact. The
+window reads it from the desk on that plugin's behalf; a picture opens larger
+on a click, a video plays in place with the platform's controls, and one past
+16 MB waits for **Show the video** rather than loading unasked.
 
 An agent’s named development server appears under **Servers** with its name,
 loopback address, **Copy URL** and **Stop**. The address opens in the Browser

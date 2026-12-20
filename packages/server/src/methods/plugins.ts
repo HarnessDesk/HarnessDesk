@@ -86,6 +86,8 @@ export const pluginMethods = {
     return null
   },
 
+  'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
+
   // A plugin's secrets. The declarations are the host's record of the
   // plugin's manifest, never the renderer's; a value goes in once and the
   // answer is always the list, which carries none.

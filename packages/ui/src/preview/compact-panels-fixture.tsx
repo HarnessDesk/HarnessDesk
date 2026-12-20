@@ -8,6 +8,7 @@ import { SeatRecordBlock } from '../components/SeatRecordBlock'
 import { PanelBody, PanelFrame } from '../design'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { PluginPanelTableExample } from './plugin-panel-table'
+import { PluginJobFrames } from './plugin-jobs-fixture'
 import { PREVIEW_SESSION_KEY, previewStore, store } from './harness'
 import { Frame } from './main'
 import { PREVIEW_CHECKS, PREVIEW_SEAT } from './evidence-fixture'
@@ -117,6 +118,7 @@ export const CompactPanelFrames = () => (
     <Frame id="plugin-panel-table" title="Plugin panel — Table">
       <div className="p-4"><PluginPanelTableExample /></div>
     </Frame>
+    <PluginJobFrames />
   </div>
 )
 

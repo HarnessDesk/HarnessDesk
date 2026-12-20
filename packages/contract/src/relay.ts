@@ -48,6 +48,11 @@ export const RelayToDesk = z.discriminatedUnion('t', [
   z.object({ t: z.literal('ready'), maxPhones: z.number().int(), maxFrame: z.number().int() }),
   z.object({ t: z.literal('open'), conn: Conn, dev: DeviceId }),
   z.object({ t: z.literal('gone'), conn: Conn, code: z.number().int() }),
+  /**
+   * The link of phone `dev` was revoked. Sent to the connected desk whether or not that phone is connected, so a desk
+   * learns of an unlink made elsewhere without asking the account. Additive: a desk that predates it ignores it.
+   */
+  z.object({ t: z.literal('revoked'), dev: DeviceId }),
 ])
 export type RelayToDesk = z.infer<typeof RelayToDesk>
 

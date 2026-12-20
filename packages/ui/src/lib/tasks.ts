@@ -1,6 +1,7 @@
-import { isFinishedTask, type BackgroundTask } from '@harnessdesk/protocol'
+import { isFinishedTask, type BackgroundTask, type PluginJob, type PluginJobProgress, type PluginJobState } from '@harnessdesk/protocol'
 
 import { elapsedSince } from './clock'
+import { sanitizeText } from './sanitize'
 
 /**
  * How the background-task panel reads a list. Pure, so the awkward cases —
@@ -47,8 +48,38 @@ export const tasksChipLabel = (split: TaskSplit): string => {
   return `${total} background task${total === 1 ? '' : 's'}`
 }
 
+/**
+ * A plugin job's state, as a word. A job has six where a task has four: one
+ * waiting for its turn is not running yet, and one the desk's restart cut
+ * short did not fail and was not stopped by anyone.
+ */
+export const jobStateWord = (state: PluginJobState): string => {
+  switch (state) {
+    case 'queued':
+      return 'Waiting'
+    case 'running':
+      return 'Running'
+    case 'succeeded':
+      return 'Done'
+    case 'failed':
+      return 'Failed'
+    case 'cancelled':
+      return 'Stopped'
+    case 'interrupted':
+      return 'Interrupted'
+  }
+}
+
+/** How far along, in words: "40% · Encoding", or the message alone when the plugin cannot say how far. */
+export const jobProgressText = (progress: PluginJobProgress | undefined): string => {
+  if (!progress) return ''
+  const percent = progress.fraction === null ? '' : `${Math.round(progress.fraction * 100)}%`
+  return [percent, progress.message ?? ''].filter(Boolean).join(' · ')
+}
+
 /** The state, as a word a person would use. */
 export const taskStateWord = (task: BackgroundTask): string => {
+  if (task.job) return jobStateWord(task.job.state)
   switch (task.state) {
     case 'running':
       return 'Running'
@@ -68,6 +99,7 @@ export const taskStateWord = (task: BackgroundTask): string => {
  */
 export const taskKindWord = (task: BackgroundTask): string => {
   if (task.server) return 'Server'
+  if (task.job) return 'Job'
   switch (task.kind) {
     case 'command':
       return 'Shell'
@@ -143,3 +175,22 @@ export const attentionTitle = (tasks: readonly BackgroundTask[]): string =>
       return `${task.label} — ${how}`
     })
     .join('\n')
+
+/** How far along, as a figure, or nothing when the plugin cannot say. */
+export const jobPercent = (progress: PluginJobProgress | undefined): string =>
+  progress && progress.fraction !== null ? `${Math.round(progress.fraction * 100)}%` : ''
+
+/**
+ * The line a job's row earns under its name: what it is doing while it runs,
+ * the names of the files it made once it is done. Both are short and the
+ * plugin's own, so the line truncates as a name does.
+ */
+export const jobSub = (job: NonNullable<BackgroundTask['job']>, done: boolean): string | undefined => {
+  if (!done) return job.progress?.message ? sanitizeText(job.progress.message) : undefined
+  const made = job.artifacts?.map((artifact) => sanitizeText(artifact.name)) ?? []
+  return made.length > 0 ? `Made ${made.join(', ')}` : undefined
+}
+
+/** Why a job ended, when that was not success: a sentence, so it wraps and is read whole. */
+export const jobReason = (job: Pick<PluginJob, 'state'>, done: boolean, summary: string | undefined): string | undefined =>
+  done && job.state !== 'succeeded' && summary ? sanitizeText(summary) : undefined
