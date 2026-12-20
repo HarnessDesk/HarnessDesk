@@ -53,6 +53,27 @@ test('managed host ignores a stale state file and serializes concurrent starts',
   assert.match((await cli('status')).stdout, /1\.2\.3/)
 })
 
+test('managed host lets exactly one of two racing starts take the lease on a fresh home', async t => {
+  const homes: string[] = []
+  const cli = (home: string, command: string) => exec(process.execPath, [fixture.pathname, home, command], { timeout: 30_000 })
+  t.after(async () => { await Promise.all(homes.map(home => cli(home, 'stop').catch(() => {}))) })
+  // Ten fresh homes, raced in two waves of five: enough at once to make the
+  // two starts collide, few enough that a small CI runner is not swamped.
+  // No wall-clock bound: a slow runner is not a failure, and a start that
+  // never answers fails on its own timeout.
+  for (const wave of [0, 1]) {
+    await Promise.all(Array.from({ length: 5 }, async (_, index) => {
+      const round = wave * 5 + index
+      const home = tempDir('hd-managed-')
+      homes.push(home)
+      const results = await Promise.allSettled([cli(home, 'start'), cli(home, 'start')])
+      assert.equal(results.filter(result => result.status === 'fulfilled').length, 1, `round ${round}`)
+      assert.match(JSON.stringify(results.find(result => result.status === 'rejected')), /already running or starting/, `round ${round}`)
+      await cli(home, 'stop')
+    }))
+  }
+})
+
 test('managed host stops promptly when a window dropped off the network never answers', async t => {
   const home = tempDir('hd-managed-')
   const cli = (command: string) => exec(process.execPath, [fixture.pathname, home, command], { timeout: 20_000 })

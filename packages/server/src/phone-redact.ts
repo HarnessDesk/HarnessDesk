@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import type { LeadSettingsChange } from '@harnessdesk/protocol'
 import { LEAD_SETTINGS_PROPOSAL_LIMITS } from '@harnessdesk/protocol'
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
 
 /**
  * What may leave the desk for a paired phone, one rule per kind of text. A phone is the person's own device but a
@@ -183,6 +183,65 @@ const quotedScript = (argument: string, exact = false): string | null => {
   return quote === '' && script.trim() !== '' ? script : null
 }
 
+const POWERSHELL_PROGRAMS = new Set(['powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'])
+/** Where Windows keeps PowerShell itself, the only places a program path is read exactly from. */
+const POWERSHELL_HOMES = [
+  /^[A-Za-z]:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i,
+  /^[A-Za-z]:\\Program Files\\PowerShell\\\d+\\pwsh\.exe$/i,
+]
+/** Options that only quiet PowerShell's start. Any other option before the script leaves the command unread. */
+const POWERSHELL_QUIET = new Set(['-noprofile', '-nologo', '-noninteractive'])
+
+/**
+ * A Windows command line's words, as Windows splits one: spaces part words outside double quotes, and a backslash
+ * is itself. A quote written inside a word (`\"` or `""`) is refused rather than decoded.
+ */
+const windowsWords = (text: string): string[] | null => {
+  const words: string[] = []
+  let word: string | null = null, quoted = false
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!
+    if (char === '"') {
+      if (text[at + 1] === '"' || text[at - 1] === '\\') return null
+      quoted = !quoted
+      word ??= ''
+    } else if (!quoted && (char === ' ' || char === '\t')) {
+      if (word !== null) words.push(word)
+      word = null
+    } else if (char === '\n' || char === '\r') return null
+    else word = (word ?? '') + char
+  }
+  if (quoted) return null
+  if (word !== null) words.push(word)
+  return words
+}
+
+/** A command's first word as Windows would start it, its quotes taken out, without reading the rest. */
+const leadingProgram = (command: string): string => {
+  const first = /^\s*(?:"([^"]*)"|(\S+))/.exec(command)
+  return (first?.[1] ?? first?.[2] ?? '').replaceAll('"', '')
+}
+
+/**
+ * The script a PowerShell wrapper runs (`powershell.exe -Command Get-ChildItem -Force`, as Codex runs one on Windows),
+ * undefined when the command is no such wrapper, and null when it is one that cannot be read whole. `exact` holds
+ * the program to PowerShell's own name or the folders Windows keeps it in, as `unwrapPhoneCommand` does for a shell.
+ */
+export const powerShellScript = (command: string, exact = false): string | null | undefined => {
+  const words = windowsWords(command.trim())
+  // A command that names PowerShell is PowerShell's even when its words cannot be split, and so cannot be read.
+  if (words === null) return POWERSHELL_PROGRAMS.has(win32.basename(leadingProgram(command)).toLowerCase()) ? null : undefined
+  const [program = '', ...given] = words
+  if (!POWERSHELL_PROGRAMS.has(win32.basename(program).toLowerCase())) return undefined
+  if (exact && !POWERSHELL_PROGRAMS.has(program.toLowerCase()) && !POWERSHELL_HOMES.some(home => home.test(program))) return null
+  let at = 0
+  while (at < given.length && POWERSHELL_QUIET.has(given[at]!.toLowerCase())) at++
+  const flag = given[at]?.toLowerCase()
+  if (flag !== '-command' && flag !== '-c') return null
+  const script = given.slice(at + 1).join(' ').trim()
+  return script === '' ? null : script
+}
+
 /**
  * The script a shell wrapper runs (`/bin/zsh -lc '…'`), or the command itself when it has none. No shell runs, and a
  * wrapper we cannot read whole is refused. It is what the phone shows the person to approve. The phone's rule for
@@ -190,6 +249,12 @@ const quotedScript = (argument: string, exact = false): string | null => {
  * character is unwrapped, and anything else is left for the closer look.
  */
 export const unwrapPhoneCommand = (command: string, exact = false): string | null => {
+  // PowerShell is shown by the script it runs, as a shell is, and whole when its options cannot be read. Read exactly
+  // it is left whole: its script is not shell words, so the phone's rule reads it apart (`powerShellReadKind`).
+  if (!exact) {
+    const script = powerShellScript(command)
+    if (script !== undefined) return script ?? command.trim()
+  }
   let text = command.trim()
   for (let depth = 0; depth < 8; depth++) {
     const program = /^(\S+)(?:\s+|$)/.exec(text)
@@ -249,6 +314,8 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
     if (!folder || folder === '/' || folder.length < 2) return
     const trimmed = folder.replace(/[\\/]+$/, '')
     text = text.split(`${trimmed}/`).join(`${to}/`)
+    // A Windows folder is followed by a backslash.
+    text = text.split(`${trimmed}\\`).join(`${to}\\`)
     text = text.replace(new RegExp(`${trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"'\`;|&)])`, 'g'), to)
   }
   swap(cwd, '.')

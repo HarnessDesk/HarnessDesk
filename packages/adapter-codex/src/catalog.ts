@@ -39,17 +39,40 @@ export class CodexCatalog {
   #modes: Promise<readonly CodexProtocol.v2.CollaborationModeMask[]> | null = null
   readonly #profiles = new Map<string, Promise<readonly CodexProtocol.v2.PermissionProfileSummary[]>>()
 
-  constructor(private readonly server: CodexAppServer) {}
+  constructor(
+    private readonly server: CodexAppServer,
+    /** The system this desk runs on, and so Codex beside it. A test names Windows here. */
+    private readonly platform: NodeJS.Platform = process.platform,
+  ) {}
 
   async load(cwd: string, config?: Promise<CodexProtocol.v2.Config>): Promise<Catalog> {
-    const [models, modes, profiles, requirements, effective] = await Promise.all([
+    const [models, modes, profiles, requirements, windowsSandbox, effective] = await Promise.all([
       this.models(),
       this.modes(),
       this.profiles(cwd),
       this.requirements(),
+      this.windowsSandbox(),
       config ?? this.server.request('config/read', { cwd }).then(response => response.config),
     ])
-    return { models, modes, profiles, requirements, apps: effective.apps, warning: this.#warning }
+    return {
+      models, modes, profiles, requirements, apps: effective.apps, warning: this.#warning,
+      ...(windowsSandbox ? { windowsSandbox } : {}),
+    }
+  }
+
+  #windowsSandbox: Promise<CodexProtocol.v2.WindowsSandboxReadiness | null> | null = null
+
+  /**
+   * Whether Codex's Windows sandbox is set up, on Windows; null anywhere else,
+   * and from a Codex that does not answer. Cached; cleared on `invalidate`.
+   */
+  windowsSandbox(): Promise<CodexProtocol.v2.WindowsSandboxReadiness | null> {
+    if (this.platform !== 'win32') return Promise.resolve(null)
+    this.#windowsSandbox ??= this.server
+      .request('windowsSandbox/readiness', undefined)
+      .then((response) => response.status)
+      .catch(() => null)
+    return this.#windowsSandbox
   }
 
   /**
@@ -128,5 +151,6 @@ export class CodexCatalog {
     this.#modes = null
     this.#profiles.clear()
     this.#requirements = null
+    this.#windowsSandbox = null
   }
 }
