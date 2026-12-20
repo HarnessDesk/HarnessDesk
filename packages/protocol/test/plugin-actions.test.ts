@@ -4,10 +4,14 @@ import { test } from 'node:test'
 import {
   actionPlaceholders,
   consentDetails,
+  consentModeAllowed,
+  consentModeRefusal,
+  consentTooLarge,
   fillActionSentence,
   fillActionSentenceParts,
   PLUGIN_ACTION_LIMITS,
   readPluginActions,
+  visibleText,
 } from '../src/index.js'
 
 /**
@@ -82,4 +86,39 @@ test('a default of Observe is held to Ask for a step that cannot be undone, and 
     { id: 'upload', sentence: 'Upload it', undoable: true, default: 'observe' },
   ])
   assert.deepEqual(actions.map(action => [action.id, action.defaultMode]), [['release', 'ask'], ['upload', 'observe']])
+})
+
+test('Observe is offered only for a step that can be undone, and a default of Observe for one that cannot is held to Ask', () => {
+  const undoable = { fromNowOn: true, undoable: true }, final = { fromNowOn: false, undoable: false }
+  assert.deepEqual((['off', 'observe', 'ask', 'act'] as const).map(mode => consentModeAllowed(undoable, mode)), [true, true, true, true])
+  assert.deepEqual((['off', 'observe', 'ask', 'act'] as const).map(mode => consentModeAllowed(final, mode)), [true, false, true, false])
+  assert.match(consentModeRefusal(final, 'observe') ?? '', /cannot be undone/)
+  assert.match(consentModeRefusal(final, 'act') ?? '', /no lasting yes/)
+  assert.equal(consentModeRefusal(undoable, 'observe'), null)
+  const read = readPluginActions([
+    { id: 'release', sentence: 'Release {build}', undoable: false, default: 'observe' },
+    { id: 'upload', sentence: 'Upload {build}', undoable: true, default: 'observe' },
+  ])
+  assert.deepEqual('actions' in read ? read.actions.map(action => action.defaultMode) : read, ['ask', 'observe'])
+})
+
+test('a fact cut short or made to fit one line carries its whole value, with every invisible character written out', () => {
+  const long = `${'a'.repeat(PLUGIN_ACTION_LIMITS.detailValueChars)}; rm -rf ./out`
+  const [fact] = consentDetails({ build: long }, ['build'])
+  assert.ok(fact!.value.length <= PLUGIN_ACTION_LIMITS.detailValueChars)
+  assert.ok(!fact!.value.includes('rm -rf'), 'the short form shows only the head')
+  assert.equal(fact!.full, long, 'the whole value, tail and all')
+  const hidden = consentDetails({ note: 'ok\u202etxt.exe\nnext' }, ['note'])[0]!
+  assert.equal(hidden.value, 'ok txt.exe next')
+  assert.equal(hidden.full, 'ok\\u202etxt.exe\nnext')
+  assert.equal(consentDetails({ build: '42' }, ['build'])[0]!.full, undefined, 'a value shown whole has nothing more')
+  assert.equal(visibleText('a\u200bb\tc'), 'a\\u200bb\tc')
+})
+
+test('a step whose values are too large to show in full is refused before anyone is asked', () => {
+  assert.equal(consentTooLarge({ build: 'x'.repeat(1_000) }), null)
+  assert.match(consentTooLarge({ build: 'x'.repeat(PLUGIN_ACTION_LIMITS.shownBytes) }) ?? '', /too large to show the person in full \(65 KB; at most 64 KB\)/)
+  const loop: Record<string, unknown> = {}
+  loop['self'] = loop
+  assert.match(consentTooLarge(loop) ?? '', /not readable/)
 })

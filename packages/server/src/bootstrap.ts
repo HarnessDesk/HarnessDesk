@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, withToolCallSignal, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -628,9 +628,6 @@ export const createDefaultHost = (
       if (caller !== undefined && !scope) return []
       return bridgeToolView(gated, scope, host.withheldTools(scope)).tools
     },
-    // A declared step, a tool that asks every time, or a plugin that may ask partway through with `ctx.consent`.
-    waitsOnPerson: (tool) => tool.requiresApproval === true || tool.action !== undefined ||
-      (gated.plugins().find((plugin) => plugin.instanceId === tool.owner)?.injects.includes('consent') ?? false),
     // Read at each bridge's handshake rather than fixed at start: whether
     // the sentence applies depends on which plugins are enabled right now.
     // Nothing for a bridge whose agent's runtime carries the sentence in an
@@ -651,10 +648,11 @@ export const createDefaultHost = (
       logger.warn('a tool bridge started from an agent configuration, not a conversation', { agent })
       runtime.emit({ type: 'notice', class: 'info', kind: 'runtime:warning', level: 'warning', message: TOKENLESS_BRIDGE_NOTICE })
     },
-    invokeByName: (namespace, name, args, caller, owner, signal) => caller && steeringCallers.has(caller)
+    invokeByName: (namespace, name, args, caller, owner, signal, waiting) => caller && steeringCallers.has(caller)
       ? Promise.resolve({ ok: false, error: 'A steering-only caller cannot invoke general tools.' })
-      // The bridge's own call: gone when the agent cancels it, the bridge gives up, or its socket closes.
-      : withToolCallSignal(signal, () => invokeForBridge(gated, callers, { namespace, name, args, caller, owner }, {
+      // The bridge's own call: gone when the agent cancels it, the bridge gives up, or its socket closes; and told
+      // while a card of the person's for it is open, so the bridge's clock waits only for that.
+      : withToolCall({ ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }, () => invokeForBridge(gated, callers, { namespace, name, args, caller, owner }, {
         withheldTools: (scope) => host.withheldTools(scope),
         log: (message, details) => logger.debug(message, details),
       })),

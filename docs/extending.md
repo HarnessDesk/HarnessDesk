@@ -425,7 +425,7 @@ declare, in Settings › Lead › Plugin steps, one row per action:
 | Mode | What happens |
 | --- | --- |
 | Off | Refused without asking; the agent is told the project's policy has it off |
-| Observe | A dry run: the tool runs with `consent.mode === 'observe'`, and the agent is told it was sent to the plugin as a dry run. Only a step that can be undone may declare Observe as its default; one that cannot starts at Ask |
+| Observe | A dry run: the tool runs with `consent.mode === 'observe'`, and the agent is told it was sent to the plugin as a dry run. Offered only for a step that can be undone: a dry run is the plugin's to honour, so a step that cannot be undone is never set to Observe, declares it as a default in vain (it starts at Ask), and is asked about if a table holds Observe for it anyway |
 | Ask | The person is asked, on this computer and on a paired phone, and the step waits for the answer |
 | Act | Goes ahead without asking, and is recorded |
 
@@ -440,9 +440,13 @@ name is asked about every step: no row and no default applies there, and the
 card says why.
 
 An Act row — set by the person, or by From now on — belongs to the plugin as
-it was when it was given: where it was installed from, and the action exactly
-as it was declared. Installed from somewhere else, or declaring the action
-differently, the plugin is asked again until the person chooses the row anew.
+it was when it was given: where it was installed from, the action exactly as
+it was declared, the tools that claim it, and the plugin's version — for a
+plugin installed from npm, also the version npm installed and the package's
+integrity. Change any of those and the plugin is asked again until the person
+chooses the row anew. A plugin loaded from a local folder is known by its
+manifest's `version`: editing its code keeps its choices until that version
+changes, so bump it when a change should be asked about again.
 
 **What the person sees.** An Ask is a card in the conversation that made the
 call, and in the desk's list of what needs the person. It is titled "Approve
@@ -450,9 +454,14 @@ this step?" and leads with the plugin's sentence, each value filled in from the
 call set apart from the plugin's own words; then every argument the call
 carries, in the order the sentence and the tool's input schema name them, with
 nested values as compact JSON and anything past twelve shown under "+N more";
-whether the step can be undone; and when an unanswered card becomes a no. Its answers are Allow once, Refuse and — only where the action allows it —
+whether the step can be undone; and when an unanswered card becomes a no. A
+value too long for one line, or carrying a line break or a character that
+would not show, is cut short there with a control that opens every character
+of it, each invisible one written out as its escape. Its answers are Allow once, Refuse and — only where the action allows it —
 From now on, which sets the project's row to Act. A phone shows the same card,
-without From now on.
+without From now on; a step with a value it would have to cut is left to the
+desk. A step whose values come to more than 64 KB as JSON is refused without
+asking, since the person could not read all of it.
 
 **From now on.** A lasting yes is offered only when the action says
 `"fromNowOn": true` and the step is either undoable or private. A public step
@@ -466,9 +475,15 @@ answered in time. A deadline further away than 14 days is held to 14 days.
 **A card lives as long as its call.** When the call that asked is gone — the
 agent cancelled it, it timed out, or its turn ended or was interrupted — the
 card is withdrawn and the record says so; an answer after that runs nothing.
-The same step asked again in the same conversation, with the same details,
+A call made outside any turn lives until its own caller cancels it, times out
+or goes away, and for no longer than the bridge would wait for it. The same
+step asked again in the same conversation, with exactly the same values,
 takes over the card already showing instead of adding a second one, and the
 earlier call is told the newer one is waiting.
+
+A step's tool runs on the bridge's usual clock; it stands still only while
+that call's card is open, so a tool of the same plugin that hangs times out as
+any other does.
 
 **Asking in the middle of work.** A tool that reaches a step partway through
 asks with `ctx.consent` (inject `'consent'`):
@@ -485,12 +500,15 @@ if (said.answer !== 'yes' || !said.token || !(await ctx.consent.use(said.token, 
 for a no, the reason. `details` are strings, numbers and booleans; a request
 with anything else, or naming an undeclared action longer than 80 characters,
 is a no. A yes carries a token the host issued for that one step of that
-plugin. `use(token, step)` spends it, once, naming the step it is spent on:
-it answers false for a token spent already, expired, issued to another plugin,
-or for another action, other details or another conversation than the one
-named, or not issued by the host. The record notes where each token was
-spent. `ctx.consent` answers only during a tool call, in that call's
-conversation, while that call is live; anywhere else it is a no.
+plugin, in the call that asked. `use(token, step)` spends it, once, naming the
+step it is spent on: it answers false for a token spent already, expired,
+issued to another plugin, or for another action, other details, another
+conversation or another call than the one that asked, or not issued by the
+host. The spend is written to the record before `use` answers true; if the
+host cannot write it, `use` throws, the step must not go ahead, and the token
+stays unspent for a retry in the same call. `ctx.consent` answers only during
+a tool call, in that call's conversation, while that call is live; anywhere
+else it is a no.
 
 **The record.** Every answer — the person's, the policy's, a deadline's, a
 withdrawn card's — and every spent token is written to the desk's record with

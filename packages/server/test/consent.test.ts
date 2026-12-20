@@ -21,7 +21,7 @@ import {
 
 import type { HeldQuestion } from '../src/ceilings/gate.js'
 import { ConsentGate, type HeldAnswer } from '../src/consent/gate.js'
-import { ConsentPolicy, consentProject } from '../src/consent/policy.js'
+import { ConsentPolicy, consentBinding, consentProject } from '../src/consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog, UnreadablePolicyError, type ConsentBinding } from '../src/consent/store.js'
 import { Host, StateStore } from '../src/index.js'
 import { assessApproval } from '../src/phone-thread.js'
@@ -43,10 +43,16 @@ const [upload, release] = readPluginActions([
 
 const conversation: ScopeQuery = { runtime: runtimeId('fake'), sessionId: sessionId('chat'), workspaceRoot: '/work/acme' }
 
-const question = (over: Partial<ConsentQuestion> = {}): ConsentQuestion => ({
-  plugin: 'shipper', pluginName: 'Shipper', action: upload, sentence: 'Upload 42 to testing',
-  details: [{ key: 'build', label: 'Build', value: '42' }], deadlineAt: 1_000 + PLUGIN_ACTION_LIMITS.defaultWaitMs, scope: conversation, ...over,
-})
+const question = (over: Partial<ConsentQuestion> = {}): ConsentQuestion => {
+  const details = over.details ?? [{ key: 'build', label: 'Build', value: '42' }]
+  return {
+    plugin: 'shipper', pluginName: 'Shipper', action: upload, sentence: 'Upload 42 to testing',
+    details, deadlineAt: 1_000 + PLUGIN_ACTION_LIMITS.defaultWaitMs, scope: conversation,
+    // What the host digests is every value in full; here, the facts' whole values stand in for it.
+    digest: JSON.stringify([over.action?.id ?? upload.id, details.map(detail => [detail.key, detail.full ?? detail.value])]),
+    ...over,
+  }
+}
 
 /** The plugin as the gate's tests see it: one source, one declaration. */
 const BOUND: ConsentBinding = { source: '{"kind":"builtin"}', digest: 'declared' }
@@ -315,14 +321,58 @@ test('the same step asked again in the same conversation takes over its card rat
   assert.deepEqual(entries.map(entry => entry.answer).sort(), ['no', 'withdrawn', 'yes'])
 })
 
-test('a spent yes is recorded beside the answer it came from', async () => {
+test('a spent yes is recorded beside the answer it came from, and a spend that cannot be recorded is refused', async () => {
   const g = gate()
-  await g.subject.spent({
+  const spend = {
     plugin: 'shipper', action: 'release', sentence: 'Release “9” to everyone', details: [{ key: 'build', label: 'Build', value: '9' }],
-    mode: 'ask', answer: 'yes', scope: conversation,
-  })
+    mode: 'ask' as const, answer: 'yes' as const, scope: conversation,
+  }
+  await g.subject.spent(spend)
   const [entry] = await g.record.recent()
   assert.deepEqual([entry!.answer, entry!.by, entry!.action, entry!.project, entry!.sessionId], ['spent', 'host', 'release', '/work/acme', 'chat'])
+  const unrecorded = new ConsentGate({
+    policy: tableOf(new ConsentPolicyStore(tempDir('hd-consent-spend-'))), record: { append: async () => { throw new Error('disk full') } }, now: () => 1_000,
+    projectOf: async () => '/work/acme', ask: async () => 'allowed',
+  })
+  await assert.rejects(unrecorded.spent(spend), /disk full/)
+})
+
+test('the call’s clock is told only while its card is open: from just before it shows until it is answered', async () => {
+  const events: string[] = []
+  const directory = tempDir('hd-consent-waiting-')
+  const store = new ConsentPolicyStore(directory)
+  const subject = new ConsentGate({
+    policy: tableOf(store), record: new ConsentRecordLog(directory), now: () => 1_000,
+    projectOf: async () => '/work/acme',
+    ask: async () => { events.push('card'); return 'allowed' },
+  })
+  const waiting = (open: boolean) => events.push(open ? 'open' : 'closed')
+  assert.deepEqual(await subject.decide(question({ waiting })), { answer: 'yes', mode: 'ask' })
+  assert.deepEqual(events, ['open', 'card', 'closed'])
+  // A step the table decides shows no card, so the clock is never stopped.
+  await store.set('/work/acme', 'shipper', 'upload-testing', 'off', BOUND)
+  events.length = 0
+  await subject.decide(question({ waiting }))
+  assert.deepEqual(events, [])
+})
+
+test('Observe is never in force for a step that cannot be undone: a stored one is asked, and the table refuses to set or propose it', async () => {
+  const g = gate('refused')
+  await g.policy.set('/work/acme', 'shipper', 'release', 'observe', BOUND)
+  const said = await g.subject.decide(question({ action: release, sentence: 'Release 42 to everyone' }))
+  assert.equal(said.answer, 'no')
+  assert.equal(said.mode, 'ask')
+  assert.equal(g.asked.length, 1, 'asked, never a dry run')
+  const folder = await realpath(tempDir('hd-consent-observe-'))
+  const plugins = [shipper({ kind: 'local', path: '/plugins/shipper' }, [{ id: 'release', sentence: 'Release {build} to everyone', undoable: false }])]
+  const store = new ConsentPolicyStore(tempDir('hd-consent-observe-state-'))
+  const policy = new ConsentPolicy(store, () => plugins)
+  const project = (await policy.view(folder)).project
+  await assert.rejects(policy.set({ project: folder, plugin: 'shipper', action: 'release', mode: 'observe' }), /cannot be undone, so Observe is not offered/)
+  const proposed = await policy.propose({ project: folder, plugin: 'shipper', action: 'release', mode: 'observe' })
+  assert.deepEqual([proposed.outcome, proposed.outcome === 'refused' ? proposed.reason : null], ['refused', 'not-allowed'])
+  await store.set(project, 'shipper', 'release', 'observe')
+  assert.equal((await policy.view(folder)).rows[0]!.mode, 'ask', 'a stored Observe reads as Ask')
 })
 
 test('a lasting yes that cannot be saved still counts once, and says so', async () => {
@@ -339,9 +389,15 @@ test('a lasting yes that cannot be saved still counts once, and says so', async 
 
 // ---------------------------------------------------------------- one table per project, tied to the plugin
 
-/** A plugin as the host lists it, with the actions its manifest declares. */
-const shipper = (source: unknown, declared = [{ id: 'upload-testing', sentence: 'Upload {build} to testing', undoable: true, fromNowOn: true }]): PluginInstance => ({
-  identity: { id: 'shipper', name: 'Shipper', source }, actions: readPluginActions(declared).actions,
+/** A plugin as the host lists it, with the actions its manifest declares and the tools that claim them. */
+const shipper = (
+  source: unknown,
+  declared: readonly object[] = [{ id: 'upload-testing', sentence: 'Upload {build} to testing', undoable: true, fromNowOn: true }],
+  code: { readonly version?: string; readonly tools?: readonly (readonly [string, string])[] } = {},
+): PluginInstance => ({
+  identity: { id: 'shipper', name: 'Shipper', source, ...(code.version ? { version: code.version } : {}) },
+  actions: readPluginActions(declared as never).actions,
+  contributions: (code.tools ?? [['upload', 'upload-testing']]).map(([name, action]) => ({ kind: 'tool', name, action })),
 } as never)
 
 test('a lasting yes holds for the plugin it was given to: installed from elsewhere, or declaring the step otherwise, it asks again', async () => {
@@ -366,6 +422,34 @@ test('a lasting yes holds for the plugin it was given to: installed from elsewhe
   assert.equal(await policy.modeFor(project, 'shipper', action()), 'ask')
   // A From now on on a card is tied the same way.
   await policy.standing(project, 'shipper', action())
+  assert.equal(await mode(), 'act')
+})
+
+test('a lasting yes holds for the code it was given to: another tool claiming the step, another version, another copy from npm, each asks again', async () => {
+  const folder = await realpath(tempDir('hd-consent-code-'))
+  const npm = { kind: 'npm', specifier: '@acme/shipper@^1', version: '1.2.0', integrity: 'sha512-first' }
+  const given = shipper(npm, undefined, { version: '1.2.0' })
+  let plugins = [given]
+  const policy = new ConsentPolicy(new ConsentPolicyStore(tempDir('hd-consent-code-state-')), () => plugins)
+  const mode = async () => (await policy.view(folder)).rows[0]!.mode
+  await policy.set({ project: folder, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+  assert.equal(await mode(), 'act')
+  const differs = (plugin: PluginInstance) => consentBinding(plugin, plugin.actions![0]!).digest !== consentBinding(given, given.actions![0]!).digest
+  const changes: [string, PluginInstance][] = [
+    ['another tool claims the step', shipper(npm, undefined, { version: '1.2.0', tools: [['upload', 'upload-testing'], ['upload_all', 'upload-testing']] })],
+    ['the manifest names another version', shipper(npm, undefined, { version: '1.3.0' })],
+    ['npm installed another version', shipper({ ...npm, version: '1.2.1' }, undefined, { version: '1.2.0' })],
+    ['the package’s integrity differs', shipper({ ...npm, integrity: 'sha512-second' }, undefined, { version: '1.2.0' })],
+  ]
+  for (const [what, changed] of changes) {
+    plugins = [changed]
+    assert.equal(await mode(), 'ask', what)
+    assert.ok(differs(changed), what)
+  }
+  plugins = [given]
+  assert.equal(await mode(), 'act', 'the same code holds it again')
+  // A tool of the plugin's that claims another step, or none, changes nothing for this one.
+  plugins = [shipper(npm, undefined, { version: '1.2.0', tools: [['upload', 'upload-testing'], ['tidy', 'archive']] })]
   assert.equal(await mode(), 'act')
 })
 
@@ -409,12 +493,12 @@ const ACTIONS = [
   { id: 'release', sentence: 'Release {build} to everyone', undoable: false },
 ]
 
-const desk = async (t: TestContext) => {
+const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: number } = {}) => {
   const stateDir = await realpath(tempDir('hd-consent-host-'))
   const repo = await makeRepo('hd-consent-repo-')
   const work = await realpath(repo.dir)
   const kernel = new ExtensionKernel()
-  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-consent-builtins-'), catalogRefreshMs: 0, extensions: kernel })
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-consent-builtins-'), catalogRefreshMs: 0, extensions: kernel, ...options })
   kernel.setBrowserResolver(() => 'default')
   const runtime = new FakeRuntime()
   host.register(runtime)
@@ -560,4 +644,45 @@ test('through the host: a card is withdrawn when its turn ends, and a late answe
   assert.equal(d.waiting().length, 0)
   const record = await d.record()
   assert.deepEqual(record.map(entry => entry.answer), ['withdrawn'])
+})
+
+test('through the host: a call made outside any turn has a life of its own — it never waits for a later turn, and a late yes runs nothing', async (t) => {
+  const d = await desk(t, { outsideTurnCallMs: 400 })
+  d.runtime.sessions.get(String(d.chat.id))!.finish()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const started = Date.now()
+  const pending = d.call('upload', { build: '88' })
+  const card = await d.card()
+  const result = await pending
+  assert.equal(result.ok, false)
+  assert.match(result.ok ? '' : result.error, /withdrawn/)
+  assert.ok(Date.now() - started < 4_000, 'ended by its own clock, not by a turn that never comes')
+  await d.answer(card, 'allow').catch(() => undefined)
+  assert.equal(d.ran.length, 0)
+  assert.equal(d.waiting().length, 0)
+  assert.deepEqual((await d.record()).map(entry => entry.answer), ['withdrawn'])
+})
+
+test('through the host: two values that read alike on the card but differ past where it cuts them are two steps, with a card each', async (t) => {
+  const d = await desk(t)
+  const head = 'b'.repeat(PLUGIN_ACTION_LIMITS.detailValueChars + 40)
+  const one = d.call('upload', { build: `${head}1` })
+  await d.card()
+  const two = d.call('upload', { build: `${head}2` })
+  for (let i = 0; i < 300 && d.waiting().length < 2; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  const cards = d.waiting()
+  assert.equal(cards.length, 2, 'neither took over the other’s card')
+  const build = (card: PermissionApproval) => card.facts!.find(fact => fact.key === 'build')!
+  assert.equal(build(cards[0]!).value, build(cards[1]!).value, 'the short forms read alike')
+  assert.deepEqual(cards.map(card => build(card).full).sort(), [`${head}1`, `${head}2`], 'each card opens to its own value in full')
+  const first = cards.find(card => build(card).full === `${head}1`)!, second = cards.find(card => card !== first)!
+  await d.answer(first, 'allow')
+  await d.answer(second, 'refuse')
+  assert.equal((await one).ok, true)
+  assert.equal((await two).ok, false)
+  assert.deepEqual(d.ran.map(entry => entry.build), [`${head}1`])
+  // The phone cannot show the whole value, so it leaves the step to the desk.
+  const phone = assessApproval(first, d.work, { home: '/home/jane', seat: 'Agent' })!
+  assert.equal(phone.readable, false)
+  assert.match(phone.turn.command, /cut short: review it on the desk/)
 })

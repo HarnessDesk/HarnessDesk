@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CONSENT_MODES, CONSENT_MODE_TITLES, actionLabel, consentModeAllowed, type ConsentMode, type ConsentPolicyRow, type ConsentPolicyView, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { CONSENT_MODES, CONSENT_MODE_TITLES, actionLabel, consentModeAllowed, consentModeRefusal, type ConsentMode, type ConsentPolicyRow, type ConsentPolicyView, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { Button, Chip, InlineParts, NativeSelect, Row, Rows, Section, Text } from '../design'
 import { folderName, projectGroupRootOf } from '../lib/projects'
 import { useDestinationActive } from '../panels/destination-page'
@@ -30,8 +30,9 @@ const failureText = (failure: unknown) => failure instanceof Error && failure.me
 /**
  * Settings › Lead › Plugin steps: one table per project of the steps installed plugins declare, each set to Off,
  * Observe, Ask or Act. Until the person sets a row, the plugin's own default holds. A step that publishes or cannot
- * be undone offers no Act: it is asked about every time. The Lead may propose a mode; the row shows it, and only the
- * person's Apply changes anything.
+ * be undone offers no Act: it is asked about every time. A step that cannot be undone offers no Observe either: a dry
+ * run is the plugin's to honour, and nothing would put it right if it went ahead. The Lead may propose a mode; the row
+ * shows it, and only the person's Apply changes anything.
  */
 export const PluginStepSettings = () => {
   const store = useStore(), snapshot = useSnapshot(), active = useDestinationActive(), called = useLeadCalled()
@@ -85,14 +86,14 @@ export const PluginStepSettings = () => {
             </>}
             <NativeSelect aria-label={`${label} (${row.pluginName})`} value={row.mode} disabled={pending === key}
               onChange={event => void set(row, event.target.value as ConsentMode)}>
-              {CONSENT_MODES.map(mode => <option key={mode} value={mode} title={MODE_TITLES[mode]} disabled={!consentModeAllowed(row.action, mode)}>
+              {CONSENT_MODES.map(mode => <option key={mode} value={mode} title={consentModeRefusal(row.action, mode) ?? MODE_TITLES[mode]} disabled={!consentModeAllowed(row.action, mode)}>
                 {mode === row.action.defaultMode ? `${CONSENT_MODE_TITLES[mode]} (default)` : CONSENT_MODE_TITLES[mode]}
               </option>)}
             </NativeSelect>
           </InlineParts>} />
       })}
     </Rows>}
-    {rows.length > 0 && <Text role="muted">{`Act is offered only where the plugin allows it, and never for a public step that cannot be undone. Every answer is recorded; ${called} can propose a mode, and only you change one.`}</Text>}
+    {rows.length > 0 && <Text role="muted">{`Act is offered only where the plugin allows it, and never for a public step that cannot be undone. Observe is not offered for a step that cannot be undone, since its dry run is left to the plugin. Every answer is recorded; ${called} can propose a mode, and only you change one.`}</Text>}
     {error && <Text role="muted">{error}</Text>}
   </Section>
 }

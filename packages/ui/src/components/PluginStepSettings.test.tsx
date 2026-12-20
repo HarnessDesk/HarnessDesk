@@ -53,6 +53,18 @@ it('offers no Act for a step that is public and cannot be undone, nor where the 
   expect(box.textContent).toContain('never for a public step that cannot be undone')
 })
 
+it('offers no Observe for a step that cannot be undone, and says why on the choice and under the table', async () => {
+  const { box } = await mount()
+  const observe = (label: string) => [...select(box, label).options].find(option => option.value === 'observe')!
+  for (const label of ['Release build to everyone (Shipper)', 'Publish post in public (Poster)']) {
+    expect(observe(label).disabled).toBe(true)
+    expect(observe(label).title).toMatch(/cannot be undone, and a dry run is left to the plugin/)
+  }
+  expect(observe('Upload build to testing (Shipper)').disabled).toBe(false)
+  expect(observe('Upload build to testing (Shipper)').title).toBe('The plugin does a dry run and reports what it would have done.')
+  expect(box.textContent).toContain('Observe is not offered for a step that cannot be undone')
+})
+
 it('a choice is saved through the host for this project and shown', async () => {
   const { box, calls } = await mount()
   await choose(select(box, 'Release build to everyone (Shipper)'), 'off')

@@ -67,6 +67,7 @@ import {
   CONSENT_WITHDRAWN,
   spendConsentToken,
   toolCallSignal,
+  toolCallWaiting,
   cleanConsentRequest,
   consentLedger,
   decideConsent,
@@ -313,8 +314,12 @@ export class PluginHostProcess {
   readonly #capabilityLeases = new Map<string, {
     readonly lease: CapabilityLease
     readonly hold: () => () => void
-    /** Set for an agent's tool call: the conversation `ctx.consent` asks in, and when the call ends. */
-    readonly call?: { readonly scope: ScopeQuery; readonly signal: () => AbortSignal }
+    /**
+     * Set for an agent's tool call: the conversation `ctx.consent` asks in, when the call ends, and who to tell while
+     * it waits on the person. One object per call, so it is also the call's identity: a token issued to it is spent
+     * in it or not at all.
+     */
+    readonly call?: { readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void }
   }>()
 
   /** True while the running process is held to the permission model. */
@@ -1663,9 +1668,9 @@ export class PluginHostProcess {
     const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
     const owner = plugin ? String(installedInstanceId(plugin.id)) : ''
     if (method === 'consent/use') {
-      // Good only for what it was asked about, in the call's own conversation, while that call is live.
+      // Good only for what it was asked about, in the call that asked, while that call is live.
       if (!plugin || !leased?.call || leased.call.signal().aborted) return false
-      return spendConsentToken(params['token'], cleanConsentSpend(params), owner, leased.call.scope, consentLedger)
+      return spendConsentToken(params['token'], cleanConsentSpend(params), { instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger })
     }
     if (!plugin || !leased?.call) {
       return { answer: 'no', mode: 'ask', reason: 'Refused: `ctx.consent` asks only during one of this plugin’s own tool calls, for that call’s conversation.' }
@@ -1674,11 +1679,11 @@ export class PluginHostProcess {
     try {
       return await answerConsentRequest(
         cleanConsentRequest(params),
-        owner,
         { plugin: plugin.id, pluginName: plugin.identity.name, actions: plugin.actions ?? [] },
-        leased.call.scope,
-        consentLedger,
-        leased.call.signal(),
+        {
+          instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger, signal: leased.call.signal(),
+          ...(leased.call.waiting ? { waiting: leased.call.waiting } : {}),
+        },
       )
     } finally {
       release()
@@ -1822,14 +1827,19 @@ export class PluginHostProcess {
       const { iosInvocations: _untrusted, computerInvocations: _forgedComputer, capabilityLease: _forged, ...plain } = params as { iosInvocations?: unknown; computerInvocations?:unknown; capabilityLease?: unknown }
       params = { ...plain, iosInvocations, computerInvocations } as PluginHostMethods[M]['params']
       if (this.#capabilities) {
-        // The agent's call itself, from the host: a question the plugin asks is withdrawn when it is gone.
-        const callSignal = toolCallSignal()
+        // The agent's call itself, from the host: a question the plugin asks is withdrawn when it is gone, and its
+        // caller told while it waits on the person.
+        const callSignal = toolCallSignal(), callWaiting = toolCallWaiting()
         capabilityLease = randomUUID()
         this.#capabilityLeases.set(capabilityLease, {
           lease: this.#leaseFor(method, params),
           hold: () => lifetime.hold(),
           ...(method === 'tool/invoke'
-            ? { call: { scope: (params as PluginHostMethods['tool/invoke']['params']).scope, signal: () => callSignal ? AbortSignal.any([lifetime.controller.signal, callSignal]) : lifetime.controller.signal } }
+            ? { call: {
+                scope: (params as PluginHostMethods['tool/invoke']['params']).scope,
+                signal: () => callSignal ? AbortSignal.any([lifetime.controller.signal, callSignal]) : lifetime.controller.signal,
+                ...(callWaiting ? { waiting: callWaiting } : {}),
+              } }
             : {}),
         })
         params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
@@ -2412,7 +2422,8 @@ export class SupervisedExtensionHost {
         : { type: 'active' },
       enabled: member.enabled,
       ...(member.config ? { config: member.config } : {}),
-      // The host's reading of the agreed manifest, never the process's report.
+      // The host's reading of the agreed manifest and of where it came from, never the process's report.
+      ...(member.identity ? { identity: member.identity } : {}),
       actions: member.actions,
     }
   }
@@ -2536,7 +2547,7 @@ export class SupervisedExtensionHost {
     let consent: UpstreamConsent | undefined
     if (tool && toolIsGated(tool)) {
       const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
-      const signal = toolCallSignal()
+      const signal = toolCallSignal(), waiting = toolCallWaiting()
       const question = toolConsentQuestion({
         plugin: member?.id ?? String(tool.owner),
         pluginName: member?.identity?.name ?? member?.id ?? String(tool.owner),
@@ -2546,7 +2557,9 @@ export class SupervisedExtensionHost {
         scope,
         now: Date.now(),
         ...(signal ? { signal } : {}),
+        ...(waiting ? { waiting } : {}),
       })
+      if ('refused' in question) return { ok: false, error: question.refused }
       const answer = await decideConsent(question)
       const decided = upstreamFrom(question, answer)
       if (!decided) return { ok: false, error: answer.reason ?? 'Refused.' }

@@ -96,7 +96,8 @@ export class ConsentGate implements ConsentPort {
     // No project, no table: nothing lasting applies, and a default the person never saw stands for nothing more than
     // Ask. Off is kept — refusing is never looser than asking.
     let mode: ConsentMode = !action ? 'ask' : project === null ? (action.defaultMode === 'off' ? 'off' : 'ask') : chosen ?? action.defaultMode
-    // A lasting yes only where the action allows one, whatever the table says.
+    // A lasting yes only where the action allows one, and a dry run only for a step that can be undone, whatever the
+    // table says: anything else is asked.
     if (action && !consentModeAllowed(action, mode)) mode = 'ask'
     const entry = (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra: Partial<ConsentRecordEntry> = {}): ConsentRecordEntry => ({
       at: this.#now(),
@@ -127,7 +128,10 @@ export class ConsentGate implements ConsentPort {
     }
   }
 
-  /** Where a plugin spent a yes it asked for: one line in the record, beside the answer it came from. */
+  /**
+   * Where a plugin spent a yes it asked for: one line in the record, beside the answer it came from, written before
+   * the step goes ahead. Throws when the line cannot be written, and the spend is refused (`spendConsentToken`).
+   */
   async spent(spend: ConsentSpend): Promise<void> {
     const project = await this.#options.projectOf(spend.scope).catch(() => null)
     await this.#options.record.append({
@@ -143,7 +147,8 @@ export class ConsentGate implements ConsentPort {
       ...(spend.scope.runtime ? { runtime: String(spend.scope.runtime) } : {}),
       ...(spend.scope.sessionId ? { sessionId: String(spend.scope.sessionId) } : {}),
     }).catch((error: unknown) => {
-      this.#options.logger?.warn('a consent spend could not be recorded', { error: error instanceof Error ? error.message : String(error) })
+      this.#options.logger?.warn('a consent spend could not be recorded, so it was refused', { error: error instanceof Error ? error.message : String(error) })
+      throw error
     })
   }
 
@@ -188,11 +193,15 @@ export class ConsentGate implements ConsentPort {
       step: { plugin: question.pluginName, undoable, deadlineAt: question.deadlineAt, ...(question.parts ? { parts: question.parts } : {}) },
     }
     let said: HeldAnswer | 'superseded'
+    // The call's own clock stands still while its card is open, and only then.
+    question.waiting?.(true)
     try {
       said = await this.#held(question, { runtime: String(runtime), sessionId: String(sessionId) }, held, question.deadlineAt - now)
     } catch (error) {
       return this.#no(entry('no', 'host', { reason: 'the question could not be asked' }),
         `Refused: the question could not be put to the person (${error instanceof Error ? error.message : String(error)}).`)
+    } finally {
+      question.waiting?.(false)
     }
     if (said === 'superseded') {
       return this.#no(entry('withdrawn', 'host', { reason: 'asked again; the newer call took the question' }),
@@ -233,6 +242,8 @@ export class ConsentGate implements ConsentPort {
   /**
    * The card for one question, shared with a retry of the same step: the retry takes the card over and the earlier
    * call hears `superseded`, so one answer goes to one call. The card is withdrawn when the call waiting on it is gone.
+   * The same step is the same digest — every value in full — never the shortened facts the card shows, so a value
+   * that differs only past where the card cuts it is another step, with a card of its own.
    */
   #held(
     question: ConsentQuestion,
@@ -240,8 +251,7 @@ export class ConsentGate implements ConsentPort {
     held: HeldQuestion,
     waitMs: number,
   ): Promise<HeldAnswer | 'superseded'> {
-    const key = JSON.stringify([caller.runtime, caller.sessionId, question.plugin, question.action?.id ?? question.named ?? null,
-      question.sentence, question.details.map(detail => [detail.key, detail.value])])
+    const key = JSON.stringify([caller.runtime, caller.sessionId, question.plugin, question.action?.id ?? question.named ?? null, question.digest])
     return new Promise((resolve, reject) => {
       const waiter: Waiter = { resolve, reject, ...(question.signal ? { signal: question.signal } : {}) }
       const showing = this.#showing.get(key)

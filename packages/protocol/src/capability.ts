@@ -458,7 +458,11 @@ export type PluginSource =
   /** Ships with HarnessDesk. */
   | { readonly kind: 'builtin' }
   | { readonly kind: 'local'; readonly path: string }
-  | { readonly kind: 'npm'; readonly specifier: string }
+  /**
+   * From npm. `version` and `integrity` are what was installed, as `npm pack` reported them: a lasting yes is tied to
+   * them, so a different copy of the package is asked about again.
+   */
+  | { readonly kind: 'npm'; readonly specifier: string; readonly version?: string; readonly integrity?: string }
   /** A DeepSeek Harness plugin running under the compatibility layer. */
 
 export interface PluginIdentity {

@@ -17,6 +17,7 @@ import {
   listInstalled,
   loadInstalled,
   manifestDigest,
+  npmPackResult,
   parseManifest,
   readPermissions,
   redactCredentials,
@@ -586,6 +587,22 @@ test('a record is taken only whole, and loading reads the same one the listing d
   }
   await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@1.2.0' }))
   assert.deepEqual((await loadInstalled(join(root, 'sample'))).manifest.source, { kind: 'npm', specifier: '@acme/sample@1.2.0' })
+})
+
+test('a copy from npm records the version and integrity npm packed, and keeps them when the record is read back', async (t) => {
+  assert.deepEqual(
+    npmPackResult(JSON.stringify([{ filename: '@acme/sample-1.2.0.tgz', version: '1.2.0', integrity: 'sha512-abc', files: [] }])),
+    { tarball: 'acme-sample-1.2.0.tgz', version: '1.2.0', integrity: 'sha512-abc' },
+  )
+  assert.deepEqual(npmPackResult('npm notice\nacme-sample-1.2.0.tgz\n'), { tarball: 'acme-sample-1.2.0.tgz' }, 'an npm too old for --json')
+  assert.deepEqual(npmPackResult(JSON.stringify([{ filename: '../a.tgz', version: ' ', integrity: 7 }])), { tarball: 'a.tgz' })
+  const root = await withPluginsRoot(t)
+  await install(FIXTURE)
+  const record = join(root, 'sample', '.harnessdesk-source.json')
+  await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@^1', version: '1.2.0', integrity: 'sha512-abc', extra: 'dropped' }))
+  assert.deepEqual((await listInstalled())[0]?.source, { kind: 'npm', specifier: '@acme/sample@^1', version: '1.2.0', integrity: 'sha512-abc' })
+  await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@^1', version: '', integrity: 5 }))
+  assert.deepEqual((await listInstalled())[0]?.source, { kind: 'npm', specifier: '@acme/sample@^1' })
 })
 
 test('a record calling an installed plugin built in is not taken', async (t) => {

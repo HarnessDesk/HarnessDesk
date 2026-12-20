@@ -39,6 +39,7 @@ import {
   decideConsent,
   takeUpstreamConsent,
   toolCallSignal,
+  toolCallWaiting,
   toolConsentQuestion,
   toolIsGated,
   CONSENT_WITHDRAWN,
@@ -857,8 +858,9 @@ export class ExtensionKernel implements CapabilityRegistry {
     } else {
       const known = this.#consentOwner(owner)
       if (!known) return { error: 'Refused: the plugin that owns this step is not loaded.' }
-      const signal = toolCallSignal()
-      const question = toolConsentQuestion({ ...known, tool, args, scope, now: Date.now(), ...(signal ? { signal } : {}) })
+      const signal = toolCallSignal(), waiting = toolCallWaiting()
+      const question = toolConsentQuestion({ ...known, tool, args, scope, now: Date.now(), ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) })
+      if ('refused' in question) return { error: question.refused }
       const answer = await decideConsent(question)
       if (answer.answer === 'no') return { error: answer.reason ?? 'Refused.' }
       // A yes that came after its call was gone runs nothing: nobody is waiting for the step.

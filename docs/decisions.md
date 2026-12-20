@@ -9284,18 +9284,25 @@ public step that cannot be undone is asked about every time; a manifest
 cannot turn that on, and the table offers no Act for it.
 
 A yes is tied to what was asked. A token is good for the action and the
-details it was asked about, in the conversation and checkout it was asked in,
-and the plugin names the step when it spends it; the record notes the spend
-beside the answer. A card lives as long as the call that asked: when the call
-is cancelled, times out or its turn ends, the card is withdrawn, and an answer
-after that runs nothing. The same step asked again takes over the card already
-showing, so one answer goes to one call. A lasting yes belongs to the plugin
-as it was given — its source and the action as declared — and a plugin
-installed from elsewhere, or declaring the action otherwise, is asked again.
+details it was asked about, in the call, conversation and checkout it was
+asked in, and the plugin names the step when it spends it; the spend is
+recorded before the plugin hears it may go ahead, and a spend that cannot be
+recorded is refused. The person sees every character of what runs: a card
+cuts a long value short but opens to all of it, a step too large to show is
+refused, and a card is only reused for exactly the same values. A card lives
+as long as the call that asked: when the call is cancelled, times out or its
+turn ends, the card is withdrawn, and an answer after that runs nothing; a
+call made outside any turn has its own clock rather than waiting on a later
+turn. The same step asked again takes over the card already showing, so one
+answer goes to one call. The bridge's clock for a call stands still only
+while that call's card is open, rather than giving every tool of such a
+plugin a long wait. A lasting yes belongs to the plugin as it was given — its
+source, its version (and, from npm, the installed version and integrity), the
+action as declared and the tools that claim it — and any change asks again.
 A conversation whose project cannot be named gets no table: every step there
 is asked. Observe is a dry run the plugin is trusted to honour, so the agent
 is told only that the step was sent as one, and a step that cannot be undone
-never starts at Observe.
+is never offered Observe or held to one.
 
 Rule: a plugin step that changes something outside the conversation is a
 declared action, and a public step that cannot be undone is never answered

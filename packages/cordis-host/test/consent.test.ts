@@ -4,10 +4,12 @@ import { afterEach, test } from 'node:test'
 import { PLUGIN_ACTION_LIMITS, readPluginActions, runtimeId, sessionId, type ScopeQuery } from '@harnessdesk/protocol'
 
 import {
+  CONSENT_NOT_RECORDED,
   ConsentLedger,
   ExtensionKernel,
   parseManifest,
   setConsentPort,
+  withToolCall,
   withToolCallSignal,
   type ConsentAnswer,
   type ConsentQuestion,
@@ -38,7 +40,8 @@ interface Loaded {
   readonly kernel: ExtensionKernel
   readonly ran: { name: string; consent: ToolConsent | undefined; args: unknown }[]
   readonly said: ConsentResponse[]
-  readonly used: boolean[]
+  /** Each spend: true or false, or the message a spend that could not go ahead threw. */
+  readonly used: (boolean | string)[]
   context(): HarnessContext
   tool(name: string): Parameters<ExtensionKernel['invokeTool']>[0]
 }
@@ -47,7 +50,7 @@ const load = async (): Promise<Loaded> => {
   const kernel = new ExtensionKernel()
   const ran: Loaded['ran'] = []
   const said: ConsentResponse[] = []
-  const used: boolean[] = []
+  const used: (boolean | string)[] = []
   let ctx: HarnessContext | undefined
   await kernel.load({
     manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never },
@@ -77,15 +80,20 @@ const load = async (): Promise<Loaded> => {
             return 'done'
           },
         })
-        // Asks in the middle of its own work, and spends the token right before the irreversible part.
+        // Asks in the middle of its own work, and spends the token right before the irreversible part — first on any
+        // other steps it is told to try, in this same call, then on the step it asked about.
+        const spend = async (token: string, step: { action: string; details?: Record<string, string> }): Promise<void> => {
+          used.push(await context.consent.use(token, step).catch((error: unknown) => error instanceof Error ? error.message : String(error)))
+        }
         context.tools.register({
           name: 'release', description: 'Releases a build.', inputSchema: { type: 'object' },
-          execute: async (args: { build: string; deadline?: number; spend?: number; token?: string }) => {
+          execute: async (args: { build: string; deadline?: number; spend?: number; token?: string; tries?: { action: string; details?: Record<string, string> }[] }) => {
             const step = { action: 'release', details: { build: args.build, app: 'Notes' } }
             const answer = await context.consent.request({ ...step, ...(args.deadline !== undefined ? { deadline: args.deadline } : {}) })
             said.push(answer)
-            if (answer.token) for (let i = 0; i < (args.spend ?? 1); i += 1) used.push(await context.consent.use(answer.token, step))
-            if (args.token !== undefined) used.push(await context.consent.use(args.token, step))
+            if (answer.token) for (const other of args.tries ?? []) await spend(answer.token, other)
+            if (answer.token) for (let i = 0; i < (args.spend ?? 1); i += 1) await spend(answer.token, step)
+            if (args.token !== undefined) await spend(args.token, step)
             return answer.answer
           },
         })
@@ -198,7 +206,7 @@ test('a tool that asks before every call, or names an action its manifest lacks,
 test('a port that fails is a no, never a yes', async (t) => {
   const { kernel, ran, tool } = await load()
   t.after(() => kernel.dispose())
-  setConsentPort({ decide: async () => { throw new Error('disk gone') } })
+  setConsentPort({ decide: async () => { throw new Error('disk gone') }, spent: async () => {} })
   const result = await kernel.invokeTool(tool('upload'), { build: '1', app: 'Notes' }, scope)
   assert.match(text(result), /^ERROR Refused: the step could not be put to the person \(disk gone\)/)
   assert.equal(ran.length, 0)
@@ -255,6 +263,17 @@ test('the ledger redeems a token once, for its owner and target, before it expir
   now += 50
   assert.equal(ledger.redeem(stale, 'a', 'tool-1'), null, 'expired')
   assert.equal(ledger.size, 0)
+  // A token issued to one call is spent in that call or not at all.
+  const asking = {}, other = {}
+  const bound = ledger.issue({ ...grant, call: asking })
+  assert.equal(ledger.redeem(bound, 'a', { target: 'tool-1', call: other }), null, 'another call')
+  assert.equal(ledger.redeem(bound, 'a', { target: 'tool-1' }), null, 'no call at all')
+  assert.equal(ledger.redeem(bound, 'a', { target: 'tool-1', call: asking })?.sentence, 'x')
+  // Taken and handed back, it is good again, once.
+  const back = ledger.issue({ ...grant, call: asking })
+  ledger.take(back, 'a', { target: 'tool-1', call: asking })!.putBack()
+  assert.equal(ledger.redeem(back, 'a', { target: 'tool-1', call: asking })?.sentence, 'x')
+  assert.equal(ledger.redeem(back, 'a', { target: 'tool-1', call: asking }), null)
 })
 
 test('a manifest’s actions are read in full or not at all, and a lasting yes needs an action that allows one', () => {
@@ -287,7 +306,27 @@ test('a manifest’s actions are read in full or not at all, and a lasting yes n
   assert.equal(kept!.defaultMode, 'act')
 })
 
-test('ctx.consent: a token spends only on the step it was given for — its action, its details, its conversation', async (t) => {
+test('ctx.consent: a token spends only on the step it was given for — its action, every one of its details', async (t) => {
+  const { kernel, used, tool } = await load()
+  t.after(() => kernel.dispose())
+  const spent: ConsentSpend[] = []
+  port(() => ({ answer: 'yes', mode: 'ask' }), spent)
+  // Two builds the card would show alike: the same length, the same first 200 characters, a different end.
+  const head = 'b'.repeat(PLUGIN_ACTION_LIMITS.detailValueChars + 40)
+  await kernel.invokeTool(tool('release'), {
+    build: `${head}1`, spend: 2, tries: [
+      { action: 'upload-testing', details: { build: `${head}1`, app: 'Notes' } },
+      { action: 'release', details: { build: `${head}2`, app: 'Notes' } },
+      { action: 'release', details: { build: `${head}1` } },
+    ],
+  }, scope)
+  // None of those used it up: the step it was given for still can, once.
+  assert.deepEqual(used, [false, false, false, true, false], 'another action, a value differing only past the cut, fewer details; then the step, once')
+  assert.equal(spent.length, 1)
+  assert.deepEqual(spent.map((one) => [one.plugin, one.action, one.scope.sessionId]), [['shipper', 'release', scope.sessionId]])
+})
+
+test('ctx.consent: a token is spent in the call that asked for it, never in another — even in the same conversation', async (t) => {
   const { kernel, said, used, tool } = await load()
   t.after(() => kernel.dispose())
   const spent: ConsentSpend[] = []
@@ -296,16 +335,67 @@ test('ctx.consent: a token spends only on the step it was given for — its acti
   const token = said[0]!.token!
   const step = { action: 'release', details: { build: '7', app: 'Notes' } }
   const elsewhere: ScopeQuery = { ...scope, sessionId: sessionId('s2') }
-  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step, action: 'upload-testing' }, scope)), 'false', 'another action')
-  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step, details: { build: '8', app: 'Notes' } }, scope)), 'false', 'other details')
-  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step, details: { build: '7' } }, scope)), 'false', 'fewer details')
+  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step }, scope)), 'false', 'another call in the same conversation')
   assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step }, elsewhere)), 'false', 'another conversation')
+  assert.deepEqual(used, [false, false])
   assert.equal(spent.length, 0)
-  // None of those used it up: the step it was given for still can, once.
-  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step }, scope)), 'true')
-  assert.equal(text(await kernel.invokeTool(tool('spend'), { token, ...step }, scope)), 'false')
-  assert.deepEqual(used, [false, false, false, false, true, false])
-  assert.deepEqual(spent.map((one) => [one.plugin, one.action, one.sentence, one.scope.sessionId]), [['shipper', 'release', 'Release “7” of “Notes” to everyone', scope.sessionId]])
+})
+
+test('ctx.consent: a spend the host cannot record is refused, and the token stays unspent', async (t) => {
+  const { kernel, used, tool } = await load()
+  t.after(() => kernel.dispose())
+  const spent: ConsentSpend[] = []
+  let failing = true
+  setConsentPort({
+    decide: async () => ({ answer: 'yes', mode: 'ask' }),
+    spent: async (spend) => {
+      if (failing) { failing = false; throw new Error('disk full') }
+      spent.push(spend)
+    },
+  })
+  await kernel.invokeTool(tool('release'), { build: '7', spend: 3 }, scope)
+  assert.deepEqual(used, [CONSENT_NOT_RECORDED, true, false], 'refused while it cannot be recorded; then spent, once')
+  assert.equal(spent.length, 1)
+})
+
+test('a step too large to show in full is refused unasked: a gated call’s arguments, or a request’s details', async (t) => {
+  const { kernel, ran, said, tool } = await load()
+  t.after(() => kernel.dispose())
+  const asked = port(() => ({ answer: 'yes', mode: 'ask' }))
+  const huge = 'x'.repeat(PLUGIN_ACTION_LIMITS.shownBytes)
+  assert.match(text(await kernel.invokeTool(tool('upload'), { build: huge, app: 'Notes' }, scope)), /^ERROR Refused: this step’s values are too large to show the person in full/)
+  assert.equal(ran.length, 0)
+  await kernel.invokeTool(tool('ask'), { request: { action: 'release', details: { build: huge } } }, scope)
+  assert.equal(said[0]!.answer, 'no')
+  assert.match(said[0]!.reason ?? '', /too large to show the person in full/)
+  assert.equal(asked.length, 0)
+})
+
+test('a long value is shown short with the whole of it beside, and the question’s digest is of every character', async (t) => {
+  const { kernel, tool } = await load()
+  t.after(() => kernel.dispose())
+  const asked = port(() => ({ answer: 'no', mode: 'ask', reason: 'Refused.' }))
+  const head = 'b'.repeat(PLUGIN_ACTION_LIMITS.detailValueChars + 40)
+  await kernel.invokeTool(tool('upload'), { build: `${head}1`, app: 'Notes\u202e' }, scope)
+  await kernel.invokeTool(tool('upload'), { build: `${head}2`, app: 'Notes\u202e' }, scope)
+  const [first, second] = asked
+  const build = first!.details.find((detail) => detail.key === 'build')!
+  assert.ok(build.value.length < head.length, 'the card shows it short')
+  assert.equal(build.full, `${head}1`, 'and the whole of it on request')
+  assert.equal(first!.details.find((detail) => detail.key === 'app')!.full, 'Notes\\u202e', 'nothing invisible left hidden')
+  assert.equal(first!.details.find((detail) => detail.key === 'build')!.value, second!.details.find((detail) => detail.key === 'build')!.value, 'two that read alike on the card')
+  assert.notEqual(first!.digest, second!.digest, 'are two steps')
+})
+
+test('the call’s card is told to its caller: the question carries how to say it is open', async (t) => {
+  const { kernel, tool } = await load()
+  t.after(() => kernel.dispose())
+  const opened: boolean[] = []
+  const asked = port((question) => { question.waiting?.(true); question.waiting?.(false); return { answer: 'yes', mode: 'ask' } })
+  await withToolCall({ waiting: (open) => opened.push(open) }, () => kernel.invokeTool(tool('upload'), { build: '1', app: 'Notes' }, scope))
+  await withToolCall({ waiting: (open) => opened.push(open) }, () => kernel.invokeTool(tool('release'), { build: '2' }, scope))
+  assert.equal(asked.length, 2)
+  assert.deepEqual(opened, [true, false, true, false], 'a gated call and a plugin asking partway through alike')
 })
 
 test('a call that is gone before the answer comes back runs nothing, and its question is withdrawn with it', async (t) => {

@@ -36,6 +36,11 @@ export const PLUGIN_ACTION_LIMITS = Object.freeze({
   details: 12,
   /** An action name a plugin uses without declaring it: longer is refused, never shown. */
   namedChars: 80,
+  /**
+   * The most a step's arguments may come to, as JSON in UTF-8, for the person to be shown all of them: the card cuts a
+   * long value short and opens the rest on request, and a step larger than this is refused rather than shown in part.
+   */
+  shownBytes: 64 * 1024,
   /** How long an unanswered ask waits when the step names no deadline. */
   defaultWaitMs: 24 * 60 * 60 * 1000,
   /** The latest deadline a step may name. Later ones are held to this. */
@@ -79,9 +84,19 @@ export interface PluginActionDeclaration {
 export const standingYesAllowed = (declared: { readonly fromNowOn?: unknown; readonly undoable: boolean; readonly audience?: ActionAudience }): boolean =>
   declared.fromNowOn === true && (declared.undoable || declared.audience === 'private')
 
-/** Whether a mode may be chosen for an action. Act is a lasting yes; the others are always allowed. */
-export const consentModeAllowed = (action: Pick<PluginAction, 'fromNowOn'>, mode: ConsentMode): boolean =>
-  mode !== 'act' || action.fromNowOn
+/**
+ * Whether a mode may be chosen for an action. Act is a lasting yes, allowed only where `fromNowOn` is. Observe leaves
+ * the step to the plugin's own dry run, which the host cannot check, so it is not offered for a step that cannot be
+ * undone. Off and Ask are always allowed.
+ */
+export const consentModeAllowed = (action: Pick<PluginAction, 'fromNowOn' | 'undoable'>, mode: ConsentMode): boolean =>
+  mode === 'act' ? action.fromNowOn : mode === 'observe' ? action.undoable : true
+
+/** Why a mode is not offered for an action, said where it is refused; null where it is allowed. */
+export const consentModeRefusal = (action: Pick<PluginAction, 'fromNowOn' | 'undoable'>, mode: ConsentMode): string | null =>
+  consentModeAllowed(action, mode) ? null
+    : mode === 'act' ? 'Its plugin allows no lasting yes for it, so it is asked about every time.'
+      : 'It cannot be undone, and a dry run is left to the plugin, so it is not offered.'
 
 const ACTION_ID = /^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$/
 const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g
@@ -144,6 +159,14 @@ export const readPluginActions = (value: unknown): { readonly actions: readonly 
   }
   return { actions: Object.freeze(actions) }
 }
+
+/**
+ * A value exactly as it runs, with nothing in it hidden: each invisible character — a control, a zero-width mark, a
+ * bidirectional override — written out as its escape (`\u202e`), and line breaks and tabs kept as they are.
+ */
+export const visibleText = (text: string): string =>
+  text.replace(CONTROLS, run => [...run].map(char => char === '\n' || char === '\t'
+    ? char : `\\u${char.codePointAt(0)!.toString(16).padStart(4, '0')}`).join(''))
 
 /** Text on one line, with nothing invisible in it; cut to `limit`, saying how much was cut. */
 const oneLine = (text: string, limit: number): string => {
@@ -222,15 +245,18 @@ export const actionLabel = (template: string): string =>
 
 /**
  * One fact shown under the sentence. `key` is the argument's own name, unique within a step, so two names that read
- * alike (`build_id`, `build-id`) are still two facts; `label` is how it reads.
+ * alike (`build_id`, `build-id`) are still two facts; `label` is how it reads. `full` is there when `value` is not the
+ * whole of it — cut short, or made to fit on one line — and is every character of it, nothing invisible left hidden.
  */
-export interface ConsentDetail { readonly key: string; readonly label: string; readonly value: string }
+export interface ConsentDetail { readonly key: string; readonly label: string; readonly value: string; readonly full?: string }
 
-/** A value as a fact: a scalar as itself, anything else as compact JSON, on one line and cut to length. */
-const factValue = (raw: unknown): string => {
+/** A value as a fact: a scalar as itself, anything else as compact JSON, on one line and cut to length, with the whole of it beside. */
+const factValue = (raw: unknown): { readonly value: string; readonly full?: string } => {
   const value = shown(raw)
-  if (value === undefined) return '(no value)'
-  return value.trim() ? oneLine(value, PLUGIN_ACTION_LIMITS.detailValueChars) : JSON.stringify(value)
+  if (value === undefined) return { value: '(no value)' }
+  if (!value.trim()) return { value: JSON.stringify(value) }
+  const line = oneLine(value, PLUGIN_ACTION_LIMITS.detailValueChars)
+  return line === value ? { value: line } : { value: line, full: visibleText(value) }
 }
 
 /**
@@ -242,7 +268,7 @@ const factValue = (raw: unknown): string => {
  */
 export const consentDetails = (values: unknown, order: readonly string[] = []): readonly ConsentDetail[] => {
   if (typeof values !== 'object' || values === null || Array.isArray(values)) {
-    return values === undefined || values === null ? [] : [{ key: '', label: 'Value', value: factValue(values) }]
+    return values === undefined || values === null ? [] : [{ key: '', label: 'Value', ...factValue(values) }]
   }
   const source = values as Record<string, unknown>
   const present = Object.keys(source)
@@ -259,17 +285,37 @@ export const consentDetails = (values: unknown, order: readonly string[] = []): 
     if (labels.has(label)) label = oneLine(JSON.stringify(key), PLUGIN_ACTION_LIMITS.detailLabelChars)
     if (labels.has(label)) label = `${label} (${out.length + 1})`
     labels.add(label)
-    out.push({ key, label, value: factValue(source[key]) })
+    out.push({ key, label, ...factValue(source[key]) })
   }
   const rest = keys.slice(room)
   if (rest.length > 0) {
     out.push({
       key: '',
       label: `+${rest.length} more`,
-      value: factValue(Object.fromEntries(rest.map(key => [key, source[key]]))),
+      ...factValue(Object.fromEntries(rest.map(key => [key, source[key]]))),
     })
   }
   return out
+}
+
+/**
+ * How many bytes a step's arguments come to as JSON, the measure `shownBytes` is held to. Anything JSON cannot say
+ * counts as more than any limit.
+ */
+export const consentShownBytes = (values: unknown): number => {
+  try {
+    const json = JSON.stringify(values ?? null)
+    return json === undefined ? 0 : new TextEncoder().encode(json).length
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
+}
+
+/** The refusal for a step whose arguments are too large to show the person in full, or null when they fit. */
+export const consentTooLarge = (values: unknown): string | null => {
+  const bytes = consentShownBytes(values)
+  return bytes <= PLUGIN_ACTION_LIMITS.shownBytes ? null
+    : `Refused: this step’s values are too large to show the person in full (${Number.isFinite(bytes) ? `${Math.ceil(bytes / 1024)} KB` : 'not readable'}; at most ${PLUGIN_ACTION_LIMITS.shownBytes / 1024} KB), so it was not asked and not done.`
 }
 
 /**

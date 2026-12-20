@@ -762,6 +762,8 @@ export interface HostOptions {
   readonly seatReadDeadlineMs?: number
   /** How long a desk-tool action held for the person waits for an answer. */
   readonly heldWaitMs?: number
+  /** The longest an agent's tool call made outside any turn lives, for tests. See `OUTSIDE_TURN_CALL_MS`. */
+  readonly outsideTurnCallMs?: number
   /**
    * The timers an unattended Seat's question deadline runs on, for tests
    * only: a suite fires the deadline when it says rather than when this
@@ -1097,7 +1099,7 @@ export class Host {
   #consentPolicy!: ConsentPolicy
   #consentGate!: ConsentGate
   /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
-  readonly #turnSignals = new TurnSignals()
+  readonly #turnSignals: TurnSignals
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
   #leadRepeats: LeadRepeats | null = null
   #leadPlannerFiles: LeadPlanner | null = null
@@ -1423,6 +1425,7 @@ export class Host {
   }
 
   constructor(private readonly options: HostOptions) {
+    this.#turnSignals = new TurnSignals(options.outsideTurnCallMs)
     this.#quietRuns = new QuietRuns((key, since) => {
       const { runtime, id } = splitSessionKey(key)
       if (!this.registry.get(runtime, id) && !this.#sessionIndex.isOwn(runtime, id, true) && !this.#indexTeamOf(runtime, id)) return
@@ -10804,7 +10807,8 @@ export class Host {
   /**
    * The life of the turn an agent's tool call belongs to: aborted when that
    * conversation's turn ends or is interrupted, or the conversation goes. A
-   * question the call put to the person goes with it.
+   * call made while no turn runs has its own, capped at `outsideTurnCallMs`.
+   * A question the call put to the person goes with it.
    */
   toolCallSignal(scope: ScopeQuery): AbortSignal | undefined {
     return this.#disposed ? undefined : this.#turnSignals.signalFor(scope)
@@ -15462,6 +15466,8 @@ export class Host {
     }
     if (event.type === 'session/title') this.#sessionIndex.setTitle(runtime, event.sessionId, event.title)
     this.#noteDelegation(runtime, event)
+    // The turn's tool calls share its life from here until it completes.
+    if (event.type === 'turn/started') this.#turnSignals.begin(String(runtime), String(event.sessionId))
     if (event.type === 'turn/started') {
       const owner = this.registry.get(runtime, event.sessionId)
       if (owner) {

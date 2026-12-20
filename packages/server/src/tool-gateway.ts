@@ -32,20 +32,23 @@ export interface ToolGatewayBackend {
   steerGit?(caller: string | undefined, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>
   listTools(caller?: string): readonly ToolContribution[]
   /**
-   * Whether a call to this tool may wait for the person's say — a declared
-   * step, or a plugin that asks partway through — so the bridge waits for it
-   * as long as for the person's other questions. Without it, a tool that
-   * declares a step or asks before every call.
-   */
-  waitsOnPerson?(tool: ToolContribution): boolean
-  /**
    * `caller` is the correlation token from the invoking bridge's
    * environment, when it has one — the backend resolves it to the session
    * that spawned the bridge, which is how an MCP tool call gets a scope.
    * `signal` is the bridge's call: aborted when the bridge cancels it or its
-   * socket closes, so a question it is waiting on is withdrawn.
+   * socket closes, so a question it is waiting on is withdrawn. `waiting`
+   * tells the bridge when a card of the person's for this call opens and
+   * closes, so its clock stands still only while one is open.
    */
-  invokeByName(namespace: string, name: string, args: unknown, caller?: string, owner?: string, signal?: AbortSignal): Promise<ToolResult>
+  invokeByName(
+    namespace: string,
+    name: string,
+    args: unknown,
+    caller?: string,
+    owner?: string,
+    signal?: AbortSignal,
+    waiting?: (open: boolean) => void,
+  ): Promise<ToolResult>
   /**
    * The standing instruction for the agent behind a bridge, or nothing. MCP
    * lets a server say a sentence about itself at `initialize`, and the
@@ -337,8 +340,6 @@ export class ToolGateway {
             owner: tool.owner,
             description: tool.description,
             inputSchema: tool.inputSchema,
-            // A call that may wait for the person's say: the bridge waits as long as the person's other questions.
-            ...((this.backend.waitsOnPerson?.(tool) ?? (tool.requiresApproval === true || tool.action !== undefined)) ? { waitsOnPerson: true } : {}),
           }))
           reply({ result: { tools } })
           return
@@ -361,6 +362,18 @@ export class ToolGateway {
           this.#calls.set(socket, calls)
           if (request.id !== undefined) calls.set(request.id, controller)
           socket.once('close', abort)
+          // The person's cards for this call, open now: the bridge hears when the first opens and the last closes
+          // (`tools/waiting`, no id — it is not a reply), and holds its clock only in between.
+          let open = 0, live = true
+          const tell = (state: boolean): void => {
+            if (live && request.id !== undefined && !socket.destroyed) {
+              socket.write(`${JSON.stringify({ method: 'tools/waiting', params: { id: request.id, open: state } })}\n`)
+            }
+          }
+          const waiting = (state: boolean): void => {
+            open = Math.max(0, open + (state ? 1 : -1))
+            if (state ? open === 1 : open === 0) tell(state)
+          }
           try {
             const result = await this.backend.invokeByName(
               String(params['namespace'] ?? ''),
@@ -369,9 +382,12 @@ export class ToolGateway {
               caller,
               typeof params['owner'] === 'string' ? params['owner'] : undefined,
               controller.signal,
+              waiting,
             )
+            live = false
             reply({ result })
           } finally {
+            live = false
             socket.removeListener('close', abort)
             if (calls.get(request.id) === controller) calls.delete(request.id)
           }

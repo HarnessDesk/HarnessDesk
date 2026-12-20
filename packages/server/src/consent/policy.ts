@@ -69,14 +69,36 @@ const stable = (value: unknown): string =>
       ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(',')}}`
       : JSON.stringify(value) ?? 'null'
 
-/** What a lasting yes for one action is tied to: the plugin's source, and the action exactly as it declares it. */
-export const consentBinding = (plugin: PluginInstance, action: PluginAction): ConsentBinding => ({
-  source: stable(plugin.identity.source),
-  digest: createHash('sha256').update(stable({
-    id: action.id, sentence: action.sentence, undoable: action.undoable, audience: action.audience,
-    defaultMode: action.defaultMode, fromNowOn: action.fromNowOn,
-  })).digest('base64url'),
-})
+/**
+ * What a lasting yes for one action is tied to: where the plugin came from, and the code that takes the step — the
+ * version its manifest names, and for a package from npm the version installed and its integrity — with the tools
+ * that claim the action and the action exactly as it declares it. A change to any of them reads the Act as Ask.
+ * A plugin from a local folder has no integrity to check: its code can be edited in place, and its choices hold until
+ * its manifest's version changes (`docs/extending.md`).
+ */
+export const consentBinding = (plugin: PluginInstance, action: PluginAction): ConsentBinding => {
+  const source = plugin.identity.source
+  const tools = plugin.contributions.flatMap((entry) => entry.kind === 'tool' && entry.action === action.id ? [entry.name] : []).sort()
+  return {
+    source: stable(source),
+    digest: createHash('sha256').update(stable({
+      id: action.id, sentence: action.sentence, undoable: action.undoable, audience: action.audience,
+      defaultMode: action.defaultMode, fromNowOn: action.fromNowOn,
+      tools,
+      version: plugin.identity.version ?? null,
+      ...(source.kind === 'npm' ? { installed: source.version ?? null, integrity: source.integrity ?? null } : {}),
+    })).digest('base64url'),
+  }
+}
+
+/** Why a mode cannot be set for an action, as the table's refusal says it; null where it can. */
+const notOffered = (action: PluginAction, mode: ConsentMode, verb: 'set' | 'proposed'): string | null =>
+  consentModeAllowed(action, mode) ? null
+    : mode === 'act'
+      ? verb === 'set'
+        ? `“${actionLabel(action.sentence)}” is asked about every time: its plugin does not allow a lasting yes for it.`
+        : `“${actionLabel(action.sentence)}” is asked about every time; Act cannot be proposed for it.`
+      : `“${actionLabel(action.sentence)}” cannot be undone, so Observe is not offered for it: a dry run is left to the plugin, and nothing would put it right if it went ahead.`
 
 export class ConsentPolicy {
   readonly #store: ConsentPolicyStore
@@ -118,9 +140,8 @@ export class ConsentPolicy {
     const found = this.#find(input.plugin, input.action)
     if (!found) throw new Error('No installed plugin declares that action.')
     const { plugin, action } = found
-    if (input.mode !== null && !consentModeAllowed(action, input.mode)) {
-      throw new Error(`“${actionLabel(action.sentence)}” is asked about every time: its plugin does not allow a lasting yes for it.`)
-    }
+    const refused = input.mode === null ? null : notOffered(action, input.mode, 'set')
+    if (refused !== null) throw new Error(refused)
     await this.#store.set(project, input.plugin, input.action, input.mode, consentBinding(plugin, action))
     return this.view(project)
   }
@@ -143,9 +164,8 @@ export class ConsentPolicy {
     const project = await requireProject(input.project)
     const action = this.#find(input.plugin, input.action)?.action
     if (!action) return { outcome: 'refused', reason: 'unknown', note: 'No installed plugin declares that action.' }
-    if (!consentModeAllowed(action, input.mode)) {
-      return { outcome: 'refused', reason: 'not-allowed', note: `“${actionLabel(action.sentence)}” is asked about every time; Act cannot be proposed for it.` }
-    }
+    const refused = notOffered(action, input.mode, 'proposed')
+    if (refused !== null) return { outcome: 'refused', reason: 'not-allowed', note: refused }
     const view = await this.view(project)
     const row = view.rows.find((candidate) => candidate.plugin === input.plugin && candidate.action.id === input.action)
     if (row?.mode === input.mode) return { outcome: 'same', note: `“${actionLabel(action.sentence)}” is already ${modeWord(input.mode)} in this project.` }

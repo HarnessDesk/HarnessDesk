@@ -28,7 +28,8 @@ import { previewSession } from './sidebar-fixture'
  *
  * `?plugin-step` draws two: an upload to testing, which may be allowed from now on, and a release to everyone, which
  * cannot be undone and is asked every time. Each card leads with the plugin's sentence, then its facts, whether it can
- * be undone and when an unanswered card becomes a no.
+ * be undone and when an unanswered card becomes a no. The upload's notes are long enough to be cut short, so its card
+ * offers the whole value.
  */
 const RUNTIME = runtimeId('codex')
 const CWD = '/workspace/storefront'
@@ -49,7 +50,10 @@ const asked = (template: string, values: Record<string, string>) => {
   const parts = fillActionSentenceParts(template, values)
   return { summary: actionSentenceText(parts), facts: consentDetails(values, actionPlaceholders(template)), parts }
 }
-const UPLOAD = asked('Upload build {build} of {app} to testing', { build: '42', app: 'Storefront', group: 'Internal testers' })
+// Notes long enough that the card cuts them short and offers the whole of them.
+const NOTES = 'Fixes the checkout total when a coupon and a gift card are used together; moves the order history behind the account menu; ' +
+  'adds a retry to the receipt email; updates the onboarding copy for new stores; and turns on the faster image loading for the product grid.'
+const UPLOAD = asked('Upload build {build} of {app} to testing', { build: '42', app: 'Storefront', group: 'Internal testers', notes: NOTES })
 const RELEASE = asked('Release build {build} of {app} to everyone', { build: '42', app: 'Storefront' })
 const APPROVALS: { key: SessionKey; approval: Approval }[] = [{
   key: KEYS.upload,

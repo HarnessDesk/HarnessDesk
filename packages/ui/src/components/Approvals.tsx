@@ -1,5 +1,5 @@
 import { useApprovalKeys } from './use-approval-keys'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type ActionSentencePart, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
@@ -25,6 +25,7 @@ import {
   CodeText,
   ComposerChip,
   ComposerChips,
+  DisclosureChevron,
   ImageAttachmentDropHint,
   ImageAttachmentPreview,
   ImageAttachmentTiles,
@@ -191,6 +192,22 @@ const StepSentence = ({ parts }: { parts: readonly ActionSentencePart[] }) => <>
       : <CodeText key={index} data-step-value={sanitizeText(part.name)} title={sanitizeText(part.name)}>{sanitizeText(part.value)}</CodeText>)}
 </>
 
+/**
+ * A step's value that its card shows cut short or folded onto one line: the short form, and a control that opens every
+ * character of it — what runs is what the person can read before they allow it.
+ */
+const StepFact = ({ label, value, full }: { label: string; value: string; full: string }) => {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return <div>
+    <ApprovalMeta label={label} wrap>{value}</ApprovalMeta>
+    <Button variant="ghost" size="xs" aria-expanded={open} aria-controls={id} onClick={() => setOpen(shown => !shown)}>
+      <DisclosureChevron open={open} size="xs" />{open ? 'Hide the full value' : 'Show the full value'}
+    </Button>
+    {open && <ApprovalCode id={id} aria-label={`${label}, in full`}>{sanitizeText(full)}</ApprovalCode>}
+  </div>
+}
+
 const PermissionBody = ({ approval, hideSummary = false, sentences, home, project }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
@@ -226,6 +243,7 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
         return <div key={key}><ApprovalReason>{label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
       }
+      if (approval.asks === 'action' && fact.full !== undefined) return <StepFact key={key} label={label} value={value} full={fact.full} />
       return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
     {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}

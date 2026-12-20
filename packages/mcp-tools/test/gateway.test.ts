@@ -433,3 +433,79 @@ test('an agent’s cancelled call reaches the gateway as tools/cancel for the ca
     if (existsSync(sockPath)) unlinkSync(sockPath)
   }
 })
+
+test('a tool that hangs times out at the normal limit, whoever owns it; a card of the person’s holds the clock only while it is open', async () => {
+  const sockPath = join(tmpdir(), `hdt-${randomUUID().slice(0, 8)}.sock`)
+  if (existsSync(sockPath)) unlinkSync(sockPath)
+  const seen: { id: number; method: string; params: Record<string, unknown> }[] = []
+  const calls = new Map<string, { sock: Socket; id: number }>()
+  const server = createServer((sock) => {
+    let buf = ''
+    sock.on('data', (chunk) => {
+      buf += chunk.toString()
+      for (let newline = buf.indexOf('\n'); newline !== -1; newline = buf.indexOf('\n')) {
+        const msg = JSON.parse(buf.slice(0, newline))
+        buf = buf.slice(newline + 1)
+        seen.push(msg)
+        const reply = (result: unknown) => sock.write(`${JSON.stringify({ id: msg.id, result })}\n`)
+        if (msg.method === 'server/info') reply({ instructions: '' })
+        // Two tools of one plugin, the kind that asks partway through: neither is given a longer wait.
+        else if (msg.method === 'tools/list') reply({ tools: [
+          { namespace: 'shipper', name: 'status', owner: 'shipper#1', description: 'Status.', inputSchema: { type: 'object' } },
+          { namespace: 'shipper', name: 'release', owner: 'shipper#1', description: 'Release.', inputSchema: { type: 'object' } },
+        ] })
+        else if (msg.method === 'mcp/list') reply({ tools: [] })
+        // Neither answers by itself: the test says when.
+        else if (msg.method === 'tools/invoke') calls.set(String(msg.params.name), { sock, id: msg.id })
+        else if (msg.method === 'tools/cancel') reply({})
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(sockPath, resolve))
+  const proc = spawn(process.execPath, [MAIN], { env: { ...process.env, HD_TOOLS_SOCKET: sockPath, HD_TOOLS_CALL_TIMEOUT_MS: '400' }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const rl = createInterface({ input: proc.stdout })
+  const answers = new Map<number, { result?: { content: { text: string }[]; isError?: boolean }; error?: { message: string } }>()
+  const answeredAt = new Map<number, number>()
+  rl.on('line', (line) => {
+    if (!line.trim()) return
+    const parsed = JSON.parse(line)
+    if (typeof parsed.id === 'number') { answers.set(parsed.id, parsed); answeredAt.set(parsed.id, Date.now()) }
+  })
+  const send = (message: object) => proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+  const until = async (ready: () => boolean, ms = 3_000) => {
+    for (let waited = 0; waited < ms && !ready(); waited += 10) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(ready())
+  }
+  const said = (id: number) => { const answer = answers.get(id)!; return answer.error?.message ?? answer.result?.content.map((part) => part.text).join('') ?? '' }
+  try {
+    send({ id: 1, method: 'initialize', params: {} })
+    await until(() => answers.has(1))
+    send({ id: 2, method: 'tools/list' })
+    await until(() => answers.has(2))
+
+    // A hung tool with no card: out at the normal limit, and the gateway told.
+    const hung = Date.now()
+    send({ id: 3, method: 'tools/call', params: { name: 'status', arguments: {} } })
+    await until(() => answers.has(3))
+    assert.match(said(3), /timed out/)
+    assert.ok(answeredAt.get(3)! - hung < 2_000, 'at the normal limit, not the person’s')
+    await until(() => seen.some((one) => one.method === 'tools/cancel' && one.params['id'] === calls.get('status')!.id))
+
+    // A step whose card is open outlives the normal limit; once it closes, the clock runs again.
+    send({ id: 4, method: 'tools/call', params: { name: 'release', arguments: {} } })
+    await until(() => calls.has('release'))
+    const step = calls.get('release')!
+    step.sock.write(`${JSON.stringify({ method: 'tools/waiting', params: { id: step.id, open: true } })}\n`)
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    assert.equal(answers.has(4), false, 'still waiting on the person')
+    step.sock.write(`${JSON.stringify({ method: 'tools/waiting', params: { id: step.id, open: false } })}\n`)
+    const closed = Date.now()
+    await until(() => answers.has(4))
+    assert.match(said(4), /timed out/)
+    assert.ok(answeredAt.get(4)! - closed < 2_000, 'the rest of its normal time, once the card closed')
+  } finally {
+    proc.kill()
+    server.close()
+    if (existsSync(sockPath)) unlinkSync(sockPath)
+  }
+})

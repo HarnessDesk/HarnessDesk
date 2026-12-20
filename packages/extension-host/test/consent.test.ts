@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after as afterAll, afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { setConsentPort, withToolCallSignal, type ConsentAnswer, type ConsentQuestion, type ConsentSpend } from '@harnessdesk/cordis-host'
+import { CONSENT_NOT_RECORDED, setConsentPort, withToolCallSignal, type ConsentAnswer, type ConsentQuestion, type ConsentSpend } from '@harnessdesk/cordis-host'
 import { runtimeId, sessionId, type ToolResult } from '@harnessdesk/protocol'
 
 import { Hosts } from './hosts.js'
@@ -87,6 +87,35 @@ test('ctx.consent in a plugin’s own process is answered by the host, whose tok
     assert.deepEqual(spent.map((one) => [one.action, one.scope.sessionId]), [['release', scope.sessionId]], 'the spend is noted where it was made')
     assert.equal(asked[0]!.action?.undoable, false)
     assert.equal(asked[0]!.scope.sessionId, scope.sessionId, 'asked in the conversation of the call it rode')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a token from one call of the plugin’s is refused in another, even in the same conversation', async () => {
+  const { host, tool, cleanup } = await start('another call')
+  try {
+    const spent: ConsentSpend[] = []
+    port(() => ({ answer: 'yes', mode: 'ask' }), spent)
+    const kept = json(await host.invokeTool(tool('release'), { build: '7', keep: true }, scope))
+    assert.equal(kept['answer'], 'yes')
+    assert.deepEqual(json(await host.invokeTool(tool('spend'), { token: kept['token'], build: '7' }, scope)), { spent: false })
+    assert.equal(spent.length, 0)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a spend the host cannot record is refused in the plugin’s own process, which hears why, and the token stays unspent', async () => {
+  const { host, tool, cleanup } = await start('unrecorded spend')
+  try {
+    let failing = true
+    setConsentPort({
+      decide: async () => ({ answer: 'yes', mode: 'ask' }),
+      spent: async () => { if (failing) { failing = false; throw new Error('disk full') } },
+    })
+    const said = json(await host.invokeTool(tool('release'), { build: '7' }, scope))
+    assert.deepEqual(said['spent'], [CONSENT_NOT_RECORDED, true])
   } finally {
     await cleanup()
   }
