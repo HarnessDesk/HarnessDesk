@@ -320,7 +320,8 @@ export class PluginHostProcess {
    */
   readonly #capabilities: PluginCapabilityHost | null
   /** Invocations in flight into this process, by the lease each was handed. */
-  readonly #capabilityLeases = new Map<string, { readonly lease: CapabilityLease; readonly hold: () => () => void }>()
+  /** `lease` undefined: the call's work is background work, only its deadline is held (a page's call). */
+  readonly #capabilityLeases = new Map<string, { readonly lease: CapabilityLease | undefined; readonly hold: () => () => void }>()
 
   /** True while the running process is held to the permission model. */
   get #confined(): boolean {
@@ -1829,15 +1830,16 @@ export class PluginHostProcess {
       }
     }
     if (method === 'app/call') {
-      // A page's call is the plugin's own background work: its capability
-      // calls run in the open workspace and act for no conversation. Its
-      // lease carries no more than that; it lets the call's deadline wait
-      // while the host does work the plugin asked for, as a tool call's does.
+      // A page's call is the plugin's own background work, whenever its page
+      // makes it: its capability calls are served exactly as background work
+      // is (the open workspace, no conversation, no device). Its lease only
+      // lets the call's deadline wait while the host does work the plugin
+      // asked for, as a tool call's does.
       const { capabilityLease: _forged, ...plain } = params as { capabilityLease?: unknown }
       params = plain as PluginHostMethods[M]['params']
       if (this.#capabilities) {
         capabilityLease = randomUUID()
-        this.#capabilityLeases.set(capabilityLease, { lease: { enterCheckout: false }, hold: () => lifetime.hold() })
+        this.#capabilityLeases.set(capabilityLease, { lease: undefined, hold: () => lifetime.hold() })
         params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
       }
     }
