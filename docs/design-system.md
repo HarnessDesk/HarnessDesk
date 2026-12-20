@@ -1296,7 +1296,8 @@ and never the notice.
 `packages/ui/src/design/patterns/AppScreen.tsx`
 
 The page itself, in Electron's guest tag (JSX has no type for it, so it is
-made by name, as `ToolPaneGuest` makes the browser pane's).
+made by name, as `ToolPaneGuest` makes the browser pane's). `ref` reaches
+the tag, for the screen to learn which guest it is.
 
 ### `AppCover`
 

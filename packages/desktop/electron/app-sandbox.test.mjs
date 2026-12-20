@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import {
   APP_CSP,
   APP_KIT_PATH,
+  APP_PROXY,
   appFileFor,
   appOrigin,
   appPartition,
@@ -18,6 +19,7 @@ import {
   appWebPreferences,
   guardAppGuest,
   hardenAppSession,
+  hiddenFromPage,
   readTokens,
   serveAppRequest,
   tokensCss,
@@ -81,6 +83,37 @@ test("a request reaches only a file inside the page's own folder", async (t) => 
   await symlink(join(root, 'other'), join(page, 'elsewhere'))
   assert.equal(await appFileFor(page, '/link.txt', 'index.html'), null, 'a link out is not followed')
   assert.equal(await appFileFor(page, '/elsewhere/private.txt', 'index.html'), null)
+})
+
+test("a page whose entry is at its plugin's root is still not served its manifest, hidden files, packages or what the desk writes there", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-app-root-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const plugin = join(root, 'studio')
+  await mkdir(join(plugin, 'node_modules', 'left-pad'), { recursive: true })
+  await mkdir(join(plugin, '.git'), { recursive: true })
+  await mkdir(join(plugin, 'parts'), { recursive: true })
+  await writeFile(join(plugin, 'index.html'), '<!doctype html><title>Studio</title>')
+  await writeFile(join(plugin, 'parts', 'main.js'), 'console.log(1)')
+  await writeFile(join(plugin, 'harnessdesk.plugin.json'), '{"secret":true}')
+  await writeFile(join(plugin, '.harnessdesk-source.json'), '{"from":"npm"}')
+  await writeFile(join(plugin, '.env'), 'TOKEN=placeholder')
+  await writeFile(join(plugin, '.git', 'config'), '[core]')
+  await writeFile(join(plugin, 'node_modules', 'left-pad', 'index.js'), 'module.exports = 1')
+  await symlink(join(plugin, 'harnessdesk.plugin.json'), join(plugin, 'parts', 'manifest.json'))
+  await symlink(join(plugin, 'node_modules'), join(plugin, 'parts', 'packages'))
+  await symlink(join(plugin, '.harnessdesk-source.json'), join(plugin, 'source.json'))
+  const serve = (path) => appFileFor(plugin, path, 'index.html', plugin)
+  assert.match(await serve('/') ?? '', /index\.html$/)
+  assert.match(await serve('/parts/main.js') ?? '', /main\.js$/)
+  for (const path of [
+    '/harnessdesk.plugin.json', '/HARNESSDESK.PLUGIN.JSON', '/.harnessdesk-source.json', '/.env', '/.git/config',
+    '/node_modules/left-pad/index.js', '/Node_Modules/left-pad/index.js', '/parts/manifest.json', '/parts/packages/left-pad/index.js', '/source.json',
+  ]) assert.equal(await serve(path), null, path)
+  // A page in its own folder reaches nothing above it, the plugin's own files included.
+  assert.equal(await appFileFor(join(plugin, 'parts'), '/../harnessdesk.plugin.json', 'main.js', plugin), null)
+  assert.equal(hiddenFromPage('parts/harnessdesk.plugin.json'), false, 'only the manifest itself is kept back, not a file of the same name in a folder')
+  assert.equal(hiddenFromPage('a/.b/c'), true)
+  assert.equal(hiddenFromPage('a/node_modules'), true)
 })
 
 test('the scheme answers its own plugin, under the content policy, and refuses the rest', async (t) => {
@@ -151,9 +184,13 @@ const fakeSession = () => {
   return ses
 }
 
-test("a plugin's session reaches its own origin and nothing else", () => {
+test("a plugin's session reaches its own origin and nothing else", async () => {
   const ses = fakeSession()
-  hardenAppSession(ses, 'studio', () => new Response('ok'))
+  await hardenAppSession(ses, 'studio', () => new Response('ok'))
+  // Every request goes to a proxy that answers nothing, loopback included:
+  // without `<-loopback>`, Chromium would let local addresses past it.
+  assert.deepEqual(ses.proxy, APP_PROXY)
+  assert.equal(APP_PROXY.proxyBypassRules, '<-loopback>')
   assert.equal(typeof ses.handlers['harnessdesk-app'], 'function')
   const cancelled = (url) => {
     let decision
@@ -180,6 +217,12 @@ test("a plugin's session reaches its own origin and nothing else", () => {
   const download = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
   ses.emit('will-download', download)
   assert.equal(download.defaultPrevented, true)
+})
+
+test("a session whose proxy could not be set is not ready, and says so", async () => {
+  const ses = fakeSession()
+  ses.setProxy = async () => { throw new Error('no proxy') }
+  await assert.rejects(hardenAppSession(ses, 'studio', () => new Response('ok')), /no proxy/)
 })
 
 test("the web view runs with the desk's settings, not the element's", () => {

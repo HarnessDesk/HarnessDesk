@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { NO_PERMISSIONS, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
 
 import {
-  APP_TOKENS, appPageState, appRowState, appSourceLabel, crashSentence, deskTokens, installedApps, QUIET, readHiddenApps,
-  runningTitle, sidebarApps,
+  APP_TOKENS, appPageState, appRowState, appSourceLabel, appSourceTitle, crashSentence, deskTokens, installedApps, pageClosedSentence, QUIET,
+  readHiddenApps, runningTitle, sidebarApps,
 } from './app-pages'
 import { readDestination } from './destinations'
 
@@ -91,12 +91,22 @@ describe('the page’s place', () => {
     expect(crashSentence({ kind: 'crashed', at, code: null, signal: 'SIGKILL' }, 'en-US')).toBe('Its process quit at 2:31 PM (SIGKILL).')
   })
 
-  it('names where a plugin came from, not what it claims', () => {
-    expect(appSourceLabel(app('a', 'A'))).toBe('Local')
-    const npm = (specifier: string) => appSourceLabel(app('a', 'A', { identity: { id: 'a', name: 'A', source: { kind: 'npm', specifier } } as PluginInstance['identity'] }))
-    expect(npm('@acme.dev/video-studio@1.2.0')).toBe('acme.dev')
-    expect(npm('@acme.dev/video-studio')).toBe('acme.dev')
-    expect(npm('video-studio@1.2.0')).toBe('video-studio')
+  it('names where a plugin was installed from, never a publisher it claims', () => {
+    expect(appSourceLabel(app('a', 'A'))).toBe('From a folder')
+    expect(appSourceTitle(app('a', 'A'))).toBe('Installed from /plugins/a')
+    const npm = app('a', 'A', { identity: { id: 'a', name: 'A', source: { kind: 'npm', specifier: '@acme.dev/video-studio@1.2.0' } } as PluginInstance['identity'] })
+    expect(appSourceLabel(npm)).toBe('From npm')
+    expect(appSourceTitle(npm)).toBe('Installed from the npm package @acme.dev/video-studio@1.2.0')
+    const builtin = app('a', 'A', { identity: { id: 'a', name: 'A', source: { kind: 'builtin' } } as PluginInstance['identity'] })
+    expect(appSourceLabel(builtin)).toBe('Built in')
+  })
+
+  it('says why the desk closed a page', () => {
+    expect(pageClosedSentence('too-large')).toMatch(/over 1 MB.*still running/)
+    expect(pageClosedSentence('flood')).toMatch(/more messages in a second/)
+    expect(pageClosedSentence('not-text')).toMatch(/other than text/)
+    expect(pageClosedSentence('stale')).toMatch(/installed again/)
+    expect(pageClosedSentence(undefined)).toBe('HarnessDesk closed it.')
   })
 
   it('is a destination that survives a restart only under a plugin id', () => {

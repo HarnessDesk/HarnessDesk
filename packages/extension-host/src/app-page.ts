@@ -52,11 +52,14 @@ export const readAppInfo = async (directory: string, app: PluginAppManifest | un
   app ? { entry: app.entry, icon: app.icon ? await iconOf(directory, app.icon) : null } : null
 
 /**
- * The folder a page's origin serves, and its page's name in it. The folder
- * is the entry's own, resolved through links and held inside the plugin; a
- * page that is missing, or a folder that leads elsewhere, is said plainly.
+ * The folder a page's origin serves, its page's name in it, and the plugin's
+ * own folder, which the desk holds every file it serves to (it never serves
+ * the manifest, a hidden file or an installed package from there). The
+ * folder is the entry's own, resolved through links and held inside the
+ * plugin; a page that is missing, or a folder that leads elsewhere, is said
+ * plainly.
  */
-export const servedAppRoot = async (directory: string, entry: string): Promise<{ readonly root: string; readonly entry: string }> => {
+export const servedAppRoot = async (directory: string, entry: string): Promise<{ readonly root: string; readonly entry: string; readonly directory: string }> => {
   let root: string
   try {
     root = await inside(directory, dirname(entry))
@@ -72,5 +75,5 @@ export const servedAppRoot = async (directory: string, entry: string): Promise<{
     throw error
   }
   if (!within(root, page) || !(await stat(page)).isFile()) throw new Error('Its app file is missing.')
-  return { root, entry: basename(entry) }
+  return { root, entry: basename(entry), directory: await realpath(directory) }
 }

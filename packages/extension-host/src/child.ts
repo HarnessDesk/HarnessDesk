@@ -256,6 +256,8 @@ const withBrowser = <T>(identity: { readonly invocation: string; readonly profil
  */
 const capabilityLease = new AsyncLocalStorage<string | undefined>()
 const withCapabilityLease = <T>(lease: string | undefined, body: () => T): T => capabilityLease.run(lease, body)
+/** Page calls under way, by the host's name for each: `app/cancel` aborts one. */
+const appCalls = new Map<string, AbortController>()
 
 const DENIED = /^Permission denied: ([^\n]+?) — ([\s\S]*)$/
 
@@ -553,7 +555,24 @@ const handlers: Handlers = {
       withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope)))))),
   // A page's call. The parent sends only calls from this plugin's own page;
   // the process answers only with the plugin it is bound to.
-  'app/call': (params) => withCapabilityLease(params.capabilityLease, () => answerAppCall(onlyBound().id, params.method, params.params)),
+  'app/call': async (params) => {
+    // The host names each page call, so it can abort the handler once the
+    // page has stopped waiting; the handler reads that as `call.signal`.
+    const controller = new AbortController()
+    const call = typeof params.call === 'string' ? params.call : undefined
+    if (call) appCalls.set(call, controller)
+    try {
+      return await withCapabilityLease(params.capabilityLease, () => answerAppCall(onlyBound().id, params.method, params.params, controller.signal))
+    } finally {
+      if (call && appCalls.get(call) === controller) appCalls.delete(call)
+    }
+  },
+  'app/cancel': (params) => {
+    const controller = appCalls.get(params.call)
+    appCalls.delete(params.call)
+    controller?.abort(new Error('The page stopped waiting for this call.'))
+    return null
+  },
   'workspace/set': (params) => {
     kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
     return null

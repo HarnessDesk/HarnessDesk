@@ -15,10 +15,14 @@ import type { HostRuntime } from './runtime.js'
  *
  * - **onMessage(method, handler)** — the page calls `method` with JSON
  *   parameters; the handler's return value, also JSON, is its answer. A
- *   method nobody handles is refused to the page.
+ *   method nobody handles is refused to the page. A call has the plugin
+ *   host's deadline: past it the page is told so, and the handler's
+ *   `signal` aborts, while the process runs on. Longer work is a job the
+ *   page follows through `post`.
  * - **post(name, data)** — an event to every page of this plugin that is
  *   open, such as progress the page draws. Nothing is queued for a page that
- *   is closed: its state lives here, in the process, and it asks again.
+ *   is closed: its state lives here, in the process, and it asks again. An
+ *   event too large to send is refused here, to the plugin, not dropped.
  *
  * The bridge adds no authority. Whatever a handler does, it does with this
  * plugin's own grants, checked at the point of use as every other call is.
@@ -27,8 +31,14 @@ import type { HostRuntime } from './runtime.js'
 /** What crosses the bridge: what JSON can say, and nothing else. */
 export type AppJson = null | boolean | number | string | readonly AppJson[] | { readonly [key: string]: AppJson }
 
+/** What a handler is told about the call it answers. */
+export interface AppCall {
+  /** Aborts when the page stops waiting because the call ran past its deadline. The process runs on. */
+  readonly signal: AbortSignal
+}
+
 /** A page's call, answered by its plugin. */
-export type AppHandler = (params: AppJson) => unknown
+export type AppHandler = (params: AppJson, call: AppCall) => unknown
 
 /** The largest message either side may send, as JSON text. */
 export const APP_MESSAGE_LIMIT = 1024 * 1024
@@ -57,6 +67,16 @@ export const asAppJson = (value: unknown): AppJson => {
 }
 
 /**
+ * Refuses an event its page could not be sent: the page receives the event
+ * whole, its name and the envelope included, within the one limit.
+ */
+export const assertAppEventFits = (name: string, data: AppJson): void => {
+  if (JSON.stringify({ t: 'event', name, data }).length > APP_MESSAGE_LIMIT) {
+    throw new Error('An event for a screen is limited to 1 MB of JSON, its name included.')
+  }
+}
+
+/**
  * Where events go, supplied by whoever hosts the process: the supervisor in
  * the desk, the remote stub in a plugin's own process. Module state, for
  * the reason `editor.ts` gives.
@@ -81,11 +101,11 @@ const handlers = new Map<string, Map<string, AppHandler>>()
  * `pluginId` is never the page's to say: the desk names it from the web view
  * the call came from, and the plugin host from the process it reaches.
  */
-export const answerAppCall = async (pluginId: string, method: string, params: unknown): Promise<AppJson> => {
+export const answerAppCall = async (pluginId: string, method: string, params: unknown, signal: AbortSignal = new AbortController().signal): Promise<AppJson> => {
   if (!isAppName(method)) throw new Error('A screen called a method with no usable name.')
   const handler = handlers.get(pluginId)?.get(method)
   if (!handler) throw new Error(`This plugin does not answer ${JSON.stringify(method)}.`)
-  return asAppJson(await handler(asAppJson(params)))
+  return asAppJson(await handler(asAppJson(params), { signal }))
 }
 
 export class AppService extends Service {
@@ -125,6 +145,8 @@ export class AppService extends Service {
     if (!isAppName(name)) throw new Error('An event name is a letter, then up to 63 letters, digits, or . _ : -')
     const engine = state.engine
     if (!engine) throw new Error('This process has no screen to post to: `ctx.app` needs a running HarnessDesk host.')
-    return engine.post(this.who(), name, asAppJson(data))
+    const json = asAppJson(data)
+    assertAppEventFits(name, json)
+    return engine.post(this.who(), name, json)
   }
 }

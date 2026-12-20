@@ -618,13 +618,16 @@ progress and the time left. Right-click (or **⋯**) offers
 Open, Plugin settings…, Hide from sidebar and Uninstall…. A hidden app stays
 installed, in Customize › Plugins and in ⌘K (**Open Video Studio**), and its
 page's **⋯** offers Show in sidebar; uninstalling it forgets the choice. An app's
-page keeps the desk's top bar (the app's icon and name, a chip naming where it
-came from, Reload, and **⋯** with Restart, Show its log, Plugin settings… and
-Uninstall…) and fills the main area below it. The desk draws every state in
-the page's place: **Starting…** after half a second, **Not answering** with
-Restart after fifteen, refused with the reason (**Review and allow** when it
-changed since it was installed), stopped with the time it quit, its exit code,
-Restart and Show its log, and an offline notice above the page. The desk shows
+page keeps the desk's top bar (the app's icon and name, a chip saying where it
+was installed from — **Built in**, **From npm** or **From a folder**, with the
+package or folder on hover — Reload, and **⋯** with Restart, Show its log,
+Plugin settings… and Uninstall…) and fills the main area below it. The desk
+draws every state in the page's place: **Starting…** after half a second,
+**Not answering** with Restart after fifteen, refused with the reason
+(**Review and allow** when it changed since it was installed), stopped with
+the time it quit, its exit code, Restart and Show its log, **page was closed**
+with why and Reload when the desk closed the page, and an offline notice
+above the page. The desk shows
 any question it asks for the app in its own chrome above the page, with the
 page dimmed. In a plain browser an app's page says it opens in the HarnessDesk
 app, and the phone shows no app pages. [Extending](extending.md#a-screen-of-its-own) is the

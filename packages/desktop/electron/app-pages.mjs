@@ -1,5 +1,6 @@
 import { createAppBridge } from './app-bridge.mjs'
 import {
+  APP_PLUGIN_ID,
   appPartition,
   appPluginOfPartition,
   appPluginOfUrl,
@@ -18,60 +19,107 @@ import {
  * belongs to (from its session, never from anything the page says), what it
  * runs with, and the one line it gets to that plugin's process.
  *
+ * A page's session is prepared before its web view is drawn: the desk's
+ * window asks (`harnessdesk:app-prepare`), and a web view attaches only to a
+ * session whose walls all stood. What the desk hears about a page (ready,
+ * gone, closed and why) goes to the window that draws it, and no other.
+ *
  * `extensions()` is the plugin host (`appPage`, `connectApp`); it is null
  * while the host is starting or stopped, and a page then gets nothing.
  */
-export const createAppPages = ({ session, ipcMain, MessageChannelMain, BrowserWindow, kitDirectory, preload, extensions, logger }) => {
+export const createAppPages = ({ session, ipcMain, MessageChannelMain, kitDirectory, preload, extensions, logger }) => {
   const pluginOfSession = new WeakMap()
+  /** Each plugin's session, once asked for: `{ ses, ready, sealed }`, `sealed` once every wall stood. */
   const prepared = new Map()
+  /** App guests by id: the plugin each belongs to, and the guest. */
   const guests = new Map()
 
-  const notify = (message) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) window.webContents.send('harnessdesk:app-page', message)
-    }
+  /** Tells the window that draws a page about it, and no other window. */
+  const tell = (guest, message) => {
+    const webContents = guest?.hostWebContents
+    if (webContents && !webContents.isDestroyed?.()) webContents.send('harnessdesk:app-page', message)
   }
   const bridge = createAppBridge({
-    connect: (pluginId, onEvent) => {
+    connect: (pluginId, onEvent, onClosed) => {
       const host = extensions()
       if (!host?.connectApp) return { call: async () => { throw new Error('Its plugin is not running.') }, close: () => {} }
-      return host.connectApp(pluginId, onEvent)
+      return host.connectApp(pluginId, onEvent, onClosed)
     },
-    notify: ({ pluginId, state }) => notify({ pluginId, state }),
+    notify: ({ guestId, pluginId, state }) => tell(guests.get(guestId)?.guest, { guestId, pluginId, state }),
+    // A page the desk will not keep open: its window draws why in its place,
+    // and the page itself is closed, so it cannot go on as it was.
+    refuse: ({ guestId, pluginId, cause }) => {
+      const entry = guests.get(guestId)
+      if (!entry) return
+      entry.refused = true
+      tell(entry.guest, { guestId, pluginId, state: 'closed', cause })
+      closeGuest(entry.guest)
+    },
     makeChannel: () => new MessageChannelMain(),
     logger,
   })
+
+  /**
+   * Ends a page: closed as if it had called `window.close()`, and its
+   * renderer stopped if that left it standing (a guest's own close is its
+   * embedder's to act on, and the desk does not wait for it).
+   */
+  const closeGuest = (guest) => {
+    if (!guest || guest.isDestroyed()) return
+    try { guest.close() } catch { /* already going */ }
+    if (!guest.isDestroyed()) {
+      try { guest.forcefullyCrashRenderer() } catch { /* already gone */ }
+    }
+  }
 
   const sessionFor = (pluginId) => {
     const existing = prepared.get(pluginId)
     if (existing) return existing
     const ses = session.fromPartition(appPartition(pluginId), { cache: false })
-    hardenAppSession(ses, pluginId, request => serveAppRequest(request, {
+    pluginOfSession.set(ses, pluginId)
+    const entry = { ses, sealed: false, ready: null }
+    entry.ready = hardenAppSession(ses, pluginId, request => serveAppRequest(request, {
       pluginId,
       page: id => extensions()?.appPage?.(id) ?? { ok: false, reason: 'HarnessDesk is starting.' },
       kitDirectory,
       tokens: () => bridge.desk().tokens,
-    }))
-    pluginOfSession.set(ses, pluginId)
-    prepared.set(pluginId, ses)
-    return ses
+    })).then(
+      () => { entry.sealed = true; return true },
+      (error) => {
+        // Not sealed, so no page attaches to it; asked again, it is tried afresh.
+        logger?.warn?.("a screen's session could not be sealed", { plugin: pluginId, error: String(error) })
+        if (prepared.get(pluginId) === entry) prepared.delete(pluginId)
+        return false
+      },
+    )
+    prepared.set(pluginId, entry)
+    return entry
   }
+
+  /** Readies a plugin's session for its page; resolves to whether every wall stood. */
+  const prepare = async (pluginId) => {
+    if (typeof pluginId !== 'string' || !APP_PLUGIN_ID.test(pluginId)) return false
+    return sessionFor(pluginId).ready
+  }
+  // Only the desk's own windows prepare a page; a page cannot.
+  ipcMain.handle('harnessdesk:app-prepare', (event, pluginId) =>
+    guests.has(event.sender.id) || event.sender.getType() !== 'window' ? false : prepare(pluginId))
 
   /**
    * `will-attach-webview` for an app page. Returns false for any other web
    * view, which the caller then handles as before; for an app page it either
-   * sets its preferences or refuses it, and returns true.
+   * sets its preferences or refuses it, and returns true. A page attaches
+   * only to a session prepared and sealed beforehand, so its first request
+   * meets every wall.
    */
   const attach = (event, webPreferences, params) => {
     const pluginId = appPluginOfPartition(params.partition) ?? appPluginOfPartition(webPreferences.partition)
     const claims = pluginId !== null || appPluginOfUrl(params.src ?? '') !== null
     if (!claims) return false
-    if (pluginId === null || appPluginOfUrl(params.src ?? '') !== pluginId) {
+    if (pluginId === null || appPluginOfUrl(params.src ?? '') !== pluginId || prepared.get(pluginId)?.sealed !== true) {
       event.preventDefault()
       return true
     }
-    // The walls stand before the guest exists, so its first request meets them.
-    sessionFor(pluginId)
     appWebPreferences(webPreferences, { pluginId, preload })
     return true
   }
@@ -80,11 +128,12 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, BrowserWi
   const adopt = (guest) => {
     const pluginId = pluginOfSession.get(guest.session)
     if (pluginId === undefined) return false
-    guests.set(guest.id, pluginId)
+    guests.set(guest.id, { pluginId, guest })
     guardAppGuest(guest, pluginId)
     guest.on('render-process-gone', () => {
       bridge.close(guest.id)
-      notify({ pluginId, state: 'page-gone' })
+      // A page the desk closed has already been told as closed, with why.
+      if (!guests.get(guest.id)?.refused) tell(guest, { guestId: guest.id, pluginId, state: 'page-gone' })
     })
     guest.on('did-start-navigation', (details) => {
       if (details?.isMainFrame !== false && !details?.isSameDocument) bridge.close(guest.id)
@@ -100,7 +149,7 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, BrowserWi
   // its own origin, for a plugin that may show a screen right now, gets one.
   const hello = async (event) => {
     const guest = event.sender
-    const pluginId = guests.get(guest.id)
+    const pluginId = guests.get(guest.id)?.pluginId
     if (pluginId === undefined || pluginOfSession.get(guest.session) !== pluginId) return
     const frame = event.senderFrame
     if (!frame || frame.parent !== null || appPluginOfUrl(frame.url) !== pluginId) return
@@ -126,5 +175,5 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, BrowserWi
   /** Whether a guest is an app page: its zoom keys are the desk's Text size, not a browser tab's. */
   const owns = (guest) => guests.has(guest.id)
 
-  return { attach, adopt, owns, bridge }
+  return { prepare, attach, adopt, owns, bridge }
 }

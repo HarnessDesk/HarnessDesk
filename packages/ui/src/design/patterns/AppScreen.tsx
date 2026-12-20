@@ -1,4 +1,4 @@
-import { createElement, type CSSProperties, type ReactNode } from 'react'
+import { createElement, type CSSProperties, type ReactNode, type Ref } from 'react'
 
 /**
  * A plugin's own screen: the frame the desk draws around a page it does not
@@ -48,12 +48,14 @@ export type AppGuestUnder = 'none' | 'ask' | 'cover'
 
 /**
  * The page itself, in Electron's guest tag (JSX has no type for it, so it is
- * made by name, as `ToolPaneGuest` makes the browser pane's).
+ * made by name, as `ToolPaneGuest` makes the browser pane's). `ref` reaches
+ * the tag, for the screen to learn which guest it is.
  */
-export const AppGuest = ({ src, partition, under, title }: {
+export const AppGuest = ({ src, partition, under, title, ref }: {
   readonly src: string; readonly partition: string; readonly under: AppGuestUnder; readonly title: string
+  readonly ref?: Ref<HTMLElement>
 }) => createElement('webview', {
-  'data-slot': 'app-guest', 'data-under': under, src, partition, title,
+  ref, 'data-slot': 'app-guest', 'data-under': under, src, partition, title,
   ...(under !== 'none' ? { inert: true, 'aria-hidden': true } : {}),
   className: `min-h-0 flex-1 ${under === 'cover' ? 'invisible' : under === 'ask' ? 'opacity-40' : ''}`,
 })

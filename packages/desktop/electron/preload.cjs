@@ -173,9 +173,11 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     }
   },
   browserGone: (request) => ipcRenderer.send('harnessdesk:browser-gone', request),
-  // A plugin's own screen (app-pages.mjs). The desk lends its pages its look
-  // and its online state, and hears when one is ready or its page is gone.
+  // A plugin's own screen (app-pages.mjs). The desk prepares a page's sealed
+  // session before drawing it, lends its pages its look and its online
+  // state, and hears when one is ready, gone, or closed and why.
   appPages: {
+    prepare: (pluginId) => ipcRenderer.invoke('harnessdesk:app-prepare', pluginId).then(sealed => sealed === true, () => false),
     setDesk: (state) => ipcRenderer.send('harnessdesk:app-desk', state),
     onEvent: (handler) => {
       if (typeof handler !== 'function') return () => {}

@@ -68,8 +68,18 @@ export interface PromptLink {
 
 export interface AppUpdateFact { readonly label: string; readonly enabled: boolean }
 
-/** A plugin's page, as the shell saw it: ready once its page said so, page-gone when only the page failed. */
-export interface AppPageEvent { readonly pluginId: string; readonly state: 'ready' | 'page-gone' }
+/**
+ * A plugin's page, as the shell saw it: ready once its page said so,
+ * page-gone when only the page failed, closed when the desk closed it, and
+ * why. `guestId` is the page's web contents, so a note about a page already
+ * replaced is not taken for the one now drawn.
+ */
+export interface AppPageEvent {
+  readonly pluginId: string
+  readonly state: 'ready' | 'page-gone' | 'closed'
+  readonly guestId?: number
+  readonly cause?: 'not-text' | 'too-large' | 'flood' | 'stale'
+}
 
 export interface DesktopBridge {
   readonly machines?: MachinesBridge
@@ -117,11 +127,13 @@ export interface DesktopBridge {
    */
   browserReady?(request: { profile: string | null; webContentsId: number }): void
   /**
-   * Plugins' own screens (`desktop/electron/app-pages.mjs`). The desk lends
-   * its pages its look and its online state, and hears when one is ready or
-   * its page is gone. Absent in a plain browser, where no app page is shown.
+   * Plugins' own screens (`desktop/electron/app-pages.mjs`). The desk
+   * prepares a page's sealed session before drawing it, lends its pages its
+   * look and its online state, and hears when one is ready, gone, or closed.
+   * Absent in a plain browser, where no app page is shown.
    */
   readonly appPages?: {
+    prepare?(pluginId: string): Promise<boolean>
     setDesk(state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void
     onEvent(handler: (event: AppPageEvent) => void): () => void
   }
@@ -253,6 +265,12 @@ export const onAppPageEvent = (handler: (event: AppPageEvent) => void): (() => v
   desktop()?.appPages?.onEvent(handler) ?? (() => {})
 export const setAppDesk = (state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void => {
   desktop()?.appPages?.setDesk(state)
+}
+/** Readies a plugin's sandboxed session; false when it could not be sealed, and its page is not drawn. */
+export const prepareAppPage = async (pluginId: string): Promise<boolean> => {
+  const prepare = desktop()?.appPages?.prepare
+  if (typeof prepare !== 'function') return false
+  try { return await prepare(pluginId) === true } catch { return false }
 }
 /** Where a plugin's page lives: its own origin, on its own partition (`app-sandbox.mjs`). */
 export const appPageAddress = (pluginId: string): { readonly src: string; readonly partition: string } =>

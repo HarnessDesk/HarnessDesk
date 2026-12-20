@@ -100,6 +100,11 @@ const readApp = (raw: Record<string, unknown>, granted: boolean, path: string): 
   if (!insidePath(entry) || !/\.html$/i.test(entry)) {
     throw new ManifestError(path, 'app.entry must be an .html file inside the plugin folder, such as "app/index.html"')
   }
+  // The desk never serves an installed package to a page (nor a hidden file,
+  // which the path rule above already refuses), so a page cannot be one.
+  if (entry.split('/').some((part) => part.toLowerCase() === 'node_modules')) {
+    throw new ManifestError(path, 'app.entry cannot be inside node_modules')
+  }
   const icon = declared['icon'] === undefined ? undefined
     : typeof declared['icon'] === 'string' ? declared['icon'].replace(/^\.\//, '') : null
   if (icon !== undefined && (icon === null || !insidePath(icon) || !/\.(svg|png)$/i.test(icon))) {

@@ -100,11 +100,13 @@ import type {
 //    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
 //    `browser/handoff` to the same say itself, so any of them may wait on
 //    the person.
-// 21 adds a plugin's own screen: `app/call` — `{ method, params }`, the
-//    page's call, answered by the bound plugin's `ctx.app` handler — and,
-//    from the child, `app/post` — `{ name, data }`, an event for the
-//    plugin's open pages, answered `{ delivered }`. Both carry JSON only and
-//    are refused to a process whose plugin was not granted `app`.
+// 21 adds a plugin's own screen: `app/call` — `{ call, method, params }`,
+//    the page's call, answered by the bound plugin's `ctx.app` handler;
+//    `app/cancel` — `{ call }`, which aborts that handler once the page has
+//    stopped waiting — and, from the child, `app/post` — `{ name, data }`,
+//    an event for the plugin's open pages, answered `{ delivered }`. They
+//    carry JSON only and are refused to a process whose plugin was not
+//    granted `app`.
 export const EXTENSION_PROTOCOL_VERSION = 21
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
@@ -255,8 +257,14 @@ export interface PluginHostMethods {
     params: { readonly computerInvocations?: Readonly<Record<string, string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly forgeLease?: string; readonly id: string; readonly query: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly ContextSuggestion[] | null
   }
-  /** A call from the plugin's own page, answered by its `ctx.app` handler (`cordis-host/app.ts`). */
-  'app/call': { params: { readonly capabilityLease?: string; readonly method: string; readonly params: unknown }; result: unknown }
+  /**
+   * A call from the plugin's own page, answered by its `ctx.app` handler
+   * (`cordis-host/app.ts`). `call` is the host's name for it, so `app/cancel`
+   * can abort the handler once the page has stopped waiting.
+   */
+  'app/call': { params: { readonly capabilityLease?: string; readonly call?: string; readonly method: string; readonly params: unknown }; result: unknown }
+  /** Aborts an `app/call`'s handler, by the host's name for it; the process runs on. */
+  'app/cancel': { params: { readonly call: string }; result: null }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
     params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }

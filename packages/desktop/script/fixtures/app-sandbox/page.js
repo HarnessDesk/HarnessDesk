@@ -2,6 +2,20 @@
 (async () => {
   const results = { heard: [] }
   const query = new URLSearchParams(location.search)
+  // A page that misbehaves on its own line, with the raw port: too large a
+  // message, or too many in a second. The desk closes it at the first.
+  const noisy = query.get('noisy')
+  if (noisy) {
+    const port = await new Promise(resolve => {
+      window.addEventListener('message', event => { if (event.data === 'harnessdesk-app:port') resolve(event.ports[0]) })
+      window.harnessdeskApp.connect()
+    })
+    if (noisy === 'too-large') port.postMessage('x'.repeat(1_200_000))
+    else for (let n = 0; n < 2000; n += 1) port.postMessage('{"t":"ready"}')
+    window.results = { noisy }
+    document.body.dataset.done = 'yes'
+    return
+  }
   const loopback = `http://127.0.0.1:${query.get('port')}`
   const attempt = async (label, run) => {
     try { await run(); results[label] = 'reached' } catch { results[label] = 'blocked' }
@@ -46,6 +60,39 @@
     setTimeout(() => reject(new Error('timeout')), 2000)
   }))
   await attempt('storageOther', async () => { if (document.cookie.includes('other') || localStorage.getItem('other')) return; throw new Error() })
+  // Ways out that no request handler sees: a preconnect, hyperlink auditing,
+  // and WebRTC's own sockets. The proof's listeners count any connection.
+  for (const rel of ['preconnect', 'dns-prefetch']) {
+    const link = document.createElement('link')
+    link.rel = rel
+    link.href = `${loopback}/`
+    document.head.append(link)
+  }
+  const audited = document.createElement('a')
+  audited.href = '#audited'
+  audited.ping = `${loopback}/ping`
+  document.body.append(audited)
+  audited.click()
+  results.rtc = await (async () => {
+    if (typeof RTCPeerConnection !== 'function') return 'absent'
+    const udp = query.get('udp')
+    const tcp = query.get('port')
+    const peer = new RTCPeerConnection({ iceServers: [
+      { urls: `stun:127.0.0.1:${udp}` },
+      { urls: [`turn:127.0.0.1:${udp}?transport=udp`, `turn:127.0.0.1:${tcp}?transport=tcp`], username: 'jane', credential: 'doe' },
+    ] })
+    peer.createDataChannel('out')
+    const offer = await peer.createOffer()
+    await peer.setLocalDescription(offer)
+    // A remote end at the loopback listeners, so connectivity checks are sent there too.
+    await peer.setRemoteDescription({ type: 'answer', sdp: offer.sdp.replace(/a=setup:actpass/g, 'a=setup:active') })
+    for (const candidate of [`candidate:1 1 udp 2122260223 127.0.0.1 ${udp} typ host`, `candidate:2 1 tcp 1518280447 127.0.0.1 ${tcp} typ host tcptype passive`]) {
+      try { await peer.addIceCandidate({ candidate, sdpMid: '0', sdpMLineIndex: 0 }) } catch { /* refused is fine */ }
+    }
+    await new Promise(resolve => setTimeout(resolve, 3000))
+    peer.close()
+    return 'tried'
+  })().catch(error => `refused: ${error}`)
   localStorage.setItem(query.get('name'), 'mine')
 
   const app = await window.HarnessDesk.connect()

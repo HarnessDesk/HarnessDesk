@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ExtensionKernel, answerAppCall, asAppJson, setAppEngine, type AppEngine } from '../src/index.js'
+import { ExtensionKernel, answerAppCall, asAppJson, assertAppEventFits, setAppEngine, type AppEngine } from '../src/index.js'
 import { ManifestError, declaredScreen, parseManifest } from '../src/manifest.js'
 
 /**
@@ -36,6 +36,11 @@ test('a screen and its grant are declared together, inside the plugin folder', (
   refused({ permissions: { app: true }, app: { entry: 'app/index.html', icon: 'https://example.com/i.svg' } }, /app\.icon/)
   refused({ permissions: { app: true }, app: { entry: 'app/index.html', icon: 'app/icon.gif' } }, /app\.icon/)
   refused({ permissions: { app: true }, app: 'app/index.html' }, /must be an object/)
+  // What the page is served from is never a hidden folder or installed packages.
+  refused({ permissions: { app: true }, app: { entry: '.app/index.html' } }, /inside the plugin folder/)
+  refused({ permissions: { app: true }, app: { entry: '.index.html' } }, /inside the plugin folder/)
+  refused({ permissions: { app: true }, app: { entry: 'node_modules/ui/index.html' } }, /inside node_modules/)
+  refused({ permissions: { app: true }, app: { entry: 'app/Node_Modules/index.html' } }, /inside node_modules/)
 })
 
 test('a refused manifest still says which screen it declares, and only a well-formed one under its grant', () => {
@@ -79,6 +84,9 @@ test('only a plugin granted a screen answers its page, and a call reaches only i
         ctx.app.onMessage('ping', (params: unknown) => ({ pong: params }))
         ctx.app.onMessage('fails', () => { throw new Error('it broke') })
         ctx.app.onMessage('leaks', () => () => 'a function')
+        ctx.app.onMessage('waits', (_params: unknown, call: { signal: AbortSignal }) => new Promise((resolve) => {
+          call.signal.addEventListener('abort', () => resolve(`stopped: ${(call.signal.reason as Error).message}`))
+        }))
         post = (name, data) => ctx.app.post(name, data)
       },
     },
@@ -95,9 +103,18 @@ test('only a plugin granted a screen answers its page, and a call reaches only i
   await assert.rejects(answerAppCall('studio', 'leaks', {}), /must be JSON/)
   await assert.rejects(answerAppCall('studio', 'not a name', {}), /no usable name/)
 
+  // A handler is told when its call stops being waited for.
+  const stop = new AbortController()
+  const waiting = answerAppCall('studio', 'waits', null, stop.signal)
+  stop.abort(new Error('past its deadline'))
+  assert.equal(await waiting, 'stopped: past its deadline')
+
   assert.equal(await post!('progress', { at: 42 }), 1)
   assert.deepEqual(posted, [{ pluginId: 'studio', name: 'progress', data: { at: 42 } }])
   await assert.rejects(post!('progress', () => 1), /must be JSON/)
+  // Within the limit as data, over it as the event that carries it: refused to the plugin, not sent.
+  await assert.rejects(post!('progress', 'x'.repeat(1024 * 1024 - 4)), /limited to 1 MB of JSON, its name included/)
+  assert.equal(posted.length, 1)
 
   // Turned off, its handlers go with it.
   await kernel.setEnabled(kernel.plugins().find((plugin) => plugin.identity.id === 'studio')!.identity.id, false)
@@ -114,4 +131,6 @@ test('what crosses the bridge is JSON within the limit, or refused', () => {
   cycle['self'] = cycle
   assert.throws(() => asAppJson(cycle), /must be JSON/)
   assert.throws(() => asAppJson('x'.repeat(1024 * 1024 + 1)), /limited to 1 MB/)
+  assert.doesNotThrow(() => assertAppEventFits('tick', 'x'.repeat(1024)))
+  assert.throws(() => assertAppEventFits('tick', 'x'.repeat(1024 * 1024 - 20)), /limited to 1 MB of JSON/)
 })

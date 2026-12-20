@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PluginInstance } from '@harnessdesk/protocol'
 
 import {
   AppCover, AppGuest, AppMark, AppStage, Banner, Button, Chip, CodeBlock, ConfirmDialog, Dialog,
   EmptyState, MenuItem, MenuSeparator, Spinner,
 } from '../design'
-import { appPageAddress, hasAppPages, onAppPageEvent, setAppDesk } from '../lib/desktop'
+import { appPageAddress, hasAppPages, onAppPageEvent, prepareAppPage, setAppDesk, type AppPageEvent } from '../lib/desktop'
 import { useDestinationPage } from '../panels/destination-page'
 import { useTopBar } from '../panels/top-bar'
 import {
-  APP_LOADING_SHOWN_MS, APP_NOT_ANSWERING_MS, appPageState, appReviewSource, appSourceLabel, crashSentence, deskTokens,
-  QUIET, refusalSentence, type AppActivity,
+  APP_LOADING_SHOWN_MS, APP_NOT_ANSWERING_MS, appPageState, appReviewSource, appSourceLabel, appSourceTitle, crashSentence, deskTokens,
+  pageClosedSentence, QUIET, refusalSentence, type AppActivity, type AppPageClosed,
 } from '../state/app-pages'
 import { useSnapshot, useStore } from '../state/context'
 import { sidebarPlacement } from '../state/workbench'
@@ -34,7 +34,20 @@ export const AppPage = ({ id }: { readonly id: string }) => {
 }
 
 /** What the page is doing, as the shell reported it, since the guest was last (re)loaded. */
-type Guest = 'loading' | 'ready' | 'gone'
+type Guest = 'loading' | 'ready' | 'gone' | { readonly closed: AppPageClosed | undefined }
+
+/** Whether the desk sealed the page's session: the page is drawn only once it has. */
+type Sealed = 'waiting' | 'yes' | 'no'
+
+/** The guest's web contents id, once the tag is attached; null before, or outside the desktop app. */
+const guestIdOf = (element: HTMLElement): number | null => {
+  try {
+    const id = (element as HTMLElement & { getWebContentsId?: () => number }).getWebContentsId?.()
+    return typeof id === 'number' ? id : null
+  } catch {
+    return null
+  }
+}
 
 const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; readonly activity: AppActivity }) => {
   const store = useStore()
@@ -46,6 +59,7 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
   const online = useOnline()
   const [load, setLoad] = useState(0)
   const [guest, setGuest] = useState<Guest>('loading')
+  const [sealed, setSealed] = useState<Sealed>('waiting')
   const [waited, setWaited] = useState<'none' | 'shown' | 'long'>('none')
   const [log, setLog] = useState(false)
   const [uninstall, setUninstall] = useState(false)
@@ -54,13 +68,35 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
 
   useAppDesk(online, shell)
 
-  useEffect(() => onAppPageEvent(event => {
+  // The guest now drawn, as the shell knows it. The shell tells the window
+  // that a guest attached before it says anything of that guest, so a note
+  // naming any other guest is about a page already replaced, and is dropped.
+  const attached = useRef<number | null>(null)
+  const guestRef = useCallback((element: HTMLElement | null) => {
+    if (!element) return
+    const onAttach = () => { attached.current = guestIdOf(element) }
+    element.addEventListener('did-attach', onAttach)
+    return () => {
+      element.removeEventListener('did-attach', onAttach)
+      attached.current = null
+    }
+  }, [])
+  useEffect(() => onAppPageEvent((event: AppPageEvent) => {
     if (event.pluginId !== id) return
-    setGuest(event.state === 'ready' ? 'ready' : 'gone')
+    if (event.guestId !== undefined && event.guestId !== attached.current) return
+    setGuest(event.state === 'ready' ? 'ready' : event.state === 'closed' ? { closed: event.cause } : 'gone')
   }), [id])
 
   // A fresh load, or the process coming back, starts the waiting clock again.
   const running = state.kind === 'running'
+  // The page's walls stand before it is drawn: its session is sealed first,
+  // and a session that could not be is tried again by Reload.
+  useEffect(() => {
+    if (!shell || !running) return
+    let live = true
+    void prepareAppPage(id).then(ok => { if (live) setSealed(ok ? 'yes' : 'no') })
+    return () => { live = false }
+  }, [id, shell, running, load])
   useEffect(() => {
     setGuest('loading')
     setWaited('none')
@@ -87,7 +123,7 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
     mark: <AppMark icon={plugin.app?.icon ?? null} fallback={<PluginIcon size={16} />} />,
     place: name,
     placeTitle: name,
-    titleAside: <Chip tone="neutral" variant="quiet" size="sm" label={appSourceLabel(plugin)} />,
+    titleAside: <Chip tone="neutral" variant="quiet" size="sm" label={appSourceLabel(plugin)} title={appSourceTitle(plugin)} />,
     tools: <Button variant="ghost" size="icon-sm" aria-label={`Reload ${name}`} title={`Reload ${name}`}
       disabled={!shell || !running} onClick={reload}><RefreshIcon size={16} /></Button>,
     more: close => <>
@@ -121,8 +157,17 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
           <Button variant="secondary" onClick={() => setLog(true)}>Show its log</Button>
         </>
       </Stated>
+    : sealed === 'no' ? <Stated title={`${name}'s page could not be opened`} description="HarnessDesk could not set up the sandbox its page runs in, so the page was not shown. Reload tries again.">
+        <Button onClick={reload}>Reload</Button>
+      </Stated>
     : guest === 'gone' ? <Stated title={`${name}'s page stopped`} description="Its process is still running. Reload brings the page back.">
         <Button onClick={reload}>Reload</Button>
+      </Stated>
+    : typeof guest === 'object' ? <Stated title={`${name}'s page was closed`} description={pageClosedSentence(guest.closed)}>
+        <>
+          <Button onClick={reload}>Reload</Button>
+          <Button variant="secondary" onClick={() => setLog(true)}>Show its log</Button>
+        </>
       </Stated>
     : waited === 'long' && waiting ? <Stated title={`${name} is not answering`} description={`Its page has not said it is ready after ${APP_NOT_ANSWERING_MS / 1000} seconds.`}>
         <>
@@ -138,7 +183,7 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
   return <AppStage notice={shell && !online && <Banner tone="warning" title="You're offline.">
       {`${name} keeps what it has on this Mac; anything it needs the network for waits until you're back.`}
     </Banner>}>
-    {shell && running && <AppGuest key={load} src={address.src} partition={address.partition} title={name} under={cover !== null ? 'cover' : asked ? 'ask' : 'none'} />}
+    {shell && running && sealed === 'yes' && <AppGuest key={load} ref={guestRef} src={address.src} partition={address.partition} title={name} under={cover !== null ? 'cover' : asked ? 'ask' : 'none'} />}
     {cover && <AppCover>{cover}</AppCover>}
     {log && <AppLog plugin={plugin} onClose={() => setLog(false)} />}
     {review && <InstallPlugin source={review} onClose={() => setReview(null)} />}

@@ -728,8 +728,11 @@ Declare the page and ask for the grant in `harnessdesk.plugin.json`:
 }
 ```
 
-- `entry` is an `.html` file inside the plugin's folder. Its folder is
-  everything the page's origin serves; a link that leads outside the plugin's
+- `entry` is an `.html` file inside the plugin's folder, and not inside
+  `node_modules` or a hidden folder. Its folder is everything the page's
+  origin serves, less what is never served: the manifest, any hidden file or
+  folder (a name starting with `.`, which includes what HarnessDesk itself
+  writes there), and `node_modules`. A link that leads outside the plugin's
   folder, or a missing entry, keeps the plugin from starting, with the reason.
 - `icon` is an SVG or PNG of at most 64 KB. The desk draws it as a mask in its
   own ink on the sidebar row and in the top bar, so the plugin names the shape
@@ -772,16 +775,30 @@ apply(ctx) {
 ```
 
 - `onMessage(method, handler)` answers the page's `call`. The handler gets
-  the parameters as JSON, and what it returns (or resolves to) goes back as
-  JSON. A thrown error reaches the page as a rejected call with its message.
-  A method no handler answers is refused. It returns a function that stops
-  answering.
+  the parameters as JSON and `{ signal }`, and what it returns (or resolves
+  to) goes back as JSON. A thrown error reaches the page as a rejected call
+  with its message. A method no handler answers is refused. It returns a
+  function that stops answering.
+- A call has 30 seconds. Past that the page's call is rejected, saying so,
+  and the handler's `signal` aborts: stop the work there. The process runs
+  on, and answers its other calls. Work that takes longer is not a call:
+  answer at once, do the work in the process, and report it to the page with
+  `post` (and, once plugins can run jobs, as a job of the desk's own). A
+  handler that holds the whole process instead of yielding is treated as any
+  process that stops answering: it is restarted.
 - `post(name, data)` sends an event to every open page of this plugin and
-  resolves to how many were open. Nothing is queued for a page that is
+  resolves to how many it was sent to. Nothing is queued for a page that is
   closed: keep the state in the process, and let the page ask for it when it
   connects.
 - Both directions carry JSON only, at most 1 MB a message. Anything JSON
-  cannot say is refused rather than half-sent.
+  cannot say is refused rather than half-sent: `post` throws, and a call's
+  answer reaches the page as an error.
+- A page sends JSON text on its port, at most 1 MB a message and 300 a
+  second. A page that sends anything else (not text, too large, or too many)
+  is closed at once, and the desk draws why in its place, with Reload.
+- A page is for the plugin as it was when the page opened. Turned off,
+  restarted, installed again or removed, its open pages are closed, and
+  Reload opens the page for the plugin as it is now.
 
 The bridge adds no authority. A handler acts with the plugin's own grants,
 checked at the point of use, so a page can make its plugin do only what the
@@ -799,9 +816,12 @@ drawn in its own chrome above the page, never the page's.
 (stopped; and, once plugins can ask the person and run jobs, waiting for you,
 a failed job or one running), the app's name and icon from the manifest, the top bar
 with Reload and **⋯** (Restart, Show its log, Plugin settings…, Uninstall…),
+a chip saying where the plugin was installed from (**Built in**, **From
+npm** or **From a folder**, with the package or folder on hover),
 an offline notice above the page (the page also hears `{ online: false }`
 through `onDesk`), and the page's place when it cannot run: turned off,
-refused at start with the reason, or stopped after crashing. If the process
+refused at start with the reason, stopped after crashing, or closed by the
+desk, with why. If the process
 quits, the desk restarts it once; a second quit within five minutes waits for
 the person. If only the page fails, Reload brings it back and the process
 keeps running.

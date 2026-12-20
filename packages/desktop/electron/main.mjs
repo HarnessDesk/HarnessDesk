@@ -149,7 +149,7 @@ let extensions = null
 // app is ready, as Chromium requires; its pages attach as web views below.
 protocol.registerSchemesAsPrivileged([appSchemePrivileges()])
 const appPages = createAppPages({
-  session, ipcMain, MessageChannelMain, BrowserWindow,
+  session, ipcMain, MessageChannelMain,
   kitDirectory: join(assetsDir, 'app-kit'),
   preload: join(here, 'app-preload.cjs'),
   extensions: () => extensions,

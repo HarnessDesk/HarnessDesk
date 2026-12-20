@@ -17,9 +17,20 @@ import { SupervisedExtensionHost } from '../src/index.js'
  */
 
 const studio = (name: string) => `
+let stopped = null
 export const plugin = { name: '${name}', inject: ['app'], apply(ctx) {
   ctx.app.onMessage('crash', () => { setTimeout(() => process.exit(1), 10); return null })
   ctx.app.onMessage('ping', async (params) => { await ctx.app.post('pinged', { by: '${name}', params }); return { from: '${name}', params } })
+  ctx.app.onMessage('shout', (size) => ctx.app.post('loud', size ? 'x'.repeat(size) : null))
+  ctx.app.onMessage('pid', () => process.pid)
+  // Waits as long as it is asked to, unless its call is stopped first.
+  ctx.app.onMessage('linger', (ms, { signal }) => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve('done'), ms)
+    signal.addEventListener('abort', () => { clearTimeout(timer); stopped = String(signal.reason?.message ?? signal.reason); resolve('stopped') })
+  }))
+  ctx.app.onMessage('stopped', () => stopped)
+  // Holds the whole process, as no handler should.
+  ctx.app.onMessage('spin', (ms) => { const end = Date.now() + ms; while (Date.now() < end) { /* busy */ } return 'spun' })
 } }
 `
 const plain = `
@@ -83,7 +94,7 @@ test('a page reaches only its own plugin, and only its own plugin reaches its pa
 
   // A closed page hears nothing more and can call nothing.
   studioPage.close()
-  await assert.rejects(studioPage.call('ping', {}), /not running/)
+  await assert.rejects(studioPage.call('ping', {}), /page is closed/)
 })
 
 test('a plugin with no screen grant reaches no page, even by writing the frame itself', async (t) => {
@@ -91,7 +102,7 @@ test('a plugin with no screen grant reaches no page, even by writing the frame i
   const heard: unknown[] = []
   const page = host.connectApp('plain', (name, data) => heard.push({ name, data }))
   t.after(() => page.close())
-  await assert.rejects(page.call('ping', {}), /not running/)
+  await assert.rejects(page.call('ping', {}), /no screen of its own/)
   const tool = host.list('tool').find((one) => one.name === 'raw_post')
   assert.ok(tool)
   const answer = JSON.stringify(await host.invokeTool(tool.id, {}, { runtime: 'fixture', sessionId: 's1' } as never))
@@ -217,4 +228,96 @@ test('a screen\'s process is restarted once by itself; a second crash soon after
   await host.setEnabled('studio', true)
   assert.equal(studio()?.app?.stopped, undefined)
   assert.ok((await host.appPage('studio')).ok)
+})
+
+test('a page call past its deadline is answered and its handler told to stop; the plugin runs on and answers its next call', async (t) => {
+  // The harness gives a call 3 s; this one would take 6.
+  const { host } = await harness(t)
+  const page = host.connectApp('studio', () => {})
+  t.after(() => page.close())
+  const pid = await page.call('pid', null)
+  const started = Date.now()
+  await assert.rejects(page.call('linger', 6000), /did not answer within 3s, so the call was stopped\. Its plugin is still running/)
+  assert.ok(Date.now() - started < 5000, 'the page was answered at the deadline, not when the handler finished')
+  const deadline = Date.now() + 5000
+  let stopped: unknown = null
+  while (stopped === null && Date.now() < deadline) {
+    stopped = await page.call('stopped', null)
+    if (stopped === null) await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  assert.match(String(stopped), /stopped waiting/, "the handler's signal aborted")
+  assert.equal(await page.call('pid', null), pid, 'the same process answers: it was not restarted')
+  assert.deepEqual(await page.call('ping', 1), { from: 'studio', params: 1 })
+  assert.ok(!host.pluginLog('studio').some((line) => /exited/.test(line)), 'nothing quit')
+  const listed = host.plugins().find((plugin) => plugin.identity.id === 'studio')
+  assert.equal(listed?.state.type, 'active')
+  assert.equal(listed?.app?.stopped, undefined)
+})
+
+test('a handler that holds the whole process past the deadline is still stopped with it', async (t) => {
+  const { host } = await harness(t)
+  const page = host.connectApp('studio', () => {})
+  t.after(() => page.close())
+  const pid = await page.call('pid', null)
+  await assert.rejects(page.call('spin', 20_000), /did not answer within 3s/)
+  // Too busy to hear even the request to stop: monopolised, so restarted, as any process is.
+  const deadline = Date.now() + 15_000
+  for (;;) {
+    try {
+      const now = await page.call('pid', null)
+      if (now !== pid) break
+    } catch { /* restarting */ }
+    if (Date.now() > deadline) throw new Error('timed out waiting for the restart')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+})
+
+test("a page's line is for the plugin as it was when the page opened: installed again, turned off or removed, it is closed", async (t) => {
+  const { host, root } = await harness(t)
+  const closed: string[] = []
+  let page = host.connectApp('studio', () => {}, (reason) => closed.push(reason))
+  assert.deepEqual(await page.call('ping', 1), { from: 'studio', params: 1 })
+
+  // The same id installed again, from a source whose manifest was agreed to anew.
+  const source = join(root, 'studio-source')
+  await mkdir(join(source, 'app'), { recursive: true })
+  await writeFile(join(source, 'harnessdesk.plugin.json'), JSON.stringify({ id: 'studio', name: 'Studio', description: 'Again', main: './index.mjs', permissions: { app: true }, app: { entry: 'app/index.html' } }))
+  await writeFile(join(source, 'index.mjs'), studio('studio'))
+  await writeFile(join(source, 'app', 'index.html'), '<!doctype html><title>page</title>')
+  await host.installPlugin(source, (await host.inspectPlugin(source)).manifestDigest)
+  assert.equal(closed.length, 1, 'the page opened for the earlier install was closed, once')
+  assert.match(closed[0] ?? '', /stopped or changed|installed again/)
+  await assert.rejects(page.call('ping', 2), /page is closed/)
+
+  // A page opened again reaches the plugin as it is now.
+  page = host.connectApp('studio', () => {}, (reason) => closed.push(reason))
+  assert.deepEqual(await page.call('ping', 3), { from: 'studio', params: 3 })
+
+  await host.setEnabled('studio', false)
+  assert.equal(closed.length, 2)
+  await assert.rejects(page.call('ping', 4), /page is closed/)
+  await host.setEnabled('studio', true)
+  // Turned back on is a new start: the page from before it stays closed.
+  await assert.rejects(page.call('ping', 5), /page is closed/)
+
+  page = host.connectApp('studio', () => {}, (reason) => closed.push(reason))
+  assert.deepEqual(await page.call('ping', 6), { from: 'studio', params: 6 })
+  await host.uninstallPlugin('studio')
+  assert.equal(closed.length, 3)
+  assert.match(closed[2] ?? '', /removed/)
+  await assert.rejects(page.call('ping', 7), /page is closed/)
+})
+
+test('an event counts only the pages it was sent to, and one too large to send is refused to the plugin', async (t) => {
+  const { host } = await harness(t)
+  const heard: unknown[] = []
+  const live = host.connectApp('studio', (name, data) => { heard.push({ name, data }); return true })
+  // A page the desk could not send to (it went away as the event left).
+  const gone = host.connectApp('studio', () => false)
+  t.after(() => { live.close(); gone.close() })
+  assert.equal(await live.call('shout', 0), 1, 'the page that was not sent the event is not counted')
+  assert.deepEqual(heard, [{ name: 'loud', data: null }])
+  // Inside 1 MB as data, over it once it is an event: the plugin hears so.
+  await assert.rejects(live.call('shout', 1024 * 1024 - 4), /limited to 1 MB of JSON, its name included/)
+  assert.equal(heard.length, 1, 'nothing was half-sent')
 })

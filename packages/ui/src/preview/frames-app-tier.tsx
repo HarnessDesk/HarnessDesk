@@ -64,11 +64,11 @@ const shellStandIn: DesktopBridge = {
   openExternal: () => {},
   setTitle: () => {},
   onShortcut: () => () => {},
-  appPages: { setDesk: () => {}, onEvent: (handler: (event: AppPageEvent) => void) => { listeners.add(handler); return () => { listeners.delete(handler) } } },
+  appPages: { prepare: async () => true, setDesk: () => {}, onEvent: (handler: (event: AppPageEvent) => void) => { listeners.add(handler); return () => { listeners.delete(handler) } } },
 }
 if (params.has('app-tier') && !params.has('plain')) (window as { harnessdesk?: unknown }).harnessdesk = shellStandIn
 
-const AppDesk = ({ plugins, offline = false, ready = false }: { readonly plugins: readonly PluginInstance[]; readonly offline?: boolean; readonly ready?: boolean }) => {
+const AppDesk = ({ plugins, offline = false, ready = false, closed = false }: { readonly plugins: readonly PluginInstance[]; readonly offline?: boolean; readonly ready?: boolean; readonly closed?: boolean }) => {
   const fixture = useMemo(() => previewStore({ ...store.getSnapshot(), plugins: [...store.getSnapshot().plugins, ...plugins], theme }), [plugins])
   useEffect(() => {
     if (!offline) return
@@ -78,10 +78,11 @@ const AppDesk = ({ plugins, offline = false, ready = false }: { readonly plugins
     return () => { if (real) Object.defineProperty(navigator, 'onLine', real) }
   }, [offline])
   useEffect(() => {
-    if (!ready) return
-    const timer = window.setTimeout(() => listeners.forEach(one => one({ pluginId: 'video-studio', state: 'ready' })), 50)
+    if (!ready && !closed) return
+    const event: AppPageEvent = closed ? { pluginId: 'video-studio', state: 'closed', cause: 'flood' } : { pluginId: 'video-studio', state: 'ready' }
+    const timer = window.setTimeout(() => listeners.forEach(one => one(event)), 50)
     return () => window.clearTimeout(timer)
-  }, [ready])
+  }, [ready, closed])
   return <div className="relative h-[560px]" style={{ transform: 'translateZ(0)' }}><PagePreview fixture={fixture} page={{ kind: 'app', id: 'video-studio' }} /></div>
 }
 
@@ -109,6 +110,7 @@ export const AppTierFrames = () => {
     {show('starting') && <Frame id="app-starting" title="Starting after half a second; not answering after fifteen"><AppDesk plugins={SCENES.running} /></Frame>}
     {show('refused') && <Frame id="app-refused" title="Refused — it changed since it was installed"><AppDesk plugins={SCENES.refused} /></Frame>}
     {show('crashed') && <Frame id="app-crashed" title="Crashed — stopped after the one restart"><AppDesk plugins={SCENES.crashed} /></Frame>}
+    {show('closed') && <Frame id="app-closed" title="Closed by the desk — its page sent too many messages"><AppDesk plugins={SCENES.running} closed /></Frame>}
     {show('offline') && <Frame id="app-offline" title="Offline — the desk's notice"><AppDesk plugins={SCENES.running} offline ready /></Frame>}
   </div>
 }

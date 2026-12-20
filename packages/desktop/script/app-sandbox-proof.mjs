@@ -4,7 +4,9 @@
 // throwaway profile, and holds what the pages found: no Node, no desk API,
 // no network, no other plugin's files, no dialogs, no inline script; a call
 // reaches its own plugin and an event reaches its own page only; a plugin
-// with no screen grant gets no page; the desk's offline state arrives.
+// with no screen grant gets no page; a page on an unsealed session is
+// refused; a page that sends too large a message or too many is closed; the
+// desk's offline state arrives.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -41,7 +43,7 @@ const run = () => new Promise((resolve, reject) => {
 
 try {
   const facts = await run()
-  const { studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits } = facts
+  const { studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits, connections, datagrams, loud, chatty, studioAfter } = facts
   for (const page of [studio, otherFirst]) {
     assert.equal(page.error, undefined, page.error)
     assert.equal(page.require, 'undefined', 'no Node')
@@ -60,18 +62,28 @@ try {
     assert.match(page.missing, /does not answer "missing"/)
   }
   assert.deepEqual(hits, [], 'nothing a page did reached the network')
+  assert.deepEqual(connections, [], 'no preconnect, ping or WebRTC socket reached a loopback listener')
+  assert.deepEqual(datagrams, [], 'no WebRTC packet reached a loopback listener')
   assert.deepEqual(studio.reply, { pong: { from: 'studio' }, by: 'studio' }, "studio's page reached studio's plugin")
   assert.deepEqual(otherFirst.reply, { pong: { from: 'other' }, by: 'other' })
   assert.deepEqual(studio.heard, [{ from: 'plugin' }], "studio's page heard its plugin's event")
   assert.deepEqual(other.heard, [], "the other page heard nothing of studio's plugin")
   assert.equal(studioOnline, false, 'the page heard the desk go offline')
   assert.equal(offline, true)
-  assert.equal(refused.length, 1, "one plugin's origin on another's partition is refused before it exists")
-  assert.match(refused[0], /^harnessdesk-app-studio harnessdesk-app:\/\/other\//)
+  assert.equal(refused.length, 2, 'a page on an unsealed session, and one plugin\'s origin on another\'s partition, are refused before they exist')
+  assert.match(refused[0], /^harnessdesk-app-studio harnessdesk-app:\/\/studio\//)
+  assert.match(refused[1], /^harnessdesk-app-studio harnessdesk-app:\/\/other\//)
   assert.match(plain, /It has no screen of its own\./)
   assert.ok(notes.some(note => note.pluginId === 'studio' && note.state === 'ready'), 'the desk heard the page was ready')
   assert.ok(!notes.some(note => note.pluginId === 'plain'), 'the plain plugin never connected')
-  console.log('App sandbox: no Node, no desk, no network, no other plugin, one line to its own plugin — passed.')
+  assert.equal(notes.filter(note => note.pluginId === 'studio' && note.state === 'ready').length, 1, 'ready is told once')
+  assert.equal(loud.cause, 'too-large', 'a message over 1 MB closed its page')
+  assert.equal(chatty.cause, 'flood', 'a flood of messages closed its page')
+  assert.ok(!notes.some(note => note.pluginId === 'loud' && note.state === 'ready'), 'nothing the loud page sent reached the desk')
+  assert.equal(notes.filter(note => note.pluginId === 'chatty' && note.state === 'ready').length, 1, 'two thousand readies are told once, then close the page')
+  assert.ok(!notes.some(note => note.state === 'page-gone' && (note.pluginId === 'chatty' || note.pluginId === 'loud')), 'a page the desk closed is told as closed, not as having failed')
+  assert.deepEqual(studioAfter, { pong: { from: 'after' }, by: 'studio' }, "another plugin's page is untouched")
+  console.log('App sandbox: no Node, no desk, no network, no other plugin, one line to its own plugin, closed when it floods it — passed.')
 } finally {
   await rm(profile, { recursive: true, force: true })
 }

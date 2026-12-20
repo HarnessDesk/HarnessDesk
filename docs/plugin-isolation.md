@@ -469,7 +469,7 @@ request.
 | **Enable / disable** | Enabling starts the process. Disabling stops it and withdraws its contributions. The plugin stays listed in Settings either way, under the same instance id, showing the access it gets back when it is turned on: the grants of the agreed manifest, or none when the manifest is no longer that one. |
 | **Configure** | The setting goes to that plugin's process only. The host keeps the stored value and replays it after every restart. |
 | **Crash** | The calls in flight on that pipe fail at once and their leases close. A plugin gets three restarts, after 250 ms, 1 s and 4 s. A fourth crash with no healthy run in between marks it failed, with the reason, and it stays stopped until the person enables it again. A healthy run is 30 s up, or any event from the plugin. No other plugin is affected. |
-| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. |
+| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on, unless it does not answer that either, and then it is killed the same way. |
 | **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
 
@@ -486,16 +486,25 @@ from everything but its own plugin process.
 - **An origin of its own,** `harnessdesk-app://<plugin id>`, in a browsing
   session of its own that keeps nothing on disk. The origin serves the folder
   of the page's entry file, inside the plugin's own directory, and the desk's
-  kit (its design tokens as CSS, a few controls and the bridge script).
+  kit (its design tokens as CSS, a few controls and the bridge script). It
+  never serves the plugin's manifest, a hidden file or folder (which includes
+  what the desk writes into the plugin's directory), or `node_modules`. The
+  session's walls are all in place before the page's web view is attached;
+  a web view on a session that is not yet sealed is refused.
 - **One message port,** handed to it by the desk. Each message is JSON text,
-  at most 1 MB. A message names a method of its own plugin process, and the
-  process answers; the process can post events back. Nothing else travels on
-  the port.
+  at most 1 MB, and at most 300 a second. A message names a method of its own
+  plugin process, and the process answers; the process can post events back.
+  Nothing else travels on the port. A page that sends anything else (not
+  text, too large, or too many) is closed at its first such message: its port
+  and its web view are closed, and the desk draws why in its place.
 
 **What the page cannot do:**
 - **Reach the network.** Every request that is not to its own origin is
   refused by its session, whatever the page's code or content policy says.
-  Its content policy also admits only its own origin, and no inline script.
+  What does not pass as a request, such as a preconnect or hyperlink
+  auditing, goes to a proxy that answers nothing, with no exception for
+  local addresses, and WebRTC sends nothing but through that proxy. Its
+  content policy also admits only its own origin, and no inline script.
 - **See the desk.** It runs in Chromium's sandbox with context isolation and
   no Node. Its only global from the desk asks for the port, once; the desk's
   page, the wire, its token and the file system are out of reach.
@@ -503,12 +512,19 @@ from everything but its own plugin process.
   host, and its storage is in another session. A message from one plugin's
   page is delivered to that plugin's process and no other: the desk binds a
   port to the plugin whose origin asked for it.
+- **Outlive the plugin it was opened for.** A port is bound to the plugin as
+  it was when the page opened. If the plugin is turned off, restarted,
+  installed again or removed, or its grant changes, the port is closed and
+  every call on it is refused; Reload opens the page for the plugin as it is
+  now.
 - **Open windows, dialogs or downloads.** New windows, navigation away from
   its own origin, `alert` and its kin, permission prompts and downloads are
   all refused.
 - **Draw the desk's own chrome.** The top bar, the sidebar row's state and
   every ask the desk puts to the person are drawn by the desk, outside the
-  page. The page cannot set a badge, a count or a colour on its row, and it
+  page. The chip beside the app's name says where it was installed from, from
+  the desk's own record, never a name the plugin gives itself. The page
+  cannot set a badge, a count or a colour on its row, and it
   cannot draw or imitate a consent ask: while the desk asks, the page is
   dimmed and takes no input.
 
@@ -522,6 +538,8 @@ created, and the scheme does not answer for it.
 
 **When something fails:**
 - If only the page fails, Reload brings it back; the process keeps running.
+- If the page breaks the port's rules, the desk closes it and draws why, with
+  Reload; the process keeps running.
 - If the process quits, the desk restarts it once. A second quit within five
   minutes leaves it stopped, with Restart and its log.
 - If the plugin is refused at start (its manifest changed since the person

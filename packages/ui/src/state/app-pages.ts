@@ -124,16 +124,36 @@ export const crashSentence = (state: Extract<AppPageState, { kind: 'crashed' }>,
 export const APP_LOADING_SHOWN_MS = 500
 export const APP_NOT_ANSWERING_MS = 15_000
 
-/** Where a plugin's install came from, for the chip beside its name: the desk's fact, never the plugin's claim. */
+/**
+ * Where a plugin was installed from, for the chip beside its name: the desk's
+ * record of the install, never the plugin's claim, and never a publisher's
+ * name, which nothing here vouches for.
+ */
 export const appSourceLabel = (plugin: PluginInstance): string => {
   const source = plugin.identity.source
-  if (source.kind === 'builtin') return 'Built in'
-  if (source.kind === 'npm') {
-    // Its scope is its publisher; an unscoped package is named for itself.
-    const name = source.specifier.replace(/(.)@[^@/]*$/, '$1')
-    return name.startsWith('@') ? name.slice(1).split('/')[0]! : name
+  return source.kind === 'builtin' ? 'Built in' : source.kind === 'npm' ? 'From npm' : 'From a folder'
+}
+
+/** The chip's hover: the package or folder it was installed from. */
+export const appSourceTitle = (plugin: PluginInstance): string => {
+  const source = plugin.identity.source
+  return source.kind === 'builtin' ? 'Comes with HarnessDesk'
+    : source.kind === 'npm' ? `Installed from the npm package ${source.specifier}`
+      : `Installed from ${source.path}`
+}
+
+/** Why the desk closed a page, as the shell reports it (`app-bridge.mjs`, `PAGE_CLOSED`). */
+export type AppPageClosed = 'not-text' | 'too-large' | 'flood' | 'stale'
+
+/** The closed page's sentence. Its process runs on unless the cause was its plugin changing. */
+export const pageClosedSentence = (cause: AppPageClosed | undefined): string => {
+  switch (cause) {
+    case 'too-large': return 'It sent a message over 1 MB, so HarnessDesk closed it. Its process is still running.'
+    case 'flood': return 'It sent more messages in a second than a page may, so HarnessDesk closed it. Its process is still running.'
+    case 'not-text': return 'It sent something other than text, so HarnessDesk closed it. Its process is still running.'
+    case 'stale': return 'Its plugin was stopped, changed or installed again since the page opened.'
+    default: return 'HarnessDesk closed it.'
   }
-  return 'Local'
 }
 
 /** The folder or package to read again when the person reviews a changed plugin; null when it has none. */

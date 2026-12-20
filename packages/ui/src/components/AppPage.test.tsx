@@ -32,11 +32,13 @@ let container: HTMLDivElement
 let root: Root
 let pageEvents: ((event: AppPageEvent) => void) | null
 let setDesk: ReturnType<typeof vi.fn>
+let prepare: ReturnType<typeof vi.fn>
 
-const shell = () => {
+const shell = (sealed = true) => {
   setDesk = vi.fn()
+  prepare = vi.fn(async () => sealed)
   ;(window as { harnessdesk?: unknown }).harnessdesk = {
-    appPages: { setDesk, onEvent: (handler: (event: AppPageEvent) => void) => { pageEvents = handler; return () => { pageEvents = null } } },
+    appPages: { prepare, setDesk, onEvent: (handler: (event: AppPageEvent) => void) => { pageEvents = handler; return () => { pageEvents = null } } },
   }
 }
 
@@ -55,10 +57,15 @@ const storeWith = (plugins: readonly PluginInstance[], patch: Partial<AppSnapsho
   } as unknown as AppStore & { restartPlugin: ReturnType<typeof vi.fn>; openDestination: ReturnType<typeof vi.fn> }
 }
 
-const mountPage = (store: AppStore) => act(() => root.render(<StoreProvider store={store}><TopBarProvider>
-  <TopBarOutlet owner="destination:app" fallback={{ place: 'nothing', more: () => null }} />
-  <DestinationPageScope owner="destination:app" active><AppPage id="video-studio" /></DestinationPageScope>
-</TopBarProvider></StoreProvider>))
+// Mounted, then the shell's answer to sealing its session is let in.
+const mountPage = async (store: AppStore) => {
+  act(() => root.render(<StoreProvider store={store}><TopBarProvider>
+    <TopBarOutlet owner="destination:app" fallback={{ place: 'nothing', more: () => null }} />
+    <DestinationPageScope owner="destination:app" active><AppPage id="video-studio" /></DestinationPageScope>
+  </TopBarProvider></StoreProvider>))
+  await act(async () => {})
+}
+const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === label)
 
 const text = () => container.textContent ?? ''
 const guest = () => container.querySelector('webview')
@@ -82,26 +89,39 @@ it('is a main destination', () => {
 })
 
 describe('the app page', () => {
-  it('keeps the desk’s bar: the app’s name, where it came from, and Reload', () => {
+  it('keeps the desk’s bar: the app’s name, where it was installed from, and Reload', async () => {
     shell()
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
     const reload = container.querySelector<HTMLButtonElement>('[aria-label="Reload Video Studio"]')
     expect(reload).toBeTruthy()
     expect(text()).toContain('Video Studio')
-    expect(text()).toContain('Local')
+    expect(text()).toContain('From a folder')
+    expect(container.querySelector('[title="Installed from /plugins/video-studio"]')).toBeTruthy()
   })
 
-  it('fills the main area with its page, on its own origin and partition', () => {
+  it('fills the main area with its page, on its own origin and partition, once its session is sealed', async () => {
     shell()
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
+    expect(prepare).toHaveBeenCalledWith('video-studio')
     expect(guest()?.getAttribute('src')).toBe('harnessdesk-app://video-studio/')
     expect(guest()?.getAttribute('partition')).toBe('harnessdesk-app-video-studio')
   })
 
-  it('says it is starting after half a second, and not answering after fifteen', () => {
+  it('draws no page when its session could not be sealed, and Reload tries again', async () => {
+    shell(false)
+    await mountPage(storeWith([studio()]))
+    expect(guest()).toBeNull()
+    expect(text()).toContain("Video Studio's page could not be opened")
+    prepare.mockResolvedValue(true)
+    await act(async () => button('Reload')!.click())
+    expect(prepare).toHaveBeenCalledTimes(2)
+    expect(guest()).toBeTruthy()
+  })
+
+  it('says it is starting after half a second, and not answering after fifteen', async () => {
     vi.useFakeTimers()
     shell()
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
     expect(text()).not.toContain('Starting Video Studio…')
     act(() => { vi.advanceTimersByTime(500) })
     expect(text()).toContain('Starting Video Studio…')
@@ -110,10 +130,10 @@ describe('the app page', () => {
     expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Restart')).toBe(true)
   })
 
-  it('shows the page once it says it is ready', () => {
+  it('shows the page once it says it is ready', async () => {
     vi.useFakeTimers()
     shell()
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
     act(() => { vi.advanceTimersByTime(600) })
     act(() => pageEvents?.({ pluginId: 'other', state: 'ready' }))
     expect(text()).toContain('Starting Video Studio…')
@@ -122,17 +142,34 @@ describe('the app page', () => {
     expect(guest()?.hasAttribute('inert')).toBe(false)
   })
 
-  it('offers Reload when only the page failed', () => {
+  it('offers Reload when only the page failed', async () => {
     shell()
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
     act(() => pageEvents?.({ pluginId: 'video-studio', state: 'page-gone' }))
     expect(text()).toContain('Video Studio’s page stopped'.replace('’', "'"))
     expect(text()).toContain('Its process is still running.')
   })
 
-  it('draws a refusal in the page’s place, with the way back', () => {
+  it('draws why the desk closed a page, in its place, with Reload', async () => {
     shell()
-    mountPage(storeWith([studio({ state: { type: 'failed', message: 'Its manifest has changed since it was installed. Install it again to review what it asks for; it stays off until then.' } as PluginState })]))
+    await mountPage(storeWith([studio()]))
+    const view = guest() as HTMLElement & { getWebContentsId?: () => number }
+    view.getWebContentsId = () => 41
+    act(() => { view.dispatchEvent(new Event('did-attach')) })
+    // A note about a page already replaced is not this page's.
+    act(() => pageEvents?.({ pluginId: 'video-studio', guestId: 40, state: 'closed', cause: 'flood' }))
+    expect(text()).not.toContain('page was closed')
+    act(() => pageEvents?.({ pluginId: 'video-studio', guestId: 41, state: 'closed', cause: 'flood' }))
+    expect(text()).toContain("Video Studio's page was closed")
+    expect(text()).toContain('more messages in a second than a page may')
+    expect(guest()?.getAttribute('data-under')).toBe('cover')
+    await act(async () => button('Reload')!.click())
+    expect(text()).not.toContain('page was closed')
+  })
+
+  it('draws a refusal in the page’s place, with the way back', async () => {
+    shell()
+    await mountPage(storeWith([studio({ state: { type: 'failed', message: 'Its manifest has changed since it was installed. Install it again to review what it asks for; it stays off until then.' } as PluginState })]))
     expect(text()).toContain("Video Studio didn't start")
     const labels = [...container.querySelectorAll('button')].map(button => button.textContent)
     expect(labels).toContain('Review and allow')
@@ -143,7 +180,7 @@ describe('the app page', () => {
   it('draws a crash with when it quit, Restart and its log', async () => {
     shell()
     const store = storeWith([studio({ state: { type: 'failed', message: 'crashed repeatedly' } as PluginState, app: { icon: null, stopped: { at: new Date(2026, 11, 19, 14, 31).getTime(), code: 1, signal: null } } })])
-    mountPage(store)
+    await mountPage(store)
     expect(text()).toContain('Video Studio stopped')
     expect(text()).toMatch(/Its process quit at .*\(exit code 1\)/)
     const restart = [...container.querySelectorAll('button')].find(button => button.textContent === 'Restart')!
@@ -154,9 +191,9 @@ describe('the app page', () => {
     expect(document.body.textContent).toContain('Error: render failed')
   })
 
-  it('carries the desk’s offline notice, and tells its pages', () => {
+  it('carries the desk’s offline notice, and tells its pages', async () => {
     shell()
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
     const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     act(() => { window.dispatchEvent(new Event('offline')) })
     expect(text()).toContain("You're offline.")
@@ -164,14 +201,14 @@ describe('the app page', () => {
     online.mockRestore()
   })
 
-  it('lends its pages the desk’s tokens when it opens', () => {
+  it('lends its pages the desk’s tokens when it opens', async () => {
     shell()
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
     expect(setDesk).toHaveBeenCalledWith(expect.objectContaining({ tokens: expect.any(Object) }))
   })
 
-  it('says where it opens in a plain browser, with no page at all', () => {
-    mountPage(storeWith([studio()]))
+  it('says where it opens in a plain browser, with no page at all', async () => {
+    await mountPage(storeWith([studio()]))
     expect(text()).toContain('Video Studio opens in the HarnessDesk app')
     expect(guest()).toBeNull()
   })
@@ -182,20 +219,20 @@ describe('the app page', () => {
       await act(async () => document.querySelector<HTMLButtonElement>('[data-topbar="more"] button')!.click())
       return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     }
-    mountPage(storeWith([studio()]))
+    await mountPage(storeWith([studio()]))
     expect((await items()).map(one => one.textContent?.trim())).not.toContain('Show in sidebar')
     act(() => root.unmount())
     root = createRoot(container)
     const store = storeWith([studio()], { hiddenApps: ['video-studio'] })
-    mountPage(store)
+    await mountPage(store)
     const show = (await items()).find(one => one.textContent?.trim() === 'Show in sidebar')!
     act(() => show.click())
     expect(store.setAppHidden).toHaveBeenCalledWith('video-studio', false)
   })
 
-  it('says an uninstalled app is gone', () => {
+  it('says an uninstalled app is gone', async () => {
     shell()
-    mountPage(storeWith([]))
+    await mountPage(storeWith([]))
     expect(text()).toContain('This app is not installed')
   })
 })

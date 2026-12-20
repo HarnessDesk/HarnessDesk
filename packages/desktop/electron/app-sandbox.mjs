@@ -26,6 +26,8 @@ export const APP_SCHEME = 'harnessdesk-app'
 export const APP_KIT_PATH = '/.harnessdesk/kit/1/'
 
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** What a plugin id is: the plugin host's own rule. */
+export const APP_PLUGIN_ID = PLUGIN_ID
 
 /** No `persist:` prefix: an app page's session keeps nothing on disk. Its state lives in its plugin process. */
 export const appPartition = (pluginId) => `harnessdesk-app-${pluginId}`
@@ -104,11 +106,28 @@ const within = (root, path) => {
   return step === '' || (!step.startsWith('..') && !isAbsolute(step))
 }
 
+/** The manifest's name, as the installer writes it; never served. */
+const APP_MANIFEST = 'harnessdesk.plugin.json'
+
+/**
+ * Whether a path inside a plugin's folder is never a page's to load: its
+ * manifest, anything hidden (a name starting with a dot, which is also where
+ * the host keeps what it writes there), and installed packages. `steps` is
+ * the path relative to the plugin's folder.
+ */
+export const hiddenFromPage = (steps) => {
+  const parts = steps.split(/[\\/]/).filter(Boolean)
+  return parts.some(part => part.startsWith('.') || part.toLowerCase() === 'node_modules')
+    || (parts.length === 1 && parts[0].toLowerCase() === APP_MANIFEST)
+}
+
 /**
  * The file a request path names inside a page's folder, followed through
- * links and refused when it lands outside; null when there is none.
+ * links and refused when it lands outside, or on a file `hiddenFromPage`
+ * keeps from it; null when there is none. `directory` is the plugin's own
+ * folder, which the page's folder is inside.
  */
-export const appFileFor = async (root, pathname, entry) => {
+export const appFileFor = async (root, pathname, entry, directory = root) => {
   let decoded
   try { decoded = decodeURIComponent(pathname) } catch { return null }
   if (decoded === '/' || decoded === '') decoded = `/${entry}`
@@ -118,6 +137,8 @@ export const appFileFor = async (root, pathname, entry) => {
   try {
     const real = await realpath(join(root, ...parts))
     if (!within(await realpath(root), real)) return null
+    const plugin = await realpath(directory)
+    if (!within(plugin, real) || hiddenFromPage(relative(plugin, real))) return null
     return (await stat(real)).isFile() ? real : null
   } catch {
     return null
@@ -162,7 +183,7 @@ export const serveAppRequest = async (request, { pluginId, page, kitDirectory, t
   }
   const served = await page(pluginId)
   if (!served?.ok) return answer(403, served?.reason ?? 'This screen is not available.')
-  const file = await appFileFor(served.root, url.pathname, served.entry)
+  const file = await appFileFor(served.root, url.pathname, served.entry, served.directory ?? served.root)
   if (!file) return answer(404, 'Not found.')
   const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
   if (request.method === 'HEAD') return answer(200, null, type)
@@ -170,24 +191,35 @@ export const serveAppRequest = async (request, { pluginId, page, kitDirectory, t
 }
 
 /**
- * The walls of one plugin's session. Called once per session, before the
- * page's web view attaches, so nothing loads before they stand.
+ * Where everything a page's session sends goes when it is not a request the
+ * line below answers: a proxy that is not there. `<-loopback>` takes away
+ * Chromium's own exception for this machine's addresses, so a socket to
+ * this machine meets the same dead end as one to anywhere else.
  */
-export const hardenAppSession = (ses, pluginId, serve) => {
+export const APP_PROXY = Object.freeze({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1', proxyBypassRules: '<-loopback>' })
+
+/**
+ * The walls of one plugin's session. Resolves once every wall stands, the
+ * proxy included, and rejects when one could not be put up; the desk lets a
+ * page attach only to a session whose walls stood (`app-pages.mjs`).
+ */
+export const hardenAppSession = async (ses, pluginId, serve) => {
   const own = appOrigin(pluginId)
   ses.protocol.handle(APP_SCHEME, request => serve(request))
   // The network, every scheme of it: only its own origin is answered.
   ses.webRequest.onBeforeRequest((details, callback) => {
     callback({ cancel: !(details.url === own || details.url.startsWith(`${own}/`)) })
   })
-  // A request that got past the line above would meet a proxy that is not there.
-  void ses.setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1', proxyBypassRules: '' })?.catch?.(() => {})
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   ses.setPermissionCheckHandler(() => false)
   ses.setDevicePermissionHandler?.(() => false)
   ses.setDisplayMediaRequestHandler?.((_request, callback) => callback({}))
   ses.setSpellCheckerEnabled?.(false)
   ses.on('will-download', event => event.preventDefault())
+  // What sends without a request the line above sees, a WebRTC socket or a
+  // preconnect, meets the proxy; WebRTC sends nothing that bypasses it
+  // (`guardAppGuest`).
+  await ses.setProxy(APP_PROXY)
 }
 
 /**
@@ -230,5 +262,6 @@ export const guardAppGuest = (guest, pluginId) => {
   for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
     guest.on(name, (event, url) => { if (!ownUrl(event?.url ?? url)) event.preventDefault() })
   }
+  // WebRTC only through the proxy, which is not there: no UDP of its own.
   guest.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
 }
