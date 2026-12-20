@@ -343,6 +343,37 @@ test('the Windows build is a per-user x64 installer with the Lead Node and no ma
   const workflow = readFileSync(new URL('../../../.github/workflows/windows.yml', import.meta.url), 'utf8')
   assert.match(workflow, /runs-on: windows-latest/)
   assert.match(workflow, /pnpm run dist:win/)
-  assert.match(workflow, /node script\/smoke-windows\.mjs release\/win-unpacked\/HarnessDesk\.exe/)
+  assert.match(workflow, /node script\/smoke-windows-linux\.mjs release\/win-unpacked\/HarnessDesk\.exe/)
+  assert.match(workflow, /^permissions:\n  contents: read$/m)
+})
+
+/**
+ * The Linux app: an unsigned x64 .deb that installs under /opt with the Lead's
+ * own `bin/node`, registers the harnessdesk:// links, and carries none of the
+ * macOS helpers, built and smoked on a Linux runner for the same reason the
+ * Windows one is built on Windows. The deb's own install script sets up the
+ * Chromium sandbox (an AppArmor profile on Ubuntu 24.04 and later).
+ */
+test('the Linux build is an x64 .deb with the Lead Node, the link scheme and no macOS helpers', () => {
+  const linux = manifest.build.linux
+  assert.deepEqual(linux.target, [{ target: 'deb', arch: ['x64'] }])
+  assert.equal(linux.executableName, 'harnessdesk')
+  assert.match(linux.maintainer, /<[^@\s]+@harnessdesk\.app>$/, 'a .deb needs a maintainer address, and it is the project’s')
+  assert.deepEqual(linux.extraResources, [{ from: '.lead-node/linux-${arch}', to: 'lead-node', filter: ['bin/node', 'LICENSE'] }])
+  assert.deepEqual(linux.protocols, [{ name: 'HarnessDesk', schemes: ['harnessdesk'] }])
+  // Electron names the window's class after desktopName, and the entry's file and StartupWMClass follow it,
+  // so a dock puts the running window under the launcher's icon rather than beside it.
+  assert.equal(manifest.desktopName, `${linux.executableName}.desktop`)
+  assert.equal(linux.syncDesktopName, true)
+  assert.ok(linux.files.includes('!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**'))
+  assert.ok(linux.files.includes('!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-*/**'))
+  assert.equal(manifest.build.deb.packageName, 'harnessdesk')
+  assert.match(manifest.scripts['pack:linux'], /--linux dir --x64 --publish never/)
+  assert.match(manifest.scripts['dist:linux'], /--linux deb --x64 --publish never/)
+  const workflow = readFileSync(new URL('../../../.github/workflows/linux.yml', import.meta.url), 'utf8')
+  assert.match(workflow, /runs-on: ubuntu-24\.04/)
+  assert.match(workflow, /pnpm run dist:linux/)
+  assert.match(workflow, /apt-get install -y xvfb \.\/packages\/desktop\/release\/\*\.deb/, 'the smoke runs the installed package, the copy a person gets')
+  assert.match(workflow, /xvfb-run -a node script\/smoke-windows-linux\.mjs \/opt\/HarnessDesk\/harnessdesk/)
   assert.match(workflow, /^permissions:\n  contents: read$/m)
 })

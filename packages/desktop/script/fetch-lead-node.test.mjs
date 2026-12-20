@@ -87,12 +87,13 @@ test('a copy verified for another pin is fetched and checked again', async (t) =
   assert.equal(calls.length, 2)
 })
 
-test('an unanswered download, an unpinned architecture and a non-macOS pack all fail the build', async (t) => {
+test('an unanswered download, an unpinned architecture and an unpacked platform all fail the build', async (t) => {
   const dir = into(t)
   await assert.rejects(fetchLeadNode({ arch: 'arm64', into: dir, pin: { version: '26.0.0', sha256: { arm64: '0'.repeat(64) } },
     fetch: async () => new Response('gone', { status: 404 }), log: () => {} }), /answered 404/)
   await assert.rejects(fetchLeadNode({ arch: 'ia32', into: dir, fetch: async () => { throw new Error('must not fetch') }, log: () => {} }), /no pinned SHA-256/)
-  await assert.rejects(beforePack({ electronPlatformName: 'linux', arch: 1 }), /macOS and Windows only, not linux/)
+  await assert.rejects(beforePack({ electronPlatformName: 'freebsd', arch: 1 }), /macOS, Windows and Linux only, not freebsd/)
+  await assert.rejects(beforePack({ electronPlatformName: 'linux', arch: 3 }), /no pinned Node for linux/)
   await assert.rejects(beforePack({ electronPlatformName: 'darwin', arch: 4 }), /no pinned Node/)
   await assert.rejects(beforePack({ electronPlatformName: 'win32', arch: 3 }), /no pinned Node for win32/)
 })
@@ -101,6 +102,13 @@ test('the pin names a SHA-256 for the Windows architecture the app ships, and it
   assert.deepEqual(Object.keys(LEAD_NODE.win32).sort(), ['x64'])
   assert.match(LEAD_NODE.win32.x64, /^[0-9a-f]{64}$/)
   assert.equal(leadNodeUrl(LEAD_NODE.version, 'x64', 'win32'), `https://nodejs.org/dist/v${LEAD_NODE.version}/node-v${LEAD_NODE.version}-win-x64.zip`)
+})
+
+test('the pin names a SHA-256 for the Linux architecture the app ships, and its archive is the tarball', () => {
+  assert.deepEqual(Object.keys(LEAD_NODE.linux).sort(), ['x64'])
+  assert.match(LEAD_NODE.linux.x64, /^[0-9a-f]{64}$/)
+  assert.equal(leadNodeUrl(LEAD_NODE.version, 'x64', 'linux'), `https://nodejs.org/dist/v${LEAD_NODE.version}/node-v${LEAD_NODE.version}-linux-x64.tar.gz`)
+  assert.equal(leadNodeUrl(LEAD_NODE.version, 'arm64'), `https://nodejs.org/dist/v${LEAD_NODE.version}/node-v${LEAD_NODE.version}-darwin-arm64.tar.gz`)
 })
 
 test('a verified Windows archive leaves only node.exe and its licence, read without any unzip tool', async (t) => {
