@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   actionLabel,
+  GLOBAL_SCOPE,
   PHONE_BLOCK_SET,
   jsonBytes,
   PHONE_CARD_ASK_MS,
@@ -29,6 +30,7 @@ import {
   type PhoneCardsRefusal,
   type PluginInstance,
   type UiContribution,
+  scopeApplies,
 } from '@harnessdesk/protocol'
 import { scrubText } from './phone-redact.js'
 
@@ -277,7 +279,13 @@ export class PhoneCards {
       if (!plugin.enabled || plugin.state.type !== 'active' || plugin.permissions.ui.phone !== true) continue
       const owner = String(plugin.instanceId)
       const mine = plugin.contributions.filter(one => String(one.owner) === owner)
-      const commands = new Map(mine.filter((one): one is CommandContribution => one.kind === 'command').map(one => [one.name, one]))
+      // The commands as a press runs them: with no conversation, and the first of each name whose scope applies, as
+      // the plugin host picks it. A command only a conversation has is no button on a phone.
+      const commands = new Map<string, CommandContribution>()
+      for (const one of mine) {
+        if (one.kind !== 'command' || commands.has(one.name) || !scopeApplies(one.scope ?? GLOBAL_SCOPE, {})) continue
+        commands.set(one.name, one)
+      }
       const panels = mine.filter((one): one is UiContribution => one.kind === 'ui' && one.component === 'hd.panel'
         && Array.isArray(one.surfaces) && one.surfaces.includes('phone') && one.surfaces.includes('desk'))
         .sort((a, b) => a.order - b.order)

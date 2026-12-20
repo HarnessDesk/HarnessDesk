@@ -41,11 +41,11 @@ const plugin = (id: string, contributions: (owner: string) => readonly Contribut
 
 let ids = 0
 const panel = (owner: string, label: string, data: unknown, extra: Contribution = {}): Contribution => ({
-  kind: 'ui', id: `ui-${ids++}`, owner, revision: 1, scope: {}, slot: 'sidebar.panel', label, order: 0, component: 'hd.panel',
+  kind: 'ui', id: `ui-${ids++}`, owner, revision: 1, scope: { kind: 'global' }, slot: 'sidebar.panel', label, order: 0, component: 'hd.panel',
   data, surfaces: ['desk', 'phone'], ...extra,
 })
 const command = (owner: string, name: string, action?: string): Contribution => ({
-  kind: 'command', id: `cmd-${ids++}`, owner, revision: 1, scope: {}, name, description: name, ...(action ? { action } : {}),
+  kind: 'command', id: `cmd-${ids++}`, owner, revision: 1, scope: { kind: 'global' }, name, description: name, ...(action ? { action } : {}),
 })
 
 const STOP = { id: 'stop-trading', sentence: 'Close every open position', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false } as const
@@ -274,6 +274,28 @@ test('a question is to the step it showed: a button whose step changes under it 
   assert.deepEqual(f.ran, [])
   assert.equal((await f.cards.answer({ ask: renewed.status === 'ask' ? renewed.ask.ask : '', yes: true })).status, 'ran')
   assert.deepEqual(f.ran, [{ name: 'go', argument: '', owner: 'acme-arena#1' }])
+})
+
+test('a button is the command a press runs: the first of its name with no conversation, as the plugin host picks it', async () => {
+  // A global command that asks, then one of the same name for one conversation only that does not: a phone press has
+  // no conversation, so it runs the first, and the card must say it asks.
+  const f = fake([plugin('acme-arena', owner => [
+    panel(owner, 'Arena today', { blocks: [{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }] }),
+    command(owner, 'stop-all', 'stop-trading'),
+    { ...command(owner, 'stop-all'), scope: { kind: 'session', sessionId: 'chat-a' } },
+  ], { name: 'Arena', actions: [STOP] })])
+  const card = await f.cards.read({ plugin: 'acme-arena', card: 'arena-today' })
+  const block = card.blocks.find(one => one.type === 'actions')
+  assert.deepEqual(block?.type === 'actions' && block.actions.map(one => one.asks), [true])
+  const pressed = await f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('stop-all', '') })
+  assert.equal(pressed.status, 'ask')
+  assert.deepEqual(f.ran, [])
+  // A button whose command only a conversation has cannot run from a phone, so its card is not served.
+  const g = fake([plugin('acme-arena', owner => [
+    panel(owner, 'Arena today', { blocks: [{ type: 'actions', actions: [{ label: 'Refresh', command: 'refresh' }] }] }),
+    { ...command(owner, 'refresh'), scope: { kind: 'session', sessionId: 'chat-a' } },
+  ], { name: 'Arena' })])
+  assert.deepEqual((await g.cards.list({})).plugins, [])
 })
 
 test('a question nobody answers in time is a no, and a yes that cannot be recorded is not acted on', async () => {

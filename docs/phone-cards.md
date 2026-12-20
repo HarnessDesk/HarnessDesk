@@ -9,6 +9,7 @@ This page is the contract the phone app follows. How a plugin makes a card is in
 - The plugin asks for `"ui": { "phone": true }` in its manifest. The install sheet says so in its own line, **Show cards on your phone**, and a plugin that does not ask shows no card.
 - The panel lists both surfaces, `surfaces: ['desk', 'phone']`. A card is always a panel the desk can draw too; there are no phone-only cards.
 - The plugin is installed, turned on and running. A plugin that stops takes its cards with it.
+- Every button names one of the plugin's own commands as a press runs it: with no conversation, the first command of that name whose scope applies. Whether the button asks comes from that command. A card with a button whose command only a conversation has is not served.
 - The phone is paired with the desk. Reading cards needs the phone's **read** tier, pressing a button **run**, and answering the question a button asks **answer**: the three tiers a phone gets by default, each of which the person can take away at the desk.
 
 ## Methods
