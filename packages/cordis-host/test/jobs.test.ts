@@ -161,6 +161,32 @@ test('a plugin runs at most its limit at once; the rest wait their turn in order
   await board.dispose()
 })
 
+test('a job stopped before it ran keeps nothing of its input', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory, concurrency: 1 })
+  await board.load()
+  let release: (() => void) | null = null
+  board.setRunner(() => new Promise((resolve) => { release = () => resolve(null) }))
+  const first = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', input: { take: 1 }, startedBy: 'agent' })
+  await until(() => release !== null)
+  const waiting = Array.from({ length: 20 }, (_, take) =>
+    board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', input: { take, notes: 'x'.repeat(1000) }, startedBy: 'agent' }))
+  assert.equal(board.heldInputs, 21, 'the running job and the twenty waiting')
+  for (const job of waiting) board.stop(job.id)
+  assert.equal(board.forget(waiting.map((job) => job.id)), 20)
+  assert.equal(board.heldInputs, 1, 'only the job that is running still holds its input')
+  release!()
+  await board.settled(first.id)
+  assert.equal(board.heldInputs, 0)
+  const last = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', input: { take: 2 }, startedBy: 'agent' })
+  await until(() => board.get(last.id)?.state === 'running')
+  board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', input: { take: 3 }, startedBy: 'agent' })
+  await board.dispose()
+  assert.equal(board.heldInputs, 1, 'a desk going away lets go of what was waiting at once')
+  release!()
+  await until(() => board.heldInputs === 0)
+})
+
 test('a job whose code ignores Stop keeps its slot until it returns: its plugin never runs more than its limit', async (t) => {
   const directory = await temporary(t, 'hd-jobs-')
   const board = new JobBoard({ directory, concurrency: 2 })

@@ -224,6 +224,11 @@ export class JobBoard {
     return this.#jobs.get(job.id)!
   }
 
+  /** How many jobs' inputs the board holds: one for each job that has not run yet. */
+  get heldInputs(): number {
+    return this.#inputs.size
+  }
+
   get(id: string): PluginJob | undefined {
     return this.#jobs.get(id)
   }
@@ -254,6 +259,8 @@ export class JobBoard {
     if (!job || isFinishedJobState(job.state)) return false
     const queued = this.#queue.indexOf(id)
     if (queued >= 0) this.#queue.splice(queued, 1)
+    // A job that never ran never needs its input: the record keeps the rest.
+    if (!this.#live.has(id)) this.#inputs.delete(id)
     this.#settle(id, { state: 'cancelled', error: reason })
     this.#live.get(id)?.controller.abort(new Error(reason))
     return true
@@ -368,6 +375,7 @@ export class JobBoard {
   async dispose(): Promise<void> {
     if (this.#disposed) return
     this.#disposed = true
+    for (const id of this.#queue) this.#inputs.delete(id)
     this.#queue.length = 0
     for (const job of this.#jobs.values()) {
       if (isFinishedJobState(job.state)) continue
@@ -399,7 +407,10 @@ export class JobBoard {
     const runner = this.#runner
     const job = this.#jobs.get(id)
     const held = this.#inputs.get(id)
-    if (!runner || !job || !held || job.state !== 'queued') return
+    if (!runner || !job || !held || job.state !== 'queued') {
+      this.#inputs.delete(id)
+      return
+    }
     const live: Live = { controller: new AbortController(), plugin: job.plugin, released: false }
     this.#live.set(id, live)
     const workDir = this.#workDir(id)
