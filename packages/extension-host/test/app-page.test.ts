@@ -136,7 +136,8 @@ test('a screen whose plugin does not name ctx.app is not listed, gets no page or
   const logger = {
     warn: (message: string, details?: unknown) => {
       const fields = (details ?? {}) as Record<string, unknown>
-      if (fields['plugin'] === 'unnamed') warned.push(`${message}: ${String(fields['error'])}`)
+      // Only the manifest problem: a host without a sandbox also warns that the plugin runs unconfined.
+      if (fields['plugin'] === 'unnamed' && message.includes('manifest problem')) warned.push(`${message}: ${String(fields['error'])}`)
     },
   }
   const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true, logger })
