@@ -1150,9 +1150,14 @@ export interface HostMethods {
     params: { readonly session: string; readonly id: string; readonly answers: readonly { choices: readonly string[]; text?: string }[] }
     result: Record<string, never>
   }
+  /**
+   * A phone's answer to one waiting approval. A deny may carry `reason`, which the desk sends after the refusal as the
+   * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one. `unsentReason`
+   * means the refusal went but the reason did not, so the phone keeps the words for the person to send (#2702).
+   */
   'workspace/approval/decide': {
-    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string }
-    result: Record<string, never>
+    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string; readonly reason?: string }
+    result: { readonly unsentReason?: true }
   }
   /**
    * Wraps one Team a Lead started, once the person has accepted its result and every card is finished or dropped.
