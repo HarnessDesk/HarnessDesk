@@ -9,6 +9,26 @@
 export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
+export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
+export { JobBoard, RESTARTED_WHILE_QUEUED, RESTARTED_WHILE_RUNNING, SHUT_DOWN_WHILE_RUNNING, type JobRun, type JobRunner, type JobStart } from './job-board.js'
+export {
+  ARTIFACT_BYTES_LIMIT,
+  ARTIFACTS_PROPOSAL,
+  JOBS_PROPOSAL,
+  PluginWorkHost,
+  artifactForAgent,
+  jobForAgent,
+  pluginIdOf,
+  type ArtifactPut,
+  type ArtifactPutSpec,
+  type ArtifactRange,
+  type JobHandle,
+  type JobKindSpec,
+  type JobRunRequest,
+  type JobStartRequest,
+  type PluginRef,
+  type PluginWork,
+} from './jobs.js'
 export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginManifest } from './kernel.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { ContributionStore } from './store.js'

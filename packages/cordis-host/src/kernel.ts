@@ -45,6 +45,7 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
+import { ArtifactsService, JobsService, JobWiring, type JobRunRequest, type PluginWork } from './jobs.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
@@ -281,6 +282,14 @@ export class ExtensionKernel implements CapabilityRegistry {
         super(ctx, runtime)
       }
     })
+    // Plugin jobs and artifacts: the host's record behind `setPluginWork`.
+    const jobs = this.#jobs
+    this.#install(class extends JobsService {
+      constructor(ctx: Context) { super(ctx, runtime, jobs) }
+    })
+    this.#install(class extends ArtifactsService {
+      constructor(ctx: Context) { super(ctx, runtime, jobs) }
+    })
   }
 
   /** The Cordis root. Exposed for tests and for hosting sub-kernels. */
@@ -450,6 +459,30 @@ export class ExtensionKernel implements CapabilityRegistry {
   #serverEngine: ServerEngine = async () => { throw new Error('Development servers need a running host.') }
 
   setServerEngine(engine: ServerEngine): void { this.#serverEngine = engine }
+
+  // ------------------------------------------------------------ plugin jobs
+
+  readonly #jobs = new JobWiring()
+
+  /** The host's record of jobs and artifacts. Until it is set, `ctx.jobs` and `ctx.artifacts` refuse. */
+  setPluginWork(work: PluginWork | null): void { this.#jobs.work = work }
+
+  /** True when a plugin loaded here defines the kind: the host asks before it runs a job here. */
+  definesJob(plugin: string, kind: string): boolean {
+    return this.#jobs.kinds.has(JobWiring.key(plugin, kind))
+  }
+
+  /**
+   * Runs a job's code, for a job the host started. It runs where the plugin's
+   * tool calls run — the checkout the host admits for the job's scope — as
+   * the person or the agent that started it, and only until its signal.
+   */
+  async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
+    const admission = await this.#shellScope(request.scope)
+    const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
+    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) =>
+      this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, body)), admission.enterCheckout))
+  }
 
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
     ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }

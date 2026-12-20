@@ -1,5 +1,7 @@
 import { answerComputerCall } from './computer.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import type { ArtifactPut, JobRunRequest, PluginWork } from '@harnessdesk/cordis-host'
+import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
@@ -235,6 +237,8 @@ export interface PluginHostOptions {
    * confined — and its stats say why. Never given to the installer.
    */
   readonly confinement?: () => Promise<PluginRuntimeChoice>
+  /** The host's record of jobs and artifacts (`ctx.jobs`, `ctx.artifacts`). Host-owned, as the planes above. */
+  readonly pluginWork?: PluginWork | null
 }
 
 /** How a plugin's process is held, as its stats report it. */
@@ -293,8 +297,14 @@ export class PluginHostProcess {
    * Null for the installer, which runs no plugin.
    */
   readonly #capabilities: PluginCapabilityHost | null
-  /** Invocations in flight into this process, by the lease each was handed. */
-  readonly #capabilityLeases = new Map<string, { readonly lease: CapabilityLease; readonly hold: () => () => void }>()
+  /**
+   * Invocations in flight into this process, by the lease each was handed.
+   * `started` is what a job started on the lease records: the call's own
+   * scope and who made it, as the host knows them.
+   */
+  readonly #capabilityLeases = new Map<string, { readonly lease: CapabilityLease; readonly hold: () => () => void; readonly started?: { readonly scope: ScopeQuery; readonly by: PluginJobStarter }; readonly job?: AbortSignal }>()
+  /** The open folder, as last told to the process: where a put outside any call is read from. */
+  #openRoot: string | null = null
 
   /** True while the running process is held to the permission model. */
   get #confined(): boolean {
@@ -363,6 +373,128 @@ export class PluginHostProcess {
   /** Points `ctx.team` at a plane that exists — a setter for the reason the editor's is. */
   setTeamEngine(engine: TeamEngine | null): void {
     this.#options = { ...this.#options, teamEngine: engine }
+  }
+
+  /** The host's record of jobs and artifacts, answered for this process's plugin. A setter for the editor's reason. */
+  setPluginWork(work: PluginWork | null): void {
+    this.#options = { ...this.#options, pluginWork: work }
+  }
+
+  /**
+   * Runs a job in this process. The job's lease names its checkout, and its
+   * deadline is held for the whole run: a job is minutes of work by design,
+   * and the wedge check is still there for every other request. The signal
+   * reaches the plugin as `job/cancel`.
+   */
+  async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
+    await this.ensure()
+    if (signal.aborted) throw new Error('Stopped before it started.')
+    const lifetime: ForgeLease = { controller: new AbortController(), resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
+      scope: { ...request.scope, actor: request.startedBy === 'agent' ? 'agent' : 'human' } }
+    let capabilityLease: string | undefined
+    if (this.#capabilities) {
+      capabilityLease = randomUUID()
+      const root = request.scope.workspaceRoot
+      this.#capabilityLeases.set(capabilityLease, {
+        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true },
+        hold: () => lifetime.hold(),
+        started: { scope: request.scope, by: 'plugin' },
+        // The job's Stop ends the programs it asked the host to run.
+        job: signal,
+      })
+    }
+    const { plugin: _plugin, ...rest } = request
+    const pending = this.#dispatch('job/run', { ...rest, ...(capabilityLease ? { capabilityLease } : {}) }, lifetime)
+    const release = lifetime.hold()
+    const cancel = (): void => { void this.call('job/cancel', { jobId: request.jobId }).catch(() => undefined) }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      return (await pending).value
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      release()
+      lifetime.controller.abort()
+      if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
+    }
+  }
+
+  /**
+   * A child's `jobs/*` or `artifacts/*`, for the process's own plugin: the
+   * identity is the pipe's and the grants are the person's, never the
+   * process's say. A put during an invocation holds its deadline while the
+   * host copies the file in.
+   */
+  async #answerWork(method: string, raw: unknown): Promise<unknown> {
+    const work = this.#options.pluginWork
+    const bound = this.#options.plugin
+    if (!work || !bound) throw new Error('Jobs and artifacts need a running host.')
+    const plugin = { id: bound.id, permissions: bound.permissions }
+    const params = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const text = (key: string): string => {
+      const value = params[key]
+      if (typeof value !== 'string') throw new Error(`${method} needs ${key}.`)
+      return value
+    }
+    const count = (key: string): number | undefined => {
+      const value = params[key]
+      if (value === undefined) return undefined
+      if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`${key} is a whole number of bytes.`)
+      return value as number
+    }
+    switch (method) {
+      case 'jobs/start':
+        return work.startJob(plugin, {
+          kind: text('kind'),
+          ...(params['input'] !== undefined ? { input: params['input'] } : {}),
+          ...(leased?.started ? { scope: leased.started.scope } : {}),
+          startedBy: leased?.started?.by ?? 'plugin',
+        })
+      case 'jobs/status': return work.jobStatus(plugin, text('jobId'))
+      case 'jobs/list': return work.listJobs(plugin)
+      case 'jobs/stop': return work.stopJob(plugin, text('jobId'))
+      case 'jobs/progress': {
+        const progress = (params['progress'] ?? {}) as { fraction?: unknown; message?: unknown }
+        await work.jobProgress(plugin, text('jobId'), {
+          fraction: typeof progress.fraction === 'number' ? progress.fraction : null,
+          ...(typeof progress.message === 'string' ? { message: progress.message } : {}),
+        })
+        return null
+      }
+      case 'jobs/log':
+        await work.jobLog(plugin, text('jobId'), text('line'))
+        return null
+      case 'artifacts/put': {
+        const spec = (params['spec'] ?? {}) as Record<string, unknown>
+        const put: ArtifactPut = {
+          name: String(spec['name'] ?? ''),
+          ...(typeof spec['path'] === 'string' ? { path: spec['path'] } : {}),
+          ...(typeof spec['bytes'] === 'string' ? { bytes: new Uint8Array(Buffer.from(spec['bytes'], 'base64')) } : {}),
+          ...(typeof spec['kind'] === 'string' ? { kind: spec['kind'] as ArtifactKind } : {}),
+          ...(typeof spec['mimeType'] === 'string' ? { mimeType: spec['mimeType'] } : {}),
+          ...(typeof spec['build'] === 'string' ? { build: spec['build'] } : {}),
+          ...(spec['retention'] !== undefined ? { retention: spec['retention'] as never } : {}),
+          ...(typeof spec['job'] === 'string' ? { job: spec['job'] } : {}),
+        }
+        const release = leased?.hold()
+        try {
+          return await work.putArtifact(plugin, put, leased ? leased.lease.root : this.#openRoot ?? undefined)
+        } finally {
+          release?.()
+        }
+      }
+      case 'artifacts/list':
+        return work.listArtifacts(plugin, {
+          ...(typeof params['kind'] === 'string' ? { kind: params['kind'] as ArtifactKind } : {}),
+          ...(typeof params['job'] === 'string' ? { job: params['job'] } : {}),
+        })
+      case 'artifacts/open': {
+        const offset = count('offset'), length = count('length')
+        const bytes = await work.openArtifact(plugin, text('reference'), { ...(offset !== undefined ? { offset } : {}), ...(length !== undefined ? { length } : {}) })
+        return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+      }
+    }
+    throw new Error(`The host has no method ${method}.`)
   }
 
   /** Points `ctx.forge` at a plane that exists — the team plane's reasoning, verbatim. */
@@ -924,6 +1056,11 @@ export class PluginHostProcess {
           const result = await Promise.race([withIosInputSignal(lease.signal, () => withIosScope(lease.scope, () => answerIosCall(this.#options.iosEngine!, params.call))), expired])
           reply({ response: request.request, result: result === undefined ? null : result }); return
         } finally { clearTimeout(timer); release() }
+      }
+      if (request.method.startsWith('jobs/') || request.method.startsWith('artifacts/')) {
+        const result = await this.#answerWork(request.method, request.params)
+        reply({ response: request.request, result: result === undefined ? null : result })
+        return
       }
       if (request.method.startsWith('editor/')) {
         const plane = this.#options.editorEngine
@@ -1617,7 +1754,7 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await capabilities.serve(call, leased?.lease)
+      return await capabilities.serve(call, leased?.lease, leased?.job)
     } finally {
       clearTimeout(bound)
       release()
@@ -1762,12 +1899,18 @@ export class PluginHostProcess {
       params = { ...plain, iosInvocations, computerInvocations } as PluginHostMethods[M]['params']
       if (this.#capabilities) {
         capabilityLease = randomUUID()
-        this.#capabilityLeases.set(capabilityLease, { lease: this.#leaseFor(method, params), hold: () => lifetime.hold() })
+        const callScope = (params as { readonly scope?: ScopeQuery }).scope
+        const by: PluginJobStarter | undefined = method === 'tool/invoke' ? 'agent' : method === 'command/run' ? 'person' : undefined
+        this.#capabilityLeases.set(capabilityLease, {
+          lease: this.#leaseFor(method, params), hold: () => lifetime.hold(),
+          ...(by && callScope ? { started: { scope: callScope, by } } : {}),
+        })
         params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
       }
     }
     if (method === 'workspace/set') {
       const state = params as PluginHostMethods['workspace/set']['params']
+      this.#openRoot = state.root
       this.#capabilities?.setWorkspace({ root: state.root, branch: state.branch, ...(state.admitted ? { admitted: state.admitted } : {}) })
     }
     const armKeys = this.#armedScopesFor(method, params, suggesting)
@@ -2247,6 +2390,7 @@ export class SupervisedExtensionHost {
         ...(this.#engines.team ? { teamEngine: this.#engines.team } : {}),
         ...(this.#engines.forge ? { forgeEngine: this.#engines.forge } : {}),
         ...(this.#engines.agents ? { agentsEngine: this.#engines.agents } : {}),
+        ...(this.#pluginWork ? { pluginWork: this.#pluginWork } : {}),
         confinement: () => this.#pluginRuntime(),
         // Every restart is held to the record too, not only the first start:
         // a plugin that rewrites its manifest and exits must not come back
@@ -2428,6 +2572,34 @@ export class SupervisedExtensionHost {
 
   setServerEngine(engine: import('@harnessdesk/cordis-host').ServerEngine): void {
     this.#kernel.setServerEngine(engine)
+  }
+
+  // ------------------------------------------------------------ plugin jobs
+
+  #pluginWork: PluginWork | null = null
+
+  /** The host's record of jobs and artifacts, to every side: the kernel and each plugin's process. */
+  setPluginWork(work: PluginWork | null): void {
+    this.#pluginWork = work
+    this.#kernel.setPluginWork(work)
+    for (const proc of this.#processes()) proc.setPluginWork(work)
+  }
+
+  /** True when the plugin, running, defines the kind. */
+  definesJob(plugin: string, kind: string): boolean {
+    const member = this.#members.get(plugin)
+    if (!member) return this.#kernel.definesJob(plugin, kind)
+    return member.enabled && member.proc !== null &&
+      member.proc.contributions.some((entry) => entry.kind === 'job' && entry.name === kind)
+  }
+
+  /** Runs a job where its plugin runs: in its own process when it is installed, here when it is built in. */
+  async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
+    const member = this.#members.get(request.plugin)
+    if (!member) return this.#kernel.runJob(request, signal)
+    if (!member.enabled || !member.proc) throw new Error('The plugin is not running.')
+    // Admitted here, as a tool call's scope is: the job's checkout is the one the host resolves, never a hint.
+    return member.proc.runJob({ ...request, scope: await this.#shellScope(request.scope) }, signal)
   }
 
   /** Resolve in the parent: installed plugins never get a shell-root setter. */

@@ -2,6 +2,7 @@ import type { WalkthroughAddress, WalkthroughView } from './walkthrough.js'
 import type { ComputerState, ComputerSettings, ComputerPermission } from './computer.js'
 import type { IosFrame, SimulatorState } from './ios.js'
 import type { DeskFeatureState } from './features.js'
+import type { ArtifactFacts, PluginJob, PluginJobStatus } from './plugin-jobs.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
@@ -2245,6 +2246,51 @@ export interface HostMethods {
     result: null
   }
 
+  /**
+   * Plugin jobs (`plugin-jobs.ts`): every job on the desk, running and queued
+   * ones first. A read for the Jobs list's first paint; `jobs/changed` keeps
+   * it current after that.
+   */
+  'jobs/list': {
+    params: Record<string, never>
+    result: readonly PluginJob[]
+  }
+  /**
+   * Starts a job from a plugin's panel, as the person's. `owner` is the
+   * panel's plugin; the kind must be one it defined. Answered at once, with
+   * the job queued or running. With a conversation, the job is that
+   * conversation's and runs in its checkout.
+   */
+  'jobs/start': {
+    params: {
+      readonly owner: string
+      readonly kind: string
+      readonly input?: Readonly<Record<string, unknown>>
+      readonly runtime?: RuntimeId
+      readonly sessionId?: SessionId
+    }
+    result: PluginJob
+  }
+  /** Stops a job. `stopped` is false when it had already ended. */
+  'jobs/stop': {
+    params: { readonly jobId: string }
+    result: { readonly stopped: boolean }
+  }
+  /** One job: its record, the end of its log, and the facts of what it made. */
+  'jobs/read': {
+    params: { readonly jobId: string }
+    result: PluginJobStatus
+  }
+  /**
+   * A piece of an artifact's bytes, as base64, for a panel's `image` or
+   * `video` block. `owner` is the panel's plugin: a block shows only what its
+   * own plugin made. At most 8 MiB a read; a preview reads in steps.
+   */
+  'artifacts/read': {
+    params: { readonly owner: string; readonly reference: string; readonly offset?: number; readonly length?: number }
+    result: { readonly facts: ArtifactFacts; readonly offset: number; readonly data: string }
+  }
+
   'approval/respond': {
     params: {
       readonly runtime: RuntimeId
@@ -3852,6 +3898,11 @@ export type WireNotification =
   | {
       readonly method: 'runtime/healthChanged'
       readonly params: { readonly runtime: RuntimeId; readonly health: RuntimeHealth }
+    }
+  | {
+      /** The desk's plugin jobs changed: the whole list, as `jobs/list` answers it. */
+      readonly method: 'jobs/changed'
+      readonly params: { readonly jobs: readonly PluginJob[] }
     }
   | {
       /**

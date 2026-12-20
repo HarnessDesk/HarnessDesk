@@ -2330,6 +2330,13 @@ const AdoptedBoard = () => {
           ))}
         </div>
 
+        {/* AttachmentMedia `video`: the video itself with the platform's
+            controls, under the same ceiling as a lone picture. */}
+        <div className={styles.caseLabel} style={{ marginTop: 'var(--hd-space-3)' }}>
+          attachment media &mdash; video, with the platform&rsquo;s controls, under the same cap
+        </div>
+        <AttachmentMedia variant="video" data-catalog-variant="video" aria-label="Sample video" />
+
         <div className={styles.caseLabel} style={{ marginTop: 'var(--hd-space-3)' }}>
           data-table &mdash; press a heading, tick a row
         </div>

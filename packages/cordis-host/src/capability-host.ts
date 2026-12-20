@@ -14,7 +14,7 @@ import {
   type ShellOptions,
 } from './capabilities.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
-import { inShellWorkspace } from './shell-workspace.js'
+import { inJobSignal, inShellWorkspace } from './shell-workspace.js'
 import { ContributionStore } from './store.js'
 
 /**
@@ -154,7 +154,8 @@ export class PluginCapabilityHost {
     this.#runtime.setWorkspace(state)
   }
 
-  serve(raw: unknown, lease: CapabilityLease | undefined): Promise<unknown> {
+  /** `job` is the signal of the job the call belongs to, when it belongs to one: its Stop ends the call's program. */
+  serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal): Promise<unknown> {
     const request = readCapabilityRequest(raw)
     // A device acts for a conversation, so it is reached only while one of
     // the plugin's calls runs: never from startup, a timer or an ended call.
@@ -162,7 +163,7 @@ export class PluginCapabilityHost {
       return Promise.reject(new Error('Refused: a plugin reaches Android devices only while one of its calls runs, not in the background.'))
     }
     const root = lease?.root
-    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => this.#run(request)), lease?.enterCheckout ?? false)
+    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => this.#run(request))), lease?.enterCheckout ?? false)
   }
 
   async #run(request: CapabilityRequest): Promise<unknown> {

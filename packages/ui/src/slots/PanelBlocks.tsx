@@ -24,7 +24,7 @@ import {
   Text,
   TextMark,
 } from '../design'
-import { Suspense, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
+import { Suspense, useContext, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
 
 import type { UiAction, UiBlock, UiPanelData, UiTreeNode } from '@harnessdesk/protocol'
 
@@ -34,6 +34,7 @@ import { CodeView, editorLook, DiffView } from '../editor'
 import { Markdown } from '../components/Markdown'
 import { BulletIcon, ChevronIcon, TodoDoneIcon, TodoPendingIcon } from '../components/Icons'
 import { publishComponent, type SlotProps } from './registry'
+import { ImageBlock, PanelOwner, VideoBlock } from './ArtifactBlocks'
 import styles from './PanelBlocks.module.css'
 
 /**
@@ -67,6 +68,24 @@ const useRunner = (): ((action: UiAction | undefined) => void) => {
   return (action) => {
     if (!action) return
     void store.runCommand(action.command, action.argument ?? '')
+  }
+}
+
+type ActionButton = Extract<UiBlock, { type: 'actions' }>['actions'][number]
+
+/**
+ * An actions block's button: a command runs in the plugin host, a job is
+ * started by the desk as the person's, for the panel's own plugin. A job
+ * button outside a plugin's panel has no plugin to start it for, and does
+ * nothing.
+ */
+const useActionButton = (): ((action: ActionButton) => void) => {
+  const store = useStore()
+  const run = useRunner()
+  const owner = useContext(PanelOwner)
+  return (action) => {
+    if ('command' in action) { run(action); return }
+    if (owner) void store.startJob(owner, action.job, action.input)
   }
 }
 
@@ -233,7 +252,7 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
 // -------------------------------------------------------------------- block
 
 export const Block = ({ block }: { block: UiBlock }) => {
-  const run = useRunner()
+  const press = useActionButton()
   const inTool = useMount()?.area === 'right'
   switch (block.type) {
     case 'markdown':
@@ -281,7 +300,7 @@ export const Block = ({ block }: { block: UiBlock }) => {
               key={index}
               type="button"
               variant="ghost" size="sm"
-              onClick={() => run(action)}
+              onClick={() => press(action)}
             >
               {action.label}
             </Button>
@@ -362,6 +381,10 @@ export const Block = ({ block }: { block: UiBlock }) => {
           <DiffView diff={block.patch} {...(block.wholeFile ? { wholeFile: true } : {})} />
         </FlatBlock>
       )
+    case 'image':
+      return <RowEdge><ImageBlock block={block} /></RowEdge>
+    case 'video':
+      return <RowEdge><VideoBlock block={block} /></RowEdge>
     default:
       return null
   }
@@ -428,16 +451,18 @@ const Panel = ({ contribution }: SlotProps) => {
   const data = contribution?.kind === 'ui' ? contribution.data : undefined
   if (!isPanelData(data)) return null
   return (
-    <PanelSection
-      /* The owner and the label, never the contribution id: the id is
-         reissued on every update the plugin makes. */
-      id={`${String(contribution?.owner ?? '')}:${contribution?.kind === 'ui' ? contribution.label : ''}`}
-      title={data.title}
-    >
-      {data.blocks.map((block, index) => (
-        <Block key={index} block={block} />
-      ))}
-    </PanelSection>
+    <PanelOwner.Provider value={contribution ? String(contribution.owner) : null}>
+      <PanelSection
+        /* The owner and the label, never the contribution id: the id is
+           reissued on every update the plugin makes. */
+        id={`${String(contribution?.owner ?? '')}:${contribution?.kind === 'ui' ? contribution.label : ''}`}
+        title={data.title}
+      >
+        {data.blocks.map((block, index) => (
+          <Block key={index} block={block} />
+        ))}
+      </PanelSection>
+    </PanelOwner.Provider>
   )
 }
 

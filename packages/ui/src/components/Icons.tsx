@@ -109,6 +109,7 @@ import {
   Funnel,
   GitBranchPlus,
   Globe,
+  Hourglass,
   Image,
   Import,
   Info,
@@ -428,6 +429,8 @@ export const PluginIcon = icon(Puzzle, 'PluginIcon')
 export const ExtensionIcon = animated(BlocksGlyph, Blocks, 'ExtensionIcon')
 export const HookIcon = animated(WebhookGlyph, Webhook, 'HookIcon')
 export const ResourceIcon = animated(DatabaseGlyph, Database, 'ResourceIcon')
+/** A plugin's job: long work that runs in the background and ends with a result. */
+export const JobIcon = icon(Hourglass, 'JobIcon')
 /** The cross-agent library: what exists on this machine, and who can load it. */
 export const LibraryIcon = icon(LibraryBig, 'LibraryIcon')
 /** A model route. */

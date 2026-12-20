@@ -177,6 +177,7 @@ import {
   type GoalSeatRequest,
   type GoalView,
   type HostParams,
+  type HostResult,
   type Lane,
   type LanePreferences,
   type SessionPointer,
@@ -2126,6 +2127,10 @@ export class AppStore {
             // An account that has just come up can finally say how to sign in.
             void this.loadAccounts({ background: true })
           }
+        }
+        if (notification.method === 'jobs/changed') {
+          // The whole list, as `jobs/list` answers it: replaced, never merged.
+          this.#patch({ pluginJobs: notification.params.jobs })
         }
         if (notification.method === 'runtime/infoChanged') {
           // Replace, never merge: the host sends the whole description, and
@@ -12784,6 +12789,58 @@ export class AppStore {
       this.resultNotice('error', describe(error))
       return true
     }
+  }
+
+  // ------------------------------------------------------------ plugin jobs
+
+  /** Reads the desk's plugin jobs, for the Jobs list's first paint. `jobs/changed` keeps it current after. */
+  async refreshJobs(): Promise<void> {
+    try {
+      this.#patch({ pluginJobs: await this.transport.request('jobs/list', {}) })
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /**
+   * Starts a job from a plugin's panel: `owner` is the panel's plugin. The
+   * job belongs to the conversation in front, when there is one.
+   */
+  async startJob(owner: string, kind: string, input?: Readonly<Record<string, unknown>>): Promise<void> {
+    try {
+      const key = this.#snapshot.activeSessionKey
+      const job = await this.transport.request('jobs/start', {
+        owner,
+        kind,
+        ...(input ? { input } : {}),
+        ...(key ? address(key) : {}),
+      })
+      this.resultNotice('info', `${job.title} started. It runs in the background.`)
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  async stopJob(jobId: string): Promise<void> {
+    try {
+      const { stopped } = await this.transport.request('jobs/stop', { jobId })
+      if (!stopped) {
+        this.resultNotice('info', 'That job had already finished.')
+        void this.refreshJobs()
+      }
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /** One job's log and the facts of what it made. */
+  readJob(jobId: string): Promise<HostResult<'jobs/read'>> {
+    return this.transport.request('jobs/read', { jobId })
+  }
+
+  /** A piece of an artifact a panel shows; `owner` is the panel's plugin. */
+  readArtifact(owner: string, reference: string, offset: number, length: number): Promise<HostResult<'artifacts/read'>> {
+    return this.transport.request('artifacts/read', { owner, reference, offset, length })
   }
 
   // ------------------------------------------------------------------ private

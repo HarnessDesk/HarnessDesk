@@ -1,0 +1,604 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
+
+import { Service, type Context } from '@deepseek-ai/cordis'
+import {
+  artifactIdOf,
+  GLOBAL_SCOPE,
+  isFinishedJobState,
+  isJobKindName,
+  pluginIdOfOwner,
+  type ArtifactFacts,
+  type ArtifactKind,
+  type ArtifactRetention,
+  type JsonSchema,
+  type PluginJob,
+  type PluginJobProgress,
+  type PluginJobStarter,
+  type PluginJobStatus,
+  type PluginPermissions,
+  type ScopeQuery,
+  type ToolResult,
+} from '@harnessdesk/protocol'
+
+import type { ArtifactStore } from './artifact-store.js'
+import { invocationScope, liveInvocationScope } from './forge-invocation.js'
+import type { JobBoard } from './job-board.js'
+import { PermissionDenied, pathWithin } from './permissions.js'
+import { currentActor } from './provenance.js'
+import type { HostRuntime, RegisteredPlugin } from './runtime.js'
+import { inJobSignal } from './shell-workspace.js'
+
+/**
+ * Plugin jobs and artifacts, the plugin's half and the host's.
+ *
+ * `ctx.jobs` and `ctx.artifacts` are thin: every decision is the host's,
+ * behind `PluginWork`, which is told who is asking by whoever holds the
+ * plugin's identity — the kernel for a plugin in the host's process, the
+ * supervisor for one in its own — and never by the plugin. That is what
+ * keeps the two paths one policy: a plugin in its own process reaches the
+ * same `PluginWork`, over the pipe, with the pipe's identity attached.
+ *
+ * Both services are new plugin API. They are offered under the `jobs` and
+ * `artifacts` proposals, so a manifest opts in to API that may still change
+ * (`JOBS_PROPOSAL`, `ARTIFACTS_PROPOSAL`); the `image` and `video` panel
+ * blocks belong to the `artifacts` proposal.
+ */
+
+export const JOBS_PROPOSAL = 'jobs'
+export const ARTIFACTS_PROPOSAL = 'artifacts'
+
+/** The bytes one `put` or one `open` may carry. A larger file is put by its path. */
+export const ARTIFACT_BYTES_LIMIT = 64 * 1024 * 1024
+
+/** A plugin, as the host knows it: its manifest id and what the person granted. */
+export interface PluginRef {
+  readonly id: string
+  readonly permissions: PluginPermissions
+}
+
+export interface JobStartRequest {
+  readonly kind: string
+  readonly input?: unknown
+  /** The host's scope for the call that started it: its conversation and checkout. */
+  readonly scope?: ScopeQuery
+  readonly startedBy: PluginJobStarter
+}
+
+/** What a plugin hands `ctx.artifacts.put`: a file it wrote, or bytes. */
+export interface ArtifactPutSpec {
+  /** The file name a person sees, extension included. */
+  readonly name: string
+  /** A file to copy in: inside the job's own folder, or inside the project with `workspace.read`. */
+  readonly path?: string
+  readonly bytes?: Uint8Array
+  /** Worked out from the name when left out. */
+  readonly kind?: ArtifactKind
+  readonly mimeType?: string
+  /** A build number or name to keep with it. */
+  readonly build?: string
+  /** `{ keep: N }` newest of this kind, or `{ days: N }`. `{ keep: 10 }` unless said. */
+  readonly retention?: ArtifactRetention
+}
+
+export interface ArtifactPut extends ArtifactPutSpec {
+  /** The job it belongs to: the host checks the job is this plugin's and running. */
+  readonly job?: string
+}
+
+export interface ArtifactRange {
+  readonly offset?: number
+  readonly length?: number
+}
+
+/**
+ * The host's side of plugin jobs and artifacts. Every method takes the
+ * plugin's identity first; the caller supplies it from what it holds, never
+ * from the plugin's own say.
+ */
+export interface PluginWork {
+  startJob(plugin: PluginRef, request: JobStartRequest): Promise<PluginJob>
+  jobStatus(plugin: PluginRef, jobId: string): Promise<PluginJobStatus>
+  listJobs(plugin: PluginRef): Promise<readonly PluginJob[]>
+  stopJob(plugin: PluginRef, jobId: string): Promise<boolean>
+  jobProgress(plugin: PluginRef, jobId: string, progress: PluginJobProgress): Promise<void>
+  jobLog(plugin: PluginRef, jobId: string, line: string): Promise<void>
+  /** `root` is the checkout the call runs in, as its caller admitted it. */
+  putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string): Promise<ArtifactFacts>
+  listArtifacts(plugin: PluginRef, filter?: { readonly kind?: ArtifactKind; readonly job?: string }): Promise<readonly ArtifactFacts[]>
+  openArtifact(plugin: PluginRef, reference: string, range?: ArtifactRange): Promise<Uint8Array>
+}
+
+/** What runs a job's code: the kernel or the plugin's own process. */
+export interface JobRunRequest {
+  readonly plugin: string
+  readonly kind: string
+  readonly jobId: string
+  readonly input: unknown
+  readonly scope: ScopeQuery
+  readonly workDir: string
+  readonly startedBy: PluginJobStarter
+}
+
+/** The manifest id an instance id belongs to: `acme.render#3` is `acme.render`. */
+export const pluginIdOf = (instanceId: string): string => pluginIdOfOwner(instanceId)
+
+// --------------------------------------------------------------- the host side
+
+export interface PluginWorkHostOptions {
+  readonly board: JobBoard
+  readonly store: ArtifactStore
+  /** The title of a job kind a plugin defines now, or null when it defines no such kind. */
+  readonly describeKind: (plugin: string, kind: string) => { readonly title: string } | null
+  /** The commit checked out in a folder, when it is a Git checkout. */
+  readonly commitOf?: (root: string) => Promise<string | undefined>
+}
+
+const STATUS_LOG_BYTES = 4 * 1024
+const OPEN_LIMIT = 32 * 1024 * 1024
+
+/**
+ * `PluginWork` over a job board and an artifact store. A plugin reaches only
+ * its own jobs and its own artifacts: another plugin's id reads as no such
+ * job, so a plugin cannot even learn one exists.
+ */
+export class PluginWorkHost implements PluginWork {
+  constructor(private readonly options: PluginWorkHostOptions) {}
+
+  #ownJob(plugin: PluginRef, jobId: unknown): PluginJob {
+    const job = typeof jobId === 'string' ? this.options.board.get(jobId) : undefined
+    if (!job || job.plugin !== plugin.id) throw new Error(`No job ${String(jobId)}.`)
+    return job
+  }
+
+  async startJob(plugin: PluginRef, request: JobStartRequest): Promise<PluginJob> {
+    if (!isJobKindName(request.kind)) throw new Error('A job kind is a lowercase name of letters, digits and underscores.')
+    const kind = this.options.describeKind(plugin.id, request.kind)
+    if (!kind) throw new Error(`This plugin defines no job kind ${request.kind}.`)
+    return this.options.board.start({
+      plugin: plugin.id,
+      kind: request.kind,
+      title: kind.title,
+      input: request.input,
+      ...(request.scope ? { scope: request.scope } : {}),
+      startedBy: request.startedBy,
+    })
+  }
+
+  async jobStatus(plugin: PluginRef, jobId: string): Promise<PluginJobStatus> {
+    const job = this.#ownJob(plugin, jobId)
+    const log = await this.options.board.readLog(job.id, STATUS_LOG_BYTES)
+    const artifacts = job.artifacts.map((reference) => this.options.store.get(artifactIdOf(reference) ?? ''))
+      .filter((facts): facts is ArtifactFacts => facts !== undefined)
+    return { job, log: log.text, logTruncated: log.truncated, artifacts }
+  }
+
+  async listJobs(plugin: PluginRef): Promise<readonly PluginJob[]> {
+    return this.options.board.list({ plugin: plugin.id })
+  }
+
+  async stopJob(plugin: PluginRef, jobId: string): Promise<boolean> {
+    const job = this.#ownJob(plugin, jobId)
+    return this.options.board.stop(job.id, 'Stopped by the plugin.')
+  }
+
+  async jobProgress(plugin: PluginRef, jobId: string, progress: PluginJobProgress): Promise<void> {
+    const job = this.#ownJob(plugin, jobId)
+    this.options.board.progress(job.id, progress)
+  }
+
+  async jobLog(plugin: PluginRef, jobId: string, line: string): Promise<void> {
+    const job = this.#ownJob(plugin, jobId)
+    this.options.board.log(job.id, typeof line === 'string' ? line : String(line))
+  }
+
+  async putArtifact(plugin: PluginRef, request: ArtifactPut, root?: string): Promise<ArtifactFacts> {
+    const job = request.job === undefined ? undefined : this.#ownJob(plugin, request.job)
+    if (job && isFinishedJobState(job.state)) throw new Error('That job has ended; an artifact is put while its job runs.')
+    const project = job ? job.project : root
+    const hasPath = typeof request.path === 'string'
+    const hasBytes = request.bytes instanceof Uint8Array
+    if (hasPath === hasBytes) throw new Error('Put an artifact from a `path` or from `bytes`, one of the two.')
+    let source: { readonly path: string } | { readonly bytes: Uint8Array }
+    if (hasBytes) {
+      if (request.bytes!.byteLength > ARTIFACT_BYTES_LIMIT) throw new Error('Bytes are put up to 64 MB; write a larger file and put its path.')
+      source = { bytes: request.bytes! }
+    } else {
+      source = { path: await this.#readablePath(plugin, request.path!, job, project) }
+    }
+    const commit = project ? await this.options.commitOf?.(project).catch(() => undefined) : undefined
+    const facts = await this.options.store.put({
+      plugin: plugin.id,
+      ...(project ? { project } : {}),
+      ...(job ? { job: job.id } : {}),
+      name: request.name,
+      ...(request.kind !== undefined ? { kind: request.kind } : {}),
+      ...(request.mimeType !== undefined ? { mimeType: request.mimeType } : {}),
+      ...(request.build !== undefined ? { build: request.build } : {}),
+      ...(commit ? { commit } : {}),
+      ...(request.retention !== undefined ? { retention: request.retention } : {}),
+      source,
+    })
+    if (job) this.options.board.addArtifact(job.id, facts.reference)
+    return facts
+  }
+
+  /**
+   * A file a plugin may hand over: one in the job's own folder, which the
+   * host made for that job, or one in the project, which takes
+   * `workspace.read`, the grant that reads the project anyway. Both sides are
+   * resolved through the filesystem, so a link cannot lead out.
+   */
+  async #readablePath(plugin: PluginRef, path: string, job: PluginJob | undefined, project: string | undefined): Promise<string> {
+    const workDir = job ? this.options.board.workDir(job.id) : undefined
+    const base = workDir ?? project
+    const target = isAbsolute(path) ? path : base ? resolve(base, path) : null
+    if (!target) throw new PermissionDenied('workspace', 'a relative path needs a job or an open project')
+    const inWorkDir = workDir !== undefined && pathWithin(workDir, target)
+    if (!inWorkDir) {
+      if (!plugin.permissions.workspace.read) {
+        throw new PermissionDenied('workspace.read', 'this plugin cannot read the workspace; put the file in the job’s own folder, or put bytes')
+      }
+      if (!project || !pathWithin(project, target)) {
+        throw new PermissionDenied('workspace', `${path} is outside the project and outside the job’s own folder`)
+      }
+    }
+    const real = await realpath(target).catch(() => {
+      throw new Error(`No file at ${path}.`)
+    })
+    const info = await stat(real)
+    if (!info.isFile()) throw new Error(`${path} is not a file. Pack a folder into one file (a zip, say) first.`)
+    return real
+  }
+
+  async listArtifacts(plugin: PluginRef, filter: { readonly kind?: ArtifactKind; readonly job?: string } = {}): Promise<readonly ArtifactFacts[]> {
+    return this.options.store.list({ plugin: plugin.id, ...(filter.kind ? { kind: filter.kind } : {}), ...(filter.job ? { job: filter.job } : {}) })
+  }
+
+  async openArtifact(plugin: PluginRef, reference: string, range: ArtifactRange = {}): Promise<Uint8Array> {
+    const id = artifactIdOf(reference)
+    const facts = id ? this.options.store.get(id) : undefined
+    if (!facts || facts.plugin !== plugin.id) throw new Error(`No artifact ${String(reference)}.`)
+    const length = range.length === undefined ? facts.size : range.length
+    if (!Number.isSafeInteger(length) || length < 0) throw new Error('Read a length of zero or more bytes.')
+    if (Math.min(length, facts.size) > OPEN_LIMIT) throw new Error('Read an artifact up to 32 MB at a time, with an offset and a length.')
+    return this.options.store.read(facts.id, { ...(range.offset !== undefined ? { offset: range.offset } : {}), length })
+  }
+}
+
+// ---------------------------------------------------------- the plugin's side
+
+/** What a job's `run` is handed: its own id, its signal, and its ways of reporting. */
+export interface JobHandle {
+  readonly id: string
+  /** Aborts when the person stops the job, or the desk shuts down. */
+  readonly signal: AbortSignal
+  /** A folder the host made for this job alone, removed when it ends. A file written here may be put as an artifact. */
+  readonly workDir: string
+  /** The project folder the job runs for, or null. */
+  readonly project: string | null
+  /** How far along it is: 0 to 1, or null for "working, unknown how far". */
+  progress(fraction: number | null, message?: string): void
+  log(line: string): void
+  /** `ctx.artifacts`, with the artifact recorded as this job's. */
+  readonly artifacts: { put(spec: ArtifactPutSpec): Promise<ArtifactFacts> }
+}
+
+export interface JobKindSpec {
+  readonly title: string
+  readonly description?: string
+  /** The input's JSON Schema; the agent's start tool takes it as its own. */
+  readonly inputSchema?: JsonSchema
+  run(input: Record<string, unknown>, job: JobHandle): unknown
+}
+
+interface DefinedKind {
+  readonly owner: RegisteredPlugin
+  readonly spec: JobKindSpec
+}
+
+/** The job a call runs in, so `ctx.artifacts.put` inside one is recorded as that job's. */
+const currentJob = new AsyncLocalStorage<string>()
+
+/**
+ * The kernel's part: the kinds defined in this process, the host's
+ * `PluginWork`, and running a kind's code when the host says to.
+ */
+export class JobWiring {
+  readonly kinds = new Map<string, DefinedKind>()
+  readonly #statusTools = new Map<string, { count: number; dispose: () => void }>()
+  work: PluginWork | null = null
+
+  static key(plugin: string, kind: string): string {
+    return `${plugin}\u0000${kind}`
+  }
+
+  host(): PluginWork {
+    if (!this.work) throw new Error('Jobs and artifacts need a running host.')
+    return this.work
+  }
+
+  /** The two tools each plugin with jobs gets once, however many kinds it defines. */
+  retainStatusTools(runtime: HostRuntime, owner: RegisteredPlugin): () => void {
+    const key = String(owner.instanceId)
+    const held = this.#statusTools.get(key)
+    if (held) {
+      held.count++
+    } else {
+      const added = statusTools(runtime, owner, this)
+      this.#statusTools.set(key, { count: 1, dispose: () => added.forEach((entry) => entry.dispose()) })
+    }
+    return () => {
+      const entry = this.#statusTools.get(key)
+      if (!entry || --entry.count > 0) return
+      this.#statusTools.delete(key)
+      entry.dispose()
+    }
+  }
+
+  /** Runs a kind's code for a job the host started. */
+  async run(request: JobRunRequest, signal: AbortSignal, enter: <T>(root: string | undefined, body: () => T) => Promise<T>): Promise<unknown> {
+    const defined = this.kinds.get(JobWiring.key(request.plugin, request.kind))
+    if (!defined) throw new Error(`The plugin no longer defines the job kind ${request.kind}.`)
+    const ref = refOf(defined.owner)
+    const work = this.host()
+    const project = request.scope.workspaceRoot ?? null
+    const quiet = (promise: Promise<unknown>): void => { promise.catch(() => undefined) }
+    const handle: JobHandle = Object.freeze({
+      id: request.jobId,
+      signal,
+      workDir: request.workDir,
+      project,
+      progress: (fraction: number | null, message?: string) => {
+        quiet(work.jobProgress(ref, request.jobId, { fraction, ...(typeof message === 'string' ? { message } : {}) }))
+      },
+      log: (line: string) => { quiet(work.jobLog(ref, request.jobId, String(line))) },
+      artifacts: Object.freeze({
+        put: (spec: ArtifactPutSpec) => work.putArtifact(ref, { ...readPutSpec(spec), job: request.jobId }, project ?? undefined),
+      }),
+    })
+    const input = (typeof request.input === 'object' && request.input !== null ? request.input : {}) as Record<string, unknown>
+    if (signal.aborted) throw new Error('Stopped before it started.')
+    return enter(project ?? undefined, () => currentJob.run(request.jobId, () => inJobSignal(signal, () => defined.spec.run(input, handle))))
+  }
+}
+
+const refOf = (owner: RegisteredPlugin): PluginRef => ({ id: pluginIdOf(String(owner.instanceId)), permissions: owner.permissions })
+
+/** The starter the host records: who is calling, as the call's own provenance says. */
+const starterNow = (): PluginJobStarter => {
+  const actor = currentActor()
+  return actor === 'agent' ? 'agent' : actor === 'human' ? 'person' : 'plugin'
+}
+
+/** The scope the host gave the call this runs in, or none: never one the plugin names. */
+const trustedScope = (owner: RegisteredPlugin, claimed?: ScopeQuery): ScopeQuery | undefined => {
+  try {
+    return invocationScope(String(owner.instanceId), claimed).scope
+  } catch {
+    return undefined
+  }
+}
+
+const readPutSpec = (spec: ArtifactPutSpec): ArtifactPutSpec => {
+  if (typeof spec !== 'object' || spec === null) throw new Error('Put an artifact with { name, path } or { name, bytes }.')
+  if (typeof spec.name !== 'string') throw new Error('Give the artifact a file name.')
+  return {
+    name: spec.name,
+    ...(typeof spec.path === 'string' ? { path: spec.path } : {}),
+    ...(spec.bytes instanceof Uint8Array ? { bytes: spec.bytes } : {}),
+    ...(spec.kind !== undefined ? { kind: spec.kind } : {}),
+    ...(spec.mimeType !== undefined ? { mimeType: spec.mimeType } : {}),
+    ...(spec.build !== undefined ? { build: spec.build } : {}),
+    ...(spec.retention !== undefined ? { retention: spec.retention } : {}),
+  }
+}
+
+const text = (value: string): ToolResult => ({ ok: true, content: [{ type: 'text', text: value }] })
+
+/** What an agent is told about an artifact: its reference and its facts, never its bytes. */
+export const artifactForAgent = (facts: ArtifactFacts) => ({
+  reference: facts.reference,
+  name: facts.name,
+  kind: facts.kind,
+  mimeType: facts.mimeType,
+  size: facts.size,
+  sha256: facts.sha256,
+  ...(facts.commit ? { commit: facts.commit } : {}),
+  ...(facts.build ? { build: facts.build } : {}),
+  createdAt: new Date(facts.createdAt).toISOString(),
+})
+
+/** A job as an agent reads it. */
+export const jobForAgent = (status: PluginJobStatus) => ({
+  job: status.job.id,
+  kind: status.job.kind,
+  title: status.job.title,
+  state: status.job.state,
+  ...(status.job.progress ? { progress: status.job.progress } : {}),
+  ...(status.job.startedAt ? { startedAt: new Date(status.job.startedAt).toISOString() } : {}),
+  ...(status.job.endedAt ? { endedAt: new Date(status.job.endedAt).toISOString() } : {}),
+  ...(status.job.result !== undefined ? { result: status.job.result } : {}),
+  ...(status.job.error ? { error: status.job.error } : {}),
+  artifacts: status.artifacts.map(artifactForAgent),
+  log: status.log,
+  ...(status.logTruncated ? { logTruncated: true } : {}),
+})
+
+const statusTools = (runtime: HostRuntime, owner: RegisteredPlugin, wiring: JobWiring) => {
+  const namespace = String(owner.instanceId)
+  const ref = refOf(owner)
+  const jobInput: JsonSchema = {
+    type: 'object',
+    properties: { job: { type: 'string', description: 'The job id a start tool answered with.' } },
+    required: ['job'],
+    additionalProperties: false,
+  }
+  const jobOf = (args: unknown): string => {
+    const job = (args as { job?: unknown } | null)?.job
+    if (typeof job !== 'string') throw new Error('Name the job: { "job": "job_…" }.')
+    return job
+  }
+  const base = {
+    kind: 'tool' as const,
+    owner: owner.instanceId,
+    scope: GLOBAL_SCOPE,
+    namespace,
+    ...(owner.toolsDescription ? { namespaceDescription: owner.toolsDescription } : {}),
+    inputSchema: jobInput,
+  }
+  return [
+    runtime.store.add({
+      ...base,
+      name: 'job_status',
+      title: 'Job status',
+      description: 'Reads one of this plugin’s background jobs: its state, progress, the end of its log, its result, and the artifacts it made, by reference. Answers at once; call it again later to see more.',
+    }, {
+      executor: async (args) => text(JSON.stringify(jobForAgent(await wiring.host().jobStatus(ref, jobOf(args))), null, 2)),
+    }),
+    runtime.store.add({
+      ...base,
+      name: 'job_stop',
+      title: 'Stop job',
+      description: 'Stops one of this plugin’s background jobs. A job that already ended is left as it is.',
+    }, {
+      executor: async (args) => {
+        const job = jobOf(args)
+        const stopped = await wiring.host().stopJob(ref, job)
+        return text(stopped ? `Stopped ${job}.` : `${job} had already ended.`)
+      },
+    }),
+  ]
+}
+
+const tracker = (name: string) => ({ associate: name, property: 'ctx' })
+
+/** `ctx.jobs`. */
+export class JobsService extends Service {
+  static [Service.tracker] = tracker('jobs')
+
+  constructor(
+    ctx: Context,
+    private readonly runtime: HostRuntime,
+    private readonly wiring: JobWiring,
+  ) {
+    super(ctx, 'jobs')
+  }
+
+  /**
+   * Defines a kind of background job. An agent gets a `start_<kind>` tool
+   * that answers with the job's id at once, and `job_status` and `job_stop`
+   * to follow it; a panel button can start one too. Withdrawn with the
+   * plugin.
+   */
+  define(kind: string, spec: JobKindSpec): () => void {
+    const owner = this.runtime.owner(this.ctx)
+    if (!isJobKindName(kind)) throw new Error('A job kind is a lowercase name of letters, digits and underscores, up to 40.')
+    if (typeof spec?.run !== 'function') throw new Error('A job kind needs a `run(input, job)`.')
+    if (typeof spec.title !== 'string' || !spec.title.trim()) throw new Error('A job kind needs a title.')
+    const plugin = pluginIdOf(String(owner.instanceId))
+    const key = JobWiring.key(plugin, kind)
+    if (this.wiring.kinds.has(key)) throw new Error(`This plugin already defines the job kind ${kind}.`)
+    const inputSchema: JsonSchema = spec.inputSchema ?? { type: 'object', properties: {} }
+    const ref = refOf(owner)
+    const wiring = this.wiring
+    this.wiring.kinds.set(key, { owner, spec })
+    const contribution = this.runtime.store.add({
+      kind: 'job',
+      owner: owner.instanceId,
+      scope: GLOBAL_SCOPE,
+      name: kind,
+      title: spec.title.trim().slice(0, 120),
+      ...(spec.description ? { description: spec.description } : {}),
+      inputSchema,
+    })
+    const start = this.runtime.store.add({
+      kind: 'tool',
+      owner: owner.instanceId,
+      scope: GLOBAL_SCOPE,
+      namespace: String(owner.instanceId),
+      ...(owner.toolsDescription ? { namespaceDescription: owner.toolsDescription } : {}),
+      name: `start_${kind}`,
+      title: `Start: ${spec.title.trim().slice(0, 100)}`,
+      description: `${spec.description ? `${spec.description.trim()} ` : ''}Runs in the background: answers at once with a job id, and the work goes on after this turn. Follow it with job_status.`,
+      inputSchema,
+    }, {
+      executor: async (args, scope) => {
+        const trusted = trustedScope(owner, scope)
+        const job = await wiring.host().startJob(ref, {
+          kind,
+          input: args ?? {},
+          ...(trusted ? { scope: trusted } : {}),
+          startedBy: 'agent',
+        })
+        return text(JSON.stringify({
+          job: job.id,
+          state: job.state,
+          title: job.title,
+          next: 'The job runs in the background. Call job_status with this id to read its progress, log, result and artifacts.',
+        }, null, 2))
+      },
+    })
+    const releaseTools = this.wiring.retainStatusTools(this.runtime, owner)
+    return this.ctx.effect(() => () => {
+      if (this.wiring.kinds.get(key)?.spec === spec) this.wiring.kinds.delete(key)
+      contribution.dispose()
+      start.dispose()
+      releaseTools()
+    }, `job:${kind}`) as unknown as () => void
+  }
+
+  /** Starts one of this plugin's own kinds. Answers at once. */
+  start(kind: string, input: Record<string, unknown> = {}): Promise<PluginJob> {
+    const owner = this.runtime.owner(this.ctx)
+    const scope = liveInvocationScope(String(owner.instanceId))
+    return this.wiring.host().startJob(refOf(owner), { kind, input, ...(scope ? { scope } : {}), startedBy: starterNow() })
+  }
+
+  status(jobId: string): Promise<PluginJobStatus> {
+    return this.wiring.host().jobStatus(refOf(this.runtime.owner(this.ctx)), jobId)
+  }
+
+  list(): Promise<readonly PluginJob[]> {
+    return this.wiring.host().listJobs(refOf(this.runtime.owner(this.ctx)))
+  }
+
+  stop(jobId: string): Promise<boolean> {
+    return this.wiring.host().stopJob(refOf(this.runtime.owner(this.ctx)), jobId)
+  }
+}
+
+/** `ctx.artifacts`. */
+export class ArtifactsService extends Service {
+  static [Service.tracker] = tracker('artifacts')
+
+  constructor(
+    ctx: Context,
+    private readonly runtime: HostRuntime,
+    private readonly wiring: JobWiring,
+  ) {
+    super(ctx, 'artifacts')
+  }
+
+  /**
+   * Keeps a file in the desk's artifact store and answers with its facts,
+   * `reference` among them: what an agent is given and a panel block names.
+   * Inside a job, the artifact is recorded as that job's.
+   */
+  put(spec: ArtifactPutSpec): Promise<ArtifactFacts> {
+    const owner = this.runtime.owner(this.ctx)
+    const job = currentJob.getStore()
+    return this.wiring.host().putArtifact(refOf(owner), { ...readPutSpec(spec), ...(job ? { job } : {}) }, this.runtime.workspace.root ?? undefined)
+  }
+
+  /** This plugin's artifacts, newest first. */
+  list(filter: { readonly kind?: ArtifactKind; readonly job?: string } = {}): Promise<readonly ArtifactFacts[]> {
+    return this.wiring.host().listArtifacts(refOf(this.runtime.owner(this.ctx)), filter)
+  }
+
+  /** The bytes of one of this plugin's artifacts, or a range of them. */
+  open(reference: string, range: ArtifactRange = {}): Promise<Uint8Array> {
+    return this.wiring.host().openArtifact(refOf(this.runtime.owner(this.ctx)), reference, range)
+  }
+}

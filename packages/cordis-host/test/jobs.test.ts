@@ -1,0 +1,466 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { runtimeId, sessionId, type PluginJob } from '@harnessdesk/protocol'
+
+import {
+  ArtifactStore,
+  ExtensionKernel,
+  JobBoard,
+  PluginWorkHost,
+  RESTARTED_WHILE_QUEUED,
+  RESTARTED_WHILE_RUNNING,
+  type HarnessContext,
+  type JobHandle,
+  type PluginRef,
+} from '../src/index.js'
+
+/**
+ * Plugin jobs and artifacts: the host's board and store, the policy between
+ * them and a plugin, and the plugin API through the real kernel.
+ */
+
+type Cleanup = (fn: () => Promise<unknown>) => void
+const cleanups = new WeakMap<object, Cleanup>()
+
+/** Cleanup in reverse order of setup: a board or a kernel goes before the folder it writes to. */
+const later = (t: { after(fn: () => Promise<void>): void }): Cleanup => {
+  let defer = cleanups.get(t)
+  if (!defer) {
+    const stack: (() => Promise<unknown>)[] = []
+    t.after(async () => { for (const fn of stack.reverse()) await fn() })
+    defer = (fn) => { stack.push(fn) }
+    cleanups.set(t, defer)
+  }
+  return defer
+}
+
+const temporary = async (t: { after(fn: () => Promise<void>): void }, prefix: string): Promise<string> => {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), prefix)))
+  later(t)(() => rm(folder, { recursive: true, force: true }))
+  return folder
+}
+
+const until = async (check: () => boolean, ms = 3000): Promise<void> => {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out waiting')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+const reader: PluginRef = { id: 'acme.render', permissions: { workspace: { read: true, write: false }, shell: false, network: { hosts: [] }, agents: { invoke: false }, ui: { contribute: false } } as never }
+const blind: PluginRef = { ...reader, permissions: { ...reader.permissions, workspace: { read: false, write: false } } as never }
+const other: PluginRef = { ...reader, id: 'acme.other' }
+
+// ------------------------------------------------------------------- the board
+
+test('a job answers at once, runs in the background, and records how it went', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const changes: PluginJob[] = []
+  const board = new JobBoard({ directory, onChange: (job) => changes.push(job) })
+  await board.load()
+  let finish: (() => void) | undefined
+  board.setRunner(async ({ job, workDir }) => {
+    board.progress(job.id, { fraction: 0.5, message: 'Halfway' })
+    board.log(job.id, 'compiling')
+    await writeFile(join(workDir, 'scratch.txt'), 'x')
+    await new Promise<void>((resolve) => { finish = resolve })
+    return { frames: 120 }
+  })
+  const started = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', input: { scene: 1 }, startedBy: 'agent', scope: { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: directory } })
+  assert.notEqual(started.state, 'succeeded', 'start answers before the work is done')
+  await until(() => board.get(started.id)?.progress?.fraction === 0.5)
+  assert.equal(board.get(started.id)?.state, 'running')
+  assert.deepEqual(board.get(started.id)?.conversation, { runtime: 'fixture', sessionId: 's1' })
+  // Finished once the work is waiting to be: its progress arrives before it gets there.
+  await until(() => finish !== undefined)
+  finish!()
+  const done = await board.settled(started.id)
+  assert.equal(done.state, 'succeeded')
+  assert.deepEqual(done.result, { frames: 120 })
+  assert.equal(done.progress?.fraction, 1)
+  assert.ok(done.startedAt && done.endedAt && done.endedAt >= done.startedAt)
+  assert.match((await board.readLog(started.id)).text, /compiling/)
+  await assert.rejects(readdir(board.workDir(started.id)), 'the job’s own folder goes when it ends')
+  assert.deepEqual([...new Set(changes.map((job) => job.state))], ['queued', 'running', 'succeeded'])
+  await board.dispose()
+})
+
+test('stop aborts the job’s signal and records it cancelled, not failed', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory })
+  await board.load()
+  let aborted = false
+  board.setRunner(({ signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => { aborted = true; reject(new Error('aborted')) })
+  }))
+  const job = board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'person' })
+  await until(() => board.get(job.id)?.state === 'running')
+  assert.equal(board.stop(job.id), true)
+  assert.equal(aborted, true)
+  const ended = await board.settled(job.id)
+  assert.equal(ended.state, 'cancelled')
+  assert.equal(board.stop(job.id), false, 'a job already over has nothing to stop')
+  await board.dispose()
+})
+
+test('a failing job is failed with its reason, and a huge result is not kept', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory })
+  await board.load()
+  board.setRunner(async ({ input }) => {
+    if ((input as { fail?: boolean }).fail) throw new Error('xcodebuild exited 65')
+    return 'x'.repeat(70 * 1024)
+  })
+  const failing = board.start({ plugin: 'p', kind: 'k', title: 'K', input: { fail: true }, startedBy: 'agent' })
+  const big = board.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent' })
+  assert.equal((await board.settled(failing.id)).error, 'xcodebuild exited 65')
+  assert.equal((await board.settled(failing.id)).state, 'failed')
+  const kept = await board.settled(big.id)
+  assert.equal(kept.state, 'succeeded')
+  assert.equal(kept.result, undefined)
+  assert.match(kept.error ?? '', /larger than 64 KB/)
+  assert.throws(() => board.start({ plugin: 'p', kind: 'k', title: 'K', input: [1], startedBy: 'agent' }), /JSON object/)
+  await board.dispose()
+})
+
+test('a plugin runs at most its limit at once; the rest wait their turn in order', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory, concurrency: 2 })
+  await board.load()
+  const releases = new Map<string, () => void>()
+  let peak = 0
+  let running = 0
+  board.setRunner(({ job }) => new Promise((resolve) => {
+    running++
+    peak = Math.max(peak, running)
+    releases.set(job.id, () => { running--; resolve(null) })
+  }))
+  const jobs = [1, 2, 3, 4].map(() => board.start({ plugin: 'acme.render', kind: 'render', title: 'Render', startedBy: 'agent' }))
+  const elsewhere = board.start({ plugin: 'acme.other', kind: 'render', title: 'Render', startedBy: 'agent' })
+  await until(() => releases.size === 3)
+  assert.deepEqual(jobs.map((job) => board.get(job.id)?.state), ['running', 'running', 'queued', 'queued'])
+  assert.equal(board.get(elsewhere.id)?.state, 'running', 'another plugin’s limit is its own')
+  releases.get(jobs[0]!.id)!()
+  await until(() => board.get(jobs[2]!.id)?.state === 'running')
+  assert.equal(board.get(jobs[3]!.id)?.state, 'queued')
+  assert.equal(board.stop(jobs[3]!.id), true, 'a queued job can be stopped before it starts')
+  for (const job of [...jobs, elsewhere]) releases.get(job.id)?.()
+  await Promise.all([...jobs, elsewhere].map((job) => board.settled(job.id)))
+  assert.equal(board.get(jobs[3]!.id)?.state, 'cancelled')
+  assert.equal(peak, 3, 'two of one plugin and one of the other, never more')
+  await board.dispose()
+})
+
+test('a desk that restarts says the job was interrupted', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const first = new JobBoard({ directory, concurrency: 1 })
+  await first.load()
+  first.setRunner(() => new Promise(() => {}))
+  const running = first.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent' })
+  const queued = first.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent' })
+  await until(() => first.get(running.id)?.state === 'running')
+  await first.flush(true)
+  // The process dies here: nothing settles the jobs or writes the record again.
+
+  const second = new JobBoard({ directory })
+  await second.load()
+  assert.equal(second.get(running.id)?.state, 'interrupted')
+  assert.equal(second.get(running.id)?.error, RESTARTED_WHILE_RUNNING)
+  assert.equal(second.get(queued.id)?.state, 'interrupted')
+  assert.equal(second.get(queued.id)?.error, RESTARTED_WHILE_QUEUED)
+  const stored = JSON.parse(await readFile(join(directory, 'jobs.json'), 'utf8')) as { jobs: PluginJob[] }
+  assert.ok(stored.jobs.every((job) => job.state === 'interrupted'), 'the record on disk says so too')
+  await second.dispose()
+})
+
+// ------------------------------------------------------------------- the store
+
+test('artifacts are kept outside the checkout, by content, with their facts', async (t) => {
+  const directory = await temporary(t, 'hd-artifacts-')
+  const store = new ArtifactStore({ directory })
+  const first = await store.put({ plugin: 'acme.render', project: '/work/app', job: 'job_1', name: 'shot.png', build: '42', commit: 'abc1234', source: { bytes: Buffer.from('png-bytes') } })
+  assert.equal(first.kind, 'image')
+  assert.equal(first.mimeType, 'image/png')
+  assert.equal(first.size, 9)
+  assert.match(first.sha256, /^[0-9a-f]{64}$/)
+  assert.equal(first.reference, `artifact:${first.id}`)
+  assert.deepEqual([first.build, first.commit, first.job], ['42', 'abc1234', 'job_1'])
+  assert.deepEqual(first.retention, { keep: 10 })
+  const again = await store.put({ plugin: 'acme.render', project: '/work/app', name: 'copy.png', source: { bytes: Buffer.from('png-bytes') } })
+  const blobs = await readdir(join(directory, ArtifactStore.projectKey('/work/app'), 'blobs'))
+  assert.deepEqual(blobs, [first.sha256], 'the same bytes are stored once')
+  assert.equal(Buffer.from(await store.read(again.id, { offset: 4, length: 5 })).toString(), 'bytes')
+
+  const reopened = new ArtifactStore({ directory })
+  await reopened.load()
+  assert.deepEqual(reopened.list({ plugin: 'acme.render' }).map((facts) => facts.id).sort(), [again.id, first.id].sort())
+  assert.equal(reopened.get(first.id)?.name, 'shot.png')
+})
+
+test('retention keeps the newest N of a kind, or a number of days, and removes the bytes with the last record', async (t) => {
+  const directory = await temporary(t, 'hd-artifacts-')
+  let now = 1_000_000
+  const store = new ArtifactStore({ directory, now: () => now })
+  const kept = []
+  for (let index = 0; index < 4; index++) {
+    now += 1000
+    kept.push(await store.put({ plugin: 'acme.render', project: '/p', name: `v${index}.mp4`, retention: { keep: 2 }, source: { bytes: Buffer.from(`video ${index}`) } }))
+  }
+  const audio = await store.put({ plugin: 'acme.render', project: '/p', name: 'a.mp3', retention: { days: 1 }, source: { bytes: Buffer.from('audio') } })
+  const others = await store.put({ plugin: 'acme.other', project: '/p', name: 'v.mp4', retention: { keep: 1 }, source: { bytes: Buffer.from('theirs') } })
+  assert.deepEqual(store.list({ plugin: 'acme.render', kind: 'video' }).map((facts) => facts.name), ['v3.mp4', 'v2.mp4'])
+  assert.equal(store.get(others.id)?.name, 'v.mp4', 'another plugin’s artifacts are a group of their own')
+  const blobs = join(directory, ArtifactStore.projectKey('/p'), 'blobs')
+  assert.ok(!(await readdir(blobs)).includes(kept[0]!.sha256), 'a removed artifact’s bytes go with it')
+  now += 2 * 24 * 60 * 60 * 1000
+  assert.equal(await store.cleanup(), 1, 'the day-kept artifact expires at the next cleanup')
+  assert.equal(store.get(audio.id), undefined)
+  await assert.rejects(store.put({ plugin: 'p', name: 'x.bin', retention: { keep: 0 }, source: { bytes: Buffer.from('') } }), /Retention/)
+})
+
+// ------------------------------------------------------- the policy between
+
+const workHost = async (t: { after(fn: () => Promise<void>): void }) => {
+  const state = await temporary(t, 'hd-work-')
+  const project = await temporary(t, 'hd-project-')
+  const board = new JobBoard({ directory: join(state, 'jobs') })
+  const store = new ArtifactStore({ directory: join(state, 'artifacts') })
+  await board.load()
+  const work = new PluginWorkHost({
+    board,
+    store,
+    describeKind: (plugin, kind) => plugin === 'acme.render' && kind === 'render' ? { title: 'Render a clip' } : null,
+    commitOf: async () => 'abcdef1234567',
+  })
+  later(t)(() => board.dispose())
+  return { board, store, work, project, state }
+}
+
+test('a plugin puts files from its job’s folder or, with workspace.read, from the project — nowhere else', async (t) => {
+  const { board, work, project, state } = await workHost(t)
+  const outside = await temporary(t, 'hd-outside-')
+  await writeFile(join(project, 'notes.md'), '# notes')
+  await writeFile(join(outside, 'secret.txt'), 'not yours')
+  await symlink(join(outside, 'secret.txt'), join(project, 'link.txt'))
+  let handle: { id: string; workDir: string } | undefined
+  let release = (): void => {}
+  board.setRunner(({ job, workDir }) => new Promise((resolve) => { handle = { id: job.id, workDir }; release = () => resolve(null) }))
+  const job = await work.startJob(blind, { kind: 'render', startedBy: 'agent', scope: { workspaceRoot: project } })
+  await until(() => handle !== undefined)
+  await writeFile(join(handle!.workDir, 'clip.mp4'), 'mp4')
+
+  const fromJob = await work.putArtifact(blind, { name: 'clip.mp4', path: 'clip.mp4', job: job.id })
+  assert.equal(fromJob.kind, 'video')
+  assert.equal(fromJob.commit, 'abcdef1234567')
+  assert.equal(fromJob.project, project)
+  await assert.rejects(work.putArtifact(blind, { name: 'notes.md', path: join(project, 'notes.md'), job: job.id }), /workspace\.read/,
+    'without workspace.read the project is not the plugin’s to copy from')
+  await assert.rejects(work.putArtifact(other, { name: 'notes.md', bytes: Buffer.from('x'), job: job.id }), /No job/,
+    'a job is its own plugin’s: another plugin naming it is refused')
+  assert.equal((await work.putArtifact(reader, { name: 'notes.md', path: join(project, 'notes.md') }, project)).kind, 'document')
+  await assert.rejects(work.putArtifact(reader, { name: 's.txt', path: join(outside, 'secret.txt') }, project), /outside the project/)
+  await assert.rejects(work.putArtifact(reader, { name: 's.txt', path: join(project, 'link.txt') }, project), /outside the project/,
+    'a link inside the project that leads out is outside it')
+  await assert.rejects(work.putArtifact(reader, { name: 'x', path: join(state, 'jobs', 'jobs.json') }, project), /outside the project/,
+    'the desk’s own data is not a plugin’s to copy')
+  await assert.rejects(work.putArtifact(reader, { name: 'x' }, project), /one of the two/)
+
+  const status = await work.jobStatus(blind, job.id)
+  assert.deepEqual(status.job.artifacts, [fromJob.reference])
+  assert.equal(status.artifacts[0]?.sha256, fromJob.sha256)
+  release()
+  await board.settled(job.id)
+  await assert.rejects(work.putArtifact(blind, { name: 'late.txt', bytes: Buffer.from('late'), job: job.id }), /has ended/)
+})
+
+test('a plugin lists and opens only its own artifacts, and reads only its own jobs', async (t) => {
+  const { board, work } = await workHost(t)
+  board.setRunner(async () => null)
+  const mine = await work.putArtifact(reader, { name: 'a.png', bytes: Buffer.from('mine') })
+  await work.putArtifact(other, { name: 'b.png', bytes: Buffer.from('theirs') })
+  assert.deepEqual((await work.listArtifacts(reader)).map((facts) => facts.id), [mine.id])
+  assert.equal(Buffer.from(await work.openArtifact(reader, mine.reference)).toString(), 'mine')
+  await assert.rejects(work.openArtifact(other, mine.reference), /No artifact/, 'another plugin cannot read it, nor learn it exists')
+  await assert.rejects(work.openArtifact(reader, 'artifact:../../etc'), /No artifact/)
+  await assert.rejects(work.startJob(reader, { kind: 'export', startedBy: 'agent' }), /no job kind export/)
+  const job = await work.startJob(reader, { kind: 'render', startedBy: 'agent' })
+  await assert.rejects(work.jobStatus(other, job.id), /No job/)
+  await assert.rejects(work.stopJob(other, job.id), /No job/)
+  await board.settled(job.id)
+})
+
+// ------------------------------------------------------- through the kernel
+
+test('ctx.jobs: an agent’s start tool answers with an id at once, and status gives references, never bytes', async (t) => {
+  const { board, store } = await workHost(t)
+  const kernel = new ExtensionKernel()
+  later(t)(() => kernel.dispose())
+  const work = new PluginWorkHost({
+    board,
+    store,
+    describeKind: (plugin, kind) => kernel.definesJob(plugin, kind) ? { title: kernel.list('job').find((entry) => entry.name === kind)?.title ?? kind } : null,
+  })
+  kernel.setPluginWork(work)
+  board.setRunner((run) => kernel.runJob({
+    plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
+  }, run.signal))
+  let release = (): void => {}
+  const seen: { handle?: JobHandle; input?: unknown } = {}
+  await kernel.load({
+    manifest: { id: 'acme.render', name: 'Render', permissions: { workspace: { read: false, write: false } } },
+    plugin: {
+      name: 'acme-render',
+      inject: ['jobs', 'artifacts'],
+      apply(ctx: HarnessContext) {
+        ctx.jobs.define('render', {
+          title: 'Render a clip',
+          description: 'Renders the scene to an MP4.',
+          inputSchema: { type: 'object', properties: { scene: { type: 'number' } } },
+          async run(input, job) {
+            seen.handle = job
+            seen.input = input
+            job.progress(0.25, 'Encoding')
+            job.log('frame 1')
+            await ctx.artifacts.put({ name: 'poster.png', bytes: Buffer.from('a poster') })
+            await new Promise<void>((resolve) => { release = resolve })
+            return { seconds: 12 }
+          },
+        })
+      },
+    },
+  })
+  const tools = kernel.list('tool')
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ['job_status', 'job_stop', 'start_render'])
+  assert.equal(kernel.list('job')[0]?.title, 'Render a clip')
+  const start = tools.find((tool) => tool.name === 'start_render')!
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1') }
+  const begun = Date.now()
+  const answer = await kernel.invokeTool(start.id, { scene: 3 }, scope)
+  assert.ok(Date.now() - begun < 1000, 'the tool did not wait for the job')
+  assert.equal(answer.ok, true)
+  const started = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  assert.match(started.job, /^job_/)
+  assert.equal(board.get(started.job)?.startedBy, 'agent')
+  assert.deepEqual(board.get(started.job)?.conversation, { runtime: 'fixture', sessionId: 's1' })
+  await until(() => (board.get(started.job)?.artifacts.length ?? 0) === 1)
+  assert.deepEqual(seen.input, { scene: 3 })
+
+  const status = await kernel.invokeTool(tools.find((tool) => tool.name === 'job_status')!.id, { job: started.job }, scope)
+  assert.equal(status.ok, true)
+  const body = status.ok && status.content[0]?.type === 'text' ? status.content[0].text : ''
+  const read = JSON.parse(body) as { state: string; progress: { fraction: number }; log: string; artifacts: { reference: string; sha256: string }[] }
+  assert.equal(read.state, 'running')
+  assert.equal(read.progress.fraction, 0.25)
+  assert.match(read.log, /frame 1/)
+  assert.match(read.artifacts[0]!.reference, /^artifact:art_/)
+  assert.equal(status.ok && status.content.length, 1, 'one text part: no image or file bytes')
+  assert.ok(!body.includes(Buffer.from('a poster').toString('base64')) && !body.includes('a poster'), 'the artifact’s bytes are not in what the agent reads')
+
+  release()
+  const done = await board.settled(started.job)
+  assert.equal(done.state, 'succeeded')
+  assert.deepEqual(done.result, { seconds: 12 })
+
+  await kernel.unload('acme.render')
+  assert.equal(kernel.list('tool').length, 0, 'the start and status tools go with the plugin')
+  assert.equal(kernel.definesJob('acme.render', 'render'), false)
+})
+
+test('ctx.jobs: stopping a job aborts the signal the plugin’s run holds', async (t) => {
+  const { board, store } = await workHost(t)
+  const kernel = new ExtensionKernel()
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Long' }) }))
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  let started = false
+  let aborted = false
+  let context: HarnessContext | undefined
+  await kernel.load({
+    manifest: { id: 'acme.long', name: 'Long' },
+    plugin: {
+      name: 'acme-long',
+      inject: ['jobs'],
+      apply(ctx: HarnessContext) {
+        context = ctx
+        ctx.jobs.define('wait', {
+          title: 'Wait',
+          run: (_input, job) => new Promise((_, reject) => {
+            started = true
+            job.signal.addEventListener('abort', () => { aborted = true; reject(job.signal.reason) })
+          }),
+        })
+      },
+    },
+  })
+  const job = await context!.jobs.start('wait')
+  assert.equal(job.startedBy, 'plugin')
+  await until(() => started)
+  assert.equal(await context!.jobs.stop(job.id), true)
+  assert.equal(aborted, true)
+  assert.equal((await board.settled(job.id)).state, 'cancelled')
+  assert.deepEqual((await context!.jobs.list()).map((entry) => entry.id), [job.id])
+})
+
+test('ctx.jobs: a job’s Stop ends the program it is running, rather than leaving it to its timeout', async (t) => {
+  const { board, store } = await workHost(t)
+  const kernel = new ExtensionKernel()
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Build' }) }))
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  let started = false
+  let answer: { exitCode: number; stderr: string } | undefined
+  let context: HarnessContext | undefined
+  await kernel.load({
+    manifest: { id: 'acme.build', name: 'Build', permissions: { shell: true } },
+    plugin: {
+      name: 'acme-build',
+      inject: ['jobs', 'shell'],
+      apply(ctx: HarnessContext) {
+        context = ctx
+        ctx.jobs.define('build', {
+          title: 'Build',
+          run: async () => {
+            started = true
+            answer = await ctx.shell.run(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { timeoutMs: 120_000 })
+          },
+        })
+      },
+    },
+  })
+  const job = await context!.jobs.start('build')
+  await until(() => started)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const stopped = Date.now()
+  assert.equal(await context!.jobs.stop(job.id), true)
+  await until(() => answer !== undefined, 5000)
+  assert.ok(Date.now() - stopped < 5000)
+  assert.equal(answer!.exitCode, -1)
+  assert.match(answer!.stderr, /was stopped with its job/)
+})
+
+test('ctx.jobs refuses before the host is there, and refuses a kind with a bad name', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  let context: HarnessContext | undefined
+  await kernel.load({ manifest: { id: 'acme.early', name: 'Early' }, plugin: { name: 'early', inject: ['jobs', 'artifacts'], apply(ctx: HarnessContext) { context = ctx } } })
+  assert.throws(() => context!.jobs.define('Render Clip', { title: 'X', run: () => null }), /lowercase name/)
+  assert.throws(() => context!.jobs.start('render'), /need a running host/)
+  assert.throws(() => context!.artifacts.put({ name: 'x', bytes: Buffer.from('x') }), /need a running host/)
+})
+
+test('a relative path in a job resolves inside its own folder, never above it', async (t) => {
+  const { board, work } = await workHost(t)
+  let handle: { id: string } | undefined
+  let release = (): void => {}
+  board.setRunner(({ job }) => new Promise((resolve) => { handle = { id: job.id }; release = () => resolve(null) }))
+  const job = await work.startJob(blind, { kind: 'render', startedBy: 'agent' })
+  await until(() => handle !== undefined)
+  await assert.rejects(work.putArtifact(blind, { name: 'x', path: '../../jobs.json', job: job.id }), /workspace\.read|outside/)
+  release()
+  await board.settled(job.id)
+})

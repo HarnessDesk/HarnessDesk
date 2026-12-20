@@ -3946,6 +3946,8 @@ test('HTTP token gate cannot be bypassed by non-root SPA routes (#429)', async (
   const appCsp = resRootWithToken.headers.get('content-security-policy') ?? ''
   const imageDirective = appCsp.split(';').map((directive) => directive.trim()).find((directive) => directive.startsWith('img-src '))
   assert.equal(imageDirective, "img-src 'self' data: blob:", 'local image previews use only self, data, or blob image sources')
+  const mediaDirective = appCsp.split(';').map((directive) => directive.trim()).find((directive) => directive.startsWith('media-src '))
+  assert.equal(mediaDirective, "media-src 'self' blob:", 'a video artifact plays from memory, never from a plugin-supplied address')
 
   // 4. Non-root fallback route with token -> 200
   const resSpaRouteWithToken = await fetch(`${server.url}/settings/appearance?token=secret-token`)

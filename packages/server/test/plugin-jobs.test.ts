@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict'
+import { realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import { ExtensionKernel, RESTARTED_WHILE_RUNNING, type HarnessContext } from '@harnessdesk/cordis-host'
+import type { BackgroundTask, SessionId } from '@harnessdesk/protocol'
+
+import { Host, StateStore } from '../src/index.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { silent, until } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+
+/**
+ * Plugin jobs at the desk: a job an agent starts is its conversation's
+ * background task, a person's Stop reaches the job's signal, the window's
+ * reads are held to the panel's own plugin, and a desk that restarts while
+ * a job runs says so on the job.
+ */
+
+interface Gate { release: () => void }
+
+const rig = async (t: TestContext, stateDir = tempDir('hd-jobs-state-')) => {
+  const cwd = await realpath(tempDir('hd-jobs-project-'))
+  const runtime = new FakeRuntime()
+  const kernel = new ExtensionKernel()
+  const state = new StateStore(join(stateDir, 'state.json'))
+  const host = new Host({ logger: silent, state, extensions: kernel })
+  const pushed: { method: string; params: unknown }[] = []
+  const unsubscribe = host.addBroadcaster((notification) => { pushed.push(notification as { method: string; params: unknown }) })
+  host.register(runtime)
+  let disposed = false
+  const dispose = async (): Promise<void> => {
+    if (disposed) return
+    disposed = true
+    unsubscribe()
+    await host.dispose()
+    await kernel.dispose()
+  }
+  t.after(dispose)
+  await host.start()
+  await host.call('workspace/open', { path: cwd })
+  const gate: Gate = { release: () => {} }
+  let aborted = 0
+  await kernel.load({
+    manifest: { id: 'acme.clips', name: 'Clips' },
+    plugin: {
+      name: 'clips',
+      inject: ['jobs', 'artifacts'],
+      apply(ctx: HarnessContext) {
+        ctx.jobs.define('render', {
+          title: 'Render a clip',
+          async run(_input, job) {
+            job.progress(0.5, 'Half way')
+            job.log('encoding')
+            await job.artifacts.put({ name: 'clip.mp4', bytes: Buffer.from('mp4 bytes') })
+            await new Promise<void>((resolve, reject) => {
+              gate.release = resolve
+              job.signal.addEventListener('abort', () => { aborted++; reject(new Error('stopped')) })
+            })
+            return { ok: true }
+          },
+        })
+      },
+    },
+  })
+  await kernel.load({
+    manifest: { id: 'acme.other', name: 'Other' },
+    plugin: { name: 'other', inject: ['jobs'], apply(ctx: HarnessContext) { ctx.jobs.define('noop', { title: 'Nothing', run: async () => null }) } },
+  })
+  const owner = { runtime: runtime.info.id, sessionId: (await host.call('session/create', { runtime: runtime.info.id, options: { cwd } })).id as SessionId }
+  const tasks = (): readonly BackgroundTask[] => host.registry.get(owner.runtime, owner.sessionId)?.tasks ?? []
+  const startByAgent = async (): Promise<string> => {
+    const tool = kernel.list('tool').find((one) => one.name === 'start_render')!
+    const answer = await kernel.invokeTool(tool.id, {}, { ...owner, workspaceRoot: cwd })
+    assert.equal(answer.ok, true, answer.ok ? '' : answer.error)
+    return (JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }).job
+  }
+  return { host, kernel, cwd, owner, tasks, gate, aborted: () => aborted, pushed, startByAgent, stateDir, dispose }
+}
+
+test('an agent’s job is its conversation’s background task, with progress, log and what it made', async (t) => {
+  const { host, owner, tasks, gate, pushed, startByAgent } = await rig(t)
+  const id = await startByAgent()
+  await until(() => tasks().some((task) => task.id === id && task.job?.artifacts?.length === 1 && task.output?.includes('encoding') === true), 15_000, 'the job card')
+  const card = tasks().find((task) => task.id === id)!
+  assert.equal(card.label, 'Render a clip')
+  assert.equal(card.state, 'running')
+  assert.equal(card.stoppable, true)
+  assert.deepEqual(card.job?.progress, { fraction: 0.5, message: 'Half way' })
+  assert.equal(card.job?.artifacts?.[0]?.name, 'clip.mp4')
+  assert.match(card.job?.artifacts?.[0]?.reference ?? '', /^artifact:art_/)
+  assert.ok(pushed.some((one) => one.method === 'jobs/changed'), 'the desk’s Jobs list is told')
+
+  const listed = await host.call('tasks/list', owner)
+  assert.ok(listed.some((task) => task.id === id), 'a read of the conversation’s tasks has it too')
+
+  gate.release()
+  await until(() => tasks().find((task) => task.id === id)?.state === 'completed', 15_000, 'the card to say completed')
+  assert.equal(tasks().find((task) => task.id === id)?.job?.state, 'succeeded')
+  await host.call('tasks/clear', owner)
+  assert.equal(tasks().some((task) => task.id === id), false, 'Clear forgets a finished job')
+  assert.equal((await host.call('jobs/list', {})).some((job) => job.id === id), false)
+})
+
+test('Stop on a job’s card reaches its signal; another conversation’s Stop does not', async (t) => {
+  const { host, owner, tasks, aborted, startByAgent, cwd } = await rig(t)
+  const runtime = owner.runtime
+  const id = await startByAgent()
+  await until(() => tasks().some((task) => task.id === id && task.job?.state === 'running'), 15_000, 'running')
+  await until(() => tasks().find((task) => task.id === id)?.output?.includes('encoding') === true, 15_000, 'listening')
+  const other = (await host.call('session/create', { runtime, options: { cwd } })).id
+  assert.deepEqual(await host.call('tasks/stop', { runtime, sessionId: other, taskId: id }), { stopped: false })
+  assert.deepEqual(await host.call('tasks/stop', { ...owner, taskId: id }), { stopped: true })
+  await until(() => aborted() === 1, 15_000, 'the signal')
+  await until(() => tasks().find((task) => task.id === id)?.state === 'stopped', 15_000, 'the card to say stopped')
+  assert.equal(tasks().find((task) => task.id === id)?.job?.state, 'cancelled')
+  assert.deepEqual(await host.call('jobs/stop', { jobId: id }), { stopped: false }, 'a second Stop finds it over')
+})
+
+test('a person starts a job from a panel as the panel’s plugin, and reads only that plugin’s artifacts', async (t) => {
+  const { host, kernel, owner, gate, cwd } = await rig(t)
+  const clips = String(kernel.list('job').find((entry) => entry.name === 'render')!.owner)
+  const other = String(kernel.list('job').find((entry) => entry.name === 'noop')!.owner)
+  await assert.rejects(host.call('jobs/start', { owner: other, kind: 'render' }), /defines no job kind render/)
+  const job = await host.call('jobs/start', { owner: clips, kind: 'render', ...owner })
+  assert.equal(job.startedBy, 'person')
+  assert.equal(job.project, cwd, 'it runs in the conversation’s checkout')
+  let status = await host.call('jobs/read', { jobId: job.id })
+  for (let tries = 0; status.artifacts.length === 0 && tries < 200; tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    status = await host.call('jobs/read', { jobId: job.id })
+  }
+  const facts = status.artifacts[0]!
+  assert.equal(facts.name, 'clip.mp4')
+  const read = await host.call('artifacts/read', { owner: clips, reference: facts.reference })
+  assert.equal(Buffer.from(read.data, 'base64').toString(), 'mp4 bytes')
+  assert.equal(read.facts.size, 9)
+  const piece = await host.call('artifacts/read', { owner: clips, reference: facts.reference, offset: 4, length: 3 })
+  assert.equal(Buffer.from(piece.data, 'base64').toString(), 'byt')
+  await assert.rejects(host.call('artifacts/read', { owner: other, reference: facts.reference }), /No artifact/, 'another plugin’s panel sees nothing')
+  await assert.rejects(host.call('artifacts/read', { owner: clips, reference: 'artifact:../../etc' }), /No artifact/)
+  gate.release()
+})
+
+test('a desk that restarts while a job runs records it as interrupted, with the reason', async (t) => {
+  const stateDir = tempDir('hd-jobs-restart-')
+  const first = await rig(t, stateDir)
+  const id = await first.startByAgent()
+  await until(() => first.tasks().some((task) => task.id === id && task.job?.state === 'running'), 15_000, 'running')
+  // A desk that dies does not get to say so: its record still says running.
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  const record = join(stateDir, 'jobs', 'jobs.json')
+  const { readFile, writeFile } = await import('node:fs/promises')
+  const stored = await readFile(record, 'utf8')
+  await first.dispose()
+  await writeFile(record, stored)
+  const second = await rig(t, stateDir)
+  const job = (await second.host.call('jobs/list', {})).find((one) => one.id === id)
+  assert.equal(job?.state, 'interrupted')
+  assert.equal(job?.error, RESTARTED_WHILE_RUNNING)
+})

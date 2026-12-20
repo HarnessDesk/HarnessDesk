@@ -7,7 +7,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 import { PermissionGate } from './permissions.js'
-import { currentShellWorkspace } from './shell-workspace.js'
+import { currentJobSignal, currentShellWorkspace } from './shell-workspace.js'
 
 /**
  * Capability-scoped access to the outside world.
@@ -251,21 +251,24 @@ export const shellRun = async (
   })
   // Gateway credential configuration is never inherited by a plugin shell.
   const env = Object.fromEntries(Object.entries(host.env ?? process.env).filter(([key]) => !/^(?:GH_TOKEN|GITHUB_TOKEN|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG.*|GIT_CREDENTIAL.*)$/i.test(key)))
+  // A program a job started ends with the job's Stop, as well as with its process.
+  const jobSignal = currentJobSignal()
+  const signal = host.signal && jobSignal ? AbortSignal.any([host.signal, jobSignal]) : host.signal ?? jobSignal
   const pending = run(command, [...args], {
     env,
     ...(cwd ? { cwd } : {}),
     timeout: timeoutMs,
     maxBuffer: MAX_OUTPUT,
-    ...(host.signal ? { signal: host.signal } : {}),
+    ...(signal ? { signal } : {}),
   })
-  const stopped = `${named} stopped after ${timeoutMs / 1000} s`
+  const stopped = (): string => jobSignal?.aborted ? `${named} was stopped with its job` : `${named} stopped after ${timeoutMs / 1000} s`
   try {
     const result = await pending
     /* Stopped at its deadline, whatever it exited with: a child that traps
        SIGTERM exits with its own code, 0 included, and read as that code a
        command cut off at its timeout was an ordinary answer (review of
        #239, round 1). */
-    if (pending.child.killed) return without(result.stdout.toString(), result.stderr.toString(), stopped)
+    if (pending.child.killed) return without(result.stdout.toString(), result.stderr.toString(), stopped())
     return { stdout: result.stdout.toString(), stderr: result.stderr.toString(), exitCode: 0 }
   } catch (error) {
     const failure = error as {
@@ -283,7 +286,7 @@ export const shellRun = async (
     if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
       return without(stdout, stderr, `${named}'s output passed ${MAX_OUTPUT / (1024 * 1024)} MB and was cut there`)
     }
-    if (failure.killed || pending.child.killed) return without(stdout, stderr, stopped)
+    if (failure.killed || pending.child.killed) return without(stdout, stderr, stopped())
     // A non-zero exit is information, not an exception: plugins routinely
     // run commands that legitimately fail.
     if (typeof failure.code === 'number') return { stdout, stderr, exitCode: failure.code }

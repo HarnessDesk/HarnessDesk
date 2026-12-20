@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+import { ArtifactStore, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
+import { runtimeId, sessionId } from '@harnessdesk/protocol'
+
+import { Hosts } from './hosts.js'
+
+/**
+ * Plugin jobs through an installed plugin's own process: the job's code runs
+ * there, the record and the artifact store stay in the host, and everything
+ * the process says about who it is or where it runs is replaced by what the
+ * host knows.
+ */
+
+const hosts = new Hosts()
+after(() => hosts.settle())
+
+const until = async (check: () => boolean, ms = 10_000): Promise<void> => {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out waiting')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+const PLUGIN = `export const plugin = {
+  name: 'clips', inject: ['jobs', 'artifacts', 'shell'],
+  apply(ctx) {
+    ctx.jobs.define('render', {
+      title: 'Render a clip',
+      inputSchema: { type: 'object', properties: { seconds: { type: 'number' } } },
+      async run(input, job) {
+        job.progress(0.1, 'Starting')
+        job.log('rendering in ' + (job.project ?? 'no project'))
+        const clip = job.workDir + '/clip.mp4'
+        await ctx.shell.run(${JSON.stringify(process.execPath)}, ['-e', 'require("fs").writeFileSync(process.argv[1], "mp4 bytes")', clip])
+        const made = await job.artifacts.put({ name: 'clip.mp4', path: clip, build: '7' })
+        await ctx.artifacts.put({ name: 'poster.png', bytes: new TextEncoder().encode('poster') })
+        await new Promise((resolve) => setTimeout(resolve, input.seconds * 1000))
+        job.progress(1, 'Done')
+        return { clip: made.reference }
+      },
+    })
+    ctx.jobs.define('build', {
+      title: 'Build for a long time',
+      async run(input, job) {
+        job.log('building')
+        await ctx.shell.run(${JSON.stringify(process.execPath)}, ['-e', 'require("fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)', input.pidFile], { timeoutMs: 120000 })
+      },
+    })
+    ctx.jobs.define('wait', {
+      title: 'Wait to be stopped',
+      run: (_input, job) => new Promise((_resolve, reject) => {
+        job.log('waiting')
+        job.signal.addEventListener('abort', () => reject(new Error('stopped')))
+      }),
+    })
+  },
+}`
+
+const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number) => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-jobs-')))
+  const project = join(base, 'project')
+  const store = join(base, 'plugins')
+  const plugin = join(store, 'clips')
+  await Promise.all([mkdir(project), mkdir(plugin, { recursive: true })])
+  await writeFile(join(plugin, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'clips', name: 'Clips', version: '1.0.0', main: './index.js', permissions: { shell: true, workspace: { read: true } },
+  }))
+  await writeFile(join(plugin, 'index.js'), PLUGIN)
+  const board = new JobBoard({ directory: join(base, 'state', 'jobs') })
+  const artifacts = new ArtifactStore({ directory: join(base, 'state', 'artifacts') })
+  await board.load()
+  const host = hosts.make('jobs', { env: { HARNESSDESK_PLUGINS: store }, ...(invokeTimeoutMs ? { invokeTimeoutMs } : {}) })
+  host.setPluginWork(new PluginWorkHost({
+    board,
+    store: artifacts,
+    describeKind: (id, kind) => host.definesJob(id, kind) ? { title: host.list('job').find((entry) => entry.name === kind)?.title ?? kind } : null,
+  }))
+  board.setRunner((run) => host.runJob({
+    plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
+  }, run.signal))
+  t.after(async () => {
+    await board.dispose()
+    await host.dispose()
+    await rm(base, { recursive: true, force: true })
+  })
+  host.setWorkspace({ root: project, branch: null })
+  await host.loadInstalledPlugins()
+  return { host, board, artifacts, project }
+}
+
+test('an installed plugin’s job runs in its own process, past the call deadline, and its artifacts land in the host', async (t) => {
+  const { host, board, artifacts, project } = await setup(t, 1500)
+  const start = host.list('tool').find((tool) => tool.name === 'start_render')
+  assert.ok(start, 'the start tool is offered with the plugin’s other tools')
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: project }
+  const answer = await host.invokeTool(start.id, { seconds: 2.5 }, scope)
+  assert.equal(answer.ok, true)
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  const record = board.get(id)
+  assert.equal(record?.plugin, 'clips', 'the host records the plugin the pipe belongs to')
+  assert.equal(record?.startedBy, 'agent', 'taken from the call’s lease, not from the process')
+  assert.deepEqual(record?.conversation, { runtime: 'fixture', sessionId: 's1' })
+  assert.equal(record?.project, project)
+
+  const done = await board.settled(id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.ok((done.endedAt ?? 0) - (done.startedAt ?? 0) >= 2000, 'it ran past the 1.5 s deadline every other request is held to')
+  const made = artifacts.list({ plugin: 'clips' })
+  assert.deepEqual(made.map((facts) => facts.name).sort(), ['clip.mp4', 'poster.png'])
+  const clip = made.find((facts) => facts.name === 'clip.mp4')!
+  assert.equal(clip.job, id)
+  assert.equal(clip.build, '7')
+  assert.equal(clip.project, project)
+  assert.equal(made.find((facts) => facts.name === 'poster.png')?.job, id, 'ctx.artifacts.put inside a job is that job’s')
+  assert.deepEqual(done.result, { clip: clip.reference })
+  assert.ok((await board.readLog(id)).text.includes(`rendering in ${project}`), 'the job runs for the project the call ran in')
+  assert.equal(Buffer.from(await artifacts.read(clip.id)).toString(), 'mp4 bytes')
+})
+
+test('stopping an installed plugin’s job reaches its signal in the plugin’s process', async (t) => {
+  const { host, board } = await setup(t)
+  const start = host.list('tool').find((tool) => tool.name === 'start_wait')!
+  const answer = await host.invokeTool(start.id, {}, {})
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  await until(() => board.get(id)?.state === 'running')
+  // Stopped once its code is listening, so the stop is the signal's to carry.
+  for (let tries = 0; !(await board.readLog(id)).text.includes('waiting'); tries++) {
+    if (tries > 500) throw new Error('the job never started listening')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(board.stop(id), true)
+  const ended = await board.settled(id)
+  assert.equal(ended.state, 'cancelled')
+  // The process let go of it: a second stop finds nothing, and the process still answers.
+  const status = host.list('tool').find((tool) => tool.name === 'job_status')!
+  const read = await host.invokeTool(status.id, { job: id }, {})
+  assert.equal(read.ok, true)
+  assert.match(read.ok && read.content[0]?.type === 'text' ? read.content[0].text : '', /"state": "cancelled"/)
+})
+
+test('stopping an installed plugin’s job ends the program it asked the host to run', async (t) => {
+  const { host, board, project } = await setup(t)
+  const pidFile = join(project, 'build.pid')
+  const start = host.list('tool').find((tool) => tool.name === 'start_build')!
+  const answer = await host.invokeTool(start.id, { pidFile }, { workspaceRoot: project })
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  let pid = 0
+  for (let tries = 0; !pid; tries++) {
+    if (tries > 1000) throw new Error('the program never started')
+    pid = Number(await readFile(pidFile, 'utf8').catch(() => '0'))
+    if (!pid) await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const alive = (): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+  assert.equal(alive(), true)
+  assert.equal(board.stop(id), true)
+  // Not left to its two-minute timeout: the job's Stop reaches the program.
+  await until(() => !alive(), 5000)
+  assert.equal((await board.settled(id)).state, 'cancelled')
+})
+
+test('a job’s status tool answers only for the plugin’s own jobs', async (t) => {
+  const { host, board } = await setup(t)
+  const foreign = board.start({ plugin: 'someone.else', kind: 'render', title: 'Theirs', startedBy: 'person' })
+  const status = host.list('tool').find((tool) => tool.name === 'job_status')!
+  const read = await host.invokeTool(status.id, { job: foreign.id }, {})
+  assert.equal(read.ok, false)
+  assert.match(read.ok ? '' : read.error, /No job/)
+})

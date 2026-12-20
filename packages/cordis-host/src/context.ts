@@ -78,6 +78,17 @@ export interface HarnessContext {
   }
   readonly pictures: import('./pictures.js').PictureEngine
   readonly servers: Pick<import('./servers.js').ServersService, 'manage'>
+  /**
+   * Background work that takes minutes, owned by the host: define a kind,
+   * and an agent, a person or this plugin starts a job of it. Answers come
+   * at once; the work goes on. Under the `jobs` proposal.
+   */
+  readonly jobs: Pick<import('./jobs.js').JobsService, 'define' | 'start' | 'status' | 'list' | 'stop'>
+  /**
+   * Files this plugin made, kept by the desk outside the checkout. An agent
+   * is given `artifact:<id>`, never the bytes. Under the `artifacts` proposal.
+   */
+  readonly artifacts: Pick<import('./jobs.js').ArtifactsService, 'put' | 'list' | 'open'>
   readonly workspace: { readonly root: string | null; readonly branch: string | null }
   /**
    * A visible browser this plugin can drive, in the DevTools protocol.
