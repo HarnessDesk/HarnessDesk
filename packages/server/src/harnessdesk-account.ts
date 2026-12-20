@@ -107,7 +107,7 @@ export class HarnessDeskAccount {
   readonly #base: URL
   readonly #fetch: typeof fetch
   readonly #file: string
-  #storageBlocked: string | undefined
+  #storageBlocked = false
   #loaded: Promise<void> | undefined
   #identity: SigningIdentity | undefined
   #secrets: Secrets | undefined
@@ -164,13 +164,13 @@ export class HarnessDeskAccount {
   #now() { return Math.floor((this.#options.now?.() ?? Date.now()) / 1000) }
   #encrypted() {
     const cipher = this.#options.cipher
-    if (!cipher || cipher.protection === 'file permissions only') throw new Error('Sign in requires secure encrypted storage from the desktop app.')
+    if (!cipher || cipher.protection === 'file permissions only') throw new Error(cipher?.unavailable ?? 'Sign in requires secure encrypted storage from the desktop app.')
     return cipher
   }
   async #persist() {
     const data = this.#secrets
     if (!data) return
-    if (this.#storageBlocked) throw new Error(this.#storageBlocked)
+    if (this.#storageBlocked) throw new Error(this.#blocked())
     const blob = this.#encrypted().encrypt(JSON.stringify(data))
     const file = this.#file
     const writing = this.#writes.catch(() => {}).then(async () => {
@@ -263,8 +263,16 @@ export class HarnessDeskAccount {
     if (data?.version === 1 && data.origin === this.#base.origin && data.key === this.#secrets.key) await unlink(file).catch(() => {})
   }
   #blockStorage() {
-    this.#storageBlocked = 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
-    this.#emit(this.#signedOut(this.#storageBlocked))
+    this.#storageBlocked = true
+    this.#emit(this.#signedOut(this.#blocked()))
+  }
+  /** Why the saved account cannot be opened, read when it is said: a keystore's reason can change while the app runs. */
+  #blocked(): string | undefined {
+    if (!this.#storageBlocked) return undefined
+    const unavailable = this.#options.cipher?.unavailable
+    return unavailable
+      ? `Your encrypted account could not be opened, and the saved file was kept. ${unavailable}`
+      : 'Your encrypted account could not be opened. The saved file was kept; restore access to secure storage before signing in again.'
   }
   async status(): Promise<HarnessDeskAccountStatus> { await this.#load(); return this.#snapshot }
   /**
@@ -344,7 +352,7 @@ export class HarnessDeskAccount {
     this.#readTimer = this.#start(() => this.#refreshQuietly(generation), seconds, () => { this.#readTimer = undefined })
   }
   async #key() {
-    if (this.#storageBlocked) throw new Error(this.#storageBlocked)
+    if (this.#storageBlocked) throw new Error(this.#blocked())
     this.#encrypted()
     if (!this.#identity) {
       this.#identity = await generateSigningIdentity()
@@ -565,7 +573,7 @@ export class HarnessDeskAccount {
         if (cleaned) delete this.#secrets.pending
         await this.#persist()
       }
-      if (this.#current(generation)) this.#emit(this.#signedOut(this.#storageBlocked))
+      if (this.#current(generation)) this.#emit(this.#signedOut(this.#blocked()))
       return this.#snapshot
     })
   }
@@ -728,7 +736,7 @@ export class HarnessDeskAccount {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('HarnessDesk could not clear its encrypted account storage.') }
     }
     this.#identity = undefined; this.#secrets = undefined; this.#pictureSource = undefined
-    this.#emit(this.#signedOut(this.#storageBlocked))
+    this.#emit(this.#signedOut(this.#blocked()))
     return this.#snapshot
   }
   /** Remove this desk's identity after deletion or a cloud rejection of its revoked credentials. */

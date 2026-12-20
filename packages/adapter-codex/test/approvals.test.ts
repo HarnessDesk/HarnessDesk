@@ -441,19 +441,20 @@ test('a stopped turn closes its open approvals, so no card stays answerable on t
   ask(2, { threadId: 't1', turnId: 'turn-2' })
   ask(3, { threadId: 't2', turnId: 'turn-1' })
 
+  const asked = events.flatMap(e => e.type === 'approval/requested' ? [e.approval.id] : [])
   router.endTurn('t1', 'turn-1')
 
   assert.equal(router.size, 2)
-  assert.equal(router.has('1' as never), false)
+  assert.equal(router.has(asked[0]!), false)
   // Codex no longer waits on a stopped turn's request: nothing is sent back to it.
   assert.deepEqual(replies, [])
   const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'approval/resolved' }> => e.type === 'approval/resolved')
   assert.equal(resolved.length, 1)
-  assert.equal(resolved[0]?.approvalId, '1')
+  assert.equal(resolved[0]?.approvalId, asked[0])
   assert.equal(resolved[0]?.sessionId, 't1')
   assert.equal(resolved[0]?.resolution.outcome, 'abandoned')
   // A late answer to the closed card is refused rather than sent to a turn that is over.
-  assert.throws(() => router.respond('1' as never, { type: 'option', optionId: 'x' }))
+  assert.throws(() => router.respond(asked[0]!, { type: 'option', optionId: 'x' }))
 })
 
 test('a stopped turn’s question stays on the desk; only its permission requests close', () => {
@@ -474,13 +475,14 @@ test('a stopped turn’s question stays on the desk; only its permission request
     () => undefined,
   )
 
+  const [command, question] = events.flatMap(e => e.type === 'approval/requested' ? [e.approval.id] : [])
   router.endTurn('t1', 'turn-1')
 
   const resolved = events.filter((e): e is Extract<AgentEvent, { type: 'approval/resolved' }> => e.type === 'approval/resolved')
-  assert.deepEqual(resolved.map(e => e.approvalId), ['1'])
-  assert.equal(router.has('9' as never), true, 'the question is still the desk’s')
+  assert.deepEqual(resolved.map(e => e.approvalId), [command])
+  assert.equal(router.has(question!), true, 'the question is still the desk’s')
   // A late answer to the question is still heard.
-  router.respond('9' as never, { type: 'answers', answers: { env: ['env:0'] } })
+  router.respond(question!, { type: 'answers', answers: { env: ['env:0'] } })
   assert.deepEqual(replies, [{ answers: { env: { answers: ['Staging'] } } }])
 })
 
@@ -494,9 +496,37 @@ test('a request Codex settled itself closes here too, without a reply', () => {
     responder,
     () => undefined,
   )
+  const asked = events.flatMap(e => e.type === 'approval/requested' ? [e.approval.id] : [])
   router.settledByServer(7)
   router.settledByServer(8)
   assert.equal(router.size, 0)
   assert.deepEqual(replies, [])
-  assert.deepEqual(events.filter(e => e.type === 'approval/resolved').map(e => e.type === 'approval/resolved' && e.approvalId), ['7'])
+  assert.deepEqual(events.filter(e => e.type === 'approval/resolved').map(e => e.type === 'approval/resolved' && e.approvalId), asked)
+})
+
+test('a restarted agent numbers its requests from the start again, and its approvals still never share an id (#2707)', () => {
+  const events: AgentEvent[] = []
+  const router = new ApprovalRouter((event) => events.push(event))
+  const replies: unknown[] = []
+  const responder: ServerRequestResponder = { respond: (value) => replies.push(value), fail: (code) => replies.push(code) }
+  const ask = () => router.handle(
+    { id: 5001, method: 'item/commandExecution/requestApproval', params: params({ command: 'ls', cwd: '/w' }) } as unknown as CodexProtocol.ServerRequest,
+    responder,
+    () => undefined,
+  )
+  ask()
+  const first = events.flatMap(e => e.type === 'approval/requested' ? [e.approval.id] : [])[0]!
+  router.respond(first, { type: 'option', optionId: 'opt-0' })
+
+  // The process goes; the next one asks with the same number.
+  router.abandonAll('The Codex runtime restarted.')
+  ask()
+  const second = events.flatMap(e => e.type === 'approval/requested' ? [e.approval.id] : [])[1]!
+  assert.notEqual(second, first)
+  // The old id answers nothing, and the new one is the one waiting; the process's own number still settles it.
+  assert.equal(router.has(first), false)
+  assert.equal(router.has(second), true)
+  router.settledByServer(5001)
+  assert.equal(router.has(second), false)
+  assert.deepEqual(events.filter(e => e.type === 'approval/resolved').map(e => e.type === 'approval/resolved' && e.approvalId), [first, second])
 })
