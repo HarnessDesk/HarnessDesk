@@ -9638,3 +9638,46 @@ only its version changed.
 
 **The rule:** a Cordis version is changed alone, pinned exactly, and only
 after its published diff has been read and summarised here.
+
+## A major plugin API step comes with an upgrade guide — 2026-12-20
+
+The gate said that the plugin API broke, and by how much. It did not say to
+the people it breaks what to do about it. A major step refuses every plugin
+made for the old major version, whatever each one uses, and its author is
+left with a list of changed lines at best. The moment the change is made is
+also the moment someone knows why, so that is when the guide has to be
+written. A step to a new major version now needs
+`docs/plugin-api/upgrades/<version>.md`, and the gate refuses the step
+without it.
+
+The guide is held to the lines the gate computed, not to a reviewer's memory
+of them. `pnpm plugin-api` writes a skeleton with each breaking line quoted,
+as it was and as it is. `--check` passes once every one of those lines is
+quoted in a section that has words of its own under **What changed** and **How
+to move**. Related lines may share a section, since removing one service is one
+change however many members it had. A quote is the recorded text, not only
+the member's name: a name mentioned in passing would otherwise count, and a
+line that changes again before the version lands would keep a guide that
+describes the earlier shape. The gate cannot tell whether the words are any
+good. That is what review is for.
+
+The major number decides, not the lines. A step to 2.0.0 that breaks no line
+still refuses every `^1` plugin, so it needs a guide that says why. The gate
+reads every recorded major step, not only the latest, so a guide cannot be
+dropped by the minor step after it. There has been no major step since 1.0.0,
+so there is no guide yet.
+
+A proposal that settles needs no guide, even under a changed shape. A guide
+explains a broken promise, and no version made one: a plugin that named the
+proposal was told that any update may change it, and a released build ran it
+only with **Allow proposed APIs** on. Settling adds lines to the stable
+surface, which is a minor step. The history does not record what a proposal
+looked like, so the gate could not say what a guide would have to cover. If
+settling also changes a stable line, that line is breaking like any other.
+
+- **Rejected:** one running upgrade document, where two majors' advice mixes
+  and the gate would have to find where a version's part ends. Also rejected:
+  generating the whole guide from the lines. They say what is different, and an
+  author needs to know why and what to write instead.
+
+Rule: whoever makes a major step writes its guide in the same change.

@@ -31,18 +31,24 @@
  * section of their own and left out of the version, since a plugin reaches
  * one only by naming it.
  *
+ * A step to a new major version refuses every plugin made for the old one, so
+ * it comes with an upgrade guide for their authors (`GUIDES`). The first form
+ * below writes its skeleton with the breaking lines in it; `--check` holds the
+ * guide to them (`guideProblems`).
+ *
  *   node script/plugin-api-report.mjs           write the report, recording the
  *                                               current version if it is new
- *   node script/plugin-api-report.mjs --check   fail if the report is stale, or
- *                                               the surface moved without the
- *                                               version step it needs
+ *   node script/plugin-api-report.mjs --check   fail if the report is stale, the
+ *                                               surface moved without the version
+ *                                               step it needs, or a major step
+ *                                               has no finished upgrade guide
  *
  * `pnpm plugin-api` is the first form. It refuses to record a changed surface
  * under a version that is already recorded, and says which step to take.
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from '@typescript/typescript6'
@@ -52,6 +58,8 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT = 'packages/cordis-host/plugin-api.md'
 export const HISTORY = 'packages/cordis-host/plugin-api-history.json'
 export const VERSION_FILE = 'packages/cordis-host/src/plugin-api.ts'
+/** Where the upgrade guides are, one file for each major version. */
+export const GUIDES = 'docs/plugin-api/upgrades'
 
 /**
  * Where the surface starts. Everything reachable from these, in the packages
@@ -947,6 +955,125 @@ const listed = (diff, limit = 12) => {
 const stepWords = (step) => (step === 'major' ? 'a major step: a line a plugin may depend on was removed or changed, or a member a plugin writes now has to be supplied'
   : 'at least a minor step: lines were only added, or changed in a way no plugin depends on')
 
+// ----------------------------------------------------------- upgrade guides
+
+export const guidePath = (version) => `${GUIDES}/${version}.md`
+
+/** What a guide says about each breaking line, as the headings it says it under. */
+const PARTS = ['What changed', 'How to move']
+
+/**
+ * Every recorded step to a new major version, with its breaking lines: each as
+ * its path and the diff lines a guide quotes it by. The number decides, not
+ * the lines, because the number is what refuses a plugin: one made for `^1.4`
+ * does not run on 2.0.0 even if nothing it uses changed.
+ */
+export const majorSteps = (history) => (history?.versions ?? []).flatMap((entry, index, versions) => {
+  const previous = versions[index - 1]
+  if (!previous || parseVersion(entry.version)[0] <= parseVersion(previous.version)[0]) return []
+  const { removed, changed, required } = diffSurfaces(previous.entries, entry.entries)
+  // A deprecation is recorded as a word, so it is quoted by its path.
+  const quote = (sign, entries, path) => `${sign} ${path.endsWith(' @deprecated') ? path : entries[path]}`
+  const breaking = [
+    ...removed.map((path) => ({ path, quote: [quote('-', previous.entries, path)] })),
+    ...changed.map((path) => ({ path, quote: [quote('-', previous.entries, path), quote('+', entry.entries, path)] })),
+    ...required.map((path) => ({ path, quote: [quote('+', entry.entries, path)] })),
+  ].sort((a, b) => compare(a.path, b.path))
+  return [{ from: previous.version, to: entry.version, breaking }]
+})
+
+/** A guide with its breaking lines in place and the words still to write. A type's members share its section. */
+export const renderGuide = ({ from, to, breaking }) => {
+  const paths = new Set(breaking.map((line) => line.path))
+  const sectionOf = (path) => {
+    const parent = path.endsWith(' @deprecated') ? path.replace(/ @deprecated$/, '') : parentOf(path)
+    return paths.has(parent) ? sectionOf(parent) : path
+  }
+  const sections = new Map()
+  for (const { path, quote } of breaking) sections.set(sectionOf(path), [...(sections.get(sectionOf(path)) ?? []), ...quote])
+  const words = [`### ${PARTS[0]}`, '', 'TODO: say what changed and why.', '', `### ${PARTS[1]}`, '', 'TODO: say what a plugin does instead, with the old code and the new.', '']
+  const [major, minor] = parseVersion(to)
+  return [
+    `# Plugin API ${to}: moving a plugin from ${from}`,
+    '',
+    `A HarnessDesk that provides plugin API ${to} refuses a plugin made for ${parseVersion(from)[0]}.x. Make each change below that touches what your plugin uses, then set \`engines.harnessdesk\` in its \`harnessdesk.plugin.json\` to \`^${major}.${minor}\`.`,
+    '',
+    ...(breaking.length ? [`In each block, \`-\` is a member as it was in ${from} and \`+\` as it is in ${to}. Parameter names are left out, so each reads \`_\`.`, ''] : []),
+    ...[...sections].flatMap(([path, quotes]) => [`## \`${path}\``, '', '```diff', ...quotes, '```', '', ...words]),
+    ...(breaking.length ? [] : ['## Why this is a new major version', '', ...words]),
+  ].join('\n')
+}
+
+/** A guide's sections, one for each `## ` heading: the lines its code blocks hold, and the prose under each `### ` heading. */
+const readGuide = (text) => {
+  const sections = []
+  let fence = null
+  let part = null
+  for (const line of text.split(/\r?\n/).map((one) => one.trimEnd())) {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (mark && (!fence || (mark.startsWith(fence) && line.trim() === mark))) {
+      fence = fence ? null : mark
+    } else if (!fence && line.startsWith('## ')) {
+      sections.push({ heading: line, quoted: new Set(), prose: {} })
+      part = null
+    } else if (!fence && line.startsWith('### ')) {
+      part = line.slice(4).trim()
+    } else if (sections.length && fence) {
+      sections.at(-1).quoted.add(line)
+    } else if (sections.length && part && line) {
+      sections.at(-1).prose[part] = `${sections.at(-1).prose[part] ?? ''}${line}\n`
+    }
+  }
+  return sections
+}
+
+/**
+ * Why a major step's upgrade guide is not finished, as sentences that say what
+ * to write; empty when it is. A guide is finished when a section quotes every
+ * breaking line exactly as the history records it, and each such section says
+ * in words, with no TODO left, what changed and how to move. Quoting the text
+ * and not only the name means a line recorded again under the same version
+ * asks for its section to be read again.
+ */
+export const guideProblems = ({ from, to, breaking }, text) => {
+  const path = guidePath(to)
+  const list = (lines) => lines.flatMap((line) => line.quote).map((line) => `  ${line}`).join('\n')
+  const asks = `a diff block that quotes it, then "### ${PARTS[0]}" and "### ${PARTS[1]}" in words`
+  if (text === null || text === undefined) {
+    return [`${from} → ${to} is a major step, which refuses every plugin made for ${from}, and its upgrade guide ${path} is missing. Run \`${COMMAND}\` to write a skeleton of it, then say in it what changed and how to move.${breaking.length ? `\n${list(breaking)}` : ''}`]
+  }
+  const sections = readGuide(text)
+  const quotes = (section, line) => line.quote.every((one) => section.quoted.has(one))
+  const missing = breaking.filter((line) => !sections.some((section) => quotes(section, line)))
+  const problems = []
+  if (missing.length) {
+    problems.push(`${path} leaves out ${missing.length === 1 ? 'a line' : `${missing.length} lines`} that ${from} → ${to} breaks. Each needs a section with ${asks}:\n${list(missing)}`)
+  }
+  // A major step that breaks no line still says why it is one, in a section of its own.
+  if (!breaking.length && !sections.length) problems.push(`${path} says nothing yet. It needs a section with "### ${PARTS[0]}" and "### ${PARTS[1]}" in words.`)
+  const unwritten = sections
+    .filter((section) => !breaking.length || breaking.some((line) => quotes(section, line)))
+    .flatMap((section) => PARTS.filter((part) => !section.prose[part] || /\bTODO\b/.test(section.prose[part])).map((part) => `  ${section.heading}: ${part}`))
+  if (unwritten.length) problems.push(`${path} is not finished. Write these parts, in place of any TODO:\n${unwritten.join('\n')}`)
+  return problems
+}
+
+/** Writes a skeleton for each major step that has no guide, never over one that is there, and returns what it wrote. */
+export const writeGuides = (root, history) => majorSteps(history).filter((step) => {
+  const path = join(root, guidePath(step.to))
+  if (existsSync(path)) return false
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, renderGuide(step), { flag: 'wx' })
+  return true
+}).map((step) => guidePath(step.to))
+
+const readGuideFile = (root) => (version) => {
+  const path = join(root, guidePath(version))
+  return existsSync(path) ? readFileSync(path, 'utf8') : null
+}
+
+// ------------------------------------------------------------------ checking
+
 /** Why a history cannot be read as format 2, or null. */
 const formatProblem = (history) => {
   const versions = history?.versions ?? []
@@ -964,9 +1091,10 @@ const formatProblem = (history) => {
 
 /**
  * Every reason the recorded versions and the surface disagree, as sentences
- * that each say what to run. Pure, so a test hands it surfaces of its own.
+ * that each say what to run. Pure, so a test hands it surfaces of its own;
+ * `guide` answers a version's upgrade guide, or null when there is none.
  */
-export const checkSurface = ({ version, record, history, report, expectedReport }) => {
+export const checkSurface = ({ version, record, history, report, expectedReport, guide = () => null }) => {
   const problems = []
   const versions = history?.versions ?? []
   // A record that is not each line's text cannot be compared, only distrusted.
@@ -989,6 +1117,7 @@ export const checkSurface = ({ version, record, history, report, expectedReport 
       problems.push(`${previous.version} → ${entry.version} is too small a step. The surface needs ${stepWords(diff.step)}, so the version after ${previous.version} is ${nextVersion(previous.version, diff.step)}. Set PLUGIN_API_VERSION in ${VERSION_FILE} to it, remove ${entry.version} from ${HISTORY}, and run \`${COMMAND}\`.\n${listed(diff)}`)
     }
   })
+  for (const step of majorSteps(history)) problems.push(...guideProblems(step, guide(step.to)))
   const recorded = versions.find((entry) => entry.version === version)
   const last = versions.at(-1)
   if (!recorded) {
@@ -1121,6 +1250,7 @@ const main = () => {
       history: readJson(historyPath),
       report: existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : null,
       expectedReport,
+      guide: readGuideFile(repo),
     })
     if (problems.length) {
       for (const problem of problems) console.error(`plugin API: ${problem}\n`)
@@ -1143,6 +1273,10 @@ const main = () => {
   console.log(`plugin API: wrote ${REPORT} for ${version}${result.recorded ? `, and recorded ${version} in ${HISTORY}` : ''}.`)
   const compatibleLines = lastStepReport(result.history)
   if (compatibleLines) console.log(`plugin API: ${compatibleLines}`)
+  for (const path of writeGuides(repo, result.history)) console.log(`plugin API: wrote a skeleton of ${path}.`)
+  for (const step of majorSteps(result.history)) {
+    for (const problem of guideProblems(step, readGuideFile(repo)(step.to))) console.log(`plugin API: ${problem}`)
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
