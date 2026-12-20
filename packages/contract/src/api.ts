@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Challenge, DeskId, DeviceId, Name, PublicKey, Signature, UnixSeconds, Nonce12, Base64Url } from './ids.js'
+import { Challenge, DeskId, DeviceId, Name, PublicKey, Secret32, Signature, UnixSeconds, Nonce12, Base64Url } from './ids.js'
 
 export const ApiErrorCode = z.enum([
   'bad_request', 'unauthorized', 'forbidden', 'not_found', 'conflict', 'gone', 'rate_limited', 'too_large', 'unavailable', 'internal',
@@ -18,7 +18,13 @@ export const RegisterDeskResponse = z.object({ deskId: DeskId })
 export const ListDesksResponse = z.object({ desks: z.array(z.object({ deskId: DeskId, name: Name })) })
 
 export const DeskChallengeResponse = z.object({ challenge: Challenge, expiresAt: UnixSeconds })
-export const DeskSessionRequest = z.object({ deskPub: PublicKey, challenge: Challenge, sig: Signature })
+/**
+ * `deskId` names the desk's record when it is not the one its key names: a record an approval reused for a new key
+ * (`StartDeskLinkRequest.replaces`). The signature covers that id; the record must hold this key. `recordSecret` is the
+ * secret the desk keeps beside its record id (`StartDeskLinkRequest.recordSecret`), so a record approved before the
+ * desk kept one is given it by the key that holds the record.
+ */
+export const DeskSessionRequest = z.object({ deskPub: PublicKey, challenge: Challenge, sig: Signature, deskId: DeskId.optional(), recordSecret: Secret32.optional() })
 /** `relayToken` is the relay's own credential (RelayDeskTokenClaims); a desk never sends `deskToken` to the relay. */
 export const DeskSessionResponse = z.object({ deskToken: z.string(), expiresAt: UnixSeconds, relayUrl: z.string(), relayToken: z.string().optional() })
 
