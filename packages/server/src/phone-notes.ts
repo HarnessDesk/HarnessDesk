@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import {
   PHONE_NOTE_MUTES,
+  PHONE_NOTE_TITLE_CHARS,
   PHONE_NOTES_KEPT,
   PHONE_NOTES_PER_HOUR,
   type PhoneCardNote,
@@ -11,6 +12,10 @@ import {
 } from '@harnessdesk/protocol'
 import type { PluginNote, PluginNoteResult } from '@harnessdesk/cordis-host'
 import type { PhonePlugin } from './phone-cards.js'
+import { scrub } from './phone-redact.js'
+
+/** A note's words as a phone reads them, in the list and in the push alike: scrubbed as card text is, one line. */
+const said = (text: string): string => scrub(text, PHONE_NOTE_TITLE_CHARS)
 
 /**
  * Plugins' notes to the person's phone (`ctx.notify`, `docs/phone-cards.md`).
@@ -104,19 +109,19 @@ export class PhoneNotes {
       const fold = this.#folds.get(plugin.plugin)
       if (fold && fold.owner === owner) {
         fold.count += 1
-        fold.title = note.title
+        fold.title = said(note.title)
         fold.card = note.card ?? null
       } else {
         if (fold) this.#clearTimer(fold.timer)
         // The summary goes when the oldest of the hour's three leaves it, which is when the hour that held these is up.
         const timer = this.#setTimer(() => this.#summarise(plugin.plugin), Math.max(1, recent[0]! + HOUR - now))
-        this.#folds.set(plugin.plugin, { owner, count: 1, title: note.title, card: note.card ?? null, timer })
+        this.#folds.set(plugin.plugin, { owner, count: 1, title: said(note.title), card: note.card ?? null, timer })
       }
       return { status: 'folded' }
     }
     recent.push(now)
     this.#sent.set(plugin.plugin, recent)
-    this.#keep({ id: noteId(), plugin: plugin.plugin, name: plugin.name, title: note.title, card: note.card ?? null, at: now }, mutes)
+    this.#keep({ id: noteId(), plugin: plugin.plugin, name: said(plugin.name), title: said(note.title), card: note.card ?? null, at: now }, mutes)
     return { status: 'sent' }
   }
 
@@ -133,7 +138,7 @@ export class PhoneNotes {
       notes: this.#notes.filter(note => !muted.has(note.plugin)),
       plugins: plugins.map((plugin): PhoneCardNotePlugin => {
         const today = this.#count(plugin.plugin, now)
-        return { plugin: plugin.plugin, name: plugin.name, muted: muted.has(plugin.plugin), today: today.sent, folded: today.folded }
+        return { plugin: plugin.plugin, name: said(plugin.name), muted: muted.has(plugin.plugin), today: today.sent, folded: today.folded }
       }),
     }
   }
@@ -196,7 +201,7 @@ export class PhoneNotes {
     const present = this.#ports.plugins().find(one => one.plugin === plugin && one.owner === fold.owner)
     if (!present) return
     const card = fold.card !== null && present.cards.includes(fold.card) ? fold.card : null
-    const note: PhoneCardNote = { id: noteId(), plugin, name: present.name, title: fold.title, card, at: this.#now(), folded: fold.count }
+    const note: PhoneCardNote = { id: noteId(), plugin, name: said(present.name), title: fold.title, card, at: this.#now(), folded: fold.count }
     void this.#load().then(mutes => { if (!this.#closed) this.#keep(note, mutes) }, error => {
       this.#ports.log?.('phone note mutes could not be read', { error: error instanceof Error ? error.name : 'error' })
     })

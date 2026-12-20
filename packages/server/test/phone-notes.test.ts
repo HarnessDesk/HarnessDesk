@@ -119,6 +119,18 @@ test('past three in an hour, notes are folded into one summary sent when the hou
   assert.deepEqual(await r.notes.send('acme-studio#1', { title: 'Render 7 done' }), { status: 'folded' })
 })
 
+test('a note\'s words are scrubbed before any phone reads them, in a note and a summary alike', async t => {
+  const leaky: PhonePlugin = { ...studio, name: 'Studio for dev@example.com' }
+  const r = await rig(t, { plugins: [leaky, arena] })
+  await r.notes.send('acme-studio#1', { title: 'Saved to /home/dev/acme/cut.mov for dev@example.com' })
+  for (let i = 0; i < PHONE_NOTES_PER_HOUR; i++) await r.notes.send('acme-studio#1', { title: `Key sk-live-${'a'.repeat(32)} rotated` })
+  await r.advance(HOUR)
+  const read = await r.notes.notes({ phone: 'phone-a' })
+  assert.equal(read.notes.length, 4, 'three notes and one summary')
+  const seen = JSON.stringify([read, r.state.delivered])
+  for (const leak of ['/home/dev', 'dev@example.com', 'sk-live-']) assert.equal(seen.includes(leak), false, leak)
+})
+
 test('a plugin restarted mid-hour keeps its count: stopping and starting is no way past the cap', async t => {
   const r = await rig(t)
   for (let i = 0; i < PHONE_NOTES_PER_HOUR; i++) await r.notes.send('acme-studio#1', { title: `Note ${i}` })
