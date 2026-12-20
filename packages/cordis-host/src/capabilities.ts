@@ -188,10 +188,15 @@ export const httpFetch = async (owner: RegisteredPlugin, url: string, init: Http
         throw new Error(`${new URL(target).host} redirected to something that is not an address.`)
       }
       owner.gate.assertNetwork(next.href)
-      // As fetch does: a 303, or a 301 or 302 after a POST, becomes a GET without its body.
-      if (response.status === 303 || ((response.status === 301 || response.status === 302) && method.toUpperCase() === 'POST')) {
+      // As fetch does: a 303 (except to a HEAD), or a 301 or 302 after a POST,
+      // becomes a GET without its body, and without the headers that described it.
+      const verb = method.toUpperCase()
+      if ((response.status === 303 && verb !== 'HEAD') || ((response.status === 301 || response.status === 302) && verb === 'POST')) {
         method = 'GET'
         body = undefined
+        if (headers) {
+          headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !['content-type', 'content-length'].includes(key.toLowerCase())))
+        }
       }
       if (headers && next.origin !== new URL(target).origin) {
         headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !['authorization', 'cookie'].includes(key.toLowerCase())))

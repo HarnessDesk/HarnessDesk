@@ -148,3 +148,19 @@ test('a redirect to another origin drops the Authorization and Cookie headers', 
   assert.equal(elsewhere.hits[0]?.headers.cookie, undefined)
   assert.equal(elsewhere.hits[0]?.headers.accept, 'text/plain')
 })
+
+test('a hop that becomes a GET drops the headers that described its body, and a 303 to a HEAD stays a HEAD', async (t) => {
+  const server = await listen(t, (hit, response) => {
+    if (hit.url === '/post' || hit.url === '/head') redirect(response, 303, '/end')
+    else response.end()
+  })
+  const host = new PluginCapabilityHost('p', mergePermissions({ network: { hosts: ['127.0.0.1'] } }))
+  await host.serve({ kind: 'http', url: `${server.origin}/post`, init: { method: 'POST', body: '{"a":1}', headers: { 'Content-Type': 'application/json', accept: 'application/json' } } }, undefined)
+  const followed = server.hits[1]
+  assert.equal(followed?.method, 'GET')
+  assert.equal(followed?.headers['content-type'], undefined)
+  assert.equal(followed?.headers['content-length'], undefined)
+  assert.equal(followed?.headers.accept, 'application/json')
+  await host.serve({ kind: 'http', url: `${server.origin}/head`, init: { method: 'HEAD' } }, undefined)
+  assert.equal(server.hits[3]?.method, 'HEAD')
+})
