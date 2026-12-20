@@ -9609,3 +9609,32 @@ is never offered Observe or held to one.
 Rule: a plugin step that changes something outside the conversation is a
 declared action, and a public step that cannot be undone is never answered
 once for all.
+
+## Cordis moves by an exact pin, and each move is read first — 2026-12-20
+
+`packages/cordis-host` depends on `@deepseek-ai/cordis` at one exact version,
+never a range, and the version moves only in a change of its own. Before it
+moves, the published package of the new version is compared with the old one:
+same publisher, same licence, no install scripts, and its source diff read for
+anything a kernel should not do (open a socket, start a program, read the
+environment). What changed is written here, one line per item that touches
+this package.
+
+**4.0.4 → 4.2.1.** Publisher, licence (MIT) and the optional loader and
+include peers are as before; `@deepseek-ai/cosmokit` moves to 1.10.1 with
+only its version changed.
+- A service call is attributed to the plugin that made it, now by a use-site
+  context Cordis carries separately from the definition site. `HostRuntime`
+  reads the owner from that context, so a call through another plugin's
+  service is the caller's, in its grants and its cleanup
+  (`packages/cordis-host/test/cordis.test.ts`).
+- A plugin that provides a service now stops only after the plugins using it
+  have finished stopping, so a dependent's teardown can still call it.
+- Every listener of an event runs even when one throws; the failures arrive
+  together as one `AggregateError` whose message names only the event. The
+  kernel spells out each reason when it reports a tool or command failure.
+- Renamed members (`Service.config`, `resolveConfig`, `ctx.root`) are not
+  used here; plugins never import Cordis, so none of them could see one.
+
+**The rule:** a Cordis version is changed alone, pinned exactly, and only
+after its published diff has been read and summarised here.
