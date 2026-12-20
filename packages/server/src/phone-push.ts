@@ -48,7 +48,10 @@ export const PUSH_TITLE_CHARS = 80
 export const PUSH_BODY_CHARS = 120
 /** A ref is the Inbox's id, sent as `deep`; one longer than this is not sent rather than cut, since a cut ref would open nothing. */
 const PUSH_REF_CHARS = 200
-/** An item that stopped waiting and came back within this long is not pushed again. */
+/**
+ * An item that stopped waiting and came back within this long is not pushed again, unless the person answered it in
+ * between: a wait that flaps is held back, a new request after an answer is not.
+ */
 export const PUSH_REPEAT_MS = 10 * 60_000
 /** The desk's own pace, under the account service's limits (60 a minute per desk, 30 per phone). */
 export const PUSH_DESK_PER_MINUTE = 30
@@ -155,8 +158,9 @@ export const phoneReach = (status: HarnessDeskAccountStatus | null, devices: rea
  * service and the phone's push service carry it and can read none of it.
  *
  * Nothing is pushed for what already waited when the sender started looking, an item is pushed once while it waits,
- * and one that comes back within `PUSH_REPEAT_MS` is not pushed again. A push that fails is logged and dropped: the
- * phone's Inbox still lists the item.
+ * and one that comes back within `PUSH_REPEAT_MS` is not pushed again. A chat whose last open request the person
+ * answered starts over: what it asks next is pushed, even before a read has seen it stop waiting. A push that fails is
+ * logged and dropped: the phone's Inbox still lists the item.
  */
 export class PhonePushSender {
   readonly #options: PhonePushOptions
@@ -168,6 +172,11 @@ export class PhonePushSender {
   /** What waited at the last read; null until a read with somebody to push to sets the baseline. */
   #waiting: Set<string> | null = null
   readonly #pushedAt = new Map<string, number>()
+  /**
+   * Chats (by Inbox id) whose last open request the person answered since the last read: `true` once the session asks
+   * again, which makes it fresh even if no read saw it stop waiting.
+   */
+  readonly #answered = new Map<string, boolean>()
   readonly #approvals = new Map<string, { readonly id: string; readonly line: string; readonly risk: 'low' | 'high' }[]>()
   /** Push id → the request its notification was about, while that request waits. Empty after a restart. */
   readonly #notices = new Map<string, PushNoticeRequest>()
@@ -208,14 +217,24 @@ export class PhonePushSender {
       this.#approvals.delete(key)
       this.#approvals.set(key, list.slice(-APPROVALS_PER_SESSION))
       if (this.#approvals.size > APPROVAL_SESSIONS) this.#approvals.delete(this.#approvals.keys().next().value!)
+      if (this.#answered.has(`chat:${key}`)) this.#answered.set(`chat:${key}`, true)
     } else if (event.type === 'approval/resolved') {
       const key = `${runtime}:${event.sessionId}`
       const list = this.#approvals.get(key)?.filter(one => one.id !== event.approvalId)
       if (list && list.length > 0) this.#approvals.set(key, list)
       else this.#approvals.delete(key)
       this.#forget(one => one.runtime === runtime && one.sessionId === event.sessionId && one.approvalId === String(event.approvalId))
+      // The person answered the last request the session waited on: what it asks next is a new thing to do, not the
+      // same wait coming back. A request that expired, timed out or was abandoned is no answer, and keeps the hold.
+      if (event.resolution.outcome === 'decided' && !(list && list.length > 0)) {
+        this.#pushedAt.delete(`chat:${key}`)
+        this.#answered.delete(`chat:${key}`)
+        this.#answered.set(`chat:${key}`, false)
+        if (this.#answered.size > APPROVAL_SESSIONS) this.#answered.delete(this.#answered.keys().next().value!)
+      }
     } else if (event.type === 'session/closed') {
       this.#approvals.delete(`${runtime}:${event.sessionId}`)
+      this.#answered.delete(`chat:${runtime}:${event.sessionId}`)
       this.#forget(one => one.runtime === runtime && one.sessionId === event.sessionId)
     }
   }
@@ -302,7 +321,10 @@ export class PhonePushSender {
     if (this.#disposed) return
     const now = this.#now()
     for (const [ref, at] of this.#pushedAt) if (now - at >= PUSH_REPEAT_MS) this.#pushedAt.delete(ref)
-    const fresh = previous === null ? [] : items.filter(item => !previous.has(item.id) && !this.#pushedAt.has(item.id))
+    const fresh = previous === null ? [] : items.filter(item => (!previous.has(item.id) || this.#answered.get(item.id) === true)
+      && !this.#pushedAt.has(item.id))
+    // An answered chat that stopped waiting, or asked again, starts over; one the Inbox still lists as before waits a read.
+    for (const [id, asked] of this.#answered) if (asked || !this.#waiting.has(id)) this.#answered.delete(id)
     let leadName: string | null | undefined
     for (const item of fresh) {
       if (this.#disposed) return

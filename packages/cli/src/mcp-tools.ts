@@ -61,6 +61,10 @@ export class ToolInputError extends Error {}
 export const MCP_EXCLUDED: Readonly<Record<string, string>> = {
   watch: 'streams forever; use run_wait or status',
   'run start': 'starts an ordinary conversation with local permission choices',
+  'plugin new': 'writes a folder on the person\'s machine; plugin work is done at the command line',
+  'plugin check': 'reads a folder on the person\'s machine; plugin work is done at the command line',
+  'plugin pack': 'writes a tarball on the person\'s machine; plugin work is done at the command line',
+  'plugin dev': 'watches a folder until interrupted',
 }
 
 /** `run_wait` without a timeout waits this many seconds, and never more than the cap: most clients cut off a tool call that never ends. */

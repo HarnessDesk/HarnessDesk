@@ -9,6 +9,7 @@ import type {
   AccountStatus,
   CapabilityContribution,
   PluginInstance,
+  ProposedApiState,
   AgentEntry,
   AgentError,
   BackgroundTask,
@@ -735,6 +736,8 @@ export interface AppSnapshot {
   /** User-defined agent presets, persisted in app state. */
   readonly customPresets: readonly AgentPreset[]
   readonly plugins: readonly PluginInstance[]
+  /** Allow proposed APIs (Customize › Plugins); null until the host has answered, or where it has no plugins. */
+  readonly proposedApi: ProposedApiState | null
   readonly contributions: readonly CapabilityContribution[]
 
   /**
@@ -1182,6 +1185,7 @@ const EMPTY: AppSnapshot = {
   skills: [],
   customPresets: [],
   plugins: [],
+  proposedApi: null,
   contributions: [],
   detailsTab: null,
   navCanBack: false,

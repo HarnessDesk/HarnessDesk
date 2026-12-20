@@ -32,6 +32,7 @@ import type {
   ConfigReadParams,
   ConfigReadResponse,
   ConfigRequirementsReadResponse,
+  WindowsSandboxReadinessResponse,
   ExperimentalFeatureEnablementSetParams,
   ExperimentalFeatureEnablementSetResponse,
   ExperimentalFeatureListParams,
@@ -232,6 +233,8 @@ export interface CodexMethods {
 
   'config/read': { params: ConfigReadParams; result: ConfigReadResponse }
   'configRequirements/read': { params: undefined; result: ConfigRequirementsReadResponse }
+  /** Whether Codex's own Windows sandbox is set up. Asked only on Windows (#2699). */
+  'windowsSandbox/readiness': { params: undefined; result: WindowsSandboxReadinessResponse }
   'externalAgentConfig/detect': {
     params: ExternalAgentConfigDetectParams
     result: ExternalAgentConfigDetectResponse

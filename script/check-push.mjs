@@ -46,6 +46,7 @@ export const GATES = [
   gate('check-alignment-census', [/^packages\/ui\/src\/design\/alignment-census\.json$/, /^e2e\/ui-system\/alignment-census\.spec\.ts$/], 'the census table and its spec'),
   gate('design-doc', [/^packages\/ui\/src\/design\//, /^packages\/ui\/src\/styles\//, /^docs\/design-system\.md$/, designScripts], 'design source and generated reference', ['--check']),
   gate('cli-doc', [/^packages\/cli\//, /^docs\/cli\.md$/], 'CLI source and generated reference', ['--check']),
+  gate('plugin-api-report', [/^packages\/(?:cordis-host|protocol)\/src\//, /^packages\/cordis-host\/plugin-api(?:\.md|-history\.json)$/], 'plugin API sources, its report and recorded versions', ['--check']),
   gate('check-verify-drift', [/^script\/verify\.mjs$/, /^\.github\/workflows\/ci\.yml$/, /^script\/node-tests\.mjs$/, /^script\/node-test-durations\.json$/], 'the full gate, the Node test manifest and workflow commands'),
   gate('check-verify-steps', [/^(?:AGENTS|CONTRIBUTING)\.md$/, /^script\/verify\.mjs$/], 'the full gate and its two descriptions'),
 ]

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type Session } from '@harnessdesk/protocol'
+import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, threadProjection } from '../src/phone-thread.js'
 
 const cwd = '/Users/jane/project'
@@ -399,6 +399,30 @@ test('a write a stop cut off never reads as changed: no card, no "Edited" step (
   const both = turns([landed, cut])
   const card = both.find(t => t.type === 'changes') as Extract<typeof both[number], { type: 'changes' }>
   assert.deepEqual(card.files.map(file => file.path), ['first.txt'], 'an edit that landed before the stop still counts')
+})
+
+test('a command the desk going cut before it finished never reads as run (#2701)', () => {
+  const waited: AgentItem = { id: itemId('waited'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'inProgress', actions: [] }
+  const ran: AgentItem = { id: itemId('ran'), type: 'command', command: 'pnpm lint', cwd, origin: 'agent', status: 'completed', actions: [], output: 'ok', exitCode: 0 }
+  const read = (turn: Partial<Turn>, items: AgentItem[]) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', items, ...turn }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns.find(t => t.type === 'work') as Extract<PhoneWorkTurn, { type: 'work' }>
+  const quit = { status: 'failed' as const, error: { code: 'interrupted', message: 'Stopped when HarnessDesk quit. Send a message to continue.' } }
+  // Cut at the quit: the host marks the waiting command failed and names it.
+  const cut = read({ ...quit, interruptedItems: [itemId('waited')] }, [ran, { ...waited, status: 'failed' }])
+  assert.deepEqual(cut.steps.map(one => [one.title, one.command ?? null, one.failed]), [
+    ['pnpm lint', 'pnpm lint', false],
+    ['Stopped before pnpm test finished', null, false],
+  ])
+  assert.equal(cut.summary, 'Ran 1 command, then stopped', 'the cut command is not counted as run, or as failed')
+  // Left in flight by a crash, which a later read cuts.
+  const crashed = read(quit, [{ ...waited }])
+  assert.equal(crashed.steps[0]!.title, 'Stopped before pnpm test finished')
+  assert.equal(crashed.summary, 'Stopped, nothing was written')
+  // A command that ran to its end before the stop keeps its line.
+  assert.equal(read({}, [ran]).steps[0]!.title, 'pnpm lint')
 })
 
 test('a write with a completion time landed, even when its runtime left it marked in flight, so a stop never says nothing was written', () => {

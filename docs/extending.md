@@ -104,6 +104,11 @@ permissions: {
 }
 ```
 
+`ctx.http.fetch` follows up to five redirects, and holds each one to the same
+`network` grant before it is requested: a redirect to a host the plugin was not
+granted is refused, not followed. A hop to another origin drops the request's
+`Authorization` and `Cookie` headers.
+
 Built-in plugins are held to their manifests exactly like third-party ones. That
 is deliberate: a permission model only stays correct if the code you ship every
 day runs through it.
@@ -895,6 +900,24 @@ installed it, never for an agent.
 
 ### Packaging
 
+`harnessdesk plugin new <id>` starts one: a folder holding the manifest below,
+an `index.js` with one example tool, a `package.json`, a README and a test. The
+command line then keeps it honest ([the reference](cli.md)):
+
+```sh
+harnessdesk plugin check [dir]   # what to change before it installs, one line each
+harnessdesk plugin dev [dir]     # the same check, again on every save
+harnessdesk plugin pack [dir]    # <id>-<version>.tgz, proved acceptable
+```
+
+`check` reads the folder with the host's own code, so it says what an install
+would say and learns each new manifest field when the host does. It checks the
+manifest, that `main` is a file that parses, that no link leads outside the
+folder, and that the package is one the installer accepts. Nothing in the
+plugin runs. `pack` unpacks its tarball the way the installer unpacks an npm
+package, checks it again and reads its manifest before it reports success; the
+tarball is installed with `file:` followed by its absolute path as the npm source. The folder is packed as it is, `node_modules` included, because a plugin's bundled dependencies are what it runs on (leave out what only your tests need); its `.git` folder and earlier tarballs are left out.
+
 An installable plugin is a directory:
 
 ```
@@ -945,6 +968,80 @@ export const plugin = {
 Do **not** export the `{ manifest, plugin }` pair the in-repo built-ins use —
 on disk, the manifest file is the manifest.
 
+### The plugin API version
+
+`PLUGIN_API_VERSION` is a promise to plugins kept outside this repository:
+everything a plugin could use at version `X.Y` is still there, unchanged, in
+every later `X.*`. What it covers is written down, one line per member, in
+[`packages/cordis-host/plugin-api.md`](../packages/cordis-host/plugin-api.md):
+what `ctx` offers (`HarnessContext`), the plugin definition
+(`HarnessPluginModule`, `HarnessPlugin`) and the manifest file
+(`PluginManifestFile` in `manifest-file.ts`), with every type they use from
+`cordis-host` and `protocol` listed under its own name. A test ties
+`PluginManifestFile` to the fields `parseManifest` reads, so a manifest field
+cannot be added without the report seeing it.
+
+Which step a change needs:
+
+| The change | The step |
+| --- | --- |
+| A new service, method, property or manifest field | minor (`1.1` → `1.2`) |
+| A member marked `@deprecated` | minor; it is still there |
+| A member removed, renamed, or its type, parameters, `readonly` or `?` changed | major (`1` → `2`) |
+| A doc comment, or code behind an unchanged surface | none |
+
+`pnpm plugin-api` reads the surface from the sources, writes the report, and
+records the version in
+[`plugin-api-history.json`](../packages/cordis-host/plugin-api-history.json):
+a digest of the whole surface and a hash for every line, so the next change
+can be measured against it. It refuses to record a changed surface under a
+version the upstream branches already record, and says which version to set
+instead. `node script/plugin-api-report.mjs --check`, which `pnpm verify`,
+`pnpm check:push` and CI run, fails when the report is stale, when its version
+is not `PLUGIN_API_VERSION`, when the surface is not the one recorded for that
+version, or when a step between two recorded versions is too small for what
+changed. Each failure names the version to set and the command to run.
+
+### Proposed APIs
+
+A new service is easier to get right after plugins have used it, and a
+service under the version cannot change without a major step that stops every
+installed plugin. So a service starts as a **proposal**: it is defined with
+`defineProposal(name, description, create)` in `cordis-host`
+(`proposals.ts`), its `ctx` member is declared on the `ProposedApis`
+interface beside it, and the report lists it under **Proposed**, outside the
+version. A proposal can change or go away in any release. When it settles, it
+moves onto `HarnessContext` with a minor step.
+
+A plugin asks for one by name in its manifest:
+
+```json
+{ "id": "night-jobs", "proposedApi": ["jobs"] }
+```
+
+- A name this HarnessDesk does not offer is a manifest error, with the reason,
+  at install and at every start.
+- Only a plugin that names a proposal gets it. For any other plugin the member
+  is absent from `ctx`, and touching it throws `ctx.jobs is a proposed API.
+  Add "jobs" to proposedApi in harnessdesk.plugin.json to use it.`
+- A released build runs a plugin that names any proposal only while **Allow
+  proposed APIs** is on in Customize › Plugins. Until then the plugin is
+  listed as failed with that reason, and can be uninstalled; turning the
+  switch on starts it at once. The choice is kept on this machine, is set
+  only through its own method (`plugin/proposedApi/set`, never as an ordinary
+  window preference), and is not part of a backup.
+- A build run from source always allows proposed APIs: that is where plugins
+  and proposals are written.
+- Built-ins are held to the same rule as installed plugins.
+
+`create` runs each time a plugin that named the proposal starts, and its
+answer is that plugin's member. It is told the plugin's id, permissions and
+permission gate, so a proposal consults the gate at the point of use as every
+service does, and `onDispose` runs when the plugin stops. A proposal whose
+service is served from the host for an installed plugin's process checks
+`PluginCapabilityHost.assertProposal` there first. This version defines no
+proposals.
+
 ### Installation and development
 
 Install it from **Customize › Plugins → Add plugin**. Two install sources
@@ -955,7 +1052,10 @@ fetched with `npm pack`, so package install scripts never run. Installation
 copies the directory into `~/.harnessdesk/plugins/<id>` (or
 `$HARNESSDESK_PLUGINS`) and records where it came from.
 
-**The development loop:** edit your plugin where it lives, then press
+**The development loop:** edit your plugin where it lives, with
+`harnessdesk plugin dev` checking each save (it does not reach the desk: an
+install is a consent given in the app, so the command line has no door to it),
+then press
 **Update from source** in the More menu of its page in Customize › Plugins
 (offered for a plugin installed from a local path). The manifest in your
 folder is read and shown, as for a first install; once you agree, the copy is
@@ -1075,6 +1175,14 @@ const result = await kernel.invokeTool(tool.id, { repo: 'openai/codex' }, {})
 ```
 
 `packages/plugins/test/plugins.test.ts` is the working reference.
+
+A plugin made with `harnessdesk plugin new` carries this test already
+(`plugin.test.js`, run by `node --test`): it loads the plugin through
+`loadInstalled` into a real `ExtensionKernel` and runs the example tool. The
+host package is private to HarnessDesk, so that part of the test runs where
+`@harnessdesk/cordis-host` resolves from the plugin's folder, such as a
+HarnessDesk checkout, and reports itself skipped elsewhere; a test kit an
+author can install on its own is not available yet.
 
 ## Writing a runtime adapter
 
