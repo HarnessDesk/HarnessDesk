@@ -407,7 +407,9 @@ export class PluginHostProcess {
       this.#capabilityLeases.set(capabilityLease, {
         lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true },
         hold: () => lifetime.hold(),
-        started: { scope: request.scope, by: 'plugin' },
+        // A job this job starts is started by whoever started this one, as it
+        // is in the host's own process: an agent's job stays an agent's.
+        started: { scope: request.scope, by: request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'person' : 'plugin' },
         // The job's Stop ends the programs it asked the host to run.
         job: signal,
       })

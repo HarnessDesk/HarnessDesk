@@ -56,6 +56,11 @@ const PLUGIN = `export const plugin = {
       title: 'Ignore a stop',
       run: (_input, job) => new Promise(() => { job.log('ignoring') }),
     })
+    ctx.jobs.define('note', { title: 'Note something', run: async () => 'noted' })
+    ctx.jobs.define('nest', {
+      title: 'Start another job',
+      run: async () => (await ctx.jobs.start('note')).id,
+    })
     ctx.jobs.define('wait', {
       title: 'Wait to be stopped',
       run: (_input, job) => new Promise((_resolve, reject) => {
@@ -86,11 +91,12 @@ const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutM
     ...(more.jobStopGraceMs !== undefined ? { jobStopGraceMs: more.jobStopGraceMs } : {}),
     proposedApiAllowed: () => true,
   })
-  host.setPluginWork(new PluginWorkHost({
+  const work = new PluginWorkHost({
     board,
     store: artifacts,
     describeKind: (id, kind) => host.definesJob(id, kind) ? { title: host.list('job').find((entry) => entry.name === kind)?.title ?? kind } : null,
-  }))
+  })
+  host.setPluginWork(work)
   board.setRunner((run) => host.runJob({
     plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
   }, run.signal))
@@ -101,7 +107,7 @@ const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutM
   })
   host.setWorkspace({ root: project, branch: null })
   await host.loadInstalledPlugins()
-  return { host, board, artifacts, project }
+  return { host, board, artifacts, project, work }
 }
 
 test('an installed plugin’s job runs in its own process, past the call deadline, and its artifacts land in the host', async (t) => {
@@ -131,6 +137,22 @@ test('an installed plugin’s job runs in its own process, past the call deadlin
   assert.deepEqual(done.result, { clip: clip.reference })
   assert.ok((await board.readLog(id)).text.includes(`rendering in ${project}`), 'the job runs for the project the call ran in')
   assert.equal(Buffer.from(await artifacts.read(clip.id)).toString(), 'mp4 bytes')
+})
+
+test('a job an installed plugin’s job starts is started by whoever started the first', async (t) => {
+  const { host, board, project, work } = await setup(t, 1500)
+  const start = host.list('tool').find((tool) => tool.name === 'start_nest')!
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: project }
+  const answer = await host.invokeTool(start.id, {}, scope)
+  const { job: id } = JSON.parse(answer.ok && answer.content[0]?.type === 'text' ? answer.content[0].text : '{}') as { job: string }
+  const first = await board.settled(id)
+  assert.equal(first.state, 'succeeded', first.error ?? 'it failed')
+  assert.equal(board.get(first.result as string)?.startedBy, 'agent', 'an agent’s job starts an agent’s job, not the plugin’s own')
+
+  const byPerson = await work.startJob({ id: 'clips', permissions: host.plugins().find((plugin) => plugin.identity.id === 'clips')!.permissions }, { kind: 'nest', startedBy: 'person', scope: { workspaceRoot: project } })
+  const second = await board.settled(byPerson.id)
+  assert.equal(second.state, 'succeeded', second.error ?? 'it failed')
+  assert.equal(board.get(second.result as string)?.startedBy, 'person')
 })
 
 test('stopping an installed plugin’s job reaches its signal in the plugin’s process', async (t) => {
