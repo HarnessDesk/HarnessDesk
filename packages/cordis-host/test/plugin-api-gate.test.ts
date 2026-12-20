@@ -18,8 +18,8 @@ interface Entry { readonly path: string; readonly line: string; readonly shape: 
 interface SurfaceRecord { readonly digest: string; readonly entries: Readonly<Record<string, string>> }
 interface History { readonly format?: number; readonly versions: readonly { readonly version: string; readonly digest: string; readonly entries: Readonly<Record<string, string>> }[] }
 type Step = 'major' | 'minor' | 'none'
-interface Diff { added: string[]; removed: string[]; changed: string[]; compatible: { path: string; rule: string; reason: string }[]; step: Step }
-type Direction = 'input' | 'read' | 'both'
+interface Diff { added: string[]; removed: string[]; changed: string[]; required: string[]; compatible: { path: string; rule: string; reason: string }[]; step: Step }
+type Direction = 'input' | 'read' | 'both' | 'fixed'
 interface Gate {
   readonly REPORT: string
   readonly HISTORY: string
@@ -203,7 +203,8 @@ test('a stale report, a report for another version, and a hand-edited history ar
  * A second miniature, for the changes that break no plugin: a context a
  * plugin reads and a manifest it writes, a union of object types (as
  * `PluginSource` is) that both reach, a spec a plugin hands the host with a
- * method the host calls (as `ToolSpec.execute` is), and methods a plugin calls.
+ * method the host calls (as `ToolSpec.execute` is), methods a plugin calls,
+ * records, and a type used inside a generic of our own.
  */
 const SHAPES = {
   'src/context.ts': `
@@ -222,11 +223,16 @@ export interface HarnessContext extends ProposedApis {
   readonly tools: Tools
   readonly names: readonly string[]
 }
+export interface Options { readonly depth?: number }
+export interface Box<T> { readonly value: T }
 export interface PluginManifestFile {
   readonly id: string
   readonly secrets?: readonly string[]
   readonly mode?: 'fast' | 'slow'
   readonly source?: Source
+  readonly labels?: Record<'a', string>
+  readonly limits?: Record<string, 'low' | 'high'>
+  readonly box?: Box<Options>
 }`,
   'src/proposals.ts': 'export interface ProposedApis {}',
 }
@@ -254,6 +260,8 @@ test('which way a value goes is read from the lines: what a plugin writes, what 
   assert.equal(directions['HarnessContext.names'], 'read')
   assert.equal(directions['Tools.sources'], 'read')
   assert.equal(directions['Source'], 'both', 'the manifest names it, and the plugin reads a list of them')
+  assert.equal(directions['Options.depth'], 'fixed', 'a generic of our own may use its argument in any way, so its exact shape matters')
+  assert.equal(directions['Box.value'], 'input')
 })
 
 test('a line that only gains optional properties or trailing optional parameters is a minor step; any other change is major', async () => {
@@ -351,6 +359,51 @@ test('a type a plugin writes may come to accept more as a minor step; one it rea
   const shared = await diff(["{ readonly kind: 'builtin' } |", "{ readonly kind: 'builtin' } | { readonly kind: 'local'; readonly path: string } |"])
   assert.equal(shared.step, 'major', 'a type a plugin both writes and reads does not widen')
   assert.deepEqual(shared.changed, ['Source'])
+
+  const recordValue = await diff(["Record<string, 'low' | 'high'>", "Record<string, 'low' | 'high' | 'max'>"])
+  assert.equal(recordValue.step, 'minor', "a record's values go the way the record does")
+  assert.deepEqual(recordValue.compatible, [{ path: 'PluginManifestFile.limits', rule: 'wider input', reason: 'accepts "max" as well' }])
+
+  const recordKey = await diff(["Record<'a', string>", "Record<'a' | 'b', string>"])
+  assert.equal(recordKey.step, 'major', 'a key added to a record is a property every manifest must now have')
+  assert.deepEqual(recordKey.required, ['PluginManifestFile.labels.b'])
+
+  const keyed = gate.compatibleChange('A.b', 'readonly A.b: Record<string, number>', 'readonly A.b: Record<number | string, number>', 'input')
+  assert.equal(keyed, null, "a record's keys are never widened")
+
+  const boxed = await diff(['readonly depth?: number', 'readonly depth?: number | string'])
+  assert.equal(boxed.step, 'major', 'a type inside a generic of our own does not widen')
+  assert.deepEqual(boxed.changed, ['Options.depth'])
+})
+
+test('a member added to a type a plugin writes is a major step unless it is optional', async () => {
+  const base = await shapesBase()
+  const diff = (...edits: [string, string][]) => shapesDiff(base, ...edits)
+
+  const required = await diff(['  readonly name: string\n', '  readonly name: string\n  readonly title: string\n'])
+  assert.equal(required.step, 'major', 'every spec a plugin hands over now lacks it')
+  assert.deepEqual(required.required, ['ToolSpec.title'])
+  assert.deepEqual(required.added, [])
+  const titled = gate.recordOf((await surfaceOf(shapesEdited(['  readonly name: string\n', '  readonly name: string\n  readonly title: string\n']), SHAPE_ROOTS)).stable)
+  assert.throws(() => gate.recordVersion(historyOf(['1.0.0', base]), '1.1.0', titled),
+    /1\.0\.0 → 1\.1\.0 is too small a step\. The change needs a major step: .*a member a plugin writes now has to be supplied.*to 2\.0\.0.*required {4}ToolSpec\.title/s)
+
+  const optional = await diff(['  readonly name: string\n', '  readonly name: string\n  readonly title?: string\n'])
+  assert.equal(optional.step, 'minor')
+  assert.deepEqual(optional.added, ['ToolSpec.title'])
+  assert.deepEqual(optional.required, [])
+
+  const read = await diff(['  readonly names: readonly string[]\n', '  readonly names: readonly string[]\n  readonly count: number\n'])
+  assert.equal(read.step, 'minor', 'a plugin only reads ctx, so the host is the one to supply it')
+  assert.deepEqual(read.added, ['HarnessContext.count'])
+
+  const fixed = await diff(['readonly depth?: number', 'readonly depth?: number; readonly width?: number'])
+  assert.equal(fixed.step, 'major', 'where the exact shape matters, even an optional member is a change')
+  assert.deepEqual(fixed.required, ['Options.width'])
+
+  const grouped = await diff(["readonly labels?: Record<'a', string>", "readonly labels?: Record<'a', string>\n  readonly extra?: { readonly name: string }"])
+  assert.equal(grouped.step, 'minor', 'a required member of a new optional group is not required of anyone who leaves the group out')
+  assert.deepEqual(grouped.added, ['PluginManifestFile.extra', 'PluginManifestFile.extra.name'])
 })
 
 test('only the text of the line decides, and anything the rules do not know is a change', () => {

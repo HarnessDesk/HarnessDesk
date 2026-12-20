@@ -9518,6 +9518,18 @@ may widen, as may an argument a plugin passes to `ctx`. A value `ctx` returns
 may not, and neither may an argument the host passes to a method a plugin
 implements. Narrowing is always a change.
 
+Some positions need a type's exact shape. A record's keys are each a property
+it must have, so widening them adds a property every writer has to supply. A
+generic type of our own may use its argument in a way a line cannot see.
+These positions are fixed: any change there is major, and so is any change to
+a named type used there.
+
+Knowing the direction also closes an older gap. A line that is only added
+used to be a minor step even when it was a required member of a type a plugin
+writes, and every manifest or spec written before then lacked it. That is now
+a major step. So is any member added under a fixed type. Under a type only
+read, any member may still be added as a minor step.
+
 - **Rejected:** a fixed list of manifest types that may widen. It misses the
   arguments of every method a plugin calls, and nothing stops it going stale
   when a manifest type is later also returned to a plugin. Also rejected:

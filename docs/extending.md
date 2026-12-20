@@ -1128,6 +1128,7 @@ Which step a change needs:
 | The change | The step |
 | --- | --- |
 | A new service, method, property or manifest field | minor (`1.1` → `1.2`) |
+| A required member added to a type a plugin writes, such as a manifest field or a property of a spec it passes in | major |
 | A member marked `@deprecated` | minor; it is still there |
 | An optional addition: optional properties added to an object type, or optional parameters added after a function's last one | minor |
 | A wider input: a type a plugin only writes comes to accept more — a union gains a member, a property or argument may now be left out | minor |
@@ -1149,6 +1150,12 @@ value goes from the lines themselves. It starts from what each root is: `ctx`
 is read, and the plugin definition and the manifest file are written. An
 argument goes the other way from its function, and a named type takes the
 way of every place that names it.
+
+Some types are used where their exact shape matters: a record's keys, each
+of them a property the record must have, or an argument to a generic type of
+our own, which may use it in any way. In those positions every change is
+major, even an optional addition. So is any change to a named type used
+there.
 
 Parameter names are not part of a line, so an optional parameter inserted
 before another one of a type that accepts the old argument looks like one

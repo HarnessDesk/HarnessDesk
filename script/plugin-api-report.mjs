@@ -23,7 +23,9 @@
  * plugin made for the old line still fits: an optional addition — optional
  * properties, or optional parameters after the last one — and a wider input,
  * a type a plugin only writes that comes to accept more. Which way a value
- * goes is read from the lines themselves (`directions`).
+ * goes is read from the lines themselves (`directions`), and it also decides
+ * an addition: a required member added to a type a plugin writes is one
+ * every plugin must now supply, so it is a major step.
  *
  * Members of `ProposedApis` are proposals (`src/proposals.ts`): reported in a
  * section of their own and left out of the version, since a plugin reaches
@@ -550,12 +552,13 @@ export const ROOT_DIRECTIONS = Object.fromEntries(ROOTS.map((root) => [root.name
 /**
  * Why a line's change breaks no plugin, as `{ rule, reason }`, or null when
  * it may. `direction` is which way the line's value goes: `input` for a
- * type a plugin only writes, `read` for one it only reads, `both` otherwise.
+ * type a plugin only writes, `read` for one it only reads, `both` otherwise,
+ * and `fixed` for one whose exact shape matters (`directions`).
  */
 export const compatibleChange = (path, before, after, direction = 'both') => {
   const old = lineParts(path, before)
   const next = lineParts(path, after)
-  if (!old || !next) return null
+  if (!old || !next || direction === 'fixed') return null
   const reasons = []
   if (old.head !== next.head) {
     // `path: T` becoming `path?: T` on a line a plugin writes: it may now leave the member out.
@@ -610,6 +613,7 @@ const isSignature = (node) => ts.isFunctionTypeNode(node) || ts.isConstructorTyp
 const compatible = (a, b, direction) => {
   if (!a || !b) return a === b ? [] : null
   if (textOf(a) === textOf(b)) return []
+  if (direction === 'fixed') return null
   a = unwrap(a)
   b = unwrap(b)
   // A type that comes to take other kinds of value besides.
@@ -619,30 +623,32 @@ const compatible = (a, b, direction) => {
   if (isSignature(a)) return signatureChange(a, b, direction)
   if (ts.isUnionTypeNode(a)) return membersChange(a.types, b.types, direction, true)
   if (ts.isIntersectionTypeNode(a)) return membersChange(a.types, b.types, direction, false)
-  // A type whose arguments go either way, or that no rule knows, has to stay as it was.
   if (ts.isTypeReferenceNode(a)) {
-    if (textOf(a.typeName) !== textOf(b.typeName)) return null
-    const inner = OUTWARD.has(textOf(a.typeName)) ? direction : 'both'
-    if ((a.typeArguments?.length ?? 0) !== (b.typeArguments?.length ?? 0)) return null
-    return every((a.typeArguments ?? []).map((argument, index) => () => compatible(argument, b.typeArguments[index], inner)))
+    const name = textOf(a.typeName)
+    if (name !== textOf(b.typeName) || (a.typeArguments?.length ?? 0) !== (b.typeArguments?.length ?? 0)) return null
+    return every((a.typeArguments ?? []).map((argument, index) => () => compatible(argument, b.typeArguments[index], argumentWay(name, index, direction))))
   }
   if (ts.isArrayTypeNode(a)) return compatible(a.elementType, b.elementType, direction)
   if (ts.isTypeOperatorNode(a)) {
     return a.operator === b.operator && a.operator === ts.SyntaxKind.ReadonlyKeyword ? compatible(a.type, b.type, direction) : null
   }
-  // Anything else has to keep its shape, part for part; a token that differs is a change.
-  const left = a.getChildren(a.getSourceFile())
-  const right = b.getChildren(b.getSourceFile())
-  if (!left.length || left.length !== right.length) return null
-  return every(left.map((child, index) => () => compatible(child, right[index], 'both')))
+  // Anything no rule knows — a tuple, a mapped or conditional type, `keyof` — has to stay as it was.
+  return null
 }
 
 /**
- * Generic types whose arguments go the way the type does: a list, a promise,
- * a record of something is written by whoever writes it and read by whoever
- * reads it. Any other generic's arguments may go either way.
+ * Generic types that hold values the way a list does: what is in one goes the
+ * way the type does, and so do a record's values.
  */
-const OUTWARD = new Set(['Array', 'ReadonlyArray', 'Promise', 'PromiseLike', 'Readonly', 'Record', 'Partial', 'Required', 'Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'Iterable', 'AsyncIterable'])
+const HOLDERS = new Set(['Array', 'ReadonlyArray', 'Promise', 'PromiseLike', 'Readonly', 'Partial', 'Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'Iterable', 'AsyncIterable'])
+
+/**
+ * Which way a generic's argument goes. A record's keys are each a property it
+ * must have, so a key added is a property a plugin must now write; any other
+ * generic, `Required` among them, may use its argument in a way a line cannot
+ * see. Those arguments are `fixed`: any change to them is a change.
+ */
+const argumentWay = (name, index, direction) => (HOLDERS.has(name) || (name === 'Record' && index === 1) ? direction : 'fixed')
 
 /** Every check's reasons, or null as soon as one finds a change. */
 const every = (checks) => {
@@ -755,9 +761,12 @@ const membersChange = (before, after, direction, union) => {
 /**
  * Which way each line's value goes, read from a recorded surface: `input`
  * when a plugin only writes it, `read` when it only reads it, `both` when it
- * does either or the lines cannot tell. A named type takes the direction of
- * every place a line names it — the roots' from `ROOT_DIRECTIONS`, a
- * parameter's turned round — and its members take the type's.
+ * does either or the lines cannot tell, and `fixed` when a line uses the type
+ * where its exact shape matters — as a record's keys, in `Required`, `keyof`,
+ * a conditional or mapped type, a type parameter's constraint — or inside
+ * such a type. A named type takes the direction of every place a line names
+ * it, starting from the roots' (`ROOT_DIRECTIONS`) and turned round in a
+ * parameter, and its members take the type's.
  */
 export const directions = (entries, roots = ROOT_DIRECTIONS) => {
   const named = new Map()
@@ -777,44 +786,50 @@ export const directions = (entries, roots = ROOT_DIRECTIONS) => {
     }
     return ownerOf.get(path)
   }
-  // Each line's references: the named type, and which way it goes relative to the line.
+  // Each line's references: the named type, and which way it goes relative to
+  // the line — the `same` way, `turned` round, `both`, or `fixed`.
   const uses = []
   for (const [path, text] of Object.entries(entries)) {
     const parts = lineParts(path, text)
-    const parsed = parts && parseValue(parts.value)
     const from = owner(path)
-    if (!parsed || !from) continue
+    if (!parts || !from) continue
     const visit = (node, relative) => {
       if (!node) return
       if (ts.isTypeReferenceNode(node)) {
-        const name = named.get(textOf(node.typeName))
-        if (name) uses.push({ from, to: name, relative })
-        const inner = OUTWARD.has(textOf(node.typeName)) ? relative : 'both'
-        for (const argument of node.typeArguments ?? []) visit(argument, inner)
+        const name = textOf(node.typeName)
+        if (named.has(name)) uses.push({ from, to: named.get(name), relative })
+        node.typeArguments?.forEach((argument, index) => visit(argument, relative === 'fixed' ? 'fixed' : argumentWay(name, index, relative)))
         return
       }
       if (isSignature(node)) {
-        for (const parameter of node.parameters) visit(parameter.type, relative === 'same' ? 'turned' : relative === 'turned' ? 'same' : 'both')
-        for (const parameter of node.typeParameters ?? []) visit(parameter, 'both')
+        for (const parameter of node.parameters) visit(parameter.type, relative === 'same' ? 'turned' : relative === 'turned' ? 'same' : relative)
+        for (const parameter of node.typeParameters ?? []) visit(parameter, 'fixed')
         visit(node.type, relative)
         return
       }
+      // Holders whose parts go the way they do: an object type, a union, a list, a tuple.
       const passes = ts.isTypeLiteralNode(node) || ts.isUnionTypeNode(node) || ts.isIntersectionTypeNode(node) || ts.isParenthesizedTypeNode(node) ||
-        ts.isArrayTypeNode(node) || ts.isTupleTypeNode(node) || ts.isNamedTupleMember(node) || ts.isOptionalTypeNode(node) || ts.isRestTypeNode(node) ||
-        ts.isPropertySignature(node) || ts.isIndexSignatureDeclaration(node) || (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword)
-      node.forEachChild((child) => visit(child, passes ? relative : 'both'))
+        ts.isArrayTypeNode(node) || ts.isPropertySignature(node) || (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) ||
+        ts.isTupleTypeNode(node) || ts.isNamedTupleMember(node) || ts.isOptionalTypeNode(node) || ts.isRestTypeNode(node)
+      node.forEachChild((child) => visit(child, passes ? relative : 'fixed'))
     }
-    visit(parsed.type, 'same')
-    for (const parameter of parsed.typeParameters ?? []) visit(parameter, 'both')
+    const parsed = parseValue(parts.value)
+    if (parsed) {
+      visit(parsed.type, 'same')
+      for (const parameter of parsed.typeParameters ?? []) visit(parameter, 'fixed')
+    } else {
+      // `interface<T extends X>`: what its type parameters name is used where its shape matters.
+      for (const parameter of lineTypeParameters(parts.value)) visit(parameter, 'fixed')
+    }
   }
-  // A reference goes the `same` way as its line, the way `turned` round, or `both`.
   const way = new Map()
   for (const [name, direction] of Object.entries(roots)) if ([...named.values()].includes(name)) way.set(name, new Set([direction]))
   for (let moved = true; moved;) {
     moved = false
     for (const { from, to, relative } of uses) {
       for (const direction of way.get(from) ?? []) {
-        const goes = relative === 'both' ? ['input', 'read'] : relative === 'same' ? [direction] : [turned(direction)]
+        const goes = direction === 'fixed' || relative === 'fixed' ? ['fixed'] : relative === 'both' ? ['input', 'read']
+          : relative === 'same' ? [direction] : [turned(direction)]
         const set = way.get(to) ?? new Set()
         for (const one of goes) {
           if (!set.has(one)) {
@@ -829,9 +844,31 @@ export const directions = (entries, roots = ROOT_DIRECTIONS) => {
   const result = {}
   for (const path of Object.keys(entries)) {
     const set = way.get(owner(path)) ?? new Set()
-    result[path] = set.size === 1 ? [...set][0] : 'both'
+    result[path] = set.has('fixed') ? 'fixed' : set.size === 1 ? [...set][0] : 'both'
   }
   return result
+}
+
+/** The type parameters of an `interface<…>` or `class<…>` line, parsed. */
+const lineTypeParameters = (value) => {
+  const list = /^(?:interface|class)(<.*>)$/.exec(value)?.[1]
+  if (!list) return []
+  const source = ts.createSourceFile('line.ts', `type __Line${parseable(list)} = 0;`, ts.ScriptTarget.Latest, true)
+  const [statement] = source.statements
+  return !source.parseDiagnostics?.length && statement && ts.isTypeAliasDeclaration(statement) ? [...(statement.typeParameters ?? [])] : []
+}
+
+/** One direction for a line from its direction in two surfaces: the same in both, or the most careful. */
+const together = (was, is) => (was === 'fixed' || is === 'fixed' ? 'fixed' : was === is ? is : 'both')
+
+/** The line a path belongs under: its group or its type; null for a type's own line. */
+const parentOf = (path) => {
+  // Where a type lives (`<packages/…>`) and a computed name (`[Symbol.iterator]`) hold dots of their own.
+  const bare = path.replace(/<[^<>]*>/g, (text) => ' '.repeat(text.length)).replace(/\[[^\]]*\]/g, (text) => `[${' '.repeat(text.length - 1)}`)
+  const signature = /(?:new)?\(\)(?:#\d+)?$/.exec(bare)
+  if (signature) return path.slice(0, signature.index)
+  const cut = Math.max(bare.lastIndexOf('.'), bare.lastIndexOf('['))
+  return cut > 0 ? path.slice(0, cut) : null
 }
 
 // ------------------------------------------------------------------- steps
@@ -840,25 +877,37 @@ export const directions = (entries, roots = ROOT_DIRECTIONS) => {
  * What changed from one recorded surface to the next, and the version step
  * that needs. `changed` lists the lines that changed in a way a plugin may
  * depend on; `compatible` the ones that did not, each with the rule it passed
- * by and the reason. A line is read as input only when both surfaces say so.
+ * by and the reason. `required` lists members added to a type that was there
+ * and that a plugin may write, which such a plugin must now supply: an added
+ * line, but a major step. A line's direction is the same in both surfaces,
+ * or the most careful of the two.
  */
 export const diffSurfaces = (before, after, { roots = ROOT_DIRECTIONS } = {}) => {
-  const added = Object.keys(after).filter((path) => !(path in before)).sort(compare)
+  const fresh = Object.keys(after).filter((path) => !(path in before)).sort(compare)
   const removed = Object.keys(before).filter((path) => !(path in after)).sort(compare)
   const differing = Object.keys(after).filter((one) => one in before && before[one] !== after[one]).sort(compare)
   const changed = []
   const compatibleLines = []
-  if (differing.length) {
+  const required = []
+  if (differing.length || fresh.length) {
     const was = directions(before, roots)
     const is = directions(after, roots)
     for (const path of differing) {
-      const found = compatibleChange(path, before[path], after[path], was[path] === is[path] ? is[path] : 'both')
+      const found = compatibleChange(path, before[path], after[path], together(was[path], is[path]))
       if (found) compatibleLines.push({ path, ...found })
       else changed.push(path)
     }
+    for (const path of fresh) {
+      const parent = parentOf(path)
+      if (path.endsWith(' @deprecated') || !parent || !(parent in before) || !(parent in after)) continue
+      const way = together(was[parent], is[path])
+      // Under a type only read, any member may be added; where the exact shape matters, none may.
+      if (way === 'fixed' || (way !== 'read' && !lineParts(path, after[path])?.head.endsWith('?: '))) required.push(path)
+    }
   }
-  const step = removed.length || changed.length ? 'major' : added.length || compatibleLines.length ? 'minor' : 'none'
-  return { added, removed, changed, compatible: compatibleLines, step }
+  const added = fresh.filter((path) => !required.includes(path))
+  const step = removed.length || changed.length || required.length ? 'major' : added.length || compatibleLines.length ? 'minor' : 'none'
+  return { added, removed, changed, required, compatible: compatibleLines, step }
 }
 
 /** The lines a step counted as compatible, the rule each passed by and why, as `--check` and `pnpm plugin-api` print them; empty when none. */
@@ -888,13 +937,14 @@ const listed = (diff, limit = 12) => {
   const lines = [
     ...diff.removed.map((path) => `  removed     ${path}`),
     ...diff.changed.map((path) => `  changed     ${path}`),
+    ...diff.required.map((path) => `  required    ${path}`),
     ...diff.compatible.map(({ path, rule, reason }) => `  compatible  ${path} (${rule}): ${reason}`),
     ...diff.added.map((path) => `  added       ${path}`),
   ]
   return [...lines.slice(0, limit), ...(lines.length > limit ? [`  …and ${lines.length - limit} more`] : [])].join('\n')
 }
 
-const stepWords = (step) => (step === 'major' ? 'a major step: a line was removed or changed, which a plugin made for the old surface may depend on'
+const stepWords = (step) => (step === 'major' ? 'a major step: a line a plugin may depend on was removed or changed, or a member a plugin writes now has to be supplied'
   : 'at least a minor step: lines were only added, or changed in a way no plugin depends on')
 
 /** Why a history cannot be read as format 2, or null. */
