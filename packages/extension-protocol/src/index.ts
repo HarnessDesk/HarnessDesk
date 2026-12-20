@@ -192,7 +192,16 @@ export interface PluginHostMethods {
        * the plugin to; the process applies them rather than re-reading the
        * manifest, which may have changed since the host checked it.
        */
-      readonly plugin?: { readonly id: string; readonly directory: string; readonly permissions?: PluginPermissions }
+      readonly plugin?: {
+        readonly id: string
+        readonly directory: string
+        readonly permissions?: PluginPermissions
+        /**
+         * True when the host lets the plugin use the proposed APIs its
+         * manifest names. Absent, the process refuses a plugin that names any.
+         */
+        readonly proposedApi?: boolean
+      }
     }
     result: { readonly protocolVersion: number; readonly pid: number }
   }

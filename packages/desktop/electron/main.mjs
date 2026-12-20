@@ -820,6 +820,8 @@ const start = async () => {
     leadRuntimes: leadRuntimes({ execPath: process.execPath, versions: process.versions, resourcesPath: process.resourcesPath, packaged: app.isPackaged, arch: process.arch }),
     stateDir,
     version: app.getVersion(),
+    // A build run from source lets plugins use proposed APIs; a released one asks the person (Customize › Plugins).
+    packaged: app.isPackaged,
     browserEngine,
     ...(app.isPackaged ? { iosHelperPath: join(process.resourcesPath, 'native/ios/hd-ios-control') } : {}),
     ...(app.isPackaged ? { macHelperPath: join(process.resourcesPath, 'native/mac/hd-mac-control') } : {}),

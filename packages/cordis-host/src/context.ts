@@ -36,8 +36,13 @@ import type {
  */
 import type { ForgeIdentity, ForgeSeat } from './forge.js'
 import type { ShellResult } from './capabilities.js'
+import type { ProposedApis } from './proposals.js'
 
-export interface HarnessContext {
+/**
+ * `ProposedApis` adds the proposed APIs' members, each present only for a
+ * plugin whose manifest names it in `proposedApi` (`proposals.ts`).
+ */
+export interface HarnessContext extends ProposedApis {
   /** See and operate native Mac apps. Requires the `computer` permission. */
   readonly computer: ComputerCapability
   /** Tools any agent can call. */

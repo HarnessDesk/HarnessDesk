@@ -568,6 +568,23 @@ export interface PluginAppInfo {
   readonly stopped?: { readonly at: number; readonly code: number | null; readonly signal: string | null; readonly cause?: 'would-not-stop' }
 }
 
+/**
+ * Whether plugins that name proposed APIs may run here. A build run from
+ * source always lets them (`packaged` false); a released build only while
+ * the person's switch, `saved`, is on.
+ */
+export interface ProposedApiState {
+  readonly packaged: boolean
+  readonly saved: boolean
+  readonly allowed: boolean
+}
+
+/**
+ * The host preference that keeps the switch. Only `plugin/proposedApi/set`
+ * writes it, because that is what starts and stops the plugins it decides.
+ */
+export const PROPOSED_API_PREFERENCE = 'allowProposedApi'
+
 // -------------------------------------------------------------------- events
 
 /** Kernel state changes, streamed to the UI the same way agent events are. */

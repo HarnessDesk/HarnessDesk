@@ -9,6 +9,7 @@ import type {
   AccountStatus,
   CapabilityContribution,
   PluginInstance,
+  ProposedApiState,
   AgentEntry,
   AgentError,
   BackgroundTask,
@@ -737,6 +738,8 @@ export interface AppSnapshot {
   readonly plugins: readonly PluginInstance[]
   /** Plugins whose own screen is hidden from the sidebar's Apps group; still in Customize › Plugins. */
   readonly hiddenApps: readonly string[]
+  /** Allow proposed APIs (Customize › Plugins); null until the host has answered, or where it has no plugins. */
+  readonly proposedApi: ProposedApiState | null
   readonly contributions: readonly CapabilityContribution[]
 
   /**
@@ -1185,6 +1188,7 @@ const EMPTY: AppSnapshot = {
   customPresets: [],
   plugins: [],
   hiddenApps: [],
+  proposedApi: null,
   contributions: [],
   detailsTab: null,
   navCanBack: false,

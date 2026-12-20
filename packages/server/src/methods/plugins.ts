@@ -78,6 +78,10 @@ export const pluginMethods = {
 
   'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
 
+  'plugin/proposedApi/read': (ctx) => ctx.proposedApi.read(),
+
+  'plugin/proposedApi/set': (ctx, params) => ctx.proposedApi.set(params.allowed),
+
   'capability/list': (ctx, params) => {
     const { kind, ...scope } = params
     const listed = ctx.extensions().list(kind, scope)
