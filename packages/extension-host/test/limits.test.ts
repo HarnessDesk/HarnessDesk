@@ -43,6 +43,18 @@ const PLUGIN = `export const plugin = {
       execute: (input) => { busy(input.ms); return 'crunched' } })
     ctx.tools.register({ name: 'pulse', description: 'Works in short pieces after it answers.', inputSchema: { type: 'object', properties: { ms: { type: 'number' } } },
       execute: (input) => { const end = Date.now() + input.ms; const timer = setInterval(() => { busy(30); if (Date.now() > end) clearInterval(timer) }, 40); return 'pulsing' } })
+    ctx.tools.register({ name: 'spike', description: 'Reports one high reading of its memory, then works without yielding.', inputSchema: { type: 'object', properties: {} },
+      execute: () => {
+        const real = process.memoryUsage
+        process.memoryUsage = Object.assign(() => { process.memoryUsage = real; setTimeout(() => busy(1_500), 20); return { ...real(), rss: 2 ** 31 } }, real)
+        return 'spiked'
+      } })
+    ctx.tools.register({ name: 'swell', description: 'Reports a high reading of its memory every time.', inputSchema: { type: 'object', properties: {} },
+      execute: () => {
+        const real = process.memoryUsage
+        process.memoryUsage = Object.assign(() => ({ ...real(), rss: 2 ** 31 }), real)
+        return 'swelling'
+      } })
     ctx.jobs.define('crunch', { title: 'Work without yielding', run: (input) => { busy(input.ms); return 'crunched' } })
     ctx.jobs.define('fill', { title: 'Fill memory and wait', run: (input, job) => new Promise(() => { held.push(Buffer.alloc(input.mb * 2 ** 20, 1)); job.log('filled') }) })
   },
@@ -50,7 +62,11 @@ const PLUGIN = `export const plugin = {
 
 const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1') }
 
-const setup = async (t: { after(fn: () => Promise<void>): void }, limits: Partial<PluginLimits> | null) => {
+const setup = async (
+  t: { after(fn: () => Promise<void>): void },
+  limits: Partial<PluginLimits> | null,
+  more: { readonly readResident?: null; readonly healthyRunMs?: number } = {},
+) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-limits-')))
   const store = join(base, 'plugins')
   const plugin = join(store, 'strain')
@@ -66,6 +82,7 @@ const setup = async (t: { after(fn: () => Promise<void>): void }, limits: Partia
     invokeTimeoutMs: 10_000,
     limits,
     proposedApiAllowed: () => true,
+    ...more,
   })
   const work = new PluginWorkHost({
     board,
@@ -215,6 +232,34 @@ test('a process that stops answering with nothing in flight is stopped by the ho
   assert.ok(events.some((event) => event.type === 'extension/log' && event.level === 'error' && /stopped answering/.test(event.message)))
   await until(() => strain()?.state.type === 'active')
   assert.notEqual(await call('pid'), before)
+})
+
+test('a process that goes silent each time it starts runs out of restarts, however long each silence lasts', async (t) => {
+  // Each silence outlasts a healthy run, but the process was healthy only until it went silent.
+  const { strain, call } = await setup(t, { heartbeatMs: 100, missedHeartbeats: 15 }, { healthyRunMs: 1_000 })
+  for (let stop = 1; stop <= 4; stop += 1) {
+    await until(() => strain()?.state.type === 'active', 10_000)
+    const before = strain()?.lastStop?.at
+    assert.equal(await call('wander'), 'later')
+    await until(() => strain()?.state.type === 'failed' || (strain()?.lastStop !== undefined && strain()?.lastStop?.at !== before), 10_000)
+    if (strain()?.state.type === 'failed') break
+  }
+  await until(() => strain()?.state.type === 'failed', 20_000)
+  const state = strain()?.state
+  assert.match(state?.type === 'failed' ? state.message : '', /^Strain stopped answering for 2 seconds .* It happened again after it was restarted, so it waits for you\./)
+})
+
+test('the process’s own report of its memory counts once, so one high reading and a busy loop do not stop it', async (t) => {
+  const { strain, call } = await setup(t, { memoryBytes: 512 * 2 ** 20, heartbeatMs: 100, missedHeartbeats: 100 }, { readResident: null })
+  const pid = await call('pid')
+  assert.equal(await call('spike'), 'spiked')
+  await new Promise((resolve) => setTimeout(resolve, 2_500))
+  assert.equal(strain()?.lastStop, undefined, 'one high reading is one reading')
+  assert.equal(await call('pid'), pid)
+  // Two fresh high readings are two, and stop it.
+  assert.equal(await call('swell'), 'swelling')
+  await until(() => strain()?.lastStop !== undefined)
+  assert.equal(strain()?.lastStop?.cause, 'memory')
 })
 
 test('a long call, a long job and a plugin that is slow but answers are left running', async (t) => {

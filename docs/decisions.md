@@ -9678,6 +9678,13 @@ the wall clock, so that sleep and a starved host both show — resets the count
 rather than adding to it. One timer per interval serves every process, so the
 cost does not grow with the number of plugins.
 
+**Limit stops are counted apart.** A plugin restarted after a limit stop
+loads, and its loading clears the crash ladder the way any event from a
+plugin does, so limit stops have their own count: only a run that lasted 30 s
+clears it, and a silent process's run is measured to its last answer, not to
+the stop. Where the system's reading is missing and the process's own report
+stands in, each report counts once.
+
 The figures live in `DEFAULT_PLUGIN_LIMITS`
 (`packages/extension-host/src/limits.ts`); a host can pass its own, or turn
 them off, through the supervisor's options.
