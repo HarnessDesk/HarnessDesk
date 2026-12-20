@@ -1465,6 +1465,22 @@ changed. Each failure names the version to set and the command to run. Both
 commands print each line they counted as a minor change, the rule it
 followed, and what it gained.
 
+A major step refuses every plugin made for the old major version, so it
+comes with an upgrade guide for their authors:
+`docs/plugin-api/upgrades/<version>.md`, one file for each new major version.
+If your plugin is refused because it was made for an older HarnessDesk, read
+the guide for the version the refusal names, or for the first release of its
+major version: `2.0.0.md` covers every plugin moving from 1.x to 2.x. Each
+section quotes the members that changed as they were and as they are, then
+says what changed and how to move.
+
+`pnpm plugin-api` writes the guide's skeleton when it records a major step,
+with every breaking line already quoted, and never writes over a guide that
+is there. `--check` refuses the step until a section quotes each breaking
+line and has words under both **What changed** and **How to move**, and names
+the lines and parts still missing. Put lines that are one change in one
+section. Minor and patch steps need no guide.
+
 ### Proposed APIs
 
 A new service is easier to get right after plugins have used it, and a
@@ -1474,7 +1490,8 @@ installed plugin. So a service starts as a **proposal**: it is defined with
 (`proposals.ts`), its `ctx` member is declared on the `ProposedApis`
 interface beside it, and the report lists it under **Proposed**, outside the
 version. A proposal can change or go away in any release. When it settles, it
-moves onto `HarnessContext` with a minor step.
+moves onto `HarnessContext` with a minor step, and needs no upgrade guide even
+if its shape changed on the way: no version ever promised the old one.
 
 A plugin asks for one by name in its manifest:
 
