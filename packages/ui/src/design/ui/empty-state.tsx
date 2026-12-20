@@ -66,6 +66,8 @@ type EmptyStateProps = EmptyStateBase &
         fill?: boolean
         /** Stretch choice content to the panel width instead of centring it at its intrinsic width. */
         stretchChildren?: boolean
+        /** Set two answers side by side, as a dialog's footer does, rather than one above the other. */
+        childrenInRow?: boolean
       }
     | {
         /** One muted line inside a list, a column or a pane. */
@@ -91,9 +93,10 @@ type EmptyStateProps = EmptyStateBase &
 const EmptyState = (allProps: EmptyStateProps) => {
   const align = 'align' in allProps ? allProps.align : undefined
   const { align: _align, ...restProps } = allProps as EmptyStateProps & { align?: 'center' | 'start' }
-  const { className, variant = 'panel', icon, title, description, footer, tight, fill, stretchChildren, children, ...props } = restProps as EmptyStateProps & {
+  const { className, variant = 'panel', icon, title, description, footer, tight, fill, stretchChildren, childrenInRow, children, ...props } = restProps as EmptyStateProps & {
     align?: 'center' | 'start'
     stretchChildren?: boolean
+    childrenInRow?: boolean
   }
   if (variant === 'inline') {
     /* A `div`, not a `p`: the line may carry an element — a link, a button —
@@ -160,7 +163,7 @@ const EmptyState = (allProps: EmptyStateProps) => {
           <p className="text-base text-(--hd-muted-foreground)">{description}</p>
         )}
       </div>
-      {children != null && <div className={cn('mt-2 flex w-full flex-col gap-2', stretchChildren ? 'items-stretch' : 'items-center')}>{children}</div>}
+      {children != null && <div className={cn('mt-2 flex w-full gap-2', childrenInRow ? 'flex-row flex-wrap justify-center' : 'flex-col', stretchChildren ? 'items-stretch' : 'items-center')}>{children}</div>}
       {footer != null && <div className="mt-1 text-xs text-(--hd-muted-foreground)">{footer}</div>}
     </div>
   )

@@ -3319,6 +3319,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   { id: 'flow-cards', title: 'Flow cards', about: 'Policy thumbnails, source chips, complete summaries and selection in the destination and picker.', render: () => <FlowCardsBoard /> },
   { id: 'flow-canvas-toolbar', title: 'Flow canvas toolbar', about: 'Two floating groups leave the canvas available between controls.', render: () => <FlowCanvasToolbarBoard /> },
   {id:'sign-in-rail',title:'Sign-in rail',about:'The first-run navigation boundary.',render:() => <SignInRailBoard />},
+  {id:'app-screen',title:'A plugin\u2019s own screen',about:'The desk\u2019s mark, its notice above the page and a state drawn in the page\u2019s place.',render:() => <AppScreenBoard />},
   {id:'dashboard-bands',title:'Dashboard bands',about:'Long labels, unavailable values and empty source bands in both themes.',render:DashboardBandsBoard},
   {id:'page-records',title:'Page records',about:'Content-width table and list rows, complete reasons and isolated actions.',render:() => <PageRecordsBoard />},
   {id:'page-controls',title:'Page controls',about:'Labelled fields, complete prose and semantic input measures.',render:() => <PageControlsBoard />},
@@ -3856,6 +3857,25 @@ export const LibraryMatrixBoard = () => {
     </Page>
   </div>
 }
+
+import { AppCover, AppMark, AppStage, Banner } from '..'
+import { CameraIcon, PluginIcon } from '../../components/Icons'
+const APPSCREEN_CATALOG_VARIANTS = ['default'] as const
+const APPSCREEN_CATALOG_SIZES = ['default'] as const
+const APPSCREEN_CATALOG_STATES = ['default', 'warning', 'failed'] as const
+/** A plugin's own screen, with the page not drawn: the desk's notice above, and a state in the page's place. */
+export const AppScreenBoard = () => <div data-catalog-variants={APPSCREEN_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={APPSCREEN_CATALOG_SIZES.join(' ')} data-catalog-states={APPSCREEN_CATALOG_STATES.join(' ')}>
+  <Specimen measure="wide" caption="The desk's mark: a manifest icon in the desk's ink, or the plugin glyph without one">
+    <AppMark icon={null} fallback={<CameraIcon size={16} />} /> <AppMark icon={null} fallback={<PluginIcon size={16} />} />
+  </Specimen>
+  <Specimen measure="wide" caption="Offline notice above the page, and a stopped state in its place">
+    <div className="h-72"><AppStage notice={<Banner tone="warning" title="You're offline.">Video Studio keeps what it has on this Mac; anything it needs the network for waits until you're back.</Banner>}>
+      <AppCover><EmptyState fill childrenInRow title="Video Studio stopped" description="Its process quit at 2:31 PM (exit code 1).">
+        <Button>Restart</Button><Button variant="secondary">Show its log</Button>
+      </EmptyState></AppCover>
+    </AppStage></div>
+  </Specimen>
+</div>
 
 import { SignInRail, RailSection } from '..'
 const SIGNINRAIL_CATALOG_VARIANTS = ['default'] as const

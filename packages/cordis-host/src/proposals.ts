@@ -1,5 +1,6 @@
 import type { PluginInstanceId, PluginPermissions } from '@harnessdesk/protocol'
 
+import { createAppApi, type AppApi } from './app.js'
 import type { PermissionGate } from './permissions.js'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 
@@ -26,8 +27,8 @@ import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 
 /**
  * The members proposals add to `ctx`, typed for plugin authors. A proposal
- * declares its member beside its `defineProposal` call, by merging into this
- * interface, as `jobs.ts` does:
+ * declares its member here, or beside its `defineProposal` call by merging
+ * into this interface, as `jobs.ts` does:
  *
  * ```ts
  * declare module './proposals.js' {
@@ -37,8 +38,17 @@ import type { HostRuntime, RegisteredPlugin } from './runtime.js'
  * }
  * ```
  */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface ProposedApis {}
+export interface ProposedApis {
+  /**
+   * The plugin's side of its own screen. Requires the `app` permission and
+   * an `app` in the manifest. The page calls a method by name and gets the
+   * handler's answer; `post` sends an event to every open page. JSON only,
+   * both ways, and no authority of its own: a handler acts with this
+   * plugin's grants. A call past its deadline aborts the handler's
+   * `call.signal`; the process runs on. See `app.ts`.
+   */
+  readonly app: AppApi
+}
 
 /** What a proposal's factory is told about the plugin it is making a service for. */
 export interface ProposalScope {
@@ -122,6 +132,14 @@ export const proposedApiProblem = (value: unknown): string | null => {
 export const notNamedSentence = (name: string): string =>
   `ctx.${name} is a proposed API. Add "${name}" to proposedApi in harnessdesk.plugin.json to use it.`
 
+/** Why a plugin that lists a proposal in `inject` was not started: Cordis would wait for it for good. */
+export const injectedProposalSentence = (plugin: string, names: readonly string[]): string =>
+  `${plugin} lists ${names.join(', ')} in inject, but a proposed API is not a service to wait for: it is on ctx from the start. Remove ${names.length === 1 ? 'it' : 'them'} from inject.`
+
 /** Why a plugin that names proposals was not started, where they are not allowed. */
 export const proposalsRefusedSentence = (plugin: string, names: readonly string[]): string =>
   `${plugin} uses proposed APIs (${names.join(', ')}), which this build runs only with Allow proposed APIs turned on in Customize › Plugins.`
+
+// The proposals this host offers. Each is defined here, after the registry
+// exists, so every process that reads a manifest offers the same ones.
+defineProposal('app', "The plugin's side of its own screen: answers its page's calls and posts it events.", createAppApi)

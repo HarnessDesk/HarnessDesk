@@ -452,6 +452,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Installs what `inspectPlugin` showed, held to the digest it reported. */
   installPlugin(specifier: string, manifestDigest: string): Promise<string>
   uninstallPlugin(pluginId: string): Promise<void>
+  /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
+  pluginLog?(pluginId: string): readonly string[]
 }
 
 /**
@@ -692,7 +694,10 @@ export interface HostOptions {
   readonly credentialCipher?: CredentialCipher
   /** Opens the host-validated account approval page in the system browser. */
   readonly accountOpenExternal?: (url: string) => Promise<void>
-  /** HTTPS cloud origin; defaults to HARNESSDESK_CLOUD_URL or the production app. */
+  /**
+   * HTTPS cloud origin, which a launcher picks with `accountCloudUrl` (staging for a build run from source); absent,
+   * HARNESSDESK_CLOUD_URL or the production app.
+   */
   readonly accountCloudUrl?: string
   /** Desktop system ComputerName; headless hosts use the hostname. */
   readonly deskName?: string
@@ -4874,8 +4879,8 @@ export class Host {
   async #setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     if (this.#disposed) throw new Error('The desk is closing.')
     if (feature === 'mobile') {
-      // The account's phone list is polled only while Mobile is on: each poll reads the account database.
-      // Off goes first, so a phone link that fails to close cannot leave the poll running.
+      // Mobile on reads the account's phone list once; after that the phone link reads it when something happened, and
+      // never on a timer. Off goes first, so a phone link that fails to close cannot leave a failed read retrying.
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,

@@ -742,6 +742,8 @@ export interface AppSnapshot {
   /** User-defined agent presets, persisted in app state. */
   readonly customPresets: readonly AgentPreset[]
   readonly plugins: readonly PluginInstance[]
+  /** Plugins whose own screen is hidden from the sidebar's Apps group; still in Customize › Plugins. */
+  readonly hiddenApps: readonly string[]
   /** Allow proposed APIs (Customize › Plugins); null until the host has answered, or where it has no plugins. */
   readonly proposedApi: ProposedApiState | null
   readonly contributions: readonly CapabilityContribution[]
@@ -1192,6 +1194,7 @@ const EMPTY: AppSnapshot = {
   skills: [],
   customPresets: [],
   plugins: [],
+  hiddenApps: [],
   proposedApi: null,
   contributions: [],
   detailsTab: null,

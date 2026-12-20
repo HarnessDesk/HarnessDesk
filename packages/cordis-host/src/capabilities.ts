@@ -131,8 +131,19 @@ export interface HttpResponse {
   body: string
 }
 
+/** How many redirects one plugin request may follow before it is refused. */
+export const MAX_PLUGIN_REDIRECTS = 5
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
 /**
  * Fetches a URL the plugin's manifest allows.
+ *
+ * Redirects are followed here, one hop at a time, rather than by `fetch`:
+ * each hop's address is held to the plugin's network grant before it is
+ * requested, so a request never ends up at a host the plugin was not granted.
+ * A hop to another origin drops the plugin's `Authorization` and `Cookie`
+ * headers, as a browser does.
  *
  * Timeouts are mandatory rather than optional: a plugin awaiting a hung
  * request inside a tool call would stall the agent's turn. `stopped` ends it
@@ -143,18 +154,54 @@ export const httpFetch = async (owner: RegisteredPlugin, url: string, init: Http
   owner.gate.assertNetwork(url)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000)
+  const signal = stopped ? AbortSignal.any([controller.signal, stopped]) : controller.signal
   try {
-    const response = await fetch(url, {
-      method: init.method ?? 'GET',
-      ...(init.headers ? { headers: init.headers } : {}),
-      ...(init.body === undefined ? {} : { body: init.body }),
-      signal: stopped ? AbortSignal.any([controller.signal, stopped]) : controller.signal,
-    })
-    const headers: Record<string, string> = {}
-    response.headers.forEach((value, key) => {
-      headers[key] = value
-    })
-    return { status: response.status, headers, body: await response.text() }
+    let target = url
+    let method = init.method ?? 'GET'
+    let body = init.body
+    let headers: Record<string, string> | undefined = init.headers ? { ...init.headers } : undefined
+    for (let hops = 0; ; hops += 1) {
+      const response = await fetch(target, {
+        method,
+        ...(headers ? { headers } : {}),
+        ...(body === undefined ? {} : { body }),
+        redirect: 'manual',
+        signal,
+      })
+      const location = response.headers.get('location')
+      if (!REDIRECTS.has(response.status) || location === null) {
+        const seen: Record<string, string> = {}
+        response.headers.forEach((value, key) => {
+          seen[key] = value
+        })
+        return { status: response.status, headers: seen, body: await response.text() }
+      }
+      await response.body?.cancel()
+      if (hops >= MAX_PLUGIN_REDIRECTS) {
+        throw new Error(`${new URL(url).host} redirected more than ${MAX_PLUGIN_REDIRECTS} times; the request was stopped.`)
+      }
+      let next: URL
+      try {
+        next = new URL(location, target)
+      } catch {
+        throw new Error(`${new URL(target).host} redirected to something that is not an address.`)
+      }
+      owner.gate.assertNetwork(next.href)
+      // As fetch does: a 303 (except to a HEAD), or a 301 or 302 after a POST,
+      // becomes a GET without its body, and without the headers that described it.
+      const verb = method.toUpperCase()
+      if ((response.status === 303 && verb !== 'HEAD') || ((response.status === 301 || response.status === 302) && verb === 'POST')) {
+        method = 'GET'
+        body = undefined
+        if (headers) {
+          headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !['content-type', 'content-length'].includes(key.toLowerCase())))
+        }
+      }
+      if (headers && next.origin !== new URL(target).origin) {
+        headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !['authorization', 'cookie'].includes(key.toLowerCase())))
+      }
+      target = next.href
+    }
   } finally {
     clearTimeout(timer)
   }

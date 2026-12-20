@@ -2109,6 +2109,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/inspect': shape({ specifier: isString }),
   'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
   'plugin/uninstall': shape({ pluginId: isString }),
+  'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/proposedApi/read': isObject,
   'plugin/proposedApi/set': shape({ allowed: isBoolean }),
   'capability/list': shape({

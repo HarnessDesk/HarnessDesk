@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 import { ExtensionKernel, setForgeEngine, setTeamEngine } from '../../packages/cordis-host/dist/src/index.js'
 import { gitPlugin, teamPlugin } from '../../packages/plugins/dist/src/index.js'
-import { Host, Logger, StateStore } from '../../packages/server/dist/src/index.js'
+import { Host, Logger, STAGING_CLOUD_URL, StateStore } from '../../packages/server/dist/src/index.js'
 import { GatedRegistry } from '../../packages/server/dist/src/ceilings/gate.js'
 import { CodexRuntime } from '../../packages/adapter-codex/dist/src/index.js'
 
@@ -118,7 +118,8 @@ console.log('Retry attempt passed')
   const logFile = join(home, 'template-host.ndjson')
   const logger = new Logger('shots-templates', { level: 'warn', console: false, file: logFile })
   const extensions = new ExtensionKernel()
-  const host = new Host({ logger, state: new StateStore(stateFile), extensions, catalogRefreshMs: 0, libraryHome: join(home, 'person'), evidence: { gh }, forge: { gh } })
+  // A rig runs from a checkout: should anyone press Sign in, it goes to the staging service, never production.
+  const host = new Host({ logger, accountCloudUrl: STAGING_CLOUD_URL, state: new StateStore(stateFile), extensions, catalogRefreshMs: 0, libraryHome: join(home, 'person'), evidence: { gh }, forge: { gh } })
   setTeamEngine(host.teamPlane)
   setForgeEngine(host.forgePlane)
   const steps = {

@@ -67,6 +67,7 @@ never runs half-wired.
 | `ctx.context` | Instructions and reference material folded into each turn |
 | `ctx.commands` | Slash commands |
 | `ctx.ui` | Panels, rows, and settings sections |
+| `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
 | `ctx.http` | Network access, limited to declared hosts |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
@@ -103,8 +104,14 @@ permissions: {
   team: false,
   forge: false,
   secrets: ['MY_API_KEY'],
+  app: false,        // a screen of its own; see below
 }
 ```
+
+`ctx.http.fetch` follows up to five redirects, and holds each one to the same
+`network` grant before it is requested: a redirect to a host the plugin was not
+granted is refused, not followed. A hop to another origin drops the request's
+`Authorization` and `Cookie` headers.
 
 Built-in plugins are held to their manifests exactly like third-party ones. That
 is deliberate: a permission model only stays correct if the code you ship every
@@ -815,6 +822,146 @@ address to load.
 Jobs and artifacts are new API, offered as the `jobs` and `artifacts`
 proposals; the two panel blocks belong to `artifacts`.
 
+### A screen of its own
+
+Panels are data because most of what a plugin shows fits in nine blocks. A
+plugin whose work needs a real interface, such as a timeline, a canvas or a
+form that changes as you type, can instead declare a screen of its own: a web
+page the desk shows as a destination, under **Apps** in the sidebar, with the
+desk's top bar above it. This is the one place a plugin's own code draws, so
+the page runs sealed ([plugin isolation](plugin-isolation.md#a-plugins-own-screen)
+says exactly what it can and cannot do): it has no network, no Node and no
+view of the desk, and its one way out is a message port to its own plugin
+process.
+
+Declare the page and ask for the grant in `harnessdesk.plugin.json`:
+
+```json
+{
+  "id": "video-studio",
+  "name": "Video Studio",
+  "main": "./index.js",
+  "app": { "entry": "./app/index.html", "icon": "./app/icon.svg" },
+  "permissions": { "app": true, "workspace": { "read": true } },
+  "proposedApi": ["app"]
+}
+```
+
+- `entry` is an `.html` file inside the plugin's folder, and not inside
+  `node_modules` or a hidden folder. Its folder is everything the page's
+  origin serves, less what is never served: the manifest, any hidden file or
+  folder (a name starting with `.`, which includes what HarnessDesk itself
+  writes there), and `node_modules`. A link that leads outside the plugin's
+  folder, or a missing entry, keeps the plugin from starting, with the reason.
+- `icon` is an SVG or PNG of at most 64 KB. The desk draws it as a mask in its
+  own ink on the sidebar row and in the top bar, so the plugin names the shape
+  and never the colour. Without one, the row shows the plugin mark.
+- `app` without `permissions.app`, or the grant without `app`, is refused
+  when the manifest is read. Install shows the grant as **Show its own
+  screen**. An update that adds it is a changed manifest: the plugin stays
+  stopped until the person agrees again, and the line is marked **New**.
+
+**The page** loads the desk's kit from its own origin and connects:
+
+```html
+<link rel="stylesheet" href="/.harnessdesk/kit/1/kit.css">
+<script src="/.harnessdesk/kit/1/kit.js"></script>
+<script src="./main.js"></script>
+```
+
+```js
+// main.js: no inline script; the content policy admits only files on the page's own origin.
+const app = await HarnessDesk.connect()            // also tells the desk the page is ready
+const cut = await app.call('render', { file: 'launch.json' })
+app.on('progress', ({ percent }) => bar.value = percent)
+app.onDesk(({ online }) => offline.hidden = online)
+```
+
+`connect()` works once per page load. Until the page connects, the desk shows
+**Starting…** after half a second and **Not answering**, with Restart, after
+fifteen seconds; the desk shows these, not the page.
+
+**The plugin** answers with `ctx.app`, a [proposed API](#proposed-apis): the
+manifest names `"app"` in `proposedApi`, as above, and a released build runs
+the plugin only while **Allow proposed APIs** is on in Customize › Plugins; a
+build run from source always runs it. The page and its grant are manifest
+fields under the plugin API version; only `ctx.app` may still change. A
+screen needs that name: without it, nothing in the process could answer the
+page, so the desk does not list the app, serve its page or connect one, and
+says once in the plugin's log what to add. The plugin itself runs as usual.
+`ctx.app` is on `ctx` from the start, so it does not go in `inject`: a plugin
+that lists it there is not started, and says why.
+
+```js
+apply(ctx) {
+  ctx.app.onMessage('render', async ({ file }) => {
+    const source = await ctx.fs.read(file)   // under this plugin's own grants
+    void ctx.app.post('progress', { percent: 0 })
+    return { frames: JSON.parse(source).frames.length }
+  })
+}
+```
+
+- `onMessage(method, handler)` answers the page's `call`. The handler gets
+  the parameters as JSON and `{ signal }`, and what it returns (or resolves
+  to) goes back as JSON. A thrown error reaches the page as a rejected call
+  with its message. A method no handler answers is refused. It returns a
+  function that stops answering.
+- A call has 30 seconds. Past that the page's call is rejected, saying so,
+  and the handler's `signal` aborts: stop the work there. The process runs
+  on, and answers its other calls. A handler that has not ended five
+  seconds after its `signal` aborted, because it ignores the signal or holds
+  the whole process, gets its process restarted; the log says a call would
+  not stop. After three such restarts within ten minutes, the next one
+  stops the plugin until the person restarts it. Until a handler ends, its call counts towards the page's 64 at
+  once. Work that takes longer is not a call: answer at once, do the work in
+  the process, and report it to the page with `post` (or run it as a
+  [job](#jobs-and-artifacts), which the desk keeps a record of).
+- `post(name, data)` sends an event to every open page of this plugin and
+  resolves to how many it was sent to. Nothing is queued for a page that is
+  closed: keep the state in the process, and let the page ask for it when it
+  connects.
+- Both directions carry JSON only, at most 1 MB a message. Anything JSON
+  cannot say is refused rather than half-sent: `post` throws, and a call's
+  answer reaches the page as an error.
+- A page sends JSON text on its port, at most 1 MB a message, and at most
+  300 messages and 4 MB a second. A page that sends anything else (not
+  text, too large, or too much) is closed at once, and the desk draws why in
+  its place, with Reload.
+- A page is for the plugin as it was when the page opened. Turned off,
+  restarted, installed again or removed, its open pages are closed, and
+  Reload opens the page for the plugin as it is now.
+
+The bridge adds no authority. A handler acts with the plugin's own grants,
+checked at the point of use, so a page can make its plugin do only what the
+plugin could already do.
+
+**The kit** lends the desk's look, versioned with the plugin API's major
+(`/kit/1/`). `kit.css` sets the desk's tokens (`--hd-*`, kept current as the
+person changes theme) and eight controls by class: `hd-button` (with
+`data-variant="primary"` or `"ghost"`), `hd-input`, `hd-select`, `hd-switch`
+(on a checkbox), `hd-chip`, `hd-row`, `hd-tabs` and `hd-progress`. It has no
+dialogs or overlays: asking the person anything consequential is the desk's,
+drawn in its own chrome above the page, never the page's.
+
+**What the desk draws, and the page cannot:** the row's state in the sidebar
+(stopped; and, once plugins can ask the person and run jobs, waiting for you,
+a failed job or one running), the app's name and icon from the manifest, the top bar
+with Reload and **⋯** (Restart, Show its log, Plugin settings…, Uninstall…),
+a chip saying where the plugin was installed from (**Built in**, **From
+npm** or **From a folder**, with the package or folder on hover),
+an offline notice above the page (the page also hears `{ online: false }`
+through `onDesk`), and the page's place when it cannot run: turned off,
+refused at start with the reason, stopped after crashing, or closed by the
+desk, with why. If the process
+quits, the desk restarts it once; a second quit within five minutes waits for
+the person. If only the page fails, Reload brings it back and the process
+keeps running.
+
+An app's page exists only in the HarnessDesk app. The same interface running
+in a plain browser (the preview harness, the website's demos) shows that it
+opens in the app, and the phone shows no app pages.
+
 ### The editor plane
 
 `ctx.editor` reaches the file the person is looking at. It is shaped like
@@ -1147,11 +1294,14 @@ answer is that plugin's member. It is told the plugin's id, permissions and
 permission gate, so a proposal consults the gate at the point of use as every
 service does, and `onDispose` runs when the plugin stops. A proposal whose
 service is served from the host for an installed plugin's process checks
-`PluginCapabilityHost.assertProposal` there first. A proposal that adds
+`PluginCapabilityHost.assertProposal` there first. A proposal is a member of
+`ctx` from the start, not a service to wait for: a plugin that lists one in
+`inject` is not started, and says to take it out. A proposal that adds
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
 
-This version offers two: `jobs` and `artifacts`
+This version offers three: `app`, the plugin's side of its own screen
+([A screen of its own](#a-screen-of-its-own)), and `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)).
 
 ### Installation and development

@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.1.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.2.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -605,7 +605,11 @@ readonly PlayReport.tester: string
 readonly PlayReport.title: string
 readonly PlayReport.turn: string
 readonly PlayReport.where: string
+PluginAppManifest: interface
+readonly PluginAppManifest.entry: string
+readonly PluginAppManifest.icon?: string
 PluginManifest: interface
+readonly PluginManifest.app?: PluginAppManifest
 readonly PluginManifest.configSchema?: Readonly<Record<string, unknown>>
 readonly PluginManifest.description?: string
 readonly PluginManifest.engines?: {…}
@@ -616,6 +620,7 @@ readonly PluginManifest.permissions?: {…}
 readonly PluginManifest.permissions.agents?: {…}
 readonly PluginManifest.permissions.agents.invoke: boolean
 readonly PluginManifest.permissions.android?: boolean
+readonly PluginManifest.permissions.app?: boolean
 readonly PluginManifest.permissions.browser?: boolean
 readonly PluginManifest.permissions.computer?: boolean
 readonly PluginManifest.permissions.editor?: boolean
@@ -636,6 +641,9 @@ readonly PluginManifest.source?: PluginSource
 readonly PluginManifest.toolsDescription?: string
 readonly PluginManifest.version?: string
 PluginManifestFile: interface
+readonly PluginManifestFile.app?: {…}
+readonly PluginManifestFile.app.entry: string
+readonly PluginManifestFile.app.icon?: string
 readonly PluginManifestFile.configSchema?: Readonly<Record<string, unknown>>
 readonly PluginManifestFile.description?: string
 readonly PluginManifestFile.engines?: {…}
@@ -651,6 +659,7 @@ PluginManifestPermissions: interface
 readonly PluginManifestPermissions.agents?: {…}
 readonly PluginManifestPermissions.agents.invoke?: boolean
 readonly PluginManifestPermissions.android?: boolean
+readonly PluginManifestPermissions.app?: boolean
 readonly PluginManifestPermissions.browser?: boolean
 readonly PluginManifestPermissions.computer?: boolean
 readonly PluginManifestPermissions.editor?: boolean
@@ -792,86 +801,12 @@ readonly WaitOptions.timeoutMs?: number
 Members a plugin gets only by naming them in its manifest's `proposedApi`. They are outside the version: any release may change or withdraw them.
 
 ```text
-ArtifactFacts: interface
-readonly ArtifactFacts.build?: string
-readonly ArtifactFacts.commit?: string
-readonly ArtifactFacts.createdAt: number
-readonly ArtifactFacts.id: string
-readonly ArtifactFacts.job?: string
-readonly ArtifactFacts.kind: ArtifactKind
-readonly ArtifactFacts.mimeType: string
-readonly ArtifactFacts.name: string
-readonly ArtifactFacts.plugin: string
-readonly ArtifactFacts.project?: string
-readonly ArtifactFacts.reference: string
-readonly ArtifactFacts.retention: ArtifactRetention
-readonly ArtifactFacts.sha256: string
-readonly ArtifactFacts.size: number
-ArtifactKind: type = "archive" | "audio" | "document" | "image" | "other" | "video"
-ArtifactPutSpec: interface
-readonly ArtifactPutSpec.build?: string
-readonly ArtifactPutSpec.bytes?: Uint8Array<ArrayBufferLike>
-readonly ArtifactPutSpec.kind?: ArtifactKind
-readonly ArtifactPutSpec.mimeType?: string
-readonly ArtifactPutSpec.name: string
-readonly ArtifactPutSpec.path?: string
-readonly ArtifactPutSpec.retention?: ArtifactRetention
-ArtifactRange: interface
-readonly ArtifactRange.length?: number
-readonly ArtifactRange.offset?: number
-ArtifactRetention: type = { readonly days: number } | { readonly keep: number }
-ArtifactsApi: interface
-ArtifactsApi.list: (filter?: { readonly job?: string; readonly kind?: ArtifactKind }) => Promise<readonly ArtifactFacts[]>
-ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Array<ArrayBufferLike>>
-ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
-readonly HarnessContext.artifacts: ArtifactsApi
-readonly HarnessContext.jobs: JobsApi
-JobHandle: interface
-readonly JobHandle.artifacts: {…}
-JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
-readonly JobHandle.id: string
-JobHandle.log: (line: string) => void
-JobHandle.progress: (fraction: null | number, message?: string) => void
-readonly JobHandle.project: null | string
-readonly JobHandle.signal: AbortSignal
-readonly JobHandle.workDir: string
-JobKindSpec: interface
-readonly JobKindSpec.description?: string
-readonly JobKindSpec.inputSchema?: Readonly<Record<string, unknown>>
-JobKindSpec.run: (input: Record<string, unknown>, job: JobHandle) => unknown
-readonly JobKindSpec.title: string
-JobsApi: interface
-JobsApi.define: (kind: string, spec: JobKindSpec) => () => void
-JobsApi.list: () => Promise<readonly PluginJob[]>
-JobsApi.start: (kind: string, input?: Record<string, unknown>) => Promise<PluginJob>
-JobsApi.status: (jobId: string) => Promise<PluginJobStatus>
-JobsApi.stop: (jobId: string) => Promise<boolean>
-PluginJob: interface
-readonly PluginJob.artifacts: readonly string[]
-readonly PluginJob.conversation?: {…}
-readonly PluginJob.conversation.runtime: string
-readonly PluginJob.conversation.sessionId: string
-readonly PluginJob.createdAt: number
-readonly PluginJob.endedAt?: number
-readonly PluginJob.error?: string
-readonly PluginJob.id: string
-readonly PluginJob.kind: string
-readonly PluginJob.plugin: string
-readonly PluginJob.progress?: PluginJobProgress
-readonly PluginJob.project?: string
-readonly PluginJob.result?: unknown
-readonly PluginJob.startedAt?: number
-readonly PluginJob.startedBy: PluginJobStarter
-readonly PluginJob.state: PluginJobState
-readonly PluginJob.title: string
-PluginJobProgress: interface
-readonly PluginJobProgress.fraction: null | number
-readonly PluginJobProgress.message?: string
-PluginJobStarter: type = "agent" | "flow" | "person" | "plugin"
-PluginJobState: type = "cancelled" | "failed" | "interrupted" | "queued" | "running" | "succeeded"
-PluginJobStatus: interface
-readonly PluginJobStatus.artifacts: readonly ArtifactFacts[]
-readonly PluginJobStatus.job: PluginJob
-readonly PluginJobStatus.log: string
-readonly PluginJobStatus.logTruncated: boolean
+AppApi: interface
+AppApi.onMessage: (method: string, handler: AppHandler) => () => void
+AppApi.post: (name: string, data?: unknown) => Promise<number>
+AppCall: interface
+readonly AppCall.signal: AbortSignal
+AppHandler: type = (params: AppJson, call: AppCall) => unknown
+AppJson: type = boolean | null | number | readonly AppJson[] | string | { readonly [key: string]: AppJson }
+readonly HarnessContext.app: AppApi
 ```

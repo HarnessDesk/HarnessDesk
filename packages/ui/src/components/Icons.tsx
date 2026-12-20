@@ -34,6 +34,7 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  EyeClosed,
   EyeOff,
   FileText,
   FolderGit2,
@@ -425,6 +426,8 @@ export const TrajectoryIcon = icon(ChartNoAxesGantt, 'TrajectoryIcon')
 // --- Capabilities and settings ---------------------------------------------
 
 export const PluginIcon = icon(Puzzle, 'PluginIcon')
+/** Takes a row out of a list without removing what it stands for: an app hidden from the sidebar stays installed. */
+export const HideIcon = icon(EyeClosed, 'HideIcon')
 /** A runtime's own extension store — apps and connectors. */
 export const ExtensionIcon = animated(BlocksGlyph, Blocks, 'ExtensionIcon')
 export const HookIcon = animated(WebhookGlyph, Webhook, 'HookIcon')

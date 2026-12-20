@@ -3538,6 +3538,8 @@ export interface HostMethods {
     result: { readonly pluginId: string }
   }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
+  /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
+  'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }
   /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */
   'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
   /** Allow proposed APIs: plugins that name them start or stop at once. */
