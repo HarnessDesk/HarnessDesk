@@ -781,11 +781,13 @@ apply(ctx) {
   function that stops answering.
 - A call has 30 seconds. Past that the page's call is rejected, saying so,
   and the handler's `signal` aborts: stop the work there. The process runs
-  on, and answers its other calls. Work that takes longer is not a call:
-  answer at once, do the work in the process, and report it to the page with
-  `post` (and, once plugins can run jobs, as a job of the desk's own). A
-  handler that holds the whole process instead of yielding is treated as any
-  process that stops answering: it is restarted.
+  on, and answers its other calls. A handler that has not ended five
+  seconds after its `signal` aborted, because it ignores the signal or holds
+  the whole process, gets its process restarted; the log says a call would
+  not stop. Until a handler ends, its call counts towards the page's 64 at
+  once. Work that takes longer is not a call: answer at once, do the work in
+  the process, and report it to the page with `post` (and, once plugins can
+  run jobs, as a job of the desk's own).
 - `post(name, data)` sends an event to every open page of this plugin and
   resolves to how many it was sent to. Nothing is queued for a page that is
   closed: keep the state in the process, and let the page ask for it when it
@@ -793,9 +795,10 @@ apply(ctx) {
 - Both directions carry JSON only, at most 1 MB a message. Anything JSON
   cannot say is refused rather than half-sent: `post` throws, and a call's
   answer reaches the page as an error.
-- A page sends JSON text on its port, at most 1 MB a message and 300 a
-  second. A page that sends anything else (not text, too large, or too many)
-  is closed at once, and the desk draws why in its place, with Reload.
+- A page sends JSON text on its port, at most 1 MB a message, and at most
+  300 messages and 4 MB a second. A page that sends anything else (not
+  text, too large, or too much) is closed at once, and the desk draws why in
+  its place, with Reload.
 - A page is for the plugin as it was when the page opened. Turned off,
   restarted, installed again or removed, its open pages are closed, and
   Reload opens the page for the plugin as it is now.

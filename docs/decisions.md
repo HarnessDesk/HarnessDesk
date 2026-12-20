@@ -9267,6 +9267,13 @@ grants it already has, checked at the point of use. A page can therefore
 make its plugin do only what the plugin could do without a page. A plugin
 with no `app` gets no web view at all.
 
+The port is read in a process of its own for each plugin, not in the desk's
+main process. A message is copied into whichever process holds the port
+before any check of its size can run, so the process that reads a page's
+port is the one that pays for what the page sends; that cost belongs to a
+process that does nothing else, and the desk reads only what passed the
+port's rules there.
+
 The desk keeps its own chrome around the page, and that is part of the
 decision. The top bar, the sidebar row's state, the states shown in the
 page's place (refused, stopped, starting, not answering, offline) and every

@@ -143,15 +143,16 @@ export const appSourceTitle = (plugin: PluginInstance): string => {
 }
 
 /** Why the desk closed a page, as the shell reports it (`app-bridge.mjs`, `PAGE_CLOSED`). */
-export type AppPageClosed = 'not-text' | 'too-large' | 'flood' | 'stale'
+export type AppPageClosed = 'not-text' | 'too-large' | 'flood' | 'stale' | 'lost'
 
 /** The closed page's sentence. Its process runs on unless the cause was its plugin changing. */
 export const pageClosedSentence = (cause: AppPageClosed | undefined): string => {
   switch (cause) {
     case 'too-large': return 'It sent a message over 1 MB, so HarnessDesk closed it. Its process is still running.'
-    case 'flood': return 'It sent more messages in a second than a page may, so HarnessDesk closed it. Its process is still running.'
+    case 'flood': return 'It sent more messages, or more text, in a second than a page may, so HarnessDesk closed it. Its process is still running.'
     case 'not-text': return 'It sent something other than text, so HarnessDesk closed it. Its process is still running.'
     case 'stale': return 'Its plugin was stopped, changed or installed again since the page opened.'
+    case 'lost': return 'HarnessDesk could no longer read what it sent, so it closed it. Its process is still running.'
     default: return 'HarnessDesk closed it.'
   }
 }

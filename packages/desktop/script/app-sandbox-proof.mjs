@@ -5,8 +5,11 @@
 // no network, no other plugin's files, no dialogs, no inline script; a call
 // reaches its own plugin and an event reaches its own page only; a plugin
 // with no screen grant gets no page; a page on an unsealed session is
-// refused; a page that sends too large a message or too many is closed; the
-// desk's offline state arrives.
+// refused; WebRTC is held to the proxy before a page's first navigation; a
+// page that sends too large a message or too many is closed, by closing its
+// web view, not by stopping its renderer; a very large message costs the
+// desk's main process nothing, because a gate process reads the page's
+// port; the desk's offline state arrives.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -31,7 +34,7 @@ const run = () => new Promise((resolve, reject) => {
   let out = ''
   child.stdout.on('data', chunk => { out += chunk })
   child.stderr.pipe(process.stderr, { end: false })
-  const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('the proof timed out')) }, 60_000)
+  const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('the proof timed out')) }, 90_000)
   child.once('error', reject)
   child.once('close', (code) => {
     clearTimeout(timer)
@@ -43,7 +46,7 @@ const run = () => new Promise((resolve, reject) => {
 
 try {
   const facts = await run()
-  const { studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits, connections, datagrams, loud, chatty, studioAfter } = facts
+  const { studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits, connections, datagrams, loud, chatty, studioAfter, stalls, firstNavigation, crashed, siblingAfter } = facts
   for (const page of [studio, otherFirst]) {
     assert.equal(page.error, undefined, page.error)
     assert.equal(page.require, 'undefined', 'no Node')
@@ -83,7 +86,19 @@ try {
   assert.equal(notes.filter(note => note.pluginId === 'chatty' && note.state === 'ready').length, 1, 'two thousand readies are told once, then close the page')
   assert.ok(!notes.some(note => note.state === 'page-gone' && (note.pluginId === 'chatty' || note.pluginId === 'loud')), 'a page the desk closed is told as closed, not as having failed')
   assert.deepEqual(studioAfter, { pong: { from: 'after' }, by: 'studio' }, "another plugin's page is untouched")
-  console.log('App sandbox: no Node, no desk, no network, no other plugin, one line to its own plugin, closed when it floods it — passed.')
+  assert.deepEqual(crashed, [], 'a page the desk closed went when it was closed; no renderer was stopped')
+  assert.equal(siblingAfter.standing, true, "another page of a plugin whose pages were closed is still standing")
+  assert.deepEqual(siblingAfter.answer, { pong: { from: 'sibling' }, by: 'huge' }, 'and still reaches its plugin')
+  process.stderr.write(`app sandbox: the closed pages ${siblingAfter.sharedRenderer ? 'shared' : 'did not share'} a renderer with the page left open\n`)
+  assert.ok(firstNavigation.length >= 7, 'every app page was seen starting')
+  for (const { url, atCreation, webrtc } of firstNavigation) {
+    assert.equal(atCreation, 'disable_non_proxied_udp', `WebRTC was held to the proxy as ${url}'s contents were made`)
+    assert.equal(webrtc, 'disable_non_proxied_udp', `and still as it started loading`)
+  }
+  assert.deepEqual(stalls.map(({ spec, cause }) => ({ spec, cause })), [{ spec: 'mb=256', cause: 'too-large' }, { spec: 'kind=objects&mb=4', cause: 'not-text' }])
+  for (const { spec, worstMs } of stalls) assert.ok(worstMs < 100, `the desk's main process stalled ${worstMs} ms while a page sent ${spec}`)
+  const stalled = Math.max(...stalls.map(stall => stall.worstMs))
+  console.log(`App sandbox: no Node, no desk, no network, no other plugin, one line to its own plugin, closed when it floods it; a 256 MB message or four million objects stalled the desk ${stalled} ms at most — passed.`)
 } finally {
   await rm(profile, { recursive: true, force: true })
 }

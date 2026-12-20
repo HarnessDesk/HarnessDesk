@@ -103,7 +103,8 @@ describe('the page’s place', () => {
 
   it('says why the desk closed a page', () => {
     expect(pageClosedSentence('too-large')).toMatch(/over 1 MB.*still running/)
-    expect(pageClosedSentence('flood')).toMatch(/more messages in a second/)
+    expect(pageClosedSentence('flood')).toMatch(/more messages, or more text, in a second/)
+    expect(pageClosedSentence('lost')).toMatch(/could no longer read what it sent/)
     expect(pageClosedSentence('not-text')).toMatch(/other than text/)
     expect(pageClosedSentence('stale')).toMatch(/installed again/)
     expect(pageClosedSentence(undefined)).toBe('HarnessDesk closed it.')

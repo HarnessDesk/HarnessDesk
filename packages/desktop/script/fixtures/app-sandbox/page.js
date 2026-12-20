@@ -11,6 +11,13 @@
       window.harnessdeskApp.connect()
     })
     if (noisy === 'too-large') port.postMessage('x'.repeat(1_200_000))
+    else if (noisy === 'huge') {
+      // One very large message: a string of `mb` MB, or `mb` million objects.
+      const mb = Number(query.get('mb'))
+      const value = query.get('kind') === 'objects' ? Array.from({ length: mb * 1000 * 1000 }, () => ({})) : 'x'.repeat(mb * 1024 * 1024)
+      await new Promise(resolve => setTimeout(resolve, 200))
+      port.postMessage(value)
+    }
     else for (let n = 0; n < 2000; n += 1) port.postMessage('{"t":"ready"}')
     window.results = { noisy }
     document.body.dataset.done = 'yes'

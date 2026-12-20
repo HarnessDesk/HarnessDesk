@@ -30,7 +30,7 @@ import { leadEnabled } from './lead-feature.mjs'
 import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
-import { MessageChannelMain, protocol } from 'electron'
+import { MessageChannelMain, protocol, utilityProcess } from 'electron'
 import { createAppPages } from './app-pages.mjs'
 import { appSchemePrivileges } from './app-sandbox.mjs'
 
@@ -149,7 +149,7 @@ let extensions = null
 // app is ready, as Chromium requires; its pages attach as web views below.
 protocol.registerSchemesAsPrivileged([appSchemePrivileges()])
 const appPages = createAppPages({
-  session, ipcMain, MessageChannelMain,
+  app, session, ipcMain, MessageChannelMain, utilityProcess,
   kitDirectory: join(assetsDir, 'app-kit'),
   preload: join(here, 'app-preload.cjs'),
   extensions: () => extensions,

@@ -469,7 +469,7 @@ request.
 | **Enable / disable** | Enabling starts the process. Disabling stops it and withdraws its contributions. The plugin stays listed in Settings either way, under the same instance id, showing the access it gets back when it is turned on: the grants of the agreed manifest, or none when the manifest is no longer that one. |
 | **Configure** | The setting goes to that plugin's process only. The host keeps the stored value and replays it after every restart. |
 | **Crash** | The calls in flight on that pipe fail at once and their leases close. A plugin gets three restarts, after 250 ms, 1 s and 4 s. A fourth crash with no healthy run in between marks it failed, with the reason, and it stays stopped until the person enables it again. A healthy run is 30 s up, or any event from the plugin. No other plugin is affected. |
-| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on, unless it does not answer that either, and then it is killed the same way. |
+| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash. |
 | **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
 
@@ -490,13 +490,24 @@ from everything but its own plugin process.
   never serves the plugin's manifest, a hidden file or folder (which includes
   what the desk writes into the plugin's directory), or `node_modules`. The
   session's walls are all in place before the page's web view is attached;
-  a web view on a session that is not yet sealed is refused.
+  a web view on a session that is not yet sealed is refused. The page's own
+  walls (no windows, no navigation away, WebRTC only through the proxy) are
+  set when its web contents are made, before it loads anything.
 - **One message port,** handed to it by the desk. Each message is JSON text,
-  at most 1 MB, and at most 300 a second. A message names a method of its own
-  plugin process, and the process answers; the process can post events back.
-  Nothing else travels on the port. A page that sends anything else (not
-  text, too large, or too many) is closed at its first such message: its port
-  and its web view are closed, and the desk draws why in its place.
+  at most 1 MB; a page sends at most 300 messages and 4 MB of text a second.
+  A message names a method of its own plugin process, and the process
+  answers; the process can post events back. Nothing else travels on the
+  port. A page that sends anything else (not text, too large, or too much)
+  is closed at its first such message: its port and its web view are
+  closed, and the desk draws why in its place.
+- **A reader of its own.** The page's port is read in a process of its own
+  for each plugin, never in the desk's main process, and that process passes
+  the desk only messages that keep to the port's rules. However large a
+  message a page sends, the desk's window does not wait on it.
+- **A bounded number of calls.** A page has at most 64 calls running in its
+  plugin at once, and a call keeps its place until its handler has ended,
+  not only until it is answered, so reloading the page frees none. Past
+  that, a call is answered "busy".
 
 **What the page cannot do:**
 - **Reach the network.** Every request that is not to its own origin is
@@ -513,10 +524,11 @@ from everything but its own plugin process.
   page is delivered to that plugin's process and no other: the desk binds a
   port to the plugin whose origin asked for it.
 - **Outlive the plugin it was opened for.** A port is bound to the plugin as
-  it was when the page opened. If the plugin is turned off, restarted,
-  installed again or removed, or its grant changes, the port is closed and
-  every call on it is refused; Reload opens the page for the plugin as it is
-  now.
+  it was when the desk checked the page's grant and served it, not as it is
+  when the port is handed over. If the plugin is turned off, restarted,
+  installed again or removed, or its grant changes, before or after, the
+  port is closed and every call on it is refused; Reload opens the page for
+  the plugin as it is now.
 - **Open windows, dialogs or downloads.** New windows, navigation away from
   its own origin, `alert` and its kin, permission prompts and downloads are
   all refused.
@@ -539,7 +551,13 @@ created, and the scheme does not answer for it.
 **When something fails:**
 - If only the page fails, Reload brings it back; the process keeps running.
 - If the page breaks the port's rules, the desk closes it and draws why, with
-  Reload; the process keeps running.
+  Reload; the process keeps running. A closed page is given time to go on
+  its own, so another page sharing its renderer is not stopped with it;
+  one still standing after that has its renderer stopped.
+- If a call from the page passes its deadline, the page is answered then and
+  the handler is told to stop. A handler that has not ended five seconds
+  later has its process restarted, which the log records as a call that
+  would not stop, not as a crash.
 - If the process quits, the desk restarts it once. A second quit within five
   minutes leaves it stopped, with Restart and its log.
 - If the plugin is refused at start (its manifest changed since the person

@@ -2,14 +2,20 @@
  * The one way out of a plugin's page: a message port to the desk, and from
  * the desk to that plugin's own process.
  *
+ * The page's port is never read in the desk's main process. It is handed to
+ * a gate (`gatePage`), which runs in a process of its own for each plugin
+ * (`app-line.mjs`): whatever a page sends costs that process to read, and
+ * not the desk. The gate checks every message before it goes on, and the
+ * main process reads only what the gate passed, within the same limits.
+ *
  * The page sends JSON text and nothing else. Text that is not JSON, or not
  * one of the two shapes below, is dropped without an answer. A message that
- * is not text, carries ports of its own or is over 1 MB, or more messages in
- * a second than `PAGE_MESSAGES_PER_SECOND`, closes the page at the first
+ * is not text, carries ports of its own or is over 1 MB, or more messages or
+ * more text in a second than a page may send, closes the page at the first
  * one: the desk closes its port and its web view, and draws why in its
  * place. The plugin a call reaches is the one whose web view the port was
- * handed to, decided here from the guest's session; nothing in a message can
- * name another.
+ * handed to, decided in the main process from the guest's session; nothing
+ * in a message can name another.
  *
  *   page → desk   {"t":"ready"}                                the page is up
  *                 {"t":"call","id":1,"method":"render","params":{…}}
@@ -17,21 +23,31 @@
  *                 {"t":"event","name":"progress","data":…}     from ctx.app.post
  *                 {"t":"desk","online":false}                  the desk's own state
  *                 {"t":"desk","tokens":{"--hd-…":"…"}}          its look, lent
+ *
+ * Between the gate and the main process, besides what the page sent, the
+ * gate's own word, an array, which no message a page may send is:
+ *
+ *   gate → desk   ["end","flood"]                              close the page, and say why
+ *                 ["gone"]                                     the page closed its port
  */
 
 /** The largest message either way, as JSON text: the plugin side's limit too. */
 export const PAGE_MESSAGE_LIMIT = 1024 * 1024
-/** Calls a page may have waiting at once; past that it is told the plugin is busy. */
+/** Calls a page may have under way at once; past that it is told the plugin is busy. */
 export const PAGE_CALLS_IN_FLIGHT = 64
 /** Messages a page may send in a second; one more closes it. */
 export const PAGE_MESSAGES_PER_SECOND = 300
+/** Text a page may send in a second, its messages together; more closes it. */
+export const PAGE_TEXT_PER_SECOND = 4 * 1024 * 1024
 
 /**
  * Why the desk closed a page, as the desk's window draws it: the page sent
- * something other than text, too large a message, too many, or its plugin
- * is no longer the one it was opened for.
+ * something other than text, too large a message, too much in a second, or
+ * its plugin is no longer the one it was opened for; or the process that
+ * reads its port stopped.
  */
-export const PAGE_CLOSED = Object.freeze({ notText: 'not-text', tooLarge: 'too-large', flood: 'flood', stale: 'stale' })
+export const PAGE_CLOSED = Object.freeze({ notText: 'not-text', tooLarge: 'too-large', flood: 'flood', stale: 'stale', lost: 'lost' })
+const CAUSES = new Set(Object.values(PAGE_CLOSED))
 
 const NAME = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/
 
@@ -59,31 +75,104 @@ export const writePageMessage = (message) => {
 }
 
 /**
- * Pages and their lines. `connect(pluginId, onEvent, onClosed)` is the
- * plugin host's `connectApp`; `notify` tells the desk's own window about a
- * page (ready, once per line); `refuse` closes a page the desk will not keep
+ * Reads a page's port, in the process that holds it: the first message that
+ * breaks the port's rules closes the page's port and tells the desk why;
+ * what the page sent within them goes on as it came, and what the desk sends
+ * goes to the page. Nothing here decides which plugin a call reaches.
+ */
+export const gatePage = ({ page, desk, now = Date.now }) => {
+  let open = true
+  let second = { start: now(), count: 0, text: 0 }
+  const shut = (cause) => {
+    if (!open) return
+    open = false
+    try { page.close() } catch { /* already closed */ }
+    try { desk.postMessage(JSON.stringify(cause ? ['end', cause] : ['gone'])) } catch { /* the desk let go first */ }
+  }
+  page.on('message', ({ data, ports }) => {
+    if (!open) return
+    if ((ports?.length ?? 0) > 0 || typeof data !== 'string') return shut(PAGE_CLOSED.notText)
+    if (data.length > PAGE_MESSAGE_LIMIT) return shut(PAGE_CLOSED.tooLarge)
+    const at = now()
+    if (at - second.start >= 1000) second = { start: at, count: 0, text: 0 }
+    second.count += 1
+    second.text += data.length
+    if (second.count > PAGE_MESSAGES_PER_SECOND || second.text > PAGE_TEXT_PER_SECOND) return shut(PAGE_CLOSED.flood)
+    if (!readPageMessage(data)) return
+    try {
+      desk.postMessage(data)
+    } catch {
+      // The desk let go of the line: the page has no one to speak to.
+      open = false
+      try { page.close() } catch { /* already closed */ }
+    }
+  })
+  page.on('close', () => shut(null))
+  desk.on('message', ({ data }) => {
+    if (!open || typeof data !== 'string') return
+    try { page.postMessage(data) } catch { shut(null) }
+  })
+  desk.on('close', () => {
+    open = false
+    try { page.close() } catch { /* already closed */ }
+  })
+  page.start()
+  desk.start()
+}
+
+/**
+ * What the gate passed on: a page's message, or the gate's own word about the
+ * page; null for anything else. The gate's word is an array, and the gate
+ * passes on only messages that read as objects, so a page cannot speak it.
+ */
+export const readGateMessage = (data) => {
+  if (typeof data !== 'string' || data.length > PAGE_MESSAGE_LIMIT) return null
+  if (data.startsWith('[')) {
+    try {
+      const [word, cause] = JSON.parse(data)
+      if (word === 'gone') return { t: 'gone' }
+      return word === 'end' && CAUSES.has(cause) ? { t: 'end', cause } : null
+    } catch { return null }
+  }
+  return readPageMessage(data)
+}
+
+/**
+ * Pages and their lines. `connect(pluginId, onEvent, onClosed, ticket)` is
+ * the plugin host's `connectApp`; `gate(pluginId, page, desk, onLost)` hands
+ * a page's port and the desk's end of its line to that plugin's gate, and
+ * returns its release; `notify` tells the desk's own window about a page
+ * (ready, once per line); `refuse` closes a page the desk will not keep
  * open, and draws why (`PAGE_CLOSED`). One line per web view: a reload
  * replaces it, and a closed view closes it.
+ *
+ * A call holds one of its web view's `PAGE_CALLS_IN_FLIGHT` places until
+ * its plugin says the handler has ended, which may be after the page was
+ * answered, or reloaded: a call stopped at its deadline whose handler runs
+ * on still counts, so a page cannot start more by reloading.
  */
-export const createAppBridge = ({ connect, notify = () => {}, refuse = () => {}, makeChannel, logger, now = Date.now }) => {
+export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () => {}, makeChannel, logger }) => {
   const lines = new Map()
+  /** Calls whose handlers have not ended, by web view, across its lines. */
+  const running = new Map()
   let desk = { online: true, tokens: {} }
 
   const close = (guestId) => {
     const line = lines.get(guestId)
     if (!line) return
     lines.delete(guestId)
-    line.link.close()
-    try { line.port.close() } catch { /* already closed */ }
+    line.link?.close()
+    try { line.desk.close() } catch { /* already closed */ }
+    line.release?.()
   }
 
-  /** Opens a page's line; false when its port could not be handed over, and nothing of it is kept. */
-  const open = ({ guestId, pluginId, deliverPort }) => {
+  /** Opens a page's line; false when it could not be, and nothing of it is kept. */
+  const open = ({ guestId, pluginId, ticket, deliverPort }) => {
     close(guestId)
-    const { port1: port, port2 } = makeChannel()
-    let inFlight = 0
+    const page = makeChannel()
+    const { port1: own, port2: theirs } = makeChannel()
     let ready = false
-    let second = { start: now(), count: 0 }
+    const line = { pluginId, desk: own, link: null, release: null, send: () => false }
     const live = () => lines.get(guestId) === line
     /** The desk will not keep this page open: its line ends, and its web view is closed with the reason. */
     const end = (cause) => {
@@ -99,8 +188,9 @@ export const createAppBridge = ({ connect, notify = () => {}, refuse = () => {},
         logger?.warn?.('a message for a screen was over the limit and was dropped', { plugin: pluginId })
         return false
       }
+      if (!live()) return false
       try {
-        port.postMessage(text)
+        own.postMessage(text)
         return true
       } catch {
         // The page went away: its line goes with it.
@@ -108,59 +198,82 @@ export const createAppBridge = ({ connect, notify = () => {}, refuse = () => {},
         return false
       }
     }
+    line.send = send
     // Every call is answered: an answer too large to send becomes an error
     // for the same call, so a page never waits on a reply that will not come.
     const reply = (id, answer) => {
       if (!live()) return
       if (!send({ t: 'reply', id, ...answer })) send({ t: 'reply', id, error: TOO_LARGE })
     }
-    const link = connect(
-      pluginId,
-      (name, data) => live() && send({ t: 'event', name, data }),
-      () => end(PAGE_CLOSED.stale),
-    )
-    const line = { pluginId, port, link, send }
     lines.set(guestId, line)
-    port.on('message', ({ data, ports }) => {
+    const forget = () => {
+      if (live()) close(guestId)
+      for (const port of [page.port1, page.port2, theirs]) try { port.close() } catch { /* already closed */ }
+    }
+    try {
+      line.link = connect(
+        pluginId,
+        (name, data) => live() && send({ t: 'event', name, data }),
+        () => end(PAGE_CLOSED.stale),
+        ticket,
+      )
+    } catch (error) {
+      // Its plugin is not the one the page was opened for: it is closed as such.
+      forget()
+      logger?.warn?.('a screen could not be connected', { plugin: pluginId, error: String(error) })
+      refuse({ guestId, pluginId, cause: PAGE_CLOSED.stale })
+      return false
+    }
+    own.on('message', ({ data, ports }) => {
       if (!live()) return
-      // A message that is not text, or is too large, costs the desk to read
-      // whether or not it is answered: the first one closes the page.
-      if ((ports?.length ?? 0) > 0 || typeof data !== 'string') return end(PAGE_CLOSED.notText)
-      if (data.length > PAGE_MESSAGE_LIMIT) return end(PAGE_CLOSED.tooLarge)
-      const at = now()
-      if (at - second.start >= 1000) second = { start: at, count: 0 }
-      second.count += 1
-      if (second.count > PAGE_MESSAGES_PER_SECOND) return end(PAGE_CLOSED.flood)
-      const message = readPageMessage(data)
-      if (!message) return
+      if ((ports?.length ?? 0) > 0) return end(PAGE_CLOSED.lost)
+      const message = readGateMessage(data)
+      if (!message) {
+        // The gate passes only text within the limit; anything else means it is not the gate it was.
+        if (typeof data !== 'string' || data.length > PAGE_MESSAGE_LIMIT) end(PAGE_CLOSED.lost)
+        return
+      }
+      if (message.t === 'gone') return close(guestId)
+      if (message.t === 'end') return end(message.cause)
       if (message.t === 'ready') {
         // Told once per line: a page cannot make the desk's window redraw by repeating itself.
         if (!ready) notify({ guestId, pluginId, state: 'ready' })
         ready = true
         return
       }
-      if (inFlight >= PAGE_CALLS_IN_FLIGHT) {
+      const count = running.get(guestId) ?? 0
+      if (count >= PAGE_CALLS_IN_FLIGHT) {
         reply(message.id, { error: 'Its plugin is busy. Try again in a moment.' })
         return
       }
-      inFlight += 1
+      running.set(guestId, count + 1)
+      let freed = false
+      // Its place is given back when its plugin says the handler ended, not
+      // when the page is answered.
+      const settled = () => {
+        if (freed) return
+        freed = true
+        const left = (running.get(guestId) ?? 1) - 1
+        if (left > 0) running.set(guestId, left)
+        else running.delete(guestId)
+      }
       void Promise.resolve()
-        .then(() => link.call(message.method, message.params))
+        .then(() => line.link.call(message.method, message.params, settled))
         .then(
           result => reply(message.id, { result: result === undefined ? null : result }),
           error => reply(message.id, { error: error instanceof Error ? error.message : String(error) }),
         )
-        .finally(() => { inFlight -= 1 })
     })
-    port.on('close', () => { if (live()) close(guestId) })
-    port.start()
+    // The gate stopped, or let go of the line, without a word: the page cannot be read, so it is closed.
+    own.on('close', () => end(PAGE_CLOSED.lost))
+    own.start()
     try {
-      deliverPort(port2)
+      line.release = gate(pluginId, page.port1, theirs, () => end(PAGE_CLOSED.lost))
+      deliverPort(page.port2)
     } catch (error) {
       // Never handed over, so never a page: nothing of it is kept, and its
       // plugin's events are not counted as reaching it.
-      if (live()) close(guestId)
-      try { port2.close() } catch { /* already closed */ }
+      forget()
       logger?.warn?.('a screen could not be given its port', { plugin: pluginId, error: String(error) })
       return false
     }

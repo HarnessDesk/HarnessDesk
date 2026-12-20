@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+
 import { createAppBridge } from './app-bridge.mjs'
 import {
   APP_PLUGIN_ID,
@@ -10,6 +12,11 @@ import {
   readTokens,
   serveAppRequest,
 } from './app-sandbox.mjs'
+
+/** How long a page the desk closed may take to go before its renderer is stopped. */
+const CLOSE_WAIT_MS = 1500
+/** How long a plugin's gate outlives its last page, so a reload does not start another. */
+const GATE_IDLE_MS = 30_000
 
 /**
  * Plugins' own screens, in the desk's window.
@@ -24,15 +31,78 @@ import {
  * session whose walls all stood. What the desk hears about a page (ready,
  * gone, closed and why) goes to the window that draws it, and no other.
  *
+ * A page's walls on its own web contents (no windows, no navigation away,
+ * WebRTC only through the proxy) are set when those contents are made,
+ * before they load anything. Its port is read by a process of its own for
+ * each plugin (`app-line.mjs`), never by this one.
+ *
  * `extensions()` is the plugin host (`appPage`, `connectApp`); it is null
  * while the host is starting or stopped, and a page then gets nothing.
  */
-export const createAppPages = ({ session, ipcMain, MessageChannelMain, kitDirectory, preload, extensions, logger }) => {
+export const createAppPages = ({
+  app, session, ipcMain, MessageChannelMain, utilityProcess, kitDirectory, preload, extensions, logger,
+  linePath = fileURLToPath(new URL('./app-line.mjs', import.meta.url)),
+  closeWaitMs = CLOSE_WAIT_MS, gateIdleMs = GATE_IDLE_MS,
+}) => {
   const pluginOfSession = new WeakMap()
   /** Each plugin's session, once asked for: `{ ses, ready, sealed }`, `sealed` once every wall stood. */
   const prepared = new Map()
   /** App guests by id: the plugin each belongs to, and the guest. */
   const guests = new Map()
+  /** Web contents whose walls are set. */
+  const guarded = new WeakSet()
+  const guard = (contents, pluginId) => {
+    if (guarded.has(contents)) return
+    guarded.add(contents)
+    guardAppGuest(contents, pluginId)
+  }
+  // Set as the contents are made, so the first thing a page loads already
+  // meets them: the web view's own load comes after.
+  app?.on('web-contents-created', (_event, contents) => {
+    const pluginId = pluginOfSession.get(contents.session)
+    if (pluginId !== undefined) guard(contents, pluginId)
+  })
+
+  /** Each plugin's gate, while it has a page open (and a while after, for a reload): `{ child, lines, idle, losers }`. */
+  const gates = new Map()
+  const gate = (pluginId, page, desk, onLost) => {
+    let entry = gates.get(pluginId)
+    if (!entry) {
+      const child = utilityProcess.fork(linePath, [], {
+        serviceName: 'HarnessDesk page line',
+        // Nothing of the desk's environment: it reads pages, and needs none of it.
+        env: Object.fromEntries(['SystemRoot', 'windir'].filter(key => process.env[key]).map(key => [key, process.env[key]])),
+      })
+      const made = { child, lines: 0, idle: null, losers: new Set() }
+      child.once('exit', (code) => {
+        if (gates.get(pluginId) === made) gates.delete(pluginId)
+        if (made.losers.size > 0) logger?.warn?.("a screen's line process stopped", { plugin: pluginId, code })
+        for (const lost of [...made.losers]) lost()
+      })
+      gates.set(pluginId, made)
+      entry = made
+    }
+    const held = entry
+    clearTimeout(held.idle)
+    held.idle = null
+    held.lines += 1
+    held.losers.add(onLost)
+    held.child.postMessage('harnessdesk-app:line', [page, desk])
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      held.losers.delete(onLost)
+      held.lines -= 1
+      if (held.lines > 0) return
+      held.idle = setTimeout(() => {
+        if (held.lines > 0) return
+        if (gates.get(pluginId) === held) gates.delete(pluginId)
+        held.child.kill()
+      }, gateIdleMs)
+      held.idle.unref?.()
+    }
+  }
 
   /** Tells the window that draws a page about it, and no other window. */
   const tell = (guest, message) => {
@@ -40,11 +110,12 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, kitDirect
     if (webContents && !webContents.isDestroyed?.()) webContents.send('harnessdesk:app-page', message)
   }
   const bridge = createAppBridge({
-    connect: (pluginId, onEvent, onClosed) => {
+    connect: (pluginId, onEvent, onClosed, ticket) => {
       const host = extensions()
-      if (!host?.connectApp) return { call: async () => { throw new Error('Its plugin is not running.') }, close: () => {} }
-      return host.connectApp(pluginId, onEvent, onClosed)
+      if (!host?.connectApp) return { call: async (_method, _params, settled) => { settled?.(); throw new Error('Its plugin is not running.') }, close: () => {} }
+      return host.connectApp(pluginId, onEvent, onClosed, ticket)
     },
+    gate,
     notify: ({ guestId, pluginId, state }) => tell(guests.get(guestId)?.guest, { guestId, pluginId, state }),
     // A page the desk will not keep open: its window draws why in its place,
     // and the page itself is closed, so it cannot go on as it was.
@@ -60,16 +131,19 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, kitDirect
   })
 
   /**
-   * Ends a page: closed as if it had called `window.close()`, and its
-   * renderer stopped if that left it standing (a guest's own close is its
-   * embedder's to act on, and the desk does not wait for it).
+   * Ends a page: closed as if it had called `window.close()`, which its
+   * window answers by taking the web view away. A page still standing after
+   * `closeWaitMs` has its renderer stopped. Its line is already closed, so
+   * meanwhile it reaches nothing.
    */
   const closeGuest = (guest) => {
     if (!guest || guest.isDestroyed()) return
+    const timer = setTimeout(() => {
+      if (!guest.isDestroyed()) try { guest.forcefullyCrashRenderer() } catch { /* already gone */ }
+    }, closeWaitMs)
+    timer.unref?.()
+    guest.once('destroyed', () => clearTimeout(timer))
     try { guest.close() } catch { /* already going */ }
-    if (!guest.isDestroyed()) {
-      try { guest.forcefullyCrashRenderer() } catch { /* already gone */ }
-    }
   }
 
   const sessionFor = (pluginId) => {
@@ -129,7 +203,7 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, kitDirect
     const pluginId = pluginOfSession.get(guest.session)
     if (pluginId === undefined) return false
     guests.set(guest.id, { pluginId, guest })
-    guardAppGuest(guest, pluginId)
+    guard(guest, pluginId)
     guest.on('render-process-gone', () => {
       bridge.close(guest.id)
       // A page the desk closed has already been told as closed, with why.
@@ -153,11 +227,14 @@ export const createAppPages = ({ session, ipcMain, MessageChannelMain, kitDirect
     if (pluginId === undefined || pluginOfSession.get(guest.session) !== pluginId) return
     const frame = event.senderFrame
     if (!frame || frame.parent !== null || appPluginOfUrl(frame.url) !== pluginId) return
+    // The line binds to the plugin as `appPage` found it, not as it is by
+    // the time this resumes: a plugin changed meanwhile closes the page.
     const served = await extensions()?.appPage?.(pluginId)
     if (!served?.ok || guest.isDestroyed()) return
     bridge.open({
       guestId: guest.id,
       pluginId,
+      ticket: served.ticket,
       deliverPort: port => guest.postMessage('harnessdesk-app:port', null, [port]),
     })
   }

@@ -29,6 +29,8 @@ export const plugin = { name: '${name}', inject: ['app'], apply(ctx) {
     signal.addEventListener('abort', () => { clearTimeout(timer); stopped = String(signal.reason?.message ?? signal.reason); resolve('stopped') })
   }))
   ctx.app.onMessage('stopped', () => stopped)
+  // Does not listen for its call being stopped: it ends when it ends.
+  ctx.app.onMessage('deaf', (ms) => new Promise((resolve) => setTimeout(() => resolve('late'), ms)))
   // Holds the whole process, as no handler should.
   ctx.app.onMessage('spin', (ms) => { const end = Date.now() + ms; while (Date.now() < end) { /* busy */ } return 'spun' })
 } }
@@ -66,13 +68,28 @@ const harness = async (t: TestContext) => {
     missing: await install(store, 'missing', screen, studio('missing'), false),
     newer: await install(store, 'newer', { ...screen, name: 'Newer Studio', engines: { harnessdesk: '^9.0' } }, studio('newer')),
   }
-  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, env: { HARNESSDESK_PLUGINS: store } })
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 3000, appCallGraceMs: 1500, env: { HARNESSDESK_PLUGINS: store } })
   t.after(async () => {
     await host.dispose()
     await rm(root, { recursive: true, force: true })
   })
   await host.loadInstalledPlugins()
   return { host, root, directories }
+}
+
+const until = async (check: () => boolean | Promise<boolean>, what: string, ms = 10_000) => {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+/** A page call whose handler's end is seen: `settled` turns true once the plugin says it ended. */
+const tracked = (page: { call(method: string, params: unknown, settled?: () => void): Promise<unknown> }, method: string, params: unknown) => {
+  const state = { settled: false, answer: undefined as unknown, error: undefined as unknown }
+  const answered = page.call(method, params, () => { state.settled = true }).then((value) => { state.answer = value }, (error: unknown) => { state.error = error })
+  return { state, answered }
 }
 
 test('a page reaches only its own plugin, and only its own plugin reaches its page', async (t) => {
@@ -190,13 +207,6 @@ export const plugin = { name: 'slow', inject: ['app', 'shell', 'android'], apply
 test('a screen\'s process is restarted once by itself; a second crash soon after waits, and says when and how', async (t) => {
   const { host } = await harness(t)
   const studio = () => host.plugins().find((plugin) => plugin.identity.id === 'studio')
-  const until = async (check: () => boolean, what: string) => {
-    const deadline = Date.now() + 10_000
-    while (!check()) {
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-      await new Promise((resolve) => setTimeout(resolve, 25))
-    }
-  }
   let page = host.connectApp('studio', () => {})
   await page.call('crash', null)
   await until(() => studio()?.state.type === 'active' && host.pluginLog('studio').some((line) => /exited \(code 1\)/.test(line)), 'the first restart')
@@ -237,8 +247,11 @@ test('a page call past its deadline is answered and its handler told to stop; th
   t.after(() => page.close())
   const pid = await page.call('pid', null)
   const started = Date.now()
-  await assert.rejects(page.call('linger', 6000), /did not answer within 3s, so the call was stopped\. Its plugin is still running/)
+  const call = tracked(page, 'linger', 6000)
+  await call.answered
+  assert.match(String(call.state.error), /did not answer within 3s, so the call was stopped\. Its plugin is still running/)
   assert.ok(Date.now() - started < 5000, 'the page was answered at the deadline, not when the handler finished')
+  await until(() => call.state.settled, 'the handler to end once told to stop')
   const deadline = Date.now() + 5000
   let stopped: unknown = null
   while (stopped === null && Date.now() < deadline) {
@@ -259,17 +272,79 @@ test('a handler that holds the whole process past the deadline is still stopped 
   const page = host.connectApp('studio', () => {})
   t.after(() => page.close())
   const pid = await page.call('pid', null)
-  await assert.rejects(page.call('spin', 20_000), /did not answer within 3s/)
-  // Too busy to hear even the request to stop: monopolised, so restarted, as any process is.
-  const deadline = Date.now() + 15_000
-  for (;;) {
-    try {
-      const now = await page.call('pid', null)
-      if (now !== pid) break
-    } catch { /* restarting */ }
-    if (Date.now() > deadline) throw new Error('timed out waiting for the restart')
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
+  const call = tracked(page, 'spin', 20_000)
+  await call.answered
+  assert.match(String(call.state.error), /did not answer within 3s/)
+  // Too busy to hear even the request to stop: restarted once its grace is up.
+  await until(async () => {
+    try { return (await page.call('pid', null)) !== pid } catch { return false }
+  }, 'the restart', 15_000)
+  assert.equal(call.state.settled, true, 'its call ended with the process it held')
+  assert.ok(host.pluginLog('studio').some((line) => /would not stop, so its process was restarted/.test(line)))
+})
+
+test('a handler that does not hear its call stopped keeps its place until it ends, and past its grace restarts its process, which is not a crash', async (t) => {
+  const { host } = await harness(t)
+  const studio = () => host.plugins().find((plugin) => plugin.identity.id === 'studio')
+  const page = host.connectApp('studio', () => {})
+  t.after(() => page.close())
+  const pid = await page.call('pid', null)
+
+  // Ends 1 s after the page was answered: inside its grace, so it only held its place until then.
+  const brief = tracked(page, 'deaf', 4000)
+  await brief.answered
+  assert.match(String(brief.state.error), /did not answer within 3s/)
+  assert.equal(brief.state.settled, false, 'still running, so still counted')
+  await until(() => brief.state.settled, 'the handler to end on its own')
+  assert.equal(await page.call('pid', null), pid, 'nothing was restarted')
+
+  // Would run 20 s: past its grace, the process is restarted for it.
+  const deaf = tracked(page, 'deaf', 20_000)
+  await deaf.answered
+  assert.equal(deaf.state.settled, false)
+  await until(() => deaf.state.settled, 'the restart that ends it')
+  await until(async () => {
+    try { return (await page.call('pid', null)) !== pid } catch { return false }
+  }, 'the restarted process to answer')
+  assert.ok(host.pluginLog('studio').some((line) => /would not stop, so its process was restarted/.test(line)))
+  assert.ok(!host.pluginLog('studio').some((line) => /exited/.test(line)), 'it is not logged as having quit')
+  assert.equal(studio()?.state.type, 'active')
+  assert.equal(studio()?.app?.stopped, undefined)
+
+  // Not a crash: a screen's process is restarted once after a crash, and this one still is.
+  await page.call('crash', null)
+  await until(() => host.pluginLog('studio').some((line) => /exited \(code 1\)/.test(line)), 'the crash')
+  await until(async () => {
+    try { await page.call('ping', null); return true } catch { return false }
+  }, 'the restart after its first crash')
+  assert.equal(studio()?.app?.stopped, undefined, 'one crash, restarted')
+})
+
+test("a page's line binds to the plugin its page was served for: one turned off and on since is refused", async (t) => {
+  const { host } = await harness(t)
+  const served = await host.appPage('studio')
+  assert.ok(served.ok)
+  const page = host.connectApp('studio', () => {}, () => {}, served.ticket)
+  assert.deepEqual(await page.call('ping', 1), { from: 'studio', params: 1 })
+  page.close()
+
+  // Served, then turned off and on before its line was made: that line is refused.
+  const before = await host.appPage('studio')
+  assert.ok(before.ok)
+  await host.setEnabled('studio', false)
+  await host.setEnabled('studio', true)
+  assert.throws(() => host.connectApp('studio', () => {}, () => {}, before.ticket), /stopped or changed/)
+  // A ticket names its own plugin and no other.
+  const other = await host.appPage('other')
+  assert.ok(other.ok)
+  assert.throws(() => host.connectApp('studio', () => {}, () => {}, other.ticket), /not opened for this plugin/)
+  assert.throws(() => host.connectApp('studio', () => {}, () => {}, { plugin: 'studio' }), /not opened for this plugin/)
+  // Served now, it binds.
+  const now = await host.appPage('studio')
+  assert.ok(now.ok)
+  const again = host.connectApp('studio', () => {}, () => {}, now.ticket)
+  t.after(() => again.close())
+  assert.deepEqual(await again.call('ping', 2), { from: 'studio', params: 2 })
 })
 
 test("a page's line is for the plugin as it was when the page opened: installed again, turned off or removed, it is closed", async (t) => {

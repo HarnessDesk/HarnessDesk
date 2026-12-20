@@ -1,7 +1,7 @@
 // The Electron side of the app sandbox proof (script/app-sandbox-proof.mjs).
 //
 // A real Chromium, the desk's own app-pages.mjs, and a real plugin host with
-// three installed plugins: two with a screen of their own, one without. The
+// installed plugins: all but one with a screen of their own. The
 // pages try every way out they can, then speak to their plugins; this
 // process reads what they found and what reached the loopback server.
 import assert from 'node:assert/strict'
@@ -11,7 +11,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { app, BrowserWindow, ipcMain, MessageChannelMain, protocol, session } from 'electron'
+import { app, BrowserWindow, ipcMain, MessageChannelMain, protocol, session, utilityProcess } from 'electron'
 
 import { createAppPages } from '../../../electron/app-pages.mjs'
 import { appSchemePrivileges } from '../../../electron/app-sandbox.mjs'
@@ -78,16 +78,28 @@ app.whenReady().then(async () => {
   await install(store, 'plain', { screen: false })
   await install(store, 'loud', { screen: true })
   await install(store, 'chatty', { screen: true })
+  await install(store, 'huge', { screen: true })
   const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 5000, env: { HARNESSDESK_PLUGINS: store } })
   await host.loadInstalledPlugins()
 
   const notes = []
   const pages = createAppPages({
-    session, ipcMain, MessageChannelMain,
+    app, session, ipcMain, MessageChannelMain, utilityProcess,
     kitDirectory: join(electronDir, 'assets', 'app-kit'),
     preload: join(electronDir, 'app-preload.cjs'),
     extensions: () => host,
     logger: console,
+  })
+
+  // What WebRTC may do as each app page's first navigation starts: the walls
+  // are set as its contents are made (this listener runs after the desk's).
+  const firstNavigation = []
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') return
+    const atCreation = contents.getWebRTCIPHandlingPolicy()
+    contents.once('did-start-navigation', (details) => {
+      firstNavigation.push({ url: details?.url ?? contents.getURL(), atCreation, webrtc: contents.getWebRTCIPHandlingPolicy() })
+    })
   })
 
   const window = new BrowserWindow({
@@ -97,6 +109,14 @@ app.whenReady().then(async () => {
   const refused = []
   const guests = new Map()
   const destroyed = []
+  const crashed = []
+  const renderers = new Map()
+  // The desk's window takes a closed page's web view away, as AppPage does;
+  // the chatty page's is left, so it goes by the desk's closing alone.
+  const removeWhenClosed = new Set(['loud', 'huge'])
+  const remove = (guestId) => window.webContents.executeJavaScript(`(() => {
+    for (const view of document.querySelectorAll('webview')) if (view.getWebContentsId() === ${guestId}) view.remove()
+  })()`).catch(() => {})
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
     if (!pages.attach(event, webPreferences, params)) event.preventDefault()
     if (event.defaultPrevented) refused.push(`${params.partition} ${params.src}`)
@@ -108,12 +128,21 @@ app.whenReady().then(async () => {
     if (!embedder.heard) {
       embedder.heard = true
       const send = embedder.send.bind(embedder)
-      embedder.send = (channel, note) => { if (channel === 'harnessdesk:app-page') notes.push(note); return send(channel, note) }
+      embedder.send = (channel, note) => {
+        if (channel === 'harnessdesk:app-page') {
+          notes.push(note)
+          if (note.state === 'closed' && removeWhenClosed.has(note.pluginId)) void remove(note.guestId)
+        }
+        return send(channel, note)
+      }
     }
     const id = guest.id
     guest.once('destroyed', () => destroyed.push(id))
-    guest.once('render-process-gone', () => destroyed.push(id))
-    guest.once('dom-ready', () => guests.set(new URL(guest.getURL()).hostname, guest))
+    guest.once('render-process-gone', () => { destroyed.push(id); crashed.push(id) })
+    guest.once('dom-ready', () => {
+      renderers.set(id, guest.getOSProcessId())
+      guests.set(new URL(guest.getURL()).hostname, guest)
+    })
   })
   await window.loadURL('data:text/html,<!doctype html><body></body>')
   const add = (id, partition, query = '') => window.webContents.executeJavaScript(`(() => {
@@ -135,7 +164,7 @@ app.whenReady().then(async () => {
   // A web view on a session not yet sealed is refused before it exists.
   await add('studio', 'harnessdesk-app-studio')
   await until(() => refused.length === 1, 'the unprepared page to be refused')
-  for (const id of ['studio', 'other', 'plain', 'loud', 'chatty']) assert.equal(await pages.prepare(id), true, `${id}'s session is sealed`)
+  for (const id of ['studio', 'other', 'plain', 'loud', 'chatty', 'huge']) assert.equal(await pages.prepare(id), true, `${id}'s session is sealed`)
   // The other page connects first, so it is listening when studio's plugin posts.
   await add('other', 'harnessdesk-app-other')
   const otherFirst = await done('other')
@@ -165,7 +194,36 @@ app.whenReady().then(async () => {
   // Studio's page, and its plugin, are untouched by it.
   const studioAfter = await guests.get('studio').executeJavaScript('window.HarnessDesk.connect().then(app => app.call("ping", { from: "after" }))')
 
-  const facts = { studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits, connections, datagrams, guests: [...guests.keys()].sort(), loud, chatty, studioAfter }
+  // Another page of the plugin whose pages are closed next: it goes on.
+  await add('huge', 'harnessdesk-app-huge')
+  await done('huge')
+  const sibling = guests.get('huge')
+
+  // What one very large message costs the desk's main process: the longest
+  // its event loop stalled while a page sent it, and its gate read it.
+  const stalls = []
+  for (const spec of ['mb=256', 'kind=objects&mb=4']) {
+    let worst = 0
+    let last = performance.now()
+    const tick = setInterval(() => { const at = performance.now(); worst = Math.max(worst, at - last - 5); last = at }, 5)
+    const before = notes.length
+    await add('huge', 'harnessdesk-app-huge', `&noisy=huge&${spec}`)
+    const closed = await until(() => notes.slice(before).find(note => note.pluginId === 'huge' && note.state === 'closed'), `the ${spec} page's closing`, 60_000)
+    await until(() => destroyed.includes(closed.guestId), `the ${spec} page to go`)
+    await new Promise(resolve => setTimeout(resolve, 500))
+    clearInterval(tick)
+    stalls.push({ spec, cause: closed.cause, worstMs: Math.round(worst), guestId: closed.guestId })
+  }
+  const siblingAfter = {
+    standing: !sibling.isDestroyed() && !crashed.includes(sibling.id),
+    sharedRenderer: stalls.some(stall => renderers.get(stall.guestId) === renderers.get(sibling.id)),
+    answer: await sibling.executeJavaScript('window.HarnessDesk.connect().then(app => app.call("ping", { from: "sibling" }))'),
+  }
+
+  const facts = {
+    studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits, connections, datagrams, guests: [...guests.keys()].sort(), loud, chatty, studioAfter,
+    stalls, firstNavigation, crashed, siblingAfter,
+  }
   process.stdout.write(`HD_APP_PROOF ${JSON.stringify(facts)}\n`)
   window.destroy()
   await host.dispose()

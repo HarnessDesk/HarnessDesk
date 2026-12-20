@@ -161,7 +161,7 @@ describe('the app page', () => {
     expect(text()).not.toContain('page was closed')
     act(() => pageEvents?.({ pluginId: 'video-studio', guestId: 41, state: 'closed', cause: 'flood' }))
     expect(text()).toContain("Video Studio's page was closed")
-    expect(text()).toContain('more messages in a second than a page may')
+    expect(text()).toContain('more messages, or more text, in a second than a page may')
     expect(guest()?.getAttribute('data-under')).toBe('cover')
     await act(async () => button('Reload')!.click())
     expect(text()).not.toContain('page was closed')

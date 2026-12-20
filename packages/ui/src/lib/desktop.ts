@@ -78,7 +78,7 @@ export interface AppPageEvent {
   readonly pluginId: string
   readonly state: 'ready' | 'page-gone' | 'closed'
   readonly guestId?: number
-  readonly cause?: 'not-text' | 'too-large' | 'flood' | 'stale'
+  readonly cause?: 'not-text' | 'too-large' | 'flood' | 'stale' | 'lost'
 }
 
 export interface DesktopBridge {
