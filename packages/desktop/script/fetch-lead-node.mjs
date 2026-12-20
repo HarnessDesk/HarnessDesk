@@ -8,10 +8,11 @@
  * and fails the build on any mismatch. Only the `node` binary and its LICENSE
  * are kept, under `.lead-node/<folder>/` (`leadNodeLayout`), which
  * `build.mac.extraResources` copies to `Contents/Resources/lead-node` (signed
- * with the app through `build.mac.binaries`) and `build.win.extraResources` to
- * `resources\lead-node`.
+ * with the app through `build.mac.binaries`), `build.win.extraResources` to
+ * `resources\lead-node` and `build.linux.extraResources` to
+ * `resources/lead-node`.
  *
- *   node script/fetch-lead-node.mjs arm64|x64 [darwin|win32]
+ *   node script/fetch-lead-node.mjs arm64|x64 [darwin|win32|linux]
  */
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -27,13 +28,13 @@ export const LEAD_NODE_DIR = fileURLToPath(new URL('../.lead-node/', import.meta
 /** electron-builder's `Arch` enum, for the two architectures the app ships. */
 const ARCH = { 1: 'x64', 3: 'arm64' }
 /** The platforms the app bundles a Node for, as electron-builder names them. */
-const PLATFORMS = new Set(['darwin', 'win32'])
+const PLATFORMS = new Set(['darwin', 'win32', 'linux'])
 
 /** The nodejs.org archive for one platform; macOS unless told otherwise. */
 export const leadNodeUrl = (version, arch, platform = 'darwin') =>
   platform === 'win32'
     ? `https://nodejs.org/dist/v${version}/node-v${version}-win-${arch}.zip`
-    : `https://nodejs.org/dist/v${version}/node-v${version}-darwin-${arch}.tar.gz`
+    : `https://nodejs.org/dist/v${version}/node-v${version}-${platform === 'linux' ? 'linux' : 'darwin'}-${arch}.tar.gz`
 
 /**
  * The named files of a zip archive, as `name → bytes`. The Windows build of
@@ -121,7 +122,7 @@ export const fetchLeadNode = async ({ platform = 'darwin', arch, into = LEAD_NOD
 /** electron-builder hook (`build.beforePack`). */
 export const beforePack = async (context) => {
   const platform = context.electronPlatformName
-  if (!PLATFORMS.has(platform)) throw new Error(`fetch-lead-node: the app bundles Node for macOS and Windows only, not ${platform}`)
+  if (!PLATFORMS.has(platform)) throw new Error(`fetch-lead-node: the app bundles Node for macOS, Windows and Linux only, not ${platform}`)
   const arch = ARCH[context.arch]
   if (!arch || !leadNodeLayout(platform, arch)) throw new Error(`fetch-lead-node: no pinned Node for ${platform} and electron-builder arch ${context.arch}`)
   await fetchLeadNode({ platform, arch })
@@ -130,7 +131,7 @@ export const beforePack = async (context) => {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [arch, platform = 'darwin'] = process.argv.slice(2)
   if (!['arm64', 'x64'].includes(arch) || !PLATFORMS.has(platform)) {
-    console.error('usage: node script/fetch-lead-node.mjs arm64|x64 [darwin|win32]')
+    console.error('usage: node script/fetch-lead-node.mjs arm64|x64 [darwin|win32|linux]')
     process.exit(2)
   }
   await fetchLeadNode({ platform, arch })

@@ -1149,7 +1149,8 @@ version for the host's lifetime.
 
 The desktop offers two candidates, in order (`packages/desktop/electron/lead-runtime.mjs`):
 its own Electron runtime, run as Node, and a Node 26 LTS shipped in
-`Contents/Resources/lead-node` (on Windows `resources\lead-node\node.exe`) for
+`Contents/Resources/lead-node` (on Windows `resources\lead-node\node.exe`, on
+Linux `resources/lead-node/bin/node`) for
 this child alone. The bundled binary is downloaded at pack time from nodejs.org,
 checked against a pinned SHA-256 per platform and architecture, and signed with
 the app where the app is signed. The child's read grants cover only its named dependency

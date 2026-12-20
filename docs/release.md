@@ -505,7 +505,7 @@ feed.
 `.github/workflows/windows.yml` builds it on `windows-latest` when the shell,
 the host or another package the desk runs on its way to a window changes, and
 on demand, then runs
-`packages/desktop/script/smoke-windows.mjs` against the packed app: the desk
+`packages/desktop/script/smoke-windows-linux.mjs` against the packed app: the desk
 starts, a project opens, a conversation on a scripted agent answers and shows
 in the transcript, a setting changes, Settings › Mobile pairs a simulated
 phone over the network address, and the macOS-only features say they are off.
@@ -544,4 +544,53 @@ does not run from `PATH`, so it does not apply there. Notarization is macOS's.
 certificate (or a cloud signing service) wired into electron-builder's `win`
 signing options, a release step that builds on Windows and publishes the
 installer with its `latest.yml` and blockmap, and then `win32` added to
+`FEED_PLATFORMS` so the updater offers it.
+
+## Linux build (unsigned)
+
+The Linux app is an unsigned `.deb` for x64, `HarnessDesk-<version>-amd64.deb`.
+It installs to `/opt/HarnessDesk`, puts `harnessdesk` on the `PATH`, adds a
+desktop entry that opens `harnessdesk://` links, and on Ubuntu 24.04 and later
+installs the AppArmor profile Electron's sandbox needs there. Like the Windows
+build, it is not part of a release, and the updater stays off on Linux
+(`FEED_PLATFORMS`) until a release carries a Linux feed.
+
+`.github/workflows/linux.yml` builds it on `ubuntu-24.04` on the same changes
+as the Windows workflow, and on demand. It installs the package and runs
+`packages/desktop/script/smoke-windows-linux.mjs` against
+`/opt/HarnessDesk/harnessdesk` under `xvfb-run`, with the same nine checks as
+on Windows. It smokes the installed app, not `release/linux-unpacked`, because
+Ubuntu 24.04 restricts unprivileged user namespaces: without the profile the
+package installs, Electron's sandbox stops the app before its first window.
+The run's `harnessdesk-linux-x64` artifact holds the package and the smoke
+record.
+
+Build it on Linux, for the same reason as on Windows: pnpm installs only the
+host platform's agent SDK binary. `pnpm --filter @harnessdesk/desktop run
+dist:linux` makes the package; `pack:linux` makes only the
+`release/linux-unpacked` folder.
+
+`beforePack` fetches the pinned Node `linux-x64` archive, checks its SHA-256
+against `LEAD_NODE.sha256.linux.x64`, and keeps `bin/node` and `LICENSE` in
+`.lead-node/linux-x64`, packed as `resources/lead-node/bin/node`. The macOS
+helpers are not built or packed.
+
+**The keyring.** The desk encrypts what it stores with Electron's
+`safeStorage`, which on Linux needs an unlocked Secret Service keyring (GNOME
+Keyring or KWallet), chosen from the desktop the app starts in. A normal
+desktop sign-in unlocks it. Without one, agent credentials are kept with file
+permissions only (the host reports which), and signing in to a HarnessDesk account
+is refused. A remote desktop session usually has no unlocked keyring until
+`pam_gnome_keyring` is in its PAM stack. The smoke passes
+`--password-store=basic` so that it never waits on one.
+
+**Off on Linux, and why.** Computer use, the phone's view of this computer's
+apps and the iOS simulator need macOS helpers, and the host reports them
+unavailable with the reason. The menu bar item is a macOS convention, so
+closing the last window quits, as on Windows. The command-line launcher, the
+desk's tool gateway and git steering all work, because they rely only on POSIX
+file ownership and shell scripts.
+
+**A Linux release would still need** a release step that builds on Linux and
+publishes the package with its `latest-linux.yml`, then `linux` added to
 `FEED_PLATFORMS` so the updater offers it.
