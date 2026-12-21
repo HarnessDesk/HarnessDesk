@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { CLI_ONLY_METHODS, CLIENT_METHODS, LEAD_TOOLS } from '@harnessdesk/protocol'
+import { CLI_ONLY_METHODS, CLIENT_METHODS, LEAD_OWN_CALLS, LEAD_TOOLS } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { previewStore } from './harness'
 import { LeadSettingsSection } from '../components/LeadSettings'
@@ -74,8 +74,10 @@ it('offers only methods the Lead can use when adding a permission rule', async (
     const options = [...select.options].map(option => option.value)
     expect(options).toContain('flow/start-goal')
     expect(options.filter(method => method === 'plugin/api' || method === 'plugin/describe')).toEqual([])
-    const toolMethods = new Set(Object.values(LEAD_TOOLS).map(tool => tool.method))
-    expect(options.sort()).toEqual([...toolMethods].sort())
+    // The Lead's startup subscription is no tool, but a rule for it still decides whether the Lead can watch the desk.
+    expect(options).toContain('client/subscribe')
+    const ruleMethods = new Set([...Object.values(LEAD_TOOLS).map(tool => tool.method), ...Object.values(LEAD_OWN_CALLS)])
+    expect(options.sort()).toEqual([...ruleMethods].sort())
   } finally { act(() => root.unmount()); box.remove() }
 })
 

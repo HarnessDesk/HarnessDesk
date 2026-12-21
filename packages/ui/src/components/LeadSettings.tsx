@@ -2,7 +2,7 @@ import { FeatureSettings } from './FeatureSettings'
 import { useSnapshot } from '../state/context'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { focusWhenDrawn } from '../lib/focus-when-drawn'
-import { LEAD_LIMITS, LEAD_TOOLS, leadNoSpendLimit, type ClientMethodName, type LeadWindowProjection, type LeadPermissionPolicy, type LeadSettingsProjection, type LeadSettingsUpdate, type LeadCard } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, LEAD_RULE_METHODS, LEAD_TOOLS, leadNoSpendLimit, type ClientMethodName, type LeadWindowProjection, type LeadPermissionPolicy, type LeadSettingsProjection, type LeadSettingsUpdate, type LeadCard } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, Input, NativeSelect, Row, Rows, Section, LeadNameChoice, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
@@ -22,7 +22,7 @@ import { PluginStepSettings } from './PluginStepSettings'
 
 const modes = { plan: 0, default: 1, manage: 2 }
 const effects = { deny: 0, ask: 1, allow: 2 }
-const ruleMethods = new Set<ClientMethodName>(Object.values(LEAD_TOOLS).map(tool => tool.method))
+const ruleMethods = new Set<ClientMethodName>(LEAD_RULE_METHODS)
 const ruleMethodOptions = [...ruleMethods].map(method => <option key={method} value={method} title={method}>{PERMISSION_LABELS[method] ?? method}</option>)
 export const leadPolicyWidens = (previous: LeadPermissionPolicy, next: LeadPermissionPolicy) => modes[next.mode] > modes[previous.mode] ||
   previous.rules.some(old => !next.rules.some(rule => rule.id === old.id) && old.effect !== 'allow') || next.rules.some(rule => {

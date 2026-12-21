@@ -52,3 +52,10 @@ export const LEAD_TOOLS = {
     plugin: { type: 'string', maxLength: 63 }, action: { type: 'string', maxLength: 64 }, mode: { type: 'string', enum: ['off', 'observe', 'ask', 'act'] } },
     ['project', 'plugin', 'action', 'mode']) },
 } as const satisfies Record<string, { method: ClientMethodName; input_schema: unknown }>
+
+/** Desk methods the Lead calls on its own, outside a tool: the desk activity it watches from the start. */
+export const LEAD_OWN_CALLS = { subscribe: 'client/subscribe' } as const satisfies Record<string, ClientMethodName>
+
+/** Every method a Lead permission rule can match: its tools' and its own calls. Settings › Lead offers exactly these. */
+export const LEAD_RULE_METHODS: readonly ClientMethodName[] = [...new Set<ClientMethodName>([
+  ...Object.values(LEAD_TOOLS).map(tool => tool.method), ...Object.values(LEAD_OWN_CALLS)])]

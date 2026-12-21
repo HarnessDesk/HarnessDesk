@@ -1,7 +1,7 @@
 import { leadCompletionSeen, leadWorkerCompletions } from './worker-completions.js'
 import { leadClockLine } from './clock.js'
 import { LEAD_REVIEWED_RESULT } from './recipes/reviewed-result.js'
-import { isWaitingOnYou, type LeadStage } from '@harnessdesk/protocol'
+import { LEAD_OWN_CALLS, isWaitingOnYou, type LeadStage } from '@harnessdesk/protocol'
 import type { LeadChildFailureStage, LeadJournalPort } from './child-ipc.js'
 import { leadProactiveReport, type LeadWakeRecord, clientTierFor, parseLeadAcceptanceContract, type LeadAcceptanceContract, type LeadAction, type LeadProject, type LeadThreadState, type LeadAssertionResult, type LeadBudgetState } from '@harnessdesk/protocol'
 import type { ClientEvent, ClientSnapshot } from '@harnessdesk/client'
@@ -901,7 +901,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     pump = observe().catch(() => {})
     try {
       await journal.recoverUnsettledRequests()
-      const subscribed = await tools.execute({ method: 'client/subscribe', params: { topics: LEAD_TOPICS, scope: { project: project.path } } })
+      const subscribed = await tools.execute({ method: LEAD_OWN_CALLS.subscribe, params: { topics: LEAD_TOPICS, scope: { project: project.path } } })
       if (subscribed.outcome !== 'succeeded') throw new Error('lead-subscription-refused')
       await refresh()
     } catch (failure) { noteFailure('subscribe', failure); synchronized = false; await waitForUser('lead-subscription-failed') }
