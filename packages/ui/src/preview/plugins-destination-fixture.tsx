@@ -1,4 +1,4 @@
-import { contributionId, GLOBAL_SCOPE, type CapabilityContribution, type PluginInstance } from '@harnessdesk/protocol'
+import { contributionId, GLOBAL_SCOPE, type CapabilityContribution, type PluginInstance, type ProjectPlugins } from '@harnessdesk/protocol'
 import { frameDestinationStore } from './frame-destination-store'
 import { previewStore } from './harness'
 import { framePageIds, framePageRoute } from './frame-page-route'
@@ -45,12 +45,29 @@ const configured = { ...first, identity: { ...first.identity, id: 'browser', nam
 const failed = { ...first, instanceId: 'fixture-failed' as typeof first.instanceId,
   identity: { ...first.identity, id: 'fixture-failed', name: 'Unavailable helper', source: { kind: 'local' as const, path: '/work/plugins/sample' } },
   state: { type: 'failed' as const, message: 'Synthetic manifest could not be loaded.' } }
+// This project: a .harnessdesk/plugins.json naming one plugin in each state the section draws.
+const projectFrame = query.get('frame-project-plugins') === '1'
+const releaseNotes = { ...failed, instanceId: 'release-notes' as typeof first.instanceId, state: { type: 'active' as const },
+  identity: { ...failed.identity, id: 'release-notes', name: 'Release notes', version: '2.4.0', source: { kind: 'local' as const, path: '/work/acme-app/tools/release-notes' } } }
+const projectPlugins: ProjectPlugins | null = projectFrame ? {
+  root: snapshot.workspace?.path ?? '/work/acme-app',
+  exists: true,
+  plugins: [
+    { id: 'browser', state: 'builtin' },
+    { id: 'store-listing', version: '^2.0.0', from: '@acme/store-listing', state: 'missing', reason: 'it is not installed', install: '@acme/store-listing' },
+    { id: 'fixture-failed', version: '^1.0.0', state: 'refused', reason: 'it is installed, but does not load: Synthetic manifest could not be loaded' },
+    { id: 'release-notes', version: '^3.1.0', from: './tools/release-notes', state: 'outOfRange', reason: '2.4.0 is installed; this project accepts ^3.1.0', installedVersion: '2.4.0', install: '/work/acme-app/tools/release-notes' },
+    { id: 'plugin-1', version: '^1.0.0', digest: `sha256:${'4f'.repeat(32)}`, state: 'ready', installedVersion: '1.0.0' },
+    { id: 'plugin-2', state: 'refused', reason: 'settings.track must be one of "beta", "stable"', installedVersion: '1.0.0' },
+  ],
+} : null
 // Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source.
 const source = query.get('frame-proposed-api') === 'source'
 let proposedSaved = false
 Object.assign(snapshot, {
-  plugins: [configured, ...snapshot.plugins.slice(1), failed], contributions: configured.contributions,
+  plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(projectFrame ? [releaseNotes] : [])], contributions: configured.contributions,
   proposedApi: { packaged: !source, saved: false, allowed: source },
+  projectPlugins,
 })
 const store = frameDestinationStore(fixture)
 const request = store.transport.request.bind(store.transport)
@@ -59,7 +76,11 @@ store.transport.request = (async (method, params) => {
     if (query.get('frame-plugin-pending') === '1') return new Promise(() => {})
     return snapshot.contributions.filter(contribution => contribution.kind === (params as { kind: string }).kind)
   }
-  if (method === 'plugin/inspect') return { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
+  if (method === 'plugin/inspect') return (params as { project?: boolean }).project
+    ? { id: 'release-notes', name: 'Release notes', version: '2.4.0', permissions: ['Read workspace files'], alreadyInstalled: true, manifestDigest: '0'.repeat(64),
+        refused: 'This package is release-notes 2.4.0, and this project accepts ^3.1.0. Nothing was installed.' }
+    : { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
+  if (method === 'plugin/project/read' || method === 'plugin/project/pin') return projectPlugins
   if (method === 'plugin/list') return snapshot.plugins
   if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/setEnabled' || method === 'plugin/uninstall') return undefined
   if (method === 'plugin/proposedApi/read' || method === 'plugin/proposedApi/set') {

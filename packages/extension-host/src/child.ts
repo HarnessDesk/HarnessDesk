@@ -25,6 +25,7 @@ import {
   setForgeEngine,
   setCapabilityBroker,
   setConsentEngine,
+  setProjectConfigEngine,
   withUpstreamConsent,
   capabilityWorkMs,
   runBrowserInvocation,
@@ -418,6 +419,18 @@ setConsentEngine({
   use: (token, spend) => {
     const lease = capabilityLease.getStore()
     return askHost('consent/use', { ...(lease === undefined ? {} : { lease }), token, ...spend })
+  },
+})
+
+/**
+ * `ctx.config` for the plugin in this process. The parent knows which copy
+ * is installed and which project the call runs in, so it reads the project's
+ * file and answers; this process is told only the settings.
+ */
+setProjectConfigEngine({
+  get: () => {
+    const lease = capabilityLease.getStore()
+    return askHost('config/get', lease === undefined ? {} : { lease })
   },
 })
 

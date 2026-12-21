@@ -28,11 +28,13 @@ import { posix, win32 } from 'node:path'
  * only be exercised on Windows is a Windows rule nothing checks. Callers pass
  * nothing and get this machine's.
  *
- * It lives in three packages, byte for byte: `packages/server/src/installs/`,
- * `packages/adapter-acp/src/` and `packages/codex/src/`, each `which.ts`,
- * because none of them may import another, and `packages/codex` imports no
- * other package at all. A test in `packages/server` holds the three equal,
- * so a change is made in one and copied (#129).
+ * It lives in four packages, byte for byte: `packages/server/src/installs/`,
+ * `packages/adapter-acp/src/`, `packages/codex/src/` and
+ * `packages/cordis-host/src/` (which looks up the programs a plugin's
+ * manifest says it needs), each `which.ts`, because none of them may import
+ * another, and `packages/codex` imports no other package at all. A test in
+ * `packages/server` holds the four equal, so a change is made in one and
+ * copied (#129).
  */
 export interface WhichOptions {
   readonly env?: NodeJS.ProcessEnv

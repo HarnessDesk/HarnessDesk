@@ -96,6 +96,7 @@ export const SECTIONS: readonly Section[] = [
       { id: 'plugins-detail', title: 'A plugin', query: 'frame-wall=plugins&frame-plugin-page=detail' },
       { id: 'plugins-failed', title: 'A plugin that failed', query: 'frame-wall=plugins&frame-plugin-page=failed' },
       { id: 'plugins-from-source', title: 'Plugins, run from source', query: 'frame-wall=plugins&frame-plugin-page=installed&frame-proposed-api=source' },
+      { id: 'plugins-project', title: 'Plugins this project names', query: 'frame-wall=plugins&frame-plugin-page=installed&frame-project-plugins=1' },
     ],
   },
   {

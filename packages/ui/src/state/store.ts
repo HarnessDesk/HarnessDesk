@@ -12764,6 +12764,27 @@ export class AppStore {
     } catch {
       // An older host has no such switch; the row stays away.
     }
+    await this.loadProjectPlugins()
+  }
+
+  /** The open project's plugins, as the host stands them against what is installed. */
+  async loadProjectPlugins(): Promise<void> {
+    try {
+      this.#patch({ projectPlugins: await this.transport.request('plugin/project/read', {}) ?? null })
+    } catch {
+      // An older host reads no project file; the section stays away.
+      this.#patch({ projectPlugins: null })
+    }
+  }
+
+  /** Writes an installed plugin's version range, build and source into the open project's file. */
+  async pinPluginToProject(pluginId: string): Promise<void> {
+    try {
+      this.#patch({ projectPlugins: await this.transport.request('plugin/project/pin', { pluginId }) })
+      this.resultNotice('info', 'Pinned in .harnessdesk/plugins.json.')
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
   }
 
   /** Allow proposed APIs: the host starts or stops the plugins that name them before it answers. */

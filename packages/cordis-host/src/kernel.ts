@@ -23,6 +23,7 @@ import {
   type PluginInstance,
   type PluginInstanceId,
   type PluginPermissions,
+  type PluginRequirements,
   type PluginSource,
   type PluginState,
   type ScopeQuery,
@@ -65,6 +66,9 @@ import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
 import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
+// Defines the `config` proposal, so every process that runs a plugin offers it.
+import './config.js'
+import { requirementsRefusal } from './requirements.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
@@ -130,6 +134,8 @@ export interface PluginManifest {
   readonly actions?: readonly PluginActionDeclaration[]
   /** Proposed APIs the plugin uses, by name; see `proposals.ts`. */
   readonly proposedApi?: readonly string[]
+  /** What it needs of the computer: checked at install and at every start (`requirements.ts`). */
+  readonly requires?: PluginRequirements
 }
 
 /** A plugin's own screen: paths inside its folder, checked by `parseManifest`. */
@@ -424,8 +430,14 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   async #start(entry: Loaded): Promise<void> {
     // A plugin that names proposed APIs this host may not run is refused
-    // before anything of it runs, and listed as failed with the reason.
-    entry.refused = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin)
+    // before anything of it runs, and listed as failed with the reason. So is
+    // a built-in that needs a program or a system this computer does not
+    // have; an installed plugin's needs are checked by the host before its
+    // process is started, where the host's own PATH is the one looked at.
+    const manifest = entry.definition.manifest
+    const builtin = !manifest.source || manifest.source.kind === 'builtin'
+    entry.refused = (builtin ? requirementsRefusal(manifest.name, manifest.requires) : null) ??
+      this.#proposalRefusal(manifest, entry.definition.plugin)
     if (entry.refused) {
       this.#logger.warn?.('plugin not started', { plugin: entry.identity.id, error: entry.refused })
       return
@@ -555,6 +567,7 @@ export class ExtensionKernel implements CapabilityRegistry {
         onDispose: (dispose) => { disposers.push(dispose) },
         runtime: this.#runtime,
         registered,
+        ...(entry.configSchema ? { configSchema: entry.configSchema } : {}),
       })
     }
     return granted
@@ -913,6 +926,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    requires?: PluginRequirements
   }> {
     const pkg = await inspect(specifier)
     const manifest = pkg.manifest
@@ -925,6 +939,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       permissions: describePermissions(mergePermissions(manifest.permissions)),
       alreadyInstalled: this.#plugins.has(manifest.id),
       manifestDigest: pkg.manifestDigest,
+      ...(manifest.requires ? { requires: manifest.requires } : {}),
     }
   }
 

@@ -34,6 +34,11 @@ import { AlertIcon, FolderIcon } from './Icons'
  * the second: the new manifest is what the person agrees to, and the install
  * carries back the digest of the one shown, so a manifest that changes after
  * it was read is refused rather than accepted unseen.
+ *
+ * Installing what a project names is the same two steps again, started from
+ * the project's row: the host holds the package to the version range and the
+ * build the project's `.harnessdesk/plugins.json` names, and to what this
+ * computer has, and says why before Install can be pressed.
  */
 
 interface Inspected {
@@ -44,12 +49,16 @@ interface Inspected {
   readonly permissions: readonly string[]
   readonly alreadyInstalled: boolean
   readonly manifestDigest: string
+  /** Why the host will not install it: a program this computer lacks, or a version the project does not accept. */
+  readonly refused?: string
 }
 
-export const InstallPlugin = ({ onClose, source }: {
+export const InstallPlugin = ({ onClose, source, project = false }: {
   onClose: () => void
-  /** An installed plugin's source folder: reads it at once, to update from it. */
+  /** An installed plugin's source folder, or where a project says to install from: reads it at once. */
   source?: string
+  /** Started from the open project's row: held to the range and build that project names. */
+  project?: boolean
 }) => {
   const store = useStore()
   const plugins = useSnapshot().plugins
@@ -64,14 +73,14 @@ export const InstallPlugin = ({ onClose, source }: {
     setBusy(true)
     setError(null)
     try {
-      setInspected(await store.transport.request('plugin/inspect', { specifier: value }))
+      setInspected(await store.transport.request('plugin/inspect', { specifier: value, ...(project ? { project } : {}) }))
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
       setInspected(null)
     } finally {
       setBusy(false)
     }
-  }, [specifier, store])
+  }, [project, specifier, store])
 
   const started = useRef(false)
   useEffect(() => {
@@ -88,27 +97,29 @@ export const InstallPlugin = ({ onClose, source }: {
       await store.transport.request('plugin/install', {
         specifier: specifier.trim(),
         manifestDigest: inspected.manifestDigest,
+        ...(project ? { project } : {}),
       })
       await store.loadPlugins()
-      store.notice('info', source ? `${inspected.name} updated from ${source}.` : `${inspected.name} installed.`)
+      store.notice('info', project ? `${inspected.name} installed for this project.`
+        : source ? `${inspected.name} updated from ${source}.` : `${inspected.name} installed.`)
       onClose()
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
     } finally {
       setBusy(false)
     }
-  }, [inspected, onClose, source, specifier, store])
+  }, [inspected, onClose, project, source, specifier, store])
 
   return (
     <Dialog
-      title={source ? 'Update from source' : 'Install a plugin'}
+      title={project ? 'Install for this project' : source ? 'Update from source' : 'Install a plugin'}
       description={inspected ? undefined : 'Enter a plugin folder or package to review it before installing.'}
       size="md"
       onClose={onClose}
       footer={
         inspected ? (
           <>
-            <Button variant="default" disabled={busy} onClick={() => void confirm()}>
+            <Button variant="default" disabled={busy || inspected.refused !== undefined} onClick={() => void confirm()}>
               {busy ? 'Installing…' : 'Install and enable'}
             </Button>
             <Button variant="secondary"
@@ -174,6 +185,8 @@ export const InstallPlugin = ({ onClose, source }: {
               A plugin with this id is already installed and will be replaced.
             </Note>
           )}
+
+          {inspected.refused && <ActionError>{inspected.refused}</ActionError>}
         </>
       )}
 

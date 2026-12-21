@@ -3,6 +3,7 @@ import type { ComputerState, ComputerSettings, ComputerPermission } from './comp
 import type { IosFrame, SimulatorState } from './ios.js'
 import type { DeskFeatureState } from './features.js'
 import type { ArtifactFacts, PluginJob, PluginJobStatus } from './plugin-jobs.js'
+import type { ProjectPlugins } from './project-plugins.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
@@ -3512,9 +3513,13 @@ export interface HostMethods {
     params: { readonly pluginId: string; readonly config: Readonly<Record<string, unknown>> }
     result: null
   }
-  /** Reads a plugin's manifest without installing or importing anything. */
+  /**
+   * Reads a plugin's manifest without installing or importing anything.
+   * `project`: the Install was started from a row of the open project's
+   * plugins, and the package is held to what that project names.
+   */
   'plugin/inspect': {
-    params: { readonly specifier: string }
+    params: { readonly specifier: string; readonly project?: boolean }
     result: {
       readonly id: string
       readonly name: string
@@ -3526,6 +3531,12 @@ export interface HostMethods {
       readonly alreadyInstalled: boolean
       /** The sha256 of the manifest shown; the install that follows passes it back. */
       readonly manifestDigest: string
+      /**
+       * Why it will not be installed, in a sentence: a program or a system
+       * this computer lacks, or — with `project` — a version or a build the
+       * project does not accept. The install is refused with the same words.
+       */
+      readonly refused?: string
     }
   }
   /**
@@ -3534,9 +3545,21 @@ export interface HostMethods {
    * the person agreed to is what is installed.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly project?: boolean }
     result: { readonly pluginId: string }
   }
+  /**
+   * The open project's `.harnessdesk/plugins.json`: each plugin it names, as
+   * it stands on this desk, with the reason when it is not ready. Null with
+   * no project open.
+   */
+  'plugin/project/read': { params: Record<string, never>; result: ProjectPlugins | null }
+  /**
+   * Pins an installed plugin in the open project's file: its version range,
+   * manifest digest and source, the entry's settings kept. Answers the
+   * project as it then stands.
+   */
+  'plugin/project/pin': { params: { readonly pluginId: string }; result: ProjectPlugins }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
   'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }

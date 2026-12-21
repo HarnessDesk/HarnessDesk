@@ -2372,6 +2372,16 @@ proposed APIs**. A released build offers it off, with the sentence that such
 APIs can change or be removed in any update; a plugin that names one is listed
 as failed until it is on. A build run from source shows it on and disabled,
 saying so. The section is hidden while the list is filtered.
+When the open project has a `.harnessdesk/plugins.json`, the list starts with
+a **This project** section: one row per plugin the file names, with a chip for
+how it stands on this desk (none when it is ready, which shows the installed
+version; **Built in**, **Not installed**, **Other version**, **Other build** or
+**Refused**) and the reason as the row's second line when the chip cannot say
+it. A row the project says where to get carries **Install**, which opens the
+usual install dialog titled **Install for this project**; a package outside
+the project's range or pinned build is refused there, with the reason, and
+Install stays off. A file that does not read is one row that says what is
+wrong with it. An installed plugin's More menu offers **Pin to this project**.
 
 Model efforts are words beside the description, and endpoint, key and preset
 removals live in their row’s actions menu. Keyboard shortcuts show one keycap

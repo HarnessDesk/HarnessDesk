@@ -770,6 +770,11 @@ manifest: {
 Objects of strings, numbers, booleans, enums, and string arrays are supported. A
 plugin needing more should ship its own panel through `ctx.ui`.
 
+Those settings belong to this computer. Settings a project carries for everyone
+who works on it go in the project's `.harnessdesk/plugins.json`, checked
+against the same `configSchema`, and reach the plugin through `ctx.config`
+([project settings and pins](#project-settings-and-pins)).
+
 ### Panels: data in, never code
 
 `ctx.ui` contributes interface, and what travels is **data**, not components.
@@ -1546,10 +1551,12 @@ service is served from the host for an installed plugin's process checks
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
 
-This version offers four: `app`, the plugin's side of its own screen
+This version offers five: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)), `jobs` and `artifacts`
-([jobs and artifacts](#jobs-and-artifacts)), and `consent`, its say before
-a step ([steps that wait for a person](#steps-that-wait-for-a-person)).
+([jobs and artifacts](#jobs-and-artifacts)), `consent`, its say before
+a step ([steps that wait for a person](#steps-that-wait-for-a-person)), and
+`config`, its settings for the project a call runs in
+([project settings and pins](#project-settings-and-pins)).
 
 ### Installation and development
 
@@ -1587,6 +1594,144 @@ on this kernel without reimplementing DSH. DSH plugins run where they were
 written to run, in a DSH profile, and HarnessDesk surfaces them the way it
 surfaces Codex's. See
 [the DSH decision](decisions.md#deepseek-harness-joins-over-acp-and-its-plugins-stay-in-its-own-profile).
+
+### Project settings and pins
+
+A project says which plugins it works with, and how each is set up for it, in
+`.harnessdesk/plugins.json` at the top of its checkout, committed with its
+code. Another computer that opens the project sees the same list, installs the
+same builds and gives them the same settings:
+
+```json
+{
+  "plugins": {
+    "release": {
+      "version": "^1.4.0",
+      "from": "@acme/harnessdesk-release",
+      "digest": "sha256:9f2c…",
+      "settings": { "scheme": "App", "track": "beta" }
+    },
+    "notes": { "version": "^2.0.0", "from": "./tools/notes" }
+  }
+}
+```
+
+Each entry is keyed by plugin id, and every field is optional:
+
+- `version` is a range the installed copy must be in: `^1.4.0`, `~1.4`,
+  `>=1.2 <2`, `1.x`, `*`, or several joined with `||`, as npm writes them.
+  Hyphen ranges are not accepted. A prerelease is in a range only when the
+  range names a prerelease of the same version, as in npm.
+- `from` says where **Install** gets it: an npm package name, or a folder
+  inside the project written from the project (`./tools/notes`). An absolute
+  path, a URL and a folder above the project are refused, so the file means
+  the same on every computer and points nowhere else.
+- `digest` pins one build: the `sha256:` of the manifest the install dialog
+  showed, which is what the person agreed to.
+- `settings` are the plugin's settings for this project, checked against its
+  manifest's `configSchema`, with the schema's defaults filled in.
+
+**Pin to this project**, in an installed plugin's More menu, writes the
+installed copy's version as a caret range, its digest and where it came from,
+and keeps the settings already there.
+
+Customize › Plugins lists what the open project names under **This project**,
+each as it stands on this desk: ready, built in, not installed, another
+version, another build, or refused, with the reason. A row whose `from` the
+desk can use offers **Install**, which opens the same consent dialog as any
+install. That install is held to the project: a package with another id, a
+version outside the range or a build other than the pinned one is refused
+with the reason before anything is copied. Nothing a project names is
+installed without that dialog.
+
+The file is held against the installed copy at every tool call. A call in a
+project that refuses the plugin (out of range, not the pinned build, or with
+settings its schema refuses) is answered with the reason, such as
+"Refused in this project (release): 1.2.0 is installed; this project accepts
+^1.4.0. See .harnessdesk/plugins.json." The plugin keeps running for other
+projects. Only its tools are held: its hooks, context and commands run as
+before, because a hook may be a guardrail, and refusing it would weaken what
+it guards. A built-in is part of HarnessDesk, so its entry takes only
+`settings`, and a project never refuses it. A file that does not read (not
+JSON, an unknown field, a link out of the project, larger than 256 KiB)
+refuses nothing and gives no plugin its settings: Customize says what is
+wrong with it, and `ctx.config` refuses with the same words.
+
+#### `ctx.config`
+
+A plugin that names `config` in its manifest's `proposedApi` reads its settings
+for the project a call runs in, which is the checkout the call was admitted
+to, or else the open project:
+
+```js
+export const plugin = {
+  name: 'release',
+  inject: ['tools'],
+  apply(ctx) {
+    ctx.tools.register({
+      name: 'upload_build',
+      description: 'Uploads the build for testing.',
+      inputSchema: { type: 'object', properties: { build: { type: 'string' } } },
+      async execute({ build }) {
+        const { scheme, track } = await ctx.config.get()
+        // …
+      },
+    })
+  },
+}
+```
+
+`get()` answers with the project's `settings`, the schema's defaults filled
+in. With no project open, or none that names the plugin, it answers with the
+defaults alone, and refuses with the missing setting's name when the schema
+requires one. A project that refuses the plugin is refused here too, with the
+same sentence. Read it in each call rather than once at start: the person can
+change the file at any time, and a call in another project gets that
+project's settings. The host reads the file for the plugin, so a plugin needs
+no file permission to read its settings.
+
+#### Moving a plugin's own project file to `ctx.config`
+
+A plugin that kept its per-project settings in a file of its own, such as a
+release plugin reading `.harnessdesk/release.json`, moves them like this:
+
+1. Describe the settings in the manifest's `configSchema`: list the ones the
+   plugin cannot work without in `required`, and give the rest a `default`.
+2. Name `config` in the manifest's `proposedApi`.
+3. Read `await ctx.config.get()` where the plugin read its file, and stop
+   reading the file. Drop the `workspace.read` grant if the file was the only
+   reason for it.
+4. Move the file's contents under `settings` in the plugin's entry of
+   `.harnessdesk/plugins.json`, and delete the old file. For one release, a
+   plugin may still read the old file when `ctx.config` has nothing for it,
+   and say in its output that the file has moved.
+
+What changes for the person: the desk checks the settings before the plugin
+sees them, Customize shows a bad value with the schema's message, and the same
+file pins the plugin's version and build, so a second computer gets the same
+plugin with the same settings.
+
+### What a plugin needs of the computer
+
+A plugin that only works on some systems, or that runs programs it does not
+ship, says so in its manifest:
+
+```json
+"requires": { "os": ["macos"], "programs": ["xcodebuild", "xcrun"] }
+```
+
+`os` takes `macos`, `linux` and `windows` (`darwin` and `win32` are read as
+the first and the last). `programs` are names, never paths: letters, digits,
+`.`, `_`, `+` and `-`. The host looks each one up on its own PATH. It checks
+when the plugin is shown for install, and refuses the install with the reason
+("Release needs xcodebuild, which is not on this computer's PATH. Nothing was
+installed."); it checks again each time it starts the plugin, which is listed
+as failed with that reason and gets no process. `machineMeetsRequirements` in
+`@harnessdesk/cordis-host` answers the same question for any machine, given
+its platform and a way to look a program up, so a Flow can ask before it puts
+a step on one. `requires` grants nothing: the plugin is not given a way to
+search the PATH, and running a program still needs `ctx.shell` and the shell
+grant. The plugin API moves to 1.4 for this field.
 
 ### The built-ins
 

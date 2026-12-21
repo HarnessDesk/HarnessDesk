@@ -81,6 +81,34 @@ export {
   type InstalledPlugin,
 } from './installer.js'
 export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck } from './plugin-consent.js'
+export { parseVersion, satisfiesRange, versionRangeProblem } from './version-range.js'
+export { checkConfig, type ConfigCheck } from './config-schema.js'
+export {
+  machineMeetsRequirements,
+  machineRequirementsProblem,
+  readRequirements,
+  requirementsRefusal,
+  thisMachine,
+  type MachineFacts,
+} from './requirements.js'
+export {
+  forgetProjectPluginReads,
+  pinProjectPlugin,
+  projectConfig,
+  projectDigest,
+  projectInstallRefusal,
+  projectRefusal,
+  readProjectPlugins,
+  refusalSentence,
+  resolveFrom,
+  standProjectPlugin,
+  standProjectPlugins,
+  type InstalledPluginFacts,
+  type ProjectPin,
+  type ProjectPluginEntry,
+  type ProjectPluginsRead,
+} from './project-plugins.js'
+export { setProjectConfigEngine, type ConfigApi, type ProjectConfigEngine } from './config.js'
 export type { HarnessContext, HarnessPluginModule } from './context.js'
 export { ALL_PERMISSIONS, type WorkspaceState } from './runtime.js'
 export type {

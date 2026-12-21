@@ -15,11 +15,12 @@ const checkout = (): string => {
   return root
 }
 
-test('the PATH walk is one text in the three packages that need it (#129)', () => {
+test('the PATH walk is one text in the four packages that need it (#129)', () => {
   const read = (path: string) => readFileSync(join(checkout(), path), 'utf8')
   const server = read('packages/server/src/installs/which.ts')
   assert.equal(read('packages/adapter-acp/src/which.ts'), server, 'adapter-acp has drifted from the server copy')
   assert.equal(read('packages/codex/src/which.ts'), server, 'codex has drifted from the server copy')
+  assert.equal(read('packages/cordis-host/src/which.ts'), server, 'cordis-host has drifted from the server copy')
 })
 
 test('the Windows launch rule is one text in the three packages that spawn agent commands', () => {

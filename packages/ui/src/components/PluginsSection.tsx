@@ -7,6 +7,7 @@ import {
   type CapabilityContribution,
   type PluginInstance,
   type PluginState,
+  type ProjectPlugin,
 } from '@harnessdesk/protocol'
 
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
@@ -25,6 +26,7 @@ import {
   MobileIcon,
   PanelIcon,
   PaperclipIcon,
+  PinIcon,
   PlanIcon,
   PluginIcon,
   ResourceIcon,
@@ -277,6 +279,69 @@ const ProposedApiSection = () => {
   )
 }
 
+/** The word for where a project's plugin stands, in its row's chip; a ready one has none. */
+const PROJECT_STATE: Record<Exclude<ProjectPlugin['state'], 'ready'>, string> = {
+  builtin: 'Built in',
+  missing: 'Not installed',
+  outOfRange: 'Other version',
+  mismatch: 'Other build',
+  refused: 'Refused',
+}
+
+/** A host reason, written to follow a plugin's id, as a row's sentence: "it is not installed" reads "It is not installed." */
+const reasonSentence = (reason: string): string =>
+  `${/^[a-z]+\s/.test(reason) ? `${reason[0]!.toUpperCase()}${reason.slice(1)}` : reason}.`
+
+/**
+ * This project: the plugins the open project's `.harnessdesk/plugins.json`
+ * names, each as it stands on this desk. A row that is not ready says why,
+ * and one the project says where to get carries Install — the same consent
+ * dialog as any install, held to the project's range and build.
+ */
+const ProjectPluginsSection = ({ marked, onInstall }: { marked: boolean; onInstall: (source: string) => void }) => {
+  const { projectPlugins: project, plugins } = useSnapshot()
+  if (!project || (!project.exists && !project.problem)) return null
+  const installed = (id: string) => plugins.find((plugin) => plugin.identity.id === id)
+  return (
+    <Section title="This project" level="heading" description=".harnessdesk/plugins.json" data-plugin-section="project">
+      <Rows>
+        {project.problem && <Row kind="record" title="The file does not read" desc={reasonSentence(project.problem)}
+          titleChip={<Chip state="broken" label="Refused" />} />}
+        {project.plugins.map((entry) => {
+          const plugin = installed(entry.id)
+          // A missing plugin with somewhere to get it from is said by its chip and its Install button.
+          const desc = entry.reason && !(entry.state === 'missing' && entry.install) ? reasonSentence(entry.reason) : null
+          const chip = entry.state === 'ready' ? null
+            : entry.state === 'refused' ? <Chip state="broken" label={PROJECT_STATE.refused} />
+            : entry.state === 'builtin' ? <Chip tone="neutral" label={PROJECT_STATE.builtin} />
+            : <Chip tone="warning" label={PROJECT_STATE[entry.state]} />
+          return (
+            <Row
+              key={entry.id}
+              data-project-plugin={entry.id}
+              data-project-state={entry.state}
+              kind="record"
+              mark={marked ? (plugin ? pluginGlyph(plugin, 16) : <PluginIcon size={16} />) : undefined}
+              title={plugin?.identity.name ?? entry.id}
+              {...(chip ? { titleChip: chip } : {})}
+              {...(desc ? { desc } : {})}
+              control={
+                <>
+                  {entry.state === 'ready' && entry.installedVersion && <RowValue>{entry.installedVersion}</RowValue>}
+                  {entry.install && (entry.state === 'missing' || entry.state === 'outOfRange' || entry.state === 'mismatch') && (
+                    <Button variant="outline" size="sm" title={`Install from ${entry.install}`}
+                      onClick={() => onInstall(entry.install!)}>Install</Button>
+                  )}
+                </>
+              }
+            />
+          )
+        })}
+      </Rows>
+    </Section>
+  )
+}
+
 /**
  * A copy on disk that the app now ships itself.
  *
@@ -319,6 +384,7 @@ const SupersededRow = ({ plugin, marked }: { plugin: PluginInstance; marked: boo
 
 const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => void }) => {
   const store = useStore()
+  const projectOpen = useSnapshot().projectPlugins !== null
   // The wire names are off until asked for. They are the answer on exactly two
   // screens; everywhere else they teach a vocabulary nobody needs.
   const [wire, setWire] = useState(false)
@@ -342,6 +408,10 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
             label="Update from source" icon={<RetryIcon size={16} />}
             title={`Reinstall from ${localSource}`}
             onSelect={() => { setUpdating(localSource); close() }} />}
+          {plugin.identity.source.kind !== 'builtin' && projectOpen && <MenuItem
+            label="Pin to this project" icon={<PinIcon size={16} />}
+            title="Writes its version range, build and source into this project's .harnessdesk/plugins.json, so another computer installs the same one"
+            onSelect={() => { void store.pinPluginToProject(plugin.identity.id); close() }} />}
           {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall" icon={<TrashIcon size={16} />} danger
             onSelect={() => { void store.uninstallPlugin(plugin.identity.id); onBack(); close() }} />}
         </>} />
@@ -512,6 +582,13 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
   const [capHere, setCapHere] = useState<readonly CapabilityContribution[] | null>(null)
   const [installing, setInstalling] = useState(false)
   useEffect(() => { if (!active) setInstalling(false) }, [active])
+  // What the open project names, asked again when the project changes.
+  const [projectInstall, setProjectInstall] = useState<string | null>(null)
+  const projectRoot = snapshot.workspace?.path
+  useEffect(() => {
+    if (!active) { setProjectInstall(null); return }
+    void store.loadProjectPlugins()
+  }, [active, projectRoot, store])
 
   // What the roster is, and what a built-in of the same id has taken over.
   // Both come from one place, so the count in the sidebar, the count in the
@@ -671,9 +748,11 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
         : `Tools, guardrails, context and panels. ${runtime.presentation.name} does not take them in the session request, so they reach it only through its own configuration.`}</PageExplanation>
 
       {active && installing && <InstallPlugin onClose={() => setInstalling(false)} />}
+      {active && projectInstall && <InstallPlugin source={projectInstall} project onClose={() => setProjectInstall(null)} />}
 
       {tab === 'list' ? (
         <>
+          {!query && <ProjectPluginsSection marked={marked} onInstall={setProjectInstall} />}
           {builtins.length > 0 && <>
             <Section title="Built in" level="heading" data-plugin-origin-group="builtin"><Rows>{builtins.map(pluginRow)}</Rows></Section>
           </>}

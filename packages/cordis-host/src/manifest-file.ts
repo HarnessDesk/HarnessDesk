@@ -48,6 +48,14 @@ export interface PluginManifestFile {
    * the host cannot read in full gives the plugin none.
    */
   readonly actions?: readonly PluginActionDeclaration[]
+  /**
+   * What the plugin needs of the computer (`requirements.ts`): the systems it
+   * runs on (`macos`, `linux`, `windows`) and the programs it runs through
+   * `ctx.shell`, by command name. Checked at install, at every start, and
+   * before a step of it is put on a machine; one that does not read refuses
+   * the manifest.
+   */
+  readonly requires?: { readonly os?: readonly string[]; readonly programs?: readonly string[] }
 }
 
 /** The `permissions` block of `harnessdesk.plugin.json`. */

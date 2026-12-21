@@ -444,8 +444,11 @@ export interface ExtensionHost extends CapabilityRegistry {
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
   reconsiderProposedApis?(): Promise<void>
-  /** Reads a manifest for the consent dialog; imports nothing. */
-  inspectPlugin(specifier: string): Promise<{
+  /**
+   * Reads a manifest for the consent dialog; imports nothing. `project`: held
+   * to what the open project's `.harnessdesk/plugins.json` names.
+   */
+  inspectPlugin(specifier: string, options?: { readonly project?: boolean }): Promise<{
     id: string
     name: string
     description?: string
@@ -454,9 +457,14 @@ export interface ExtensionHost extends CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    refused?: string
   }>
-  /** Installs what `inspectPlugin` showed, held to the digest it reported. */
-  installPlugin(specifier: string, manifestDigest: string): Promise<string>
+  /** Installs what `inspectPlugin` showed, held to the digest it reported (and, with `project`, to the open project). */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly project?: boolean }): Promise<string>
+  /** The open project's plugins, as they stand here; absent where nothing reads a project's file. */
+  projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
+  /** Pins an installed plugin in the open project's file. */
+  pinToProject?(pluginId: string): Promise<import('@harnessdesk/protocol').ProjectPlugins>
   uninstallPlugin(pluginId: string): Promise<void>
   /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
   pluginLog?(pluginId: string): readonly string[]

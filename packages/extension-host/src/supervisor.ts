@@ -3,6 +3,8 @@ import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWitho
 import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
+import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
+import type { ProjectPlugins } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
@@ -300,6 +302,12 @@ export interface PluginHostOptions {
    * background work) names, so that it runs there or not at all.
    */
   readonly openProject?: () => Promise<ScopeQuery | undefined>
+  /**
+   * The bound plugin's settings for the project at a folder (`ctx.config`),
+   * answered by the host, which knows the installed copy; the folder is the
+   * call's checkout, or the open project outside a call.
+   */
+  readonly projectConfig?: (root: string | undefined) => Promise<Readonly<Record<string, unknown>>>
   /**
    * Where the plugin's `ctx.app.post` events go: its open pages, counted.
    * Only a process bound to a plugin granted `app` reaches it.
@@ -1460,6 +1468,11 @@ export class PluginHostProcess {
         return
       }
 
+      if (request.method === 'config/get') {
+        reply({ response: request.request, result: await this.#serveConfig(request.params) })
+        return
+      }
+
       if (request.method === 'agents/ask') {
         const plane = this.#options.agentsEngine
         if (!plane) {
@@ -2002,6 +2015,20 @@ export class PluginHostProcess {
    * `ctx.consent` is a proposed API, so a plugin whose manifest does not name
    * it is refused before anything is asked or spent.
    */
+  /**
+   * `ctx.config.get`, for the plugin this process runs: its settings for the
+   * project the leased call runs in, or the open project outside a call. The
+   * host reads the project's file and holds the plugin to it; a refusal is
+   * an error carrying the reason.
+   */
+  async #serveConfig(raw: unknown): Promise<Readonly<Record<string, unknown>>> {
+    this.#capabilities?.assertProposal('config')
+    if (!this.#options.plugin || !this.#options.projectConfig) throw new Error('Refused: this process answers no plugin\'s settings.')
+    const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    return this.#options.projectConfig(leased?.lease ? leased.lease.root : this.#openRoot ?? undefined)
+  }
+
   async #serveConsent(method: 'consent/request' | 'consent/use', raw: unknown): Promise<unknown> {
     const plugin = this.#options.plugin
     this.#capabilities?.assertProposal('consent')
@@ -2763,6 +2790,11 @@ export class SupervisedExtensionHost {
       }
       member.permissions = mergePermissions(pkg.manifest.permissions)
       member.actions = this.#readActions(pkg.manifest)
+      member.facts = installedFacts(pkg.manifest, bytes)
+      // What it needs of this computer, looked up by the host: a program
+      // missing from this PATH, or another system, and no process starts.
+      const unmet = requirementsRefusal(member.identity.name, pkg.manifest.requires)
+      if (unmet) throw new Error(unmet)
       // Proposed APIs: where the host does not allow them, no process starts,
       // and the reason is the plugin's failure.
       const proposedApi = pkg.manifest.proposedApi ?? []
@@ -2800,6 +2832,7 @@ export class SupervisedExtensionHost {
           const { workspaceRoot } = await this.#shellScope({})
           return workspaceRoot === undefined ? undefined : { workspaceRoot }
         },
+        projectConfig: (root) => projectConfig(root, member.id, member.facts),
         onAppPost: (name, data) => this.#deliverToPages(member.id, name, data),
         onLog: (line) => remember(member.log, line),
         onExit: (exit) => {
@@ -2822,6 +2855,9 @@ export class SupervisedExtensionHost {
           // agreed, and must not be for a manifest that renamed its plugin.
           if (pkg.manifest.id !== member.id) throw new Error(MANIFEST_CHANGED)
           if ((await this.#consent.check(member.id, now)) === 'changed') throw new Error(MANIFEST_CHANGED)
+          // A program it needs may have gone since the last start.
+          const unmetNow = requirementsRefusal(pkg.manifest.name, pkg.manifest.requires)
+          if (unmetNow) throw new Error(unmetNow)
           // The installer refuses a link that leads outside the package, but
           // a copy installed before that check, or a link placed since, would
           // read through the directory grant. Checked again at every start.
@@ -3240,6 +3276,9 @@ export class SupervisedExtensionHost {
       entry.kind === 'tool' && String(entry.id) === String(id))
     let consent: UpstreamConsent | undefined
     if (tool && toolIsGated(tool)) {
+      // A plugin the call's project refuses is refused before the person is asked about its step.
+      const refusedEarly = await this.#projectRefusalFor(proc, (await this.#shellScope(scope)).workspaceRoot)
+      if (refusedEarly) return { ok: false, error: refusedEarly }
       const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
       const signal = toolCallSignal(), waiting = toolCallWaiting()
       const question = toolConsentQuestion({
@@ -3262,6 +3301,10 @@ export class SupervisedExtensionHost {
       consent = decided
     }
     scope = await this.#shellScope(scope)
+    // The project the call runs in may name this plugin and refuse it: out of
+    // its range, not its pinned build, or with settings it cannot use.
+    const refused = await this.#projectRefusalFor(proc, scope.workspaceRoot)
+    if (refused) return { ok: false, error: refused }
     try {
       const profile = this.#browserResolver(scope)
       return await proc.call('tool/invoke', {
@@ -3502,12 +3545,29 @@ export class SupervisedExtensionHost {
    * proc runs no plugins, so whether one with this id is already installed,
    * and would be replaced, is the host's to answer from its own inventory.
    */
-  async inspectPlugin(specifier: string): Promise<InspectedPlugin> {
+  async inspectPlugin(specifier: string, options: { readonly project?: boolean } = {}): Promise<InspectedPlugin & { readonly refused?: string }> {
     const inspected = await this.#installer.call('plugin/inspect', { specifier })
+    const refused = await this.#installRefusal(inspected, options.project === true)
     return {
       ...inspected,
       alreadyInstalled: this.#members.has(inspected.id),
+      ...(refused ? { refused } : {}),
     }
+  }
+
+  /**
+   * Why a package is not installed here, said before anything is copied:
+   * what it needs of this computer, and — for an Install a project started —
+   * whether it is the plugin, the version range and the pinned build that
+   * project names.
+   */
+  async #installRefusal(inspected: InspectedPlugin, project: boolean): Promise<string | null> {
+    const unmet = requirementsRefusal(inspected.name, inspected.requires)
+    if (unmet) return `${unmet} Nothing was installed.`
+    if (!project) return null
+    const root = this.#workspace.root
+    if (root === null) return 'No project is open, so there is nothing to install it for.'
+    return projectInstallRefusal(root, inspected)
   }
 
   /**
@@ -3520,7 +3580,7 @@ export class SupervisedExtensionHost {
    * has exactly that manifest, and that digest, not the copy's, is what the
    * consent record keeps.
    */
-  async installPlugin(specifier: string, manifestDigest: string): Promise<string> {
+  async installPlugin(specifier: string, manifestDigest: string, options: { readonly project?: boolean } = {}): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
     // new manifest before the host records it. The id comes from inspecting
@@ -3532,6 +3592,9 @@ export class SupervisedExtensionHost {
           'Read it again before installing.',
       )
     }
+    // Asked again here, not only when it was shown: the computer, or the project's file, may have changed since.
+    const refused = await this.#installRefusal(inspected, options.project === true)
+    if (refused) throw new Error(refused)
     if (this.#members.get(inspected.id)?.uninstalling) {
       throw new Error(`${inspected.name} is being uninstalled; install it again once that is done.`)
     }
@@ -3573,6 +3636,60 @@ export class SupervisedExtensionHost {
     member.problem = null
     await this.#start(member)
     return id
+  }
+
+  /**
+   * The open project's `.harnessdesk/plugins.json`, each plugin it names
+   * stood against what is installed here; null with no project open.
+   */
+  async projectPlugins(): Promise<ProjectPlugins | null> {
+    const root = this.#workspace.root
+    if (root === null) return null
+    return standProjectPlugins(root, (id) => this.#factsOf(id))
+  }
+
+  /**
+   * Pins the installed copy of `pluginId` in the open project: its version
+   * range, manifest digest and source, the entry's settings kept. Answers
+   * the project as it then stands.
+   */
+  async pinToProject(pluginId: string): Promise<ProjectPlugins> {
+    const root = this.#workspace.root
+    if (root === null) throw new Error('No project is open to pin it in.')
+    if (this.#kernelPluginIds().has(pluginId)) throw new Error('A built-in plugin is part of HarnessDesk; there is nothing to pin.')
+    const member = this.#members.get(pluginId)
+    if (!member) throw new Error(`${pluginId} is not installed.`)
+    const { package: pkg, bytes } = await readInstalledManifest(member.directory)
+    if (pkg.manifest.id !== pluginId) throw new Error(MANIFEST_CHANGED)
+    // The build the person agreed to, and none other: a copy changed since is not one to pin.
+    if (!(await this.#consent.matches(pluginId, bytes))) throw new Error(MANIFEST_CHANGED)
+    await pinProjectPlugin(root, pluginId, {
+      ...(pkg.manifest.version !== undefined ? { version: pkg.manifest.version } : {}),
+      digest: manifestDigest(bytes),
+      source: pkg.manifest.source ?? { kind: 'local', path: member.directory },
+    })
+    return standProjectPlugins(root, (id) => this.#factsOf(id))
+  }
+
+  /** What a project is held against for `id`: a built-in, the copy that last started, or the copy on disk. */
+  async #factsOf(id: string): Promise<InstalledPluginFacts | undefined> {
+    const own = this.#kernel.plugins().find((plugin) => plugin.identity.id === id)
+    if (own) return { builtin: true, ...(own.configSchema ? { configSchema: own.configSchema } : {}) }
+    const member = this.#members.get(id)
+    if (!member) return undefined
+    if (member.facts) return member.facts
+    try {
+      const { package: pkg, bytes } = await readInstalledManifest(member.directory)
+      return installedFacts(pkg.manifest, bytes)
+    } catch (error) {
+      return { problem: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** Why the call's project refuses the installed plugin a process runs, or null. */
+  async #projectRefusalFor(proc: PluginHostProcess, root: string | undefined): Promise<string | null> {
+    const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
+    return member ? projectRefusal(root, member.id, member.facts) : null
   }
 
   /**
@@ -3744,7 +3861,16 @@ interface Member {
   proposedApi?: readonly string[]
   /** Whether proposed APIs were allowed when it last started. */
   proposalsAllowed?: boolean
+  /** What a project's `.harnessdesk/plugins.json` is held against: the copy it last started from. */
+  facts?: InstalledPluginFacts
 }
+
+/** What a project's file holds an installed copy to, read from its manifest and the bytes it was parsed from. */
+const installedFacts = (manifest: PluginManifest, bytes: Uint8Array): InstalledPluginFacts => ({
+  ...(manifest.version !== undefined ? { version: manifest.version } : {}),
+  digest: manifestDigest(bytes),
+  ...(manifest.configSchema ? { configSchema: manifest.configSchema } : {}),
+})
 
 /** Keeps the last lines of a plugin's log, each cut to a readable length. */
 const LOG_LINES = 200
