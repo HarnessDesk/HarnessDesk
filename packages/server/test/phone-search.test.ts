@@ -38,12 +38,13 @@ const desk = async (t: TestContext, over: Partial<PhoneWorkPorts> = {}) => {
     conversation('mine', [said('u1', `Fix the sign-in for dev@example.com with ${SECRET}`), ran('r1', 'sign-in tool output, never searched'),
       answered('a1', 'abcdefghijklmnop is the label we chose for the sign-in banner')]),
     conversation('shelved', [said('u1', 'An archived note about the sign-in page')]),
+    conversation('lines', [said('u1', 'Write to ops-lead@example.com\nThen ask the ops-lead to review')]),
     conversation('seat', [answered('a1', 'The Team seat moved the sign-in check')]),
     conversation('lead', [said('u1', 'The Lead\'s own words about the sign-in')]),
     conversation('long', [answered('a1', `${'early words '.repeat(20)}the rare needle sits here${' and later words'.repeat(20)}`)]),
   ]) store.record(one)
   await store.flush()
-  const own = new Set(['mine', 'shelved', 'long'])
+  const own = new Set(['mine', 'shelved', 'long', 'lines'])
   const archived = new Set(['shelved'])
   const ports: PhoneWorkPorts = {
     workspace: {
@@ -90,6 +91,9 @@ test('a match counts only where its words survive redaction, and tool output is 
   const later = await work.sessionsSearch({ v: 1, query: 'abcdefghij' })
   assert.deepEqual(later.hits.map(hit => [hit.id, hit.role, hit.line]), [[`${RT}:mine`, 'agent', 'abcdefghijklmnop is the label we chose for the sign-in banner']])
   assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'never searched' })).hits, [])
+  // Within one message too: the address hides the first match, and the next line says the words openly.
+  const lines = await work.sessionsSearch({ v: 1, query: 'ops-lead' })
+  assert.deepEqual(lines.hits.map(hit => [hit.id, hit.line]), [[`${RT}:lines`, 'Then ask the ops-lead to review']])
 })
 
 test('a long line is cut around its match, and a full page or the clock says the search stopped short', async t => {

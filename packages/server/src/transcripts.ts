@@ -1387,7 +1387,7 @@ export class TranscriptStore {
   /**
    * The same search for a paired phone: messages only (never tool output), at most one hit for each conversation
    * `accept` admits. `pick` sees a matching line whole and unredacted, with who said it, and returns the hit or null;
-   * a null passes on to the conversation's next matching message. It stops after `limit` hits or at `deadline`, and
+   * a null passes on to the message's next matching line, then the conversation's next matching message. It stops after `limit` hits or at `deadline`, and
    * says whether it had looked everywhere.
    */
   searchMessages<T>(query: string, options: { readonly limit: number; readonly deadline: number; readonly now: () => number;
@@ -1404,9 +1404,12 @@ export class TranscriptStore {
       const key = JSON.stringify([runtime, id])
       if (settled.has(key)) continue
       if (!options.accept(runtime, id)) { settled.add(key); continue }
-      const found = matchingLine(String(row.text), needle, true)
-      if (!found) continue
-      const hit = options.pick({ runtime, id, role: row.kind === 'userMessage' ? 'person' : 'agent', line: found.line })
+      // A line the caller turns down (its match did not survive redaction) passes on to the next matching line.
+      let hit: T | null = null
+      for (const found of matchingLines(String(row.text), needle, true)) {
+        hit = options.pick({ runtime, id, role: row.kind === 'userMessage' ? 'person' : 'agent', line: found.line })
+        if (hit !== null) break
+      }
       if (hit === null) continue
       settled.add(key)
       // A full page is not the end: another conversation may still match, so the answer says it stopped short.
@@ -1657,20 +1660,19 @@ export const plainLine = (raw: string): string =>
     .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
 
 /** A literal match with the palette's existing clipping and offsets. */
-/** The first line of `text` that holds `needle`, whole, and where in it. */
-const matchingLine = (text: string, needle: string, message = false): { line: string; at: number } | null => {
+/** Each line of `text` that holds `needle`, whole, and where in it, in reading order. */
+function* matchingLines(text: string, needle: string, message = false): Generator<{ line: string; at: number }> {
   for (const raw of text.split('\n')) {
     const plain = message ? plainLine(raw) : raw.trim()
     // A needle that only matches with its marks (someone searching `**`) still finds the raw line.
     const line = plain.toLowerCase().includes(needle) ? plain : raw.trim()
     const at = line.toLowerCase().indexOf(needle)
-    if (at !== -1) return { line, at }
+    if (at !== -1) yield { line, at }
   }
-  return null
 }
 
 const lineMatch = (text: string, needle: string, message = false): { line: string; start: number; end: number } | null => {
-  const found = matchingLine(text, needle, message)
+  const found = matchingLines(text, needle, message).next().value
   if (found) {
     const { line, at } = found
     if (line.length <= 200) return { line, start: at, end: at + needle.length }
