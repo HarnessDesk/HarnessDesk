@@ -660,6 +660,12 @@ export interface PhoneWorkCapabilities {
   readonly decide: boolean
   /** A phone's deny can carry a reason (`workspace/approval/decide` `reason`). Absent on a desk that takes none. */
   readonly denyWithReason?: boolean
+  /**
+   * Threads carry the session's waiting replies (`PhoneWorkThread.queue`), and a phone can continue or discard them
+   * (`workspace/session/queue`). A reply sent while they are held releases them, the new one behind them. Absent on a
+   * desk that does neither, which refuses a reply while they are held.
+   */
+  readonly queue?: boolean
 }
 
 export interface PhoneModelChoice {
@@ -930,6 +936,32 @@ export interface PhoneWorkThread {
    * the session (it was never opened since the desk started), and by a desk older than this field.
    */
   readonly permissions?: readonly PhoneSessionPermission[]
+  /** What waits to be sent to the session, in order. Left out while nothing waits, and by a desk older than this field. */
+  readonly queue?: PhoneWorkQueue
+}
+
+/**
+ * A session's waiting messages as the desk's strip shows them: the person's (or the Lead's) replies that go one per
+ * turn when the running turn ends. `held` is the desk's reason when a stopped or failed turn holds them; the person
+ * continues or discards them (`workspace/session/queue`).
+ */
+export interface PhoneWorkQueue {
+  readonly held?: string
+  readonly replies: readonly PhoneQueuedReply[]
+  /** Replies waiting beyond the ones listed. */
+  readonly more?: number
+}
+
+/** One waiting reply: its scrubbed words (or what it carries, when it has none), and when it goes. */
+export interface PhoneQueuedReply {
+  readonly id: string
+  readonly text: string
+  /** Photos riding along. */
+  readonly photos?: number
+  /** Epoch ms it was timed for, while that is still ahead. */
+  readonly sendAt?: number
+  /** Being handed to the agent now: it can no longer be taken back. */
+  readonly sending?: true
 }
 
 /** One choice of a running session's permission control. `risky` choices are shown but only chosen at the desk. */

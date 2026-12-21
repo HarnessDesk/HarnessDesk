@@ -9924,3 +9924,59 @@ proof, and two computers may share one.
 Rule: a desk record is reused only on the proof of the computer that holds its
 secret and the approval of the account that owns it; anything else adds a record, and
 a stale copy is removed by the person, not inferred.
+## A refusal's reason goes next, and a phone can see and release held replies — 2026-12-20
+
+A Stop holds the queue, and that stays. It is the case the queue was designed
+around (`docs/message-queue.md`, "Delivery only on a clean finish"): a stop may
+mean "stop everything", and the cost of guessing wrong is a turn nobody wanted.
+
+Deny with a reason was caught by that rule by accident (#2746). Some agents
+take a refused command as the end of their turn, which the host records as
+interrupted, so the queue held, with the reason the person had just typed
+sitting inside it behind the replies they wrote earlier. The reason is the
+answer to the agent's own request: it belongs to the turn that asked, and it
+was never a message the person might want to take back. So `turn/queue` takes
+`afterDeny`, and a message queued with it goes next: to the head of the
+queue, past any hold. On an idle conversation it goes at once and the queue
+resumes behind it. Mid-turn it is marked the way **Send now** marks its message
+on a runtime that cannot steer, so the turn's end sends it even when that end
+is interrupted, and the drain carries on. This is the same path Send now
+already takes, with no runtime named and no capability needed, because every
+runtime ends a turn. A Stop the person presses after the reason was queued
+clears the mark, so a person's Stop still always holds. The desk's card and
+the phone's deny both use it; `afterDeny` with a send time is refused.
+
+The phone could not see any of this. It showed a held queue as a note telling
+the person to go to the desk, and a reply from the phone into a held queue was
+refused. Both are wrong for a person who is away from the desk, which is the
+phone's whole reason to exist. A thread now carries the queue (`queue`: each
+waiting reply's words, scrubbed like the transcript and cut to 600
+characters, and the hold's reason), `workspace/session/queue` continues or
+discards it at the Run tier, and the conversation's `session/queue` event
+pokes the phone's feed, so the phone's view follows the desk's strip rather
+than a stale snapshot. A desk with all of that says `capabilities.queue`.
+
+A reply the person sends from the phone into a held queue releases it and
+waits its turn behind the replies already there, in the order typed. That is
+the desk's own answer: **Send now** on a held queue sends the head and resumes.
+A phone has no strip to choose a row from, so the reply goes last, and the
+person who typed it has said, by typing it, that the agent should carry on.
+This is also what an older phone gets from a newer desk: its reply is no
+longer refused, it releases the queue. A message the Lead sends into a held
+queue is still refused; releasing replies the person held is the person's
+choice, not the Lead's.
+
+A held queue is no longer a reason a deny's reason goes unsent, as the
+2026-12-19 entry had it. `unsentReason` stays for a full queue and for a
+request that left before the answer.
+
+- **Rejected:** not holding on an interrupted turn whose last event was a
+  refused approval. The host would have to guess which ends were caused by the
+  refusal, per runtime, and a person's Stop pressed in the same moment would
+  look the same. Marking the message the person typed is exact.
+- **Rejected:** sending a phone reply into a held queue first, ahead of the
+  held ones. The desk never reorders what is waiting without the person moving
+  a row, and a phone that wants that can discard the waiting replies first.
+
+Rule: a refusal's reason is part of the answer and never waits behind a hold;
+a held queue is visible and releasable from every surface the person uses.

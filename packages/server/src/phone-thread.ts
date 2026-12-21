@@ -2,8 +2,8 @@ import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turn
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
-  AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneWorkFileChange, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
-  PlanStep, Session, Turn, UserContent,
+  AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
+  PlanStep, Session, SessionQueue, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
 
@@ -1145,7 +1145,40 @@ const boundThread = (thread: PhoneWorkThread, noteTruncated: () => void): PhoneW
   return { ...thread, turns: shown.reverse() }
 }
 
+/** How many waiting replies a thread lists, and how much of each one's words. */
+const QUEUE_SHOWN = 20, QUEUE_TEXT = 600
+
+/**
+ * A session's waiting messages as a phone lists them: each one's own words with any context envelope taken out
+ * (scrubbed like transcript text), or what it carries when it has none, and when it goes. Null while nothing waits.
+ */
+export const phoneQueue = (queue: SessionQueue, now: number): PhoneWorkQueue | null => {
+  if (queue.messages.length === 0) return null
+  const replies = queue.messages.slice(0, QUEUE_SHOWN).map((message): PhoneQueuedReply => {
+    const split = splitContextContent(message.input)
+    const photos = message.input.filter(part => part.type === 'image' || part.type === 'localImage').length
+    const named = message.input.flatMap(part => part.type === 'mention' || part.type === 'skill' ? [scrub(part.name, 60)] : []).filter(Boolean)
+    const text = scrubText(split.text, QUEUE_TEXT) ||
+      (photos > 0 ? (photos === 1 ? 'A photo' : `${photos} photos`) : '') ||
+      named.join(', ') ||
+      (split.injections.some(block => isLeadMessageSource(block.label)) ? 'A message from the Lead' : 'Context only')
+    return {
+      id: message.id, text,
+      ...(photos > 0 ? { photos } : {}),
+      ...(message.sendAt !== undefined && message.sendAt > now ? { sendAt: message.sendAt } : {}),
+      ...(message.state === 'sending' ? { sending: true as const } : {}),
+    }
+  })
+  return {
+    ...(queue.status === 'paused' ? { held: scrub(queue.reason ?? '', 200) || 'The turn did not finish.' } : {}),
+    replies,
+    ...(queue.messages.length > replies.length ? { more: queue.messages.length - replies.length } : {}),
+  }
+}
+
 export interface ThreadInput {
+  /** The session's waiting messages, already projected (`phoneQueue`). */
+  readonly queue?: PhoneWorkQueue
   readonly onMessage?: (row: string, content: readonly UserContent[]) => void
   readonly leadControl?: LeadChatControl
   /** The session's permission controls (`phoneSessionPermissions`), already projected. */
@@ -1269,6 +1302,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
       ...asks,
     ],
     ...(input.permissions?.length ? { permissions: input.permissions } : {}),
+    ...(input.queue ? { queue: input.queue } : {}),
   }
   const bounded = boundThread(result, () => { truncated = true })
   return Object.defineProperty(bounded, projectionKey, { value: { omittedSourceTurns, truncated } satisfies ThreadProjection })
