@@ -46,9 +46,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * catches.
  */
 const CALLERS = ['packages/ui/src', 'packages/desktop/electron', 'packages/client/src', 'packages/cli/src']
-// The restricted native Lead child dispatches this closed tool map through the client.
+// The restricted native Lead child dispatches this closed tool map through the client
+// (`packages/lead/src/tools.ts` imports it; Settings › Lead offers its methods as rules).
 // It is an actual caller surface, not the host mapping methods back to itself.
-const LEAD_CALLER = 'packages/lead/src/tools.ts'
+const LEAD_CALLER = 'packages/protocol/src/lead-tools.ts'
 
 /**
  * The methods no surface calls, and why each is allowed to stay that way.
