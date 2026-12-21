@@ -54,8 +54,12 @@ interface Comparator {
   readonly version: Version
 }
 
-/** A partial version as a range may write it: `1`, `1.2`, `1.x`, `1.2.*`, `*`; missing parts are null. */
-const PARTIAL = /^v?(?:(0|[1-9]\d*|[xX*])(?:\.(0|[1-9]\d*|[xX*])(?:\.(0|[1-9]\d*|[xX*])(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?)?)?)$/
+/**
+ * A partial version as a range may write it: `1`, `1.2`, `1.x`, `1.2.*`, `*`;
+ * missing parts are null. A full version may carry build metadata
+ * (`1.2.3+build.1`), which, as in a version, has no say in the order.
+ */
+const PARTIAL = /^v?(?:(0|[1-9]\d*|[xX*])(?:\.(0|[1-9]\d*|[xX*])(?:\.(0|[1-9]\d*|[xX*])(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?)?)$/
 
 interface Partial {
   readonly major: number | null

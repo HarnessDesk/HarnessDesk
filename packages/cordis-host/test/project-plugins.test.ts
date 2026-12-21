@@ -67,6 +67,7 @@ test('version ranges read the way npm reads them, prereleases included', () => {
     ['1.2.3', '1.2.3'], ['1.2.3', '=1.2.3'], ['1.4.0', '^1.2'], ['1.2.9', '~1.2.3'], ['1.9.0', '1.x'],
     ['3.0.0', '*'], ['1.5.0', '>=1.2.0 <2.0.0'], ['0.2.5', '^0.2.3'], ['2.0.0', '^1.0.0 || ^2.0.0'],
     ['1.2.0', '>= 1.2'], ['2.0.0-beta.2', '^2.0.0-beta.1'], ['1.3.0', '>1.2'], ['1.2.9', '<=1.2'],
+    ['1.2.3+build.1', '^1.2.3+build.1'], ['1.2.3', '=1.2.3+build.7'], ['1.4.0+sha.5114f85', '^1.2'],
   ]
   for (const [version, range] of yes) assert.equal(satisfiesRange(version, range), true, `${version} in ${range}`)
   const no: [string, string][] = [
@@ -75,6 +76,8 @@ test('version ranges read the way npm reads them, prereleases included', () => {
   ]
   for (const [version, range] of no) assert.equal(satisfiesRange(version, range), false, `${version} not in ${range}`)
   assert.equal(versionRangeProblem('^1.2.0'), null)
+  assert.equal(versionRangeProblem('^1.2.3+build.1'), null, 'build metadata reads, and has no say in the order')
+  assert.match(versionRangeProblem('^1.2+build') ?? '', /is not a version range/, 'only a full version carries build metadata')
   assert.match(versionRangeProblem('1.0.0 - 2.0.0') ?? '', /is not a version range/, 'a hyphen range is not read')
   assert.match(versionRangeProblem('latest') ?? '', /is not a version range/)
   assert.equal(satisfiesRange('1.0.0', 'latest'), false, 'a range that does not read accepts nothing')
@@ -177,21 +180,26 @@ test('a plugins.json linked from outside the project is not read', async (t) => 
 
 test('a pin writes the range, the source and the build, keeps the settings, and writes only inside the project', async (t) => {
   const root = await realpath(await project(t, { $schema: 'x', plugins: { release: { settings: { scheme: 'App' } }, notes: { version: '^1.0.0' } } }))
-  await pinProjectPlugin(root, 'release', { version: '1.4.2', digest: DIGEST, source: { kind: 'npm', specifier: '@acme/harnessdesk-release' } })
+  await pinProjectPlugin(root, 'release', { version: '1.4.2', digest: DIGEST, source: { kind: 'npm', specifier: '@acme/harnessdesk-release@latest', version: '1.4.2' } })
   await pinProjectPlugin(root, 'tools-notes', { version: '0.3.0', digest: OTHER, source: { kind: 'local', path: join(root, 'tools', 'notes') } })
   await pinProjectPlugin(root, 'elsewhere', { digest: OTHER, source: { kind: 'local', path: join(tmpdir(), 'elsewhere') } })
+  await pinProjectPlugin(root, 'tagged', { version: '2.0.0+build.3', digest: DIGEST, source: { kind: 'npm', specifier: 'acme-tagged@^2', version: '2.0.0+build.3' } })
+  await pinProjectPlugin(root, 'unreported', { version: '0.1.0', digest: DIGEST, source: { kind: 'npm', specifier: 'acme-unreported@next' } })
   const file = JSON.parse(await readFile(join(root, '.harnessdesk', 'plugins.json'), 'utf8')) as Record<string, unknown>
   assert.deepEqual(file, {
     $schema: 'x',
     plugins: {
-      release: { version: '^1.4.2', from: '@acme/harnessdesk-release', digest: `sha256:${DIGEST}`, settings: { scheme: 'App' } },
+      release: { version: '^1.4.2', from: '@acme/harnessdesk-release@1.4.2', digest: `sha256:${DIGEST}`, settings: { scheme: 'App' } },
       notes: { version: '^1.0.0' },
       'tools-notes': { version: '^0.3.0', from: './tools/notes', digest: `sha256:${OTHER}` },
       elsewhere: { digest: `sha256:${OTHER}` },
+      tagged: { version: '^2.0.0+build.3', from: 'acme-tagged@2.0.0+build.3', digest: `sha256:${DIGEST}` },
+      unreported: { version: '^0.1.0', from: 'acme-unreported@next', digest: `sha256:${DIGEST}` },
     },
-  }, 'a folder outside the project is not written as a source')
-  const stood = await standProjectPlugins(root, (id) => id === 'release' ? installed({ version: '1.4.2' }) : undefined)
+  }, 'a tag or range is pinned at the version npm installed; a folder outside the project is not written as a source')
+  const stood = await standProjectPlugins(root, (id) => id === 'release' ? installed({ version: '1.4.2' }) : id === 'tagged' ? { version: '2.0.0+build.3', digest: DIGEST } : undefined)
   assert.equal(stood.plugins.find((one) => one.id === 'release')?.state, 'ready', 'what was pinned reads back as ready')
+  assert.equal(stood.plugins.find((one) => one.id === 'tagged')?.state, 'ready', 'a version with build metadata reads back as ready')
 
   const bare = await realpath(await project(t))
   const outside = await project(t)

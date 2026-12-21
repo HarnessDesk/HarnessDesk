@@ -12,7 +12,7 @@ import {
 
 import { checkConfig } from './config-schema.js'
 import { isPluginId } from './manifest.js'
-import { satisfiesRange, versionRangeProblem } from './version-range.js'
+import { parseVersion, satisfiesRange, versionRangeProblem } from './version-range.js'
 
 /**
  * A project's plugins: `.harnessdesk/plugins.json`.
@@ -346,6 +346,18 @@ export const projectInstallRefusal = async (
   return null
 }
 
+/**
+ * The npm source a pin writes: the package at the version npm reported
+ * installing, so a tag or a range that has moved on since (`@latest`, `^1`)
+ * still fetches the build the digest pins. Without a reported version, the
+ * specifier as it was installed.
+ */
+const npmPinned = (specifier: string, version: string | undefined): string => {
+  if (version === undefined || parseVersion(version) === null) return specifier
+  const at = specifier.indexOf('@', specifier.startsWith('@') ? 1 : 0)
+  return `${at === -1 ? specifier : specifier.slice(0, at)}@${version}`
+}
+
 /** What `pinProjectPlugin` writes for an installed copy. */
 export interface ProjectPin {
   readonly version?: string
@@ -371,7 +383,7 @@ export const pinProjectPlugin = async (root: string, id: string, pin: ProjectPin
   const previous = (plugins[id] ?? {}) as Record<string, unknown>
   // A source the file could not name itself (a package by URL, a folder outside the project) keeps what was there.
   const from = pin.source.kind === 'npm' && NPM_PACKAGE.test(pin.source.specifier)
-    ? pin.source.specifier
+    ? npmPinned(pin.source.specifier, pin.source.version)
     : pin.source.kind === 'local' && isInside(resolve(root), resolve(pin.source.path))
       ? `./${relative(resolve(root), resolve(pin.source.path)).split(sep).join('/')}`
       : typeof previous['from'] === 'string' ? previous['from'] : undefined
