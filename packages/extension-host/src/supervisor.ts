@@ -14,7 +14,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -24,6 +24,10 @@ import {
   BrowserInvocations,
   ConsentRecord,
   consentPath,
+  FolderMovedError,
+  inspect as inspectPackage,
+  installedFrom,
+  stageReload,
   listInstalled,
   manifestActionsProblem,
   mergePermissions,
@@ -130,6 +134,7 @@ import {
   type PluginAppInfo,
   type PluginIdentity,
   type PluginInstance,
+  type PluginReloadResult,
   type PluginPermissions,
   type IosInvocationAuthority,
   type ScopeQuery,
@@ -3877,6 +3882,121 @@ export class SupervisedExtensionHost {
   }
 
   /**
+   * The reload door, for `harnessdesk plugin dev`: loads the plugin the
+   * person installed by path from `folder` again, from that folder.
+   *
+   * It reaches only a plugin whose recorded folder has the same real path as
+   * `folder`, so a link cannot point it at another, and never one installed
+   * from npm or built in. It never installs, never turns on a plugin that is
+   * off and never changes what one may do: the folder's manifest has to be
+   * the one the person agreed to, byte for byte, or nothing is loaded and the
+   * window asks them with the install dialog (`plugin/review`).
+   *
+   * The new copy is made and checked while the old code runs on; only then
+   * is the old process stopped, the copy moved in and a new one started. A
+   * call under way when it stops fails as at any stop, and a job ends as at
+   * any stop. A copy that is refused leaves the old code running. A copy
+   * whose code does not start leaves the plugin stopped, with the reason on
+   * its page, until a later save loads one that does: the old code is not
+   * kept running behind a failure, which would hide it.
+   */
+  async reloadPlugin(folder: string, fingerprint: string): Promise<PluginReloadResult> {
+    const notInstalled: PluginReloadResult = {
+      outcome: 'notInstalled', plugin: null,
+      message: 'No plugin on this desk was installed from this folder. Install it once from Customize › Plugins › Add plugin; saves reload it from then on.',
+    }
+    const real = await realpath(folder).catch(() => null)
+    if (!real) return notInstalled
+    const reached: Member[] = []
+    const unproven: Member[] = []
+    for (const member of this.#members.values()) {
+      const from = await installedFrom(member.directory)
+      if (!from) continue
+      const match = await sourceMatch(from, real)
+      if (match === 'same') reached.push(member)
+      else if (match === 'unproven') unproven.push(member)
+    }
+    if (reached.length === 0 && unproven.length > 0) {
+      return this.#reloadRefused(unproven[0]!, 'it was installed before HarnessDesk recorded which folder a plugin came from. Install it again from this folder once, in Customize › Plugins, and saves reload it from then on')
+    }
+    if (reached.length === 0) return notInstalled
+    // Read as an install reads it, importing nothing.
+    let inspected: Awaited<ReturnType<typeof inspectPackage>>
+    try {
+      inspected = await inspectPackage(real)
+    } catch (error) {
+      const member = reached[0]!
+      return this.#reloadRefused(member, `its manifest could not be read: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const member = reached.find((one) => one.id === inspected.manifest.id) ?? reached[0]!
+    if (member.uninstalling) return this.#reloadRefused(member, 'it is being uninstalled')
+    return this.#serially(member.id, () => this.#reload(member, real, inspected.manifest.id, inspected.manifestDigest, fingerprint))
+  }
+
+  async #reload(member: Member, real: string, manifestId: string, digest: string, fingerprint: string): Promise<PluginReloadResult> {
+    const name = member.identity?.name ?? member.id
+    const plugin = { id: member.id, name }
+    if (member.uninstalling || this.#members.get(member.id) !== member) return this.#reloadRefused(member, 'it is being uninstalled')
+    if (this.#kernelPluginIds().has(member.id)) {
+      return this.#reloadRefused(member, 'HarnessDesk now ships a plugin with the same id, so the installed copy stays off')
+    }
+    if (!member.enabled) {
+      return { outcome: 'refused', plugin, message: `${name} is off, so nothing was loaded. Turn it on in Customize › Plugins to reload it.` }
+    }
+    // Read again in the queue: an install from another folder that went
+    // ahead of this reload is the person's later word, and stands.
+    const from = await installedFrom(member.directory)
+    if (!from) return this.#reloadRefused(member, 'where it was installed from is no longer recorded')
+    if (await sourceMatch(from, real) !== 'same') {
+      return this.#reloadRefused(member, 'it was installed again from another folder while this save was read')
+    }
+    if (manifestId !== member.id || !(await this.#consent.agreedTo(member.id, digest).catch(() => false))) {
+      this.#emit({ type: 'plugin/review', pluginId: member.id, name, source: real, manifestDigest: digest })
+      return {
+        outcome: 'review', plugin,
+        message: `${name}: its manifest changed, so nothing was loaded. HarnessDesk is showing what it now asks for; the new code loads once you agree there.`,
+      }
+    }
+    let staged
+    try {
+      staged = await stageReload(this.#root, member.id, { path: from.path, real }, digest, fingerprint)
+    } catch (error) {
+      if (error instanceof FolderMovedError) return { outcome: 'moved', plugin, message: error.message }
+      return this.#reloadRefused(member, error instanceof Error ? error.message : String(error))
+    }
+    if (member.uninstalling || !member.enabled || this.#members.get(member.id) !== member) {
+      await staged.discard()
+      return this.#reloadRefused(member, 'it was turned off or uninstalled while it was copied')
+    }
+    // The old process stops before its files are replaced, as at an install:
+    // one left running could rewrite the new copy before it starts.
+    await this.#stop(member)
+    try {
+      await staged.commit()
+    } catch (error) {
+      await staged.discard()
+      await this.#start(member)
+      return this.#reloadRefused(member, `the new copy could not be moved in (${error instanceof Error ? error.message : String(error)}), so the copy that was running was started again`)
+    }
+    remember(member.log, `${new Date().toISOString()} Reloaded from ${real} by the command line.`)
+    member.problem = null
+    await this.#start(member)
+    const now = this.#describe(member)
+    if (now.state.type === 'failed') {
+      return {
+        outcome: 'failed', plugin,
+        message: `${name}: the new code did not start. ${sentence(now.state.message)} It stays stopped, with this reason on its page, until a save loads code that starts.`,
+      }
+    }
+    return { outcome: 'reloaded', plugin, message: `${name}: reloaded.` }
+  }
+
+  #reloadRefused(member: Member, why: string): PluginReloadResult {
+    const name = member.identity?.name ?? member.id
+    return { outcome: 'refused', plugin: { id: member.id, name }, message: `${name} was not reloaded: ${why}.` }
+  }
+
+  /**
    * Removes an installed plugin's copy from disk.
    *
    * The check is "is there a copy on disk", not "is this id also a built-in".
@@ -4057,6 +4177,26 @@ const appInfo = (member: Member): PluginAppInfo => ({
   icon: member.app?.icon ?? null,
   ...(member.proc?.failed && member.lastExit ? { stopped: member.lastExit } : {}),
 })
+
+/**
+ * Whether a plugin's recorded source is the folder whose real path is `real`.
+ * A record with a real path is compared by it. One written before real paths
+ * were recorded is the same folder only while its path leads nowhere else;
+ * a path that leads to `real` through a link is `unproven`, and refused.
+ */
+const sourceMatch = async (from: { readonly path: string; readonly real: string | null }, real: string): Promise<'same' | 'unproven' | 'other'> => {
+  if (from.real !== null) return from.real === real ? 'same' : 'other'
+  const now = await realpath(from.path).catch(() => null)
+  if (now !== real) return 'other'
+  return now === from.path ? 'same' : 'unproven'
+}
+
+/** Text that ends as a sentence does, so another can follow it. */
+const sentence = (text: string): string => {
+  const trimmed = text.trim()
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
 const remember = (log: string[], line: string): void => {
   log.push(line.length > 500 ? `${line.slice(0, 500)}…` : line)
   if (log.length > LOG_LINES) log.splice(0, log.length - LOG_LINES)

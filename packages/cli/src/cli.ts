@@ -3,7 +3,7 @@ import { connect, WireCallError, type Client, type ClientEvent, type ClientTrans
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
 import { checkoutWait, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
-import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin } from './plugin-author.js'
+import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
@@ -367,12 +367,12 @@ export const COMMANDS = [
     exits: { 0: 'Packed and proved.', 1: 'The folder has problems (they are listed), or the tarball did not pass.' },
   },
   {
-    name: 'plugin dev', tier: 'read', methods: [], flags: ['target'], execute: pluginDev,
+    name: 'plugin dev', tier: 'run', methods: ['plugin/reload'], flags: ['target'], execute: pluginDev,
     usage: 'plugin dev [<dir>]',
-    description: 'Checks a plugin folder on every save, until you interrupt it. A mistake shows when you make it, not when you install. It does not install into or reload a desk: the command line has no door to a desk\'s plugins, because installing is a consent the person gives in the app. After a clean check, press **Update from source** on the plugin\'s page in Customize › Plugins.',
+    description: 'Checks a plugin folder on every save and has the desk reload it. It runs until you interrupt it: the folder is checked at the start and after each save, and a save that checks clean is loaded into the running desk. A mistake shows when you make it, not when you install. The desk reloads only a plugin you installed by path from this same folder, and only while its manifest is the one you agreed to: when the manifest changes, nothing is loaded and the desk shows you what it now asks for, as for any update. It never installs a plugin and never turns one on. A released build reloads only while **Reload from the command line** is on in Customize › Plugins; a build run from source always does. With no desk running it only checks.',
     arguments: [{ name: 'dir', description: 'The plugin folder. The current folder when left out.' }],
     options: [],
-    json: 'One object per line, each with `type` (`clean`, `problems`, `failed` or `note`), `at` and `line`. It never ends by itself.',
+    json: 'One object per line, each with `type`, `at` and `line`. `type` is `clean` or `problems` for a check; `reloaded`, `waiting` (the desk is asking you about a changed manifest), `refused` or `not-installed` for what the desk did with a clean save; `failed` when a check could not run, the desk could not be asked or the new code did not start; `note` otherwise. It never ends by itself.',
     exits: { 0: 'Never, until interrupted: then 130 or 143.', 130: 'Interrupted with Ctrl-C.', 143: 'Terminated.' },
   },
 ] as const satisfies readonly Command[]
@@ -896,11 +896,39 @@ async function pluginDev(args: Arguments, io: CommandIo): Promise<number> {
       signal: controller.signal,
       report: (text, type) => {
         if (args.json) jsonLine(io, { v: 1, type, at: new Date().toISOString(), line: text })
-        else line(io, [type === 'clean' ? `✓ ${text}` : text])
+        else line(io, [type === 'clean' || type === 'reloaded' ? `✓ ${text}` : text])
       },
+      link: { reload: (folder, fingerprint) => reloadOnDesk(args, io, folder, fingerprint) },
     }).catch(pluginFailure)
     return code
   } finally { release() }
+}
+
+const RELOAD_STATES = {
+  reloaded: 'reloaded', review: 'waiting', refused: 'refused', notInstalled: 'not-installed', failed: 'failed', moved: 'moved',
+} as const satisfies Record<HostResult<'plugin/reload'>['outcome'], DevReload['state']>
+
+/**
+ * One save, handed to the desk. A desk is found again for each, so one
+ * started or restarted while `plugin dev` runs is reached on the next save.
+ */
+async function reloadOnDesk(args: Arguments, io: CommandIo, folder: string, fingerprint: string): Promise<DevReload> {
+  let client: Client
+  try {
+    client = await open(args, io)
+  } catch (error) {
+    if (error instanceof WireCallError && error.code === 'noDesk') return { state: 'no-desk', line: 'No desk is running, so it is only checked.' }
+    throw error
+  }
+  try {
+    const result = await client.call('plugin/reload', { folder, fingerprint })
+    return { state: RELOAD_STATES[result.outcome], line: result.message }
+  } catch (error) {
+    if (error instanceof WireCallError && ['tierNotGranted', 'notOnClientSurface', 'refused'].includes(error.code)) {
+      return { state: 'refused', line: `The desk refused: ${error.message}` }
+    }
+    throw error
+  } finally { client.close() }
 }
 
 async function openProject(args: Arguments, io: CommandIo): Promise<number> {

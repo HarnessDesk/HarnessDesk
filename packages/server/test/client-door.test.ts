@@ -1250,6 +1250,25 @@ test('an MCP client cannot continue an earlier Run: Run again is work on an exis
   assert.equal((await h.host.call('app/mcpStarts/get', {})).started, 1)
 })
 
+test('the plugin reload door answers the command line only, never an MCP client', async t => {
+  const { door } = await rig(t)
+  const client = await Peer.open(door.socketPath)
+  const tool = await Peer.open(door.socketPath)
+  t.after(() => { client.socket.close(); tool.socket.close() })
+  const hello = await client.hello()
+  assert.ok(hello.result.methods.includes('plugin/reload'))
+  await tool.call('client/hello', { client: { name: 'test', version: '1' }, protocol: 1, surface: 'mcp' })
+  const params = { folder: '/work/demo', fingerprint: 'a'.repeat(64) }
+  assert.equal((await tool.call('plugin/reload', params)).error.code, 'notOnClientSurface')
+  for (const method of ['plugin/reload/read', 'plugin/reload/allow']) {
+    assert.equal((await client.call(method, { allowed: true })).error.code, 'notOnClientSurface', `${method} is the window's`)
+  }
+  // A released build, with the switch off: refused, saying nothing about the folder.
+  const answer = await client.call('plugin/reload', params)
+  assert.equal(answer.result.outcome, 'refused', JSON.stringify(answer))
+  assert.match(answer.result.message, /Reload from the command line is off/)
+})
+
 test('a client cannot use a brief to bypass the start policy or send into an arbitrary chat', async t => {
   const { door, home } = await rig(t)
   const client = await Peer.open(door.socketPath)

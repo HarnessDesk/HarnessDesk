@@ -92,7 +92,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`plugin new`](#harnessdesk-plugin-new) | Starts a plugin in a new folder named for its id. | none |
 | [`plugin check`](#harnessdesk-plugin-check) | Says what to change in a plugin folder before it installs. | none |
 | [`plugin pack`](#harnessdesk-plugin-pack) | Packs a plugin that passes `plugin check` into a tarball, and proves it. | none |
-| [`plugin dev`](#harnessdesk-plugin-dev) | Checks a plugin folder on every save, until you interrupt it. | none |
+| [`plugin dev`](#harnessdesk-plugin-dev) | Checks a plugin folder on every save and has the desk reload it. | run |
 
 ### `harnessdesk desks`
 
@@ -752,9 +752,9 @@ A single object: `id`, `version`, `file`, `bytes` and `manifestDigest`, the sha2
 harnessdesk plugin dev [<dir>]
 ```
 
-Checks a plugin folder on every save, until you interrupt it. A mistake shows when you make it, not when you install. It does not install into or reload a desk: the command line has no door to a desk's plugins, because installing is a consent the person gives in the app. After a clean check, press **Update from source** on the plugin's page in Customize › Plugins.
+Checks a plugin folder on every save and has the desk reload it. It runs until you interrupt it: the folder is checked at the start and after each save, and a save that checks clean is loaded into the running desk. A mistake shows when you make it, not when you install. The desk reloads only a plugin you installed by path from this same folder, and only while its manifest is the one you agreed to: when the manifest changes, nothing is loaded and the desk shows you what it now asks for, as for any update. It never installs a plugin and never turns one on. A released build reloads only while **Reload from the command line** is on in Customize › Plugins; a build run from source always does. With no desk running it only checks.
 
-Works on files on this computer and never reaches a desk, so it needs no tier.
+Needs the **run** tier.
 
 **Arguments**
 
@@ -762,7 +762,7 @@ Works on files on this computer and never reaches a desk, so it needs no tier.
 
 **With `--json`**
 
-One object per line, each with `type` (`clean`, `problems`, `failed` or `note`), `at` and `line`. It never ends by itself.
+One object per line, each with `type`, `at` and `line`. `type` is `clean` or `problems` for a check; `reloaded`, `waiting` (the desk is asking you about a changed manifest), `refused` or `not-installed` for what the desk did with a clean save; `failed` when a check could not run, the desk could not be asked or the new code did not start; `note` otherwise. It never ends by itself.
 
 **Exit codes**
 

@@ -305,6 +305,7 @@ import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { ProposedApiSwitch } from './proposed-api.js'
+import { PluginReloadSwitch } from './plugin-reload.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
@@ -400,6 +401,9 @@ import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
+/** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
+const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE])
+
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
 
@@ -449,6 +453,13 @@ export interface ExtensionHost extends CapabilityRegistry {
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
   reconsiderProposedApis?(): Promise<void>
+  /**
+   * The reload door: loads the plugin installed by path from `folder` again,
+   * from that folder, if its manifest is the one agreed to. Never installs,
+   * turns on, or changes what a plugin may do. Absent in a kernel with no
+   * installed plugins.
+   */
+  reloadPlugin?(folder: string, fingerprint: string): Promise<import('@harnessdesk/protocol').PluginReloadResult>
   /** Reads a manifest for the consent dialog; imports nothing. */
   inspectPlugin(specifier: string): Promise<{
     id: string
@@ -719,6 +730,8 @@ export interface HostOptions {
   readonly extensions?: ExtensionHost
   /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
   readonly proposedApi?: ProposedApiSwitch
+  /** Reload from the command line (`plugin/reload`); bootstrap builds it with the build's packaging. Absent, a released build's. */
+  readonly pluginReload?: PluginReloadSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
@@ -1090,6 +1103,7 @@ export class Host {
 
   readonly #extensions: ExtensionHost | null
   readonly #proposedApi: ProposedApiSwitch
+  readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
@@ -2960,6 +2974,10 @@ export class Host {
       preferences: () => this.#state.state.preferences,
       save: (patch) => this.#state.setPreferences(patch),
       reconsider: async () => { await this.#extensions?.reconsiderProposedApis?.() },
+    })
+    this.#pluginReload = options.pluginReload ?? new PluginReloadSwitch({
+      preferences: () => this.#state.state.preferences,
+      save: (patch) => this.#state.setPreferences(patch),
     })
     this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
@@ -8340,6 +8358,7 @@ export class Host {
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
       proposedApi: this.#proposedApi,
+      pluginReload: this.#pluginReload,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
@@ -9299,8 +9318,8 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      // Allow proposed APIs is a choice about this machine, and never travels.
-      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE)),
+      // Allow proposed APIs and Reload from the command line are choices about this machine, and never travel.
+      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
@@ -9434,7 +9453,7 @@ export class Host {
     let preferences = featurePreferences
     const patch = Object.fromEntries(Object.entries(
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
-    ).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE))
+    ).filter(([key]) => !MACHINE_PREFERENCES.has(key)))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
