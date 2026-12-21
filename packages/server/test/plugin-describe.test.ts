@@ -95,10 +95,10 @@ test('a plugin is described by names and schemas, never by what it stores', asyn
   assert.equal(plugin.version, '1.2.3')
   assert.equal(plugin.enabled, true)
   assert.equal(plugin.state.type, 'active', JSON.stringify(plugin.state))
-  assert.deepEqual(plugin.permissions.secrets, ['RELEASE_TOKEN'], 'a secret by name')
+  assert.deepEqual(plugin.permissions.secrets, [{ name: 'RELEASE_TOKEN', label: 'RELEASE_TOKEN', kind: 'bearer' }], 'a secret by its declaration, never its value')
   assert.ok(plugin.grants.includes('Run programs on this machine'))
   assert.ok(plugin.grants.includes('Reach api.example.com'))
-  assert.ok(plugin.grants.includes('Read the stored secret "RELEASE_TOKEN"'))
+  assert.ok(plugin.grants.includes('Sign requests with the "RELEASE_TOKEN" secret you enter for it'))
   const status = plugin.tools.find((tool) => tool.name === 'status')
   assert.deepEqual(status && { title: status.title, schema: status.inputSchema }, {
     title: 'Release status',
