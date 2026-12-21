@@ -1262,7 +1262,7 @@ one record.
 A plugin reads it with the `runRecord` proposal and `workspace.read`:
 
 ```json
-{ "id": "acme.ledger", "permissions": { "workspace": { "read": true } }, "proposedApi": ["runRecord"] }
+{ "id": "acme-ledger", "permissions": { "workspace": { "read": true } }, "proposedApi": ["runRecord"] }
 ```
 
 ```ts
