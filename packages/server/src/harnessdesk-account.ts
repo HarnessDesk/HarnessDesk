@@ -472,6 +472,14 @@ export class HarnessDeskAccount {
   async #refusedHere(generation: number) {
     if (this.#secrets) { delete this.#secrets.session; delete this.#secrets.cached; delete this.#secrets.picture; this.#pictureSource = undefined; await this.#persist() }
     if (!this.#current(generation)) return
+    if (this.#base.origin !== this.#configured.origin) {
+      // The session it stayed on that service for has ended, so whatever was still working for it stops too.
+      ++this.#generation; this.#stopTimer(); this.#stopRead(); this.#pending = undefined
+      this.#identity = undefined; this.#secrets = undefined; this.#pictureSource = undefined
+      this.#returnHome()
+      // Read its own file now, without the network, so the reload a later call would make cannot replace this notice.
+      await this.#load(false)
+    }
     this.#emit(this.#signedOut('This desk was signed out. Sign in again.'))
   }
   /**
@@ -760,14 +768,19 @@ export class HarnessDeskAccount {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('HarnessDesk could not clear its encrypted account storage.') }
     }
     this.#identity = undefined; this.#secrets = undefined; this.#pictureSource = undefined
-    if (this.#base.origin !== this.#configured.origin) {
-      // Signed out of the service it stayed on: the next sign-in is on its own, read afresh from its own file.
-      this.#base = this.#configured
-      this.#file = accountSecretsFile(this.#options.state.directory, this.#base.origin)
-      this.#loaded = undefined
-    }
+    this.#returnHome()
     this.#emit(this.#signedOut(this.#blocked()))
     return this.#snapshot
+  }
+  /**
+   * Signed out of the service it stayed on, here or from elsewhere: the next sign-in is on its own service, read afresh
+   * from its own file. The file it stayed on keeps its key, and holds no finished sign-in any more.
+   */
+  #returnHome() {
+    if (this.#base.origin === this.#configured.origin) return
+    this.#base = this.#configured
+    this.#file = accountSecretsFile(this.#options.state.directory, this.#base.origin)
+    this.#loaded = undefined
   }
   /** Remove this desk's identity after deletion or a cloud rejection of its revoked credentials. */
   deleteAccount() { return this.#serialize(async () => {

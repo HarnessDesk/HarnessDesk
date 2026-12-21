@@ -9625,8 +9625,9 @@ finished: a file holding a desk session. A sealed key is not enough. The
 account saves its key before the first request of a sign-in, and a sign-in
 that was cancelled, declined or expired leaves that key behind. The desk stays
 on production while production holds a finished sign-in and staging does not.
-A desk that finished on both goes to staging, the default. Signing out of
-production returns it to staging at once, so the next sign-in is a staging one.
+A desk that finished on both goes to staging, the default. Being signed out of
+production, from the desk or from anywhere else, returns it to staging at once,
+so the next sign-in is a staging one.
 `HARNESSDESK_CLOUD_URL` still wins, and a released build is never asked.
 
 Rule: a desk keeps its account and phone links across a change of default

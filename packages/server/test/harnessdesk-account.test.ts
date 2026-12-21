@@ -371,6 +371,32 @@ test('a desk stays on the service where its sign-in finished, and returns to its
   service.close()
 })
 
+test('a desk that stayed on production and is signed out from elsewhere signs in next on its own service', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const { origins, service } = reopenStaying(r)
+  assert.equal((await service.status()).status, 'signedIn')
+  r.refuse(); await assert.rejects(service.refreshPhones())
+  const status = await service.status()
+  assert.equal(status.status, 'signedOut')
+  assert.match(status.error ?? '', /signed out/)
+  origins.length = 0
+  await service.signIn().catch(() => {})
+  assert.deepEqual([...new Set(origins)], ['https://staging.example.com'])
+  service.close()
+})
+
+test('a desk whose production session was ended while it was closed opens on its own service', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  r.refuse()
+  const { origins, service } = reopenStaying(r)
+  await service.refreshPhones().catch(() => {})
+  assert.equal((await service.status()).status, 'signedOut')
+  origins.length = 0
+  await service.signIn().catch(() => {})
+  assert.deepEqual([...new Set(origins)], ['https://staging.example.com'])
+  service.close()
+})
+
 test('a sign-in that never finished keeps no desk off its own service', async () => {
   const r = await rig(); await r.service.signIn(); r.deny(); await r.timers.shift()!(); r.service.close()
   assert.equal((await readdir(r.dir)).filter(file => file.endsWith('.sealed')).length, 1, 'the declined sign-in left its key sealed')

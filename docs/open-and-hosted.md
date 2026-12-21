@@ -49,8 +49,9 @@ service. By default, a packaged app and a host installed from its archive sign
 in to `https://app.harnessdesk.app`, and a desktop or host run from a checkout
 signs in to `https://app-staging.harnessdesk.app`, so development never creates
 production accounts. A desk run from a checkout that finished signing in to
-production, and not to staging, stays on production until it signs out there:
-its account and phone links live on that service. A sign-in that was
+production, and not to staging, stays on production until it is signed out
+there, from the desk or from anywhere else: its account and phone links live on
+that service. A sign-in that was
 cancelled or declined does not count. `HARNESSDESK_CLOUD_URL`
 selects another HTTPS origin, and wins over either default.
 Each origin has its own encrypted desk identity. Use the intended environment
