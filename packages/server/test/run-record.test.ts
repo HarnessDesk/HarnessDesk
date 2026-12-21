@@ -259,12 +259,6 @@ test('a plugin job ends in the run record with the commit it ran at and what it 
   assert.deepEqual(job.conversation, { runtime: String(owner.runtime), sessionId: String(owner.sessionId) })
 })
 
-/** One step of the git record's answer: newest first, below the row `before` names. */
-const gitPage = (rows: readonly GitRecordEntry[], page: { readonly limit: number; readonly before?: string }): GitRecordEntry[] => {
-  const start = page.before === undefined ? 0 : rows.findIndex((row) => row.id === page.before) + 1
-  return start === 0 && page.before !== undefined ? [] : rows.slice(start, start + page.limit)
-}
-
 test('the view joins the consent record and the git record, for this project only, and pages without losing a tie', async () => {
   const directory = tempDir('hd-run-record-unit-')
   const answer = (at: number, project: string | null, answer: ConsentRecordEntry['answer'] = 'yes'): ConsentRecordEntry => ({
@@ -280,9 +274,9 @@ test('the view joins the consent record and the git record, for this project onl
     projectOf: async (folder) => folder,
     consent: async () => [answer(10, '/work/notes'), answer(11, '/work/other'), answer(30, '/work/notes', 'no')],
     // Newest first, as the git record answers.
-    published: async (project, page) => project === '/work/notes' ? gitPage([
+    published: async (project, limit) => project === '/work/notes' ? [
       row(50, 'push', 'intent'), row(40, 'observed', 'ok', 'outside'), row(30, 'pr.create', 'ok'), row(20, 'push', 'refused'), row(15, 'push', 'ok', 'person'),
-    ], page) : [],
+    ].slice(0, limit) : [],
   })
   await record.delivered({ runtime: 'fake', sessionId: 's1', turnId: 't1' }, '/work/notes', null, [{ path: 'a\u0007.txt', artifact: 'artifact:art_00000000000000000000', size: 1, sha256: '0'.repeat(64) }])
   await record.delivered({ runtime: 'fake', sessionId: 's2', turnId: 't2' }, '/work/other', null, [])
@@ -308,28 +302,46 @@ test('the view joins the consent record and the git record, for this project onl
 })
 
 test('reading on through a long git record reaches its oldest publication, past rows that are not publications', async () => {
+  // Newest first, as the git record answers: 4,500 rows written one a millisecond, every third an intent the record
+  // leaves out. One merge's three rows share an id and straddle the first window's edge, with publications between.
   const rows: GitRecordEntry[] = []
-  // 4,500 rows, newest first: every third one an intent the record leaves out.
   for (let at = 4_500; at >= 1; at--) {
-    rows.push({ id: `r${at}`, prev: null, op: 'push', repository: 'acme/notes', branch: 'main', at, outcome: at % 3 === 0 ? 'intent' : 'ok', approval: null, requester: { kind: 'person', id: 'x' } })
+    const merge = at === 2_501 || at === 2_400 || at === 2_399
+    rows.push({
+      id: merge ? 'merge-7' : `r${at}`, prev: `p${at}`, op: merge ? 'pr.merge' : 'push', repository: 'acme/notes', branch: 'main', at, approval: null,
+      outcome: at === 2_501 ? 'observed-merged' : at === 2_400 ? 'unknown' : at % 3 === 0 || at === 2_399 ? 'intent' : 'ok',
+      requester: { kind: 'person', id: 'x' },
+    })
   }
-  const steps: number[] = []
+  assert.equal(rows[1_999]!.at, 2_501, 'the first window ends on the merge\'s last row')
+  const publications = rows.filter((row) => row.outcome !== 'intent').length
+  const windows: number[] = []
+  let written = 0
   const record = new RunRecord({
     directory: tempDir('hd-run-record-long-'),
     projectOf: async (folder) => folder,
     consent: async () => [],
-    published: async (_project, page) => { steps.push(page.limit); return gitPage(rows, page) },
+    published: async (_project, limit) => {
+      windows.push(limit)
+      // Rows written between two reads come in at the top; the read carries on below where it was.
+      const fresh: GitRecordEntry[] = Array.from({ length: written }, (_, i) => ({
+        id: `n${i}`, prev: `n${i}`, op: 'push', repository: 'acme/notes', branch: 'main', at: 10_000 + i, outcome: 'ok', approval: null, requester: { kind: 'person', id: 'x' },
+      }))
+      written += 3
+      return [...fresh.reverse(), ...rows].slice(0, limit)
+    },
   })
   const seen: number[] = []
-  let before: number | undefined
+  let before: number | undefined = 5_000
   for (let pages = 0; pages < 20; pages++) {
-    const page = await record.read('/work/notes', { kinds: ['publication'], limit: 500, ...(before !== undefined ? { before } : {}) })
+    const page = await record.read('/work/notes', { kinds: ['publication'], limit: 500, before })
     seen.push(...page.entries.map((entry) => entry.at))
     if (!page.more) break
     before = page.entries[page.entries.length - 1]!.at
   }
-  assert.equal(seen.length, 3_000, 'every publication, once')
-  assert.equal(new Set(seen).size, 3_000)
+  assert.equal(seen.length, publications, 'every publication, once')
+  assert.equal(new Set(seen).size, publications)
+  assert.ok(seen.includes(2_450) && seen.includes(2_400), 'including the ones between the merge\'s rows')
   assert.equal(seen[seen.length - 1], 1, 'down to the oldest')
-  assert.ok(steps.every((limit) => limit < rows.length), 'the git record is read a step at a time')
+  assert.equal(windows[0], 2_000, 'the git record is read a window at a time')
 })

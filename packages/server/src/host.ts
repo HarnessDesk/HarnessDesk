@@ -3036,9 +3036,9 @@ export class Host {
       directory: join(this.#state.directory, 'run-record'),
       consent: () => this.#consentRecord.all(),
       // What left the machine is the git record's, for the repository the project is pinned to publish to.
-      published: async (project, page) => {
+      published: async (project, limit) => {
         const repository = await this.#gitGateway.pins.pinned(project)
-        return repository ? this.#gitGateway.record({ repository, ...page }) : []
+        return repository ? this.#gitGateway.record({ repository, limit }) : []
       },
       onError: (message, error) => this.#logger.warn(message, { error: describeError(error) }),
     })

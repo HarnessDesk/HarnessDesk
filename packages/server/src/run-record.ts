@@ -37,7 +37,7 @@ import { readGit } from './git-read.js'
 
 /** Past this a project's log is moved aside to `record.jsonl.1`, replacing the one before. */
 const ROTATE_BYTES = 8 * 1024 * 1024
-/** How many git record rows one step of a read asks for, walking back from the newest. */
+/** How many git record rows the first step of a read asks for, walking back from the newest; each step after asks for twice as many. */
 const PUBLICATION_ROWS = 2_000
 /** Operations the git record keeps that sent something off the machine. */
 const PUBLISHED: ReadonlySet<GitRecordEntry['outcome']> = new Set(['ok', 'observed-merged', 'unknown'])
@@ -47,11 +47,8 @@ export interface RunRecordOptions {
   readonly directory: string
   /** Every answer the consent record still holds, oldest first. */
   readonly consent: () => Promise<readonly ConsentRecordEntry[]>
-  /**
-   * Up to `limit` of the git record's rows for the repository a project publishes to, newest first, starting below
-   * the row `before` names when it is given; none when the project has no pin.
-   */
-  readonly published: (project: string, page: { readonly limit: number; readonly before?: string }) => Promise<readonly GitRecordEntry[]>
+  /** The newest `limit` of the git record's rows for the repository a project publishes to, newest first; none when it has no pin. */
+  readonly published: (project: string, limit: number) => Promise<readonly GitRecordEntry[]>
   /** The project key of a folder; the consent record's by default, so the two agree. */
   readonly projectOf?: (folder: string) => Promise<string | null>
   readonly onError?: (message: string, error: unknown) => void
@@ -182,6 +179,10 @@ const fromGit = (row: GitRecordEntry): RunRecordPublication | null => {
   }
 }
 
+/** One row of the git record, not another of the same operation: each row names the row written before it. */
+const sameRow = (a: GitRecordEntry, b: GitRecordEntry): boolean =>
+  a.id === b.id && a.prev === b.prev && a.at === b.at && a.outcome === b.outcome
+
 const readLines = (text: string): RunRecordEntry[] => {
   const out: RunRecordEntry[] = []
   for (const line of text.split('\n')) {
@@ -262,26 +263,37 @@ export class RunRecord {
 
   /**
    * The publications a page can draw on, newest first: walking back through
-   * the git record a step at a time, past rows that are not publications or
-   * that the query leaves out, until it has the page's worth, every one that
-   * shares the last one's time, and one older, so the page knows there is
-   * more. The git record is written as things happen, so its rows run newest
-   * first by time as well as by place.
+   * the git record, past rows that are not publications or that the query
+   * leaves out, until it has the page's worth, every one that shares the last
+   * one's time, and one older, so the page knows there is more. The git record
+   * is written as things happen, so its rows run newest first by time as well
+   * as by place.
+   *
+   * Each step asks for a longer newest-first window and carries on below the
+   * last row it looked at, found again by the row itself. An operation's rows
+   * share one id, so an id would not say where a step stopped; and rows
+   * written between steps arrive at the top of the window, above that row.
    */
   async #publications(project: string, query: RunRecordQuery): Promise<RunRecordPublication[]> {
     const limit = query.limit ?? RUN_RECORD_LIMITS.defaultRead
     const out: RunRecordPublication[] = []
-    let before: string | undefined
-    for (;;) {
-      const rows = await this.#options.published(project, { limit: PUBLICATION_ROWS, ...(before !== undefined ? { before } : {}) })
-      for (const row of rows) {
+    let last: GitRecordEntry | undefined
+    for (let window = PUBLICATION_ROWS; ; window *= 2) {
+      const rows = await this.#options.published(project, window)
+      const seen = last === undefined ? -1 : rows.findIndex((row) => sameRow(row, last!))
+      if (last !== undefined && seen < 0) {
+        // Rows written since the last step pushed it out of this window; a longer one finds it, unless the record ends first.
+        if (rows.length < window) return out
+        continue
+      }
+      for (const row of rows.slice(seen + 1)) {
+        last = row
         const entry = fromGit(row)
         if (entry === null || !runRecordMatches(entry, query)) continue
         out.push(entry)
         if (out.length > limit && entry.at !== out[out.length - 2]!.at) return out
       }
-      if (rows.length < PUBLICATION_ROWS) return out
-      before = rows[rows.length - 1]!.id
+      if (rows.length < window) return out
     }
   }
 
