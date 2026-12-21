@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.3.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.4.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.3.0'
+export type PluginApiVersion = '1.4.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -684,7 +684,13 @@ export interface HookSpec {
 
 export type HookVerdictLike = void | { decision: "allow" } | { decision: "ask"; reason: string } | { decision: "deny"; reason: string }
 
+export interface HttpAuth {
+  readonly scopes?: readonly string[]
+  readonly secret: string
+}
+
 export interface HttpRequestInit {
+  readonly auth?: HttpAuth
   readonly body?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly method?: string
@@ -839,7 +845,7 @@ export interface PluginManifest {
     readonly network?: {
       readonly hosts: readonly string[]
     }
-    readonly secrets?: readonly string[]
+    readonly secrets?: readonly (PluginSecretDeclaration | string)[]
     readonly shell?: boolean
     readonly team?: boolean
     readonly ui?: {
@@ -890,7 +896,7 @@ export interface PluginManifestPermissions {
   readonly network?: {
     readonly hosts?: readonly string[]
   }
-  readonly secrets?: readonly string[]
+  readonly secrets?: readonly (PluginManifestSecret | string)[]
   readonly shell?: boolean
   readonly team?: boolean
   readonly ui?: {
@@ -900,6 +906,22 @@ export interface PluginManifestPermissions {
     readonly read?: boolean
     readonly write?: boolean
   }
+}
+
+export interface PluginManifestSecret {
+  readonly hosts?: readonly string[]
+  readonly kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+  readonly label?: string
+  readonly name: string
+  readonly read?: boolean
+}
+
+export interface PluginSecretDeclaration {
+  readonly hosts?: readonly string[]
+  readonly kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+  readonly label: string
+  readonly name: string
+  readonly read?: true
 }
 
 export type PluginSource = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
@@ -1179,6 +1201,7 @@ export interface ProposedApis {
   readonly artifacts: ArtifactsApi
   readonly consent: ConsentApi
   readonly jobs: JobsApi
+  readonly secrets: SecretsApi
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
@@ -1252,4 +1275,24 @@ export interface PluginJobStatus {
   readonly job: PluginJob
   readonly log: string
   readonly logTruncated: boolean
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface PluginSecretDescription {
+  readonly owner?: PluginSecretOwner
+  readonly ownerName?: string
+  readonly role?: string
+  readonly set: boolean
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export type PluginSecretOwner = "lead" | "person"
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export type PluginSecretValue = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface SecretsApi {
+  describe: (name: string) => Promise<PluginSecretDescription>
+  read: (name: string) => Promise<PluginSecretValue>
 }

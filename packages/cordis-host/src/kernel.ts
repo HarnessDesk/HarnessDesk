@@ -23,6 +23,7 @@ import {
   type PluginInstance,
   type PluginInstanceId,
   type PluginPermissions,
+  type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
   type ScopeQuery,
@@ -117,8 +118,13 @@ export interface PluginManifest {
    */
   readonly engines?: { readonly harnessdesk: string }
   readonly source?: PluginSource
-  /** Anything not declared is denied. */
-  readonly permissions?: Partial<PluginPermissions>
+  /**
+   * Anything not declared is denied. `secrets` takes the first shape too, a
+   * bare name, as the manifest file does: it is read as a `bearer` token.
+   */
+  readonly permissions?: Partial<Omit<PluginPermissions, 'secrets'>> & {
+    readonly secrets?: readonly (string | PluginSecretDeclaration)[]
+  }
   readonly configSchema?: JsonSchema
   /** The screen it declares, under the `app` grant (`app.ts`). */
   readonly app?: PluginAppManifest
@@ -190,7 +196,7 @@ interface Loaded {
 }
 
 export const mergePermissions = (
-  requested: Partial<PluginPermissions> | undefined,
+  requested: PluginManifest['permissions'],
 ): PluginPermissions => ({
   workspace: { ...NO_PERMISSIONS.workspace, ...requested?.workspace },
   shell: requested?.shell ?? false,
@@ -204,7 +210,8 @@ export const mergePermissions = (
   editor: requested?.editor ?? false,
   team: requested?.team ?? false,
   forge: requested?.forge ?? false,
-  secrets: requested?.secrets ?? [],
+  // A built-in written for the first shape lists names: each is a bearer token.
+  secrets: (requested?.secrets ?? []).map((one) => typeof one === 'string' ? { name: one, label: one, kind: 'bearer' as const } : one),
   app: requested?.app ?? false,
 })
 
@@ -436,7 +443,12 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Ownership is planted on the plugin's own context before it is loaded, so
     // the first thing `apply()` registers is already attributed correctly.
     // Every child context the plugin creates inherits it.
-    const { entry: registered, meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
+    const { entry: registered, meta } = this.#runtime.register(
+      entry.instanceId,
+      entry.permissions,
+      entry.definition.manifest.toolsDescription,
+      entry.definition.manifest.proposedApi,
+    )
     // The proposed APIs it named are planted beside the owner, the same way.
     let granted: Record<string, unknown>
     try {

@@ -39,6 +39,7 @@ import {
   TrashIcon,
 } from './Icons'
 import { InstallPlugin } from './InstallPlugin'
+import { PluginSecrets } from './PluginSecrets'
 import {
   Button,
   MenuItem,
@@ -403,13 +404,14 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
           {/* `describePermissions` never answers with nothing — a plugin holding
               no grant gets the sentence saying so — so there is no empty case to
               carry here. The key takes the index because two identical lines are
-              reachable: `secrets` is read off the manifest without deduplication,
-              and a manifest may list one twice. */}
+              still reachable: two secrets may share a label. */}
           {grants.map((grant, at) => (
             <Row key={`${at}-${grant}`} title={grant} />
           ))}
         </Rows>
       </Section>
+
+      <PluginSecrets plugin={plugin} />
 
       {plugin.configSchema && (
         <Section title="Configuration">

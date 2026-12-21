@@ -1,5 +1,5 @@
 import type { JsonSchema, PluginActionDeclaration, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
-import { readPluginActions } from '@harnessdesk/protocol'
+import { readPluginActions, readPluginSecretDeclarations } from '@harnessdesk/protocol'
 
 import { namesAppProposal } from './app.js'
 import type { PluginAppManifest, PluginManifest } from './kernel.js'
@@ -73,7 +73,8 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     team: source['team'] === true,
     forge: source['forge'] === true ? true : isRecord(source['forge']) && (source['forge']['publish'] === true || source['forge']['write'] === true)
       ? { publish: source['forge']['publish'] === true, write: source['forge']['write'] === true } : false,
-    secrets: asStringArray(source['secrets']),
+    // A malformed `secrets` list declares none (`parseManifest` refuses it outright).
+    secrets: readPluginSecretDeclarations(source['secrets']).declarations,
     app: source['app'] === true,
   }
 }
@@ -229,6 +230,10 @@ export const parseManifest = (
     }
   }
 
+  // Secrets: each names its kind, and a kind this host cannot sign with is
+  // refused here rather than declared and unusable.
+  const secrets = readPluginSecretDeclarations(isRecord(raw['permissions']) ? raw['permissions']['secrets'] : undefined)
+  if (secrets.problem) throw new ManifestError(context.path, secrets.problem)
   // Proposed APIs: every name must be one this host offers (`proposals.ts`).
   let proposedApi: readonly string[] | undefined
   if (raw['proposedApi'] !== undefined) {
