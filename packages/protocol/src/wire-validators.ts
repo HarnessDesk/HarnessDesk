@@ -21,7 +21,7 @@ import { CEILING_LEVELS } from './ceiling.js'
 import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
-import { PROPOSED_API_PREFERENCE } from './capability.js'
+import { PLUGIN_RELOAD_PREFERENCE, PROPOSED_API_PREFERENCE } from './capability.js'
 import { PLUGIN_INDEX_PREFERENCE, isPackageDigest } from './plugin-updates.js'
 import type {
   ClientToHost,
@@ -664,6 +664,25 @@ const findingValidators = {
 }
 
 /**
+ * The reload door's folder: an absolute, printable path, which the host
+ * resolves to its real path before it compares it with anything; and the
+ * fingerprint the command line took of it, a sha256 in hex.
+ */
+const pluginFolder: Validator<string> = (value, path = '') => {
+  const text = isString(value, path)
+  const absolute = text.startsWith('/') || /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('\\\\')
+  if (text.length === 0 || text.length > 4096 || !absolute || /[\u0000-\u001f\u007f]/.test(text)) {
+    throw new ValidationError(path, 'expected the absolute path of a plugin folder')
+  }
+  return text
+}
+const folderFingerprint: Validator<string> = (value, path = '') => {
+  const text = isString(value, path)
+  if (!/^[0-9a-f]{64}$/.test(text)) throw new ValidationError(path, 'expected a folder fingerprint: 64 lowercase hex digits')
+  return text
+}
+
+/**
  * Intake's person controls. A root is an absolute, printable path the host
  * then confines; an id is a trigger's slug; a token or cursor is at most 200
  * printable characters and means nothing here; money is finite and bounded.
@@ -1114,6 +1133,7 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
     if (/^mcp/i.test(key)) throw new ValidationError(`${path}.${key}`, 'MCP client starts are set through their own control')
     if (key === PROPOSED_API_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'Allow proposed APIs is set through its own control')
     if (key === PLUGIN_INDEX_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'The plugin index is set through its own control')
+    if (key === PLUGIN_RELOAD_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'Reload from the command line is set through its own control')
     if (key === QUESTION_WAIT_PREFERENCE && !(QUESTION_WAITS as readonly unknown[]).includes(patch[key])) {
       throw new ValidationError(`${path}.${key}`, `expected one of: ${QUESTION_WAITS.join(', ')}`)
     }
@@ -2209,6 +2229,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/inspect': shape({ specifier: isString }),
   'plugin/install': shape({ specifier: isString, manifestDigest: isString, packageDigest: optional(packageDigestField) }),
   'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean) }),
+  // Answered on the client surface too, so nothing beyond the id is taken.
+  'plugin/api': goalShape({}),
+  'plugin/describe': goalShape({ pluginId: atMost(64, isFilled) }),
   'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/secrets/list': goalShape({ pluginId: atMost(64, isFilled) }),
   'plugin/secrets/set': goalShape({
@@ -2225,6 +2248,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/rollback': shape({ pluginId: isString }),
   'plugin/index/read': shape({ refresh: optional(isBoolean) }),
   'plugin/index/set': shape({ url: nullableString }),
+  'plugin/reload': goalShape({ folder: pluginFolder, fingerprint: folderFingerprint }),
+  'plugin/reload/read': isObject,
+  'plugin/reload/allow': shape({ allowed: isBoolean }),
   'capability/list': shape({
     kind: literalUnion('tool', 'hook', 'context', 'command', 'ui', 'agent', 'resource'),
     workspaceRoot: optional(isString),

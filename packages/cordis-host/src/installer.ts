@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -342,8 +342,10 @@ export const install = async (specifier: string, reviewed?: string, options: Ins
     await mkdir(join(pluginsRoot(), '.staging'), { recursive: true })
     try {
       // `verbatimSymlinks`: a link is copied as written. Without it a link
-      // inside the package is rewritten to point back into the source.
-      await cp(inspected.directory, incoming, { recursive: true, verbatimSymlinks: true })
+      // inside the package is rewritten to point back into the source. A
+      // folder named by a link is copied from where it really is: copied
+      // as written, the link itself would be installed in place of a copy.
+      await cp(inspected.fetched ? inspected.directory : await realpath(inspected.directory), incoming, { recursive: true, verbatimSymlinks: true })
       await assertSelfContained(incoming)
       if (reviewed !== undefined && manifestDigest(await readManifestBytes(incoming)) !== reviewed) throw changed()
       // The installed copy remembers its origin, so "Update from source" can
@@ -351,7 +353,7 @@ export const install = async (specifier: string, reviewed?: string, options: Ins
       // manifest's own idea of its source is this directory, which is useless.
       await writeFile(
         join(incoming, SOURCE_FILENAME),
-        JSON.stringify(inspected.manifest.source ?? { kind: 'local', path: resolve(specifier) }),
+        JSON.stringify(await sourceRecord(inspected.manifest.source ?? { kind: 'local', path: resolve(specifier) }, inspected.directory)),
       )
       await recordInstall(id, incoming, options)
       await swapIntoPlace(id, incoming, options.fs)
@@ -651,6 +653,8 @@ const cleanSource = (source: PluginSource): PluginSource => {
     const { url, ref, commit, directory } = source
     return { kind: 'git', url, ref, commit, ...(directory ? { directory } : {}) }
   }
+  // A folder's real path is the reload door's to read (`installedFrom`), not part of the origin a page shows.
+  if (source.kind === 'local') return { kind: 'local', path: source.path }
   if (source.kind !== 'npm') return source
   const { specifier, version, integrity } = source as { specifier: string; version?: unknown; integrity?: unknown }
   return {
@@ -673,6 +677,145 @@ const recordedSource = async (directory: string): Promise<PluginSource> => {
     // Installed before origins were recorded.
   }
   return { kind: 'local', path: directory }
+}
+
+/**
+ * What an install writes down about where it came from. A folder also keeps
+ * its real path, as it was at install: the reload door (`installedFrom`)
+ * reaches only the folder the person named then, and a link placed on that
+ * path since cannot send it to another.
+ */
+const sourceRecord = async (source: PluginSource, directory: string): Promise<PluginSource | (PluginSource & { readonly real: string })> =>
+  source.kind === 'local' ? { kind: 'local', path: source.path, real: await realpath(directory) } : source
+
+/**
+ * The folder an installed copy was installed from, by path: where it was
+ * named and its real path then, or null for a copy installed from npm, or
+ * from nothing this desk recorded. A copy installed before real paths were
+ * recorded has only the path, and its `real` is null.
+ */
+export const installedFrom = async (directory: string): Promise<{ readonly path: string; readonly real: string | null } | null> => {
+  let recorded: unknown
+  try {
+    recorded = JSON.parse(await readFile(join(directory, SOURCE_FILENAME), 'utf8'))
+  } catch {
+    return null
+  }
+  if (!isPluginSource(recorded) || recorded.kind !== 'local') return null
+  const real = (recorded as { real?: unknown }).real
+  return { path: recorded.path, real: typeof real === 'string' && isAbsolute(real) ? real : null }
+}
+
+/** Left out of a reload's copy and its fingerprint: history, which the plugin never runs and which can be large. */
+const NOT_RELOADED = '.git'
+
+/**
+ * A plugin folder's state, without reading a file's contents: each entry's
+ * path, kind, size, change time to the nanosecond and inode, and where a link
+ * points. Two equal fingerprints taken around a copy say nothing was written
+ * while it was made. `plugin dev` takes one before and after its check and
+ * hands it to the desk, which holds its copy to it, so what loads is what
+ * was checked, never half of a file still being written.
+ */
+export const folderFingerprint = async (directory: string): Promise<string> => {
+  const hash = createHash('sha256')
+  const walk = async (at: string, prefix: string): Promise<void> => {
+    const entries = (await readdir(at, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    for (const entry of entries) {
+      if (prefix === '' && entry.name === NOT_RELOADED) continue
+      const path = join(at, entry.name)
+      const name = prefix + entry.name
+      const info = await lstat(path, { bigint: true })
+      const kind = info.isSymbolicLink() ? 'l' : info.isDirectory() ? 'd' : info.isFile() ? 'f' : 'o'
+      hash.update(`${kind}\0${name}\0${info.size}\0${info.mtimeNs}\0${info.ino}\0`)
+      if (kind === 'l') hash.update(`${await readlink(path)}\0`)
+      if (kind === 'd') await walk(path, `${name}/`)
+    }
+  }
+  await walk(directory, '')
+  return hash.digest('hex')
+}
+
+/** Why a reload copied nothing: the folder was written to after it was checked, or while it was copied. */
+export class FolderMovedError extends Error {
+  constructor() {
+    super('The folder changed after it was checked, so nothing was loaded. It is checked again.')
+    this.name = 'FolderMovedError'
+  }
+}
+
+/** A plugin's next copy, made and checked beside the installed one; `commit` moves it into place. */
+export interface StagedReload {
+  /** Replaces the installed copy with this one. A copy that cannot be moved in leaves the installed one as it was. */
+  readonly commit: () => Promise<void>
+  /** Removes the staged copy, when it is not used. */
+  readonly discard: () => Promise<void>
+}
+
+/**
+ * Copies a plugin installed from a folder again, from that folder, for the
+ * reload door. Nothing it copies runs, and the installed copy is not touched
+ * until `commit`, so a refused copy leaves the running plugin as it was.
+ *
+ * `agreed` is the digest of the manifest the person agreed to: a copy whose
+ * manifest is any other is refused. `fingerprint` is `folderFingerprint` as
+ * the caller took it when it checked the folder: the folder must be in that
+ * state before the copy and still be in it after, or `FolderMovedError`.
+ * The copy leaves out the folder's `.git`, and is held to the same rules as
+ * an install: no link that leads outside it.
+ */
+export const stageReload = async (
+  root: string,
+  id: string,
+  from: { readonly path: string; readonly real: string },
+  agreed: string,
+  fingerprint: string,
+): Promise<StagedReload> => {
+  if (!isPluginId(id)) throw new InstallError(`"${id}" is not a plugin id`)
+  if ((await folderFingerprint(from.real)) !== fingerprint) throw new FolderMovedError()
+  const staging = join(root, '.staging')
+  const incoming = join(staging, `${id}.reload-${randomUUID()}`)
+  await mkdir(staging, { recursive: true })
+  const discard = () => rm(incoming, { recursive: true, force: true })
+  try {
+    await cp(from.real, incoming, {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (source) => !(dirname(source) === from.real && basename(source) === NOT_RELOADED),
+    })
+    if ((await folderFingerprint(from.real)) !== fingerprint) throw new FolderMovedError()
+    await assertSelfContained(incoming)
+    const bytes = await readManifestBytes(incoming)
+    if (manifestDigest(bytes) !== agreed) {
+      throw new InstallError(`The manifest of ${id} is not the one you agreed to, so nothing was loaded.`)
+    }
+    const copied = parseManifestBytes(bytes, incoming, { kind: 'local', path: from.path })
+    if (copied.manifest.id !== id) throw new InstallError(`The folder holds ${JSON.stringify(copied.manifest.id)}, not ${JSON.stringify(id)}.`)
+    await writeFile(join(incoming, SOURCE_FILENAME), JSON.stringify({ kind: 'local', path: from.path, real: from.real }))
+  } catch (error) {
+    await discard()
+    throw error
+  }
+  const target = join(root, id)
+  return {
+    discard,
+    commit: async () => {
+      // Moved aside first and put back if the new copy cannot go in, so a
+      // failure here leaves a copy installed, never none.
+      const aside = join(staging, `${id}.previous-${randomUUID()}`)
+      const had = await rename(target, aside).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false
+        throw error
+      })
+      try {
+        await rename(incoming, target)
+      } catch (error) {
+        if (had) await rename(aside, target)
+        throw error
+      }
+      if (had) await rm(aside, { recursive: true, force: true })
+    },
+  }
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   type PluginSecretDeclaration,
 } from '@harnessdesk/protocol'
 
+import { describePlugin, pluginApiOffer } from '../plugin-describe.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
 /** The plugin index's address, as `plugin/index/set` saved it; null when none is set, the default. */
@@ -107,6 +108,10 @@ export const pluginMethods = {
     return null
   },
 
+  'plugin/api': (ctx) => pluginApiOffer(ctx.proposedApi.read().allowed),
+
+  'plugin/describe': (ctx, params) => describePlugin(ctx.extensions().plugins(), params.pluginId),
+
   'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
 
   // A plugin's secrets. The declarations are the host's record of the
@@ -155,6 +160,26 @@ export const pluginMethods = {
     await ctx.state.setPreferences({ [PLUGIN_INDEX_PREFERENCE]: url })
     return await ctx.extensions().readPluginIndex?.(url, true) ?? { url, entries: [] }
   },
+
+  // The command line's reload door. Asked first, before anything about the
+  // folder is read: with the switch off it says nothing about what is installed.
+  'plugin/reload': async (ctx, params) => {
+    if (!ctx.pluginReload.allowed()) {
+      return {
+        outcome: 'refused', plugin: null,
+        message: 'Reload from the command line is off on this desk. Turn it on in Customize › Plugins, under Developer.',
+      } as const
+    }
+    const extensions = ctx.extensions()
+    if (!extensions.reloadPlugin) {
+      return { outcome: 'refused', plugin: null, message: 'This desk cannot reload installed plugins.' } as const
+    }
+    return extensions.reloadPlugin(params.folder, params.fingerprint)
+  },
+
+  'plugin/reload/read': (ctx) => ctx.pluginReload.read(),
+
+  'plugin/reload/allow': (ctx, params) => ctx.pluginReload.set(params.allowed),
 
   'capability/list': (ctx, params) => {
     const { kind, ...scope } = params

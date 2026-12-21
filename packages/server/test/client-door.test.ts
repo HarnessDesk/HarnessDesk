@@ -157,6 +157,25 @@ test('the client hello exposes library reads and the door refuses its write meth
   }
 })
 
+test('an outside client reads what the desk offers plugins, and one plugin, but not the list they are built from', async t => {
+  const { door } = await rig(t)
+  const peer = await Peer.open(door.socketPath)
+  t.after(() => peer.socket.close())
+  const hello = await peer.call('client/hello', { client: { name: 'example-client', version: '1.0.0' }, protocol: 1, pid: 42, surface: 'mcp' })
+  assert.equal(hello.ok, true, JSON.stringify(hello))
+  for (const method of ['plugin/api', 'plugin/describe']) assert.ok(hello.result.methods.includes(method), method)
+  const offer = await peer.call('plugin/api', {})
+  assert.match(offer.result?.apiVersion ?? '', /^\d+\.\d+\.\d+$/, JSON.stringify(offer))
+  // This rig runs no extension kernel, so the answer is the handler's own; what matters here is that the door let it through.
+  const described = await peer.call('plugin/describe', { pluginId: 'acme.missing' })
+  assert.notEqual(described.error?.code, 'notOnClientSurface', JSON.stringify(described))
+  assert.notEqual(described.error?.code, 'forbidden', JSON.stringify(described))
+  assert.equal((await peer.call('plugin/describe', { pluginId: 'acme.missing', config: true })).error?.code, 'badRequest')
+  for (const method of ['plugin/list', 'plugin/configure', 'plugin/log']) {
+    assert.equal((await peer.call(method, {})).error?.code, 'notOnClientSurface', method)
+  }
+})
+
 const source = `version: 2
 name: Demo
 roles:
@@ -1248,6 +1267,25 @@ test('an MCP client cannot continue an earlier Run: Run again is work on an exis
   assert.ok(started.result?.id, JSON.stringify(started))
   assert.notEqual(started.result.goal, earlier.goal)
   assert.equal((await h.host.call('app/mcpStarts/get', {})).started, 1)
+})
+
+test('the plugin reload door answers the command line only, never an MCP client', async t => {
+  const { door } = await rig(t)
+  const client = await Peer.open(door.socketPath)
+  const tool = await Peer.open(door.socketPath)
+  t.after(() => { client.socket.close(); tool.socket.close() })
+  const hello = await client.hello()
+  assert.ok(hello.result.methods.includes('plugin/reload'))
+  await tool.call('client/hello', { client: { name: 'test', version: '1' }, protocol: 1, surface: 'mcp' })
+  const params = { folder: '/work/demo', fingerprint: 'a'.repeat(64) }
+  assert.equal((await tool.call('plugin/reload', params)).error.code, 'notOnClientSurface')
+  for (const method of ['plugin/reload/read', 'plugin/reload/allow']) {
+    assert.equal((await client.call(method, { allowed: true })).error.code, 'notOnClientSurface', `${method} is the window's`)
+  }
+  // A released build, with the switch off: refused, saying nothing about the folder.
+  const answer = await client.call('plugin/reload', params)
+  assert.equal(answer.result.outcome, 'refused', JSON.stringify(answer))
+  assert.match(answer.result.message, /Reload from the command line is off/)
 })
 
 test('a client cannot use a brief to bypass the start policy or send into an arbitrary chat', async t => {

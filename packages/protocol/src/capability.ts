@@ -680,6 +680,58 @@ export interface PluginAppInfo {
 }
 
 /**
+ * What this desk offers plugins (`plugin/api`), as `harnessdesk plugin
+ * inspect` lists it: the plugin API version a manifest's
+ * `engines.harnessdesk` is held to, the members of `ctx` every plugin gets,
+ * and each proposed API with whether a plugin that names it runs here.
+ */
+export interface PluginApiOffer {
+  readonly apiVersion: string
+  readonly services: readonly string[]
+  readonly proposals: readonly {
+    readonly name: string
+    readonly description: string
+    readonly allowed: boolean
+  }[]
+}
+
+/**
+ * One plugin, as `harnessdesk plugin inspect <id>` shows it
+ * (`plugin/describe`): names and schemas only. It carries the names of the
+ * secrets the plugin may read but never a value, and the schema of its
+ * settings but never what is stored in them.
+ */
+export interface PluginDescription {
+  readonly id: string
+  readonly name: string
+  readonly version: string | null
+  readonly description: string | null
+  readonly source: PluginSource
+  readonly enabled: boolean
+  readonly state: PluginState
+  readonly permissions: PluginPermissions
+  /** `permissions` as the sentences the install dialog shows. */
+  readonly grants: readonly string[]
+  readonly tools: readonly {
+    readonly name: string
+    readonly namespace: string
+    readonly title: string | null
+    readonly description: string
+    readonly inputSchema: JsonSchema
+    readonly requiresApproval: boolean
+    readonly action: string | null
+  }[]
+  readonly jobs: readonly {
+    readonly name: string
+    readonly title: string
+    readonly description: string | null
+    readonly inputSchema: JsonSchema
+  }[]
+  readonly actions: readonly import('./plugin-actions.js').PluginAction[]
+  readonly settingsSchema: JsonSchema | null
+}
+
+/**
  * Whether plugins that name proposed APIs may run here. A build run from
  * source always lets them (`packaged` false); a released build only while
  * the person's switch, `saved`, is on.
@@ -695,6 +747,39 @@ export interface ProposedApiState {
  * writes it, because that is what starts and stops the plugins it decides.
  */
 export const PROPOSED_API_PREFERENCE = 'allowProposedApi'
+
+/**
+ * Whether the command line may reload plugins here (`plugin/reload`): always
+ * in a build run from source (`packaged` false), and in a released build only
+ * while the person's switch, `saved`, is on.
+ */
+export interface PluginReloadState {
+  readonly packaged: boolean
+  readonly saved: boolean
+  readonly allowed: boolean
+}
+
+/** The host preference that keeps that switch. Only `plugin/reload/allow` writes it. */
+export const PLUGIN_RELOAD_PREFERENCE = 'allowPluginReload'
+
+/**
+ * What `plugin/reload` did with a save:
+ * - `reloaded`: the new copy is in, and its process started;
+ * - `failed`: the new copy is in, and its code did not start (`message` says why, as its page does);
+ * - `review`: its manifest changed, so nothing was loaded, and the window asks the person;
+ * - `refused`: nothing was loaded, for the reason `message` gives, and what ran runs on;
+ * - `notInstalled`: no plugin on this desk was installed by path from that folder;
+ * - `moved`: the folder changed after it was checked, so nothing was loaded; check it again.
+ */
+export type PluginReloadOutcome = 'reloaded' | 'failed' | 'review' | 'refused' | 'notInstalled' | 'moved'
+
+export interface PluginReloadResult {
+  readonly outcome: PluginReloadOutcome
+  /** The plugin it reached, when it reached one. */
+  readonly plugin: { readonly id: string; readonly name: string } | null
+  /** One sentence for the person who saved. */
+  readonly message: string
+}
 
 // -------------------------------------------------------------------- events
 
@@ -719,6 +804,20 @@ export type ExtensionEvent =
       readonly owner: PluginInstanceId
       readonly level: 'debug' | 'info' | 'warn' | 'error'
       readonly message: string
+    }
+  | {
+      /**
+       * A save reached the reload door, and the plugin's manifest is not the
+       * one the person agreed to: nothing was loaded, and the window shows
+       * the install dialog for `source`, the folder it was installed from.
+       * `manifestDigest` is the manifest's now, so the same one is not asked
+       * about twice. Only the host says this; a plugin's process cannot.
+       */
+      readonly type: 'plugin/review'
+      readonly pluginId: string
+      readonly name: string
+      readonly source: string
+      readonly manifestDigest: string
     }
 
 // ------------------------------------------------------------------ invoking

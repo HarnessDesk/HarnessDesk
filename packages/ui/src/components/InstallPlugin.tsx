@@ -68,11 +68,13 @@ interface Inspected {
 /** What the dialog was opened for, which names it: a folder read again, an update a check found, or an index entry. */
 export type InstallPurpose = 'source' | 'update' | 'index'
 
-export const InstallPlugin = ({ onClose, source, purpose = 'source' }: {
+export const InstallPlugin = ({ onClose, source, purpose = 'source', reason }: {
   onClose: () => void
   /** Read at once: an installed plugin's source folder, an update's package, or an index entry (`index:<id>@<version>`). */
   source?: string
   purpose?: InstallPurpose
+  /** Why the dialog opened by itself, when the person did not open it: said above what it shows. */
+  reason?: string
 }) => {
   const store = useStore()
   const plugins = useSnapshot().plugins
@@ -169,6 +171,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source' }: {
         </>
       }
     >
+      {reason && <Note ink="muted">{reason}</Note>}
       {!inspected ? (
         <>
           <Field label="Plugin folder or package">{control =>

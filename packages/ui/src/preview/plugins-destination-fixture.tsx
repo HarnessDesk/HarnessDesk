@@ -110,10 +110,16 @@ const wordCountUpdate = {
 // or shows the plugin with secrets, which runs only with it on.
 const source = query.get('frame-proposed-api') === 'source'
 let proposedSaved = secretsPage
+// Reload from the command line: the same two builds, beside it in Developer.
+let reloadSaved = false
 Object.assign(snapshot, {
   plugins: [configured, ...snapshot.plugins.slice(1), ...(updates ? [releaseNotes, wordCount] : []), failed, ...(stoppedFrame ? [stopped] : []), ...(secretsPage ? [release] : [])], contributions: configured.contributions,
   proposedApi: { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved },
+  pluginReload: { packaged: !source, saved: false, allowed: source },
 })
+// A save from `harnessdesk plugin dev` whose manifest now asks for more: the window shows the update review.
+const review = query.get('frame-plugin-review') === '1'
+if (review) Object.assign(snapshot, { pluginReview: { pluginId: 'sample', name: 'Sample plugin', source: '/work/plugins/sample', manifestDigest: '1'.repeat(64) } })
 const store = frameDestinationStore(fixture)
 const request = store.transport.request.bind(store.transport)
 store.transport.request = (async (method, params) => {
@@ -123,7 +129,9 @@ store.transport.request = (async (method, params) => {
   }
   if (method === 'plugin/inspect') {
     if (updates && (params as { specifier: string }).specifier === '@acme/word-count@0.4.0') return wordCountUpdate
-    return { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
+    return review
+      ? { id: 'sample', name: 'Sample plugin', description: 'Synthetic permissions example.', source: { kind: 'local', path: '/work/plugins/sample' }, permissions: ['Read workspace files', 'Run shell commands'], alreadyInstalled: true, manifestDigest: '1'.repeat(64) }
+      : { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
   }
   if (method === 'plugin/updates/check') return updates ? updateCheck : { checkedAt: CHECKED_AT, updates: [] }
   if (method === 'plugin/index/read' || method === 'plugin/index/set') return updates ? pluginIndex : { url: null, entries: [] }
@@ -145,6 +153,10 @@ store.transport.request = (async (method, params) => {
   if (method === 'plugin/proposedApi/read' || method === 'plugin/proposedApi/set') {
     if (method === 'plugin/proposedApi/set') proposedSaved = (params as { allowed: boolean }).allowed
     return { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved }
+  }
+  if (method === 'plugin/reload/read' || method === 'plugin/reload/allow') {
+    if (method === 'plugin/reload/allow') reloadSaved = (params as { allowed: boolean }).allowed
+    return { packaged: !source, saved: reloadSaved, allowed: source || reloadSaved }
   }
   return request(method, params as never)
 }) as typeof store.transport.request
