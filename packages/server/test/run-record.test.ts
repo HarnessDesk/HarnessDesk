@@ -20,6 +20,8 @@ import {
 import { Host, StateStore } from '../src/index.js'
 import { DELIVERED_OWNER, DELIVER_FILES, DELIVERY_MAX_BYTES, DeliveryRegistry } from '../src/deliverables.js'
 import type { GitRecordEntry } from '../src/git-gateway/record.js'
+import type { HostContext } from '../src/methods/context.js'
+import { PluginJobs } from '../src/plugin-jobs.js'
 import { RunRecord } from '../src/run-record.js'
 import { toolCeiling } from '../src/ceilings/tools.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -48,8 +50,8 @@ const repository = (): { cwd: string; head: string } => {
   return { cwd, head: git(cwd, 'rev-parse', 'HEAD') }
 }
 
-const desk = async (t: TestContext) => {
-  const { cwd, head } = repository()
+const desk = async (t: TestContext, project: { cwd: string; head: string | null } = repository()) => {
+  const { cwd, head } = project
   const runtime = new FakeRuntime({ capabilities: { pluginTools: true } })
   const quiet = new FakeRuntime({ id: runtimeId('fake-quiet'), name: 'Quiet' })
   const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
@@ -221,6 +223,37 @@ test('a conversation in a subfolder delivers and records its paths from that sub
   assert.deepEqual((view.entries.find((entry) => entry.kind === 'delivered') as RunRecordDelivered).files.map((file) => file.path), ['src/notes.md'])
 })
 
+test('a conversation in a subfolder of a project with no Git repository keeps its turn in that project\'s record', async (t) => {
+  const folder = realpathSync(tempDir('hd-run-record-plain-'))
+  mkdirSync(join(folder, 'src'))
+  writeFileSync(join(folder, 'src', 'notes.md'), 'the subfolder\'s notes\n')
+  const { cwd, runtime, host, registry, read } = await desk(t, { cwd: folder, head: null })
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(cwd, 'src') } })
+  const owner = { runtime: runtime.info.id, sessionId: created.id as SessionId }
+  await host.call('turn/send', { ...owner, input: [{ type: 'text', text: 'Write the notes.' }] })
+  const record = host.registry.get(owner.runtime, owner.sessionId)!
+  await until(() => record.running.size === 1, 5_000, 'the turn to run')
+  const turnId = [...record.running][0]! as TurnId
+
+  const delivered = await registry.invokeTool(DELIVER_FILES, { files: ['notes.md'] }, { ...owner, workspaceRoot: cwd, turnId })
+  assert.match(text(delivered), /^Delivered one file: src\/notes\.md /)
+  runtime.emit({
+    type: 'item/completed', sessionId: owner.sessionId, turnId,
+    item: { id: itemId('fc-plain'), type: 'fileChange', status: 'completed', changes: [{ path: 'app.ts', kind: { type: 'add' }, diff: '' }] },
+  })
+  runtime.sessions.get(owner.sessionId)!.finish('Done.')
+  await until(() => record.running.size === 0, 5_000, 'the turn to end')
+  let view = await read({ turnId })
+  for (let i = 0; i < 100 && !view.entries.some((entry) => entry.kind === 'turn'); i++) {
+    await new Promise((done) => setTimeout(done, 20))
+    await host.runRecord.settled()
+    view = await read({ turnId })
+  }
+  // Both under the open project, read from its own folder: the turn's change and the turn's delivery.
+  assert.deepEqual((view.entries.find((entry) => entry.kind === 'turn') as RunRecordTurn | undefined)?.changed, [{ path: 'src/app.ts', change: 'add' }])
+  assert.deepEqual((view.entries.find((entry) => entry.kind === 'delivered') as RunRecordDelivered).files.map((file) => file.path), ['src/notes.md'])
+})
+
 test('a turn the quit cuts still puts the files it changed in the run record before the desk is gone', async (t) => {
   const { cwd, runtime, host, owner, stateDir } = await desk(t)
   await host.call('turn/send', { ...owner, input: [{ type: 'text', text: 'Change the app.' }] })
@@ -275,6 +308,66 @@ test('a plugin job ends in the run record with the commit it ran at and what it 
   assert.equal(job.artifacts.length, 1)
   assert.match(job.artifacts[0]!, /^artifact:art_/)
   assert.deepEqual(job.conversation, { runtime: String(owner.runtime), sessionId: String(owner.sessionId) })
+})
+
+test('a plugin job the quit ends is in the run record, with the commit it started at, before the desk is gone', async (t) => {
+  const { cwd, head, kernel, owner, host, stateDir } = await desk(t)
+  let entered!: () => void
+  const running = new Promise<void>((resolve) => { entered = resolve })
+  await kernel.load({
+    manifest: { id: 'acme-watch', name: 'Watch', proposedApi: ['jobs'] },
+    plugin: {
+      name: 'watch',
+      apply(ctx: HarnessContext) {
+        ctx.jobs.define('watch', {
+          title: 'Watch the app',
+          run: (_input, job) => new Promise((_resolve, reject) => {
+            entered()
+            job.signal.addEventListener('abort', () => reject(job.signal.reason))
+          }),
+        })
+      },
+    },
+  })
+  const start = kernel.list('tool').find((tool) => tool.name === 'start_watch')!
+  const started = await kernel.invokeTool(start.id, {}, { ...owner, workspaceRoot: cwd })
+  assert.equal(started.ok, true, text(started))
+  await running
+  // The quit comes while the commit the job started at may still be being read: the record waits for it either way.
+  await host.dispose()
+  const after = new RunRecord({ directory: join(stateDir, 'run-record'), consent: async () => [], published: async () => [] })
+  const jobs = (await after.read(cwd, { kinds: ['job'] })).entries as RunRecordJob[]
+  assert.deepEqual(jobs.map((job) => [job.jobKind, job.state, job.commit]), [['watch', 'interrupted', head]])
+})
+
+test('the quit waits for a job\'s run record line while the commit the job started at is still being read', async () => {
+  const directory = realpathSync(tempDir('hd-run-record-jobs-'))
+  let read!: (commit: string) => void
+  const commit = new Promise<string>((resolve) => { read = resolve })
+  let entered!: () => void
+  const running = new Promise<void>((resolve) => { entered = resolve })
+  const told: (readonly [string, string | null])[] = []
+  const jobs = new PluginJobs(() => ({ logger: silent }) as unknown as HostContext, {
+    directory,
+    extensions: () => ({
+      list: () => [],
+      plugins: () => [],
+      runJob: (_request, signal) => new Promise((_resolve, reject) => {
+        entered()
+        signal.addEventListener('abort', () => reject(signal.reason))
+      }),
+    }),
+    admit: async () => undefined,
+    commitOf: () => commit,
+    record: (job, at) => { told.push([job.state, at] as const) },
+  })
+  await jobs.start()
+  jobs.board.start({ plugin: 'acme-watch', kind: 'watch', title: 'Watch the app', scope: { workspaceRoot: directory }, startedBy: 'person' })
+  await running
+  const quit = jobs.dispose()
+  setTimeout(() => read('0123456789abcdef0123456789abcdef01234567'), 50)
+  await quit
+  assert.deepEqual(told, [['interrupted', '0123456789abcdef0123456789abcdef01234567']])
 })
 
 test('the view joins the consent record and the git record, for this project only, and pages without losing a tie', async () => {

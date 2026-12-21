@@ -11084,7 +11084,13 @@ export class Host {
     const turn = record.session.turns.find((one) => String(one.id) === turnId)
     if (!turn) return
     const cwd = this.#turnFolder(record)
-    this.#runRecordWrite(this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd }, turn.items)
+    const write = async (): Promise<void> => {
+      // The project the conversation is admitted to, which `deliver_files` keeps the same turn's deliveries under.
+      const admitted = await this.#shellWorkspace({ runtime: record.runtime, sessionId: record.session.id }).catch(() => undefined)
+      const root = typeof admitted === 'string' ? admitted : admitted?.root
+      await this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd, ...(root ? { root } : {}) }, turn.items)
+    }
+    this.#runRecordWrite(write()
       .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) })))
   }
 

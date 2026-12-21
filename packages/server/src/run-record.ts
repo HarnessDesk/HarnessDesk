@@ -18,6 +18,7 @@ import {
   type RunRecordTurnRef,
   type RunRecordView,
 } from '@harnessdesk/protocol'
+import { pathWithin } from '@harnessdesk/cordis-host'
 import { consentProject } from './consent/policy.js'
 import type { GitRecordEntry } from './git-gateway/record.js'
 import { readGit } from './git-read.js'
@@ -58,6 +59,11 @@ export interface RunRecordOptions {
 export interface RunRecordCheckout {
   /** The folder the turn worked in, as the conversation spelled it. */
   readonly cwd: string
+  /**
+   * The project the conversation was admitted to, as `deliver_files` keeps its deliveries under: the record the turn
+   * goes in, and the top its paths are read from when no Git checkout holds it.
+   */
+  readonly root?: string
 }
 
 const NO_PROJECT = 'The desk could not tell which project this folder belongs to, so it has no run record.'
@@ -79,16 +85,27 @@ export interface RunRecordPlacement {
   readonly spellings: readonly string[]
 }
 
-export const runRecordPlacement = async (cwd: string): Promise<RunRecordPlacement | null> => {
+/**
+ * Where `cwd` sits: in the Git checkout that holds it, or, given the project it was admitted to (`root`), in that
+ * project's own folder when no checkout holds the project, as for a project with no Git repository.
+ */
+export const runRecordPlacement = async (cwd: string, root?: string): Promise<RunRecordPlacement | null> => {
   if (!isAbsolute(cwd)) return null
-  const real = await realpath(cwd).catch(() => null)
+  const realRoot = root === undefined ? undefined : await realpath(root).catch(() => null)
+  if (realRoot === null) return null
+  const realCwd = await realpath(cwd).catch(() => null)
+  // A folder outside the project it was admitted to is read from the project's own folder, as `deliver_files` reads it.
+  const outside = realRoot !== undefined && (realCwd === null || !pathWithin(realRoot, realCwd))
+  const real = outside ? realRoot! : realCwd
   if (real === null) return null
+  const spellings = [...new Set([real, outside ? resolve(root!) : resolve(cwd)])]
   const top = await readGit(real, ['rev-parse', '--show-toplevel'], { timeout: 5_000 })
     .then(({ stdout }) => stdout.trim(), () => '')
-  const realTop = top ? await realpath(top).catch(() => real) : real
+  const checkoutTop = top ? await realpath(top).catch(() => real) : real
+  const realTop = realRoot === undefined || pathWithin(checkoutTop, realRoot) ? checkoutTop : realRoot
   const within = relative(realTop, real)
-  if (within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) return { top: real, within: '', spellings: [...new Set([real, resolve(cwd)])] }
-  return { top: realTop, within, spellings: [...new Set([real, resolve(cwd)])] }
+  if (within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) return { top: real, within: '', spellings }
+  return { top: realTop, within, spellings }
 }
 
 /** A path an agent reported, relative to the checkout's top, or null when it lies outside it. */
@@ -322,9 +339,9 @@ export class RunRecord {
   /** A turn the desk saw run has ended: the files its agent reported changing, when it reported any. */
   async turn(turn: RunRecordTurnRef, checkout: RunRecordCheckout, items: readonly AgentItem[]): Promise<void> {
     if (!items.some((item) => item.type === 'fileChange' && item.status === 'completed')) return
-    const placement = await runRecordPlacement(checkout.cwd)
+    const placement = await runRecordPlacement(checkout.cwd, checkout.root)
     if (placement === null) return
-    const project = await this.projectOf(placement.top)
+    const project = await this.projectOf(checkout.root ?? placement.top)
     if (project === null) return
     const changes = turnChanges(placement, items)
     if (changes.changed.length === 0 && !changes.outside) return

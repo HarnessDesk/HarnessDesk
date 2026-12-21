@@ -72,6 +72,8 @@ export interface PluginJobsOptions {
    * start, when it is found interrupted.
    */
   readonly record?: (job: PluginJob, commit: string | null) => void
+  /** How the commit a job starts at is read, given its checkout: Git's `HEAD` there when left out. */
+  readonly commitOf?: (root: string) => Promise<string | null>
 }
 
 /** Who hears that jobs ended. */
@@ -100,6 +102,8 @@ export class PluginJobs {
   #disposed = false
   /** The commit each running job's checkout was at when it started, read as it starts. */
   readonly #commits = new Map<string, Promise<string | null>>()
+  /** Run record lines still waiting on that commit; `dispose` waits for them, so a job the quit ends is told. */
+  readonly #recording = new Set<Promise<void>>()
 
   constructor(private readonly context: () => HostContext, private readonly options: PluginJobsOptions) {
     this.board = new JobBoard({
@@ -327,6 +331,7 @@ export class PluginJobs {
   }
 
   async #commitAt(root: string): Promise<string | null> {
+    if (this.options.commitOf) return this.options.commitOf(root).catch(() => null)
     try {
       const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
       return /^[0-9a-f]{7,64}$/.test(stdout.trim()) ? stdout.trim() : null
@@ -341,10 +346,14 @@ export class PluginJobs {
     const started = this.#commits.get(job.id)
     this.#commits.delete(job.id)
     if (!record || !job.project) return
-    void (started ?? Promise.resolve(null)).then((commit) => {
-      const made = job.artifacts.map((reference) => this.store.get(artifactIdOf(reference) ?? '')?.commit).find((one) => one !== undefined)
-      record(job, commit ?? made ?? null)
-    })
+    const told: Promise<void> = (started ?? Promise.resolve(null))
+      .then((commit) => {
+        const made = job.artifacts.map((reference) => this.store.get(artifactIdOf(reference) ?? '')?.commit).find((one) => one !== undefined)
+        record(job, commit ?? made ?? null)
+      })
+      .catch((error: unknown) => this.context().logger.warn('a job was not written to the run record', { error: String(error) }))
+      .finally(() => this.#recording.delete(told))
+    this.#recording.add(told)
   }
 
   /** One job, its log's end and the facts of what it made, for the person. */
@@ -375,5 +384,7 @@ export class PluginJobs {
     if (this.#cleanup) clearInterval(this.#cleanup)
     this.board.setRunner(null)
     await this.board.dispose()
+    // The jobs the quit just ended, and any still waiting on the commit they started at, are told before the desk goes.
+    await Promise.all([...this.#recording])
   }
 }
