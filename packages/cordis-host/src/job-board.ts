@@ -444,7 +444,9 @@ export class JobBoard {
         else this.#waiters.delete(id)
         resolve(this.#jobs.get(id) ?? job)
       }, ms)
-      timer.unref?.()
+      // Not unref'd: the wait is bounded (JOB_WAIT_LIMIT_MS, under a tool call's
+      // deadline), and a caller awaiting it must keep the process alive until it
+      // answers. Unref'd, Node 22 ends a lone awaiting caller before it does.
       const list = this.#waiters.get(id) ?? []
       list.push(done)
       this.#waiters.set(id, list)

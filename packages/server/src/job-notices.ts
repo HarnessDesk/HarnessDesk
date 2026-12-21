@@ -224,7 +224,8 @@ export class JobNotices {
       pending.timer = null
       void this.#deliver(pending).catch((error: unknown) => this.port.warn('a job notice could not be delivered', { error: String(error) }))
     }, ms)
-    pending.timer.unref?.()
+    // Not unref'd: the gather is a second or two, and a notice still gathering is
+    // owed to its agent; a process kept up that long by it loses nothing.
   }
 
   #drop(key: string): void {
